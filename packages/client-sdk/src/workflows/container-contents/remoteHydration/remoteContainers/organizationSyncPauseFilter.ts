@@ -1,11 +1,8 @@
 import {
   getOrCreateOrganizationSyncPauses,
-  loadPendingOrganizationSyncResumeResets,
   type OrganizationSyncPauses,
 } from "../../../../data/sync/organizationSyncPauses";
 import type { RemoteContainerHydrationState } from "../types";
-
-export { loadPendingOrganizationSyncResumeResets };
 
 export async function loadOrganizationSyncPausesForHydration(
   state: RemoteContainerHydrationState,

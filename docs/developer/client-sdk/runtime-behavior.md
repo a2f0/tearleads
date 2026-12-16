@@ -113,7 +113,7 @@ the access-revocation path.
 
 Container document queries expose `listRecoveryFolders` and
 `discardRecoveryFolder`. The exported
-[`RecoveryFolder`](../../../packages/client-sdk/src/workflows/container-contents/recovery/folderRecovery.ts)
+[`RecoveryFolder`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/types.ts)
 carries a revision token covering the retained metadata and affected placement
 intents. Discard commits only while the container remains absent and that
 revision is unchanged. Explorer shows these copies alongside local folders whose
@@ -137,7 +137,7 @@ changes. Authority loaders take exact heads, including cached citations. See
 [recovery](../principals/principal-history-recovery.md) for offline reads and
 the key-custody contract.
 
-[`recoverProjectionPolicyHistory`](../../../packages/client-sdk/src/workflows/principals/publicHistory/recoverProjectionPolicyHistory.ts)
+[`fetch_and_verify_projection_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
 resolves compact projection sources into verified historical authorization
 selections. Standalone hosts provide private local protection, the projection's
 manifest references, trusted identity resolution, and a lifetime predicate.
@@ -161,7 +161,7 @@ Attachment detach, hydration, retained-wrap checks and relinking accept the same
 private policy warmer and operation-lifetime guard; the document store supplies
 both.
 
-[`retainAcknowledgedPrincipalCurrents`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/retainAcknowledgedPrincipalCurrents.ts)
+[`policy_history_persist.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs)
 retains exact acknowledged current policies and recovery progress atomically
 with their checkpoints. `initialGroup: true` permits an actual version-one group
 genesis with a null predecessor, only when the same transaction includes its
@@ -171,18 +171,19 @@ pins and prefix conflicts are preserved. Its predecessor, custody and receipt
 requirements are documented in [current
 mutations](../principals/principal-current-mutations.md).
 
-[`captureAcknowledgedPrincipalPredecessor`](../../../packages/client-sdk/src/workflows/principals/acknowledgements/acknowledgedPrincipalPredecessor.ts)
-captures sealed evidence before sending the mutation. Each acknowledgement
-requires this `AcknowledgedPrincipalPredecessor` in `predecessor` (null only for
-a newly created group). A newer authenticated prefix must prove the exact
-receipt belongs to its history; its progress and checkpoint remain monotonic.
-Concurrent local publication retries retention without resubmitting the request.
-
-The public
-[`AcknowledgedPrincipalCurrentInput`](../../../packages/client-sdk/src/workflows/principals/acknowledgements/acknowledgedPrincipalCurrents.ts)
+Before sending a mutation, the engine captures sealed predecessor evidence from
+[`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)
 and
-[`AcknowledgedPrincipalCurrentRetirement`](../../../packages/client-sdk/src/data/persistence/principalCurrentAcknowledgementPersistence.ts)
-types describe batch inputs and signed-grant retirements.
+[`principal_policy_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs)
+(null only for a newly created group). A newer authenticated prefix must prove
+the exact receipt belongs to its history; its progress and checkpoint remain
+monotonic. Concurrent local publication retries retention without resubmitting
+the request.
+
+Batch acknowledgement inputs and signed-grant retirements persist through
+[`principal_policy_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs)
+and
+[`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs).
 
 `client.organizations.loadGroupPresentationDetails(groupId, beforeVersion?)`
 returns at most 32 group-history rows when private paged recovery is available.
@@ -243,10 +244,10 @@ for remote folders awaiting metadata; consumers can hide these nodes without
 removing their sync registrations. Such a folder's name and icon are
 placeholders, so `ensureSystemContainer` leaves its icon alone until the
 metadata arrives, and its
-[icon edit](../../../packages/client-sdk/src/stores/container-contents/systemContainers/systemContainerIcon.ts)
+[icon edit](../../../packages/client-sdk/src/engine-workflows/containers/engineSystemContainerOps.ts)
 never writes a name. `containerContents.documentQueries()` exposes
 `listPendingDownloads()` and
-[`PendingDownloadQueueItem`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/pendingDownloads.ts)
+[`PendingDownloadQueueItem`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/types.ts)
 for known document and folder metadata pulls (initial hydration or remaining
 pages), including durable errors. The queue does not estimate undiscovered
 objects or on-demand blob reads. The SDK keeps the downloads that finished in
@@ -269,10 +270,11 @@ and
 and drop recorded completions with
 [`clearDomainDownloadHistory`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts).
 [`getOrCreateDomainDownloadHistory`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts)
-returns the scope's history object, as
-[`getOrCreateDomainSyncCoordinator`](../../../packages/client-sdk/src/data/sync/syncCoordinator.ts)
-returns its coordinator; its `recordCompleted` exists for host tests, since the
-SDK records downloads itself.
+returns the scope's history object, mirroring how the Rust engine tracks sync
+lanes in
+[`coordinator.rs`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs);
+its `recordCompleted` exists for host tests, since the SDK records downloads
+itself.
 
 ## Runtime restart
 
@@ -280,13 +282,14 @@ A Loro runtime failure, such as a WebAssembly trap, can leave the module
 unusable for the rest of the page, and only a new page loads a fresh one
 ([Loro runtime failures](../../sync/advisory-op-spans.md#loro-runtime-failures)).
 The update that failed waits for this device's next lifetime, so the SDK asks
-its host for a restart.
-[`getRuntimeHealth()`](../../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts)
-returns the page's `RuntimeHealthStatus` and `subscribeRuntimeHealth(listener)`
-reports each change: `healthy`, then `restartRequired` after the first failure.
+its host for a restart. The Loro runtime health state machine
+([`subsystems/loro.rs`](../../../packages/core/crates/tearleads-client/src/subsystems/loro.rs))
+tracks `healthy`, then `restartRequired` after the first failure, `draining`,
+and `ready`.
 
-The SDK never restarts the page itself. When the user asks to, the host calls
-[`prepareRuntimeRestart()`](../../../packages/client-sdk/src/workflows/documents/sync/runtimeRestart.ts)
+The SDK never restarts the page itself. When the user asks to, the host drains
+active Loro read windows
+([`transition_loro_runtime_health`](../../../packages/core/crates/tearleads-client/src/subsystems/loro.rs))
 and then reloads at once. It moves to `draining`, admits no new Loro read window
 until the open ones close, or until a 10-second wait ends, and resolves at
 `ready`. It still admits none for a 5-second hold, so the reload finds no window
@@ -301,7 +304,7 @@ prompt, admits windows again once the hold ends, and the status returns to
 The app shows a notice with a Reload button and reloads only on that press.
 It first waits up to 10 seconds for open documents to write their edits to
 SQLite
-([`hasPendingLocalDocumentWrites`](../../../packages/client-sdk/src/stores/documents/registry.ts),
+([`hasPendingEngineDocumentWrites`](../../../packages/client-sdk/src/engine-workflows/engineDocumentWritesRegistry.ts),
 for every runtime in the page), and looks again once the SDK has drained, since
 the user may type meanwhile. Native shells ignore the unload prompt, so if edits
 are still unsaved it asks before reloading and losing them. Once its user

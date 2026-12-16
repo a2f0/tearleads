@@ -26,7 +26,6 @@ import {
   securityIncidentClientSurface,
   securityIncidentSurface,
   syncCoordinationSurface,
-  syncEngineSurface,
 } from "./clientSdkSurfaces";
 import {
   containerContentsReadableTables,
@@ -253,20 +252,6 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     seam: "workflows/registration",
     paths: [`${sdk}/workflows/registration/`],
     surface: registrationSurface,
-  },
-  {
-    name: "Sync Engine",
-    package: "client-sdk",
-    responsibility:
-      "Remote sync-state reset helpers built on the Sync Coordination primitives.",
-    seam: "sync workflow facade snapshots",
-    paths: [
-      `${sdk}/workflows/sync/index.ts`,
-      `${sdk}/workflows/sync/purgeReplacementIds.ts`,
-      `${sdk}/workflows/sync/remoteReset.ts`,
-      `${sdk}/workflows/sync/remoteResetScope.ts`,
-    ],
-    surface: syncEngineSurface,
   },
   {
     name: "Identity & Session",

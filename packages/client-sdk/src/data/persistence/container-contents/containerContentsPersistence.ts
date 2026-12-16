@@ -41,10 +41,8 @@ import {
 
 export type {
   ContainerContentsPersistence,
-  ContainerCreateIntentRecord,
   ContainerHydrationTombstone,
   ContainerMetadataRecord,
-  ContainerMoveIntentRecord,
   LocalRootDescendantReparentInput,
   StoredContainerState,
 } from "./containerContentsPersistenceTypes";

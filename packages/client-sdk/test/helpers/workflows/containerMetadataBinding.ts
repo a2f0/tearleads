@@ -1,9 +1,3 @@
-import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { createContainerWriterProjectionFixture } from "@tearleads/test-utils";
 import { sqlContainerContentsPersistence } from "../../../src/data/persistence/container-contents/containerContentsPersistence";
 import { createDomainScope } from "../../../src/data/shared/domainScope";
 import type { ExecSql } from "../../../src/data/sqlite/sqlSchema";
@@ -21,7 +15,6 @@ import {
   createParentProjection,
   createParentProjectionUserKeyResolver,
 } from "../data/containerFixtures";
-import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
 import { containerContentsOrganizationHost } from "./containerContentsOrganizationHost";
 import { withPrincipalPolicies } from "./principalPolicyServiceFixture";
 
@@ -134,95 +127,4 @@ export async function createMetadataBindingFixture(execSql: ExecSql) {
       });
     },
   };
-}
-
-/**
- * Serve an independently valid signed projection for the same container id in
- * another organization, created either by a foreign owner or by this session's
- * own user (as purged-organization recovery re-homes folders).
- */
-export async function installOrganizationBinding(
-  fixture: Awaited<ReturnType<typeof createMetadataBindingFixture>>,
-  input: {
-    metadataDocumentId: string;
-    organizationId: string;
-    signer: "foreign-owner" | "session-user";
-  },
-) {
-  const { metadataDocumentId, organizationId } = input;
-  const runtime = fixture.state.runtime;
-  const ownResolver = runtime.resolveTrustedUserIdentity;
-  let creator = {
-    encapsulationPublicKey: fixture.userEncryptionPublicKey,
-    signerKeyFingerprint: fixture.author.signerKeyFingerprint,
-    signerPrivateKey: fixture.author.signerPrivateKey,
-    userId: fixture.author.signerUserId,
-  };
-  if (input.signer === "foreign-owner") {
-    const signer = generateSigningSeedAndKeyPair();
-    const kem = generateKemSeedAndKeyPair();
-    const fingerprint = await toFingerprint(signer.signingPublicKey);
-    creator = {
-      encapsulationPublicKey: kem.publicKey,
-      signerKeyFingerprint: fingerprint,
-      signerPrivateKey: signer.signingPrivateKey,
-      userId: "foreign-owner",
-    };
-    const foreignResolver = createTestTrustedUserIdentityResolver({
-      encapsulationPublicKey: kem.publicKey,
-      signingKeyFingerprint: fingerprint,
-      signingPublicKey: signer.signingPublicKey,
-      userId: "foreign-owner",
-    });
-    const resolveTrustedUserIdentity: typeof ownResolver = Object.assign(
-      async (userId: string) =>
-        userId === "foreign-owner"
-          ? foreignResolver(userId)
-          : ownResolver(userId),
-      {
-        userDeviceChain: async (
-          identity: Parameters<
-            NonNullable<typeof foreignResolver.userDeviceChain>
-          >[0],
-        ) =>
-          identity.userId === "foreign-owner"
-            ? (foreignResolver.userDeviceChain?.(identity) ?? null)
-            : (ownResolver.userDeviceChain?.(identity) ?? null),
-      },
-    );
-    Object.assign(runtime, { resolveTrustedUserIdentity });
-  }
-  const projection = await createContainerWriterProjectionFixture({
-    ...creator,
-    containerId: fixture.listed.id,
-    metadataDocumentId,
-    organizationId,
-  });
-  let reads = 0;
-  const ownProjection = runtime.apiClient.getContainerWriterProjection;
-  runtime.apiClient.getContainerWriterProjection = async (containerId) => {
-    if (fixture.listed.organizationId !== organizationId)
-      return ownProjection(containerId);
-    reads += 1;
-    return projection;
-  };
-  return {
-    reads: () => reads,
-    relist: () => {
-      fixture.listed.organizationId = organizationId;
-      fixture.listed.metadataDocumentId = metadataDocumentId;
-    },
-  };
-}
-
-/** A foreign owner's copy of a held folder's id in another organization. */
-export function installForeignOrganizationBinding(
-  fixture: Awaited<ReturnType<typeof createMetadataBindingFixture>>,
-  metadataDocumentId = "foreign-metadata",
-) {
-  return installOrganizationBinding(fixture, {
-    metadataDocumentId,
-    organizationId: "foreign-organization",
-    signer: "foreign-owner",
-  });
 }

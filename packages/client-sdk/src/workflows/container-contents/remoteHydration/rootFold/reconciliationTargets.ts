@@ -135,21 +135,13 @@ function evaluateLocalRootReconciliationTarget(input: {
   }
 }
 
-/** Synchronous live-role check for local root reconciliation (no incident I/O). */
-export function checkLocalRootReconciliationTargetSync(input: {
-  remoteRootState: ContainerState;
-  state: LocalReconciliationState;
-}): LocalRootReconciliationVerification {
-  return evaluateLocalRootReconciliationTarget(input).status;
-}
-
 /**
  * Whether the session root may absorb pre-login local roots or stale session
  * documents. The unsigned login answer only names the root; the target must
  * also be the verified root whose epoch-1 `container.create` the session user
  * signed.
  */
-export async function verifyLocalRootReconciliationTarget(input: {
+async function verifyLocalRootReconciliationTarget(input: {
   remoteRootState: ContainerState;
   state: LocalReconciliationState;
 }): Promise<LocalRootReconciliationVerification> {
@@ -246,15 +238,6 @@ function evaluateLocalSystemReconciliationTarget(input: {
       status: "rejected",
     };
   }
-}
-
-/** Synchronous creator-role check for local system container reconciliation. */
-export function checkLocalSystemReconciliationTargetSync(input: {
-  allowDurableSessionRole?: boolean | undefined;
-  remoteSystemState: ContainerState;
-  state: LocalReconciliationState;
-}): LocalRootReconciliationVerification {
-  return evaluateLocalSystemReconciliationTarget(input).status;
 }
 
 /**

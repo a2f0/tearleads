@@ -72,7 +72,7 @@ export function invalidateContainerProjections(
  * answer may predate the hint, so the slot is left as the hint left it and the
  * next operation fetches fresh.
  */
-export function installContainerWriterProjection(
+function installContainerWriterProjection(
   containerState: ContainerState,
   projection: ContainerWriterProjectionResponse | null,
   capturedGeneration: number,

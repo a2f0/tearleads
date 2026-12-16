@@ -119,7 +119,6 @@ export const documentStoreSurface = [
   `${sdk}/data/documents/documentSync.ts`,
   `${sdk}/data/documents/documentSyncEvents.ts`,
   `${sdk}/data/documents/editAttribution.ts`,
-  `${sdk}/data/persistence/documents/containerDocumentTombstoneHoldRepository.ts`,
   `${sdk}/data/persistence/documents/containerDocumentTombstoneHoldsPersistence.ts`,
   `${sdk}/data/persistence/documents/documentDiscoveryEvidencePersistence.ts`,
   `${sdk}/data/persistence/documents/documentPlacement.ts`,
@@ -140,7 +139,6 @@ export const documentStoreSurface = [
   `${sdk}/workflows/documents/history/documentHistoryTypes.ts`,
   `${sdk}/workflows/documents/persistence.ts`,
   `${sdk}/workflows/documents/purge/subtreePurgeScope.ts`,
-  `${sdk}/workflows/documents/remoteReset/documentRemoteReset.ts`,
   `${sdk}/workflows/documents/sync/initialSync.ts`,
   `${sdk}/workflows/documents/sync/processedCursor.ts`,
   `${sdk}/workflows/documents/sync/reportDocumentSyncQuarantine.ts`,
@@ -153,7 +151,6 @@ export const containerContentsClientSurface = [
 ];
 
 export const containerContentsSurface = [
-  `${sdk}/stores/container-contents/index.ts`,
   `${sdk}/workflows/container-contents/index.ts`,
   `${sdk}/workflows/container-contents/pendingWrites/index.ts`,
   `${sdk}/workflows/container-contents/pendingWrites/pendingWritesTypes.ts`,
@@ -163,11 +160,8 @@ export const containerContentsSurface = [
   `${sdk}/stores/container-contents/types.ts`,
   `${sdk}/workflows/container-contents/metadata/containerMetadataDocument.ts`,
   `${sdk}/workflows/container-contents/remoteHydration/destination/destinationRoleCache.ts`,
-  `${sdk}/workflows/container-contents/remoteReset/containerRemoteReset.ts`,
-  `${sdk}/workflows/container-contents/syncLane.ts`,
   `${sdk}/workflows/container-contents/attribution/attributionVoids.ts`,
   `${sdk}/workflows/container-contents/attribution/documentAttributionRanges.ts`,
-  `${sdk}/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts`,
   `${sdk}/workflows/container-contents/documentDiscovery/documentDiscoveryTypes.ts`,
   `${sdk}/workflows/container-contents/documentQueries/documentStructure.ts`,
   `${sdk}/workflows/container-contents/documentQueries/index.ts`,
@@ -241,7 +235,6 @@ export const organizationReadModelSurface = [
   `${sdk}/workflows/organizations/groupPolicy/groupPolicyMutationHead.ts`,
   `${sdk}/workflows/organizations/organizationProfile.ts`,
   `${sdk}/workflows/organizations/principalMutations/principalMutationJournalManagement.ts`,
-  `${sdk}/workflows/organizations/readModel/organizationRemoteReset.ts`,
   `${sdk}/workflows/organizations/rosterProfileContainer.ts`,
   `${sdk}/data/persistence/organizations/organizationReadModelRepository.ts`,
   `${sdk}/workflows/organizations/currentOrganizationAuthority.ts`,
@@ -267,7 +260,6 @@ export const principalPolicySurface = [
   `${sdk}/data/persistence/principalMutationJournalRepository.ts`,
   `${sdk}/data/persistence/principalPolicy/principalPolicyBundleRepository.ts`,
   `${sdk}/data/persistence/principalPolicy/principalPolicyPersistence.ts`,
-  `${sdk}/data/persistence/principalPolicy/principalPolicyRemoteReset.ts`,
   `${sdk}/data/persistence/principalPolicy/verifiedPrincipalPolicyCurrent.ts`,
   ...principalsDataSurface,
 ];
@@ -281,8 +273,6 @@ export const registrationSurface = [
 
 export const deviceFirstClientSurface = [`${sdk}/client/deviceFirst/index.ts`];
 
-export const syncEngineSurface = [`${sdk}/workflows/sync/index.ts`];
-
 export const syncCoordinationSurface = [
   `${sdk}/workflows/sync/coordination.ts`,
   `${sdk}/data/shared/domainScope.ts`,
@@ -295,6 +285,7 @@ export const syncCoordinationSurface = [
   `${sdk}/data/sync/syncAttention.ts`,
   `${sdk}/data/sync/syncCoordinator.ts`,
   `${sdk}/data/sync/syncLaneConfig.ts`,
+  `${sdk}/data/sync/syncTelemetry.ts`,
 ];
 
 export const identitySurface = [

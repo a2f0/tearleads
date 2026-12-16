@@ -25,7 +25,6 @@ import {
 import { type ExecSql, ensureSqlTables } from "../../sqlite/sqlSchema";
 import {
   deleteContainerDocumentTombstoneHoldRowsForLinks,
-  deleteContainerDocumentTombstoneHoldsForContainers,
   deleteContainerDocumentTombstoneHoldsForDocuments,
   placementPairsMatch,
 } from "../documents/containerDocumentTombstoneHoldsPersistence";
@@ -41,19 +40,7 @@ const LINK_INSERT_BATCH_SIZE = sqliteInsertBatchSize(
 );
 const LINK_LOOKUP_BATCH_SIZE = sqliteRowsPerStatement(1);
 
-/** Link rows and their tombstone holds leave together on a remote reset. */
-export async function deleteDocumentPlacementRowsByContainerIds(
-  tx: ClientSQLiteTransactionScope,
-  containerIds: ReadonlyArray<string>,
-): Promise<void> {
-  await tx
-    .delete(documentContainerProjection)
-    .where(inArray(documentContainerProjection.containerId, containerIds))
-    .run();
-  await deleteContainerDocumentTombstoneHoldsForContainers(tx, containerIds);
-}
-
-export async function deleteDocumentPlacementRowsByDocumentIds(
+async function deleteDocumentPlacementRowsByDocumentIds(
   tx: ClientSQLiteTransactionScope,
   documentIds: ReadonlyArray<string>,
 ): Promise<void> {

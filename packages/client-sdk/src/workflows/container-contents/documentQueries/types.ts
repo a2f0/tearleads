@@ -108,59 +108,8 @@ export interface ContainerDocumentSidebarWindow {
   totalCount: number;
 }
 
-export interface ContainerContentsDocumentRuntimeTarget {
-  documentId: string | null;
-  localId: string;
-  /**
-   * The container whose workflow runtime hosts the document store. Null for
-   * a last-link orphan (docs/sync/edge-cases.md row 3): the documents
-   * runtime accepts a null container scope, and the orphan's own sync pass
-   * resolves its fate against the server (403 park / 404 destroy).
-   */
-  runtimeContainerId: string | null;
-}
-
 export type ContainerDocumentQueriesRuntime =
   ContainerContentsWorkflowSqlRuntime;
-
-export interface ContainerDocumentPrimeStore {
-  getSnapshot?: () => { ready: boolean };
-  requestSync: () => void;
-}
-
-export interface ContainerDocumentProbeStore {
-  requestRemoteSync: () => void;
-}
-
-export interface ContainerDocumentPrimeHost<TRuntime> {
-  documentWorkflowRuntime: (containerId: string | null) => TRuntime;
-  openDocumentStore: (input: {
-    documentId: string | null;
-    localId: string;
-    runtime: TRuntime;
-  }) => ContainerDocumentPrimeStore;
-}
-
-export interface ContainerDocumentProbeHost<TRuntime> {
-  documentWorkflowRuntime: (containerId: string | null) => TRuntime;
-  openDocumentStore: (input: {
-    documentId: string | null;
-    localId: string;
-    runtime: TRuntime;
-  }) => ContainerDocumentProbeStore;
-}
-
-export interface ContainerContentsSharedDocumentSummaries {
-  documentSummaries: ReadonlyArray<DocumentSummary>;
-  linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>;
-}
-
-export interface ContainerContentsContainerSubtreeState {
-  container: {
-    id: string;
-    parentId: string | null;
-  };
-}
 
 export interface ListContainerItemWindowInput {
   accessibleOrganizationIds?: ReadonlyArray<string> | undefined;

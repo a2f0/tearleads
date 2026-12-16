@@ -1,14 +1,12 @@
-import type { ListContainersResponse } from "@tearleads/validators/response";
 import { defaultDocumentProjectorRegistry } from "../../../src/data/documents/documentKinds";
 import { UnverifiedUserIdentityError } from "../../../src/data/trustedUserIdentity";
 import type { BlobStore } from "../../../src/workflows/blobs";
-import { defaultContainerContentsPersistence } from "../../../src/workflows/container-contents/containerPersistence";
+import type { defaultContainerContentsPersistence } from "../../../src/workflows/container-contents/containerPersistence";
 import {
   type ContainerContentsVerifiedRecipientGuard,
   type ContainerContentsWorkflowRuntimeInput,
   createContainerContentsStoreWorkflowRuntime,
 } from "../../../src/workflows/container-contents/runtime";
-import { createSignedContainerDirectory } from "../data/signedContainerDirectory";
 import { containerContentsOrganizationHost } from "./containerContentsOrganizationHost";
 
 type ExecSql = Parameters<
@@ -21,7 +19,7 @@ async function refuseRecipient(userId: string): Promise<void> {
   throw new UnverifiedUserIdentityError(userId);
 }
 
-export function createContainerContentsStoreTestRuntime(
+function createContainerContentsStoreTestRuntime(
   input: Omit<ContainerContentsWorkflowRuntimeInput, "organizations">,
   requireVerifiedRecipient: ContainerContentsVerifiedRecipientGuard = refuseRecipient,
 ) {
@@ -127,58 +125,4 @@ export function createContainerContentsTestRuntime(input: {
       reportSecurityIncident: async () => undefined,
     },
   });
-}
-
-/**
- * Ensure the container schema and persist a local root container row
- * (`parentId: null`, name "/") with the conventional
- * `<id>-metadata-document` metadata id.
- */
-export async function seedLocalRootContainer(
-  execSql: ExecSql,
-  input: {
-    organizationId?: string | undefined;
-    rootContainerId: string;
-  },
-): Promise<void> {
-  await defaultContainerContentsPersistence.ensureSchema(execSql);
-  await defaultContainerContentsPersistence.saveContainer(
-    execSql,
-    {
-      icon: null,
-      id: input.rootContainerId,
-      effectiveAccessLevel: "admin",
-      metadataDocumentId: `${input.rootContainerId}-metadata-document`,
-      name: "/",
-      organizationId: input.organizationId ?? "org-1",
-      parentId: null,
-    },
-    null,
-  );
-}
-
-export function emptyListContainersResponse(): ListContainersResponse {
-  return {
-    hasMore: false,
-    items: [],
-    nextWatermark: null,
-    tombstones: [],
-  };
-}
-
-export function rootRefreshDirectory() {
-  return createSignedContainerDirectory([
-    { id: "active-root", parentId: null },
-    {
-      id: "active-root-trash",
-      parentId: "active-root",
-      systemSlot: "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    },
-    { id: "server-root", parentId: null },
-    {
-      id: "server-trash",
-      parentId: "server-root",
-      systemSlot: "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    },
-  ]);
 }

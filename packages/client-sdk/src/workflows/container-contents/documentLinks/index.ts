@@ -159,22 +159,3 @@ export async function relinkRemoteContainerDocument(input: {
     return null;
   }
 }
-
-export async function unlinkRemoteContainerDocument(input: {
-  attachmentReuse?: LinkSetAttachmentReuse | undefined;
-  beforeSubmit?: (() => Promise<boolean>) | undefined;
-  documentId: string;
-  expectedSubtreeRoot?: SubtreePurgeRoot | undefined;
-  isCurrent?: (() => boolean) | undefined;
-  noteId: string;
-  onFailure?: DocumentLinkSetFailureHandler | undefined;
-  policyOperation?: PrincipalPolicyOperation | undefined;
-  resolveProjectionUserKey: ProjectionUserKeyResolver;
-  runtime: ContainerDocumentLinkRuntime;
-  targetContainerId: string;
-}): Promise<RelinkRemoteDocumentResult | null> {
-  return relinkRemoteContainerDocument({
-    ...input,
-    operation: "unlink",
-  });
-}

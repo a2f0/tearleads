@@ -100,7 +100,7 @@ function createDomainDownloadHistory(): DomainDownloadHistory {
 // host is watching.
 const historiesByScope = new WeakMap<DomainScope, DomainDownloadHistory>();
 
-export function getOrCreateDomainDownloadHistory(
+function getOrCreateDomainDownloadHistory(
   domainScope: DomainScope,
 ): DomainDownloadHistory {
   const existing = historiesByScope.get(domainScope);

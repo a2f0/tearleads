@@ -79,7 +79,6 @@ export const clientSdkRootWorkflowFacadeReExports = [
   "./workflows/principals",
   "./workflows/registration",
   "./workflows/root",
-  "./workflows/sync",
 ] as const;
 
 let clientSdkPackageJsonPromise: Promise<PackageJson> | undefined;

@@ -295,18 +295,3 @@ export async function writePrincipalPolicyCheckpointRowsInTransaction(
     stored,
   );
 }
-
-/** Every principal's durable owner, pinned or not; remote reset keeps them all. */
-export function listPrincipalPolicyOwners(
-  tx: ClientSQLiteTransactionScope,
-): Promise<
-  { organizationId: string; principalId: string; principalType: string }[]
-> {
-  return tx
-    .select({
-      organizationId: principalPolicyCheckpoints.organizationId,
-      principalId: principalPolicyCheckpoints.principalId,
-      principalType: principalPolicyCheckpoints.principalType,
-    })
-    .from(principalPolicyCheckpoints);
-}

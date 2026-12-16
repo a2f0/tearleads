@@ -38,9 +38,7 @@ export interface ContainerWithMetadataPlanInput {
 }
 
 /** A folder's metadata document takes the folder's id, known before the create. */
-export function plannedContainerMetadataDocumentId(
-  containerId: string,
-): string {
+function plannedContainerMetadataDocumentId(containerId: string): string {
   return containerId;
 }
 
