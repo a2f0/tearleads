@@ -9,6 +9,12 @@ use super::document_sync_types::DocumentSyncResponseWire;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_chains::register_local_self_enrolled_device_chain;
 
+#[derive(Clone, Default)]
+pub(super) struct ProjectionCacheState {
+    pub(super) eviction_epoch: u64,
+    pub(super) evicted_reconcile_doc_ids: BTreeSet<String>,
+}
+
 impl DefaultSyncLaneExecutor {
     /// Returns `true` when a verified `DocumentWriterProjection` is already
     /// staged for single-use consumption by `document_id`'s next sync pass.
@@ -67,6 +73,52 @@ impl DefaultSyncLaneExecutor {
         self.verified_doc_projections.get(document_id)
     }
 
+    pub(super) fn get_verified_doc_projection_for_reconcile(
+        &self,
+        document_id: &str,
+    ) -> Option<&Value> {
+        if self
+            .projection_cache_state
+            .evicted_reconcile_doc_ids
+            .contains(document_id)
+        {
+            return None;
+        }
+        self.verified_doc_projections.get(document_id)
+    }
+
+    /// Returns a monotonic counter incremented on every projection cache eviction.
+    #[must_use]
+    pub fn cache_eviction_epoch(&self) -> u64 {
+        self.projection_cache_state.eviction_epoch
+    }
+
+    /// Restores a verified document projection snapshot into `verified_doc_projections`
+    /// only (without populating `prefetched_doc_projections`) for deterministic tape
+    /// replay. When `evicted_mid_replay` is true, parked-move reconciliation will not
+    /// trust this snapshot unless a fresh projection is fetched during the replay.
+    pub fn restore_verified_doc_projection_snapshot(
+        &mut self,
+        document_id: String,
+        projection: Value,
+        evicted_mid_replay: bool,
+    ) {
+        self.insert_verified_doc_projection(document_id.clone(), projection);
+        if evicted_mid_replay {
+            let _ = self
+                .projection_cache_state
+                .evicted_reconcile_doc_ids
+                .insert(document_id);
+        }
+    }
+
+    /// Clears transient per-replay reconcile eviction guards before committing caches.
+    pub fn clear_evicted_reconcile_doc_ids(&mut self) {
+        self.projection_cache_state
+            .evicted_reconcile_doc_ids
+            .clear();
+    }
+
     pub(super) fn insert_verified_doc_projection(
         &mut self,
         document_id: String,
@@ -78,6 +130,10 @@ impl DefaultSyncLaneExecutor {
         {
             self.verified_doc_projections.clear();
         }
+        let _ = self
+            .projection_cache_state
+            .evicted_reconcile_doc_ids
+            .remove(&document_id);
         let _ = self
             .verified_doc_projections
             .insert(document_id, projection);
@@ -148,6 +204,8 @@ impl DefaultSyncLaneExecutor {
     /// Clears unconsumed prefetched document projections and pulls (for example,
     /// after a realtime container invalidation event).
     pub fn clear_prefetched_doc_caches(&mut self) {
+        self.projection_cache_state.eviction_epoch =
+            self.projection_cache_state.eviction_epoch.wrapping_add(1);
         self.prefetched_doc_projections.clear();
         self.verified_doc_projections.clear();
         self.verified_container_projections.clear();
@@ -161,6 +219,8 @@ impl DefaultSyncLaneExecutor {
         if container_ids.is_empty() {
             return;
         }
+        self.projection_cache_state.eviction_epoch =
+            self.projection_cache_state.eviction_epoch.wrapping_add(1);
         self.verified_container_projections.retain(|cid, proj| {
             if container_ids.contains(cid) {
                 return false;
@@ -186,6 +246,11 @@ impl DefaultSyncLaneExecutor {
 
     /// Evicts cached document projections and pulls for `document_ids`.
     pub fn evict_document_projections(&mut self, document_ids: &BTreeSet<String>) {
+        if document_ids.is_empty() {
+            return;
+        }
+        self.projection_cache_state.eviction_epoch =
+            self.projection_cache_state.eviction_epoch.wrapping_add(1);
         for did in document_ids {
             let _ = self.prefetched_doc_projections.remove(did);
             let _ = self.verified_doc_projections.remove(did);

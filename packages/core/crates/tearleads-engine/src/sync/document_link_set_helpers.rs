@@ -5,16 +5,12 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort,
-};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
-use tearleads_client::repos::document_runtime::{
-    IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
-};
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
     find_document_by_server_id, get_document_projection, replace_document_container_links,
     update_document_projection_container, upsert_document,
@@ -25,6 +21,8 @@ use tearleads_client::repos::intent_ops::{
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroizing;
+
+use crate::editing::document_relink_intent::clear_intent_targets_and_replace_flag;
 
 use super::SyncError;
 use super::attachments::{BlobAttachmentSummaryWire, list_document_attachments};
@@ -423,7 +421,7 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
     // replay turn inside the same CAS savepoint as parking, so a stale refusal
     // whose intent was superseded mid-flight never overwrites a newer local move.
     let server_linked = exec
-        .get_verified_doc_projection(&intent.subject_id)
+        .get_verified_doc_projection_for_reconcile(&intent.subject_id)
         .and_then(|proj| {
             let (links, _, _) = extract_adopted_manifest_meta(proj, "");
             let non_empty: Vec<String> = links.into_iter().filter(|c| !c.is_empty()).collect();
@@ -451,12 +449,7 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
             // Local links now match the server head, so clear stale intent targets
             // and `replace_linked_containers` to keep `targets == local - server`
             // for any subsequent move to another folder.
-            replace_intent_link_targets(tx, &intent.id, &intent.id, &[])?;
-            let _ = tx.exec(&SqlQuery {
-                sql: r#"UPDATE "local_intents" SET replace_linked_containers = 0 WHERE id = ?1"#
-                    .to_owned(),
-                bindings: vec![SqlValue::Text(intent.id.clone())],
-            })?;
+            clear_intent_targets_and_replace_flag(tx, &intent.id)?;
             let local_id = match intent.local_id.as_deref() {
                 Some(lid) if !lid.is_empty() => Some(lid.to_owned()),
                 _ => find_document_by_server_id(tx, app_kind, &intent.subject_id)?

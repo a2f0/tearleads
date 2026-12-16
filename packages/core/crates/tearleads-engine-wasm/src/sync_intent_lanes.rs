@@ -119,6 +119,10 @@ impl WasmSyncRuntime {
         let mut storage = HostStoragePort::new(host);
         let initial_doc_projection_cache =
             snapshot_placement_doc_projection(self.executor.as_mut(), &mut storage, &work);
+        let initial_cache_eviction_epoch = self.executor.as_ref().map_or(
+            0,
+            tearleads_engine::sync::executor::DefaultSyncLaneExecutor::cache_eviction_epoch,
+        );
         let op = IntentReplayOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),
@@ -132,6 +136,7 @@ impl WasmSyncRuntime {
             pending_request_mutating: false,
             initial_held_citations: Box::new(self.engine.held_citations_mut().clone()),
             initial_doc_projection_cache,
+            initial_cache_eviction_epoch,
         };
         Ok(self.advance_intent_replay(host, op, effects))
     }
@@ -171,6 +176,7 @@ impl WasmSyncRuntime {
             &op.now_iso,
             &op.initial_held_citations,
             op.initial_doc_projection_cache.as_ref(),
+            op.initial_cache_eviction_epoch,
             completed_before,
             &mut op.completed,
             &mut op.rng_tape,
@@ -348,6 +354,7 @@ impl WasmSyncRuntime {
         now_iso: &str,
         initial_held: &HeldProjectionCitations,
         initial_doc_projection_cache: Option<&(String, Option<Value>)>,
+        initial_cache_eviction_epoch: u64,
         completed_in: Vec<RecordedHttpStep>,
         completed_out: &mut Vec<RecordedHttpStep>,
         rng_tape: &mut Zeroizing<Vec<u8>>,
@@ -364,6 +371,8 @@ impl WasmSyncRuntime {
                 invalidate_slices: Vec::new(),
             };
         };
+        let evicted_mid_replay =
+            scratch_exec.cache_eviction_epoch() != initial_cache_eviction_epoch;
         apply_placement_doc_projection_snapshot(&mut scratch_exec, initial_doc_projection_cache);
         let mut http = StepHttpPort::tape(completed_in);
         let mut rng = HostRng::with_tape(host, rng_tape);
@@ -438,6 +447,10 @@ impl WasmSyncRuntime {
         }
         if let Some(new_held) = committed_held {
             *self.engine.held_citations_mut() = new_held;
+            scratch_exec.clear_evicted_reconcile_doc_ids();
+            if evicted_mid_replay {
+                scratch_exec.clear_prefetched_doc_caches();
+            }
             self.executor = Some(scratch_exec);
         }
         outcome

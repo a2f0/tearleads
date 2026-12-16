@@ -362,7 +362,16 @@ pub(crate) fn apply_placement_doc_projection_snapshot(
 ) {
     if let Some((doc_id, proj)) = snapshot {
         match proj {
-            Some(value) => exec.prime_verified_doc_projection(doc_id.clone(), value.clone()),
+            Some(value) => {
+                // `exec` is freshly cloned from the live executor, so a missing
+                // entry means a realtime hint or invalidation evicted it mid-flight.
+                let evicted_mid_replay = exec.cached_verified_doc_projection(doc_id).is_none();
+                exec.restore_verified_doc_projection_snapshot(
+                    doc_id.clone(),
+                    value.clone(),
+                    evicted_mid_replay,
+                );
+            }
             None => exec.remove_verified_doc_projection(doc_id),
         }
     }

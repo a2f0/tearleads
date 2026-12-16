@@ -18,10 +18,12 @@ use super::document_stale_heal_seal::{
     SealHealedBundleSpec, extract_doc_org_id, seal_and_sign_healed_bundle, wrap_dek_for_targets,
 };
 use super::document_stale_heal_support::{
-    VerifiedDocWrapTarget, recover_prior_document_deks, req_field,
+    VerifiedDocWrapTarget, collect_document_container_keks, recover_prior_document_deks, req_field,
 };
+use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
 use super::mutations::author::ContainerMutationAuthor;
+use super::mutations::wraps::unwrap_container_kek_path_for_mutation;
 
 pub(super) struct ParsedDocLinkState<'a> {
     pub(super) doc_state: &'a Value,
@@ -402,4 +404,27 @@ pub(super) fn build_updated_doc_projection(
         obj.insert("documentKekTargets".to_owned(), kek_targets);
     }
     updated
+}
+
+pub(super) fn collect_keks_for_link_set<C: BulkCryptoPort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
+    crypto: &C,
+    doc_proj: &Value,
+    target_proj: &Value,
+) -> Result<tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>, SyncError> {
+    let mut collected = collect_document_container_keks(
+        crypto,
+        doc_proj,
+        exec.caller_keys(),
+        exec.known_container_keks(),
+    )?;
+    if let Ok(target_keks) = unwrap_container_kek_path_for_mutation(
+        crypto,
+        target_proj,
+        exec.caller_keys(),
+        exec.known_container_keks(),
+    ) {
+        collected.extend(target_keks);
+    }
+    Ok(collected)
 }

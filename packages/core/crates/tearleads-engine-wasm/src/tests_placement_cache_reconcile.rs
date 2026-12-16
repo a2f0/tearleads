@@ -2,25 +2,31 @@
 //! eviction before 403 reconciliation, unreconciled parked-intent preservation
 //! on no-op relink, and waking owed document-lane revalidations on move cancel.
 
+use std::collections::BTreeSet;
+
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::repos::documents::record_document_create_target;
 use tearleads_client::repos::intents::LocalIntentSyncStatus;
 use tearleads_client::repos::watermarks::{
     DocumentLaneRevalidation, request_document_lane_revalidations,
 };
+use tearleads_engine::auth::derive_stable_document_id;
 
 use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::NativeCallbackHost;
-use crate::tests_intent_replay_extra::first_http_body_utf8;
+use crate::tests_intent_replay_extra::{first_http_body_utf8, upsert_synced_ctr};
 use crate::tests_intent_replay_holds::{
     MOVE_DOC_ID, MOVE_F1, MOVE_F2, MOVE_F3, assert_doc_placed_in, assert_no_placement_intent,
     deliver_container_batch, placement_intent_targets, relink_move,
     setup_placement_doc_and_folders, start_move_f1_to,
 };
+use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
     DocProjectionFixture, call_ok, deliver_http_json, find_http_effect,
 };
+use crate::tests_mutations::ROOT_ID;
 
 fn set_doc_access_hash(host: &NativeCallbackHost, doc_id: &str, hash: &str) {
     let mut storage = HostStoragePort::new(host);
@@ -171,5 +177,109 @@ fn canceling_pending_placement_move_wakes_owed_document_lane_revalidation() {
     assert!(
         body.contains(MOVE_F3),
         "expected owed container {MOVE_F3} in query body, got {body}"
+    );
+}
+
+#[test]
+fn realtime_eviction_during_move_replay_is_not_re_primed_on_park() {
+    let (host, mut state, _, _) =
+        setup_warm_cache_move_f1_to_f2("30000000-0000-4000-8000-000000000074");
+
+    // Warm cache starts replay directly at F2's container projection query.
+    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (r1, _, url1, _) = find_http_effect(&s1).expect("f2 ctr proj");
+    assert!(url1.contains("/containers/writer-projections/query"));
+
+    // Simulate a realtime Link/Unlink hint evicting MOVE_DOC_ID while r1 is in flight.
+    let evicted = BTreeSet::from([MOVE_DOC_ID.to_owned()]);
+    state
+        .sync
+        .as_mut()
+        .unwrap()
+        .executor
+        .as_mut()
+        .unwrap()
+        .evict_document_projections(&evicted);
+
+    // F2 returns 403 -> parks Denied WITHOUT reconciling to the evicted F1 snapshot,
+    // and MUST NOT re-populate either verified or prefetched caches on commit.
+    let s2 = deliver_http_json(&host, &mut state, r1, 403, &json!({ "error": "denied" }));
+    assert!(s2["pendingHttpRequestId"].is_null());
+    assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
+    let exec = state.sync.as_ref().unwrap().executor.as_ref().unwrap();
+    assert_eq!(exec.cached_verified_doc_projection(MOVE_DOC_ID), None);
+    assert!(!exec.has_prefetched_doc_projection(MOVE_DOC_ID));
+}
+
+#[test]
+fn page_one_deferred_create_retry_still_wakes_replay_when_page_two_fails() {
+    let (host, mut state, _) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    for (cid, name) in [(MOVE_F1, "F1"), (MOVE_F2, "F2"), (MOVE_F3, "F3")] {
+        upsert_synced_ctr(&host, &mut state, cid, Some(ROOT_ID), name, None);
+    }
+    let local_id = "local-deferred-p1";
+    let saved_sync = state.sync.take();
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({ "localId": local_id, "containerId": MOVE_F3, "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": "Deferred" }),
+    );
+    state.sync = saved_sync;
+    {
+        let mut storage = HostStoragePort::new(&host);
+        record_document_create_target(&mut storage, "documents", local_id, MOVE_F1).unwrap();
+        record_document_create_target(&mut storage, "documents", local_id, MOVE_F2).unwrap();
+    }
+
+    let srv_id = derive_stable_document_id(local_id);
+    state
+        .sync
+        .as_mut()
+        .unwrap()
+        .engine
+        .request_document_lane_crawl(MOVE_F1.to_owned());
+    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (r1, _, url1, _) = find_http_effect(&s1).expect("doc lane page 1");
+    assert!(url1.contains("/containers/documents/query"), "url={url1}");
+
+    // Page 1 lists the multi-target doc with hasMore=true -> defers create retry and wakes replay.
+    let page1_body = json!({
+        "results": [{
+            "laneId": format!("docs:{MOVE_F1}"),
+            "page": {
+                "items": [{
+                    "id": srv_id,
+                    "linkedContainerIds": [MOVE_F1],
+                    "currentAccessEpoch": 1,
+                    "currentAccessStateHash": "mh-p1",
+                    "effectiveAccessLevel": "admin",
+                    "updateCount": 1,
+                    "createdAt": "2026-06-01T00:00:01.000Z",
+                    "updatedAt": "2026-06-01T00:00:01.000Z"
+                }],
+                "tombstones": [],
+                "hasMore": true,
+                "nextWatermark": { "updatedAt": "2026-06-01T00:00:01.000Z", "id": srv_id }
+            }
+        }]
+    });
+    let s2 = deliver_http_json(&host, &mut state, r1, 200, &page1_body);
+    let (r2, _, url2, _) = find_http_effect(&s2).expect("doc lane page 2");
+    assert!(url2.contains("/containers/documents/query"), "url={url2}");
+
+    // Page 2 fails with 500; LocalIntents replay requested on page 1 MUST still run next!
+    let s3 = deliver_http_json(&host, &mut state, r2, 500, &json!({ "error": "boom" }));
+    let (_, _, url3, _) = find_http_effect(&s3)
+        .unwrap_or_else(|| panic!("expected LocalIntents create retry after page-2 failure: {s3}"));
+    assert!(
+        url3.contains("/containers/writer-projections/query"),
+        "expected container projection fetch for create retry, got {url3}"
+    );
+    let body3 = first_http_body_utf8(&s3);
+    assert!(
+        body3.contains(MOVE_F3),
+        "expected retry to target {MOVE_F3}, got {body3}"
     );
 }

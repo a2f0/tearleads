@@ -234,6 +234,31 @@ fn discovery_adoption_queues_move_and_protects_local_placement_from_stale_lane()
     assert_eq!(proj.container_id.as_deref(), Some("archive"));
 }
 
+fn relink_doc_move(
+    conn: &mut NativeSqliteConnection,
+    local_id: &str,
+    doc_id: &str,
+    from_cid: &str,
+    to_cid: &str,
+) -> crate::editing::RelinkDocumentResult {
+    let mut rng = TestRng(7);
+    relink_document(
+        conn,
+        &mut rng,
+        &RelinkDocumentInput {
+            local_id: Some(local_id),
+            document_id: Some(doc_id),
+            target_container_id: Some(to_cid),
+            source_container_id: None,
+            add_container_ids: &[to_cid.to_owned()],
+            remove_container_ids: &[from_cid.to_owned()],
+            replace_linked_containers: false,
+            now_iso: "2026-06-01T00:01:00.000Z",
+        },
+    )
+    .unwrap()
+}
+
 #[test]
 fn denied_placement_intent_does_not_freeze_subsequent_peer_listings() {
     let mut conn = setup_adopted_move("local-denied", "doc-denied", "intent-denied");
@@ -255,6 +280,21 @@ fn denied_placement_intent_does_not_freeze_subsequent_peer_listings() {
         .unwrap()
         .unwrap();
     assert_eq!(proj.container_id.as_deref(), Some("other"));
+
+    // Listing cleared the parked intent's stale targets so a subsequent move
+    // (other -> drafts) must NOT re-link the previously refused "archive" folder.
+    let moved = relink_doc_move(&mut conn, "local-denied", "doc-denied", "other", "drafts");
+    assert!(moved.intent_enqueued);
+    let next = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-denied")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        sorted_intent_targets(&mut conn, &next.id),
+        vec![
+            (IntentLinkOperation::Link, "drafts".to_owned()),
+            (IntentLinkOperation::Unlink, "other".to_owned()),
+        ]
+    );
 }
 
 #[test]
@@ -266,22 +306,7 @@ fn canceling_adoption_queued_move_deletes_non_replace_intent() {
             .is_some()
     );
 
-    let mut rng = TestRng(7);
-    let reverted = relink_document(
-        &mut conn,
-        &mut rng,
-        &RelinkDocumentInput {
-            local_id: Some("local-cancel"),
-            document_id: Some("doc-cancel"),
-            target_container_id: Some("drafts"),
-            source_container_id: None,
-            add_container_ids: &["drafts".to_owned()],
-            remove_container_ids: &["archive".to_owned()],
-            replace_linked_containers: false,
-            now_iso: "2026-06-01T00:01:00.000Z",
-        },
-    )
-    .unwrap();
+    let reverted = relink_doc_move(&mut conn, "local-cancel", "doc-cancel", "archive", "drafts");
     assert!(reverted.changed);
     assert!(!reverted.intent_enqueued);
     assert_eq!(reverted.primary_container_id, "drafts");

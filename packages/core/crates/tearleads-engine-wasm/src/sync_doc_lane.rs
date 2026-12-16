@@ -201,6 +201,10 @@ impl WasmSyncRuntime {
             page.lanes.drain(..).zip(entries.into_iter().zip(steps))
         {
             lane.entry = entry;
+            if step_res.is_ok() && lane.entry.outcome.deferred_create_retry {
+                self.engine.request_local_intents_replay();
+                lane.entry.outcome.deferred_create_retry = false;
+            }
             match step_res {
                 Ok(step)
                     if step.has_more && lane.entry.outcome.pages_fetched < MAX_LANE_CRAWL_PAGES =>
@@ -217,9 +221,6 @@ impl WasmSyncRuntime {
                 }
                 Ok(_) => {
                     any_succeeded = true;
-                    if lane.entry.outcome.deferred_create_retry {
-                        self.engine.request_local_intents_replay();
-                    }
                     self.enqueue_discovered_document_followups(
                         &mut storage,
                         &app_kind,

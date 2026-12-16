@@ -56,6 +56,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) verified_doc_projections: StringMap<Value>,
     pub(super) verified_container_projections: StringMap<Value>,
     pub(super) prefetched_doc_pulls: StringMap<(Option<String>, u32, DocumentSyncResponseWire)>,
+    pub(super) projection_cache_state: super::executor_caches::ProjectionCacheState,
     stats: SyncExecutorStats,
 }
 
@@ -108,6 +109,7 @@ impl DefaultSyncLaneExecutor {
             verified_doc_projections: StringMap::new(),
             verified_container_projections: StringMap::new(),
             prefetched_doc_pulls: StringMap::new(),
+            projection_cache_state: super::executor_caches::ProjectionCacheState::default(),
             stats: SyncExecutorStats::default(),
         }
     }
