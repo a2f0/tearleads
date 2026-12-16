@@ -49,56 +49,6 @@ export function createLinkSetAttachmentReuse(): LinkSetAttachmentReuse {
 }
 
 /**
- * Re-cite the previous leg's envelopes for this leg's targets. Every envelope
- * was authenticated or wrapped by this device before that leg signed it, so a
- * reuse propagates no key to a new scope; any target the previous leg did not
- * wrap returns null and the leg lists and authenticates as usual. A bind or
- * detach in between makes the API refuse with a coded 409
- * (`document_link_attachments_changed`); a content-key epoch change or a
- * re-entered retired target (the API keeps its stored wrap over the fresh one)
- * with an uncoded one. The caller re-lists once.
- */
-export function reuseCommittedBlobRewraps(input: {
-  committed: BlobRewraps;
-  documentId: string;
-  targets: readonly DocumentContentKeyTarget[];
-}): BlobRewraps | null {
-  const rewraps: BlobRewrap[] = [];
-  for (const rewrap of input.committed) {
-    const bindingIds = [
-      ...new Set(rewrap.targets.map((target) => target.bindingId)),
-    ];
-    const targets: BlobRewrap["targets"] = [];
-    for (const bindingId of bindingIds) {
-      for (const target of input.targets) {
-        const previous = rewrap.targets.find(
-          (candidate) =>
-            candidate.bindingId === bindingId &&
-            candidate.documentId === input.documentId &&
-            candidate.containerId === target.containerId &&
-            candidate.containerKeyEpochId === target.containerKeyEpochId,
-        );
-        if (!previous) return null;
-        targets.push({
-          ...previous,
-          ...target,
-          wrappingMetadata: readKeyingCanonicalJson(
-            previous.wrappingMetadata,
-            "Attachment wrap metadata",
-          ),
-        });
-      }
-    }
-    rewraps.push({
-      blobId: rewrap.blobId,
-      contentKeyEpoch: rewrap.contentKeyEpoch,
-      targets,
-    });
-  }
-  return rewraps.sort(compareBlobIds);
-}
-
-/**
  * Authenticate the existing bytes before propagating their DEK to a new scope.
  * `refreshListing` bypasses a cached listing, after the server refused a leg
  * because its attachments changed.

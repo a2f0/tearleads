@@ -15,10 +15,7 @@ import {
   processLoroRuntimeFailures,
 } from "../../../data/documents/shared/sync/loroRuntimeFailureLedger";
 import type { DocumentScope } from "../../../data/persistence/documents/records";
-import {
-  ensureDocumentTables,
-  recordCommittedSeedProgressInTransaction,
-} from "../../../data/persistence/documents/records";
+import { ensureDocumentTables } from "../../../data/persistence/documents/records";
 import {
   type DocumentSyncVerdictInput,
   type DocumentSyncVerdictOutcome,
@@ -28,10 +25,6 @@ import {
 } from "../../../data/persistence/documents/records/documentSyncVerdictPersistence";
 import { markLoroWindowsNotCountingInTransaction } from "../../../data/persistence/documents/records/loroWindowPersistence";
 import { readProcessedCursorCoveredBy } from "../../../data/persistence/documents/records/processedCursorForVersion";
-import {
-  hasWithheldProcessedCursor,
-  readSendableProcessedCursor,
-} from "../../../data/persistence/documents/records/sendableProcessedCursor";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import {
   type ExecSql,
@@ -46,81 +39,6 @@ import {
   stopCountingLoroWindows,
 } from "./loroPassWindow";
 import { reportQuietly } from "./reportQuietly";
-
-/**
- * The processed cursor a document's next pull may carry: the upper bound of
- * its last completed pull, while the persisted frontier still covers the
- * version recorded with it and every verdict behind it came from the running
- * judge. Otherwise undefined, and the pull goes by version alone.
- *
- * The content key this pass holds is no input. The running judge accepts or
- * voids an update only under the key its writer-signed envelope commits to,
- * and a pass holding another key fails at that update and records no
- * verdict for it, so every verdict behind the cursor is the one the
- * committed key gives. A cursor recorded before readers checked the commitment carries an
- * older judge and is withheld. A pass that now holds another key for an
- * epoch cannot judge those updates differently: it can only fail on the
- * epoch's updates after the cursor. `ContentKeyCommitment.tla` checks this:
- * `Fetch` and `StaleKey` change a reader's keys and leave its cursor, and
- * `VerdictsAreCanonical` holds.
- */
-export async function readProcessedCursorForSync(
-  execSql: ExecSql,
-  input: {
-    readonly documentId: string;
-    readonly frontier: string;
-    readonly scope: DocumentScope;
-  },
-): Promise<string | undefined> {
-  await ensureDocumentTables(execSql);
-  return readSendableProcessedCursor(
-    getClientSQLitePersistenceRuntime(execSql).db,
-    { ...input, judge: documentVerdictJudge() },
-  );
-}
-
-/**
- * Whether the record holds a processed cursor its next pull would withhold,
- * under `readProcessedCursorForSync`'s rules: the running judge did not
- * reach it, it names another server document, or the frontier no longer
- * covers its version. That pull judges again every update the frontier does
- * not cover, so the record owes it whatever a listing says.
- */
-export async function isProcessedCursorWithheldForSync(
-  execSql: ExecSql,
-  input: {
-    readonly documentId: string;
-    readonly frontier: string;
-    readonly scope: DocumentScope;
-  },
-): Promise<boolean> {
-  await ensureDocumentTables(execSql);
-  return hasWithheldProcessedCursor(
-    getClientSQLitePersistenceRuntime(execSql).db,
-    { ...input, judge: documentVerdictJudge() },
-  );
-}
-
-/**
- * Records the processed cursor a create's committed seed stands for, in the
- * transaction that saves the created record, after the save. The create made
- * the seed its document's only update and this device wrote it, so a
- * container listing that counts it owes no read of it. See
- * `recordCommittedSeedProgressInTransaction`.
- */
-export function recordCommittedDocumentSeedProgress(
-  transactionExecSql: ExecSql,
-  input: {
-    readonly documentId: string;
-    readonly scope: DocumentScope;
-    readonly seedUpdateId: string;
-  },
-): Promise<void> {
-  return recordCommittedSeedProgressInTransaction(
-    getClientSQLitePersistenceRuntime(transactionExecSql).db,
-    { ...input, judge: documentVerdictJudge() },
-  );
-}
 
 /**
  * The processed cursor an attachment bind or detach may carry with the
@@ -194,19 +112,6 @@ async function readRecordedImportJudgements(input: {
     },
   );
   return recordedImportJudgements(recorded);
-}
-
-/**
- * The final voids this scope recorded for a page's updates under the running
- * judge: a judge that records nothing, such as a rotation's raw-history
- * judge, keeps them void without a Loro call.
- */
-export async function readRecordedDocumentSyncVoids(input: {
-  readonly execSql: ExecSql;
-  readonly result: Pick<SyncRemoteDocumentResult, "decryptedUpdates">;
-  readonly scope: DocumentScope;
-}): Promise<ReadonlyMap<string, DocumentVoidStage>> {
-  return (await readRecordedImportJudgements(input)).knownVoids;
 }
 
 /**
@@ -420,40 +325,4 @@ export function reportDocumentSyncVoids(
       );
     }
   }
-}
-
-/**
- * Records a page's voids for a judge that keeps no cursor, such as a
- * rotation's raw-history judge, in its own serialized transaction, then
- * reports each new one while the pass is still current.
- */
-export async function recordUncursoredDocumentSyncVerdicts(input: {
-  readonly execSql: ExecSql;
-  readonly isCurrent: () => boolean;
-  readonly logError?: WorkflowRuntimeUtilInput["logError"] | undefined;
-  readonly scope: DocumentScope;
-  readonly synced: SyncRemoteDocumentResult;
-}): Promise<void> {
-  const { synced } = input;
-  if (synced.voidedUpdates.length === 0 && synced.decryptedUpdates.length === 0)
-    return;
-  await ensureDocumentTables(input.execSql);
-  const outcome = await runSerializedSqlMutation(
-    input.execSql,
-    (lockedExecSql) =>
-      getClientSQLitePersistenceRuntime(lockedExecSql).guardedTransaction(
-        (tx) =>
-          recordDocumentSyncVerdictsInTransaction(
-            tx,
-            documentSyncVerdictInput({
-              advancesCursor: false,
-              scope: input.scope,
-              synced,
-            }),
-          ),
-        input.isCurrent,
-      ),
-  );
-  if (!outcome.committed || !outcome.result || !input.isCurrent()) return;
-  reportDocumentSyncVoids(input.logError, synced, outcome.result);
 }

@@ -9,12 +9,10 @@ import {
 } from "../../../data/documents/shared/sync/loroLifetime";
 import type { LoroRuntimeAttempts } from "../../../data/documents/shared/sync/loroRuntimeFailureLedger";
 import {
-  type LoroIsolation,
   type LoroWindowKind,
   loroIsolationPageLimit,
   loroWindowClearsAttempts,
   loroWindowCounts,
-  transitionLoroIsolation,
 } from "../../../data/documents/shared/sync/loroWindowMachine";
 import type { DocumentScope } from "../../../data/persistence/documents/records";
 import { clearSurvivedLoroAttemptsInTransaction } from "../../../data/persistence/documents/records/documentSyncVerdictPersistence";
@@ -22,7 +20,6 @@ import {
   deleteOwnLoroWindowInTransaction,
   markLoroWindowsNotCountingInTransaction,
   readLoroIsolation,
-  writeLoroIsolationInTransaction,
   writeLoroWindowInTransaction,
 } from "../../../data/persistence/documents/records/loroWindowPersistence";
 import {
@@ -273,34 +270,6 @@ export function noteDocumentSyncLoroWindowVerdicts(
 }
 
 /**
- * Runs the page's Loro work after its judge, such as a live import or a
- * rebuild. Work that throws ends the window uncleanly: it clears none of
- * the attempts counted toward the updates it read, even those the judge
- * read and survived.
- */
-export function runDocumentSyncLoroWork<T>(
-  window: DocumentSyncLoroWindow,
-  work: () => T,
-): T {
-  try {
-    return work();
-  } catch (error) {
-    noteDocumentSyncLoroWorkFailed(window);
-    throw error;
-  }
-}
-
-/**
- * Notes that the page's Loro work, or the save of its result, ended in a
- * throw: the window's close then clears no attempt of the updates it read.
- */
-export function noteDocumentSyncLoroWorkFailed(
-  window: DocumentSyncLoroWindow,
-): void {
-  window.held?.survived.clear();
-}
-
-/**
  * After a Loro runtime failure no update recorded, this lifetime's windows
  * count nothing more. A counted failure does the same in the transaction
  * that records it (`recordDocumentSyncRuntimeFailures`).
@@ -315,51 +284,6 @@ export async function stopCountingLoroWindows(
       () => true,
     ),
   );
-}
-
-/**
- * Closes the pass's window in the transaction that saves the page, clears
- * the attempts counted toward the updates it read and survived, and clears
- * the suspects the page passed (accepted or voided, not held or deferred); a
- * completed pull clears them all. A save with no window still clears the
- * suspects it passed.
- */
-export async function closeDocumentSyncLoroWindowInTransaction(
-  transactionExecSql: ExecSql,
-  input: {
-    readonly documentId: string;
-    readonly scope: DocumentScope;
-    readonly synced: Pick<
-      SyncRemoteDocumentResult,
-      | "decryptedUpdates"
-      | "hasHeldPull"
-      | "hasIncompletePull"
-      | "response"
-      | "voidedUpdates"
-    >;
-    readonly window: DocumentSyncLoroWindow | null;
-  },
-): Promise<void> {
-  const { synced } = input;
-  const db = getClientSQLitePersistenceRuntime(transactionExecSql).db;
-  const held = input.window?.held;
-  if (held) await closeHeldWindowInTransaction(db, held);
-  const isolation = await readLoroIsolation(db, input.scope);
-  if (isolation.status === "free") return;
-  const next: LoroIsolation = transitionLoroIsolation(isolation, {
-    type: "pageCommitted",
-    documentId: input.documentId,
-    // A held or deferred page is handed on as if complete; it is not.
-    pullCompleted:
-      !synced.response.pullPage.hasMore &&
-      !synced.hasHeldPull &&
-      !synced.hasIncompletePull,
-    passedUpdateIds: [
-      ...synced.decryptedUpdates.map((update) => update.id),
-      ...synced.voidedUpdates.map((voided) => voided.updateId),
-    ],
-  });
-  await writeLoroIsolationInTransaction(db, input.scope, next);
 }
 
 /** Deletes the window's row and clears the attempts of what it survived. */
@@ -386,7 +310,7 @@ async function closeHeldWindowInTransaction(
  * marker standing, so its death isolates that row's updates instead of
  * counting them.
  */
-export async function settleDocumentSyncLoroWindow(
+async function settleDocumentSyncLoroWindow(
   window: DocumentSyncLoroWindow,
   committedTo: ExecSql | null,
 ): Promise<void> {

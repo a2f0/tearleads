@@ -96,9 +96,7 @@ export function deriveDocumentLinkSetTargetState(input: {
   };
 }
 
-export function assertDocumentLinkTargetCapacity(
-  currentTargetCount: number,
-): void {
+function assertDocumentLinkTargetCapacity(currentTargetCount: number): void {
   if (currentTargetCount >= MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS) {
     throw new RangeError(
       `A document cannot be linked to more than ${MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS} containers`,
@@ -106,7 +104,7 @@ export function assertDocumentLinkTargetCapacity(
   }
 }
 
-export function assertDocumentLinkAuthorizationPathCapacity(
+function assertDocumentLinkAuthorizationPathCapacity(
   currentPathLengths: readonly number[],
   targetPathLength: number,
 ): void {

@@ -1,5 +1,4 @@
 import { deriveDocumentContentKeyCommitment } from "@tearleads/crypto";
-import { importContentKeyMaterial } from "../contentRecordKeys";
 
 /**
  * Commits to a document's content key for one epoch without revealing it.
@@ -8,24 +7,6 @@ import { importContentKeyMaterial } from "../contentRecordKeys";
  * derivation.
  */
 export { deriveDocumentContentKeyCommitment };
-
-/** A content key ready to encrypt or decrypt, with the commitment it signs. */
-export interface DocumentContentKey {
-  readonly commitment: string;
-  readonly material: CryptoKey;
-}
-
-export async function openDocumentContentKey(input: {
-  readonly contentKey: Uint8Array;
-  readonly contentKeyEpoch: number;
-  readonly documentId: string;
-}): Promise<DocumentContentKey> {
-  const [commitment, material] = await Promise.all([
-    deriveDocumentContentKeyCommitment(input),
-    importContentKeyMaterial(input.contentKey),
-  ]);
-  return { commitment, material };
-}
 
 /** Raised when an unwrapped key is not the one its epoch committed to. */
 export class DocumentContentKeyCommitmentError extends Error {

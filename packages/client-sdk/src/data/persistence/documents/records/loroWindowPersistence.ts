@@ -1,9 +1,8 @@
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   LORO_ISOLATION_FREE,
   type LoroIsolation,
   type LoroWindow,
-  type LoroWindowKind,
   loroWindowTakesScopeRow,
 } from "../../../documents/shared/sync/loroWindowMachine";
 import {
@@ -16,17 +15,6 @@ import type { DocumentScope } from "./documentPersistenceTypes";
 
 // One bind names the app kind; the rest carry local ids.
 const LOCAL_IDS_PER_STATEMENT = sqliteRowsPerStatement(1, 1);
-const LORO_WINDOW_KINDS: Readonly<Record<LoroWindowKind, LoroWindowKind>> = {
-  history: "history",
-  read: "read",
-};
-
-/** The stored kind, when this build knows it. */
-function storedWindowKind(kind: string): LoroWindowKind | null {
-  return (
-    Object.values(LORO_WINDOW_KINDS).find((known) => known === kind) ?? null
-  );
-}
 
 function windowScope(scope: DocumentScope) {
   return and(
@@ -51,34 +39,6 @@ function stringArray(json: string): readonly string[] {
   } catch {
     return [];
   }
-}
-
-/** The windows other lifetimes hold open on this scope. */
-export async function readForeignLoroWindows(
-  db: Pick<ClientSQLiteTransactionScope, "select">,
-  scope: DocumentScope,
-  lifetimeId: string,
-): Promise<LoroWindow[]> {
-  const rows = await db
-    .select()
-    .from(documentLoroWindows)
-    .where(
-      and(windowScope(scope), ne(documentLoroWindows.lifetimeId, lifetimeId)),
-    )
-    .all();
-  return rows.map((row) => {
-    const kind = storedWindowKind(row.kind);
-    return {
-      // A kind this build does not know counts toward nothing, update or
-      // rotation: its death only isolates the window's updates.
-      counts: row.counts === 1 && kind !== null,
-      documentId: row.documentId,
-      judge: row.judge,
-      kind: kind ?? "read",
-      lifetimeId: row.lifetimeId,
-      updateIds: stringArray(row.updateIds),
-    };
-  });
 }
 
 /**
@@ -145,35 +105,6 @@ export async function deleteOwnLoroWindowInTransaction(
     .run();
 }
 
-/** Deletes an ended lifetime's window on the scope; true when it was there. */
-export async function deleteLoroWindowInTransaction(
-  tx: Pick<ClientSQLiteTransactionScope, "delete">,
-  scope: DocumentScope,
-  lifetimeId: string,
-): Promise<boolean> {
-  const deleted = await tx
-    .delete(documentLoroWindows)
-    .where(
-      and(windowScope(scope), eq(documentLoroWindows.lifetimeId, lifetimeId)),
-    )
-    .returning({ lifetimeId: documentLoroWindows.lifetimeId });
-  return deleted.length > 0;
-}
-
-/** The lifetimes among `lifetimeIds` still holding a window on any scope. */
-export async function readLifetimesWithWindows(
-  db: Pick<ClientSQLiteTransactionScope, "selectDistinct">,
-  lifetimeIds: readonly string[],
-): Promise<ReadonlySet<string>> {
-  if (lifetimeIds.length === 0) return new Set();
-  const rows = await db
-    .selectDistinct({ lifetimeId: documentLoroWindows.lifetimeId })
-    .from(documentLoroWindows)
-    .where(inArray(documentLoroWindows.lifetimeId, [...lifetimeIds]))
-    .all();
-  return new Set(rows.map((row) => row.lifetimeId));
-}
-
 /**
  * This lifetime's open windows count nothing more: after a Loro runtime
  * failure it counted, or once another of its windows opens beside them.
@@ -203,29 +134,6 @@ export async function readLoroIsolation(
   return row && suspects.length > 0
     ? { status: "isolating", documentId: row.documentId, suspects }
     : LORO_ISOLATION_FREE;
-}
-
-export async function writeLoroIsolationInTransaction(
-  tx: Pick<ClientSQLiteTransactionScope, "delete" | "insert">,
-  scope: DocumentScope,
-  state: LoroIsolation,
-): Promise<void> {
-  if (state.status === "free") {
-    await tx.delete(documentLoroIsolation).where(isolationScope(scope)).run();
-    return;
-  }
-  const values = {
-    documentId: state.documentId,
-    suspects: JSON.stringify(state.suspects),
-  };
-  await tx
-    .insert(documentLoroIsolation)
-    .values({ ...values, appKind: scope.appKind, localId: scope.localId })
-    .onConflictDoUpdate({
-      set: values,
-      target: [documentLoroIsolation.appKind, documentLoroIsolation.localId],
-    })
-    .run();
 }
 
 /** Drops the windows and isolation of deleted or rebound scopes. */

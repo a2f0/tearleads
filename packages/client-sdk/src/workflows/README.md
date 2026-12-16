@@ -75,7 +75,7 @@ without submitting unreadable work.
 | --- | --- | --- |
 | `blobs` | Platform runtime | Encrypted blob upload, hydration, decryption, and local byte-store helpers. |
 | `containers` | Platform runtime | Container mutation planning, remote operations via [`ContainerMutationService`](containers/containerMutationService.ts) (create/share/move/revoke/rekey; one per runtime snapshot), and KEK-history recovery: [`rebuildKeyringEntriesFromLog`](../data/documents/shared/containerKek/keyringLogWalk.ts) walks the kek-log bridge chain, [`recoverKeyringEntryFromWraps`](../data/documents/shared/containerKek/keyringRebuild.ts) recovers a severed epoch from a retained envelope, and `rekeyRemoteContainer` with `keyringEntriesOverride` seals the repaired keyring once ids match verified lineage (outdated overrides throw [`ContainerKeyringOverrideStaleError`](containers/child/rekey/keyringOverrideLineage.ts)). Principal rotations rematerialize group grants against the current head, wrapping only the current epoch (`principal-key-unreachable` for older epochs). Rotations refused with `container_descendant_rekeys_required` resubmit once carrying named descendant rekeys, signed parent-first; a share repairs a lazily stale chain first. [`classifyContainerWriteRefusal`](containers/writeRefusal.ts) separates retryable [`ContainerKekRepairRequiredError`](../data/documents/shared/containerKek/containerKekCurrency.ts) from [`ContainerKekRepairInaccessibleError`](../data/documents/shared/containerKek/containerKekCurrency.ts) and [`ContainerAuthorAccessError`](../data/containers/shared/authorAccess.ts). Local depth violations throw [`ContainerPathTooDeepError`](../data/containers/shared/containerPathLimits.ts) (`container_path_too_deep`); server depth or [`ContainerCarriedRekeyLimitError`](../data/containers/shared/containerPathLimits.ts) (`container_carried_rekey_limit_reached`) refusals abandon queued container moves. |
-| `documents` | Platform runtime | Document creation, persistence, sync (including the headless `RemoteDocumentService.syncRemoteDocument` boundary, a service bound to one runtime snapshot's API client, executor, encapsulation secret key, and `isRemoteSyncBlocked`: require `validateIncomingUpdates`, normally backed by [`validateDocumentSyncUpdateImports`](../data/documents/shared/sync/documentSyncImportVerdicts.ts), before durably applying a page; the pass fails when it returns no verdicts (it returns [`DocumentSyncImportVerdicts`](../data/documents/shared/sync/documentUpdateVerdict.ts): the updates to void, which the pass skips and reports in `voidedUpdates`; the updates it deferred once its per-page rebuild budget was spent, which the pass leaves unapplied and pulls again by setting `hasIncompletePull` with no continuation; and, behind a Loro runtime failure (`runtimeFailures`, counted toward three process lifetimes), the held updates, which the pass leaves unapplied and reports with `hasHeldPull` and no continuation and no immediate pass; `knownVoids` maps updates this device already voided under the same judge and key to their void stage, and they stay void without a Loro call, while `runtimeAttempts` carries unsettled runtime failures; a caller that must apply every update fails on any void or unjudged update with [`assertNoVoidedDocumentSyncUpdates`](../data/documents/shared/sync/documentUpdateVerdict.ts), which returns the verdicts); repair ancestor KEKs parent-first before writes, using `rekeyContainer` for bounded prefixes beyond the inline limit; abandon as `inaccessible`, keeping the writes queued, when the stale ancestor is one the writer cannot re-key; `buildContainerRekeys` can override this planning; stale-policy retries rebuild signed material; schedule another bounded pass for `hasDeferredPendingUpdates` or `hasIncompletePull`; and use [`readPullContinuation(result.response)`](../data/documents/shared/sync/syncPagination.ts) as the next `pullContinuation`; built-in stores persist it), projection keys, document link-set helpers, local orphan/blob maintenance, and the discard-to-shell escape hatch for documents whose queued writes can never sync. |
+| `documents` | Platform runtime | Document creation, persistence, projection keys, document link-set helpers, local orphan/blob maintenance, history change and raw-history error contracts ([`documentHistoryChange.ts`](documents/history/documentHistoryChange.ts), [`documentRawHistoryError.ts`](documents/syncPlan/documentRawHistoryError.ts)), document sync trace allowlists ([`syncTrace.ts`](documents/sync/syncTrace.ts)), and the discard-to-shell escape hatch for documents whose queued writes can never sync. Remote document sync and raw history replay/verification live in the Rust client engine. |
 | `container-contents` | Platform container contracts | Container info formatting ([`containerInfo.ts`](container-contents/info/containerInfo.ts)), remote document info ([`documentInfoRemote.ts`](container-contents/info/documentInfoRemote.ts)), system-container slot derivation ([`systemSlot.ts`](container-contents/systemSlot.ts)), sync-state helpers ([`syncState.ts`](container-contents/syncState.ts)), and query/search/calendar/pending-write type contracts. [Container-view contracts](../../../../docs/developer/client-sdk/container-views.md) and product UI routes, panels, menus, and selection state belong in [`packages/app`](../../../app/). |
 | `organizations` | Platform organization administration | Transactional local directory, group-summary, group-membership, grant, policy-head, user-detail, and separately reconciled durable data-usage projections; a read-only on-device data-usage measurement; [admin-only pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots); opaque feed cursors; exact-head history from verified principal-policy storage; ID-only user membership mutations; the session user's own membership list and per-organization sync pauses, which hold a paused organization's uploads and downloads and keep its local copy until the user resumes; verified principal-policy mutation helpers; organization-scoped system-container slot helpers; sync-billing reads; direct Stripe checkout; server-authoritative native-purchase eligibility; and verified, explicitly organization-scoped native-subscription claims chosen after receipt verification by the atomic `PurchasesCapability.moveNativeSubscription` flow. Its destination-preparation callback runs outside the bounded server-claim deadline and durably replays one fresh restore organization across reloads until completion. Org Manager screens and labels belong in [`packages/app`](../../../app/). |
 | `principals` | Platform runtime | Verified online/offline policies with durable identity trust and [history recovery](../../../../docs/developer/principals/principal-history-recovery.md). |
@@ -178,20 +178,13 @@ shared canonical prefix for personal "Me" contact local IDs. Persisted remote
 and recovery IDs take precedence. See
 [document identity](../../../../docs/developer/client-sdk/public-api.md#document-identity).
 [`loadPersistedDocumentContent`](documents/historyContent.ts) returns a detached
-document for inspection.
-[`openDocumentHistory`](documents/history/documentHistory.ts),
-`readFoundingUpdate`, `verifyHistory`, and
-[`verifyDocumentHistorySnapshots`](documents/history/documentHistoryVerification.ts)
-read [history](../../../../docs/developer/client-sdk/document-history.md). Views
+document for inspection. Document history replay, founding-update reads, and raw
+history verification run in the Rust client engine
+([history](../../../../docs/developer/client-sdk/document-history.md)). Views
 displaced by a relink go read-only (`relinkedElsewhere`) until reopened.
 
-The documents facade supports client-local `historyVerification: true` reads
-via `RemoteDocumentService.syncRemoteDocument`. Consumers must start at a null
-version vector, send no writes, validate each bounded page in scratch state,
-and publish only after the retained frontier validates. History verification
-and founding-update inspection are the reference consumers; ordinary sync omits
-the flag. Callers can handle
-[`DocumentRawHistoryUnavailableError`](documents/syncPlan/syncContentKeys.ts)
+Callers can handle
+[`DocumentRawHistoryUnavailableError`](documents/syncPlan/documentRawHistoryError.ts)
 by its stable code and numeric epoch without parsing an integrity message.
 
 Hosts creating `.env` file documents use the SDK-owned `ENV_FILE_*` kind and
@@ -235,12 +228,7 @@ removed;
 [`reclaimDocumentOrphanBlobs(runtime, persistence)`](documents/attachments/orphanBlobReclaims.ts)
 awaits the run. An adapter that implements the optional `installPeerRebase` lets
 the document store recover from a peer or dependency refusal by a rebase onto a
-fresh peer or a relay of lost operations; else the refusal is terminal. A host's
-own [`DocumentPeerRebaser`](documents/sync/remoteDocumentSyncPass.ts) receives
-the refusal as a
-[`PeerRefusal`](../data/documents/shared/sync/peerRefusalRecovery.ts), whose
-`kind` is a
-[`PeerRefusalKind`](../data/documents/shared/sync/peerRefusalRecovery.ts).
+fresh peer or a relay of lost operations; else the refusal is terminal.
 
 ### Deferred initial update
 
@@ -264,9 +252,9 @@ and [`stillCurrent` admission](../../../../docs/developer/client-sdk/public-api.
 
 ### Runtime restart
 
-[`prepareRuntimeRestart`](documents/sync/runtimeRestart.ts) drains Loro read
-windows before a host's reload. See
-[runtime restart](../../../../docs/developer/client-sdk/runtime-behavior.md#runtime-restart).
+Loro read-window draining before a host's reload runs inside the Rust client
+engine
+([runtime restart](../../../../docs/developer/client-sdk/runtime-behavior.md#runtime-restart)).
 
 ### Persistence notifications
 
@@ -311,16 +299,14 @@ never admitted by the purge.
 
 ## Sync
 
-The `sync` facade exposes read-only snapshots of the scope's coordinator lanes
-([`getDomainSyncCoordinatorSnapshot`](../data/sync/syncCoordinator.ts),
-[`subscribeToDomainSyncCoordinator`](../data/sync/syncCoordinator.ts)) and
-finished downloads, newest first, recorded whether or not a view is open
+The sync contracts expose finished downloads, newest first, recorded whether or
+not a view is open
 ([`getDomainDownloadHistorySnapshot`](../data/sync/downloadHistory.ts),
 [`subscribeToDomainDownloadHistory`](../data/sync/downloadHistory.ts),
 [`clearDomainDownloadHistory`](../data/sync/downloadHistory.ts)), for host
 diagnostics and UI that must not touch coordinator internals or policy.
-[`getOrCreateDomainDownloadHistory`](../data/sync/downloadHistory.ts) mirrors
-[`getOrCreateDomainSyncCoordinator`](../data/sync/syncCoordinator.ts), and
+[`getOrCreateDomainDownloadHistory`](../data/sync/downloadHistory.ts) tracks
+per-scope download history, and
 [`getRuntimePeerSeed`](../data/sync/crdtPeerSeed.ts) supplies the device-scoped
 CRDT peer seed shared between document stores and co-located Rust engine hosts,
 and [`rotateRuntimePeerSeed`](../data/sync/crdtPeerSeed.ts) rotates it whenever

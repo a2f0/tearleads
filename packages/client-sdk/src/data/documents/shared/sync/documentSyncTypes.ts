@@ -1,51 +1,14 @@
-import type {
-  ContainerManifestRef,
-  DocumentSyncRequest,
-} from "@tearleads/validators/request";
+import type { DocumentSyncRequest } from "@tearleads/validators/request";
 import type {
   AccessManifestBundleWireResponse,
   DocumentContentKeyBundleResponse,
   DocumentKekTargetsResponse,
-  DocumentPurgeProofResponse,
   DocumentSyncResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
-import type { ContainerRekeyApi } from "../../../containers/shared/types";
 import type { DocumentWriterProjectionAuthorization as WriterAuthorization } from "../../../keyingProjectionVerification";
-import type { DocumentDekLogApi } from "../documentDek";
-import type {
-  DocumentCreateAuthor,
-  DocumentSyncRequestResultOptions,
-  PersistedDocumentSyncState,
-} from "../types";
-import type {
-  DocumentSyncImportVerdicts,
-  VoidedDocumentSyncUpdate,
-} from "./documentUpdateVerdict";
-import type { DocumentSyncSubmitFailure } from "./syncSubmitFailure";
-
-export interface DocumentSyncPreparedUpdate {
-  ciphertextHash: string;
-  contentRecordId?: string | undefined;
-  /** The ops the update depends on, decoded from its bytes and signed. */
-  dependencyVersionVector: string;
-  encryptedData: string;
-  id: string;
-  metadataHash: string;
-  partialEndVersionVector: string;
-  partialStartVersionVector: string;
-  plaintextHash: string;
-  signedAt?: string | undefined;
-}
-
-export interface DocumentEncryptedPendingUpdate {
-  contentRecordId: string;
-  dependencyVersionVector: string;
-  encryptedData: string;
-  metadataHash: string;
-  ciphertextHash: string;
-  plaintextHash: string;
-}
+import type { PersistedDocumentSyncState } from "../types";
+import type { VoidedDocumentSyncUpdate } from "./documentUpdateVerdict";
 
 export interface DecryptedDocumentSyncUpdate {
   /** The ops its writer signed it as depending on; the judge checks them. */
@@ -54,37 +17,6 @@ export interface DecryptedDocumentSyncUpdate {
   partialEndVersionVector: string;
   partialStartVersionVector: string;
   updateData: Uint8Array;
-}
-
-export interface BuildDocumentSyncPlanInput {
-  author: DocumentCreateAuthor;
-  authorizingContainerPathRefs?: readonly (readonly ContainerManifestRef[])[];
-  containerRekeys?: DocumentSyncRequest["containerRekeys"];
-  contentKeyBundle: DocumentContentKeyBundleResponse;
-  documentId?: string | undefined;
-  documentKekTargets: DocumentKekTargetsResponse;
-  documentManifest: AccessManifestBundleWireResponse;
-  /** Client-local read-only full-history verification mode (not sent on wire). */
-  historyVerification?: boolean | undefined;
-  /**
-   * True only when this sync opens a new content-key epoch (stale-bundle heal)
-   * and must submit `signedBundle`, `predecessorBridge`, and `sealedKeyring`.
-   * Ordinary same-epoch sync writes omit those write-once artifacts.
-   */
-  includeEpochOpeningArtifacts?: boolean | undefined;
-  inlineRekeyCommitId?: string | undefined;
-  localVersionVector: string | null;
-  maxPageUpdates?: number | undefined;
-  minLsn?: string | undefined;
-  outgoingUpdates?: readonly DocumentSyncPreparedUpdate[] | undefined;
-  /**
-   * The last update a completed pull reached, sent only with the version it
-   * was recorded with; see `processedCursor.ts`. A history-verification request
-   * or one without a version vector omits it.
-   */
-  processedThroughUpdateId?: string | undefined;
-  pullCursor?: string | undefined;
-  signedAt?: string | undefined;
 }
 
 export interface DocumentSyncPlan {
@@ -102,29 +34,6 @@ export interface DocumentSyncPlan {
   request: DocumentSyncRequest;
   sourceContentKeyBundle: DocumentContentKeyBundleResponse;
 }
-
-export interface MaterializedDocumentSyncPlan {
-  contentKey: Uint8Array;
-  /**
-   * True when the plan carries a re-wrapped content-key bundle at the next
-   * epoch to heal a stale bundle (a linked container's KEK rotated under it).
-   * On submit success the caller must evict this document's cached writer
-   * projection so later passes see the healed state instead of re-healing.
-   */
-  healedStaleContentKeyBundle: boolean;
-  plan: DocumentSyncPlan;
-  writerProjection: DocumentWriterProjectionResponse;
-}
-
-/**
- * Judges a page's decrypted updates against the reader's document, normally
- * with `validateDocumentSyncUpdateImports`, which also checks each payload
- * against its signed span. A validator must return verdicts: the pass fails
- * when it returns anything else.
- */
-export type IncomingDocumentSyncUpdateValidator = (
-  result: Pick<SyncRemoteDocumentResult, "decryptedUpdates" | "response">,
-) => DocumentSyncImportVerdicts | Promise<DocumentSyncImportVerdicts>;
 
 export interface SyncRemoteDocumentResult {
   contentKey: Uint8Array;
@@ -162,53 +71,4 @@ export interface SyncRemoteDocumentResult {
    */
   voidedUpdates: readonly VoidedDocumentSyncUpdate[];
   writerProjection?: DocumentWriterProjectionResponse | undefined;
-}
-
-export interface DocumentSyncApi extends Partial<DocumentDekLogApi> {
-  rekeyContainer: ContainerRekeyApi["rekeyContainer"];
-  /**
-   * Optional status-bearing rekey. Present on the real client; an adapter that
-   * omits it still repairs, but a permanent refusal cannot then be told from a
-   * transient one and is reported as a plain abandon.
-   */
-  rekeyContainerResult?: ContainerRekeyApi["rekeyContainerResult"];
-  /**
-   * Optional. A repair that must carry descendant rekeys reads each one's
-   * projection; without this such a repair is refused and the pass abandons.
-   */
-  getContainerWriterProjection?: ContainerRekeyApi["getContainerWriterProjection"];
-  clearWriterProjectionCaches?(): void;
-  evictDocumentWriterProjection?(documentId: string): void;
-  holdDocumentPullBatchSlot?(): () => void;
-  getDocumentPurgeProof?(
-    documentId: string,
-    options?: {
-      readonly documentCheckpointManifestHash?: string;
-    },
-    requestOptions?: DocumentSyncRequestResultOptions,
-  ): Promise<DocumentPurgeProofResponse | null>;
-  getDocumentWriterProjection(
-    documentId: string,
-  ): Promise<DocumentWriterProjectionResponse | null>;
-  getDocumentWriterProjectionResult(
-    documentId: string,
-    options?: DocumentSyncRequestResultOptions | undefined,
-  ): Promise<
-    | {
-        readonly data: DocumentWriterProjectionResponse;
-        readonly ok: true;
-      }
-    | DocumentSyncSubmitFailure
-  >;
-  syncDocumentResult(
-    documentId: string,
-    input: DocumentSyncRequest,
-    options?: DocumentSyncRequestResultOptions,
-  ): Promise<
-    | {
-        readonly data: DocumentSyncResponse;
-        readonly ok: true;
-      }
-    | DocumentSyncSubmitFailure
-  >;
 }

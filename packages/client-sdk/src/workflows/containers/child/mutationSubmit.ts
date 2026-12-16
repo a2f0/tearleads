@@ -73,7 +73,7 @@ export async function submitContainerRotation(input: {
  * signing. A second refusal means the tree moved underneath, and the caller's
  * own retry starts from a fresh projection.
  */
-export async function submitRotationCarryingDescendants(input: {
+async function submitRotationCarryingDescendants(input: {
   carriedRekeys?: CarriedRekeys | undefined;
   stillCurrent?: (() => boolean) | undefined;
   submit: (

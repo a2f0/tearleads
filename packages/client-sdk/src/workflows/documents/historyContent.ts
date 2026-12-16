@@ -8,8 +8,6 @@ import {
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import { getScopedPeerSeed } from "../../data/sync/crdtPeerSeed";
 
-export { importDocumentHistoryTailUpdates };
-
 /** Merge the latest durable checkpoint and tail into an already-live pane. */
 export async function mergePersistedDocumentHistory(input: {
   doc: Parameters<typeof importSnapshot>[0];

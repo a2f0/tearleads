@@ -9,7 +9,7 @@ import {
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
-import { loadPersistedDocumentContent } from "../../../workflows/documents";
+import { loadPersistedDocumentContent } from "../../../workflows/documents/historyContent";
 
 const LOCAL_ID = "self-contact";
 
