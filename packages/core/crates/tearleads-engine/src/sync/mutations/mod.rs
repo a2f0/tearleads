@@ -29,6 +29,7 @@ mod plan_move_recite;
 mod plan_rekey;
 mod plan_revoke;
 mod plan_share;
+mod projection_citations;
 mod projection_replay;
 /// Cryptographic verification of container and document writer projections.
 pub mod projection_verify;

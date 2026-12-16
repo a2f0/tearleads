@@ -111,14 +111,20 @@ tier_demo_hostname() { [ "$1" = prod ] && printf demo.example.test || printf dem
   write("packages/app-web/package.json", "{}");
   write("packages/website/package.json", "{}");
   write(
-    "packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts",
-    `export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = { name: "baseline", version: 1 };
-export const localSchemaMigrations = [{ name: "step_two", version: 2 }];
-export function assertLocalSchemaMigrations() {}\n`,
+    "packages/core/crates/tearleads-client/src/persistence/migrations.rs",
+    `pub const LOCAL_SCHEMA_BASELINE_VERSION: u32 = 1;
+pub const LOCAL_SCHEMA_BASELINE_NAME: &str = "baseline";\n`,
   );
   write(
-    "packages/client-sdk/src/data/sqlite/schema/users.ts",
-    "export const usersTable = {};\n",
+    "packages/core/crates/tearleads-client/src/schema/migrations_registry.rs",
+    `pub const CANONICAL_LOCAL_SCHEMA_MIGRATIONS: &[LocalMigrationSpec] = &[
+  LocalMigrationSpec { version: 2, name: "step_two" },
+];
+pub const LOCAL_SCHEMA_LATEST_VERSION: u32 = 2;\n`,
+  );
+  write(
+    "packages/core/crates/tearleads-client/src/schema/tables/users.rs",
+    'pub const USERS_DDL: &str = "";\n',
   );
   write(
     "packages/client-sdk/src/data/backup/backupConstants.ts",
@@ -129,8 +135,13 @@ export function assertLocalSchemaMigrations() {}\n`,
     'if (version !== BACKUP_FORMAT_VERSION) { throw new Error("unsupported"); }\n',
   );
   write(
-    "packages/client-sdk/src/data/backup/backupChunkValidation.ts",
-    'if (readProperty(manifest, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("unsupported"); }\n',
+    "packages/core/crates/tearleads-client/src/backup/header.rs",
+    `pub const BACKUP_FORMAT_VERSION: u16 = 19;
+if version != BACKUP_FORMAT_VERSION { return Err("unsupported"); }\n`,
+  );
+  write(
+    "packages/core/crates/tearleads-engine/src/backup/decoder_chunks.rs",
+    'if req_u64(&map, "version", "Backup manifest")? != u64::from(BACKUP_FORMAT_VERSION) { return Err("unsupported"); }\n',
   );
   const folder = "packages/api-shared/drizzle";
   const tables = [

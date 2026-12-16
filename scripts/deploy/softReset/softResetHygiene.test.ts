@@ -43,11 +43,13 @@ test("audit validates the shipped API, client SQLite, and backup modules without
   try {
     for (const rel of [
       "packages/api-shared/drizzle",
-      "packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts",
-      "packages/client-sdk/src/data/sqlite/schema",
+      "packages/core/crates/tearleads-client/src/persistence/migrations.rs",
+      "packages/core/crates/tearleads-client/src/schema/migrations_registry.rs",
+      "packages/core/crates/tearleads-client/src/schema/tables",
       "packages/client-sdk/src/data/backup/backupConstants.ts",
       "packages/client-sdk/src/data/backup/backupFileHeader.ts",
-      "packages/client-sdk/src/data/backup/backupChunkValidation.ts",
+      "packages/core/crates/tearleads-client/src/backup/header.rs",
+      "packages/core/crates/tearleads-engine/src/backup/decoder_chunks.rs",
     ]) {
       rmSync(join(f.repo, rel), { recursive: true, force: true });
       cpSync(join(repoRoot, rel), join(f.repo, rel), { recursive: true });
@@ -129,7 +131,7 @@ test("hygiene fails closed on missing modules, broken SQLite ledgers, shims, and
     rmSync(
       join(
         f.repo,
-        "packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts",
+        "packages/core/crates/tearleads-client/src/schema/migrations_registry.rs",
       ),
     );
     expect(() => checkResetHygiene(f.repo)).toThrow(
@@ -137,37 +139,40 @@ test("hygiene fails closed on missing modules, broken SQLite ledgers, shims, and
     );
 
     f.write(
-      "packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts",
-      `export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = { name: "baseline", version: 1 };
-export const localSchemaMigrations = [{ name: "step_two", version: 3 }];
-export function assertLocalSchemaMigrations() {}`,
+      "packages/core/crates/tearleads-client/src/schema/migrations_registry.rs",
+      `pub const CANONICAL_LOCAL_SCHEMA_MIGRATIONS: &[LocalMigrationSpec] = &[
+  LocalMigrationSpec { version: 3, name: "step_two" },
+];
+pub const LOCAL_SCHEMA_LATEST_VERSION: u32 = 3;`,
     );
     expect(() => checkResetHygiene(f.repo)).toThrow("expected 2");
 
     f.write(
-      "packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts",
-      `export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = { name: "baseline", version: 1 };
-export const localSchemaMigrations = [
+      "packages/core/crates/tearleads-client/src/schema/migrations_registry.rs",
+      `pub const CANONICAL_LOCAL_SCHEMA_MIGRATIONS: &[LocalMigrationSpec] = &[
   // version: 99 in a comment
-  { name: "step_two", version: 2 },
+  LocalMigrationSpec { version: 2, name: "step_two" },
 ];
-export function assertLocalSchemaMigrations() {}`,
+pub const LOCAL_SCHEMA_LATEST_VERSION: u32 = 2;`,
     );
     f.write(
-      "packages/client-sdk/src/data/sqlite/schema/goodTable.ts",
-      "// migrate(execSql) in comment is ignored\nexport const table = {};",
+      "packages/core/crates/tearleads-client/src/schema/tables/good_table.rs",
+      '// fn migrate() in comment is ignored\npub const TABLE_DDL: &str = "";',
     );
     expect(checkResetHygiene(f.repo).localSchemaVersion).toBe(2);
 
     f.write(
-      "packages/client-sdk/src/data/sqlite/schema/badTable.ts",
-      "export const table = { migrate(execSql: unknown) { return execSql; } };",
+      "packages/core/crates/tearleads-client/src/schema/tables/bad_table.rs",
+      "pub fn migrate() {}",
     );
     expect(() => checkResetHygiene(f.repo)).toThrow(
       "Unledgered SQLite table migrate shim",
     );
     rmSync(
-      join(f.repo, "packages/client-sdk/src/data/sqlite/schema/badTable.ts"),
+      join(
+        f.repo,
+        "packages/core/crates/tearleads-client/src/schema/tables/bad_table.rs",
+      ),
     );
 
     f.write(
@@ -179,21 +184,25 @@ export function assertLocalSchemaMigrations() {}`,
       'if (version !== BACKUP_FORMAT_VERSION) { throw new Error("no"); }\n',
     );
     f.write(
-      "packages/client-sdk/src/data/backup/backupChunkValidation.ts",
-      `if (
-  readProperty(
-    manifest,
-    "version",
-  ) !== BACKUP_FORMAT_VERSION
-) { throw new Error("no"); }`,
+      "packages/core/crates/tearleads-client/src/backup/header.rs",
+      `pub const BACKUP_FORMAT_VERSION: u16 = 19;
+if version != BACKUP_FORMAT_VERSION { return Err("no"); }\n`,
+    );
+    f.write(
+      "packages/core/crates/tearleads-engine/src/backup/decoder_chunks.rs",
+      `if req_u64(
+  &map,
+  "version",
+  "Backup manifest",
+)? != u64::from(BACKUP_FORMAT_VERSION) { return Err("no"); }`,
     );
     expect(checkResetHygiene(f.repo).backupFormatVersion).toBe(19);
 
     f.write(
-      "packages/client-sdk/src/data/backup/backupChunkValidation.ts",
-      `const v = readProperty(manifest, "version");
-if (v < BACKUP_FORMAT_VERSION) { convertLegacy(); }
-if (readProperty(manifest, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("no"); }`,
+      "packages/core/crates/tearleads-engine/src/backup/decoder_chunks.rs",
+      `let v = req_u64(&map, "version", "Backup manifest")?;
+if v < u64::from(BACKUP_FORMAT_VERSION) { convert_legacy(); }
+if req_u64(&map, "version", "Backup manifest")? != u64::from(BACKUP_FORMAT_VERSION) { return Err("no"); }`,
     );
     expect(() => checkResetHygiene(f.repo)).toThrow(
       "strictly refuse obsolete versions",

@@ -1,20 +1,23 @@
 //! Monotonic `access_manifest_checkpoints` enforcement and durable
 //! `security_incidents` persistence for verified projections and sync lanes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
 };
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::SyncError;
 use super::document_stale_heal_support::req_field;
 use super::step_projection::ProjectionTarget;
+
+const MAX_CHECKPOINT_LINEAGE_STEPS: usize = 2048;
 
 fn map_checkpoint_err(err: RepoError) -> SyncError {
     match err {
@@ -30,9 +33,132 @@ fn map_checkpoint_err(err: RepoError) -> SyncError {
     }
 }
 
+fn collect_manifest_links(bundles: &[Value], out: &mut StringMap<(Option<String>, i64)>) {
+    for bundle in bundles {
+        let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(state) = bundle.get("state") else {
+            continue;
+        };
+        let Some(epoch) = state.get("epoch").and_then(Value::as_i64) else {
+            continue;
+        };
+        let prev = state
+            .get("previousManifestHash")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let _ = out.insert(mh.to_owned(), (prev, epoch));
+    }
+}
+
+fn collect_container_projection_links(
+    projection: &Value,
+    out: &mut StringMap<(Option<String>, i64)>,
+) {
+    if let Some(path) = projection.get("path").and_then(Value::as_array) {
+        collect_manifest_links(path, out);
+    }
+    if let Some(keks) = projection.get("containerKeks").and_then(Value::as_array) {
+        for level in keks {
+            if let Some(hist) = level
+                .get("containerManifestHistory")
+                .and_then(Value::as_array)
+            {
+                collect_manifest_links(hist, out);
+            }
+        }
+    }
+}
+
+fn manifest_descends_from_checkpoint(
+    head_hash: &str,
+    existing: &AccessManifestCheckpoint,
+    links: &StringMap<(Option<String>, i64)>,
+) -> bool {
+    let mut cursor = Some(head_hash);
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    while let Some(mh) = cursor {
+        if mh == existing.manifest_hash {
+            return true;
+        }
+        if !seen.insert(mh) || seen.len() >= MAX_CHECKPOINT_LINEAGE_STEPS {
+            return false;
+        }
+        let Some((prev, epoch)) = links.get(mh) else {
+            return false;
+        };
+        if *epoch < existing.epoch {
+            return false;
+        }
+        cursor = prev.as_deref();
+    }
+    false
+}
+
+fn advance_checked_checkpoint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    candidate: &AccessManifestCheckpoint,
+    links: &StringMap<(Option<String>, i64)>,
+) -> Result<(), SyncError> {
+    if let Some(existing) = get_access_manifest_checkpoint(
+        storage,
+        &candidate.object_kind,
+        &candidate.organization_id,
+        &candidate.object_id,
+    )
+    .map_err(map_checkpoint_err)?
+        && candidate.epoch > existing.epoch
+        && !manifest_descends_from_checkpoint(&candidate.manifest_hash, &existing, links)
+    {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::Equivocation,
+            "access manifest does not descend from the local checkpoint",
+        )));
+    }
+    let _ = advance_access_manifest_checkpoint(storage, candidate).map_err(map_checkpoint_err)?;
+    Ok(())
+}
+
+fn run_checkpoint_savepoint<S: StoragePort + ?Sized, F>(
+    storage: &mut S,
+    name: &str,
+    work: F,
+) -> Result<(), SyncError>
+where
+    F: FnOnce(&mut S) -> Result<(), SyncError>,
+{
+    let _ = storage.exec(&SqlQuery {
+        sql: format!("SAVEPOINT {name}"),
+        bindings: Vec::new(),
+    })?;
+    match work(storage) {
+        Ok(()) => {
+            let _ = storage.exec(&SqlQuery {
+                sql: format!("RELEASE SAVEPOINT {name}"),
+                bindings: Vec::new(),
+            })?;
+            Ok(())
+        }
+        Err(err) => {
+            let _ = storage.exec(&SqlQuery {
+                sql: format!("ROLLBACK TO SAVEPOINT {name}"),
+                bindings: Vec::new(),
+            });
+            let _ = storage.exec(&SqlQuery {
+                sql: format!("RELEASE SAVEPOINT {name}"),
+                bindings: Vec::new(),
+            });
+            Err(err)
+        }
+    }
+}
+
 fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: &[Value],
+    links: &StringMap<(Option<String>, i64)>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     for bundle in path {
@@ -45,7 +171,7 @@ fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
         let epoch = state.get("epoch").and_then(Value::as_i64).ok_or_else(|| {
             SyncError::protocol("container path bundle.state missing integer epoch")
         })?;
-        let _ = advance_access_manifest_checkpoint(
+        advance_checked_checkpoint(
             storage,
             &AccessManifestCheckpoint {
                 object_kind: "container".to_owned(),
@@ -55,8 +181,8 @@ fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
                 manifest_hash: mh.to_owned(),
                 updated_at: now_iso.to_owned(),
             },
-        )
-        .map_err(map_checkpoint_err)?;
+            links,
+        )?;
     }
     Ok(())
 }
@@ -79,29 +205,54 @@ fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
         .get("epoch")
         .and_then(Value::as_i64)
         .ok_or_else(|| SyncError::protocol("documentManifest.state missing integer epoch"))?;
-    let _ = advance_access_manifest_checkpoint(
-        storage,
-        &AccessManifestCheckpoint {
-            object_kind: "document".to_owned(),
-            organization_id: org_id.to_owned(),
-            object_id: doc_id.to_owned(),
-            epoch,
-            manifest_hash: mh.to_owned(),
-            updated_at: now_iso.to_owned(),
-        },
-    )
-    .map_err(map_checkpoint_err)?;
+    let mut doc_links = StringMap::new();
+    collect_manifest_links(std::slice::from_ref(manifest), &mut doc_links);
+    if let Some(hist) = doc_projection
+        .get("documentManifestHistory")
+        .and_then(Value::as_array)
+    {
+        collect_manifest_links(hist, &mut doc_links);
+    }
+    let mut ctr_links = StringMap::new();
+    if let Some(hist) = doc_projection
+        .get("documentContainerManifestHistory")
+        .and_then(Value::as_array)
+    {
+        collect_manifest_links(hist, &mut ctr_links);
+    }
     if let Some(auth_paths) = doc_projection
         .get("authorizingContainerPaths")
         .and_then(Value::as_array)
     {
         for entry in auth_paths {
-            if let Some(path) = entry.get("path").and_then(Value::as_array) {
-                advance_container_path_checkpoints(storage, path, now_iso)?;
-            }
+            collect_container_projection_links(entry, &mut ctr_links);
         }
     }
-    Ok(())
+    run_checkpoint_savepoint(storage, "proj_doc_cp", |tx| {
+        advance_checked_checkpoint(
+            tx,
+            &AccessManifestCheckpoint {
+                object_kind: "document".to_owned(),
+                organization_id: org_id.to_owned(),
+                object_id: doc_id.to_owned(),
+                epoch,
+                manifest_hash: mh.to_owned(),
+                updated_at: now_iso.to_owned(),
+            },
+            &doc_links,
+        )?;
+        if let Some(auth_paths) = doc_projection
+            .get("authorizingContainerPaths")
+            .and_then(Value::as_array)
+        {
+            for entry in auth_paths {
+                if let Some(path) = entry.get("path").and_then(Value::as_array) {
+                    advance_container_path_checkpoints(tx, path, &ctr_links, now_iso)?;
+                }
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Enforces monotonic `access_manifest_checkpoints` for a single cryptographically
@@ -116,7 +267,11 @@ pub fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if let Some(path) = projection.get("path").and_then(Value::as_array) {
-        advance_container_path_checkpoints(storage, path, now_iso)?;
+        let mut links = StringMap::new();
+        collect_container_projection_links(projection, &mut links);
+        run_checkpoint_savepoint(storage, "proj_ctr_cp", |tx| {
+            advance_container_path_checkpoints(tx, path, &links, now_iso)
+        })?;
     }
     Ok(())
 }
@@ -131,9 +286,7 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
 ) -> Result<(), SyncError> {
     match target {
         ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
-            if let Some(path) = projection.get("path").and_then(Value::as_array) {
-                advance_container_path_checkpoints(storage, path, now_iso)?;
-            }
+            enforce_container_projection_checkpoint(storage, projection, now_iso)?;
         }
         ProjectionTarget::Document(_)
         | ProjectionTarget::DocumentBatch { .. }

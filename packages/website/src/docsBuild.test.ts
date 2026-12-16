@@ -150,7 +150,7 @@ test("links between published documents and the security page reach a rendered a
 test("cipher suites renders code links, page links, and table regions", () => {
   const html = pages.get("/docs/cipher-suites/") ?? "";
   expect(html).toContain(
-    'href="https://github.com/a2f0/tearleads/blob/main/packages/client-sdk/src/data/containers/shared/projection.ts"',
+    'href="https://github.com/a2f0/tearleads/blob/main/packages/core/crates/tearleads-engine/src/sync/mutations/wraps.rs"',
   );
   expect(html).toContain('href="/docs/keying-design/"');
   expect(html).toMatch(

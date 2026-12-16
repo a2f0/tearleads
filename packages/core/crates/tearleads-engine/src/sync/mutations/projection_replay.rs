@@ -17,6 +17,10 @@ use tearleads_core::keying::read_artifacts;
 use super::super::{SyncError, artifact_from_json, hex_lower};
 use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
+use super::projection_citations::{
+    assert_cited_ancestors_do_not_regress, collect_ancestor_path_entries,
+    extract_event_dependency_hashes, resolve_cited_ancestor_nodes,
+};
 use super::projection_verify::{MAX_HISTORY_CHAIN_STEPS, verify_signed_access_bundle_event};
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
@@ -32,6 +36,9 @@ pub(super) struct VerifiedContainerNode {
     pub(super) organization_id: String,
     pub(super) parent_id: Option<String>,
     pub(super) parent_manifest_hash: Option<String>,
+    pub(super) previous_manifest_hash: Option<String>,
+    pub(super) dependency_manifest_hashes: Vec<String>,
+    pub(super) epoch: u64,
     pub(super) manifest_hash: String,
     pub(super) state: Value,
     pub(super) key_epoch: u32,
@@ -120,19 +127,36 @@ pub(super) fn verify_container_bundle_memoized(
 
 fn immediate_dependency_hashes(bundle: &Value) -> Vec<String> {
     let mut deps = Vec::new();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     let ev = bundle.get("event").and_then(|e| e.get("event"));
     let body = bundle.get("event").and_then(|e| e.get("body"));
     if let Some(prev) = ev
         .and_then(|e| e.get("previousManifestHash"))
         .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        && seen.insert(prev)
     {
         deps.push(prev.to_owned());
     }
     if let Some(pmh) = body
         .and_then(|b| b.get("parentManifestHash"))
         .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        && seen.insert(pmh)
     {
         deps.push(pmh.to_owned());
+    }
+    if let Some(arr) = ev
+        .and_then(|e| e.get("dependencyManifestHashes"))
+        .and_then(Value::as_array)
+    {
+        for entry in arr {
+            if let Some(h) = entry.as_str().filter(|s| !s.is_empty())
+                && seen.insert(h)
+            {
+                deps.push(h.to_owned());
+            }
+        }
     }
     deps
 }
@@ -177,8 +201,9 @@ fn verify_single_bundle_with_core(
         None => None,
     };
 
+    let dep_hashes = extract_event_dependency_hashes(raw_event);
     let (prev_manifest_json, prev_path_json, parent_path_json, dest_path_json) =
-        build_core_path_inputs(event_type, raw_body, prev_node, memo)?;
+        build_core_path_inputs(event_type, &dep_hashes, raw_body, prev_node, memo)?;
     let body_members_json = build_create_body_members(raw_body, signer_user_id, group_policies);
     let policies_json = build_referenced_principal_policies_json(group_policies);
     let derived_state_str = invoke_core_container_verifier(
@@ -215,11 +240,22 @@ fn verify_single_bundle_with_core(
         .get("parentManifestHash")
         .and_then(Value::as_str)
         .map(str::to_owned);
+    let previous_manifest_hash = derived_state
+        .get("previousManifestHash")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let epoch = derived_state
+        .get("epoch")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
     Ok(VerifiedContainerNode {
         container_id,
         organization_id,
         parent_id,
         parent_manifest_hash,
+        previous_manifest_hash,
+        dependency_manifest_hashes: dep_hashes,
+        epoch,
         manifest_hash: claimed_hash.to_owned(),
         state: derived_state,
         key_epoch,
@@ -230,14 +266,24 @@ fn verify_single_bundle_with_core(
 #[inline(never)]
 fn build_core_path_inputs(
     event_type: &str,
+    dep_hashes: &[String],
     raw_body: &Value,
     prev_node: Option<&VerifiedContainerNode>,
     memo: &VerificationMemo,
 ) -> Result<(Value, Value, Value, Value), SyncError> {
     if event_type == "container.create" {
-        let parent_path = match raw_body.get("parentManifestHash").and_then(Value::as_str) {
-            Some(pmh) => Value::Array(collect_ancestor_path_entries(pmh, memo)?),
-            None => Value::Null,
+        let parent_path = if let Some(parent_cid) = raw_body
+            .get("parentContainerId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            let cited = resolve_cited_ancestor_nodes(dep_hashes, parent_cid, memo)?;
+            assert_cited_ancestors_do_not_regress(&cited, None, memo)?;
+            Value::Array(cited.into_iter().map(path_entry_json).collect())
+        } else if let Some(pmh) = raw_body.get("parentManifestHash").and_then(Value::as_str) {
+            Value::Array(collect_ancestor_path_entries(pmh, memo)?)
+        } else {
+            Value::Null
         };
         return Ok((Value::Null, Value::Null, parent_path, Value::Null));
     }
@@ -247,20 +293,19 @@ fn build_core_path_inputs(
         ))
     })?;
     let prev_manifest = json!({ "manifestHash": prev.manifest_hash, "state": prev.state });
-    let anc_mh = match event_type {
-        "container.rekey" | "container.revoke" => {
-            raw_body.get("parentManifestHash").and_then(Value::as_str)
-        }
-        _ => prev.parent_manifest_hash.as_deref(),
-    };
-    let mut prev_path = match anc_mh {
-        Some(pmh) => collect_ancestor_path_entries(pmh, memo)?,
-        None => Vec::new(),
+    let mut prev_path = if let Some(parent_cid) = prev.parent_id.as_deref() {
+        let cited = resolve_cited_ancestor_nodes(dep_hashes, parent_cid, memo)?;
+        assert_cited_ancestors_do_not_regress(&cited, Some(prev), memo)?;
+        cited.into_iter().map(path_entry_json).collect()
+    } else {
+        Vec::new()
     };
     prev_path.push(path_entry_json(prev));
     let dest_path = if event_type == "container.move" {
-        let dest_mh = req_str(raw_body, "parentManifestHash", "container.move body")?;
-        Value::Array(collect_ancestor_path_entries(dest_mh, memo)?)
+        let dest_cid = req_str(raw_body, "parentContainerId", "container.move body")?;
+        let cited = resolve_cited_ancestor_nodes(dep_hashes, dest_cid, memo)?;
+        assert_cited_ancestors_do_not_regress(&cited, Some(prev), memo)?;
+        Value::Array(cited.into_iter().map(path_entry_json).collect())
     } else {
         Value::Null
     };
@@ -270,30 +315,6 @@ fn build_core_path_inputs(
         Value::Null,
         dest_path,
     ))
-}
-
-#[inline(never)]
-fn collect_ancestor_path_entries(
-    leaf_parent_hash: &str,
-    memo: &VerificationMemo,
-) -> Result<Vec<Value>, SyncError> {
-    let mut chain = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut cursor = Some(leaf_parent_hash);
-    while let Some(mh) = cursor {
-        if !seen.insert(mh.to_owned()) || chain.len() >= MAX_HISTORY_CHAIN_STEPS {
-            return Err(SyncError::crypto(
-                "ancestor manifest parent chain cycle or depth limit exceeded",
-            ));
-        }
-        let node = memo
-            .get(mh)
-            .ok_or_else(|| SyncError::Crypto(format!("missing verified ancestor manifest {mh}")))?;
-        chain.push(path_entry_json(node));
-        cursor = node.parent_manifest_hash.as_deref();
-    }
-    chain.reverse();
-    Ok(chain)
 }
 
 /// Builds a `tearleads-core` `ContainerPathEntry` carrying the manifest's exact

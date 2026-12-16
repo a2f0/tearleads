@@ -123,12 +123,12 @@ whose core verifier resolves a pinned parent epoch from the parent's signed
 lineage ([lineage.rs](../../packages/core/crates/tearleads-core/src/keying/container/kek/lineage.rs):
 signed historical epoch membership), and
 [`assertContainerKekParentEdgesCurrent`](../../packages/api/src/access/shared/internal/containerKekTargets.ts)
-(current epochs required for writes). The API and SDK
+(current epochs required for writes). The API and Rust engine
 [`ancestorRotationRecovery.test.ts`](../../packages/api/src/routes/documents/ancestorRotationRecovery.test.ts)
 and
-[`ancestorRotationRecovery.test.ts`](../../packages/client-sdk/src/workflows/containers/child/rekey/ancestorRotationRecovery.test.ts)
-tests exercise those seams with signed manifests; the SDK test also uses actual
-encrypted keys. The model abstracts cryptography and authorization; the
+[`sync_container_repair_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync_container_repair_tests.rs)
+tests exercise those seams with signed manifests; the engine test also uses
+actual encrypted keys. The model abstracts cryptography and authorization; the
 signed-history tampering tests cover that boundary in the implementation.
 Independent repair by a child-only writer is
 [`InaccessibleIntermediateRepair`](./container-keying/InaccessibleIntermediateRepair.md)'s

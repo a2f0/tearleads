@@ -27,15 +27,15 @@ The abstraction maps to production at these seams:
 | --- | --- |
 | `AdvanceAuthority` / `RevokeLateSigner` | a share, revoke, rekey, or move committed against the ancestor's current path by [`assertCurrentContainerPath`](../../../packages/api/src/workflows/containers/mutations/shared/manifests.ts); an Admins successor |
 | `CommitDependent` | [`assertAccessEventDependenciesMatchRequest`](../../../packages/api/src/workflows/containers/mutations/shared/events.ts), which refuses a descendant event whose signed citations are not the current heads at commit |
-| `HonestSync` / `DishonestSync` | [`verifyContainerWriterProjection`](../../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerProjectionVerification.ts) verifying the served path through [`verifyContainerManifestPath`](../../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerPathVerification.ts); [`verifyDocumentWriterProjection`](../../../packages/client-sdk/src/data/keyingProjectionVerification/document/documentProjectionVerification.ts) verifying the served document head and history through [`verifyDocumentManifestBundle`](../../../packages/client-sdk/src/data/keyingProjectionVerification/document/documentManifestVerification.ts); [`verifyPrincipalPolicyBundle`](../../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) for a group policy |
+| `HonestSync` / `DishonestSync` | [`verify_container_writer_projection`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_verify.rs) verifying the served path through [`verify_container_manifest_path`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_verify.rs); [`verify_document_writer_projection`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_verify_doc.rs) verifying the served document head and history through [`verify_document_manifest_chain_with_core`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_verify_doc_chain.rs) and [`verify_document_link_set_bundle`](../../../packages/core/crates/tearleads-engine/src/sync/projections_verify.rs); [`verifyPrincipalPolicyBundle`](../../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) for a group policy |
 | `DropAuthorityReference` / `DeleteAuthority` | a group grant becomes history-only; [`deleteOrganizationGroupRows`](../../../packages/api/src/workflows/organizations/groupDeletion.ts) removes encrypted group payloads and key envelopes while retaining signed public policy states |
-| `AuthorityEvidenceServed` | [`loadProjectionPolicyEvidence`](../../../packages/api/src/workflows/principals/projectionPolicyEvidence.ts) adds public policy and directory history after projection access is authorized; [`verifyProjectionPolicyEvidence`](../../../packages/client-sdk/src/data/keyingProjectionVerification/principalPolicy/projectionPolicyEvidence.ts) checks signatures, directory commitments and historical group scope |
+| `AuthorityEvidenceServed` | [`loadProjectionPolicyEvidence`](../../../packages/api/src/workflows/principals/projectionPolicyEvidence.ts) adds public policy and directory history after projection access is authorized; [`fetch_and_verify_projection_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs) and [`verify_organization_directory_payload`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_org.rs) check signatures, directory commitments, and historical group scope |
 | `SyncAuthority` | the ancestor's own projection fetched by `ApiClient.getContainerWriterProjection` |
-| `DeviceWrite` | a content write citing the heads `verifyContainerWriterProjection` verified, which the API commits only against the current path through `assertCurrentContainerPath` |
+| `DeviceWrite` | a content write citing the heads `verify_container_writer_projection` verified, which the API commits only against the current path through `assertCurrentContainerPath` |
 | `RollbackOk` / `ForkOk` | [`verifyAccessManifestLocalCheckpoint`](../../../packages/crypto/src/keying/access/checkpoints.ts) (rollback, equivocation, and a chain that does not extend the checkpoint); [`verifyPrincipalPolicyCheckpoint`](../../../packages/crypto/src/keying/principalPolicy/principalPolicyCheckpoint.ts) |
-| `CitationOk` | [`assertCitedAncestorsDoNotRegress`](../../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerAncestorCitations.ts); [`verifyPrincipalPolicyBundle`](../../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) and [`verifyPrincipalHistoryPage`](../../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts) |
-| `ServedAuthorityOk` | [`assertServedAncestorsDescendFromCitations`](../../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerAncestorCitations.ts) on a checkpoint-enforced current path |
-| `SignerOk` | the signer authorized by [`verifyContainerAccessManifest`](../../../packages/crypto/src/keying/containerAccess/containerAccess.ts) against the path [`resolveCitedAncestorPath`](../../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerAncestorCitations.ts) rebuilds from the event's citations; [`verifyDocumentLinkSetManifest`](../../../packages/crypto/src/keying/documentAccess/documentAccess.ts) against the linked-container paths a document event cites; [`verifyPrincipalPolicyBundle`](../../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) and [`verifyPrincipalHistoryPage`](../../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts) |
+| `CitationOk` | [`assert_cited_ancestors_do_not_regress`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_citations.rs) (container projections) and [`assert_cited_ancestors_do_not_regress`](../../../packages/core/crates/tearleads-engine/src/sync/cited_paths_floors.rs) (document citations); [`verifyPrincipalPolicyBundle`](../../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) and [`verifyPrincipalHistoryPage`](../../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts) |
+| `ServedAuthorityOk` | [`assert_served_ancestors_descend_from_citations`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_citations.rs) on verified container paths; [`assert_container_heads_descend_from_floors`](../../../packages/core/crates/tearleads-engine/src/sync/cited_paths_floors.rs) and [`descends_from`](../../../packages/core/crates/tearleads-engine/src/sync/cited_paths_floors.rs) on document lineage floors |
+| `SignerOk` | the signer authorized by [`verifyContainerAccessManifest`](../../../packages/crypto/src/keying/containerAccess/containerAccess.ts) against the path [`resolve_cited_ancestor_nodes`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_citations.rs) and [`reconstruct_cited_container_paths`](../../../packages/core/crates/tearleads-engine/src/sync/cited_paths.rs) rebuild from the event's citations; [`verifyDocumentLinkSetManifest`](../../../packages/crypto/src/keying/documentAccess/documentAccess.ts) against the linked-container paths a document event cites; [`verifyPrincipalPolicyBundle`](../../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) and [`verifyPrincipalHistoryPage`](../../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts) |
 
 Container authorization can also flow through a group: its signed policy
 reference supplies the signer's membership at commit. The group projection
@@ -134,30 +134,18 @@ registered configurations only if the liveness run still passes.
 ## Implementation trace projection
 
 `bun run check:no-brick-projection` (part of `check:fast`) replays recorded
-implementation runs through this model. Four scenario tests in
-[`packages/client-sdk`](../../../packages/client-sdk/) drive the real verifiers
-and record each run as a sequence of the model's actions with the outcome the
-verifier produced:
+implementation runs through this model, alongside Rust engine verifier tests in
+[`tearleads-engine`](../../../packages/core/crates/tearleads-engine/) and live
+API integration tests:
 
-- [`src/data/keyingProjectionVerification/noBrickContainerProjection.test.ts`](../../../packages/client-sdk/src/data/keyingProjectionVerification/noBrickContainerProjection.test.ts)
-  drives `verifyContainerManifestPath` against a device's persisted checkpoints
-  over the ancestor-citation scenario: a late-delivered head by Mallory after
-  her revocation is accepted; a served root rolled back below the checkpoint, a
-  forgery citing the head that revoked her, a same-epoch fork of the held head,
-  a citation regression, and a served root older than the cited one are refused;
-  the documented residual is accepted; and a device with no history refuses a
-  stale served root on the citation alone.
-- [`noBrickGroupProjection.test.ts`](../../../packages/client-sdk/src/workflows/organizations/groups/noBrickGroupProjection.test.ts)
-  verifies a child authored by a group admin before removal, delivered to a cold
-  device after the root has adopted the successor group policy. Authorization
-  uses the signed historical group reference while the current ancestor still
-  satisfies citation floors.
-- [`noBrickHistoricalPolicyProjection.test.ts`](../../../packages/client-sdk/src/workflows/principals/publicHistory/noBrickHistoricalPolicyProjection.test.ts)
-  verifies signed public policy snapshots and organization directory history on
-  two fresh local databases, before and after deletion. A signed revoke removes
-  the live grant before deletion; the current path verifies through its
-  retained, group-citing predecessor. The real API + SDK counterpart is
-  [`packages/api/src/routes/principals/historicalPolicyProjection.test.ts`](../../../packages/api/src/routes/principals/historicalPolicyProjection.test.ts).
+- [`noBrickContainerProjection.test.ts`](../../../packages/client-sdk/src/data/keyingProjectionVerification/noBrickContainerProjection.test.ts),
+  [`noBrickGroupProjection.test.ts`](../../../packages/client-sdk/src/data/keyingProjectionVerification/noBrickGroupProjection.test.ts),
+  and [`noBrickHistoricalPolicyProjection.test.ts`](../../../packages/client-sdk/src/data/keyingProjectionVerification/noBrickHistoricalPolicyProjection.test.ts)
+  drive the Rust `tearleads-engine-wasm` projection verifier
+  (`verify_container_writer_projection`, `GroupPolicyWarmupStep`, and
+  `enforce_and_advance_projection_checkpoints`) through late delivery,
+  late-chain, fresh-device, group-historical-signer, and deleted-group
+  scenarios.
 - [`noBrickPolicyProjection.test.ts`](../../../packages/client-sdk/src/data/keyingProjectionVerification/noBrickPolicyProjection.test.ts)
   drives `verifyPrincipalPolicyBundle` through the stale-chain shape: a group
   successor by a since-removed admin citing the older Admins head is accepted
@@ -165,6 +153,16 @@ verifier produced:
   with that entry in its chain, and a citation regression, the removed admin
   citing the head that removed them, and a rollback below the checkpoint are
   refused.
+- [`cited_paths_rollback_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/cited_paths_rollback_tests.rs)
+  drives `assert_cited_ancestors_do_not_regress` and
+  `assert_container_heads_descend_from_floors` over ancestor-citation
+  non-regression and rollback refusals.
+- [`sync_container_group_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync_container_group_history_tests.rs)
+  verifies historical group-policy authorization across group rotations, while
+  [`admin_policy_history_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_policy_history_tests.rs)
+  checks paged public and projection policy history plus organization directory
+  payload verification. The real API + SDK counterpart is
+  [`packages/api/src/routes/principals/historicalPolicyProjection.test.ts`](../../../packages/api/src/routes/principals/historicalPolicyProjection.test.ts).
 
 Each recorded verification becomes one `HonestSync` or `Verify` step whose
 projection the recorder derives from the served bundles: the head's epoch, how

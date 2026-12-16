@@ -27,8 +27,8 @@ import { requireTrace, runTraceProjection } from "./traceProjectionRunner";
 // generated native trees, while the app package's test preload requires built
 // SDK declarations. This check must work without either native or SDK builds.
 const SCENARIO_TESTS: readonly string[] = [
-  "../packages/client-sdk/src/stores/documents/documentStore/sync/restartProbeProjection.test.ts",
   "../packages/app/src/providers/engine/restartProbeProjection.test.ts",
+  "../packages/app/src/providers/engine/restartProbeKernelsProjection.test.ts",
 ];
 const EXPECTED_TRACES = [
   "interest-barrier-seams",

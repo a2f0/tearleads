@@ -1,20 +1,19 @@
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import {
+import type {
   createEngineWasmHost,
-  type EngineWasmHostEffect,
-  type EngineWasmSqliteDatabase,
-  type EngineWasmSyncStatus,
+  EngineWasmHostEffect,
+  EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
-import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createRestartProbeTraceRecorder,
   persistRestartProbeTrace,
 } from "@tearleads/test-utils";
 import { serializeWsServerMessage } from "@tearleads/validators/realtime";
+import {
+  initRestartProbeSession,
+  openRestartProbeEngineHost,
+  RESTART_PROBE_CONTAINER_ID,
+} from "../../../test/helpers/restartProbeHost";
 
 /**
  * Projects a fault-injected run of the Rust engine's real interest-barrier
@@ -26,44 +25,8 @@ import { serializeWsServerMessage } from "@tearleads/validators/realtime";
  * without a matching declaration — fails `check:fast`.
  */
 
-const CONTAINER_ID = "55555555-5555-4555-8555-555555555555";
+const CONTAINER_ID = RESTART_PROBE_CONTAINER_ID;
 const DOCUMENT_ID = "66666666-6666-4666-8666-666666666666";
-const ENGINE_WASM_PATH = resolve(
-  import.meta.dir,
-  "../../../../core/pkg/engine/tearleads_engine_wasm.wasm",
-);
-
-function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
-  let lastChanges = 0;
-  let totalChanges = 0;
-  return {
-    exec(sql, options) {
-      const stmt = db.query(sql);
-      const rawBindings = (options?.bind ?? []) as ReadonlyArray<
-        string | number | bigint | Uint8Array | null
-      >;
-      if (stmt.columnNames.length > 0) {
-        if (options?.columnNames) {
-          options.columnNames.push(...stmt.columnNames);
-        }
-        const rows = stmt.values(...rawBindings);
-        if (options?.resultRows) {
-          for (const row of rows) {
-            options.resultRows.push(row as unknown[]);
-          }
-        }
-        lastChanges = 0;
-      } else {
-        const res = stmt.run(...rawBindings);
-        lastChanges = Number(res.changes);
-        totalChanges += lastChanges;
-      }
-    },
-    changes(total) {
-      return total ? totalChanges : lastChanges;
-    },
-  };
-}
 
 function findKnownContainersDeclarationId(
   effects: readonly EngineWasmHostEffect[],
@@ -125,51 +88,16 @@ function acknowledgeFrame(declarationId: string): string {
 
 test("interest barrier seams replay onto the RestartProbeConvergence model", () => {
   const recorder = createRestartProbeTraceRecorder("interest-barrier-seams");
-  const wasmBytes = readFileSync(ENGINE_WASM_PATH);
-  const db = new Database(":memory:");
   let nowMs = 1_700_000_000_000;
-  const host = createEngineWasmHost({
-    blobs: {
-      deleteBlob: () => undefined,
-      readBlob: () => null,
-      writeBlob: () => undefined,
-    },
-    database: createBunSqliteAdapter(db),
-    nowMs: () => nowMs,
-    wasmModule: new Uint8Array(wasmBytes),
-  });
+  const { db, host } = openRestartProbeEngineHost(() => nowMs);
 
   try {
-    host.migrateSchema();
-    host.upsertContainer({
-      displayName: "Root",
-      effectiveAccessLevel: "admin",
-      id: CONTAINER_ID,
-      organizationId: "org-1",
-    });
-
-    host.syncInit({
-      apiOrigin: "https://api.example.test",
-      deviceId: "dev-1",
-      userId: "user-1",
-    });
-    const signing = generateSigningSeedAndKeyPair();
-    const credsStatus = host.syncInstallCredentials({
-      author: {
-        organizationId: "org-1",
-        signerDeviceId: "dev-1",
-        signerPublicKeyBase64: bytesToBase64(signing.signingPublicKey),
-        signerSecretKeyBase64: bytesToBase64(signing.signingPrivateKey),
-        signerUserId: "user-1",
-      },
-    });
+    const credsStatus = initRestartProbeSession(
+      host,
+      nowMs,
+      "ws-ticket-initial",
+    );
     expect(credsStatus.treeReady).toBe(true);
-    host.syncSetSession({
-      issuedAtMs: nowMs,
-      loginWsTicket: { issuedAtMs: nowMs, ticket: "ws-ticket-initial" },
-      token: "tok-1",
-      userId: "user-1",
-    });
     const connectStatus = pumpUntilConnectWebSocket(
       host,
       host.syncStep(),
