@@ -157,9 +157,7 @@ export const containerContentsSurface = [
   `${sdk}/data/persistence/container-contents/documentContainerProjectionPersistence.ts`,
   `${sdk}/stores/container-contents/types.ts`,
   `${sdk}/workflows/container-contents/documentDiscovery/containerDocumentListing.ts`,
-  `${sdk}/workflows/container-contents/documentPriming/documentHydrationProbe.ts`,
   `${sdk}/workflows/container-contents/metadata/containerMetadataDocument.ts`,
-  `${sdk}/workflows/container-contents/projectionView.ts`,
   `${sdk}/workflows/container-contents/recovery/accessRestoration.ts`,
   `${sdk}/workflows/container-contents/remoteHydration/destination/destinationRoleCache.ts`,
   `${sdk}/workflows/container-contents/remoteReset/containerRemoteReset.ts`,
@@ -200,7 +198,12 @@ export const containerDataSurface = [
   `${sdk}/workflows/containers/child/mutationSubmit.ts`,
 ];
 
-export const localBackupSurface = [`${sdk}/workflows/backup/index.ts`];
+export const localBackupSurface = [
+  `${sdk}/data/backup/backupConstants.ts`,
+  `${sdk}/data/backup/backupFileHeader.ts`,
+  `${sdk}/data/backup/backupRestoreConflict.ts`,
+  `${sdk}/data/backup/backupTypes.ts`,
+];
 
 export const blobStorageClientSurface = [`${sdk}/client/blobs/index.ts`];
 
@@ -281,11 +284,7 @@ export const registrationSurface = [
 
 export const deviceFirstClientSurface = [`${sdk}/client/deviceFirst/index.ts`];
 
-export const syncEngineSurface = [
-  `${sdk}/stores/local-projection/index.ts`,
-  `${sdk}/sync/reconciliation/index.ts`,
-  `${sdk}/workflows/sync/index.ts`,
-];
+export const syncEngineSurface = [`${sdk}/workflows/sync/index.ts`];
 
 export const syncCoordinationSurface = [
   `${sdk}/workflows/sync/coordination.ts`,

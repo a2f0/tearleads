@@ -3,14 +3,6 @@ export {
   createDomainScope,
   type DomainScope,
 } from "../data/shared/domainScope";
-export type {
-  LocalProjectionReconciledDelta,
-  LocalProjectionSnapshot,
-} from "../stores/local-projection";
-export {
-  enqueueReconciliationForEvents,
-  type ReconciliationService,
-} from "../sync/reconciliation";
 export { createContainerDocumentObjectSyncState } from "../workflows/container-contents/syncState";
 export {
   createUnavailableDirectCheckout,
@@ -131,7 +123,9 @@ export type {
   DocumentIndexName,
   DocumentIndexSnapshot,
   DocumentIndexState,
+  LocalProjectionSnapshot,
   LocalProjectionView,
+  ReconciliationService,
 } from "./deviceFirst";
 export type {
   DocumentAttachmentStatus,

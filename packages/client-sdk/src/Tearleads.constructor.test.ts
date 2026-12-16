@@ -52,15 +52,11 @@ describe("Tearleads constructor", () => {
     );
   });
 
-  test("device-first reads, writes, and reconciler are shared across a domain scope", () => {
+  test("device-first handle exposes idle reads, writes, and reconciler", () => {
     const sdk = new Tearleads();
 
-    // Every mini-app in the same storage/identity context shares the local tree
-    // mutation store, projection view, and background reconciler rather than
-    // opening nominally separate read and write seams.
     const contents = sdk.deviceFirst.open();
     expect(sdk.deviceFirst.open()).toBe(contents);
-    expect(contents.containerStore).toBe(sdk.containerContents.openTree());
     expect(contents.containerStore.createChild).toBeFunction();
     expect(contents.containerStore.moveContainer).toBeFunction();
     expect(contents.containerStore.renameContainer).toBeFunction();

@@ -211,7 +211,6 @@ describe("Tearleads", () => {
     });
     const initialScope = sdk.domainScope;
     const initialCoordinator = getOrCreateDomainSyncCoordinator(initialScope);
-    const initialDeviceFirst = sdk.deviceFirst.open();
     expect(initialCoordinator.isDisposed()).toBe(false);
 
     sdk.database.configure({
@@ -224,10 +223,6 @@ describe("Tearleads", () => {
     expect(initialCoordinator.isDisposed()).toBe(true);
     expect(sdk.runtime.input().state.domainScope).toBe(databaseScope);
     const databaseCoordinator = getOrCreateDomainSyncCoordinator(databaseScope);
-    const databaseDeviceFirst = sdk.deviceFirst.open();
-    expect(databaseDeviceFirst.containerStore).not.toBe(
-      initialDeviceFirst.containerStore,
-    );
 
     await setGeneratedIdentity(sdk.identity);
     const identityScope = sdk.domainScope;

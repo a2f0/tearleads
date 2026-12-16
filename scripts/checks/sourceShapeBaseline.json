@@ -60,8 +60,8 @@
       "bytes": 16474
     },
     "docs/developer/client-sdk/public-api.md": {
-      "lines": 929,
-      "bytes": 72197
+      "lines": 894,
+      "bytes": 69712
     },
     "docs/limits-hard.md": {
       "lines": 313,
@@ -69,7 +69,7 @@
     },
     "docs/subsystems.md": {
       "lines": 155,
-      "bytes": 43823
+      "bytes": 43529
     },
     "formal/tla/blob-attachments/StagePromotion.tla": {
       "lines": 503,
@@ -92,12 +92,12 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 938,
-      "bytes": 27370
+      "lines": 914,
+      "bytes": 26747
     },
     "packages/client-sdk/src/workflows/README.md": {
-      "lines": 672,
-      "bytes": 50674
+      "lines": 668,
+      "bytes": 50005
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 565,
