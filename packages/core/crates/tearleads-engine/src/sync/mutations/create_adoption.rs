@@ -97,7 +97,15 @@ fn prepare_create_replay<S: StoragePort + ?Sized>(
         let active_access_revoked = get_container_tombstone(storage, &intent.subject_id)?
             .is_some_and(|t| !t.cleared && t.reason == TombstoneReason::AccessRevoked);
         if !active_access_revoked {
-            let _ = settle_quarantined_container_create_cas(storage, intent, None, now_iso)?;
+            let retain_birth_seed =
+                intent.failure_code.as_deref() == Some("foreign_container_create");
+            let _ = settle_quarantined_container_create_cas(
+                storage,
+                intent,
+                None,
+                retain_birth_seed,
+                now_iso,
+            )?;
         }
         return Ok(CreateReplayPrep::Outcome(
             ContainerCreateReplayOutcome::Deferred,

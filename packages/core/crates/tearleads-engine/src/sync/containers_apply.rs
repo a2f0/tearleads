@@ -8,12 +8,16 @@ use tearleads_client::repos::container_access::{
     normalize_effective_access_level, propagate_container_effective_access_change,
 };
 use tearleads_client::repos::containers::{
-    TombstoneReason, get_container, has_unsynced_container_structural_intent,
-    quarantine_containers_discovery_preserving, update_unsynced_container_move_source,
-    upsert_container,
+    DiscoveryQuarantineOutcome, TombstoneReason, get_container,
+    has_unsynced_container_structural_intent, quarantine_containers_discovery_preserving,
+    update_unsynced_container_move_source, upsert_container,
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::intent_ops::{
+    get_local_intent, reset_local_intent_to_pending_cas, settle_quarantined_container_create_cas,
+};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::verdicts::get_document_sync_progress;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
@@ -127,7 +131,7 @@ struct ParentLanePageBuffer {
     metadata_syncs: Vec<(String, String)>,
     fenced: Vec<String>,
     tombstoned: Vec<String>,
-    explicit_deleted: Vec<(String, Option<String>)>,
+    woken_creates: bool,
     observed_roots: Vec<ContainerParentIdItemWire>,
     access_changed: bool,
     updated_docs: usize,
@@ -274,6 +278,77 @@ fn propagate_changed_containers_in_tx<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn reconcile_quarantined_creates_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    tombstones: &[ContainerTombstoneWire],
+    quarantined: &DiscoveryQuarantineOutcome,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let deleted_roots: BTreeSet<&str> = tombstones
+        .iter()
+        .filter(|t| t.reason == TombstoneReason::Deleted)
+        .map(|t| t.container_id.as_str())
+        .collect();
+    if deleted_roots.is_empty() {
+        return Ok(());
+    }
+    let org_by_id =
+        tearleads_core::canonical::StringMap::from_pairs(quarantined.quarantined_orgs.clone());
+    for (cid, root_id) in &quarantined.quarantined_by_root {
+        if !deleted_roots.contains(root_id.as_str()) {
+            continue;
+        }
+        let Some(intent) = get_local_intent(tx, LocalIntentLane::ContainerCreate, cid)? else {
+            continue;
+        };
+        if matches!(intent.sync_status, LocalIntentSyncStatus::Synced) {
+            continue;
+        }
+        let retain_birth_seed = !deleted_roots.contains(cid.as_str())
+            || intent.failure_code.as_deref() == Some("foreign_container_create");
+        let _ = settle_quarantined_container_create_cas(
+            tx,
+            &intent,
+            org_by_id.get(cid.as_str()).map(String::as_str),
+            retain_birth_seed,
+            now_iso,
+        )?;
+    }
+    Ok(())
+}
+
+fn wake_hydrated_deleted_creates_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    hydrated_ids: &[String],
+    now_iso: &str,
+) -> Result<bool, RepoError> {
+    let mut woken = false;
+    for cid in hydrated_ids {
+        let Some(intent) = get_local_intent(tx, LocalIntentLane::ContainerCreate, cid)? else {
+            continue;
+        };
+        if intent.sync_status != LocalIntentSyncStatus::Unavailable
+            || !matches!(
+                intent.failure_code.as_deref(),
+                Some("destination_deleted" | "container_not_found")
+            )
+        {
+            continue;
+        }
+        if reset_local_intent_to_pending_cas(
+            tx,
+            LocalIntentLane::ContainerCreate,
+            cid,
+            &intent.id,
+            &intent.updated_at,
+            now_iso,
+        )? {
+            woken = true;
+        }
+    }
+    Ok(woken)
+}
+
 pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     storage: &mut S,
     opts: &ParentLanePageApplyOptions<'_>,
@@ -297,8 +372,16 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
         // historical tombstones here prevents replaying an old ancestor
         // tombstone over an independently shared descendant.
         if !opts.skip_watermark_write && !tombstones.is_empty() {
+            // Order explicit `deleted` roots before `access_revoked` roots so a
+            // deleted subtree under a revoked ancestor maps to its deleted root.
             let removals: Vec<(&str, &str)> = tombstones
                 .iter()
+                .filter(|t| t.reason == TombstoneReason::Deleted)
+                .chain(
+                    tombstones
+                        .iter()
+                        .filter(|t| t.reason != TombstoneReason::Deleted),
+                )
                 .map(|t| (t.container_id.as_str(), t.updated_at.as_str()))
                 .collect();
             let preserved_ids: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
@@ -309,16 +392,7 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
             );
             let quarantined =
                 quarantine_containers_discovery_preserving(tx, &removals, &preserved_ids)?;
-            let org_by_id =
-                tearleads_core::canonical::StringMap::from_pairs(quarantined.quarantined_orgs);
-            for t in tombstones {
-                if t.reason == TombstoneReason::Deleted {
-                    buf.explicit_deleted.push((
-                        t.container_id.clone(),
-                        org_by_id.get(&t.container_id).cloned(),
-                    ));
-                }
-            }
+            reconcile_quarantined_creates_in_tx(tx, tombstones, &quarantined, opts.now_iso)?;
             buf.tombstoned.extend(quarantined.quarantined_ids);
             if quarantined.updated_document_count > 0 {
                 buf.access_changed = true;
@@ -334,6 +408,7 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
             cleared_parent.as_ref().map(|(p, g)| (p.as_str(), *g)),
             &mut buf,
         )?;
+        buf.woken_creates |= wake_hydrated_deleted_creates_in_tx(tx, &buf.hydrated, opts.now_iso)?;
         // Record owed document-lane revalidations BEFORE advancing parent watermark
         // (`DiscoveryLaneResumption.tla`: `UnappliedLaneIsOwed`).
         request_document_lane_revalidations(tx, &owed)?;
@@ -365,9 +440,7 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
             .extend(buf.metadata_syncs);
         outcome.fenced_container_ids.extend(buf.fenced);
         outcome.tombstoned_container_ids.extend(buf.tombstoned);
-        outcome
-            .explicit_deleted_containers
-            .extend(buf.explicit_deleted);
+        outcome.woken_create_intents |= buf.woken_creates;
         outcome.access_changed |= buf.access_changed;
         outcome.updated_document_count = outcome
             .updated_document_count

@@ -313,16 +313,17 @@ pub fn reset_local_intent_to_pending_cas<S: StoragePort + ?Sized>(
 }
 
 /// Atomically settles a `container.create` intent whose `containers` row is
-/// already absent (quarantined by an explicit deletion tombstone):
-/// - If the local `container-metadata` document has no remote `document_id`
-///   and holds extra offline metadata edits (`> 1` queued updates), resolves
-///   its organization id (from `known_organization_id` captured before
-///   quarantine or the surviving parent row) BEFORE touching `local_intents`.
-///   If no organization id can be resolved, keeps the intent intact so offline
-///   edits are never stranded without a Recovery Folders marker.
+/// already absent (quarantined by a `deleted` tombstone or deleted ancestor):
+/// - When `retain_birth_seed` is `true` (e.g. a local-only child quarantined
+///   under a peer-deleted ancestor, or a foreign create collision) OR the
+///   unlinked `container-metadata` document holds extra offline edits (`> 1`
+///   queued updates), resolves its organization id (from `known_organization_id`
+///   captured before quarantine or the surviving parent row) BEFORE touching
+///   `local_intents`. If no organization id can be resolved, keeps the intent
+///   intact so offline edits are never stranded without a Recovery Folders row.
 /// - Deletes the `container.create` intent via CAS.
-/// - Removes an unedited birth metadata seed (`<= 1` queued update) and its
-///   search entry, or retains `dormant_container_metadata` for `> 1` updates.
+/// - Removes an unedited birth metadata seed (`!retain_birth_seed && count <= 1`)
+///   and its search entry, or retains `dormant_container_metadata`.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -330,6 +331,7 @@ pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
     storage: &mut S,
     intent: &LocalIntentRecord,
     known_organization_id: Option<&str>,
+    retain_birth_seed: bool,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "settle_quarantined_create", |tx| {
@@ -348,7 +350,9 @@ pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
                 ),
                 _ => None,
             };
-        let dormant_org_id = if unlinked_meta_queued.is_some_and(|count| count > 1) {
+        let should_retain_dormant =
+            unlinked_meta_queued.is_some_and(|count| retain_birth_seed || count > 1);
+        let dormant_org_id = if should_retain_dormant {
             let resolved = known_organization_id
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
@@ -383,15 +387,7 @@ pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
             return Ok(false);
         }
         match unlinked_meta_queued {
-            Some(count) if count <= 1 => {
-                let _ = delete_document_local_records(
-                    tx,
-                    CONTAINER_METADATA_APP_KIND,
-                    &intent.subject_id,
-                )?;
-                let _ = delete_container_search_entry(tx, &intent.subject_id)?;
-            }
-            Some(_) => {
+            Some(_) if should_retain_dormant => {
                 if let Some(org_id) = dormant_org_id {
                     retain_dormant_container_metadata(
                         tx,
@@ -402,6 +398,14 @@ pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
                         }],
                     )?;
                 }
+            }
+            Some(_) => {
+                let _ = delete_document_local_records(
+                    tx,
+                    CONTAINER_METADATA_APP_KIND,
+                    &intent.subject_id,
+                )?;
+                let _ = delete_container_search_entry(tx, &intent.subject_id)?;
             }
             None => {}
         }

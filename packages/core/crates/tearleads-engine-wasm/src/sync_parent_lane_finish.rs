@@ -35,6 +35,9 @@ impl WasmSyncRuntime {
         if !outcome.hydrated_container_ids.is_empty() {
             self.engine.replay_parked_lanes();
         }
+        if outcome.woken_create_intents {
+            self.engine.request_local_intents_replay();
+        }
         let remaining_child_crawls: Vec<String> = outcome
             .child_crawl_container_ids
             .iter()
@@ -69,7 +72,7 @@ impl WasmSyncRuntime {
             if has_doc_updates {
                 slice_keys.push("documents".to_owned());
             }
-            if !outcome.tombstoned_container_ids.is_empty() {
+            if !outcome.tombstoned_container_ids.is_empty() || outcome.woken_create_intents {
                 slice_keys.push("sync-queues".to_owned());
             }
             effects.push(HostEffect::InvalidateSlices { slice_keys });

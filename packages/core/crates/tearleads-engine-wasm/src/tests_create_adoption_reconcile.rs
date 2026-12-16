@@ -1,9 +1,12 @@
 //! Parent-lane reconciliation and post-hydration placement settlement tests for
-//! [`super`] (`reconcile_slot_taken_intents_for_parent`,
-//! `reconcile_deleted_create_intents_after_parent_lane`,
-//! `settle_container_create_intent_cas`, `settle_quarantined_container_create_cas`).
+//! [`super`] (`reconcile_slot_taken_intents_for_parent`), atomic parent-lane
+//! create reconciliation (`crawl_container_parent_lane` / `apply_parent_lane_page`),
+//! and `settle_container_create_intent_cas` / `settle_quarantined_container_create_cas`.
 
-use super::*;
+use std::collections::VecDeque;
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpHeader, HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::container_reconcile::list_dormant_container_metadata_by_org;
 use tearleads_client::repos::containers::{
     ContainerRecord, quarantine_containers_discovery, upsert_container,
@@ -15,29 +18,83 @@ use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
 };
 use tearleads_client::repos::intent_ops::{
-    AdoptionPlacementInput, SettleContainerCreateInput, get_local_intent,
-    new_container_move_intent, settle_container_create_intent_cas,
+    get_local_intent, settle_quarantined_container_create_cas,
 };
-use tearleads_client::repos::intents::{list_all_local_intents, upsert_local_intent};
+use tearleads_client::repos::intents::upsert_local_intent;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::containers::{ParentLaneCrawlOutcome, crawl_container_parent_lane};
+use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 
-use crate::host_bridge::HostStoragePort;
+use super::*;
+use crate::host_bridge::{FixedClock, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 
 const ORG: &str = "org-1";
+
+struct QueueHttp(VecDeque<HttpResponse>);
+
+impl HttpPort for QueueHttp {
+    fn send(&mut self, _req: &HttpRequest) -> Result<HttpResponse, PortError> {
+        self.0
+            .pop_front()
+            .ok_or_else(|| PortError::Network("unexpected extra HTTP request".to_owned()))
+    }
+}
+
+fn json_http(status: u16, body: &Value) -> HttpResponse {
+    HttpResponse {
+        status,
+        headers: vec![HttpHeader {
+            name: "X-Tearleads-Api-Version".to_owned(),
+            value: "7".to_owned(),
+        }],
+        body: body.to_string().into_bytes(),
+    }
+}
+
+fn run_parent_crawl(
+    storage: &mut HostStoragePort<'_, NativeCallbackHost>,
+    parent_id: Option<&str>,
+    pages: Vec<HttpResponse>,
+    now: &str,
+) -> Result<ParentLaneCrawlOutcome, SyncError> {
+    let mut http = QueueHttp(VecDeque::from(pages));
+    let clock = FixedClock(1_765_000_000_000);
+    let mut client = SyncHttpClient::new("https://api.example", &mut http, &clock).unwrap();
+    let sess = SessionContext {
+        user_id: "u1".to_owned(),
+        token: "t1".to_owned(),
+        issued_at_ms: 1,
+        login_ws_ticket: None,
+    };
+    client.set_session(sess).unwrap();
+    crawl_container_parent_lane(storage, &mut client, parent_id, "rev-1", now)
+}
+
+fn parent_page(lane_id: &str, items: &Value, tombstones: &Value, next_wm: &Value) -> HttpResponse {
+    json_http(
+        200,
+        &json!({ "results": [{ "laneId": lane_id, "page": {
+            "items": items, "tombstones": tombstones,
+            "hasMore": !next_wm.is_null(), "nextWatermark": next_wm,
+        }}] }),
+    )
+}
+
+fn dormant_ids(storage: &mut HostStoragePort<'_, NativeCallbackHost>) -> Vec<String> {
+    list_dormant_container_metadata_by_org(storage, ORG)
+        .unwrap()
+        .into_iter()
+        .map(|d| d.container_id)
+        .collect()
+}
 
 fn create_intent(
     storage: &mut HostStoragePort<'_, NativeCallbackHost>,
     id: &str,
 ) -> Option<LocalIntentRecord> {
     get_local_intent(storage, LocalIntentLane::ContainerCreate, id).unwrap()
-}
-
-fn move_intent(
-    storage: &mut HostStoragePort<'_, NativeCallbackHost>,
-    id: &str,
-) -> Option<LocalIntentRecord> {
-    get_local_intent(storage, LocalIntentLane::ContainerMove, id).unwrap()
 }
 
 fn make_ctr(
@@ -64,50 +121,17 @@ fn make_ctr(
     }
 }
 
-fn seed_create_intent(
-    storage: &mut HostStoragePort<'_, NativeCallbackHost>,
-    id: &str,
-    parent_id: &str,
-    status: LocalIntentSyncStatus,
-    hold: LocalIntentHold,
-    failure_code: Option<&str>,
-    now: &str,
-) -> LocalIntentRecord {
-    let rec = LocalIntentRecord {
-        id: format!("intent-{id}"),
-        lane: LocalIntentLane::ContainerCreate,
-        intent_type: "container.create".to_owned(),
-        subject_id: id.to_owned(),
-        local_id: None,
-        target_container_id: parent_id.to_owned(),
-        source_container_id: None,
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
-        sync_status: status,
-        hold,
-        failure_code: failure_code.map(str::to_owned),
-        last_error: failure_code.map(|_| "err".to_owned()),
-        last_attempted_at: None,
-        created_at: now.to_owned(),
-        updated_at: now.to_owned(),
-    };
-    upsert_local_intent(storage, &rec).unwrap();
-    rec
-}
-
 fn seed_meta_updates(
     storage: &mut HostStoragePort<'_, NativeCallbackHost>,
-    container_id: &str,
-    update_count: usize,
+    cid: &str,
+    count: usize,
     now: &str,
 ) {
     let _ = upsert_document(
         storage,
         &DocumentRecord {
             app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-            local_id: container_id.to_owned(),
+            local_id: cid.to_owned(),
             document_id: None,
             access_epoch: 1,
             access_state_hash: None,
@@ -126,15 +150,15 @@ fn seed_meta_updates(
         },
     )
     .unwrap();
-    let updates: Vec<DocumentHistoryUpdate> = (0..update_count)
-        .map(|idx| DocumentHistoryUpdate {
-            id: format!("row-{container_id}-{idx}"),
+    let updates: Vec<DocumentHistoryUpdate> = (0..count)
+        .map(|i| DocumentHistoryUpdate {
+            id: format!("row-{cid}-{i}"),
             app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-            local_id: container_id.to_owned(),
-            update_data: format!("AQID-{idx}"),
+            local_id: cid.to_owned(),
+            update_data: format!("AQID-{i}"),
             created_at: now.to_owned(),
             state: HistoryUpdateState::QueuedLocal {
-                update_id: format!("upd-{container_id}-{idx}"),
+                update_id: format!("upd-{cid}-{i}"),
                 partial: None,
                 rekey_count: 0,
             },
@@ -143,55 +167,75 @@ fn seed_meta_updates(
     append_history_updates(storage, &updates).unwrap();
 }
 
-#[allow(clippy::too_many_arguments)]
-fn seed_folder_with_create(
+pub(crate) fn seed_create_intent_only(
     storage: &mut HostStoragePort<'_, NativeCallbackHost>,
     id: &str,
     parent: &str,
-    synced: bool,
+    status: LocalIntentSyncStatus,
+    failure_code: Option<&str>,
+    now: &str,
+) -> LocalIntentRecord {
+    let rec = LocalIntentRecord {
+        id: format!("intent-{id}"),
+        lane: LocalIntentLane::ContainerCreate,
+        intent_type: "container.create".to_owned(),
+        subject_id: id.to_owned(),
+        local_id: None,
+        target_container_id: parent.to_owned(),
+        source_container_id: None,
+        replace_linked_containers: false,
+        remote_container_id: None,
+        remote_metadata_document_id: None,
+        remote_metadata_access_state_hash: None,
+        sync_status: status,
+        hold: LocalIntentHold::None,
+        failure_code: failure_code.map(str::to_owned),
+        last_error: failure_code.map(|_| "err".to_owned()),
+        last_attempted_at: None,
+        created_at: now.to_owned(),
+        updated_at: now.to_owned(),
+    };
+    upsert_local_intent(storage, &rec).unwrap();
+    rec
+}
+
+fn seed_create(
+    storage: &mut HostStoragePort<'_, NativeCallbackHost>,
+    id: &str,
+    parent: &str,
     meta_updates: usize,
     status: LocalIntentSyncStatus,
     failure_code: Option<&str>,
     now: &str,
 ) -> LocalIntentRecord {
-    upsert_container(storage, &make_ctr(id, parent, None, synced, now)).unwrap();
+    upsert_container(storage, &make_ctr(id, parent, None, false, now)).unwrap();
     if meta_updates > 0 {
         seed_meta_updates(storage, id, meta_updates, now);
     }
-    seed_create_intent(
-        storage,
-        id,
-        parent,
-        status,
-        LocalIntentHold::None,
-        failure_code,
-        now,
-    )
+    seed_create_intent_only(storage, id, parent, status, failure_code, now)
 }
 
 fn seed_slot_intent(
     storage: &mut HostStoragePort<'_, NativeCallbackHost>,
     id: &str,
-    parent_id: &str,
+    parent: &str,
     now: &str,
 ) {
-    upsert_container(
-        storage,
-        &make_ctr(id, parent_id, Some("contacts"), false, now),
-    )
-    .unwrap();
-    let _ = seed_create_intent(
+    let mut rec = seed_create(
         storage,
         id,
-        parent_id,
+        parent,
+        0,
         LocalIntentSyncStatus::Pending,
-        LocalIntentHold::Held {
-            kind: "slot_taken".to_owned(),
-            since: now.to_owned(),
-        },
         None,
         now,
     );
+    upsert_container(storage, &make_ctr(id, parent, Some("contacts"), false, now)).unwrap();
+    rec.hold = LocalIntentHold::Held {
+        kind: "slot_taken".to_owned(),
+        since: now.to_owned(),
+    };
+    upsert_local_intent(storage, &rec).unwrap();
 }
 
 #[test]
@@ -228,256 +272,210 @@ fn reconcile_slot_taken_blocks_duplicate_or_releases_transient_hold() {
 }
 
 #[test]
-fn reconcile_deleted_create_cleans_seed_preserves_extra_edits_and_wakes_hydrated() {
+fn parent_lane_page1_tombstones_and_hydration_settle_atomically_when_page2_fails() {
     let (host, _state) = crate::tests_mutations::setup_local_root();
     let mut storage = HostStoragePort::new(&host);
     let parent = "parent-1";
     let now = "2026-04-07T00:01:00.000Z";
     upsert_container(&mut storage, &make_ctr(parent, "root-1", None, true, now)).unwrap();
 
-    let _ = seed_folder_with_create(
+    for (id, updates, status, code) in [
+        (
+            "del-seed",
+            1,
+            LocalIntentSyncStatus::Unavailable,
+            Some("destination_deleted"),
+        ),
+        ("del-edited", 2, LocalIntentSyncStatus::Pending, None),
+        (
+            "del-denied",
+            1,
+            LocalIntentSyncStatus::Denied,
+            Some("write_access_denied"),
+        ),
+        (
+            "del-blocked",
+            1,
+            LocalIntentSyncStatus::Blocked,
+            Some("path_too_deep"),
+        ),
+        (
+            "del-foreign",
+            1,
+            LocalIntentSyncStatus::Blocked,
+            Some("foreign_container_create"),
+        ),
+    ] {
+        let _ = seed_create(&mut storage, id, parent, updates, status, code, now);
+    }
+    let _ = seed_create(
         &mut storage,
-        "del-seed",
+        "live-back",
         parent,
-        false,
         1,
         LocalIntentSyncStatus::Unavailable,
         Some("destination_deleted"),
         now,
     );
-    let _ = seed_folder_with_create(
-        &mut storage,
+
+    let tomb = |id: &str| {
+        json!({
+            "containerId": id, "parentId": parent, "reason": "deleted", "updatedAt": now,
+        })
+    };
+    let page1 = parent_page(
+        "parent:parent-1",
+        &json!([{
+            "id": "live-back", "organizationId": ORG, "parentId": parent,
+            "systemSlot": Value::Null, "metadataDocumentId": "meta-live-back",
+            "effectiveAccessLevel": "admin", "createdAt": now, "updatedAt": now,
+        }]),
+        &json!([
+            tomb("del-seed"),
+            tomb("del-edited"),
+            tomb("del-denied"),
+            tomb("del-blocked"),
+            tomb("del-foreign"),
+        ]),
+        &json!({ "updatedAt": now, "id": "cursor-p1" }),
+    );
+    let page2_err = json_http(500, &json!({ "error": "boom on page 2" }));
+    assert!(matches!(
+        run_parent_crawl(&mut storage, Some(parent), vec![page1, page2_err], now),
+        Err(SyncError::HttpStatus { status: 500, .. })
+    ));
+
+    for id in [
+        "del-seed",
         "del-edited",
-        parent,
-        false,
-        2,
+        "del-denied",
+        "del-blocked",
+        "del-foreign",
+    ] {
+        assert!(create_intent(&mut storage, id).is_none(), "{id} settled");
+    }
+    for dropped in ["del-seed", "del-denied", "del-blocked"] {
+        assert!(
+            get_document(&mut storage, CONTAINER_METADATA_APP_KIND, dropped)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(dormant_ids(&mut storage), vec!["del-edited", "del-foreign"]);
+
+    let woken = create_intent(&mut storage, "live-back").expect("live-back woken");
+    assert_eq!(woken.sync_status, LocalIntentSyncStatus::Pending);
+    assert!(woken.failure_code.is_none());
+}
+
+#[test]
+fn deleted_parent_retains_offline_child_dormant_while_revoked_parent_preserves_intent() {
+    let (host, _state) = crate::tests_mutations::setup_local_root();
+    let mut storage = HostStoragePort::new(&host);
+    let now = "2026-04-07T00:02:00.000Z";
+    for p in ["drafts", "shared", "still-live"] {
+        upsert_container(&mut storage, &make_ctr(p, "root-1", None, true, now)).unwrap();
+    }
+    let _ = seed_create(
+        &mut storage,
+        "offline-sub",
+        "drafts",
+        1,
         LocalIntentSyncStatus::Pending,
         None,
         now,
     );
-    let _ =
-        quarantine_containers_discovery(&mut storage, &[("del-seed", now), ("del-edited", now)])
-            .unwrap();
-
-    let _ = seed_folder_with_create(
+    let _ = seed_create(
         &mut storage,
-        "live-back",
-        parent,
-        true,
+        "revoked-sub",
+        "shared",
+        1,
+        LocalIntentSyncStatus::Pending,
+        None,
+        now,
+    );
+    // Previously hydrated Unavailable create on an empty parent page must NOT loop.
+    let _ = seed_create(
+        &mut storage,
+        "moved-purged",
+        "still-live",
         0,
         LocalIntentSyncStatus::Unavailable,
         Some("destination_deleted"),
         now,
     );
-
-    let should_replay = reconcile_deleted_create_intents_after_parent_lane(
+    upsert_container(
         &mut storage,
-        &[
-            ("del-seed".to_owned(), Some(ORG.to_owned())),
-            ("del-edited".to_owned(), Some(ORG.to_owned())),
-        ],
-        &["live-back".to_owned()],
-        now,
-    );
-    assert!(should_replay);
+        &make_ctr("moved-purged", "still-live", None, true, now),
+    )
+    .unwrap();
 
-    let intents = list_all_local_intents(&mut storage, 64).unwrap();
-    assert!(!intents.iter().any(|i| i.subject_id == "del-seed"));
-    assert!(!intents.iter().any(|i| i.subject_id == "del-edited"));
-    assert!(
-        get_document(&mut storage, CONTAINER_METADATA_APP_KIND, "del-seed")
-            .unwrap()
-            .is_none()
+    let root_page = parent_page(
+        "parent:root-1",
+        &json!([]),
+        &json!([
+            { "containerId": "drafts", "parentId": "root-1", "reason": "deleted", "updatedAt": now },
+            { "containerId": "shared", "parentId": "root-1", "reason": "access_revoked", "updatedAt": now },
+        ]),
+        &Value::Null,
     );
+    let out = run_parent_crawl(&mut storage, Some("root-1"), vec![root_page], now).unwrap();
+    assert!(!out.woken_create_intents);
+
+    // Offline child under deleted parent: intent settled + dormant metadata retained.
+    assert!(create_intent(&mut storage, "offline-sub").is_none());
     assert!(
-        get_document(&mut storage, CONTAINER_METADATA_APP_KIND, "del-edited")
+        get_document(&mut storage, CONTAINER_METADATA_APP_KIND, "offline-sub")
             .unwrap()
             .is_some()
     );
-    let dormant = list_dormant_container_metadata_by_org(&mut storage, ORG).unwrap();
-    assert_eq!(dormant.len(), 1);
-    assert_eq!(dormant[0].container_id, "del-edited");
+    assert_eq!(dormant_ids(&mut storage), vec!["offline-sub"]);
 
-    let woken = intents
-        .iter()
-        .find(|i| i.subject_id == "live-back")
-        .expect("live-back reset to pending");
-    assert_eq!(woken.sync_status, LocalIntentSyncStatus::Pending);
-    assert!(woken.failure_code.is_none());
-    assert!(woken.last_error.is_none());
-}
-
-#[test]
-fn reconcile_deleted_create_avoids_empty_page_loop_and_preserves_revoked_work() {
-    let (host, _state) = crate::tests_mutations::setup_local_root();
-    let mut storage = HostStoragePort::new(&host);
-    let now = "2026-04-07T00:02:00.000Z";
-    upsert_container(&mut storage, &make_ctr("drafts", "root-1", None, true, now)).unwrap();
-
-    // 1. Previously hydrated row + Unavailable(destination_deleted) + empty parent page
-    //    must NOT reset to Pending (prevents retry/crawl tight loop).
-    let _ = seed_folder_with_create(
-        &mut storage,
-        "moved-purged",
-        "drafts",
-        true,
-        0,
-        LocalIntentSyncStatus::Unavailable,
-        Some("destination_deleted"),
-        now,
+    // Offline child under access_revoked parent: LocalWorkSurvives preserves intent + metadata.
+    assert!(create_intent(&mut storage, "revoked-sub").is_some());
+    assert!(
+        get_document(&mut storage, CONTAINER_METADATA_APP_KIND, "revoked-sub")
+            .unwrap()
+            .is_some()
     );
-    assert!(!reconcile_deleted_create_intents_after_parent_lane(
-        &mut storage,
-        &[],
-        &[],
-        now
-    ));
+
+    // Empty page on still-live parent must NOT reset previously hydrated Unavailable create.
+    let empty_page = parent_page("parent:still-live", &json!([]), &json!([]), &Value::Null);
+    let out2 = run_parent_crawl(&mut storage, Some("still-live"), vec![empty_page], now).unwrap();
+    assert!(!out2.woken_create_intents);
     assert_eq!(
         create_intent(&mut storage, "moved-purged")
             .unwrap()
             .sync_status,
         LocalIntentSyncStatus::Unavailable
     );
-
-    // 2. Access-revoked / pure-descendant quarantine (`explicit_deleted = []`)
-    //    must preserve both local_intents and birth container-metadata (`LocalWorkSurvives`).
-    let _ = seed_folder_with_create(
-        &mut storage,
-        "revoked-child",
-        "drafts",
-        false,
-        1,
-        LocalIntentSyncStatus::Pending,
-        None,
-        now,
-    );
-    let _ = quarantine_containers_discovery(&mut storage, &[("revoked-child", now)]).unwrap();
-    assert!(!reconcile_deleted_create_intents_after_parent_lane(
-        &mut storage,
-        &[],
-        &[],
-        now
-    ));
-    assert!(create_intent(&mut storage, "revoked-child").is_some());
-    assert!(
-        get_document(&mut storage, CONTAINER_METADATA_APP_KIND, "revoked-child")
-            .unwrap()
-            .is_some()
-    );
 }
 
 #[test]
-fn reconcile_deleted_create_uses_pre_deletion_org_when_parent_deleted() {
+fn settle_quarantined_create_refuses_to_drop_intent_when_dormant_org_unresolvable() {
     let (host, _state) = crate::tests_mutations::setup_local_root();
     let mut storage = HostStoragePort::new(&host);
-    let now = "2026-04-07T00:02:00.000Z";
-    upsert_container(
-        &mut storage,
-        &make_ctr("gone-parent", "root-1", None, true, now),
-    )
-    .unwrap();
-    let orphan = seed_folder_with_create(
+    let now = "2026-04-07T00:02:30.000Z";
+    upsert_container(&mut storage, &make_ctr("gone", "root-1", None, true, now)).unwrap();
+    let orphan = seed_create(
         &mut storage,
         "edited-orphan",
-        "gone-parent",
-        false,
+        "gone",
         2,
         LocalIntentSyncStatus::Unavailable,
         Some("container_not_found"),
         now,
     );
-    let _ = quarantine_containers_discovery(&mut storage, &[("gone-parent", now)]).unwrap();
+    let _ = quarantine_containers_discovery(&mut storage, &[("gone", now)]).unwrap();
 
-    // Without a resolved org id, refuse to delete the create intent so offline edits stay reachable.
-    assert!(!settle_quarantined_container_create_cas(&mut storage, &orphan, None, now).unwrap());
-    assert!(create_intent(&mut storage, "edited-orphan").is_some());
-
-    // With pre-deletion org id captured before quarantine (and legacy `container_not_found`),
-    // settle the intent and write `dormant_container_metadata` for Recovery Folders.
-    assert!(!reconcile_deleted_create_intents_after_parent_lane(
-        &mut storage,
-        &[("edited-orphan".to_owned(), Some(ORG.to_owned()))],
-        &[],
-        now,
-    ));
-    assert!(create_intent(&mut storage, "edited-orphan").is_none());
-    let dormant = list_dormant_container_metadata_by_org(&mut storage, ORG).unwrap();
-    assert!(dormant.iter().any(|d| d.container_id == "edited-orphan"));
-}
-
-fn settle_adopted_with_queued_move(
-    storage: &mut HostStoragePort<'_, NativeCallbackHost>,
-    cid: &str,
-    queued_target: &str,
-    remote_parent: &str,
-    now: &str,
-) {
-    let create = seed_folder_with_create(
-        storage,
-        cid,
-        queued_target,
-        true,
-        0,
-        LocalIntentSyncStatus::Pending,
-        None,
-        now,
-    );
-    upsert_local_intent(
-        storage,
-        &new_container_move_intent(
-            format!("mv-{cid}"),
-            cid,
-            queued_target,
-            "drafts".to_owned(),
-            false,
-            now.to_owned(),
-            now,
-        ),
-    )
-    .unwrap();
-    let hash = "a".repeat(64);
     assert!(
-        settle_container_create_intent_cas(
-            storage,
-            &SettleContainerCreateInput {
-                container_id: cid,
-                expected_id: &create.id,
-                expected_updated_at: &create.updated_at,
-                remote_container_id: cid,
-                remote_metadata_document_id: &format!("meta-{cid}"),
-                remote_metadata_access_state_hash: &hash,
-                server_timestamp: now,
-                now_iso: now,
-                adoption_placement: Some(AdoptionPlacementInput {
-                    birth_parent_id: "drafts",
-                    remote_parent_id: remote_parent,
-                    desired_parent_id: "drafts",
-                    owed_move_intent_id: None,
-                }),
-            },
-        )
-        .unwrap()
+        !settle_quarantined_container_create_cas(&mut storage, &orphan, None, false, now).unwrap()
     );
-}
-
-#[test]
-fn adopted_create_settlement_drops_matching_queued_move_and_rebases_divergent_move() {
-    let (host, _state) = crate::tests_mutations::setup_local_root();
-    let mut storage = HostStoragePort::new(&host);
-    let now = "2026-04-07T00:03:00.000Z";
-    for id in ["drafts", "archive", "work"] {
-        upsert_container(&mut storage, &make_ctr(id, "root-1", None, true, now)).unwrap();
-    }
-
-    settle_adopted_with_queued_move(&mut storage, "sub-match", "archive", "archive", now);
-    assert!(move_intent(&mut storage, "sub-match").is_none());
-    let matched = get_container(&mut storage, "sub-match").unwrap().unwrap();
-    assert_eq!(matched.parent_id.as_deref(), Some("archive"));
-
-    settle_adopted_with_queued_move(&mut storage, "sub-rebase", "work", "archive", now);
-    let rebased = move_intent(&mut storage, "sub-rebase").expect("divergent move survives");
-    assert_eq!(rebased.target_container_id, "work");
-    assert_eq!(rebased.source_container_id.as_deref(), Some("archive"));
-    let moved = get_container(&mut storage, "sub-rebase").unwrap().unwrap();
-    assert_eq!(moved.parent_id.as_deref(), Some("work"));
+    assert!(create_intent(&mut storage, "edited-orphan").is_some());
+    assert!(
+        settle_quarantined_container_create_cas(&mut storage, &orphan, Some(ORG), false, now)
+            .unwrap()
+    );
+    assert!(create_intent(&mut storage, "edited-orphan").is_none());
+    assert_eq!(dormant_ids(&mut storage), vec!["edited-orphan"]);
 }

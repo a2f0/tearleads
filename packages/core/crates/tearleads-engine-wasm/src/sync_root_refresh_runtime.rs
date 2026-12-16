@@ -107,7 +107,8 @@ impl WasmSyncRuntime {
             }
         }
         let mut wake_intents = self.intent_replay_wait
-            == crate::sync_state::IntentReplayWaitState::WaitingParentListing;
+            == crate::sync_state::IntentReplayWaitState::WaitingParentListing
+            || lane.entry.outcome.woken_create_intents;
         {
             let mut storage = crate::host_bridge::HostStoragePort::new(host);
             if let Some(ref pid) = lane.entry.parent_id
@@ -117,14 +118,6 @@ impl WasmSyncRuntime {
                     &now_iso,
                 )
             {
-                wake_intents = true;
-            }
-            if crate::sync_intent_reconcile::reconcile_deleted_create_intents_after_parent_lane(
-                &mut storage,
-                &lane.entry.outcome.explicit_deleted_containers,
-                &lane.entry.outcome.hydrated_container_ids,
-                &now_iso,
-            ) {
                 wake_intents = true;
             }
         }

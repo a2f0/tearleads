@@ -6,8 +6,12 @@
 use serde_json::json;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::get_document;
+use tearleads_client::repos::intent_ops::{
+    AdoptionPlacementInput, SettleContainerCreateInput, get_local_intent,
+    new_container_move_intent, settle_container_create_intent_cas,
+};
 use tearleads_client::repos::intents::{
-    LocalIntentLane, LocalIntentSyncStatus, list_all_local_intents,
+    LocalIntentLane, LocalIntentSyncStatus, list_all_local_intents, upsert_local_intent,
 };
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 
@@ -226,4 +230,84 @@ fn container_create_409_then_404_parks_destination_deleted_and_reconciles_tombst
             .into_iter()
             .all(|i| i.subject_id != child_id)
     );
+}
+
+#[test]
+fn adopted_create_settlement_drops_matching_queued_move_and_rebases_divergent_move() {
+    let (host, mut state, _actor) = setup_authed_engine(false);
+    for (id, name) in [
+        ("drafts", "Drafts"),
+        ("archive", "Archive"),
+        ("work", "Work"),
+    ] {
+        upsert_synced_ctr(&host, &mut state, id, Some(ROOT_ID), name, None);
+    }
+    let mut storage = HostStoragePort::new(&host);
+    let now = "2026-04-07T00:03:00.000Z";
+    let hash = "a".repeat(64);
+    for (cid, queued_target, remote_parent) in [
+        ("sub-match", "archive", "archive"),
+        ("sub-rebase", "work", "archive"),
+    ] {
+        upsert_synced_ctr(&host, &mut state, cid, Some(queued_target), cid, None);
+        let create = crate::sync_intent_reconcile::tests::seed_create_intent_only(
+            &mut storage,
+            cid,
+            queued_target,
+            LocalIntentSyncStatus::Pending,
+            None,
+            now,
+        );
+        upsert_local_intent(
+            &mut storage,
+            &new_container_move_intent(
+                format!("mv-{cid}"),
+                cid,
+                queued_target,
+                "drafts".to_owned(),
+                false,
+                now.to_owned(),
+                now,
+            ),
+        )
+        .unwrap();
+        assert!(
+            settle_container_create_intent_cas(
+                &mut storage,
+                &SettleContainerCreateInput {
+                    container_id: cid,
+                    expected_id: &create.id,
+                    expected_updated_at: &create.updated_at,
+                    remote_container_id: cid,
+                    remote_metadata_document_id: &format!("meta-{cid}"),
+                    remote_metadata_access_state_hash: &hash,
+                    server_timestamp: now,
+                    now_iso: now,
+                    adoption_placement: Some(AdoptionPlacementInput {
+                        birth_parent_id: "drafts",
+                        remote_parent_id: remote_parent,
+                        desired_parent_id: "drafts",
+                        owed_move_intent_id: None,
+                    }),
+                },
+            )
+            .unwrap()
+        );
+    }
+
+    assert!(
+        get_local_intent(&mut storage, LocalIntentLane::ContainerMove, "sub-match")
+            .unwrap()
+            .is_none()
+    );
+    let matched = get_container(&mut storage, "sub-match").unwrap().unwrap();
+    assert_eq!(matched.parent_id.as_deref(), Some("archive"));
+
+    let rebased = get_local_intent(&mut storage, LocalIntentLane::ContainerMove, "sub-rebase")
+        .unwrap()
+        .expect("divergent move survives");
+    assert_eq!(rebased.target_container_id, "work");
+    assert_eq!(rebased.source_container_id.as_deref(), Some("archive"));
+    let moved = get_container(&mut storage, "sub-rebase").unwrap().unwrap();
+    assert_eq!(moved.parent_id.as_deref(), Some("work"));
 }

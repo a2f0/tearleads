@@ -31,6 +31,8 @@ pub struct DiscoveryQuarantineOutcome {
     pub quarantined_ids: Vec<String>,
     /// Pre-deletion `(container_id, organization_id)` captured before `containers` deletion.
     pub quarantined_orgs: Vec<(String, String)>,
+    /// `(container_id, root_id)` mapping each quarantined row to its removal root.
+    pub quarantined_by_root: Vec<(String, String)>,
     /// Count of linked `documents` rows whose `effective_access_level` was recomputed.
     pub updated_document_count: usize,
 }
@@ -180,12 +182,14 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
         let mut seen = BTreeSet::new();
         let mut entries: Vec<(String, Option<String>, &str)> = Vec::new();
         let mut quarantined_orgs: Vec<(String, String)> = Vec::new();
+        let mut quarantined_by_root: Vec<(String, String)> = Vec::new();
         for &(root_id, updated_at) in removals {
             for row in collect_quarantine_subtree_rows(tx, root_id, &effective_preserved)? {
                 if seen.insert(row.id.clone()) {
                     if let Some(org) = row.org_id.filter(|s| !s.is_empty()) {
                         quarantined_orgs.push((row.id.clone(), org));
                     }
+                    quarantined_by_root.push((row.id.clone(), root_id.to_owned()));
                     let parent_link = if explicit_roots.contains(row.id.as_str()) {
                         None
                     } else {
@@ -234,6 +238,7 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
         Ok(DiscoveryQuarantineOutcome {
             quarantined_ids: quarantined,
             quarantined_orgs,
+            quarantined_by_root,
             updated_document_count,
         })
     })
