@@ -162,3 +162,31 @@ test("suspending while sync starts takes it offline once started", () => {
     type: "set-online",
   });
 });
+
+test.each([{ suspended: true }, { online: false }])(
+  "a start that fails with %p does not retry until sync can connect",
+  (unreachable) => {
+    const starting = transitionEngineLiveSyncState(
+      INITIAL_ENGINE_LIVE_SYNC_STATE,
+      { target: makeTarget(), type: "inputs-changed" },
+    );
+    const interrupted = transitionEngineLiveSyncState(starting.state, {
+      target: makeTarget(unreachable),
+      type: "inputs-changed",
+    });
+    const failed = transitionEngineLiveSyncState(interrupted.state, {
+      generation: 1,
+      type: "start-failed",
+    });
+    expect(failed).toEqual({
+      effects: [],
+      state: { generation: 2, status: "stopped" },
+    });
+
+    const resumed = transitionEngineLiveSyncState(failed.state, {
+      target: makeTarget(),
+      type: "inputs-changed",
+    });
+    expect(resumed.effects).toMatchObject([{ generation: 3, type: "start" }]);
+  },
+);

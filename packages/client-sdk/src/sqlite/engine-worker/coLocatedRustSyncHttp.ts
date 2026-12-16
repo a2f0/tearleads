@@ -152,15 +152,17 @@ export async function executeBoundedSyncHttpFetch(input: {
     finishMetric(
       input.controller.signal.aborted && !timedOut ? "cancelled" : "failed",
     );
-    const message = timedOut
-      ? `HTTP request timed out after ${input.httpTimeoutMs}ms`
-      : error instanceof Error && error.message.length > 0
-        ? error.message
-        : String(error);
+    const responseRejected = error instanceof SyncHttpResponseRejectedError;
+    const message =
+      timedOut && !responseRejected
+        ? `HTTP request timed out after ${input.httpTimeoutMs}ms`
+        : error instanceof Error && error.message.length > 0
+          ? error.message
+          : String(error);
     return {
       message,
       ok: false,
-      responseRejected: error instanceof SyncHttpResponseRejectedError,
+      responseRejected,
     };
   }
 }
@@ -225,7 +227,8 @@ async function readStreamBounded(
       }
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
-        await reader.cancel();
+        // Best effort: a failed cancel must not replace the rejection.
+        await reader.cancel().catch(() => undefined);
         throw new SyncHttpResponseRejectedError(
           `HTTP response body (${totalBytes} bytes) exceeds ${maxBytes}-byte limit`,
         );

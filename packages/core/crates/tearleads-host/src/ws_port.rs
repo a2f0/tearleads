@@ -9,6 +9,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
+use tungstenite::error::ProtocolError;
 use tungstenite::handshake::HandshakeError;
 use tungstenite::protocol::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -251,6 +252,22 @@ fn connect_tcp_with_timeout(
     )))
 }
 
+/// Types a socket failure. A connection that dropped or closed says nothing about
+/// what the server would answer; any other error is a refused or invalid exchange.
+const fn socket_error(err: &tungstenite::Error, message: String) -> PortError {
+    match err {
+        tungstenite::Error::Io(_)
+        | tungstenite::Error::ConnectionClosed
+        | tungstenite::Error::AlreadyClosed
+        | tungstenite::Error::Protocol(
+            ProtocolError::HandshakeIncomplete
+            | ProtocolError::ResetWithoutClosingHandshake
+            | ProtocolError::SendAfterClosing,
+        ) => PortError::Network(message),
+        _ => PortError::Io(message),
+    }
+}
+
 fn configure_stream_nonblocking(stream: &mut MaybeTlsStream<TcpStream>) -> Result<(), PortError> {
     let tcp = match stream {
         MaybeTlsStream::Plain(tcp) => tcp,
@@ -285,9 +302,8 @@ impl WebSocketPort for NativeWebSocketPort {
         let (mut socket, _response) = tungstenite::client_tls(url, tcp).map_err(|err| {
             let message = format!("WebSocket handshake failed: {err}");
             match err {
-                HandshakeError::Interrupted(_)
-                | HandshakeError::Failure(tungstenite::Error::Io(_)) => PortError::Network(message),
-                HandshakeError::Failure(_) => PortError::Io(message),
+                HandshakeError::Interrupted(_) => PortError::Network(message),
+                HandshakeError::Failure(err) => socket_error(&err, message),
             }
         })?;
         configure_stream_nonblocking(socket.get_mut())?;
@@ -316,7 +332,7 @@ impl WebSocketPort for NativeWebSocketPort {
             )),
             Err(err) => {
                 self.connection = None;
-                Err(PortError::Io(format!("WebSocket send failed: {err}")))
+                Err(socket_error(&err, format!("WebSocket send failed: {err}")))
             }
         }
     }

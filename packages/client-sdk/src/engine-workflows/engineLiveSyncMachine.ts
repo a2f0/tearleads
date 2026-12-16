@@ -339,6 +339,13 @@ export function transitionEngineLiveSyncState(
         return { effects: [], state };
       }
       const nextTarget = state.pendingTarget ?? state.target;
+      if (!canConnect(nextTarget)) {
+        // Sync starts again once the inputs can connect, not on a timer.
+        return {
+          effects: [],
+          state: { generation: state.generation + 1, status: "stopped" },
+        };
+      }
       const delayMs = retryDelayMsForAttempt(
         state.retryAttempt,
         event.baseRetryDelayMs,

@@ -341,7 +341,9 @@ export function handleHostConnectionEvent(
   if (event !== "path-changed") {
     refs.suspendedRef.current = event === "suspended";
     const effects = applyLiveSyncInputs(refs);
-    // Sync pausing, resuming, or starting already replaces the connection.
+    // Sync pausing, resuming, or starting already replaces the connection. A
+    // start still in flight has no effects here: it may have connected before
+    // the suspension, so it is refreshed like any other.
     if (event === "suspended" || effects.length > 0) return;
   }
   const client = refs.activeClientRef.current;
