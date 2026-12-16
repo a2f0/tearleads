@@ -30,57 +30,62 @@ function fixture(range: string, catalog = {}, catalogs = {}) {
           name: "@tearleads/client-sdk",
           version: "0.1.0",
           exports: {},
-          dependencies: { "loro-crdt": range, zod: "4.6.7" },
+          dependencies: { "@bufbuild/protobuf": range, zod: "4.6.7" },
         },
       },
     ],
   ]);
 }
 
-const imports = [{ source: 'import "loro-crdt";\nimport "zod";' }];
+const imports = [{ source: 'import "@bufbuild/protobuf";\nimport "zod";' }];
 
 test.each([
-  ["catalog:", { "loro-crdt": "1.16.4" }, {}, "1.16.4"],
-  ["catalog:held", {}, { held: { "loro-crdt": "1.2.3" } }, "1.2.3"],
-  ["2.3.4", {}, {}, "2.3.4"],
+  ["catalog:", { "@bufbuild/protobuf": "2.11.0" }, {}, "^2.11.0"],
+  [
+    "catalog:pinned",
+    {},
+    { pinned: { "@bufbuild/protobuf": "2.3.4" } },
+    "^2.3.4",
+  ],
+  ["2.5.6", {}, {}, "^2.5.6"],
 ])(
-  "preserves the declared Loro hold from %s",
+  "resolves the declared dependency range from %s",
   (range, catalog, catalogs, version) => {
     const manifest = publishManifest(
       fixture(range, catalog, catalogs),
       imports,
     );
     expect(manifest.dependencies).toEqual({
-      "loro-crdt": version,
+      "@bufbuild/protobuf": version,
       zod: "^4.6.7",
     });
   },
 );
 
-test("rejects a missing held catalog value", () => {
-  expect(() => publishManifest(fixture("catalog:held"), imports)).toThrow(
-    "loro-crdt is missing from the catalog:held catalog",
+test("rejects a missing catalog value", () => {
+  expect(() => publishManifest(fixture("catalog:pinned"), imports)).toThrow(
+    "@bufbuild/protobuf is missing from the catalog:pinned catalog",
   );
 });
 
-test("requires an exact declared version even for a held dependency", () => {
-  expect(() => publishManifest(fixture("^1.16.4"), imports)).toThrow(
-    "loro-crdt needs an exact workspace version, not ^1.16.4",
+test("requires an exact declared version", () => {
+  expect(() => publishManifest(fixture("^2.11.0"), imports)).toThrow(
+    "@bufbuild/protobuf needs an exact workspace version, not ^2.11.0",
   );
 });
 
 test("rejects conflicting versions across bundled workspaces", () => {
-  const workspaces = fixture("1.16.4");
-  workspaces.set("@tearleads/loro", {
+  const workspaces = fixture("2.11.0");
+  workspaces.set("@tearleads/core", {
     directory: "unused",
     manifest: {
-      name: "@tearleads/loro",
+      name: "@tearleads/core",
       version: "0.1.0",
       exports: {},
-      dependencies: { "loro-crdt": "1.17.1" },
+      dependencies: { "@bufbuild/protobuf": "2.12.0" },
     },
   });
   expect(() => publishManifest(workspaces, imports)).toThrow(
-    "bundled workspaces disagree on loro-crdt",
+    "bundled workspaces disagree on @bufbuild/protobuf",
   );
 });

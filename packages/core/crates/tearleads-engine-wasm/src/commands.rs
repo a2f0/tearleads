@@ -1,6 +1,8 @@
 //! Coarse domain command dispatcher executing SQLite, CRDT, sync, and backup commands.
 
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
+use serde_json::json;
 use tearleads_client::schema::ensure_full_database_schema;
 #[cfg(not(target_arch = "wasm32"))]
 use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
@@ -8,99 +10,80 @@ use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 use tearleads_engine::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::commands_backup::{
-    cmd_delete_blob, cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup,
-    cmd_write_blob,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_backup_stream::{
-    cmd_abort_backup_session, cmd_append_backup_restore_chunk, cmd_begin_backup_export,
-    cmd_begin_backup_restore, cmd_finish_backup_export, cmd_finish_backup_restore,
-    cmd_read_backup_export_chunk,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_blob_info::cmd_list_blob_info;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_bootstrap::{
-    cmd_bootstrap_local_root_container, cmd_get_bound_user_id, cmd_get_database_characteristics,
-    cmd_set_identity_account_binding,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_calendar_queries::{cmd_list_calendar_sources, cmd_query_calendar};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_contacts::{cmd_list_contact_identity_candidates, cmd_list_contacts};
-use crate::commands_container_mutations::dispatch_mutation_or_seed_method;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_containers::{
-    cmd_delete_containers, cmd_get_container, cmd_list_child_containers, cmd_list_containers,
-    cmd_record_container_tombstone, cmd_search_containers, cmd_upsert_container,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_doc_lifecycle::{
-    cmd_delete_document, cmd_list_document_container_links, cmd_list_document_history,
-    cmd_set_document_container_links,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_documents::{cmd_list_documents, cmd_read_document, cmd_save_document};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_org::{
-    cmd_get_device_enrollment, cmd_list_local_intents, cmd_list_local_sync_notices,
-    cmd_list_org_sync_pauses, cmd_list_security_incidents, cmd_record_security_incident,
-    cmd_set_org_sync_pause,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_org_read_model::{cmd_get_org_read_model, cmd_list_local_organizations};
-pub(crate) use crate::commands_params::{err_json, opt_bool, opt_limit, opt_str, req_str};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_pending_writes::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_projection::{
-    cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
-    cmd_list_recovery_folders, cmd_set_container_primary_document,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_queries::cmd_search_documents;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_queries::{cmd_list_all_documents, cmd_load_document_summary};
-use crate::commands_remote::{
-    cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
-    cmd_remote_root_admin,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_remote_org_local::{
-    cmd_abandon_policy_journal, cmd_discard_unreadable_policy_journal,
-    cmd_get_policy_journal_status, cmd_measure_org_device_data_usage,
-};
-use crate::commands_remote_reset::cmd_clear_remote_sync_state;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_sessions::{
-    cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
-    cmd_open_document_session, cmd_run_index_backfill_batch,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_slices::cmd_list_slice_revisions;
-use crate::commands_slices::{cmd_get_slice_snapshot, dirty_slices_for_command};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_sync::{cmd_clear_session, cmd_install_blob_key};
-use crate::commands_sync::{
-    cmd_sync_fetch_purge_proof, cmd_sync_http_error, cmd_sync_http_response, cmd_sync_init,
-    cmd_sync_list_document_attachments, cmd_sync_logout, cmd_sync_pull_document_page,
-    cmd_sync_query_container_projections, cmd_sync_refresh_root_lane, cmd_sync_request_attachment,
-    cmd_sync_request_crawl, cmd_sync_request_document, cmd_sync_set_online, cmd_sync_set_session,
-    cmd_sync_status, cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close, cmd_sync_ws_frame,
-    cmd_sync_ws_open,
-};
-use crate::commands_sync_creds::cmd_sync_install_credentials;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::commands_thumbnails::{
-    cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail, cmd_list_blobs_needing_thumbnails,
-    cmd_record_blob_thumbnail,
-};
+pub(crate) use crate::commands_params::opt_limit;
+pub(crate) use crate::commands_params::{err_json, opt_bool, opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::remote_secrets::cmd_take_remote_workflow_result;
 use crate::session_state::WasmEngineState;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::sync_download_history::{cmd_clear_download_history, cmd_list_download_history};
+use crate::{
+    commands_backup::{
+        cmd_delete_blob, cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup,
+        cmd_write_blob,
+    },
+    commands_backup_stream::{
+        cmd_abort_backup_session, cmd_append_backup_restore_chunk, cmd_begin_backup_export,
+        cmd_begin_backup_restore, cmd_finish_backup_export, cmd_finish_backup_restore,
+        cmd_read_backup_export_chunk,
+    },
+    commands_blob_info::cmd_list_blob_info,
+    commands_bootstrap::{
+        cmd_bootstrap_local_root_container, cmd_get_bound_user_id,
+        cmd_get_database_characteristics, cmd_set_identity_account_binding,
+    },
+    commands_calendar_queries::{cmd_list_calendar_sources, cmd_query_calendar},
+    commands_contacts::{cmd_list_contact_identity_candidates, cmd_list_contacts},
+    commands_container_mutations::dispatch_mutation_or_seed_method,
+    commands_containers::{
+        cmd_delete_containers, cmd_get_container, cmd_list_child_containers, cmd_list_containers,
+        cmd_record_container_tombstone, cmd_search_containers, cmd_upsert_container,
+    },
+    commands_doc_lifecycle::{
+        cmd_delete_document, cmd_list_document_container_links, cmd_list_document_history,
+        cmd_set_document_container_links,
+    },
+    commands_documents::{cmd_list_documents, cmd_read_document, cmd_save_document},
+    commands_org::{
+        cmd_get_device_enrollment, cmd_list_local_intents, cmd_list_local_sync_notices,
+        cmd_list_org_sync_pauses, cmd_list_security_incidents, cmd_record_security_incident,
+        cmd_set_org_sync_pause,
+    },
+    commands_org_read_model::{cmd_get_org_read_model, cmd_list_local_organizations},
+    commands_pending_writes::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes},
+    commands_projection::{
+        cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
+        cmd_list_recovery_folders, cmd_set_container_primary_document,
+    },
+    commands_queries::{cmd_list_all_documents, cmd_load_document_summary, cmd_search_documents},
+    commands_remote::{
+        cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
+        cmd_remote_root_admin,
+    },
+    commands_remote_org_local::{
+        cmd_abandon_policy_journal, cmd_discard_unreadable_policy_journal,
+        cmd_get_policy_journal_status, cmd_measure_org_device_data_usage,
+    },
+    commands_remote_reset::cmd_clear_remote_sync_state,
+    commands_sessions::{
+        cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
+        cmd_open_document_session, cmd_run_index_backfill_batch,
+    },
+    commands_slices::{cmd_get_slice_snapshot, cmd_list_slice_revisions, dirty_slices_for_command},
+    commands_sync::{
+        cmd_clear_session, cmd_install_blob_key, cmd_sync_fetch_purge_proof, cmd_sync_http_error,
+        cmd_sync_http_response, cmd_sync_init, cmd_sync_list_document_attachments, cmd_sync_logout,
+        cmd_sync_pull_document_page, cmd_sync_query_container_projections,
+        cmd_sync_refresh_root_lane, cmd_sync_request_attachment, cmd_sync_request_crawl,
+        cmd_sync_request_document, cmd_sync_set_online, cmd_sync_set_session, cmd_sync_status,
+        cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close, cmd_sync_ws_frame, cmd_sync_ws_open,
+    },
+    commands_sync_creds::cmd_sync_install_credentials,
+    commands_thumbnails::{
+        cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail, cmd_list_blobs_needing_thumbnails,
+        cmd_record_blob_thumbnail,
+    },
+    remote_secrets::cmd_take_remote_workflow_result,
+    sync_download_history::{cmd_clear_download_history, cmd_list_download_history},
+};
 
 /// Stateless convenience dispatcher creating an ephemeral [`WasmEngineState`].
 #[must_use]
@@ -109,6 +92,7 @@ pub fn dispatch_engine_command<H: EngineHostCallbacks>(host: &H, req_bytes: &[u8
     dispatch_engine_command_with_state(host, &mut state, req_bytes)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn is_sync_delta_method(method: &str) -> bool {
     matches!(
         method,
@@ -125,10 +109,14 @@ fn is_sync_delta_method(method: &str) -> bool {
 /// Dispatches one JSON command envelope `{ "method": "...", "params": { ... } }`
 /// against `host` and per-instance `state`, returning UTF-8 JSON
 /// `{ "ok": true, "result": ... }` or `{ "ok": false, "code": "...", "message": "..." }`.
+///
+/// On `wasm32`, all commands have migrated to the binary Protobuf RPC bus
+/// (`dispatch_engine_proto_with_state`), so every JSON method fails closed with
+/// `unknown_method`.
 #[must_use]
 pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] host: &H,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] state: &mut WasmEngineState,
     req_bytes: &[u8],
 ) -> Vec<u8> {
     let parsed: Result<Value, _> = serde_json::from_slice(req_bytes);
@@ -138,22 +126,33 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
     let Some(method) = root.get("method").and_then(Value::as_str) else {
         return err_json("invalid_request", "engine command missing 'method' string");
     };
-    let params = root.get("params").unwrap_or(&Value::Null);
-    let track_sync_delta = is_sync_delta_method(method);
-    let prev_sync_fp = track_sync_delta
-        .then(|| state.sync_status_fingerprint())
-        .flatten();
+    #[cfg(target_arch = "wasm32")]
+    {
+        err_json(
+            "unknown_method",
+            &format!("unknown tearleads-engine-wasm method '{method}'"),
+        )
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let params = root.get("params").unwrap_or(&Value::Null);
+        let track_sync_delta = is_sync_delta_method(method);
+        let prev_sync_fp = track_sync_delta
+            .then(|| state.sync_status_fingerprint())
+            .flatten();
 
-    let outcome = dispatch_method(host, state, method, params);
+        let outcome = dispatch_method(host, state, method, params);
 
-    match outcome {
-        Ok(result) => {
-            let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
-            finalize_command_slices(host, method, params, &result, sync_changed, state);
-            serde_json::to_vec(&json!({ "ok": true, "result": result }))
-                .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
+        match outcome {
+            Ok(result) => {
+                let sync_changed =
+                    !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
+                finalize_command_slices(host, method, params, &result, sync_changed, state);
+                serde_json::to_vec(&json!({ "ok": true, "result": result }))
+                    .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
+            }
+            Err((code, message)) => err_json(code, &message),
         }
-        Err((code, message)) => err_json(code, &message),
     }
 }
 
@@ -276,13 +275,13 @@ fn dispatch_host_param_method<H: EngineHostCallbacks>(
     Some(handler(host, params))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn dispatch_method<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     method: &str,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    #[cfg(not(target_arch = "wasm32"))]
     if let Some(outcome) = dispatch_proto_migrated_method(host, state, method, params) {
         return outcome;
     }
@@ -293,6 +292,7 @@ fn dispatch_method<H: EngineHostCallbacks>(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -347,6 +347,7 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn finalize_command_slices<H: EngineHostCallbacks>(
     host: &H,
     method: &str,
@@ -367,6 +368,7 @@ fn finalize_command_slices<H: EngineHostCallbacks>(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn reconcile_editing_sessions<H: EngineHostCallbacks>(
     host: &H,
     method: &str,

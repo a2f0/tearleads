@@ -14,11 +14,9 @@ import type {
   OrganizationBillingStatus,
   OrganizationBillingSubscriptionSource,
   OrganizationNativePurchaseEligibilityResponse,
-  StripeCancelResponse,
   StripeCheckoutIntentResponse,
   StripeCheckoutOptionsResponse,
   StripeCheckoutSessionResponse,
-  StripePlanChangeResponse,
 } from "@tearleads/validators/response";
 
 /** Per-organization sync-billing snapshot (the server wire shape). */
@@ -50,26 +48,10 @@ export type StripeCheckoutIntent = StripeCheckoutIntentResponse;
 
 /** The billing methods these workflows need from the api client. */
 interface OrganizationBillingApi {
-  readonly getOrganizationBilling: (
-    organizationId: string,
-  ) => Promise<OrganizationBillingResponse | null>;
-  readonly getOrganizationBillingHistory: (
-    organizationId: string,
-  ) => Promise<OrganizationBillingHistoryResponse | null>;
-  readonly getOrganizationBillingManagementUrl: (
-    organizationId: string,
-  ) => Promise<OrganizationBillingManagementUrlResponse | null>;
-  readonly startOrganizationTrial: (
-    organizationId: string,
-  ) => Promise<OrganizationBillingResponse | null>;
   readonly claimNativeOrganizationSubscription: (
     organizationId: string,
     store: NativeSubscriptionStore,
   ) => Promise<RequestResult<OrganizationBillingResponse>>;
-  readonly getOrganizationNativePurchaseEligibility: (
-    organizationId: string,
-    store: NativeSubscriptionStore,
-  ) => Promise<OrganizationNativePurchaseEligibilityResponse | null>;
   readonly getStripeCheckoutOptions: (
     organizationId: string,
     options?: RequestResultOptions,
@@ -85,15 +67,6 @@ interface OrganizationBillingApi {
     returnUrl: string,
     options?: RequestResultOptions,
   ) => Promise<RequestResult<StripeCheckoutSessionResponse>>;
-  readonly cancelStripeSubscription: (
-    organizationId: string,
-  ) => Promise<StripeCancelResponse | null>;
-  readonly changeStripePlan: (
-    organizationId: string,
-    priceId: string,
-    currentSeatCount: number,
-    options?: RequestResultOptions,
-  ) => Promise<RequestResult<StripePlanChangeResponse>>;
 }
 
 export async function claimNativeOrganizationSubscription(input: {

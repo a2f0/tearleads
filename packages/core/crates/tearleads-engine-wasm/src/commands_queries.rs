@@ -1,20 +1,24 @@
 //! Enriched document summaries and cross-container listing (`listAllDocuments`,
 //! `loadDocumentSummary`) for `tearleads-engine-wasm`.
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::documents::DocumentProjectionRecord;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
-use crate::commands::{opt_bool, opt_limit};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::commands::{opt_str, req_str};
+use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_query_scope::parse_scope_params;
 pub(crate) use crate::commands_query_scope::{
-    ParsedScopeParams, ScopeFilter, opt_offset, parse_opt_str_list, resolve_scope_filter_parsed,
-    sql_placeholders, sql_raw_str, sql_str, sql_u64,
+    ParsedScopeParams, ScopeFilter, resolve_scope_filter_parsed, sql_placeholders, sql_raw_str,
+    sql_str, sql_u64,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use crate::commands_query_scope::{opt_offset, parse_opt_str_list};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_search::{
     SearchDocumentsCoreInput, SearchResultItemCore, SearchSortDirCore, SearchSortKeyCore,
     search_documents_core,
@@ -121,6 +125,7 @@ fn load_doc_extra_meta<S: StoragePort + ?Sized>(
 
 /// Encodes enriched `EngineWasmDocumentSummary` JSON objects.
 #[inline(never)]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn encode_rich_document_summaries<S: StoragePort + ?Sized>(
     storage: &mut S,
     docs: &[DocumentProjectionRecord],
@@ -367,6 +372,7 @@ pub(crate) fn cmd_load_document_summary<H: EngineHostCallbacks>(
     Ok(json!({ "document": document }))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_search_sort(params: &Value) -> (SearchSortKeyCore, SearchSortDirCore) {
     let sort_obj = params.get("sort").filter(|v| v.is_object());
     let key_raw = sort_obj
@@ -392,6 +398,7 @@ fn parse_search_sort(params: &Value) -> (SearchSortKeyCore, SearchSortDirCore) {
 }
 
 /// Backward-compatible structured search (`searchDocuments`) used by JSON and slices.
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
 pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
     host: &H,

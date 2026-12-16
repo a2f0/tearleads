@@ -343,7 +343,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         let signing_pk = require_non_empty_bytes(&request.signing_public_key, "signingPublicKey")?;
         let mut storage = HostStoragePort::new(self.host);
         let res = read_journaled_principal_mutation(&mut storage, &scope, signing_pk)
-            .map_err(|e| EngineProtoError::from_cmd_err(("policy_journal_error", e.to_string())))?;
+            .map_err(|err| map_policy_journal_err(&err))?;
         let outcome = match res {
             JournalReadResult::Empty => {
                 get_policy_journal_status_response::Outcome::Empty(PolicyJournalEmpty {})
@@ -380,7 +380,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
             &expected,
             request.acknowledge_unknown_outcome,
         )
-        .map_err(|e| EngineProtoError::from_cmd_err(("policy_journal_error", e.to_string())))?;
+        .map_err(|err| map_policy_journal_err(&err))?;
         if abandoned {
             self.state
                 .bump_slices(&[SliceId::OrgManager, SliceId::SystemMonitor]);
@@ -404,11 +404,22 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
             expected_record_id,
             request.acknowledge_unknown_outcome,
         )
-        .map_err(|e| EngineProtoError::from_cmd_err(("policy_journal_error", e.to_string())))?;
+        .map_err(|err| map_policy_journal_err(&err))?;
         if discarded {
             self.state
                 .bump_slices(&[SliceId::OrgManager, SliceId::SystemMonitor]);
         }
         Ok(DiscardUnreadablePolicyJournalResponse { discarded })
     }
+}
+
+fn map_policy_journal_err(err: &tearleads_engine::sync::SyncError) -> EngineProtoError {
+    use tearleads_engine::sync::SyncError;
+    let tag = match err {
+        SyncError::Repo(_) | SyncError::Port(_) | SyncError::Blob(_) | SyncError::Crdt(_) => {
+            "repo_error"
+        }
+        _ => "policy_journal_error",
+    };
+    EngineProtoError::from_cmd_err((tag, err.to_string()))
 }

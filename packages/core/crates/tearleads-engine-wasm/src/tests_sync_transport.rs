@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_proto::engine::v1::{SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse};
 
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
@@ -11,6 +12,7 @@ use crate::tests_intent_replay_extra::{empty_parent_pages_for_request, upsert_sy
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
 use crate::tests_mutations::{ROOT_ID, upsert_root};
+use crate::tests_proto_dispatch::ProtoHarness;
 
 /// Starts a root-lane crawl and returns its status with the request in flight.
 fn start_root_crawl() -> (NativeCallbackHost, WasmEngineState, Value) {
@@ -116,6 +118,30 @@ fn response_the_host_rejected_still_needs_attention() {
         }),
     );
     assert_eq!(rejected["primaryAttention"], "server_rejected");
+}
+
+/// The app delivers over the protobuf service, so it must type the failure the
+/// same way as the JSON command.
+#[test]
+fn protobuf_delivery_separates_transport_failures_from_rejected_responses() {
+    for (response_rejected, attention) in [(false, None), (true, Some("server_rejected"))] {
+        let (host, state, crawl) = start_root_crawl();
+        let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+        let mut harness = ProtoHarness { host, state };
+        let response: SyncDeliverHttpErrorResponse = harness
+            .call(
+                "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpError",
+                &SyncDeliverHttpErrorRequest {
+                    request_id,
+                    message: "Failed to fetch".to_owned(),
+                    response_rejected,
+                },
+            )
+            .unwrap();
+        let status = response.status.unwrap();
+        assert_eq!(status.primary_attention.as_deref(), attention);
+        assert!(!status.last_lane_errors.is_empty());
+    }
 }
 
 #[test]

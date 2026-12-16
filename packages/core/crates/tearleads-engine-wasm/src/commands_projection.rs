@@ -2,9 +2,8 @@
 //! folder, pending download queue, and focused document blame command handlers
 //! for `tearleads-engine-wasm`.
 
-use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 #[cfg(not(target_arch = "wasm32"))]
 use tearleads_client::repos::documents::get_document;
@@ -24,6 +23,7 @@ use tearleads_engine::editing::{
     PendingDownloadObjectKind, PendingDownloadQueueItem, PendingDownloadReason,
     list_pending_downloads,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -338,6 +338,7 @@ pub(crate) fn count_pending_downloads<H: EngineHostCallbacks>(
         .map_err(|err| map_editing_error(&err))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dirty_slices_for_projection_command(method: &str, result: &Value) -> Vec<SliceId> {
     match method {
         "setContainerPrimaryDocument" => vec![

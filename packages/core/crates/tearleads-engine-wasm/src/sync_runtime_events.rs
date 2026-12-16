@@ -25,7 +25,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         blob_encryption: Option<&InstalledBlobEncryption>,
-    ) -> Result<Value, (&'static str, String)> {
+    ) -> Result<Vec<HostEffect>, (&'static str, String)> {
         self.engine
             .ensure_active()
             .map_err(crate::cmd_errors::sync_err)?;
@@ -65,7 +65,7 @@ impl WasmSyncRuntime {
                 self.reconcile_wakeup_timer(now_ms, &mut effects);
             }
         }
-        Ok(self.status_json(&effects))
+        Ok(effects)
     }
 
     pub(crate) fn on_ws_frame<H: EngineHostCallbacks>(
@@ -73,7 +73,7 @@ impl WasmSyncRuntime {
         host: &H,
         blob_encryption: Option<&InstalledBlobEncryption>,
         text: &str,
-    ) -> Result<Value, (&'static str, String)> {
+    ) -> Result<Vec<HostEffect>, (&'static str, String)> {
         self.engine
             .ensure_active()
             .map_err(crate::cmd_errors::sync_err)?;
@@ -110,7 +110,7 @@ impl WasmSyncRuntime {
                 self.reconcile_wakeup_timer(now_ms, &mut effects);
             }
         }
-        Ok(self.status_json(&effects))
+        Ok(effects)
     }
 
     fn apply_ws_frame_effects<H: EngineHostCallbacks>(
@@ -198,7 +198,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         code: Option<u16>,
-    ) -> Value {
+    ) -> Vec<HostEffect> {
         let now_ms = host.now_ms();
         let mut effects = Vec::new();
         self.driver.transition(
@@ -206,7 +206,7 @@ impl WasmSyncRuntime {
             &mut effects,
         );
         if !self.online {
-            return self.status_json(&effects);
+            return effects;
         }
         let rt_effects = self.engine.on_ws_close(code, now_ms);
         if rt_effects.outcome == RealtimeOutcomeKind::NeedsSessionReauth {
@@ -218,7 +218,7 @@ impl WasmSyncRuntime {
             self.enqueue_durable_discovery_syncs(&mut storage);
         }
         self.reconcile_wakeup_timer(now_ms, &mut effects);
-        self.status_json(&effects)
+        effects
     }
 
     fn clear_ephemeral_state(&mut self) {
@@ -248,12 +248,12 @@ impl WasmSyncRuntime {
         host: &H,
         blob_encryption: Option<&InstalledBlobEncryption>,
         online: bool,
-    ) -> Value {
+    ) -> (Vec<HostEffect>, Option<Value>) {
         if self.engine.lifecycle() == SyncEngineLifecycle::LoggedOut {
-            return self.status_json(&[]);
+            return (Vec::new(), None);
         }
         if self.online == online {
-            return self.status_json(&[]);
+            return (Vec::new(), None);
         }
         self.online = online;
         let mut effects = Vec::new();
@@ -267,11 +267,11 @@ impl WasmSyncRuntime {
             self.driver
                 .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
             effects.extend(ws_effects);
-            return self.status_json_with_workflow(&effects, cancelled_workflow.as_ref());
+            return (effects, cancelled_workflow);
         }
         self.engine.scheduler_mut().retry_failed_lanes_first();
         self.pump_effects(host, blob_encryption, &mut effects);
-        self.status_json(&effects)
+        (effects, None)
     }
 
     fn release_inflight_http_for_offline<H: EngineHostCallbacks>(
@@ -339,9 +339,9 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         revoke_session: bool,
-    ) -> Value {
+    ) -> (Vec<HostEffect>, Option<Value>) {
         if self.engine.lifecycle() == SyncEngineLifecycle::LoggedOut {
-            return self.status_json(&[]);
+            return (Vec::new(), None);
         }
         let cancelled_workflow = self
             .driver
@@ -379,7 +379,7 @@ impl WasmSyncRuntime {
         }
         self.clear_ephemeral_state();
         self.engine.enter_logged_out();
-        self.status_json_with_workflow(&effects, cancelled_workflow.as_ref())
+        (effects, cancelled_workflow)
     }
 
     /// Clears local runtime session state after `remoteAuthWorkflow` (`logout`)

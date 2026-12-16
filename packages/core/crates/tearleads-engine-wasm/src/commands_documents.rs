@@ -4,14 +4,16 @@
 use std::collections::BTreeMap;
 
 use loro::LoroDoc;
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Map, Value, json};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_pending_attachments,
 };
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
+#[cfg(not(target_arch = "wasm32"))]
+use tearleads_client::repos::documents::list_document_projections_in_container;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
-    list_document_projections_in_container,
 };
 use tearleads_engine::crdt::document_shape::{
     DocumentAttachment, DocumentRow, RawFieldValue, initialize_document_kind,
@@ -30,8 +32,7 @@ use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroize as _;
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::commands::opt_str;
-use crate::commands::req_str;
+use crate::commands::{opt_str, req_str};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_doc_mutations::parse_json_save_mutations;
 use crate::commands_doc_mutations::{
@@ -416,6 +417,7 @@ pub(crate) fn read_document_core<H: EngineHostCallbacks>(
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -462,6 +464,7 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
     }))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

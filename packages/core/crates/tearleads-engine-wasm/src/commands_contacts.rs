@@ -1,10 +1,13 @@
 //! Contact projection listing (`listContacts`) and contact/document identity
 //! candidate lookups (`listContactIdentityCandidates`) for `tearleads-engine-wasm`.
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort as _};
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_client::repos::documents::list_contact_projections;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands::{opt_limit, opt_str};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_queries::parse_opt_str_list;
@@ -33,6 +36,7 @@ pub(crate) struct ContactIdentityCandidateRow {
     pub(crate) updated_at: Option<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_list_contacts<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

@@ -91,7 +91,7 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
-    fn emit_workflow_http(&mut self, op: PendingHttpOp, request: HttpRequest) -> Value {
+    fn emit_workflow_http(&mut self, op: PendingHttpOp, request: HttpRequest) -> Vec<HostEffect> {
         let request_id = op.request_id();
         let mut effects = Vec::new();
         self.driver
@@ -100,14 +100,14 @@ impl WasmSyncRuntime {
             request_id,
             request,
         });
-        self.status_json(&effects)
+        effects
     }
 
     pub(crate) fn start_document_pull_page<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         frontier: DocumentPullFrontier,
-    ) -> Result<Value, (&'static str, String)> {
+    ) -> Result<Vec<HostEffect>, (&'static str, String)> {
         self.ensure_workflow_slot(host)?;
         self.ensure_document_workflow_allowed(host, &frontier.document_id, true)?;
         let clock = FixedClock(host.now_ms());
@@ -187,7 +187,7 @@ impl WasmSyncRuntime {
         host: &H,
         document_id: String,
         checkpoint_manifest_hash: Option<String>,
-    ) -> Result<Value, (&'static str, String)> {
+    ) -> Result<Vec<HostEffect>, (&'static str, String)> {
         self.ensure_workflow_slot(host)?;
         self.ensure_document_workflow_allowed(host, &document_id, false)?;
         let clock = FixedClock(host.now_ms());
@@ -271,7 +271,7 @@ impl WasmSyncRuntime {
         container_ids: Vec<String>,
         include_metadata_document: bool,
         bypass_cache: bool,
-    ) -> Result<Value, (&'static str, String)> {
+    ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
         self.ensure_workflow_slot(host)?;
         {
             let mut storage = HostStoragePort::new(host);
@@ -290,9 +290,9 @@ impl WasmSyncRuntime {
         }
         if !include_metadata_document
             && !bypass_cache
-            && let Some(cached) = self.try_cached_container_projections_status(&container_ids)
+            && let Some(cached) = self.try_cached_container_projections_raw(&container_ids)
         {
-            return Ok(cached);
+            return Ok((Vec::new(), Some(cached)));
         }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
@@ -316,15 +316,18 @@ impl WasmSyncRuntime {
             return Err(("sync_error", msg));
         };
         let request_id = self.driver.alloc_request_id();
-        Ok(self.emit_workflow_http(
-            PendingHttpOp::ContainerProjectionsQuery(Box::new(ContainerProjectionsOpState {
-                request_id,
-                workflow_request_id: request_id,
-                container_ids,
-                include_metadata_document,
-                attempt: 0,
-            })),
-            request,
+        Ok((
+            self.emit_workflow_http(
+                PendingHttpOp::ContainerProjectionsQuery(Box::new(ContainerProjectionsOpState {
+                    request_id,
+                    workflow_request_id: request_id,
+                    container_ids,
+                    include_metadata_document,
+                    attempt: 0,
+                })),
+                request,
+            ),
+            None,
         ))
     }
 
@@ -402,7 +405,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         document_id: String,
-    ) -> Result<Value, (&'static str, String)> {
+    ) -> Result<Vec<HostEffect>, (&'static str, String)> {
         self.ensure_workflow_slot(host)?;
         self.ensure_document_workflow_allowed(host, &document_id, true)?;
         let clock = FixedClock(host.now_ms());

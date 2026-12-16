@@ -1,0 +1,157 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/blobs.proto";
+import "tearleads/engine/v1/sync_types.proto";
+
+// Step-driven remote workflows, one-shot sensitive workflow result claims,
+// and local Continuity / sync-refusal fixture seeding for the stateful client
+// engine.
+service EngineRemoteWorkflowService {
+  rpc RemoteContainerMutation(RemoteContainerMutationRequest) returns (RemoteContainerMutationResponse);
+  rpc RemoteAuthWorkflow(RemoteAuthWorkflowRequest) returns (RemoteAuthWorkflowResponse);
+  rpc RemoteOrgWorkflow(RemoteOrgWorkflowRequest) returns (RemoteOrgWorkflowResponse);
+  rpc RemoteRootAdmin(RemoteRootAdminRequest) returns (RemoteRootAdminResponse);
+  rpc TakeRemoteWorkflowResult(TakeRemoteWorkflowResultRequest) returns (TakeRemoteWorkflowResultResponse);
+  rpc SeedLocalContinuity(SeedLocalContinuityRequest) returns (SeedLocalContinuityResponse);
+  rpc SeedLocalSyncRefusals(SeedLocalSyncRefusalsRequest) returns (SeedLocalSyncRefusalsResponse);
+  rpc SeedVerifyLocal(SeedVerifyLocalRequest) returns (SeedVerifyLocalResponse);
+}
+
+message RemoteContainerMutationRequest {
+  // Compact JSON-encoded container mutation workflow input (zeroized on drop).
+  string params_json = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteContainerMutationResponse {
+  SyncStatus status = 1;
+}
+
+message RemoteAuthWorkflowRequest {
+  // Compact JSON-encoded authentication workflow input (zeroized on drop).
+  string params_json = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteAuthWorkflowResponse {
+  SyncStatus status = 1;
+}
+
+message RemoteOrgWorkflowRequest {
+  // Compact JSON-encoded organization workflow input (zeroized on drop).
+  string params_json = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteOrgWorkflowResponse {
+  SyncStatus status = 1;
+}
+
+message RemoteRootAdminRequest {
+  // Compact JSON-encoded root admin workflow input (zeroized on drop).
+  string params_json = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteRootAdminResponse {
+  SyncStatus status = 1;
+}
+
+message TakeRemoteWorkflowResultRequest {
+  uint64 workflow_id = 1;
+  string claim_token = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message TakeRemoteWorkflowResultResponse {
+  bool found = 1;
+  uint64 workflow_id = 2;
+  optional RemoteWorkflowKind kind = 3;
+  optional string operation = 4;
+  // Compact JSON-encoded unredacted sensitive workflow result payload (zeroized on drop).
+  optional string data_json = 5;
+}
+
+message SeedLocalContinuityRequest {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string root_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string writer_user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  bytes signing_private_key = 4;
+  optional bytes epoch1_user_encryption_secret_key = 5;
+  optional string identity_trust_domain = 6 [(tearleads.core.v1.require_well_formed) = true];
+  optional string reference_date = 7 [(tearleads.core.v1.require_well_formed) = true];
+  bool apply_member_additions = 8;
+  // Relative genesis asset path -> raw asset bytes (zero base64 encoding).
+  map<string, bytes> assets = 9;
+  optional BlobEncryptionOverride encryption = 10;
+}
+
+message SeedLocalContinuityResponse {
+  string dataset_sha256 = 1;
+  string contacts_container_id = 2;
+  uint64 documents_created = 3;
+  uint64 documents_skipped_existing = 4;
+  uint64 documents_skipped_purged = 5;
+  uint64 folders_created = 6;
+  uint64 folders_existing = 7;
+  uint64 folders_left = 8;
+  uint64 attachments_written = 9;
+  uint64 note_additions_applied = 10;
+  uint64 file_additions_applied = 11;
+}
+
+message SeedLocalSyncRefusalsRequest {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string root_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string target_folder_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  bytes signing_private_key = 4;
+  optional bool include_local_sync_notice = 5;
+}
+
+message BlockedContainerCreateIds {
+  string foreign_parent = 1;
+  string path_too_deep = 2;
+}
+
+message SeedRefusalDocumentLocalIds {
+  string active_orphan = 1;
+  string detached_orphan = 2;
+  string incoming_quarantined = 3;
+  string move_access_denied = 4;
+  string move_destination_deleted = 5;
+  string move_partially_applied = 6;
+  string rekey_exhausted = 7;
+  string remotely_purged = 8;
+  string request_too_large = 9;
+  string two_factor_required = 10;
+  string write_access_denied = 11;
+}
+
+message SeedLocalSyncRefusalsResponse {
+  BlockedContainerCreateIds blocked_container_create_ids = 1;
+  string detached_organization_id = 2;
+  string detached_pending_folder_move_id = 3;
+  string detached_retained_folder_id = 4;
+  SeedRefusalDocumentLocalIds document_local_ids = 5;
+  uint64 fixture_count = 6;
+  optional string notice_id = 7;
+}
+
+message SeedVerifyLocalRequest {
+  string root_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string writer_user_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  bytes signing_private_key = 3;
+  optional bytes epoch1_user_encryption_secret_key = 4;
+  optional string identity_trust_domain = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string verify_folders_reference_date = 6 [(tearleads.core.v1.require_well_formed) = true];
+  bool expect_member_additions = 7;
+  // Relative genesis asset path -> raw asset bytes (zero base64 encoding).
+  map<string, bytes> assets = 8;
+  optional BlobEncryptionOverride encryption = 9;
+}
+
+message SeedVerifyLocalResponse {
+  bool verified = 1;
+  uint64 documents_verified = 2;
+  uint64 folders_verified = 3;
+  uint64 attachments_verified = 4;
+  uint64 plaintext_bytes_verified = 5;
+}

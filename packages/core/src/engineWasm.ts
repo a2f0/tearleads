@@ -1,7 +1,6 @@
-import { createEngineDomainMethods } from "./engineCommands";
+import { createEngineProtoMethods } from "./engineProtoMethods";
 import type { EngineWasmHost } from "./engineSliceTypes";
 import { EngineWasmHostImpl } from "./engineWasmHostImpl";
-import { createEngineWasmSyncMethods } from "./engineWasmSyncMethods";
 import type { CreateEngineWasmHostOptions } from "./engineWasmTypes";
 
 export type {
@@ -336,16 +335,9 @@ export function createEngineWasmHost(
   options: CreateEngineWasmHostOptions,
 ): EngineWasmHost {
   const core = new EngineWasmHostImpl(options);
-  const callJson = (
-    method: string,
-    params: Record<string, unknown>,
-  ): Record<string, unknown> => core.callJson(method, params);
   const transport = core.protoTransport();
-  const domain = createEngineDomainMethods(callJson, core.peerSeed, transport);
-  const sync = createEngineWasmSyncMethods(callJson, core.peerSeed);
   return {
-    ...domain,
-    ...sync,
+    ...createEngineProtoMethods(transport, core.peerSeed),
     callRawProto: (requestBytes) => core.callRawProto(requestBytes),
     dispose: () => core.dispose(),
     protoTransport: () => transport,

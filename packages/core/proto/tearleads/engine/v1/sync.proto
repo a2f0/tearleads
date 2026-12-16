@@ -1,0 +1,323 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/sync_types.proto";
+
+// Step-driven Sans-I/O sync runtime, credential installation, remote sync
+// reset, and container KEK unwrapping for the stateful client engine.
+service EngineSyncService {
+  rpc SyncInit(SyncInitRequest) returns (SyncInitResponse);
+  rpc SyncSetSession(SyncSetSessionRequest) returns (SyncSetSessionResponse);
+  rpc SyncInstallCredentials(SyncInstallCredentialsRequest) returns (SyncInstallCredentialsResponse);
+  rpc SyncRequestCrawl(SyncRequestCrawlRequest) returns (SyncRequestCrawlResponse);
+  rpc SyncRefreshRootLane(SyncRefreshRootLaneRequest) returns (SyncRefreshRootLaneResponse);
+  rpc SyncRequestDocumentSync(SyncRequestDocumentSyncRequest) returns (SyncRequestDocumentSyncResponse);
+  rpc SyncRequestAttachmentSync(SyncRequestAttachmentSyncRequest) returns (SyncRequestAttachmentSyncResponse);
+  rpc SyncPullDocumentPage(SyncPullDocumentPageRequest) returns (SyncPullDocumentPageResponse);
+  rpc SyncFetchPurgeProof(SyncFetchPurgeProofRequest) returns (SyncFetchPurgeProofResponse);
+  rpc SyncListDocumentAttachments(SyncListDocumentAttachmentsRequest) returns (SyncListDocumentAttachmentsResponse);
+  rpc SyncQueryContainerProjections(SyncQueryContainerProjectionsRequest) returns (SyncQueryContainerProjectionsResponse);
+  rpc SyncSetOnline(SyncSetOnlineRequest) returns (SyncSetOnlineResponse);
+  rpc GetSyncStatus(GetSyncStatusRequest) returns (GetSyncStatusResponse);
+  rpc SyncStep(SyncStepRequest) returns (SyncStepResponse);
+  rpc SyncDeliverHttpResponse(SyncDeliverHttpResponseRequest) returns (SyncDeliverHttpResponseResponse);
+  rpc SyncDeliverHttpError(SyncDeliverHttpErrorRequest) returns (SyncDeliverHttpErrorResponse);
+  rpc SyncOnWsOpen(SyncOnWsOpenRequest) returns (SyncOnWsOpenResponse);
+  rpc SyncOnWsFrame(SyncOnWsFrameRequest) returns (SyncOnWsFrameResponse);
+  rpc SyncOnWsClose(SyncOnWsCloseRequest) returns (SyncOnWsCloseResponse);
+  rpc SyncOnTimer(SyncOnTimerRequest) returns (SyncOnTimerResponse);
+  rpc SyncLogout(SyncLogoutRequest) returns (SyncLogoutResponse);
+  rpc ClearRemoteSyncState(ClearRemoteSyncStateRequest) returns (ClearRemoteSyncStateResponse);
+  rpc UnwrapContainerKeks(UnwrapContainerKeksRequest) returns (UnwrapContainerKeksResponse);
+}
+
+message SyncInitRequest {
+  string api_origin = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string app_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string device_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncInitResponse {
+  SyncStatus status = 1;
+}
+
+message SyncLoginWsTicket {
+  string ticket = 1 [(tearleads.core.v1.require_well_formed) = true];
+  uint64 issued_at_ms = 2;
+}
+
+message SyncSetSessionRequest {
+  string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string token = 2 [(tearleads.core.v1.require_well_formed) = true];
+  uint64 issued_at_ms = 3;
+  optional SyncLoginWsTicket login_ws_ticket = 4;
+}
+
+message SyncSetSessionResponse {
+  SyncStatus status = 1;
+}
+
+message SyncAuthorCredentials {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string signer_user_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string signer_device_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  bool use_enrolled_device_signer = 4;
+  optional bytes signer_public_key = 5;
+  optional bytes signer_secret_key = 6;
+}
+
+message SyncCallerUnwrapKeys {
+  map<string, bytes> user_secret_keys_by_fingerprint = 1;
+  map<string, bytes> group_secret_keys_by_epoch_id = 2;
+}
+
+message SyncUserEncryptionTarget {
+  string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string user_device_state_hash = 2 [(tearleads.core.v1.require_well_formed) = true];
+  uint32 user_key_epoch = 3;
+  bytes public_key = 4;
+  string key_fingerprint = 5 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncHistoricalGroupHead {
+  uint64 version = 1;
+  uint64 key_epoch = 2;
+  string state_hash = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string key_fingerprint = 4 [(tearleads.core.v1.require_well_formed) = true];
+  repeated string member_user_ids = 5 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncGroupPrincipalPolicy {
+  string principal_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  uint64 version = 2;
+  uint64 key_epoch = 3;
+  string state_hash = 4 [(tearleads.core.v1.require_well_formed) = true];
+  string key_fingerprint = 5 [(tearleads.core.v1.require_well_formed) = true];
+  bytes encapsulation_public_key = 6;
+  repeated string member_user_ids = 7 [(tearleads.core.v1.require_well_formed) = true];
+  repeated SyncHistoricalGroupHead historical_heads = 8;
+}
+
+message SyncTrustedSignerPublicKey {
+  string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string device_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string key_fingerprint = 3 [(tearleads.core.v1.require_well_formed) = true];
+  bytes public_key = 4;
+}
+
+message SyncInstallCredentialsRequest {
+  SyncAuthorCredentials author = 1;
+  optional SyncCallerUnwrapKeys caller_keys = 2;
+  repeated SyncUserEncryptionTarget user_targets = 3;
+  repeated SyncGroupPrincipalPolicy group_policies = 4;
+  repeated SyncTrustedSignerPublicKey signer_public_keys = 5;
+  map<string, bytes> known_keks = 6;
+  string runtime_peer_seed = 7 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncInstallCredentialsResponse {
+  SyncStatus status = 1;
+}
+
+message SyncRequestCrawlRequest {
+  optional string parent_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string container_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncRequestCrawlResponse {
+  SyncStatus status = 1;
+}
+
+message SyncRefreshRootLaneRequest {
+  bool confirm_root_child_listing = 1;
+  bool include_active_root_child_lane = 2;
+  optional string organization_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncRefreshRootLaneResponse {
+  SyncStatus status = 1;
+}
+
+message SyncRequestDocumentSyncRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string document_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  bool if_needed = 3;
+}
+
+message SyncRequestDocumentSyncResponse {
+  SyncStatus status = 1;
+}
+
+message SyncRequestAttachmentSyncRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string document_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncRequestAttachmentSyncResponse {
+  SyncStatus status = 1;
+}
+
+message SyncPullDocumentPageRequest {
+  string document_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  uint32 content_key_epoch = 2;
+  string expected_link_set_manifest_hash = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string expected_target_hash = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string local_version_vector = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 max_page_updates = 6;
+  optional string min_lsn = 7 [(tearleads.core.v1.require_well_formed) = true];
+  optional string processed_through_update_id = 8 [(tearleads.core.v1.require_well_formed) = true];
+  optional string pull_cursor = 9 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncPullDocumentPageResponse {
+  SyncStatus status = 1;
+}
+
+message SyncFetchPurgeProofRequest {
+  string document_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string checkpoint_manifest_hash = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncFetchPurgeProofResponse {
+  SyncStatus status = 1;
+}
+
+message SyncListDocumentAttachmentsRequest {
+  string document_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncListDocumentAttachmentsResponse {
+  SyncStatus status = 1;
+}
+
+message SyncQueryContainerProjectionsRequest {
+  repeated string container_ids = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bool include_metadata_document = 2;
+  bool bypass_cache = 3;
+}
+
+message SyncQueryContainerProjectionsResponse {
+  SyncStatus status = 1;
+}
+
+message SyncSetOnlineRequest {
+  bool online = 1;
+}
+
+message SyncSetOnlineResponse {
+  SyncStatus status = 1;
+}
+
+message GetSyncStatusRequest {}
+
+message GetSyncStatusResponse {
+  SyncStatus status = 1;
+}
+
+message SyncStepRequest {}
+
+message SyncStepResponse {
+  SyncStatus status = 1;
+}
+
+message SyncDeliverHttpResponseRequest {
+  uint64 request_id = 1;
+  uint32 status = 2;
+  repeated SyncHttpHeader headers = 3;
+  // Raw HTTP response body bytes (zero base64 encoding).
+  bytes body = 4;
+}
+
+message SyncDeliverHttpResponseResponse {
+  SyncStatus status = 1;
+}
+
+message SyncDeliverHttpErrorRequest {
+  uint64 request_id = 1;
+  string message = 2 [(tearleads.core.v1.require_well_formed) = true];
+  // A response arrived but the host refused it (over its size limit), so every
+  // retry would fail the same way. False reports a transport failure.
+  bool response_rejected = 3;
+}
+
+message SyncDeliverHttpErrorResponse {
+  SyncStatus status = 1;
+}
+
+message SyncOnWsOpenRequest {}
+
+message SyncOnWsOpenResponse {
+  SyncStatus status = 1;
+}
+
+message SyncOnWsFrameRequest {
+  string text = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncOnWsFrameResponse {
+  SyncStatus status = 1;
+}
+
+message SyncOnWsCloseRequest {
+  optional uint32 code = 1;
+}
+
+message SyncOnWsCloseResponse {
+  SyncStatus status = 1;
+}
+
+message SyncOnTimerRequest {
+  uint64 timer_id = 1;
+}
+
+message SyncOnTimerResponse {
+  SyncStatus status = 1;
+}
+
+message SyncLogoutRequest {
+  optional bool revoke_session = 1;
+}
+
+message SyncLogoutResponse {
+  SyncStatus status = 1;
+}
+
+message RemoteSyncStateReplacement {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string root_container_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string identity_trust_domain = 4 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message ClearRemoteSyncStateRequest {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string now_iso = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional RemoteSyncStateReplacement replacement = 3;
+}
+
+message ClearRemoteSyncStateResponse {
+  uint64 cleared_container_create_intent_count = 1;
+  uint64 cleared_container_move_intent_count = 2;
+  uint64 cleared_document_move_intent_count = 3;
+  uint64 cleared_principal_policy_count = 4;
+  uint64 cleared_sync_cursor_count = 5;
+  uint64 queued_attachment_upload_count = 6;
+  uint64 queued_container_create_count = 7;
+  uint64 queued_document_update_count = 8;
+  uint64 reset_container_count = 9;
+  uint64 reset_document_count = 10;
+}
+
+message UnwrapContainerKeksRequest {
+  // Compact JSON-encoded verified ContainerWriterProjectionResponse object.
+  string projection_json = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional SyncCallerUnwrapKeys caller_keys = 2;
+}
+
+message UnwrapContainerKeksResponse {
+  // Raw 32-byte container KEK bytes keyed by containerKeyEpochId.
+  map<string, bytes> keys_by_epoch_id = 1;
+}

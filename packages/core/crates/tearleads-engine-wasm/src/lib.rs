@@ -75,6 +75,7 @@ mod commands_sessions_encode;
 mod commands_sessions_history;
 mod commands_sessions_parse;
 mod commands_slices;
+#[cfg(not(target_arch = "wasm32"))]
 mod commands_sync;
 mod commands_sync_creds;
 mod commands_thumbnails;
@@ -97,7 +98,12 @@ mod proto_org;
 mod proto_org_encode;
 mod proto_queries;
 mod proto_queries_encode;
+mod proto_remote;
 mod proto_sessions;
+mod proto_slices;
+mod proto_sync;
+mod proto_sync_creds;
+mod proto_sync_helpers;
 mod proto_sync_status;
 mod proto_system;
 mod proto_vfs;
@@ -182,6 +188,10 @@ mod tests_proto_org;
 mod tests_proto_queries;
 #[cfg(test)]
 mod tests_proto_sessions;
+#[cfg(test)]
+mod tests_proto_sync_remote;
+#[cfg(test)]
+mod tests_proto_sync_unwrap;
 #[cfg(test)]
 mod tests_proto_vfs;
 #[cfg(test)]

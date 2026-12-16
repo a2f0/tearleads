@@ -26,17 +26,6 @@ import {
   securityIncidentSurface,
   syncCoordinationSurface,
 } from "./clientSdkSurfaces";
-import {
-  containerContentsReadableTables,
-  containerContentsTables,
-  documentStoreReadableTables,
-  documentStoreTables,
-  identityTables,
-  keyingVerificationTables,
-  organizationReadModelTables,
-  principalPolicyTables,
-  securityIncidentTables,
-} from "./clientSdkTables";
 import { packageSourcePath } from "./dependencySourceRoots";
 import type { Subsystem } from "./subsystemTypes";
 
@@ -56,47 +45,32 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Document Store & Sync",
     package: "client-sdk",
     responsibility:
-      "Client-side document open/list/delete, the per-scope document store, document workflow operations, persisted-document registry, document summary/sync contracts, and their SQLite persistence.",
-    seam: "workflows/documents",
+      "Typed document contracts, projector registry, calendar/search projection helpers, edit attribution, env-file parsing, history/sync diagnostics, and DocumentStore type contracts.",
+    seam: "data/documents; stores/documents/types; workflows/documents",
     paths: [
       `${sdk}/workflows/documents/`,
-      `${sdk}/data/documents/attachmentContentIdentity.ts`,
-      `${sdk}/data/documents/attachmentRemovalMarkerMachine.ts`,
       `${sdk}/data/documents/documentAttachment.ts`,
-      `${sdk}/data/documents/documentCalendarExtractor.ts`,
       `${sdk}/data/documents/documentCalendarProjection.ts`,
       `${sdk}/data/documents/documentConstants.ts`,
-      `${sdk}/data/documents/documentContent.ts`,
-      `${sdk}/data/documents/documentHistoryImport.ts`,
-      `${sdk}/data/documents/documentIcon.ts`,
       `${sdk}/data/documents/documentKindRegistry.ts`,
       `${sdk}/data/documents/documentKindTypes.ts`,
-      `${sdk}/data/documents/documentKinds.ts`,
       `${sdk}/data/documents/documentRestore.ts`,
-      `${sdk}/data/documents/documentRowList.ts`,
       `${sdk}/data/documents/documentRowTypes.ts`,
-      `${sdk}/data/documents/documentSearchExtractor.ts`,
       `${sdk}/data/documents/documentSearchProjection.ts`,
       `${sdk}/data/documents/documentSummary.ts`,
-      `${sdk}/data/documents/documentSync.ts`,
-      `${sdk}/data/documents/documentSyncEvents.ts`,
       `${sdk}/data/documents/editAttribution.ts`,
       `${sdk}/data/documents/editAttributionBlame.ts`,
       `${sdk}/data/documents/editAttributionTypes.ts`,
       `${sdk}/data/documents/envFile.ts`,
-      `${sdk}/data/documents/index.ts`,
-      `${sdk}/data/persistence/documents/`,
       `${sdk}/stores/documents/`,
     ],
     surface: documentStoreSurface,
-    tables: documentStoreTables,
-    readableTables: documentStoreReadableTables,
   },
   {
     name: "Document Store Client",
     package: "client-sdk",
     responsibility:
-      "The tearleads.documents facade: document open/list/delete over the per-scope document store for the host.",
+      "The tearleads.documents facade contract for the Rust-engine runtime shell.",
     seam: "tearleads.documents facade",
     paths: [`${sdk}/client/documents/`],
     surface: documentStoreClientSurface,
@@ -105,7 +79,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Container Contents Client",
     package: "client-sdk",
     responsibility:
-      "The tearleads.containerContents facade: container tree, document discovery, and pending-write read models for product UI.",
+      "The tearleads.containerContents facade contract for the Rust-engine runtime shell.",
     seam: "tearleads.containerContents facade",
     paths: [`${sdk}/client/containerContents/`],
     surface: containerContentsClientSurface,
@@ -114,7 +88,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Organization Client",
     package: "client-sdk",
     responsibility:
-      "The tearleads.organizations facade: org read models, memberships, and share-recipient admission for the host.",
+      "The tearleads.organizations facade contract for the Rust-engine runtime shell.",
     seam: "tearleads.organizations facade",
     paths: [`${sdk}/client/organizations/`],
     surface: organizationClientSurface,
@@ -123,7 +97,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Blob Storage Client",
     package: "client-sdk",
     responsibility:
-      "The tearleads.blobs facade: active blob store selection for the host.",
+      "The tearleads.blobs and tearleads.thumbnails facades: active blob store selection and thumbnail preferences for the host.",
     seam: "tearleads.blobs facade",
     paths: [`${sdk}/client/blobs/`],
     surface: blobStorageClientSurface,
@@ -132,7 +106,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Device-First Sync Client",
     package: "client-sdk",
     responsibility:
-      "The tearleads.deviceFirst facade: device-first local projection and background reconciliation for the host.",
+      "The tearleads.deviceFirst facade contract for the Rust-engine runtime shell.",
     seam: "tearleads.deviceFirst facade",
     paths: [`${sdk}/client/deviceFirst/`],
     surface: deviceFirstClientSurface,
@@ -141,7 +115,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Identity & Session Client",
     package: "client-sdk",
     responsibility:
-      "The tearleads.identity/session/devices/twoFactor/userIdentities facades: identity keypairs, sessions, device pairing/management/recovery, two-factor sign-in, and auth context for the host.",
+      "The tearleads.identity/session/devices/twoFactor/userIdentities facades: identity keypairs, engine-shell sessions, device pairing contracts, two-factor sign-in, and auth context for the host.",
     seam: "tearleads.identity/session/devices/twoFactor/userIdentities facades",
     paths: [
       `${sdk}/client/identity/`,
@@ -154,7 +128,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Security Incident Client",
     package: "client-sdk",
     responsibility:
-      "The tearleads.securityIncidents facade: incident listing and host notifications.",
+      "The tearleads.securityIncidents facade: in-memory redacted incident reporting and host notifications.",
     seam: "tearleads.securityIncidents facade; onSecurityIncident callback",
     paths: [`${sdk}/client/securityIncidents/`],
     surface: securityIncidentClientSurface,
@@ -163,31 +137,28 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Container Contents",
     package: "client-sdk",
     responsibility:
-      "Container tree projections, container metadata documents, document discovery/links/queries, blob info, sync-state read models for product UI, and their SQLite persistence.",
-    seam: "workflows/container-contents",
+      "Typed container tree, query, search, calendar, pending-write, remote container/document info, system-slot derivation, and sync-state contracts.",
+    seam: "workflows/container-contents; stores/container-contents/types",
     paths: [
       `${sdk}/workflows/container-contents/`,
       `${sdk}/stores/container-contents/`,
     ],
     surface: containerContentsSurface,
-    tables: containerContentsTables,
-    readableTables: containerContentsReadableTables,
   },
   {
     name: "Container Data",
     package: "client-sdk",
-    responsibility:
-      "Client-side container CRUD/share workflow operations and principal-container rematerialization.",
-    seam: "workflows/containers",
-    paths: [`${sdk}/workflows/containers/`, `${sdk}/data/containers/`],
+    responsibility: "Container path-depth limit refusal error contract.",
+    seam: "data/containers/shared/containerPathLimits",
+    paths: [`${sdk}/data/containers/`],
     surface: containerDataSurface,
   },
   {
     name: "Client Blob Storage",
     package: "client-sdk",
     responsibility:
-      "Active blob store selection (ephemeral vs identity-namespaced), OPFS/memory byte stores, encrypted envelopes, attachment content crypto and events, and blob workflow operations.",
-    seam: "workflows/blobs; blobContracts",
+      "Active blob store selection (ephemeral vs identity-namespaced), OPFS/memory/co-located-Rust byte stores, encrypted blob envelopes, thumbnail contracts, and blob bind trace diagnostics.",
+    seam: "data/blobs; workflows/blobs/upload/bindTrace",
     paths: [`${sdk}/workflows/blobs/`, `${sdk}/data/blobs/`],
     surface: blobStorageSurface,
   },
@@ -204,11 +175,10 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Organization Read Models",
     package: "client-sdk",
     responsibility:
-      "Org directory/groups/grants/usage/user-detail read models and their SQLite persistence, roster/profile mutations, and group container shares for the client.",
+      "Organization billing API workflows, profile/roster document metadata helpers, and typed org read-model contracts.",
     seam: "workflows/organizations",
     paths: [`${sdk}/workflows/organizations/`],
     surface: organizationReadModelSurface,
-    tables: organizationReadModelTables,
   },
   {
     name: "Root Console Client",
@@ -223,17 +193,16 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Principal Policy (client)",
     package: "client-sdk",
     responsibility:
-      "Principal mutation journal error/shape contracts and initial group policy request builders.",
+      "Typed principal mutation error/shape contracts and initial group policy request builders.",
     seam: "data/principals",
     paths: [`${sdk}/data/principals/`],
     surface: principalPolicySurface,
-    tables: principalPolicyTables,
   },
   {
     name: "Client Registration",
     package: "client-sdk",
     responsibility:
-      "Identity registration and the initial organization/root-container bootstrap performed from the client.",
+      "Registration organization ID derivation and legal-terms outdated refusal errors.",
     seam: "workflows/registration",
     paths: [`${sdk}/workflows/registration/`],
     surface: registrationSurface,
@@ -242,11 +211,10 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Identity & Session",
     package: "client-sdk",
     responsibility:
-      "Identity persistence and the TOFU-pinned user identity gateway.",
-    seam: "TOFU gateway",
+      "Identity link parsing/formatting, trust-domain resolution, candidate validation, and admission error contracts.",
+    seam: "data/trustedUserIdentity",
     paths: [`${sdk}/data/trustedUserIdentity/`],
     surface: identitySurface,
-    tables: identityTables,
   },
   {
     name: "Local Keyring",
@@ -270,7 +238,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "SQLite Runtime",
     package: "client-sdk",
     responsibility:
-      "The local SQLite executor, Drizzle schema, transaction serialization, the @tearleads/client-sdk/sqlite public worker-runtime entry point, and the opt-in co-located Rust engine Dedicated Worker and dual-pack OPFS blob store.",
+      "The @tearleads/client-sdk/sqlite public worker-runtime entry point, database busy/unavailable classification, storage-persistence policies, statement observers, and the co-located Rust engine Dedicated Worker and dual-pack OPFS blob store.",
     seam: "@tearleads/client-sdk/sqlite subpath; data/sqlite",
     paths: [`${sdk}/data/sqlite/`, `${sdk}/sqlite/`],
   },
@@ -278,8 +246,8 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Sync Coordination",
     package: "client-sdk",
     responsibility:
-      "The per-DomainScope sync coordinator (lanes, phases, coalescing), the scope/peer-seed primitives that drive cache invalidation, outgoing-update settlement, database-unavailable classification, and organization sync pauses with their SQLite persistence.",
-    seam: "data/sync contract modules",
+      "DomainScope, peer-seed derivation, download-history snapshots, sync-attention refusal taxonomy, and sync lane telemetry contracts.",
+    seam: "data/sync; data/shared/domainScope",
     paths: [`${sdk}/data/sync/`, `${sdk}/data/shared/domainScope.ts`],
     surface: syncCoordinationSurface,
   },
@@ -291,23 +259,21 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     seam: "data/keying; data/keyingProjectionVerification/cancellation",
     paths: [`${sdk}/data/keyingProjectionVerification/`, `${sdk}/data/keying/`],
     surface: keyingVerificationSurface,
-    tables: keyingVerificationTables,
   },
   {
     name: "Security Incident Detection",
     package: "client-sdk",
     responsibility:
-      "Durable, redacted detection records for terminal client trust-boundary verification failures.",
+      "Redacted detection record types and predicates for terminal client trust-boundary verification failures.",
     seam: "data/shared/securityIncidents",
     paths: [`${sdk}/data/shared/securityIncidents.ts`],
     surface: securityIncidentSurface,
-    tables: securityIncidentTables,
   },
   {
     name: "SDK Shared Utilities",
     package: "client-sdk",
     responsibility:
-      "Helpers every layer uses with no subsystem of their own: error messages, record readers, synchronous @tearleads/core RPC clients, User Timing measures, the listener-set subscription primitive, per-key work queues, and the workflow runtime input contract.",
+      "Helpers every layer uses with no subsystem of their own: error messages, record readers, synchronous @tearleads/core RPC clients, User Timing measures, the listener-set subscription primitive, per-key work queues, and the shell/workflow runtime input contracts.",
     seam: "direct import",
     paths: [
       `${sdk}/data/shared/errorMessage.ts`,
@@ -341,7 +307,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "SDK Runtime & Composition Root",
     package: "client-sdk",
     responsibility:
-      "The Tearleads facade that wires every SDK subsystem object, the runtime-snapshot projector, the SQLite database handle, the events/network/API-version state, logging, the platform I/O capability contracts (NetworkStatusSource, FileSaver), and the package root entry point.",
+      "The createEngineRuntimeShell composition root and Tearleads contract, database/events/network/API-version/billing-gate state, logging, platform I/O capability contracts (NetworkStatusSource, FileSaver), and the package root entry point.",
     seam: "createEngineRuntimeShell(options); the package root index",
     paths: [
       `${sdk}/Tearleads.ts`,

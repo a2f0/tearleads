@@ -9,9 +9,6 @@
       ],
       "@tearleads/client-sdk/sqlite": [
         "packages/client-sdk/src/sqlite/index.ts"
-      ],
-      "@tearleads/client-sdk/testing": [
-        "packages/client-sdk/src/data/trustedUserIdentity/testFixtures.ts"
       ]
     }
   }

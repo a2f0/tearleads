@@ -57,10 +57,6 @@ const clientSdkSupportedPackageExports = {
     default: "./dist/sqlite/index.js",
     types: "./dist/sqlite/index.d.ts",
   },
-  "./testing": {
-    default: "./dist/data/trustedUserIdentity/testFixtures.js",
-    types: "./dist/data/trustedUserIdentity/testFixtures.d.ts",
-  },
 } as const;
 // The SQLite worker files a host serves, exported by path.
 const clientSdkSupportedAssetExports = {

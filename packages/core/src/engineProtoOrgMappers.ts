@@ -29,6 +29,7 @@ import {
   type LocalSyncNoticeSummary,
   type OrgDataUsageSummary,
   type OrgDirectoryUserSummary,
+  type OrgReadModel,
   type OrgStateSummary,
   type SecurityIncidentSummary,
   type SetIdentityAccountBindingResponse,
@@ -169,13 +170,7 @@ function mapOrgState(s: OrgStateSummary): EngineOrgStateSummary {
   };
 }
 
-export function mapOrgReadModelResponse(
-  res: GetOrgReadModelResponse,
-): EngineOrgReadModelResult {
-  const rm = res.readModel;
-  if (!rm) {
-    throw new Error("EngineOrgService/GetOrgReadModel missing read_model");
-  }
+export function mapOrgReadModel(rm: OrgReadModel): EngineOrgReadModelResult {
   return {
     appliedCursor: rm.appliedCursor ?? null,
     dataUsage: rm.dataUsage ? mapOrgDataUsage(rm.dataUsage) : null,
@@ -214,6 +209,15 @@ export function mapOrgReadModelResponse(
     paused: rm.paused,
     state: rm.state ? mapOrgState(rm.state) : null,
   };
+}
+
+export function mapOrgReadModelResponse(
+  res: GetOrgReadModelResponse,
+): EngineOrgReadModelResult {
+  if (!res.readModel) {
+    throw new Error("EngineOrgService/GetOrgReadModel missing read_model");
+  }
+  return mapOrgReadModel(res.readModel);
 }
 
 export function mapOrgSyncPausesResponse(

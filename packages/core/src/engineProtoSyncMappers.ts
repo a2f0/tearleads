@@ -1,0 +1,394 @@
+import { toOptionalUint32 } from "./engineProtoBackupMethods";
+import { toRequiredBigInt } from "./engineProtoDocumentShared";
+import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
+import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
+import { encodeBase64 } from "./engineWasmCodec";
+import { assertBoundedSyncHttpBody } from "./engineWasmState";
+import type {
+  EngineWasmPullDocumentPageInput,
+  EngineWasmRefreshRootLaneOptions,
+  EngineWasmSyncAuthorInput,
+  EngineWasmSyncConfig,
+  EngineWasmSyncCredentialsInput,
+  EngineWasmSyncHttpResponse,
+  EngineWasmSyncSessionInput,
+  EngineWasmSyncStatus,
+} from "./engineWasmSyncTypes";
+import type {
+  EngineClearRemoteSyncStateInput,
+  EngineClearRemoteSyncStateResult,
+} from "./engineWorkflowTypes";
+import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+import type {
+  ClearRemoteSyncStateResponse,
+  UnwrapContainerKeksResponse,
+} from "./generated/tearleads/engine/v1/sync_pb";
+import type { SyncStatus } from "./generated/tearleads/engine/v1/sync_types_pb";
+import { assertWellFormedString, TearleadsCoreError } from "./rpc";
+
+export function zeroizeBuffers(buffers: ReadonlyArray<Uint8Array>): void {
+  for (const buf of buffers) {
+    buf.fill(0);
+  }
+}
+
+function toRequiredUint32(value: number, field: string): number {
+  const parsed = toOptionalUint32(value, field);
+  if (parsed === undefined) {
+    throw new TearleadsCoreError(
+      ErrorCode.INVALID_ARGUMENT,
+      `'${field}' is required`,
+    );
+  }
+  return parsed;
+}
+
+export function requireProtoSyncStatus(
+  status: SyncStatus | undefined,
+  method: string,
+  service = "EngineSyncService",
+): EngineWasmSyncStatus {
+  if (!status) {
+    throw new Error(`${service}/${method} missing status`);
+  }
+  return mapProtoSyncStatus(status);
+}
+
+function encodeBase64BytesMap(
+  entries: Readonly<Record<string, string>> | undefined,
+  field: string,
+  secrets: Uint8Array[] | null,
+): Record<string, Uint8Array> {
+  if (!entries) return {};
+  const out: Record<string, Uint8Array> = {};
+  for (const [key, raw] of Object.entries(entries)) {
+    assertWellFormedString(`${field} key`, key);
+    const decoded = decodeCanonicalBase64Bytes(raw, `${field}.${key}`);
+    secrets?.push(decoded);
+    out[key] = decoded;
+  }
+  return out;
+}
+
+function encodeCallerUnwrapKeys(
+  callerKeys: EngineWasmSyncCredentialsInput["callerKeys"],
+  secrets: Uint8Array[],
+) {
+  if (!callerKeys) return undefined;
+  return {
+    groupSecretKeysByEpochId: encodeBase64BytesMap(
+      callerKeys.groupSecretKeysByEpochId,
+      "callerKeys.groupSecretKeysByEpochId",
+      secrets,
+    ),
+    userSecretKeysByFingerprint: encodeBase64BytesMap(
+      callerKeys.userSecretKeysByFingerprint,
+      "callerKeys.userSecretKeysByFingerprint",
+      secrets,
+    ),
+  };
+}
+
+function isEnrolledDeviceAuthor(
+  author: EngineWasmSyncAuthorInput,
+): author is Extract<
+  EngineWasmSyncAuthorInput,
+  { readonly useEnrolledDeviceSigner: true }
+> {
+  return (
+    "useEnrolledDeviceSigner" in author &&
+    author.useEnrolledDeviceSigner === true
+  );
+}
+
+function encodeAuthorCredentials(
+  author: EngineWasmSyncAuthorInput,
+  secrets: Uint8Array[],
+) {
+  if (isEnrolledDeviceAuthor(author)) {
+    return {
+      organizationId: author.organizationId,
+      ...(author.signerDeviceId !== undefined
+        ? { signerDeviceId: author.signerDeviceId }
+        : {}),
+      signerUserId: author.signerUserId,
+      useEnrolledDeviceSigner: true,
+    };
+  }
+  const signerPublicKey = decodeCanonicalBase64Bytes(
+    author.signerPublicKeyBase64,
+    "author.signerPublicKeyBase64",
+  );
+  const signerSecretKey = decodeCanonicalBase64Bytes(
+    author.signerSecretKeyBase64,
+    "author.signerSecretKeyBase64",
+  );
+  secrets.push(signerSecretKey);
+  return {
+    organizationId: author.organizationId,
+    signerDeviceId: author.signerDeviceId,
+    signerPublicKey,
+    signerSecretKey,
+    signerUserId: author.signerUserId,
+    useEnrolledDeviceSigner: false,
+  };
+}
+
+export function buildSyncInitRequest(config: EngineWasmSyncConfig) {
+  return {
+    apiOrigin: config.apiOrigin,
+    ...(config.appKind !== undefined ? { appKind: config.appKind } : {}),
+    deviceId: config.deviceId,
+    userId: config.userId,
+  };
+}
+
+export function buildSyncSetSessionRequest(
+  session: EngineWasmSyncSessionInput,
+) {
+  return {
+    issuedAtMs: toRequiredBigInt(session.issuedAtMs, "issuedAtMs", true),
+    ...(session.loginWsTicket !== undefined
+      ? {
+          loginWsTicket: {
+            issuedAtMs: toRequiredBigInt(
+              session.loginWsTicket.issuedAtMs,
+              "loginWsTicket.issuedAtMs",
+              true,
+            ),
+            ticket: session.loginWsTicket.ticket,
+          },
+        }
+      : {}),
+    token: session.token,
+    userId: session.userId,
+  };
+}
+
+export function buildSyncInstallCredentialsRequest(
+  credentials: EngineWasmSyncCredentialsInput,
+  runtimePeerSeed: string,
+) {
+  const secrets: Uint8Array[] = [];
+  try {
+    const author = encodeAuthorCredentials(credentials.author, secrets);
+    const callerKeys = encodeCallerUnwrapKeys(credentials.callerKeys, secrets);
+    const knownKeks = encodeBase64BytesMap(
+      credentials.knownKeks,
+      "knownKeks",
+      secrets,
+    );
+    const userTargets = (credentials.userTargets ?? []).map((t) => ({
+      keyFingerprint: t.keyFingerprint,
+      publicKey: decodeCanonicalBase64Bytes(
+        t.publicKeyBase64,
+        "userTargets.publicKeyBase64",
+      ),
+      userDeviceStateHash: t.userDeviceStateHash,
+      userId: t.userId,
+      userKeyEpoch: toRequiredUint32(
+        t.userKeyEpoch,
+        "userTargets.userKeyEpoch",
+      ),
+    }));
+    const groupPolicies = (credentials.groupPolicies ?? []).map((g) => ({
+      encapsulationPublicKey: decodeCanonicalBase64Bytes(
+        g.encapsulationPublicKeyBase64,
+        "groupPolicies.encapsulationPublicKeyBase64",
+      ),
+      historicalHeads: (g.historicalHeads ?? []).map((h) => ({
+        keyEpoch: toRequiredBigInt(
+          h.keyEpoch,
+          "historicalHeads.keyEpoch",
+          true,
+        ),
+        keyFingerprint: h.keyFingerprint,
+        memberUserIds: [...h.memberUserIds],
+        stateHash: h.stateHash,
+        version: toRequiredBigInt(h.version, "historicalHeads.version", true),
+      })),
+      keyEpoch: toRequiredBigInt(g.keyEpoch, "groupPolicies.keyEpoch", true),
+      keyFingerprint: g.keyFingerprint,
+      memberUserIds: [...g.memberUserIds],
+      principalId: g.principalId,
+      stateHash: g.stateHash,
+      version: toRequiredBigInt(g.version, "groupPolicies.version", true),
+    }));
+    const signerPublicKeys = (credentials.signerPublicKeys ?? []).map((s) => ({
+      deviceId: s.deviceId,
+      keyFingerprint: s.keyFingerprint,
+      publicKey: decodeCanonicalBase64Bytes(
+        s.publicKeyBase64,
+        "signerPublicKeys.publicKeyBase64",
+      ),
+      userId: s.userId,
+    }));
+    return {
+      request: {
+        author,
+        ...(callerKeys !== undefined ? { callerKeys } : {}),
+        groupPolicies,
+        knownKeks,
+        runtimePeerSeed: credentials.runtimePeerSeed ?? runtimePeerSeed,
+        signerPublicKeys,
+        userTargets,
+      },
+      secrets,
+    };
+  } catch (error) {
+    zeroizeBuffers(secrets);
+    throw error;
+  }
+}
+
+export function buildSyncRefreshRootLaneRequest(
+  options?: EngineWasmRefreshRootLaneOptions,
+) {
+  return {
+    confirmRootChildListing: options?.confirmRootChildListing === true,
+    includeActiveRootChildLane: options?.includeActiveRootChildLane === true,
+    ...(options?.organizationId !== undefined
+      ? { organizationId: options.organizationId }
+      : {}),
+  };
+}
+
+export function buildSyncPullDocumentPageRequest(
+  frontier: EngineWasmPullDocumentPageInput,
+) {
+  return {
+    contentKeyEpoch: toRequiredUint32(
+      frontier.contentKeyEpoch,
+      "contentKeyEpoch",
+    ),
+    documentId: frontier.documentId,
+    expectedLinkSetManifestHash: frontier.expectedLinkSetManifestHash,
+    expectedTargetHash: frontier.expectedTargetHash,
+    ...(frontier.localVersionVector !== undefined
+      ? { localVersionVector: frontier.localVersionVector }
+      : {}),
+    ...(frontier.maxPageUpdates !== undefined
+      ? {
+          maxPageUpdates: toOptionalUint32(
+            frontier.maxPageUpdates,
+            "maxPageUpdates",
+          ),
+        }
+      : {}),
+    ...(frontier.minLsn !== undefined ? { minLsn: frontier.minLsn } : {}),
+    ...(frontier.processedThroughUpdateId !== undefined
+      ? { processedThroughUpdateId: frontier.processedThroughUpdateId }
+      : {}),
+    ...(frontier.pullCursor !== undefined
+      ? { pullCursor: frontier.pullCursor }
+      : {}),
+  };
+}
+
+export function buildSyncDeliverHttpResponseRequest(
+  requestId: number,
+  response: EngineWasmSyncHttpResponse,
+) {
+  assertBoundedSyncHttpBody(response.body);
+  return {
+    body: response.body,
+    headers: response.headers.map((h) => {
+      assertWellFormedString("headers.name", h.name);
+      assertWellFormedString("headers.value", h.value);
+      return { name: h.name, value: h.value };
+    }),
+    requestId: toRequiredBigInt(requestId, "requestId", true),
+    status: toRequiredUint32(response.status, "status"),
+  };
+}
+
+export function buildSyncDeliverHttpErrorRequest(
+  requestId: number,
+  message: string,
+  responseRejected = false,
+) {
+  return {
+    message,
+    requestId: toRequiredBigInt(requestId, "requestId", true),
+    responseRejected,
+  };
+}
+
+export function buildClearRemoteSyncStateRequest(
+  params: EngineClearRemoteSyncStateInput,
+) {
+  return {
+    ...(params.nowIso !== undefined ? { nowIso: params.nowIso } : {}),
+    organizationId: params.organizationId,
+    ...(params.replacement !== undefined
+      ? {
+          replacement: {
+            ...(params.replacement.identityTrustDomain !== undefined
+              ? { identityTrustDomain: params.replacement.identityTrustDomain }
+              : {}),
+            organizationId: params.replacement.organizationId,
+            rootContainerId: params.replacement.rootContainerId,
+            userId: params.replacement.userId,
+          },
+        }
+      : {}),
+  };
+}
+
+export function mapClearRemoteSyncStateResponse(
+  res: ClearRemoteSyncStateResponse,
+): EngineClearRemoteSyncStateResult {
+  return {
+    clearedContainerCreateIntentCount: Number(
+      res.clearedContainerCreateIntentCount,
+    ),
+    clearedContainerMoveIntentCount: Number(
+      res.clearedContainerMoveIntentCount,
+    ),
+    clearedDocumentMoveIntentCount: Number(res.clearedDocumentMoveIntentCount),
+    clearedPrincipalPolicyCount: Number(res.clearedPrincipalPolicyCount),
+    clearedSyncCursorCount: Number(res.clearedSyncCursorCount),
+    queuedAttachmentUploadCount: Number(res.queuedAttachmentUploadCount),
+    queuedContainerCreateCount: Number(res.queuedContainerCreateCount),
+    queuedDocumentUpdateCount: Number(res.queuedDocumentUpdateCount),
+    resetContainerCount: Number(res.resetContainerCount),
+    resetDocumentCount: Number(res.resetDocumentCount),
+  };
+}
+
+export function buildUnwrapContainerKeksRequest(params: {
+  readonly projection: Readonly<Record<string, unknown>>;
+  readonly callerKeys?: EngineWasmSyncCredentialsInput["callerKeys"];
+}) {
+  const secrets: Uint8Array[] = [];
+  try {
+    const callerKeys = encodeCallerUnwrapKeys(params.callerKeys, secrets);
+    return {
+      request: {
+        ...(callerKeys !== undefined ? { callerKeys } : {}),
+        projectionJson: JSON.stringify(params.projection),
+      },
+      secrets,
+    };
+  } catch (error) {
+    zeroizeBuffers(secrets);
+    throw error;
+  }
+}
+
+export function mapUnwrapContainerKeksResponse(
+  res: UnwrapContainerKeksResponse,
+): { readonly keysByEpochId: Readonly<Record<string, string>> } {
+  const out: Record<string, string> = {};
+  const entries = Object.entries(res.keysByEpochId);
+  try {
+    for (const [epochId, raw] of entries) {
+      out[epochId] = encodeBase64(raw);
+    }
+    return { keysByEpochId: out };
+  } finally {
+    for (const [, raw] of entries) {
+      raw.fill(0);
+    }
+  }
+}

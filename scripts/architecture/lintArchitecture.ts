@@ -48,9 +48,8 @@ const clientSdkSourceEntryPoints = [sdkSrc];
 const clientSdkTestHelperEntryPoints = ["packages/client-sdk/test/helpers"];
 const clientSdkClientFacadeIndexPath = `${sdkSrc}/client/index.ts`;
 const clientSdkRootIndexPath = `${sdkSrc}/index.ts`;
-const clientSdkRootAllowedReExports = new Set([
+const clientSdkRootAllowedExactReExports = new Set([
   "./client",
-  "./data/documents",
   "./engine",
   "./engine-workflows/org/defaultProvisionedSystemContainers",
   "./stores/container-contents/types",
@@ -66,6 +65,7 @@ const clientSdkRootAllowedPrefixes = [
   "./data/documents/",
   "./data/keyingProjectionVerification/",
   "./data/principals/",
+  "./data/shared/",
   "./data/sqlite/availability/",
   "./data/sync/",
   ...clientSdkRootWorkflowFacadeReExports.map((prefix) => `${prefix}/`),
@@ -131,7 +131,7 @@ function isUnsupportedClientSdkRootReExport(specifier: string): boolean {
   if (!specifier.startsWith(".")) {
     return false;
   }
-  if (clientSdkRootAllowedReExports.has(specifier)) {
+  if (clientSdkRootAllowedExactReExports.has(specifier)) {
     return false;
   }
   return !clientSdkRootAllowedPrefixes.some((prefix) =>
@@ -352,7 +352,7 @@ const architectureChecks: ArchitectureCheck[] = [
     formatItem: (violation) =>
       `${clientSdkPackageJsonPath}: ${violation.exportPath} ${violation.detail}`,
     message:
-      "Client SDK package exports should exactly match the documented root, SQLite, and testing entry points with explicit dist types and default targets.",
+      "Client SDK package exports should exactly match the documented root, engine-workflows, and SQLite entry points with explicit dist types and default targets.",
     name: "client-sdk-package-exports-match-supported-entry-points",
   }),
   createListCheck({

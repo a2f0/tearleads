@@ -43,7 +43,7 @@ impl WasmSyncRuntime {
         organization_id: String,
         requester_user_id: &str,
         now_iso: String,
-    ) -> Result<Value, (&'static str, String)> {
+    ) -> Result<Vec<HostEffect>, (&'static str, String)> {
         self.ensure_remote_slot(true)?;
         let mut storage = HostStoragePort::new(host);
         let reconciler =
@@ -68,7 +68,7 @@ impl WasmSyncRuntime {
             background: false,
         }));
         self.schedule_remote_http(op, request, &mut effects);
-        Ok(self.status_json(&effects))
+        Ok(effects)
     }
 
     pub(crate) fn try_start_background_org_read_model_sync<H: EngineHostCallbacks>(

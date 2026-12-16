@@ -35,7 +35,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         params: &Value,
-    ) -> Result<Value, (&'static str, String)> {
+    ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
         self.ensure_remote_slot(true)?;
         if self.executor.is_none() {
             return Err(crate::cmd_errors::err_msg(
@@ -58,10 +58,15 @@ impl WasmSyncRuntime {
         };
         let now_ms = host.now_ms();
         match self.step_verify_history(host, now_ms, &mut st.machine, None) {
-            Ok(SyncStepProgress::NeedHttp(request)) => Ok(self.emit_remote_http(
-                RemoteWorkflowOpState::VerifyDocumentHistory(Box::new(st)),
-                request,
-            )),
+            Ok(SyncStepProgress::NeedHttp(request)) => {
+                let mut effects = Vec::new();
+                self.schedule_remote_http(
+                    RemoteWorkflowOpState::VerifyDocumentHistory(Box::new(st)),
+                    request,
+                    &mut effects,
+                );
+                Ok((effects, None))
+            }
             Ok(SyncStepProgress::Done(payload)) => {
                 let wf = encode_remote_workflow_result(
                     "remoteContainerMutation",
@@ -70,7 +75,7 @@ impl WasmSyncRuntime {
                     true,
                     payload,
                 );
-                Ok(self.status_json_with_workflow(&[], Some(&wf)))
+                Ok((Vec::new(), Some(wf)))
             }
             Err(err) => {
                 let wf = encode_remote_workflow_result(
@@ -80,7 +85,7 @@ impl WasmSyncRuntime {
                     false,
                     encode_sync_error_payload(&err, false),
                 );
-                Ok(self.status_json_with_workflow(&[], Some(&wf)))
+                Ok((Vec::new(), Some(wf)))
             }
         }
     }

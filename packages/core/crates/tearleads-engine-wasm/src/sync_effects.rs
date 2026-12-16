@@ -2,12 +2,15 @@
 //! `HostEffect` JSON encoding, HTTP response decoding, and organization sync
 //! pause loading for `tearleads-engine-wasm`.
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
+#[cfg(not(target_arch = "wasm32"))]
+use tearleads_client::ports::{HttpHeader, HttpMethod};
 use tearleads_client::ports::{
-    HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, WebSocketFrame,
-    WebSocketPort, WebSocketState,
+    HttpPort, HttpRequest, HttpResponse, PortError, WebSocketFrame, WebSocketPort, WebSocketState,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::containers::DocumentLaneBatchEntry;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
@@ -314,6 +317,7 @@ impl WebSocketPort for EffectWebSocketPort {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const fn http_method_str(method: HttpMethod) -> &'static str {
     match method {
         HttpMethod::Get => "GET",
@@ -325,6 +329,7 @@ const fn http_method_str(method: HttpMethod) -> &'static str {
 }
 
 /// Serializes emitted [`HostEffect`] items into the worker JSON protocol.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn encode_host_effects(effects: &[HostEffect]) -> Vec<Value> {
     let mut out = Vec::with_capacity(effects.len());
     for eff in effects {
@@ -394,6 +399,7 @@ pub(crate) fn encode_host_effects(effects: &[HostEffect]) -> Vec<Value> {
 ///
 /// # Errors
 /// Returns `("invalid_params", message)` on invalid status, headers, or body.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn decode_http_response(
     params: &Value,
     max_body_bytes: usize,
@@ -474,4 +480,15 @@ pub(crate) fn decode_http_response(
         headers,
         body,
     })
+}
+
+/// Types a request the host could not complete. A response the host received but
+/// rejected (over its size limit) fails the same way on every retry, so it is
+/// not a transport failure.
+pub(crate) const fn host_http_error(message: String, response_rejected: bool) -> PortError {
+    if response_rejected {
+        PortError::Io(message)
+    } else {
+        PortError::Network(message)
+    }
 }
