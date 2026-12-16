@@ -1,7 +1,6 @@
 import {
   decodeContacts,
   decodeEnrollment,
-  decodeHistoryItems,
   decodeIncidents,
   decodeIntents,
   decodeNotices,
@@ -16,7 +15,6 @@ import type {
 import { createEngineMutationMethods } from "./engineMutationMethods";
 import { createEngineProtoMethods } from "./engineProtoMethods";
 import { createEngineQueryMethods } from "./engineQueryMethods";
-import { createEngineSessionMethods } from "./engineSessionMethods";
 import { decodeSliceSnapshot } from "./engineSliceDecoders";
 import type {
   EngineSliceId,
@@ -26,9 +24,6 @@ import type {
 } from "./engineSliceTypes";
 import {
   decodeCalendarItems,
-  decodeDocuments,
-  decodeReadDocumentResult,
-  decodeSaveDocumentResult,
   decodeStringArray,
   reqBoolean,
   reqNumber,
@@ -42,81 +37,6 @@ type EngineCallJson = (
   params: Record<string, unknown>,
 ) => Record<string, unknown>;
 
-function createDocumentMethods(
-  callJson: EngineCallJson,
-  runtimePeerSeed: string,
-) {
-  return {
-    deleteDocument(
-      localId: string,
-      options?: { readonly force?: boolean; readonly purgeBlobs?: boolean },
-    ) {
-      const res = callJson("deleteDocument", {
-        localId,
-        ...(options?.force !== undefined ? { force: options.force } : {}),
-        ...(options?.purgeBlobs !== undefined
-          ? { purgeBlobs: options.purgeBlobs }
-          : {}),
-      });
-      return {
-        deleted: reqBoolean(res, "deleted", "deleteDocument"),
-        failedBlobKeys: decodeStringArray(
-          res,
-          "failedBlobKeys",
-          "deleteDocument",
-        ),
-        localId: reqString(res, "localId", "deleteDocument"),
-        purgedBlobCount: reqNumber(res, "purgedBlobCount", "deleteDocument"),
-      };
-    },
-    listDocumentContainerLinks(localId: string) {
-      return decodeStringArray(
-        callJson("listDocumentContainerLinks", { localId }),
-        "containerIds",
-        "listDocumentContainerLinks",
-      );
-    },
-    listDocumentHistory(
-      localId: string,
-      options?: { readonly includePayloads?: boolean; readonly limit?: number },
-    ) {
-      return decodeHistoryItems(
-        callJson("listDocumentHistory", {
-          localId,
-          ...(options?.includePayloads !== undefined
-            ? { includePayloads: options.includePayloads }
-            : {}),
-          ...(options?.limit !== undefined ? { limit: options.limit } : {}),
-        }),
-      );
-    },
-    readDocument(localId: string) {
-      return decodeReadDocumentResult(callJson("readDocument", { localId }));
-    },
-    saveDocument(params: Parameters<EngineDomainMethods["saveDocument"]>[0]) {
-      return decodeSaveDocumentResult(
-        callJson("saveDocument", {
-          ...params,
-          runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
-        }),
-      );
-    },
-    setDocumentContainerLinks(
-      localId: string,
-      containerIds: ReadonlyArray<string>,
-    ) {
-      return decodeStringArray(
-        callJson("setDocumentContainerLinks", {
-          containerIds: [...containerIds],
-          localId,
-        }),
-        "containerIds",
-        "setDocumentContainerLinks",
-      );
-    },
-  };
-}
-
 function createProjectionQueryMethods(callJson: EngineCallJson) {
   return {
     listContacts(containerId?: string, limit?: number) {
@@ -126,9 +46,6 @@ function createProjectionQueryMethods(callJson: EngineCallJson) {
           ...(limit !== undefined ? { limit } : {}),
         }),
       );
-    },
-    listDocuments(containerId: string) {
-      return decodeDocuments(callJson("listDocuments", { containerId }));
     },
     queryCalendar(startDate: string, endDate: string) {
       return decodeCalendarItems(
@@ -225,10 +142,8 @@ export function createEngineDomainMethods(
   protoTransport: CoreWasmTransport,
 ): EngineDomainMethods & EngineSliceMethods {
   return {
-    ...createDocumentMethods(callJson, runtimePeerSeed),
-    ...createEngineMutationMethods(callJson, runtimePeerSeed),
+    ...createEngineMutationMethods(callJson),
     ...createEngineQueryMethods(callJson),
-    ...createEngineSessionMethods(callJson, runtimePeerSeed),
     ...createEngineWorkflowMethods(callJson),
     ...createOrgAndRuntimeMethods(callJson),
     ...createProjectionQueryMethods(callJson),

@@ -39,7 +39,7 @@ Implementation tests also cover local ancestors changing during remote
 verification.
 
 Before the scope runs,
-[`run_purge_or_empty_trash`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_container_delete_purge.rs)
+[`purge_or_empty_trash_core`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_container_delete_purge.rs)
 checks [`ensure_intent_not_in_flight`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_container_mutations.rs)
 so structural container intents queued by this device do not race destructive
 teardown. The guard only gates `CheckCandidate` and changes no commit rule, so

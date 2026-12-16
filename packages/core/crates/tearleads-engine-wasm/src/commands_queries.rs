@@ -14,11 +14,19 @@ pub(crate) use crate::commands_query_scope::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
+#[derive(Clone)]
+struct DocAvatarMeta {
+    blob_id: Option<String>,
+    storage_key: String,
+    mime_type: Option<String>,
+    byte_length: u64,
+}
+
 struct DocExtraMeta {
     created_at: Option<String>,
     effective_access_level: Option<String>,
     access_state_hash: Option<String>,
-    avatar: Option<Value>,
+    avatar: Option<DocAvatarMeta>,
 }
 
 fn load_doc_extra_meta<S: StoragePort + ?Sized>(
@@ -79,12 +87,12 @@ fn load_doc_extra_meta<S: StoragePort + ?Sized>(
             if let (Some(lid), Some(storage_key)) =
                 (sql_str(row, "local_id"), sql_str(row, "storage_key"))
             {
-                let avatar = json!({
-                    "blobId": sql_str(row, "blob_id"),
-                    "storageKey": storage_key,
-                    "mimeType": sql_str(row, "mime_type"),
-                    "byteLength": sql_u64(row, "byte_length"),
-                });
+                let avatar = DocAvatarMeta {
+                    blob_id: sql_str(row, "blob_id"),
+                    storage_key,
+                    mime_type: sql_str(row, "mime_type"),
+                    byte_length: sql_u64(row, "byte_length"),
+                };
                 if let Some(entry) = map.get_or_insert_with(&lid, || DocExtraMeta {
                     created_at: None,
                     effective_access_level: None,
@@ -127,8 +135,55 @@ pub(crate) fn encode_rich_document_summaries<S: StoragePort + ?Sized>(
                 "updatedAt": d.updated_at,
                 "effectiveAccessLevel": extra.and_then(|e| e.effective_access_level.as_deref()),
                 "accessStateHash": extra.and_then(|e| e.access_state_hash.as_deref()),
-                "avatar": extra.and_then(|e| e.avatar.clone()),
+                "avatar": extra.and_then(|e| e.avatar.as_ref()).map(|av| json!({
+                    "blobId": av.blob_id,
+                    "storageKey": av.storage_key,
+                    "mimeType": av.mime_type,
+                    "byteLength": av.byte_length,
+                })),
             })
+        })
+        .collect())
+}
+
+/// Encodes enriched Protobuf `DocumentSummary` items for a slice of
+/// `DocumentProjectionRecord` rows.
+#[inline(never)]
+pub(crate) fn encode_rich_document_summaries_proto<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    docs: &[DocumentProjectionRecord],
+) -> Result<Vec<tearleads_proto::engine::v1::DocumentSummary>, (&'static str, String)> {
+    let ids: Vec<String> = docs.iter().map(|d| d.local_id.clone()).collect();
+    let meta = load_doc_extra_meta(storage, &ids)?;
+    Ok(docs
+        .iter()
+        .map(|d| {
+            let extra = meta.get(&d.local_id);
+            let created_at = extra
+                .and_then(|e| e.created_at.as_deref())
+                .unwrap_or(d.updated_at.as_str())
+                .to_owned();
+            tearleads_proto::engine::v1::DocumentSummary {
+                local_id: d.local_id.clone(),
+                document_id: d.document_id.clone(),
+                container_id: d.container_id.clone(),
+                organization_id: d.organization_id.clone(),
+                document_kind: d.document_kind.clone(),
+                title: d.title.clone(),
+                icon: d.icon.clone(),
+                created_at,
+                updated_at: d.updated_at.clone(),
+                effective_access_level: extra.and_then(|e| e.effective_access_level.clone()),
+                access_state_hash: extra.and_then(|e| e.access_state_hash.clone()),
+                avatar: extra.and_then(|e| e.avatar.as_ref()).map(|av| {
+                    tearleads_proto::engine::v1::DocumentAvatarSummary {
+                        blob_id: av.blob_id.clone(),
+                        storage_key: av.storage_key.clone(),
+                        mime_type: av.mime_type.clone(),
+                        byte_length: av.byte_length,
+                    }
+                }),
+            }
         })
         .collect())
 }

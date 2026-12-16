@@ -21,6 +21,16 @@ import {
   createContainerProtoMethods,
   type EngineProtoContainerMethodKey,
 } from "./engineProtoContainerMethods";
+import {
+  createAsyncDocumentProtoMethods,
+  createDocumentProtoMethods,
+  type EngineProtoDocumentMethodKey,
+} from "./engineProtoDocumentMethods";
+import {
+  createAsyncSessionProtoMethods,
+  createSessionProtoMethods,
+  type EngineProtoSessionMethodKey,
+} from "./engineProtoSessionMethods";
 import type {
   EngineBlobsNeedingThumbnailsResult,
   EngineBlobThumbnailRecord,
@@ -61,6 +71,8 @@ import type {
 export type EngineProtoMethodKey =
   | EngineProtoBackupMethodKey
   | EngineProtoContainerMethodKey
+  | EngineProtoDocumentMethodKey
+  | EngineProtoSessionMethodKey
   | "version"
   | "migrateSchema"
   | "getDatabaseCharacteristics"
@@ -266,7 +278,10 @@ function createCoreProtoMethods(
   clients: EngineProtoClients,
 ): Omit<
   EngineProtoDomainMethods,
-  EngineProtoBackupMethodKey | EngineProtoContainerMethodKey
+  | EngineProtoBackupMethodKey
+  | EngineProtoContainerMethodKey
+  | EngineProtoDocumentMethodKey
+  | EngineProtoSessionMethodKey
 > {
   return {
     deleteBlob(storageKey) {
@@ -330,7 +345,10 @@ function createAsyncCoreProtoMethods(
   clients: AsyncEngineProtoClients,
 ): Omit<
   AsyncEngineProtoDomainMethods,
-  EngineProtoBackupMethodKey | EngineProtoContainerMethodKey
+  | EngineProtoBackupMethodKey
+  | EngineProtoContainerMethodKey
+  | EngineProtoDocumentMethodKey
+  | EngineProtoSessionMethodKey
 > {
   return {
     async deleteBlob(storageKey) {
@@ -405,6 +423,8 @@ export function createEngineProtoMethods(
     ...createBackupProtoMethods(clients),
     ...createContainerProtoMethods(clients, runtimePeerSeed),
     ...createCoreProtoMethods(clients),
+    ...createDocumentProtoMethods(clients, runtimePeerSeed),
+    ...createSessionProtoMethods(clients, runtimePeerSeed),
   };
 }
 
@@ -422,5 +442,7 @@ export function createAsyncEngineProtoMethods(
     ...createAsyncBackupProtoMethods(clients),
     ...createAsyncContainerProtoMethods(clients, runtimePeerSeed),
     ...createAsyncCoreProtoMethods(clients),
+    ...createAsyncDocumentProtoMethods(clients, runtimePeerSeed),
+    ...createAsyncSessionProtoMethods(clients, runtimePeerSeed),
   };
 }
