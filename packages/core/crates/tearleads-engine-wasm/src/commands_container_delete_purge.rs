@@ -18,7 +18,7 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
 use crate::commands_remote::RemoteTapeRawOutput;
 use crate::host_bridge::{
@@ -283,7 +283,7 @@ fn ensure_container_intents_idle(
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn remote_mode_status_json(
     state: &WasmEngineState,
     effects: &[HostEffect],
@@ -468,7 +468,7 @@ pub(crate) fn purge_document_core<H: EngineHostCallbacks>(
     Ok(PurgeDocumentOutcome::Remote { effects, workflow })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_purge_document<H: EngineHostCallbacks>(
     host: &H,

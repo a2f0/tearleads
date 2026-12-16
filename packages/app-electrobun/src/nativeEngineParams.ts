@@ -57,19 +57,6 @@ export function parseOpenParams(value: unknown): {
   };
 }
 
-export function parseCallParams(value: unknown): {
-  readonly requestJson: string;
-} {
-  if (typeof value !== "object" || value === null) {
-    throw new Error("Engine call params must be an object.");
-  }
-  const requestJson = Reflect.get(value, "requestJson");
-  if (typeof requestJson !== "string" || requestJson.length === 0) {
-    throw new Error("Engine call requires a non-empty requestJson string.");
-  }
-  return { requestJson };
-}
-
 export function parseDeleteDbName(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "object" || value === null) {

@@ -120,11 +120,11 @@ func extractNativeErrorMessage(_ data: Data, fallback: String) -> String {
 protocol TearleadsEngineBackend: AnyObject {
     func openMemory() throws -> UInt64
     func openPersistent(databaseFile: String, key: [UInt8], blobDirectory: String) throws -> UInt64
-    func call(handle: UInt64, requestJson: Data) throws -> Data
+    func callProto(handle: UInt64, requestBytes: Data) throws -> Data
     func close(handle: UInt64)
 }
 
-private let expectedNativeEngineAbiVersion: UInt32 = 5
+private let expectedNativeEngineAbiVersion: UInt32 = 6
 
 /// Dynamic C-ABI adapter over `libtearleads_native` (`TearleadsNative.xcframework`
 /// or `libtearleads_native.dylib`) for the full Rust Tearleads engine command bus.
@@ -171,7 +171,7 @@ final class TearleadsNativeDynamicEngineBackend: TearleadsEngineBackend {
               let freePtr = dlsym(libraryHandle, "tearleads_native_free"),
               let openMemPtr = dlsym(libraryHandle, "tearleads_native_engine_open_memory"),
               let openPerPtr = dlsym(libraryHandle, "tearleads_native_engine_open_persistent"),
-              let callPtr = dlsym(libraryHandle, "tearleads_native_engine_call"),
+              let callPtr = dlsym(libraryHandle, "tearleads_native_engine_proto_call"),
               let closePtr = dlsym(libraryHandle, "tearleads_native_engine_close") else {
             return nil
         }
@@ -267,12 +267,12 @@ final class TearleadsNativeDynamicEngineBackend: TearleadsEngineBackend {
         return handle
     }
 
-    func call(handle: UInt64, requestJson: Data) throws -> Data {
+    func callProto(handle: UInt64, requestBytes: Data) throws -> Data {
         var outPtr: UInt64 = 0
         var outLen: UInt64 = 0
-        let rc: Int32 = requestJson.withUnsafeBytes { rawBuf in
+        let rc: Int32 = requestBytes.withUnsafeBytes { rawBuf in
             let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress
-            return callFn(handle, ptr, UInt64(requestJson.count), &outPtr, &outLen)
+            return callFn(handle, ptr, UInt64(requestBytes.count), &outPtr, &outLen)
         }
         let payload = try takeNativeBuffer(ptrAddr: outPtr, len: outLen)
         if rc != 0 {

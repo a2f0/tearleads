@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createAsyncEngineHost } from "@tearleads/core/engine-wasm";
 import { isNativeLibraryAvailable } from "@tearleads/core/native";
 import { deriveNativeSqliteKey } from "./nativeEngineKey";
 import {
@@ -14,7 +15,6 @@ import {
 const hasNativeLibrary = isNativeLibraryAvailable();
 
 const stubEngineHandle = () => ({
-  callRawJson: () => "{}",
   callRawProto: () => new Uint8Array(),
   close() {},
 });
@@ -34,7 +34,6 @@ describe("NativeEngineManager (stub backend)", () => {
     let closedCount = 0;
     const backend: NativeEngineBackend = {
       openMemory: () => ({
-        callRawJson: (req) => JSON.stringify({ ok: true, result: { req } }),
         callRawProto: (req) => new Uint8Array(req),
         close: () => {
           closedCount += 1;
@@ -90,12 +89,6 @@ describe("NativeEngineManager (stub backend)", () => {
     expect(invalidOpen.ok).toBe(false);
     expect(closedCount).toBe(0);
 
-    const callRes = await manager.handleRequest({
-      connectionId: "mem-1",
-      method: "call",
-      params: { requestJson: '{"method":"version","params":{}}' },
-    });
-    expect(callRes.ok).toBe(true);
     expect(
       await manager.handleProtoCall("mem-1", new Uint8Array([7, 8, 9])),
     ).toEqual({ ok: true, responseBytes: new Uint8Array([7, 8, 9]) });
@@ -306,11 +299,7 @@ describe("NativeEngineManager (stub backend)", () => {
     });
     expect(activeDelete.ok).toBe(false);
     expect(
-      await manager.handleRequest({
-        connectionId: "c-active",
-        method: "call",
-        params: { requestJson: '{"method":"version","params":{}}' },
-      }),
+      await manager.handleProtoCall("c-active", new Uint8Array([1, 2, 3])),
     ).toMatchObject({ ok: true });
 
     // Invalid dbName is rejected cleanly.
@@ -375,42 +364,33 @@ describe.if(hasNativeLibrary)(
         }),
       ).toEqual({ ok: true });
 
-      const call = async (
-        connectionId: string,
-        method: string,
-        params: Record<string, unknown> = {},
-      ) => {
-        const res = await manager.handleRequest({
-          connectionId,
-          method: "call",
-          params: { requestJson: JSON.stringify({ method, params }) },
+      const hostFor = (connectionId: string) =>
+        createAsyncEngineHost({
+          async dispatch(requestBytes) {
+            const res = await manager.handleProtoCall(
+              connectionId,
+              requestBytes,
+            );
+            if (!res.ok) {
+              throw new Error(res.message);
+            }
+            return res.responseBytes;
+          },
         });
-        if (!res.ok || !("responseJson" in res)) {
-          throw new Error(
-            `Engine call ${method} failed: ${JSON.stringify(res)}`,
-          );
-        }
-        return JSON.parse(res.responseJson);
-      };
 
-      expect((await call("c1", "migrateSchema")).ok).toBe(true);
-      expect(
-        (
-          await call("c1", "upsertContainer", {
-            displayName: "Desktop Vault",
-            id: "c-desktop",
-            organizationId: "org-desktop",
-          })
-        ).ok,
-      ).toBe(true);
-      expect(
-        (
-          await call("c1", "writeBlob", {
-            dataBase64: Buffer.from("encrypted-disk-blob").toString("base64"),
-            storageKey: "slot/1",
-          })
-        ).ok,
-      ).toBe(true);
+      const host1 = hostFor("c1");
+      expect((await host1.migrateSchema()).tableCount).toBeGreaterThanOrEqual(
+        70,
+      );
+      await host1.upsertContainer({
+        displayName: "Desktop Vault",
+        id: "c-desktop",
+        organizationId: "org-desktop",
+      });
+      await host1.writeBlob(
+        "slot/1",
+        new TextEncoder().encode("encrypted-disk-blob"),
+      );
 
       // Reload on a fresh connection ID evicts stale handle cleanly and sees data.
       expect(
@@ -420,13 +400,10 @@ describe.if(hasNativeLibrary)(
           params: openParams,
         }),
       ).toEqual({ ok: true });
-      const readBlobRes = await call("c2", "readBlob", {
-        storageKey: "slot/1",
-      });
-      expect(readBlobRes.ok).toBe(true);
-      expect(
-        Buffer.from(readBlobRes.result.dataBase64, "base64").toString("utf8"),
-      ).toBe("encrypted-disk-blob");
+      const readBlobBytes = await hostFor("c2").readBlob("slot/1");
+      expect(new TextDecoder().decode(readBlobBytes ?? new Uint8Array())).toBe(
+        "encrypted-disk-blob",
+      );
 
       // Closing then reopening with the wrong ChaCha20 key fails.
       expect(

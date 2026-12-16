@@ -4,7 +4,6 @@ import { EngineWasmHostImpl } from "./engineWasmHostImpl";
 import type { CreateEngineWasmHostOptions } from "./engineWasmTypes";
 
 export type {
-  AsyncEngineCallJson,
   AsyncEngineHost,
   AsyncEngineSliceMethods,
 } from "./engineAsyncMethods";
@@ -229,7 +228,6 @@ export type {
   EngineWasmBlobStore,
   EngineWasmSqliteDatabase,
 } from "./engineWasmCodec";
-export { unwrapEnvelope as unwrapEngineResponseEnvelope } from "./engineWasmDecoders";
 export type {
   EngineWasmHostEvent,
   EngineWasmHostState,

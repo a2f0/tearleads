@@ -291,7 +291,7 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
           mode === "direct"
             ? createDirectEngineTransport(host)
             : createRemoteEngineTransport(
-                { callRawJson: async (raw) => host.callRawJson(raw) },
+                { callRawProto: async (raw) => host.callRawProto(raw) },
                 { runtimePeerSeed: `sdk-${mode}-peer` },
               );
         const defaultClient = createEngineClient(defaultTransport);
@@ -319,8 +319,8 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
               })
             : createRemoteEngineTransport(
                 {
-                  async callRawJson(raw) {
-                    return host.callRawJson(raw);
+                  async callRawProto(raw) {
+                    return host.callRawProto(raw);
                   },
                   close() {
                     host.close();

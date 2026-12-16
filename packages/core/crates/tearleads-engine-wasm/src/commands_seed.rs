@@ -2,12 +2,12 @@
 //! local seed verification (`seedLocalContinuity`, `seedLocalSyncRefusals`,
 //! `seedVerifyLocal`) backed by `tearleads-engine::seed` with zero `std::fs`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use serde_json::{Map, Value};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ML_KEM1024_SECRET_KEY_BYTES;
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
@@ -22,11 +22,11 @@ use tearleads_engine::seed::verify::{VerifySeedLocalInput, VerifySeedReport, ver
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use zeroize::Zeroizing;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::remote_tape::req_b64_secret;
 use crate::session_state::WasmEngineState;
 
@@ -91,7 +91,9 @@ fn resolve_seed_epoch1_key_core<H: EngineHostCallbacks>(
     Ok(Some(pair.secret_key))
 }
 
-fn require_local_seeding_enabled(state: &WasmEngineState) -> Result<(), (&'static str, String)> {
+pub(crate) fn require_local_seeding_enabled(
+    state: &WasmEngineState,
+) -> Result<(), (&'static str, String)> {
     if state.local_seeding_enabled() {
         Ok(())
     } else {
@@ -250,7 +252,7 @@ pub(crate) fn seed_verify_local_core<H: EngineHostCallbacks>(
     .map_err(|e| ("seed_verification_failed", e.to_string()))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 fn json_str_obj(entries: &[(&str, &str)]) -> Value {
     let mut map = Map::with_capacity(entries.len());
@@ -260,7 +262,7 @@ fn json_str_obj(entries: &[(&str, &str)]) -> Value {
     Value::Object(map)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 fn json_u64_fields(map: &mut Map<String, Value>, entries: &[(&str, u64)]) {
     for &(k, v) in entries {
@@ -268,7 +270,7 @@ fn json_u64_fields(map: &mut Map<String, Value>, entries: &[(&str, u64)]) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn parse_opt_b64_secret(
     params: &Value,
     field: &str,
@@ -279,7 +281,7 @@ fn parse_opt_b64_secret(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn parse_memory_assets_json(params: &Value) -> Result<MemoryAssetSource, (&'static str, String)> {
     let Some(assets_obj) = params.get("assets").and_then(Value::as_object) else {
         return Err(crate::cmd_errors::err_msg(
@@ -306,10 +308,10 @@ fn parse_memory_assets_json(params: &Value) -> Result<MemoryAssetSource, (&'stat
     build_memory_assets_raw(pairs.len(), pairs)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 type BlobOverrideOwned = (Zeroizing<Vec<u8>>, String);
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 fn parse_blob_override_json(
     params: &Value,
 ) -> Result<Option<BlobOverrideOwned>, (&'static str, String)> {
@@ -321,7 +323,7 @@ fn parse_blob_override_json(
     Ok(Some((key, ns)))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_seed_local_continuity<H: EngineHostCallbacks>(
     host: &H,
@@ -373,7 +375,7 @@ pub(crate) fn cmd_seed_local_continuity<H: EngineHostCallbacks>(
     Ok(Value::Object(out))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_seed_local_sync_refusals<H: EngineHostCallbacks>(
     host: &H,
@@ -457,7 +459,7 @@ pub(crate) fn cmd_seed_local_sync_refusals<H: EngineHostCallbacks>(
     Ok(Value::Object(out))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_seed_verify_local<H: EngineHostCallbacks>(
     host: &H,

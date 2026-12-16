@@ -4,6 +4,14 @@ import {
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
 import {
+  decodeRpcMethod,
+  pbBytes,
+  pbStr,
+  pbVarintField,
+  rpcErr,
+  rpcOk,
+} from "./engineProtoWire.testUtils";
+import {
   createEngineClient,
   createRemoteEngineTransport,
   deriveRemoteEngineBlobKey,
@@ -33,69 +41,46 @@ describe("createRemoteEngineTransport (mock channel, dylib-free)", () => {
     const enteredDeliver = Promise.withResolvers<void>();
     const releaseDeliver = Promise.withResolvers<void>();
 
-    const makeStatus = (effects: ReadonlyArray<Record<string, unknown>>) => ({
-      authenticated: true,
-      credentialsInstalled: false,
-      effects,
-      lastWorkflowResult: null,
-      lifecycle: "active",
-      pendingAttachmentSyncs: [],
-      pendingDocumentSyncs: [],
-      pendingHttpRequestId: null,
-      primaryAttention: null,
-      realtimeState: "disconnected",
-      treeReady: false,
-    });
+    const encodeStatusResp = (effectBytesList: ReadonlyArray<number[]>) => {
+      const status = [
+        ...pbVarintField(1, 1), // SYNC_LIFECYCLE_ACTIVE
+        ...pbVarintField(2, 1), // authenticated = true
+        ...pbVarintField(4, 1), // REALTIME_STATE_DISCONNECTED
+        ...effectBytesList.flatMap((effect) => pbBytes(19, effect)),
+      ];
+      return rpcOk(pbBytes(1, status));
+    };
+
+    const sendHttpEffect = (requestId: number, url: string) =>
+      pbBytes(1, [
+        ...pbVarintField(1, requestId),
+        ...pbVarintField(2, 1), // GET
+        ...pbStr(3, url),
+      ]);
+    const scheduleTimerEffect = (timerId: number, delayMs: number) =>
+      pbBytes(5, [...pbVarintField(1, timerId), ...pbVarintField(2, delayMs)]);
 
     const transport = createRemoteEngineTransport(
       {
-        async callRawJson(requestJson) {
-          const parsed: unknown = JSON.parse(requestJson);
-          const method =
-            typeof parsed === "object" && parsed !== null
-              ? Reflect.get(parsed, "method")
-              : null;
-          if (method === "listSliceRevisions") {
-            return JSON.stringify({ ok: true, result: { revisions: [] } });
+        async callRawProto(requestBytes) {
+          const method = decodeRpcMethod(requestBytes).split("/").at(-1) ?? "";
+          if (method === "ListSliceRevisions") {
+            return rpcOk([]);
           }
-          if (method === "syncStep") {
-            return JSON.stringify({
-              ok: true,
-              result: makeStatus([
-                {
-                  bodyBase64: null,
-                  headers: [],
-                  method: "GET",
-                  requestId: 1,
-                  type: "sendHttp",
-                  url: "https://api.example.test/step-1",
-                },
-              ]),
-            });
+          if (method === "SyncStep") {
+            return encodeStatusResp([
+              sendHttpEffect(1, "https://api.example.test/step-1"),
+            ]);
           }
-          if (method === "syncDeliverHttpResponse") {
+          if (method === "SyncDeliverHttpResponse") {
             enteredDeliver.resolve();
             await releaseDeliver.promise;
-            return JSON.stringify({
-              ok: true,
-              result: makeStatus([
-                {
-                  bodyBase64: null,
-                  headers: [],
-                  method: "GET",
-                  requestId: 2,
-                  type: "sendHttp",
-                  url: "https://api.example.test/post-close-leak",
-                },
-                {
-                  delayMs: 50,
-                  timerId: 99,
-                  type: "scheduleTimer",
-                },
-              ]),
-            });
+            return encodeStatusResp([
+              sendHttpEffect(2, "https://api.example.test/post-close-leak"),
+              scheduleTimerEffect(99, 50),
+            ]);
           }
-          return JSON.stringify({ ok: true, result: makeStatus([]) });
+          return encodeStatusResp([]);
         },
       },
       {
@@ -148,44 +133,28 @@ describe("createRemoteEngineTransport (mock channel, dylib-free)", () => {
   test("routes core, extra, and error envelopes without requiring the native library", async () => {
     const seenMethods: string[] = [];
     const transport = createRemoteEngineTransport({
-      async callRawJson(requestJson) {
-        const parsed: unknown = JSON.parse(requestJson);
-        const method =
-          typeof parsed === "object" && parsed !== null
-            ? String(Reflect.get(parsed, "method"))
-            : "";
+      async callRawProto(requestBytes) {
+        const method = decodeRpcMethod(requestBytes).split("/").at(-1) ?? "";
         seenMethods.push(method);
-        if (method === "version") {
-          return JSON.stringify({
-            ok: true,
-            result: {
-              registeredKinds: ["note"],
-              schemaVersion: 1,
-              tableCount: 74,
-              version: "0.1.0",
-            },
-          });
+        if (method === "GetVersion") {
+          return rpcOk([
+            ...pbStr(1, "0.1.0"),
+            ...pbVarintField(2, 1),
+            ...pbVarintField(3, 74),
+            ...pbStr(4, "note"),
+          ]);
         }
-        if (method === "listSliceRevisions") {
-          return JSON.stringify({ ok: true, result: { revisions: [] } });
+        if (
+          method === "ListSliceRevisions" ||
+          method === "ListLocalSyncNotices" ||
+          method === "ListOrgSyncPauses"
+        ) {
+          return rpcOk([]);
         }
-        if (method === "listLocalSyncNotices") {
-          return JSON.stringify({ ok: true, result: { notices: [] } });
+        if (method === "GetContainer") {
+          return rpcErr(5, "container missing");
         }
-        if (method === "listOrgSyncPauses") {
-          return JSON.stringify({
-            ok: true,
-            result: { pausedOrganizationIds: [], resumeResets: {} },
-          });
-        }
-        if (method === "getContainer") {
-          return JSON.stringify({
-            code: "not_found",
-            message: "container missing",
-            ok: false,
-          });
-        }
-        return JSON.stringify({ ok: true, result: {} });
+        return rpcOk([]);
       },
     });
     const client = createEngineClient(transport);
@@ -209,8 +178,8 @@ describe("createRemoteEngineTransport (mock channel, dylib-free)", () => {
       await expect(
         client.dispatch({ containerId: "missing", method: "getContainer" }),
       ).rejects.toThrow("container missing");
-      expect(seenMethods).toContain("listLocalSyncNotices");
-      expect(seenMethods).toContain("listOrgSyncPauses");
+      expect(seenMethods).toContain("ListLocalSyncNotices");
+      expect(seenMethods).toContain("ListOrgSyncPauses");
     } finally {
       await client.close();
     }
@@ -220,7 +189,7 @@ describe("createRemoteEngineTransport (mock channel, dylib-free)", () => {
     let channelClosed = false;
     const transport = createRemoteEngineTransport(
       {
-        callRawJson: () => new Promise<string>(() => undefined),
+        callRawProto: () => new Promise<Uint8Array>(() => undefined),
         close() {
           channelClosed = true;
         },
@@ -246,16 +215,16 @@ describe("deriveRemoteEngineBlobKey", () => {
 });
 
 describe.if(hasNative)(
-  "createRemoteEngineTransport over native callRawJson",
+  "createRemoteEngineTransport over native callRawProto",
   () => {
     test("drives EngineClient snapshots, mutations, and reactive slice invalidations", async () => {
       const native = openNativeMemoryEngine();
       let channelClosed = false;
       const transport = createRemoteEngineTransport(
         {
-          async callRawJson(requestJson) {
+          async callRawProto(requestBytes) {
             await Promise.resolve();
-            return native.callRawJson(requestJson);
+            return native.callRawProto(requestBytes);
           },
           close() {
             channelClosed = true;
@@ -318,7 +287,7 @@ describe.if(hasNative)(
         expect(updated.state.documents[0]?.localId).toBe("doc-remote-1");
         expect(updated.revision).toBeGreaterThan(initial.revision);
 
-        // Encrypted blobs roundtrip over remote JSON channel.
+        // Encrypted blobs roundtrip over remote binary Protobuf channel.
         const payload = new TextEncoder().encode("remote-encrypted-blob");
         await client.dispatch({
           bytes: payload,
@@ -346,8 +315,8 @@ describe.if(hasNative)(
       let fetchCount = 0;
       const transport = createRemoteEngineTransport(
         {
-          async callRawJson(requestJson) {
-            return native.callRawJson(requestJson);
+          async callRawProto(requestBytes) {
+            return native.callRawProto(requestBytes);
           },
           close() {
             native.close();
@@ -410,17 +379,11 @@ describe.if(hasNative)(
       }
     });
 
-    test("routes migrated EngineClient RPCs over optional callRawProto with zero JSON calls", async () => {
+    test("routes all EngineClient RPCs over callRawProto", async () => {
       const native = openNativeMemoryEngine();
-      const jsonMethods: string[] = [];
       let protoCalls = 0;
       const transport = createRemoteEngineTransport(
         {
-          async callRawJson(requestJson) {
-            const parsed = JSON.parse(requestJson) as { method?: string };
-            jsonMethods.push(parsed.method ?? "unknown");
-            return native.callRawJson(requestJson);
-          },
           async callRawProto(requestBytes) {
             protoCalls += 1;
             return native.callRawProto(requestBytes);
@@ -452,7 +415,6 @@ describe.if(hasNative)(
           options: { password: "remote-proto-password" },
         });
         expect(exported.kind).toBe("backupExported");
-        expect(jsonMethods).toEqual([]);
         expect(protoCalls).toBeGreaterThanOrEqual(4);
 
         await client.dispatch({
@@ -463,11 +425,9 @@ describe.if(hasNative)(
             organizationId: "org-proto",
           },
         });
-        expect(jsonMethods).toEqual([]);
         expect(protoCalls).toBeGreaterThanOrEqual(5);
 
         await client.dispatch({ method: "listContacts" });
-        expect(jsonMethods).toEqual([]);
         expect(protoCalls).toBeGreaterThanOrEqual(6);
 
         await client.dispatch({
@@ -475,7 +435,6 @@ describe.if(hasNative)(
           method: "takeRemoteWorkflowResult",
           workflowId: 1,
         });
-        expect(jsonMethods).toEqual([]);
         expect(protoCalls).toBeGreaterThanOrEqual(7);
       } finally {
         await client.close();

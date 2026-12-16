@@ -288,8 +288,8 @@ describe.if(hasNative)(
       const remoteClient = createEngineClient(
         createRemoteEngineTransport(
           {
-            async callRawJson(req) {
-              return nativeHost.callRawJson(req);
+            async callRawProto(req) {
+              return nativeHost.callRawProto(req);
             },
             close() {
               nativeHost.close();
