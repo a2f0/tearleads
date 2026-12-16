@@ -31,7 +31,6 @@ const principalsDataSurface = [
   "currentPolicyReferenceResolver",
   "organizationGroupDirectoryRequest",
   "organizationGroupRoles",
-  "organizationPolicyRequest",
   "principalHistoryProtection",
   "principalHistoryScopeProtection",
   "principalKeyValidation",
@@ -227,7 +226,6 @@ export const organizationReadModelSurface = [
   `${sdk}/workflows/organizations/profiles/organizationProfileMetadata.ts`,
   `${sdk}/workflows/organizations/readModel/index.ts`,
   `${sdk}/workflows/organizations/readModel/types.ts`,
-  `${sdk}/data/persistence/organizations/organizationProvisioningAttemptRepository.ts`,
   `${sdk}/workflows/organizations/groupPolicy/groupPolicyMutationHead.ts`,
   `${sdk}/workflows/organizations/organizationProfile.ts`,
   `${sdk}/workflows/organizations/principalMutations/principalMutationJournalManagement.ts`,
@@ -261,10 +259,8 @@ export const principalPolicySurface = [
 ];
 
 export const registrationSurface = [
-  `${sdk}/workflows/registration/index.ts`,
   `${sdk}/workflows/registration/legalTermsOutdatedError.ts`,
-  `${sdk}/workflows/registration/organizationProvisioning.ts`,
-  `${sdk}/workflows/registration/provisionedStatePrimer.ts`,
+  `${sdk}/workflows/registration/registrationIds.ts`,
 ];
 
 export const deviceFirstClientSurface = [`${sdk}/client/deviceFirst/index.ts`];

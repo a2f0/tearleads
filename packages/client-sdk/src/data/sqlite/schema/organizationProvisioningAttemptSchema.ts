@@ -19,7 +19,7 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
  * commits, allowing a subsequent deliberate create with identical inputs.
  * Greenfield storage: prechange attempts are not migrated.
  */
-export const organizationProvisioningAttempts = sqliteTable(
+const organizationProvisioningAttempts = sqliteTable(
   "organization_provisioning_attempts",
   {
     /**

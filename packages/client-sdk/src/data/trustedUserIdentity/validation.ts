@@ -12,7 +12,7 @@ import type {
   ValidatedUserIdentityCandidate,
 } from "./types";
 
-export function assertTrustedUserIdentityUserId(userId: string): void {
+function assertTrustedUserIdentityUserId(userId: string): void {
   if (!isUuidV4String(userId) || userId !== userId.toLowerCase()) {
     throw new KeyingVerificationError(
       "invalid_shape",
@@ -102,7 +102,7 @@ async function validateFingerprints(input: {
   return { encapsulationKeyFingerprint, signingKeyFingerprint };
 }
 
-export async function validateUserIdentityKeys(input: {
+async function validateUserIdentityKeys(input: {
   readonly candidate: LocalUserIdentityCandidate;
   readonly encapsulationKeyFingerprint?: string | null | undefined;
 }): Promise<

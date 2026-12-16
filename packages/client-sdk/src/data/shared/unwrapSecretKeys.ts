@@ -23,21 +23,6 @@ const secretKeyRefreshers = new WeakMap<
 >();
 
 /**
- * Attaches an on-demand key-epoch refresh callback to a held key list so an
- * install that survives a device removal performed by another device can fetch
- * and unwrap newly minted epoch keys mid-session on the first unwrap miss.
- */
-export function attachSecretKeyRefresh(
-  keys: readonly Uint8Array[],
-  refresh: SecretKeyRefresher,
-): readonly Uint8Array[] {
-  if (keys.length > 0) {
-    secretKeyRefreshers.set(keys, refresh);
-  }
-  return keys;
-}
-
-/**
  * Invokes the attached self-chain key-epoch refresher once, returning the
  * refreshed key list or null when no refresher is attached.
  */

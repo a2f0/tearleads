@@ -49,7 +49,6 @@ export const containerContentsTables = [
 export const organizationReadModelTables = [
   "organizationDataUsageSnapshots",
   "organizationPresentationDenials",
-  "organizationProvisioningAttempts",
   "organizationReadModelContainerGrants",
   "organizationReadModelDirectoryUsers",
   "organizationReadModelGroupMembers",

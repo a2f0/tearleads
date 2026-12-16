@@ -382,6 +382,7 @@ export {
   type EngineWasmSyncStatus,
   type RemoteEngineChannel,
 } from "./engine";
+export type { ProvisionedSystemContainerSpec } from "./engine-workflows/org/defaultProvisionedSystemContainers";
 export type {
   ContainerContentsSnapshot,
   PurgeMoveSettlement,
@@ -678,21 +679,8 @@ export {
   recoverProjectionPolicyHistory,
   recoverScopedPrincipalPolicyHistory,
 } from "./workflows/principals";
-export type {
-  InitialRootMetadataBootstrap,
-  ProvisionedSystemContainerSpec,
-  RegisterIdentityInput,
-  RegistrationApi,
-} from "./workflows/registration";
-export {
-  bootstrapRootContainer,
-  buildInitialOrganizationPolicyRequest,
-  createInitialRootMetadataBootstrap,
-  deriveRegistrationOrganizationId,
-  LegalTermsOutdatedError,
-  persistRegistrationBootstrap,
-  registerIdentity,
-} from "./workflows/registration";
+export { LegalTermsOutdatedError } from "./workflows/registration/legalTermsOutdatedError";
+export { deriveRegistrationOrganizationId } from "./workflows/registration/registrationIds";
 export type {
   PendingBlobDeletion,
   PendingBlobDeletionsPage,

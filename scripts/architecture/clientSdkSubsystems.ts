@@ -260,10 +260,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     responsibility:
       "Identity persistence and the TOFU-pinned user identity gateway.",
     seam: "TOFU gateway",
-    paths: [
-      `${sdk}/data/trustedUserIdentity/`,
-      `${sdk}/data/persistence/identity/`,
-    ],
+    paths: [`${sdk}/data/trustedUserIdentity/`],
     surface: identitySurface,
     tables: identityTables,
   },

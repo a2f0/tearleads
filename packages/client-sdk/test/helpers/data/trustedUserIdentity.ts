@@ -55,9 +55,7 @@ export function fixtureProjectionMember(
 }
 
 export {
-  createMockApiTrustedUserIdentityResolver,
   createTestTrustedUserIdentity,
   createTestTrustedUserIdentityLookupResolver,
   createTestTrustedUserIdentityResolver,
-  trustedUserIdentityFromResponse,
 } from "../../../src/data/trustedUserIdentity/testFixtures";

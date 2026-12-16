@@ -11,7 +11,6 @@ import {
 } from "@tearleads/validators/request";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_SYNC_REQUEST_BYTES } from "@tearleads/validators/util";
-import { createPendingUpdateFields } from "../../../data/documents/documentSync";
 import { encryptDocumentPendingUpdate } from "../../../data/documents/shared/crypto";
 import { containerPathRefs } from "../../../data/documents/shared/projection";
 import { openDocumentContentKey } from "../../../data/documents/shared/sync/contentKeyCommitment";
@@ -31,29 +30,6 @@ export function documentCreateSeed(
   sync: DocumentSyncRequest,
 ): DocumentCreateSeedRequest {
   return { outgoingUpdates: [...sync.outgoingUpdates] };
-}
-
-/**
- * Builds the seed of a provisioned document: its single encrypted initial
- * write, which the server commits in the organization and document manifest
- * transaction.
- */
-export async function buildInitialDocumentCreateSeed(input: {
-  readonly author: DocumentCreateAuthor;
-  readonly containerProjection: ContainerWriterProjectionResponse;
-  readonly initialUpdate: Uint8Array;
-  readonly materializedDocument: MaterializedDocumentCreatePlan;
-}): Promise<DocumentCreateSeedRequest> {
-  const pendingFields = createPendingUpdateFields(input.initialUpdate);
-  if (!pendingFields) {
-    throw new Error("Initial document sync update is empty");
-  }
-  return documentCreateSeed(
-    await buildDocumentCreateSeedRequest({
-      ...input,
-      pendingUpdate: { id: crypto.randomUUID(), ...pendingFields },
-    }),
-  );
 }
 
 /**

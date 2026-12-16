@@ -30,7 +30,7 @@ function assertSameFounder(
     );
 }
 
-export async function loadOrganizationFounder(
+async function loadOrganizationFounder(
   execSql: ExecSql,
   organizationId: string,
 ): Promise<typeof organizationFounders.$inferSelect | null> {

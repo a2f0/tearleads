@@ -7,16 +7,6 @@ import {
 } from "@tearleads/crypto";
 import type { ValidatedUserIdentityCandidate } from "./types";
 
-/** A supplied link alone cannot establish evidence of server tampering. */
-class IdentityLinkMismatchError extends Error {
-  constructor() {
-    super(
-      "The identity keys do not match this link. Ask the person to confirm their identity link through your trusted channel.",
-    );
-    this.name = "IdentityLinkMismatchError";
-  }
-}
-
 function invalidLink(): never {
   throw new Error("Enter a complete Tearleads identity link.");
 }
@@ -63,13 +53,4 @@ export async function createIdentityLink(
   url.search = "";
   url.hash = "";
   return url.href;
-}
-
-export async function assertIdentityLinkMatches(
-  expectation: IdentityLinkExpectation,
-  identity: ValidatedUserIdentityCandidate,
-): Promise<void> {
-  if ((await identityLinkFingerprint(identity)) !== expectation.fingerprint) {
-    throw new IdentityLinkMismatchError();
-  }
 }
