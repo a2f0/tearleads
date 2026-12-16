@@ -1,7 +1,6 @@
 import { CoreDatabaseFailureKind } from "@tearleads/core";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
 import { getRustPersistenceClient } from "../../shared/rustClient";
-import type { ExecSql } from "../sqlExec";
 
 // "The database was not there", as distinct from "the work was wrong".
 //
@@ -92,22 +91,4 @@ export function isDatabaseTransactionBusyError(error: unknown): boolean {
       .slice(0, BUSY_CAUSE_DEPTH_LIMIT)
       .some((msg) => msg.includes(DATABASE_TRANSACTION_BUSY_MESSAGE));
   }
-}
-
-/**
- * True while `database` is still `ready` and backed by the same `execSql`
- * instance a caller captured when starting work.
- */
-export function isSameReadyDatabase(
-  database: {
-    readonly execSql: ExecSql | null;
-    readonly status: string;
-  },
-  execSql: ExecSql | null | undefined,
-): boolean {
-  return (
-    Boolean(execSql) &&
-    database.status === "ready" &&
-    database.execSql === execSql
-  );
 }

@@ -1,14 +1,16 @@
 import type { SessionCreateOrganizationResult } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import type { ProvisionedSystemContainerSpec } from "../../workflows/registration";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import {
   readNonEmptyString,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
-import { DEFAULT_PROVISIONED_SYSTEM_CONTAINERS } from "./defaultProvisionedSystemContainers";
+import {
+  DEFAULT_PROVISIONED_SYSTEM_CONTAINERS,
+  type ProvisionedSystemContainerSpec,
+} from "./defaultProvisionedSystemContainers";
 
 export async function createOrganizationViaEngine(
   client: EngineClient,

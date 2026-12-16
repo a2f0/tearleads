@@ -72,7 +72,6 @@ export const principalPolicyTables = [
 export const principalPolicyContractsTables = ["principalGrantRetirements"];
 
 export const identityTables = [
-  "pendingPersonalOrgRotations",
   "trustedUserIdentityPins",
   "userDeviceChainCheckpoints",
   "userDeviceEnrollments",

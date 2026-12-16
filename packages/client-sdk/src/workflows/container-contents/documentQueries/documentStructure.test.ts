@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { containerContentsOrganizationHost } from "../../../../test/helpers/workflows/containerContentsOrganizationHost";
 import { withPrincipalPolicies } from "../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { defaultDocumentProjectorRegistry } from "../../../data/documents/documentKinds";
 import type { DocumentSummary } from "../../../data/documents/documentSummary";
@@ -8,7 +9,6 @@ import { DocumentMoveIntentRepository } from "../../../data/persistence/containe
 import { createDomainScope } from "../../../data/shared/domainScope";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { defaultDocumentsPersistence } from "../../documents";
-import { containerContentsOrganizationHost } from "../../organizations/containerContentsHost";
 import {
   activateDocumentLink,
   canMutateDocumentLink,

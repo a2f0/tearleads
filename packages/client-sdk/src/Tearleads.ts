@@ -15,14 +15,12 @@ import type { Database } from "./client/runtime/database";
 import type { Events } from "./client/runtime/events";
 import type { Network } from "./client/runtime/network";
 import type { SyncBillingGate } from "./client/runtime/syncBillingGate";
-import type { Runtime } from "./client/runtime/workflowRuntime";
 import type { SecurityIncidents } from "./client/securityIncidents";
 import type { UserDevices } from "./client/session/installDevice";
 import type { Session } from "./client/session/sessionTypes";
 import type { TwoFactor } from "./client/twoFactor";
 import type { DomainScope } from "./data/shared/domainScope";
-import { TearleadsImpl } from "./TearleadsImpl";
-import type { TearleadsOptions } from "./TearleadsOptions";
+import type { Runtime } from "./workflows/shared/shellRuntimeTypes";
 
 /** Public host surface shared by legacy `Tearleads` and `createEngineRuntimeShell`. */
 export interface Tearleads {
@@ -56,6 +54,3 @@ export interface Tearleads {
   openServerEventsSocket(wsUrl: string, ticket: string): WebSocket;
   requestWebSocketTicket(): Promise<string | null>;
 }
-
-export const Tearleads: new (options?: TearleadsOptions) => Tearleads =
-  TearleadsImpl;

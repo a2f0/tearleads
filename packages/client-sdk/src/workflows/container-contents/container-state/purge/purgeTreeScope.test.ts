@@ -5,6 +5,7 @@ import {
 } from "../../../../../test/helpers/data/containerFixtures";
 import { createTestTrustedUserIdentityResolver } from "../../../../../test/helpers/data/trustedUserIdentity";
 import { withTestExecSql } from "../../../../../test/helpers/data/withTestExecSql";
+import { containerContentsOrganizationHost } from "../../../../../test/helpers/workflows/containerContentsOrganizationHost";
 import { withPrincipalPolicies } from "../../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { sqlContainerContentsPersistence } from "../../../../data/persistence/container-contents/containerContentsPersistence";
 import { DocumentContainerProjectionRepository as Links } from "../../../../data/persistence/container-contents/documentContainerProjectionPersistence";
@@ -15,7 +16,6 @@ import {
   buildMaterializedContainerCreatePlan,
   childContainerWriterProjectionFromCreatePlan,
 } from "../../../containers/child/create";
-import { containerContentsOrganizationHost } from "../../../organizations/containerContentsHost";
 import { createContainerMetadataDocument } from "../../metadata/containerMetadataDocument";
 import { upsertRemoteContainerState } from "../../remoteHydration/remoteContainers/remoteContainerState";
 import type {

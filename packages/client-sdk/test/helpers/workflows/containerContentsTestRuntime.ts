@@ -8,8 +8,8 @@ import {
   type ContainerContentsWorkflowRuntimeInput,
   createContainerContentsStoreWorkflowRuntime,
 } from "../../../src/workflows/container-contents/runtime";
-import { containerContentsOrganizationHost } from "../../../src/workflows/organizations/containerContentsHost";
 import { createSignedContainerDirectory } from "../data/signedContainerDirectory";
+import { containerContentsOrganizationHost } from "./containerContentsOrganizationHost";
 
 type ExecSql = Parameters<
   typeof defaultContainerContentsPersistence.ensureSchema

@@ -7,10 +7,12 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import type { WorkflowRuntimeInput as RuntimeSnapshot } from "../client/runtime/workflowRuntime";
-import { createDocumentSignerDeviceId } from "../data/documents";
+import {
+  createDocumentSignerDeviceId,
+  DOCUMENTS_APP_KIND,
+} from "../data/documents/documentConstants";
 import type { EngineClient, EngineClientCommand } from "../engine";
-import { DOCUMENTS_APP_KIND } from "../workflows/documents";
+import type { WorkflowRuntimeInput as RuntimeSnapshot } from "../workflows/shared/shellRuntimeTypes";
 import type { EngineLiveSyncTarget } from "./engineLiveSyncMachine";
 
 /** ML-KEM-1024 secret key layout: dk_pke (1536 bytes) || ek_pke (1568 bytes) || H(ek) || z */

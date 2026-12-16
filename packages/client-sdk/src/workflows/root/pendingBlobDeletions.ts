@@ -1,14 +1,10 @@
 import type { RequestResult } from "@tearleads/api-client";
-import type {
-  PendingBlobDeletionsQuery,
-  RootPendingBlobDeletionsQuery,
-} from "@tearleads/validators/operation";
+import type { RootPendingBlobDeletionsQuery } from "@tearleads/validators/operation";
 import type { PendingBlobDeletionsResponse } from "@tearleads/validators/response";
 import { type RootRequestOutcome, toOutcome } from "./identities";
 
 export type { PendingBlobDeletion } from "@tearleads/validators/response";
 export type PendingBlobDeletionsPage = PendingBlobDeletionsResponse;
-export type PendingBlobDeletionsQueryInput = PendingBlobDeletionsQuery;
 export type RootPendingBlobDeletionsQueryInput = RootPendingBlobDeletionsQuery;
 
 export interface RootPendingBlobDeletionsApi {

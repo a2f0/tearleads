@@ -3,7 +3,7 @@ import {
   createExecSql,
   type ExecSql,
   type ExecSqlClientLike,
-} from "../../data/sqlite/sqlSchema";
+} from "../../data/sqlite/sqlExec";
 
 export type DatabaseStatus = "idle" | "ready" | "error" | "terminated";
 

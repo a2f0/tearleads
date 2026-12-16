@@ -1,12 +1,12 @@
 import type { EngineWasmContainerSummary } from "@tearleads/core/engine-wasm";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ContainerContentsStore, ContainerNode } from "../../client";
-import type { EngineClient } from "../../engine";
-import type { ContainerContentsStoreRuntime } from "../../stores/container-contents";
 import {
   deriveStableDocumentId,
   SELF_CONTACT_DOCUMENT_ID_PREFIX,
-} from "../../workflows/documents";
+} from "../../data/documents/shared/stableDocumentId";
+import type { EngineClient } from "../../engine";
+import type { ContainerContentsStoreRuntime } from "../../workflows/shared/shellRuntimeTypes";
 import { listEngineAllDocuments } from "../documents/engineDocumentQueries";
 import { runEngineContainerDeletePurge } from "../org/engineContainerRemoteWorkflow";
 import { mapEngineProjectionContainerToNode } from "./engineContainerMappers";

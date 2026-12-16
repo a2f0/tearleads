@@ -1,8 +1,5 @@
-import {
-  type ContainerContentsStore,
-  type ContainerNode,
-  UnverifiedUserIdentityError,
-} from "../../client";
+import type { ContainerContentsStore, ContainerNode } from "../../client";
+import { UnverifiedUserIdentityError } from "../../data/trustedUserIdentity/admission";
 import { waitForHttpSlotFree } from "../engineRemoteWorkflowMatch";
 import {
   runEngineContainerDeletePurge,

@@ -17,12 +17,12 @@ import {
   buildMaterializedContainerCreatePlan,
   childContainerWriterProjectionFromCreatePlan,
 } from "../../../src/workflows/containers/child/create";
-import { containerContentsOrganizationHost } from "../../../src/workflows/organizations/containerContentsHost";
 import {
   createParentProjection,
   createParentProjectionUserKeyResolver,
 } from "../data/containerFixtures";
 import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
+import { containerContentsOrganizationHost } from "./containerContentsOrganizationHost";
 import { withPrincipalPolicies } from "./principalPolicyServiceFixture";
 
 export async function createMetadataBindingFixture(execSql: ExecSql) {

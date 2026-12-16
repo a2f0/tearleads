@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { createEngineRuntimeShell } from "../../../../client/runtime/engineRuntimeShell";
 import type { BlobStore } from "../../../../data/blobs/blobContracts";
 import { createMemoryBlobStore } from "../../../../data/blobs/memoryBlobStore";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { DATABASE_BUSY_RUN_LIMIT } from "../../../../data/sqlite/availability/databaseBusyRetry";
-import { Tearleads } from "../../../../Tearleads";
-import type { DocumentsPersistence } from "../../../../workflows/documents";
+import type { Tearleads } from "../../../../Tearleads";
+import {
+  createDocumentsWorkflowRuntime,
+  type DocumentsPersistence,
+} from "../../../../workflows/documents";
 import { noopDocumentStorePersistenceEffects } from "../documentStore.testFixtures";
 import {
   ensureDeferredBirthSchema,
@@ -50,7 +54,11 @@ async function createAttachmentStore(input: {
   sdk: Tearleads;
 }) {
   await sqlDocumentsPersistence.ensureSchema(input.execSql);
-  const runtime = input.sdk.documents.workflowRuntime();
+  const runtime = createDocumentsWorkflowRuntime({
+    ...input.sdk.documents.workflowRuntime(),
+    deleteDocumentPlacements: async () => undefined,
+    resolveTrustedUserIdentity: async () => null,
+  });
   return createDocumentStoreState(
     input.localId,
     {
@@ -81,7 +89,7 @@ test("attach retries busy refusals at readiness, blob staging, and atomic SQLite
   const database = await createTestExecSql("attach-busy-each-step");
   const reported: unknown[] = [];
   const logged: string[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -156,7 +164,7 @@ test("attach retries busy refusals at readiness, blob staging, and atomic SQLite
 test("replace and remove retry busy refusals cleanly without reporting errors", async () => {
   const database = await createTestExecSql("replace-remove-busy");
   const reported: unknown[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -229,7 +237,7 @@ test("replace and remove retry busy refusals cleanly without reporting errors", 
 test("exhausted busy attach rolls back staged bytes and snapshot and reports loss", async () => {
   const database = await createTestExecSql("attach-busy-exhausted");
   const reported: unknown[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -289,7 +297,7 @@ test("exhausted busy attach rolls back staged bytes and snapshot and reports los
 test("exhausted busy remove rolls back the snapshot and reports loss", async () => {
   const database = await createTestExecSql("remove-busy-exhausted");
   const reported: unknown[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -332,7 +340,7 @@ test("exhausted busy remove rolls back the snapshot and reports loss", async () 
 test("exhausted attach still reports loss when rollback reload also exhausts busy and resets", async () => {
   const database = await createTestExecSql("attach-busy-rollback-reset");
   const reported: unknown[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {

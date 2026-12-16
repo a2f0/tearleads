@@ -45,7 +45,6 @@ export {
   listRootOrganizationIdentities,
   listRootOrganizations,
   loadRootOrganization,
-  type RootOrganization,
   type RootOrganizationDetail,
   type RootOrganizationIdentitiesPage,
   type RootOrganizationIdentity,
@@ -58,7 +57,6 @@ export {
   listRootPendingBlobDeletions,
   type PendingBlobDeletion,
   type PendingBlobDeletionsPage,
-  type PendingBlobDeletionsQueryInput,
   type RootPendingBlobDeletionsApi,
   type RootPendingBlobDeletionsQueryInput,
 } from "./pendingBlobDeletions";

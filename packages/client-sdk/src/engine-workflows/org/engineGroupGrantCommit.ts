@@ -9,8 +9,8 @@ import {
   type PrincipalPolicyBundleResponse,
   PrincipalPolicyBundleResponseSchema,
 } from "@tearleads/validators/response";
+import type { ContainerContentsStoreRuntime } from "../../client";
 import type { EngineClient } from "../../engine";
-import type { ContainerContentsStoreRuntime } from "../../stores/container-contents";
 import {
   type ExplicitSyncInstallCredentialsPayload,
   resolveCanonicalApiOrigin,

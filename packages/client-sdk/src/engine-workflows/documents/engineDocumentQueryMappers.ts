@@ -11,17 +11,17 @@ import type {
   PendingWriteQueueItem,
   PendingWriteQueueOperation,
 } from "../../client";
-import type { DocumentSummary } from "../../data/documents";
-import type {
-  PendingDownloadQueueItem,
-  RecoveryFolder,
-} from "../../workflows/container-contents";
+import type { DocumentSummary } from "../../data/documents/documentSummary";
 import {
   classifySyncRefusalCode,
   type LocalSyncNotice,
   SYNC_REFUSAL_CODES,
   type SyncRefusalCode,
-} from "../../workflows/sync";
+} from "../../data/sync/syncAttention";
+import type {
+  PendingDownloadQueueItem,
+  RecoveryFolder,
+} from "../../workflows/container-contents/documentQueries/types";
 
 export function parseSyncRefusalCode(
   value: string | null | undefined,

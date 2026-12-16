@@ -6,9 +6,9 @@ import type {
 } from "@tearleads/validators/response";
 import { QUEUED_UPDATES_SQL } from "../../../../test/helpers/data/queuedUpdateRows";
 import { createSignedContainerDirectory } from "../../../../test/helpers/data/signedContainerDirectory";
+import { containerContentsOrganizationHost } from "../../../../test/helpers/workflows/containerContentsOrganizationHost";
 import { withPrincipalPolicies } from "../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { createDomainScope } from "../../../data/shared/domainScope";
-import { containerContentsOrganizationHost } from "../../organizations/containerContentsHost";
 import { defaultContainerContentsPersistence } from "../containerPersistence";
 import { createContainerDocumentQueriesFromRuntime } from "../documentQueries";
 import { insertTestPendingUpdate } from "../documentQueries/documentQueries.testFixtures";

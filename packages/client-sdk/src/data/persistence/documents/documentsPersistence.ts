@@ -77,7 +77,6 @@ export type {
   DocumentPlacementCleanup,
   SettleVerifiedRemotePurgeOutcome,
 } from "./documentDeletionPort";
-export type { UpsertedDiscoveredDocuments } from "./internal/discoveredDocumentUpsert";
 export type { PendingUpdateRecord, QueuedPendingUpdateRecord } from "./records";
 export type {
   AttachmentRemovalMarkerObservation,
@@ -145,7 +144,7 @@ async function relinkPersistedDocumentWithExec(
   );
 }
 
-export async function upsertDiscoveredDocumentsWithDeferredIds(
+async function upsertDiscoveredDocumentsWithDeferredIds(
   execSql: ExecSql,
   inputs: ReadonlyArray<DiscoveredDocumentInput>,
   assertCurrent?: () => void,

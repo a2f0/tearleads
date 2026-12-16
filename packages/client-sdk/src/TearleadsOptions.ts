@@ -4,12 +4,11 @@ import type { BlobStoreFactory } from "./client/blobs";
 import type { Logger } from "./client/host/logger";
 import type { IdentityOptions } from "./client/identity";
 import type { DatabaseOptions } from "./client/runtime/database";
-import type { PrincipalHistoryKeyProvider } from "./client/runtime/principalHistoryProtection";
 import type { SecurityIncidentListener } from "./client/securityIncidents";
 import type { BlobStore } from "./data/blobs/blobContracts";
 import type { BlobThumbnailRenderer } from "./data/blobs/blobThumbnails";
-import type { DocumentProjectorRegistryInput } from "./data/documents/documentKinds";
-import type { ProvisionedSystemContainerSpec } from "./workflows/registration";
+import type { DocumentProjectorRegistryInput } from "./data/documents/documentKindTypes";
+import type { ProvisionedSystemContainerSpec } from "./engine-workflows/org/defaultProvisionedSystemContainers";
 
 export type TearleadsDatabaseOptions = Omit<DatabaseOptions, "status">;
 
@@ -63,8 +62,6 @@ export interface TearleadsOptions {
    * blocked call. Browser shells enable it; tests and servers leave it off.
    */
   probeApiNetworkFailures?: boolean | undefined;
-  /** Private host key for durable history progress; omitted uses disposable session keys. */
-  principalHistoryKeyProvider?: PrincipalHistoryKeyProvider | undefined;
   /** Compound policy dispatch/recovery deadline in milliseconds; defaults to 60 seconds. */
   principalMutationTimeoutMs?: number | undefined;
   /**

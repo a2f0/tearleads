@@ -1,13 +1,15 @@
 import type { EngineWasmContainerSummary } from "@tearleads/core/engine-wasm";
-import { compareCanonicalStrings } from "@tearleads/crypto";
+import {
+  compareCanonicalStrings,
+  deriveOrganizationMetadataContainerSystemSlot,
+} from "@tearleads/crypto";
 import type { LocalOrganizationSummary } from "../../client";
+import { ORGANIZATION_PROFILE_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import type { EngineClient } from "../../engine";
 import {
-  deriveOrganizationMetadataContainerSystemSlot,
   getOrganizationProfileDocumentLocalId,
-  ORGANIZATION_PROFILE_DOCUMENT_KIND,
   readOrganizationProfileName,
-} from "../../workflows/organizations";
+} from "../../workflows/organizations/profiles/organizationProfileMetadata";
 
 interface LocalOrgContainerGroup {
   readonly containers: EngineWasmContainerSummary[];

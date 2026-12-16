@@ -1,19 +1,19 @@
 import type { ApiClient } from "@tearleads/api-client";
 import { bytesToBase64 } from "@tearleads/encoding";
+import type { DomainScope } from "../../data/shared/domainScope";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
 import { createIdentityLink } from "../../data/trustedUserIdentity/identityLink";
 import { validateLocalUserIdentity } from "../../data/trustedUserIdentity/validation";
-import type { ContainerContentsStoreRuntime } from "../../stores/container-contents";
-import type { DocumentsRuntime } from "../../stores/documents";
-import { subscribeToPersistedDocuments } from "../../stores/documents/registry";
-import { BlobAttachmentService } from "../../workflows/blobs/blobAttachmentService";
-import type { ContainerContentsOrganizationHost } from "../../workflows/container-contents";
 import { loadContainerInfo } from "../../workflows/container-contents/info/containerInfo";
 import {
   createFallbackLocalDocumentInfo,
   loadRemoteDocumentInfo,
 } from "../../workflows/container-contents/info/documentInfoRemote";
-import { PrincipalPolicyService } from "../../workflows/principals/principalPolicyService";
+import type {
+  ContainerContentsStoreRuntime,
+  DocumentsRuntime,
+  WorkflowRuntimeInput,
+} from "../../workflows/shared/shellRuntimeTypes";
 import type { ContainerContents } from "../containerContents";
 import type { DeviceFirstContainerContents } from "../deviceFirst";
 import type { Documents } from "../documents";
@@ -27,7 +27,6 @@ import {
   createIdleContainerDocumentQueries,
   createIdleDocumentStore,
 } from "./engineRuntimeShellIdleHandles";
-import type { WorkflowRuntimeInput } from "./workflowRuntime";
 
 const NOOP = (): void => undefined;
 const NOOP_UNSUBSCRIBE = (): (() => void) => NOOP;
@@ -57,12 +56,6 @@ const EMPTY_DOCUMENT_SEARCH = async () => ({
 
 function retiredLegacyMessage(facade: string, method: string): string {
   return `Legacy Tearleads.${facade}.${method}() is unavailable in rust-engine mode; dispatch via EngineClient instead.`;
-}
-
-function retiredLegacyMethod(facade: string, method: string): () => never {
-  return () => {
-    throw new Error(retiredLegacyMessage(facade, method));
-  };
 }
 
 function retiredLegacyAsyncMethod(
@@ -178,85 +171,18 @@ export function createShellInternalRuntimeBuilders(input: {
 } {
   const { apiClient, buildWorkflowRuntimeInput, reportSecurityIncident } =
     input;
-  const resolveTrustedUserIdentity = () => Promise.resolve(null);
-  const organizations: ContainerContentsOrganizationHost = {
-    committedReadModel: retiredLegacyMethod(
-      "containerContents.organizations",
-      "committedReadModel",
-    ),
-    createCurrentGroupPolicyReader: () => undefined,
-    createCurrentGroupShare: () => undefined,
-    groupMetadataNameReader: retiredLegacyMethod(
-      "containerContents.organizations",
-      "groupMetadataNameReader",
-    ),
-    verifyGroupMetadataAuthority: retiredLegacyMethod(
-      "containerContents.organizations",
-      "verifyGroupMetadataAuthority",
-    ),
-    withMetadataRootReload: retiredLegacyMethod(
-      "containerContents.organizations",
-      "withMetadataRootReload",
-    ),
-  };
 
   const buildShared = (containerId?: string | null | undefined) => {
     const base = buildWorkflowRuntimeInput(containerId);
     const util = { ...base.util, reportSecurityIncident };
-    const principalPolicies = new PrincipalPolicyService({
-      apiClient,
-      infra: base.infra,
-      resolveTrustedUserIdentity,
-      state: base.state,
-      util,
-    });
-    return { base, principalPolicies, util };
+    return { ...base, apiClient, util };
   };
 
   const documentsRuntime = (
     containerId?: string | null | undefined,
-  ): DocumentsRuntime => {
-    const { base, principalPolicies, util } = buildShared(containerId);
-    return {
-      ...base,
-      apiClient,
-      blobAttachments: new BlobAttachmentService({
-        api: apiClient,
-        encapsulationSecretKey:
-          base.crypto.encapsulationKeyPair?.secretKey ?? null,
-        execSql: base.infra.execSql,
-        log: util.log,
-        reportSecurityIncident,
-      }),
-      deleteDocumentPlacements: retiredLegacyMethod(
-        "documents",
-        "deleteDocumentPlacements",
-      ),
-      principalPolicies,
-      resolveTrustedUserIdentity,
-      util,
-    };
-  };
+  ): DocumentsRuntime => buildShared(containerId);
 
-  const containerRuntime = (): ContainerContentsStoreRuntime => {
-    const { base, principalPolicies, util } = buildShared();
-    return {
-      ...base,
-      adoptRootContainer: retiredLegacyMethod(
-        "containerContents",
-        "adoptRootContainer",
-      ),
-      apiClient,
-      organizations,
-      principalPolicies,
-      requireVerifiedRecipient: retiredLegacyMethod(
-        "containerContents",
-        "requireVerifiedRecipient",
-      ),
-      resolveTrustedUserIdentity,
-      util,
-    };
-  };
+  const containerRuntime = (): ContainerContentsStoreRuntime => buildShared();
 
   return { containerRuntime, documentsRuntime };
 }
@@ -265,9 +191,7 @@ export function createShellDocuments(input: {
   readonly documentsRuntime: (
     containerId?: string | null | undefined,
   ) => DocumentsRuntime;
-  readonly getDomainScope: () => Parameters<
-    typeof subscribeToPersistedDocuments
-  >[0];
+  readonly getDomainScope: () => DomainScope;
 }): Documents {
   return {
     createSeeded: retiredLegacyAsyncMethod("documents", "createSeeded"),
@@ -281,8 +205,7 @@ export function createShellDocuments(input: {
       "readFoundingUpdate",
     ),
     retryDownload: retiredLegacyAsyncMethod("documents", "retryDownload"),
-    subscribe: (listener) =>
-      subscribeToPersistedDocuments(input.getDomainScope(), listener),
+    subscribe: NOOP_UNSUBSCRIBE,
     verifyHistory: retiredLegacyAsyncMethod("documents", "verifyHistory"),
     workflowRuntime: (containerId) => input.documentsRuntime(containerId),
   };

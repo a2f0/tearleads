@@ -56,11 +56,6 @@ export type UserDeviceEnrollment =
       readonly chainVersion?: number | undefined;
     };
 
-export type HeldUserDeviceEnrollment = Exclude<
-  UserDeviceEnrollment,
-  { status: "removed" }
->;
-
 interface EnrollmentScope {
   readonly identityTrustDomain: string;
   readonly userId: string;
@@ -90,7 +85,7 @@ export class UserDeviceEnrollmentConflictError extends Error {
  * already holds. Two tabs signing in at once therefore cannot overwrite each
  * other's keys, undo each other's progress, or bring a removed install back.
  */
-export function mayReplaceUserDeviceEnrollment(
+function mayReplaceUserDeviceEnrollment(
   stored: EnrollmentPosition | null,
   next: EnrollmentPosition,
   options?: { readonly allowRecoveryReplacement?: boolean | undefined },

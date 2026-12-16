@@ -4,13 +4,18 @@ import type {
   ContainerContentsSnapshot,
   ContainerContentsStore,
 } from "../../stores/container-contents/types";
-import type { DocumentSnapshot, DocumentStore } from "../../stores/documents";
+import type {
+  DocumentSnapshot,
+  DocumentStore,
+} from "../../stores/documents/types";
 import type {
   ContainerDocumentQueries,
   RecoverySummary,
-} from "../../workflows/container-contents/documentQueries";
-import type { ContainerContentsWorkflowRuntime } from "../../workflows/container-contents/runtime";
-import type { DocumentsWorkflowRuntime } from "../../workflows/documents";
+} from "../../workflows/container-contents/documentQueries/types";
+import type {
+  ContainerContentsStoreRuntime,
+  DocumentsRuntime,
+} from "../../workflows/shared/shellRuntimeTypes";
 import type { ContainerDocumentLinks } from "../containerContents";
 import type {
   DeviceFirstContainerContents,
@@ -233,8 +238,8 @@ export function createIdleContainerDocumentQueries(): ContainerDocumentQueries {
  * `EngineProvider` is opening or closed.
  */
 export function createIdleContainerDocumentLinks(
-  runtime: ContainerContentsWorkflowRuntime,
-  documentRuntime: (containerId: string | null) => DocumentsWorkflowRuntime,
+  runtime: ContainerContentsStoreRuntime,
+  documentRuntime: (containerId: string | null) => DocumentsRuntime,
 ): ContainerDocumentLinks {
   return {
     ...runtime,
@@ -249,7 +254,6 @@ export function createIdleContainerDocumentLinks(
     moveDocumentToContainer: async () => ({ linksChanged: false, note: null }),
     openDocument: (input) => createIdleDocumentStore(input),
     purgeDocument: RESOLVE_NULL,
-    resolveProjectionUserKey: RESOLVE_NULL,
     setActiveDocumentContainer: RESOLVE_NULL,
     unlinkDocumentFromContainer: RESOLVE_NULL,
   };

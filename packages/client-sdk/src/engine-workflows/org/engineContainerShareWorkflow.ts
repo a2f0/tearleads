@@ -3,8 +3,8 @@ import type {
   EngineRemotePolicyHistorySignerInput,
 } from "@tearleads/core/engine-wasm";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
+import type { ContainerContentsStoreRuntime } from "../../client";
 import type { EngineClient } from "../../engine";
-import type { ContainerContentsStoreRuntime } from "../../stores/container-contents";
 import { readRecordField } from "../engineRemoteWorkflow";
 import { runEngineRemoteContainerMutation } from "./engineContainerRemoteWorkflow";
 import {

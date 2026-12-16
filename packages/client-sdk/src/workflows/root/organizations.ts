@@ -7,12 +7,10 @@ import type {
   RootOrganizationDetailResponse,
   RootOrganizationIdentitiesResponse,
   RootOrganizationIdentityResponse,
-  RootOrganizationSummaryResponse,
   RootOrganizationsResponse,
 } from "@tearleads/validators/response";
 import { type RootRequestOutcome, toOutcome } from "./identities";
 
-export type RootOrganization = RootOrganizationSummaryResponse;
 export type RootOrganizationsPage = RootOrganizationsResponse;
 export type RootOrganizationDetail = RootOrganizationDetailResponse;
 export type RootOrganizationIdentity = RootOrganizationIdentityResponse;

@@ -4,7 +4,7 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
-import { containerContentsOrganizationHost } from "../../../src/workflows/organizations/containerContentsHost";
+import { containerContentsOrganizationHost } from "./containerContentsOrganizationHost";
 import { createWorkflowInputFixture } from "./internalRuntimeFixtures";
 import { repairProtectionLease } from "./principalPolicyRepair";
 

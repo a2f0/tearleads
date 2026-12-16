@@ -8,10 +8,10 @@ import {
   projectionHistoryPages,
   projectionPolicySource,
 } from "../../../../../test/helpers/data/projectionPolicyPages";
+import { containerContentsOrganizationHost } from "../../../../../test/helpers/workflows/containerContentsOrganizationHost";
 import { repairPolicyPages } from "../../../../../test/helpers/workflows/principalPolicyRepair";
 import { withPrincipalPolicies } from "../../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { createReservedGroupAdvance } from "../../../../../test/helpers/workflows/reservedGroupAdvance";
-import { containerContentsOrganizationHost } from "../../../organizations/containerContentsHost";
 import type { RemoteContainer, RemoteContainerHydrationState } from "../types";
 import { verifyRemoteContainerDestination } from "./verifiedDestination";
 

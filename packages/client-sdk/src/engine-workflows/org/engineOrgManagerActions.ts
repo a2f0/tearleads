@@ -176,8 +176,8 @@ function createEngineOrgDirectoryReadActions(
   | "loadLocalDirectoryAndGroups"
   | "loadUserDetail"
 > {
-  const loadDirectoryAndGroups = () =>
-    syncEngineOrgReadModel(client, tearleads, apiBaseUrl);
+  const loadDirectoryAndGroups = async () =>
+    (await syncEngineOrgReadModel(client, tearleads, apiBaseUrl)) ?? null;
   return {
     loadDirectoryAndGroups,
     loadDirectoryAndGroupsAfterMutation: loadDirectoryAndGroups,

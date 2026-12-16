@@ -20,7 +20,7 @@ export {
 export { getOrCreateCreateIntentHoldListings } from "./container-state/create/createIntentHoldListings";
 
 export type ContainerContentsSyncLane = SyncLane;
-export const CONTAINER_CONTENTS_SYNC_LANE_KEY = "container-contents";
+const CONTAINER_CONTENTS_SYNC_LANE_KEY = "container-contents";
 
 export function registerContainerContentsSyncLane(input: {
   readonly domainScope: DomainScope;

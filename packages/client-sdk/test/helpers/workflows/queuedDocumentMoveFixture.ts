@@ -22,7 +22,6 @@ import type { ContainerContentsWorkflowRuntime } from "../../../src/workflows/co
 import { defaultDocumentsPersistence } from "../../../src/workflows/documents";
 import { buildMaterializedDocumentCreatePlan } from "../../../src/workflows/documents/create";
 import { RemoteDocumentService } from "../../../src/workflows/documents/remote/remoteDocumentService";
-import { containerContentsOrganizationHost } from "../../../src/workflows/organizations/containerContentsHost";
 import { createAuthor, createResponse } from "../data/documentFixtures";
 import {
   createQueuedDocumentMoveRemote,
@@ -30,6 +29,7 @@ import {
   type QueuedDocumentMovePass,
 } from "../data/queuedDocumentMoveRemote";
 import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
+import { containerContentsOrganizationHost } from "./containerContentsOrganizationHost";
 import { withPrincipalPolicies } from "./principalPolicyServiceFixture";
 import { queuedDocumentMoveLocalState } from "./queuedDocumentMoveLocalState";
 import {

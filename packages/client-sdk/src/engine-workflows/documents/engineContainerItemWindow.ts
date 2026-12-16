@@ -3,16 +3,18 @@ import type {
   EngineWasmContainerSummary,
   EngineWasmDocumentSummary,
 } from "@tearleads/core/engine-wasm";
-import {
-  type ContainerDocumentObjectSyncState,
-  type ContainerDocumentQueries,
-  type ContainerDocumentSidebarRow,
-  type ContainerItemRow,
-  type ContainerItemSort,
-  createContainerDocumentObjectSyncState,
+import type {
+  ContainerDocumentQueries,
+  ContainerDocumentSidebarRow,
+  ContainerItemRow,
+  ContainerItemSort,
 } from "../../client";
 import type { EngineClient } from "../../engine";
-import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents";
+import {
+  type ContainerDocumentObjectSyncState,
+  createContainerDocumentObjectSyncState,
+  syncedContainerDocumentObjectSyncState,
+} from "../../workflows/container-contents/syncState";
 import { parseSyncRefusalCode } from "./engineDocumentQueryMappers";
 
 type ContainerItemWindow = Awaited<
