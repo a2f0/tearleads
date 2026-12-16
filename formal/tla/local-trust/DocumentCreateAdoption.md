@@ -17,7 +17,7 @@ and its own move must not be lost.
 | `PeerMove` / `PeerLink` / `PeerUnlink` / `links` | another device's [`mutate_document_link_set`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set.rs) commits `DocumentLinkSetOp.Link` and `DocumentLinkSetOp.Unlink` events, which become the document's head |
 | `PeerRekeyFolder` / `stale` | a folder move or revoke rotates the folder key; [`is_content_key_bundle_stale`](../../../packages/core/crates/tearleads-engine/src/sync/document_stale_heal.rs) detects the stale content-key bundle on the document's writer projection |
 | `PeerDenyMoveTarget` / `targetDenied` / `ReconcileParkedMove` | a peer revokes write access to or deletes the target folder while the document remains readable; [`replay_document_placement_intent`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set_helpers.rs) reconciles local links from [`fetch_and_verify_document_projection`](../../../packages/core/crates/tearleads-engine/src/sync/executor_trust.rs) before parking so listings skipped while the move was pending cannot strand local placement |
-| `LocalMove` / `createTargets` / `RecordCreateTargets` | [`record_document_create_target`](../../../packages/core/crates/tearleads-client/src/repos/document_create_targets.rs) durably appends each `POST /documents` target container into `documents.create_target_container_ids` before dispatch ([`sync_intent_lanes.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_lanes.rs) and [`executor_doc_promote.rs`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_promote.rs)), so moving the local-only document via [`relink_document`](../../../packages/core/crates/tearleads-engine/src/editing/document_relink.rs) preserves the prior target until adoption or promotion calls [`clear_document_create_targets`](../../../packages/core/crates/tearleads-client/src/repos/document_create_targets.rs) |
+| `LocalMove` / `createTargets` / `RecordCreateTargets` | [`record_document_create_target`](../../../packages/core/crates/tearleads-client/src/repos/document_create_targets.rs) durably appends each document-create target container into `documents.create_target_container_ids` before dispatch ([`record_create_target_if_posting_document`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_eligible.rs) and [`promote_local_document_in_container`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_promote.rs)), so moving the local-only document via [`relink_document`](../../../packages/core/crates/tearleads-engine/src/editing/document_relink.rs) preserves the prior target until adoption or promotion calls [`clear_document_create_targets`](../../../packages/core/crates/tearleads-client/src/repos/document_create_targets.rs) |
 | `Retry` / `OwnCreate` / `AdoptByBirth` / `InDesired` | `adopt_conflicted_document_manifest` verifies the served projection via [`fetch_and_verify_document_projection`](../../../packages/core/crates/tearleads-engine/src/sync/executor_trust.rs), then [`classify_birth_manifest_match`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_move.rs) walks the verified manifest history back to its birth entry and compares the current and birth organization and birth container against the pending create's current and recorded prior targets |
 | `ReplayMove` / `moveOwed` / `ReplayLocalMove` | when adoption recognizes a prior create target (or an in-flight local move), [`apply_adopted_links_and_optional_move`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_move.rs) keeps `desired` plus any peer-added links locally and queues a non-replace `document.placement` (`document.move` or `document.link`) intent unlinking only still-linked birth containers while keeping/linking `desired`, which [`replay_document_placement_intent`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set_helpers.rs) replays on the server |
 | `CheckCreateSigner` / `Genuine` / `adopted` | `classify_birth_manifest_match` refuses a create signed by anyone other than the active author's user id |
@@ -73,13 +73,17 @@ the birth-manifest check and post-adoption move queueing live in
 and
 [`executor_doc_adopt_move.rs`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_move.rs).
 
-The model leaves three things out. A foreign document under the id is refused
+The model leaves four things out. A foreign document under the id is refused
 on every pass and the lane stays failed: an honest server commits only this
 user's create under a derived id, and parking the refusal, as
 [ContainerCreateAdoption](./ContainerCreateAdoption.md) does for folders, is
-not modeled. The staged listing's backoff is abstracted: the model treats a
-released listing as owed at once, which is what the release and the
-reconciler's wake give a device-first host; a host with no reconciler applies
-it at its next listing of that folder. Signatures, checkpoints, the stale
-bundle's healing and the seed's settlement are abstracted; the seed's own rules
-are in [QueuedDocumentCreate](./QueuedDocumentCreate.md).
+not modeled. Discovery-time single-target adoption
+(`adopt_local_only_document_on_discovery`) is omitted from `ListLanes`, which
+models only the deferred-listing and verified 409 adoption path (multi-target
+creates likewise defer to that 409 path). The staged listing's backoff is
+abstracted: the model treats a released listing as owed at once, which is what
+the release and the reconciler's wake give a device-first host; a host with no
+reconciler applies it at its next listing of that folder. Signatures,
+checkpoints, the stale bundle's healing and the seed's settlement are
+abstracted; the seed's own rules are in
+[QueuedDocumentCreate](./QueuedDocumentCreate.md).
