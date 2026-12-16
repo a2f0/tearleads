@@ -483,16 +483,15 @@ carries that `documentId`. A view a relink displaces goes read-only
 
 ### Unsaved document writes
 
-[`hasPendingLocalDocumentWrites(domainScope)`](../../../packages/client-sdk/src/stores/documents/registry.ts)
-synchronously reports whether any open document store in that domain scope holds
-local edits that are not durable in SQLite yet: queued writes, and applied edits
-whose save failed and that no later save or sync has covered. A store reports
-the two through `hasQueuedWrites()` and `hasUnsavedLocalEdits()`. Hosts can
-check it before an unload that would terminate the SQLite worker. A typing burst
-keeps at most one write in flight and one queued: a queued `setText` superseded
-by a newer `setText`, or an unguarded, non-deferred `setStructuredFields` patch
-whose every field newer unguarded, non-deferred patches set again, never
-persists on its own.
+[`hasPendingEngineDocumentWrites(domainScope)`](../../../packages/client-sdk/src/engine-workflows/engineDocumentWritesRegistry.ts)
+reports whether any open engine document store in that scope holds local edits
+not yet durable in SQLite: queued writes, or edits whose save failed without a
+later save or sync. A store reports the two via `hasQueuedWrites()` and
+`hasUnsavedLocalEdits()`. Hosts can check it before an unload that would
+terminate the SQLite worker. A typing burst keeps at most one write in flight
+and one queued: a queued `setText` superseded by a newer `setText`, or an
+unguarded, non-deferred `setStructuredFields` patch whose every field newer
+unguarded, non-deferred patches set again, never persists on its own.
 
 ### Runtime restart
 

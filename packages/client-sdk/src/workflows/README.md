@@ -278,9 +278,9 @@ verifies placement by document ID.
 
 ### Queued local writes
 
-Unguarded, non-deferred field writes coalesce once later patches cover every
-field; text writes coalesce to the newest value. See
-[`hasPendingLocalDocumentWrites`](../../../../docs/developer/client-sdk/public-api.md#unsaved-document-writes)
+Unguarded, non-deferred field writes coalesce once later patches cover all
+fields; text writes coalesce to the newest value. See
+[`hasPendingEngineDocumentWrites`](../../../../docs/developer/client-sdk/public-api.md#unsaved-document-writes)
 and [`stillCurrent` admission](../../../../docs/developer/client-sdk/public-api.md#host-controlled-mutation-admission).
 
 ### Runtime restart

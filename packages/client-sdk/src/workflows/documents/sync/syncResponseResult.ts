@@ -74,7 +74,7 @@ type SyncRemoteDocumentResultInput = {
 };
 
 /** @internal Exercises poison precedence for the decryptable subset of a raw page. */
-export async function validateDecryptableRawHistorySiblings(input: {
+async function validateDecryptableRawHistorySiblings(input: {
   contentKeysByEpoch: ReadonlyMap<number, Uint8Array>;
   documentId: string;
   organizationId: string;

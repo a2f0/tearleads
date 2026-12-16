@@ -28,7 +28,6 @@ export {
   createSignedSyncResponseUpdate,
   createSyncFixture,
   createSyncResponse,
-  type DocumentCreateFixture,
   FIXTURE_CONTENT_KEY_COMMITMENT,
   getOnlyTarget,
   projectionPathRefs,

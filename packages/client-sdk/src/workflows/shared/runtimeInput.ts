@@ -1,5 +1,11 @@
 import type { EncapsulationKeyPair, SigningKeyPair } from "@tearleads/crypto";
-import type { BlobStore } from "../../data/blobs/blobContracts";
+import type {
+  BlobByteSourceInput,
+  BlobStore,
+} from "../../data/blobs/blobContracts";
+
+export type { BlobByteSourceInput };
+
 import type { BlobThumbnailRuntime } from "../../data/blobs/blobThumbnails";
 import type { DocumentProjectorRegistry } from "../../data/documents/documentKinds";
 import type { DomainScope } from "../../data/shared/domainScope";

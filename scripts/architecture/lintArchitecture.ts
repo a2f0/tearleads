@@ -53,7 +53,7 @@ const clientSdkRootAllowedReExports = new Set([
   "./data/documents",
   "./engine",
   "./stores/container-contents/types",
-  "./stores/documents",
+  "./stores/documents/types",
   "./Tearleads",
   "./TearleadsOptions",
   ...clientSdkRootWorkflowFacadeReExports,
