@@ -1,4 +1,3 @@
-import type { SqlTableSchema } from "../sqlite/sqlSchema";
 import { normalizeDocumentCalendarProjection } from "./documentCalendarProjection";
 import {
   DEFAULT_DOCUMENT_KIND,
@@ -13,8 +12,6 @@ import type {
   DocumentProjectorRegistryInput,
   StoredDocumentKind,
   StoredDocumentState,
-  StructuredDocumentMap,
-  StructuredDocumentShape,
   ValidatedDocumentFields,
 } from "./documentKindTypes";
 import {
@@ -24,34 +21,8 @@ import {
   joinDocumentSearchParts,
 } from "./documentSearchProjection";
 
-const DOCUMENT_METADATA_MAP_KEY = "metadata";
-const DOCUMENT_FIELDS_MAP_KEY = "fields";
-const DOCUMENT_KIND_KEY = "kind";
-const DOCUMENT_SCHEMA_VERSION_KEY = "schemaVersion";
-const STRUCTURED_DOCUMENT_SCHEMA_VERSION = 1;
-
-export function isStoredDocumentKind(
-  value: unknown,
-): value is StoredDocumentKind {
+function isStoredDocumentKind(value: unknown): value is StoredDocumentKind {
   return typeof value === "string" && value.trim().length > 0;
-}
-
-export function isStructuredDocumentKind(
-  value: unknown,
-): value is Exclude<StoredDocumentKind, "note"> {
-  return isStoredDocumentKind(value) && value !== DEFAULT_DOCUMENT_KIND;
-}
-
-export function getMetadataMap(
-  doc: StructuredDocumentShape,
-): StructuredDocumentMap {
-  return doc.getMap(DOCUMENT_METADATA_MAP_KEY);
-}
-
-export function getFieldsMap(
-  doc: StructuredDocumentShape,
-): StructuredDocumentMap {
-  return doc.getMap(DOCUMENT_FIELDS_MAP_KEY);
 }
 
 function humanizeDocumentKind(kind: StoredDocumentKind): string {
@@ -64,7 +35,7 @@ function humanizeDocumentKind(kind: StoredDocumentKind): string {
   return label.length > 0 ? label : "document";
 }
 
-export function readStringDocumentField(
+function readStringDocumentField(
   source: Readonly<Record<string, unknown>>,
   field: string,
   issues: DocumentFieldValidationIssue[],
@@ -207,11 +178,6 @@ export function createDocumentProjectorRegistry(
     getCalendarDocumentKinds() {
       return calendarDocumentKinds;
     },
-    getClientProjectionTables() {
-      return definitions.flatMap(
-        (definition) => definition.clientProjection?.tables ?? [],
-      );
-    },
     getStoredDocumentTypeLabel(kind) {
       return definitionsByKind.get(kind)?.label ?? humanizeDocumentKind(kind);
     },
@@ -233,21 +199,6 @@ export function createDocumentProjectorRegistry(
       }
 
       return `Untitled ${registry.getStoredDocumentTypeLabel(kind)}`;
-    },
-    initializeStoredDocumentKind(doc, kind) {
-      if (!isStructuredDocumentKind(kind)) {
-        return;
-      }
-
-      const metadata = getMetadataMap(doc);
-      const definition = definitionsByKind.get(kind);
-      metadata.set(DOCUMENT_KIND_KEY, kind);
-      metadata.set(
-        DOCUMENT_SCHEMA_VERSION_KEY,
-        definition?.schemaVersion ?? STRUCTURED_DOCUMENT_SCHEMA_VERSION,
-      );
-      getFieldsMap(doc);
-      definition?.initialize?.(doc);
     },
     extractStoredDocumentCalendarProjection(input) {
       const definition = definitionsByKind.get(input.documentKind);
@@ -275,23 +226,12 @@ export function createDocumentProjectorRegistry(
 
       return projectDefaultDocumentState(input, registry);
     },
-    async deleteStoredDocumentClientProjection(input) {
-      await definitionsByKind
-        .get(input.documentKind)
-        ?.clientProjection?.delete?.(input);
-    },
-    async saveStoredDocumentClientProjection(input) {
-      await definitionsByKind
-        .get(input.documentKind)
-        ?.clientProjection?.save(input);
-    },
   };
 
   return registry;
 }
 
-export const defaultDocumentProjectorRegistry =
-  createDocumentProjectorRegistry();
+const defaultDocumentProjectorRegistry = createDocumentProjectorRegistry();
 
 const documentProjectorRegistryCache = new WeakMap<
   ReadonlyArray<DocumentProjectorDefinition>,
@@ -302,8 +242,8 @@ function isDocumentProjectorRegistry(
   input: DocumentProjectorRegistryInput,
 ): input is DocumentProjectorRegistry {
   return (
-    "getClientProjectionTables" in input &&
-    typeof input.getClientProjectionTables === "function"
+    "projectStoredDocumentState" in input &&
+    typeof input.projectStoredDocumentState === "function"
   );
 }
 
@@ -326,14 +266,6 @@ export function resolveDocumentProjectorRegistry(
   const registry = createDocumentProjectorRegistry(input);
   documentProjectorRegistryCache.set(input, registry);
   return registry;
-}
-
-export function getDocumentClientProjectionTables(
-  registry:
-    | DocumentProjectorRegistryInput
-    | undefined = defaultDocumentProjectorRegistry,
-): ReadonlyArray<SqlTableSchema> {
-  return resolveDocumentProjectorRegistry(registry).getClientProjectionTables();
 }
 
 export function getUntitledDocumentTitle(

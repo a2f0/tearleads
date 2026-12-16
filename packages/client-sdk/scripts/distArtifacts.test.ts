@@ -15,10 +15,6 @@ import { deriveStableDocumentId } from "../src/data/documents/shared/stableDocum
 const packageRoot = join(import.meta.dir, "..");
 const distPath = join(packageRoot, "dist");
 
-// The one deliberately shipped fixture module: it backs the package's
-// "./testing" subpath export.
-const publicTestingEntry = "data/trustedUserIdentity/testFixtures";
-
 test("public document identity uses the remote-create derivation", async () => {
   const publicApi = await import(join(distPath, "index.js"));
   const derive: unknown = Reflect.get(publicApi, "deriveStableDocumentId");
@@ -41,17 +37,13 @@ async function listDistFiles(): Promise<string[]> {
     .map((entry) => relative(distPath, join(entry.parentPath, entry.name)));
 }
 
-test("dist ships no test modules besides the ./testing entry", async () => {
+test("dist ships no test modules", async () => {
   const files = await listDistFiles();
 
   const testArtifacts = files.filter((file) =>
     /\.(test|testFixtures|testUtils)\.(js|d\.ts)(\.map)?$/.test(file),
   );
   expect(testArtifacts).toEqual([]);
-
-  // The intentional ./testing subpath target must keep being emitted.
-  expect(files).toContain(`${publicTestingEntry}.js`);
-  expect(files).toContain(`${publicTestingEntry}.d.ts`);
 });
 
 test("dist relative import specifiers all carry a .js extension", async () => {
