@@ -1,4 +1,49 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+
+async function installTestVisualViewport(page: Page) {
+  await page.addInitScript(() => {
+    const viewport = Object.assign(new EventTarget(), {
+      height: window.innerHeight,
+      offsetLeft: 0,
+      offsetTop: 0,
+      pageLeft: 0,
+      pageTop: 0,
+      scale: 1,
+      width: window.innerWidth,
+    });
+    Object.defineProperty(window, "visualViewport", { value: viewport });
+    Reflect.set(window, "setTestViewport", (height: number, offsetTop = 0) => {
+      viewport.height = height;
+      viewport.offsetTop = offsetTop;
+      viewport.pageTop = offsetTop;
+      viewport.dispatchEvent(new Event("resize"));
+      if (offsetTop !== 0) {
+        viewport.dispatchEvent(new Event("scroll"));
+      }
+    });
+    Reflect.set(window, "setTestKeyboardHeight", (height: number) => {
+      viewport.height = window.innerHeight - height;
+      viewport.dispatchEvent(new Event("resize"));
+    });
+  });
+
+  return {
+    setKeyboardHeight: (height: number) =>
+      page.evaluate((value) => {
+        const setHeight: unknown = Reflect.get(window, "setTestKeyboardHeight");
+        if (typeof setHeight === "function") setHeight(value);
+      }, height),
+    setViewport: (height: number, offsetTop: number) =>
+      page.evaluate(
+        ([nextHeight, nextOffsetTop]) => {
+          const update: unknown = Reflect.get(window, "setTestViewport");
+          if (typeof update === "function") update(nextHeight, nextOffsetTop);
+        },
+        [height, offsetTop] as const,
+      ),
+  };
+}
 
 for (const { name, width, height, moveToBottom } of [
   { name: "narrow phone", width: 320, height: 700, moveToBottom: false },
@@ -64,27 +109,7 @@ test("phone launcher rises above a software keyboard into the room left", async 
   await page.setViewportSize({ width: 390, height: 844 });
   // A phone browser keeps the layout viewport when its keyboard opens and
   // shrinks only the visual viewport, which this stand-in reports.
-  await page.addInitScript(() => {
-    const viewport = Object.assign(new EventTarget(), {
-      height: window.innerHeight,
-      offsetLeft: 0,
-      offsetTop: 0,
-      pageLeft: 0,
-      pageTop: 0,
-      scale: 1,
-      width: window.innerWidth,
-    });
-    Object.defineProperty(window, "visualViewport", { value: viewport });
-    Reflect.set(window, "setTestKeyboardHeight", (height: number) => {
-      viewport.height = window.innerHeight - height;
-      viewport.dispatchEvent(new Event("resize"));
-    });
-  });
-  const setKeyboardHeight = (height: number) =>
-    page.evaluate((value) => {
-      const setHeight: unknown = Reflect.get(window, "setTestKeyboardHeight");
-      if (typeof setHeight === "function") setHeight(value);
-    }, height);
+  const { setKeyboardHeight } = await installTestVisualViewport(page);
   await page.goto("/app/explorer");
   await page.getByRole("button", { name: "Menu", exact: true }).click();
 
@@ -130,37 +155,7 @@ test("iPhone SE launcher does not double keyboard spacing when layout resizes or
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 667 });
-  await page.addInitScript(() => {
-    const viewport = Object.assign(new EventTarget(), {
-      height: window.innerHeight,
-      offsetLeft: 0,
-      offsetTop: 0,
-      pageLeft: 0,
-      pageTop: 0,
-      scale: 1,
-      width: window.innerWidth,
-    });
-    Object.defineProperty(window, "visualViewport", { value: viewport });
-    Reflect.set(
-      window,
-      "setTestViewport",
-      (height: number, offsetTop: number) => {
-        viewport.height = height;
-        viewport.offsetTop = offsetTop;
-        viewport.pageTop = offsetTop;
-        viewport.dispatchEvent(new Event("resize"));
-        viewport.dispatchEvent(new Event("scroll"));
-      },
-    );
-  });
-  const setViewport = (height: number, offsetTop: number) =>
-    page.evaluate(
-      ([nextHeight, nextOffsetTop]) => {
-        const update: unknown = Reflect.get(window, "setTestViewport");
-        if (typeof update === "function") update(nextHeight, nextOffsetTop);
-      },
-      [height, offsetTop] as const,
-    );
+  const { setViewport } = await installTestVisualViewport(page);
 
   await page.goto("/app/explorer");
   await page.getByRole("button", { name: "Menu", exact: true }).click();
@@ -201,4 +196,133 @@ test("iPhone SE launcher does not double keyboard spacing when layout resizes or
   expect((resized?.y ?? 0) + (resized?.height ?? 0)).toBeCloseTo(407, 0);
   expect(resized?.y ?? -1).toBeGreaterThanOrEqual(0);
   expect(searchBox?.y ?? -1).toBeGreaterThan(0);
+});
+
+function measureMidSlideKeyboardJump(page: Page) {
+  return page.evaluate(async () => {
+    const menu = document.querySelector<HTMLButtonElement>(
+      ".routed-pane-taskbar-menu-button",
+    );
+    const sheetEl = document.querySelector<HTMLElement>(".routed-pane-sheet");
+    const setHeight: unknown = Reflect.get(window, "setTestKeyboardHeight");
+    if (!menu || !sheetEl || typeof setHeight !== "function") {
+      throw new Error("Expected launcher controls and visualViewport stub.");
+    }
+
+    menu.click();
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    // Freeze the open slide deterministically mid-flight so slow frames never
+    // advance the sheet between sampling `beforeTop` and the keyboard commit.
+    const openAnim = sheetEl.getAnimations()[0];
+    if (openAnim) {
+      openAnim.currentTime = 40;
+      openAnim.pause();
+    }
+    const beforeTop = sheetEl.getBoundingClientRect().top;
+    const keyboardCommitted = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (sheetEl.getAttribute("data-keyboard") === "open") {
+          observer.disconnect();
+          resolve();
+        }
+      });
+      observer.observe(sheetEl, {
+        attributeFilter: ["data-keyboard"],
+        attributes: true,
+      });
+    });
+    setHeight(300);
+    await keyboardCommitted;
+    return { afterTop: sheetEl.getBoundingClientRect().top, beforeTop };
+  });
+}
+
+function measureSearchDismissClose(page: Page) {
+  return page.evaluate(async () => {
+    const sheetEl = document.querySelector<HTMLElement>(".routed-pane-sheet");
+    const handle = document.querySelector<HTMLButtonElement>(
+      ".routed-pane-sheet-handle",
+    );
+    const paneEl = sheetEl?.parentElement ?? null;
+    if (!sheetEl || !handle || !paneEl) {
+      throw new Error("Expected launcher sheet, pane, and handle.");
+    }
+
+    const openTop = sheetEl.getBoundingClientRect().top;
+    const closeCommitted = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (
+          sheetEl.getAttribute("data-open") === "false" &&
+          sheetEl.querySelectorAll(".routed-pane-sheet-tile").length > 1
+        ) {
+          observer.disconnect();
+          resolve();
+        }
+      });
+      observer.observe(sheetEl, {
+        attributeFilter: ["data-open"],
+        attributes: true,
+        childList: true,
+        subtree: true,
+      });
+    });
+
+    handle.click();
+    await closeCommitted;
+    const activeAnimation = sheetEl.getAnimations()[0];
+    const lastKeyframe =
+      activeAnimation?.effect instanceof KeyframeEffect
+        ? activeAnimation.effect.getKeyframes().at(-1)
+        : undefined;
+    const endTransform = String(
+      lastKeyframe ? (Reflect.get(lastKeyframe, "transform") ?? "") : "",
+    );
+    const endMatch = /translateY\((-?[\d.]+)px\)/u.exec(endTransform);
+    const endY = endMatch ? Number.parseFloat(endMatch[1] ?? "0") : 0;
+    return {
+      afterClickTop: sheetEl.getBoundingClientRect().top,
+      endVisualTop: sheetEl.offsetTop + endY,
+      openTop,
+      paneHeight: paneEl.clientHeight,
+    };
+  });
+}
+
+test("phone launcher animates continuously when the keyboard opens mid-slide and on close", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installTestVisualViewport(page);
+
+  await page.goto("/app/explorer");
+  const sheet = page.locator(".routed-pane-sheet");
+  await expect(sheet).toHaveAttribute("data-open", "false");
+
+  // Trigger the keyboard mid-slide and sample the sheet's visual top right
+  // after React commits `data-keyboard="open"`: FLIP retargeting must keep
+  // the visual top continuous instead of jumping upward by the keyboard inset.
+  const midSlideJump = await measureMidSlideKeyboardJump(page);
+  expect(Math.abs(midSlideJump.afterTop - midSlideJump.beforeTop)).toBeLessThan(
+    40,
+  );
+  await expect(sheet).toHaveAttribute("data-keyboard", "open");
+  await expect(sheet).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+
+  // Type a search query to narrow the tile grid, then dismiss from the
+  // keyboard-raised resting position: closing must start continuously near the
+  // raised top (~16px) and animate completely past the pane bottom after the
+  // search clears and restores all tiles.
+  await sheet.getByRole("searchbox", { name: "Search apps" }).fill("explorer");
+  await expect(sheet.locator(".routed-pane-sheet-tile")).toHaveCount(1);
+
+  const closeMetrics = await measureSearchDismissClose(page);
+  expect(
+    Math.abs(closeMetrics.afterClickTop - closeMetrics.openTop),
+  ).toBeLessThan(20);
+  expect(closeMetrics.endVisualTop).toBeGreaterThanOrEqual(
+    closeMetrics.paneHeight - 1,
+  );
+  await expect(sheet).toHaveAttribute("data-open", "false");
 });

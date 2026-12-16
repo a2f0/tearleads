@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
     registerPlugin(PasswordKeychainPlugin.class);
     registerPlugin(TearleadsEnginePlugin.class);
     super.onCreate(savedInstanceState);
+    AndroidImeInsetsCoordinator.install(this, getBridge());
     requestDebugLocalNetworkAccess();
   }
 

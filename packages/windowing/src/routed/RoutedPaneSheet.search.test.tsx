@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { act, fireEvent, type RenderResult } from "@testing-library/react";
 import {
+  createKeyboardVisibilityStub,
   forceMobileRoutedTier,
   forceTabletRoutedTier,
   renderRoutedPane,
@@ -145,14 +146,9 @@ test("a tablet bottom launcher opened over a native keyboard rises above it", ()
   cleanup.push(forceTabletRoutedTier());
   // Like Capacitor's plugin, the host reports only changes: a keyboard that
   // was already up when the shell subscribed is never replayed.
-  let notify: ((visible: boolean) => void) | null = null;
+  const keyboard = createKeyboardVisibilityStub();
   const view = renderRoutedPane({
-    subscribeKeyboardVisibility: (listener) => {
-      notify = listener;
-      return () => {
-        notify = null;
-      };
-    },
+    subscribeKeyboardVisibility: keyboard.subscribe,
   });
   cleanup.push(() => view.unmount());
   cleanup.push(() =>
@@ -165,7 +161,7 @@ test("a tablet bottom launcher opened over a native keyboard rises above it", ()
   if (!sheet) throw new Error("Expected the launcher sheet.");
   expect(sheet.getAttribute("data-open")).toBe("false");
 
-  act(() => notify?.(true));
+  act(() => keyboard.notify(true));
   fireEvent.click(view.getByRole("button", { name: "Menu" }));
   expect(sheet.getAttribute("data-open")).toBe("true");
   expect(sheet.getAttribute("data-keyboard")).toBe("open");
@@ -182,14 +178,9 @@ test("a tablet bottom launcher opened over a native keyboard rises above it", ()
 test("a native resizing WebView does not double-count keyboard inset during reflow", () => {
   const viewport = installVisualViewport();
   cleanup.push(forceMobileRoutedTier());
-  let notify: ((visible: boolean) => void) | null = null;
+  const keyboard = createKeyboardVisibilityStub();
   const view = renderRoutedPane({
-    subscribeKeyboardVisibility: (listener) => {
-      notify = listener;
-      return () => {
-        notify = null;
-      };
-    },
+    subscribeKeyboardVisibility: keyboard.subscribe,
   });
   cleanup.push(() => view.unmount());
   fireEvent.click(view.getByRole("button", { name: "Menu" }));
@@ -202,7 +193,7 @@ test("a native resizing WebView does not double-count keyboard inset during refl
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 375, 667);
   act(() => {
     viewport.height = 407;
-    notify?.(true);
+    keyboard.notify(true);
     viewport.dispatchEvent(new Event("resize"));
   });
 

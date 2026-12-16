@@ -213,6 +213,7 @@
   font: inherit;
   line-height: 1;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .routed-pane-iconbutton:focus-visible:not(:disabled) {
@@ -413,6 +414,7 @@
   font: inherit;
   line-height: 1;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Only keyboard focus fills the button. Open is not marked: the launcher sheet

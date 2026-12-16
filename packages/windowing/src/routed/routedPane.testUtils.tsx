@@ -10,6 +10,7 @@ import {
 } from "../window/WindowSidebarContext";
 import { WindowStateProvider } from "../window/WindowStateProvider";
 import { RoutedPane, type RoutedPaneProps } from "./RoutedPane";
+import type { SubscribeKeyboardVisibility } from "./useMobileKeyboardVisible";
 
 const EXPLORER_SIDEBAR = <div>Explorer sidebar</div>;
 
@@ -94,5 +95,24 @@ function forceRoutedTier(matches: (query: string) => boolean): () => void {
 
   return () => {
     window.matchMedia = originalMatchMedia;
+  };
+}
+
+/** Manual native-keyboard subscription stand-in for routed sheet tests. */
+export function createKeyboardVisibilityStub(): {
+  notify: (visible: boolean) => void;
+  subscribe: SubscribeKeyboardVisibility;
+} {
+  let activeListener: ((visible: boolean) => void) | null = null;
+  return {
+    notify(visible) {
+      activeListener?.(visible);
+    },
+    subscribe(listener) {
+      activeListener = listener;
+      return () => {
+        activeListener = null;
+      };
+    },
   };
 }
