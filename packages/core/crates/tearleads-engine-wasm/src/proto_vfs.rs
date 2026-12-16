@@ -14,7 +14,6 @@ use tearleads_proto::engine::v1::{
     VfsUpdateNoteRequest, VfsUpdateNoteResponse,
 };
 use tearleads_proto::v1::ErrorCode;
-use tearleads_viewmodels::slice::SliceId;
 use zeroize::Zeroize as _;
 
 use crate::commands_backup::MAX_BACKUP_ARCHIVE_BYTES;
@@ -24,6 +23,7 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 use crate::session_state::WasmEngineState;
+use crate::slice_dirty::dirty_slices_for_document_write;
 
 struct LazyEncryptedBlobStore<'a, H: EngineHostCallbacks> {
     host: &'a H,
@@ -250,18 +250,20 @@ impl<H: EngineHostCallbacks> EngineVfsServiceHandler for EngineDispatchCtx<'_, H
         )
         .map_err(|e| map_vfs_err(&e))?;
 
-        let _ = self.state.editing_sessions.close_session(&outcome.local_id);
-        if let Some(ref mut sync) = self.state.sync
-            && sync.engine.lifecycle() == SyncEngineLifecycle::Active
-        {
-            sync.request_document_sync(outcome.local_id.clone(), outcome.document_id.clone());
+        if outcome.queued_update_id.is_some() {
+            let _ = self.state.editing_sessions.close_session(&outcome.local_id);
+            if let Some(ref mut sync) = self.state.sync
+                && sync.engine.lifecycle() == SyncEngineLifecycle::Active
+            {
+                sync.request_document_sync(outcome.local_id.clone(), outcome.document_id.clone());
+            }
+            let dirty = dirty_slices_for_document_write(
+                Some("note"),
+                outcome.slice_changes.calendar,
+                outcome.slice_changes.contact,
+            );
+            self.state.bump_slices(&dirty);
         }
-        self.state.bump_slices(&[
-            SliceId::Explorer,
-            SliceId::DocumentHistory,
-            SliceId::SyncQueues,
-            SliceId::DocumentSession,
-        ]);
 
         Ok(VfsUpdateNoteResponse {
             local_id: outcome.local_id,

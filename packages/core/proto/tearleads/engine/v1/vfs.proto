@@ -96,6 +96,8 @@ message VfsUpdateNoteResponse {
   string document_id = 2;
   string file_name = 3;
   string title = 4;
-  string queued_update_id = 5;
+  // Queued outbox update ID when the note changed; omitted when content was
+  // unchanged and no history update was queued.
+  optional string queued_update_id = 5;
   uint64 byte_length = 6;
 }

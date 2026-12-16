@@ -84,7 +84,18 @@ function assertVfsProtoRoundTrip(
   expect(updated.localId).toBe("local-vfs-doc-1");
   expect(updated.documentId).toBe("srv-vfs-doc-1");
   expect(updated.fileName).toBe("VFS Welcome.md");
-  expect(updated.queuedUpdateId.length).toBeGreaterThan(0);
+  expect(updated.queuedUpdateId).toBeDefined();
+  expect(updated.queuedUpdateId?.length).toBeGreaterThan(0);
+
+  // Re-saving identical content queues no 0-op update.
+  const noop = clients.vfs.vfsUpdateNote({
+    contentUtf8: "VFS Welcome\n\nEdited over binary proto.",
+    fileName: "VFS Welcome.md",
+    folderPath: "/Notes",
+    nowIso: NOW_ISO,
+    runtimePeerSeed: "ts-vfs-proto-seed",
+  });
+  expect(noop.queuedUpdateId).toBeUndefined();
 
   const readAfter = clients.vfs.vfsReadFile({
     path: "/Notes/VFS Welcome.md",

@@ -68,7 +68,11 @@ fn vfs_update_note_queues_sync_ready_updates_preserves_links_and_snapshot_vv()
     assert_eq!(updated.document_id, "srv-doc-log-1");
     assert_eq!(updated.file_name, "Daily Log.md");
     assert_eq!(updated.title, "Daily Log");
-    assert_eq!(updated.queued_update_id.len(), 36);
+    let queued_id = updated
+        .queued_update_id
+        .as_deref()
+        .ok_or("expected queued_update_id on changed note")?;
+    assert_eq!(queued_id.len(), 36);
 
     // Multi-container links and settled `snapshot_end_version` MUST remain intact.
     assert_eq!(
@@ -88,8 +92,11 @@ fn vfs_update_note_queues_sync_ready_updates_preserves_links_and_snapshot_vv()
             update_id,
             partial: Some(_),
             ..
-        }) if update_id == &updated.queued_update_id
+        }) if update_id == queued_id
     ));
+
+    // Re-saving identical content MUST NOT queue an empty 0-op history row.
+    assert_noop_resave(acct.db_mut())?;
 
     let (db, blobs) = acct.split_mut();
     assert_eq!(
@@ -121,6 +128,25 @@ fn vfs_update_note_queues_sync_ready_updates_preserves_links_and_snapshot_vv()
         assert!(!vfs_stat(acct.db_mut(), &format!("{dir_path}/Note.md"))?.writable);
         assert!(vfs_update_note(acct.db_mut(), &dir_path, "Note.md", "x", 77, NOW).is_err());
     }
+    Ok(())
+}
+
+fn assert_noop_resave(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let noop = vfs_update_note(
+        db,
+        "/Work",
+        "Daily Log.md",
+        "Daily Log\n\nSecond entry.",
+        77,
+        "2026-04-01T12:06:00.000Z",
+    )?;
+    assert_eq!(noop.queued_update_id, None);
+    assert_eq!(
+        list_queued_history_updates(db, "documents", "doc-log-1")?.len(),
+        1
+    );
     Ok(())
 }
 

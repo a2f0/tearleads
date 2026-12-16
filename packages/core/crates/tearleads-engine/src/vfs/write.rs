@@ -11,17 +11,24 @@
 
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::containers::ContainerRecord;
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, get_document};
+use tearleads_client::repos::documents::{
+    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
+};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
 use tearleads_client::repos::run_in_savepoint;
+use zeroize::Zeroizing;
 
 use crate::crdt::document_shape::set_document_text;
 use crate::crdt::{
-    encode_base64, encode_version_vector, export_updates_since, get_import_blob_metadata,
+    encode_base64, encode_encoded_version_vector, encode_version_vector, export_updates_since,
+    get_import_blob_metadata, merge_version_vectors, satisfies_version_vector,
 };
-use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
+use crate::editing::read_stored_document_icon;
+use crate::materializer::{
+    DocumentMaterializationInput, ProjectionSliceChanges, materialize_document_projections,
+};
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
@@ -41,10 +48,14 @@ pub struct VfsWriteOutcome {
     pub file_name: String,
     /// Projected document title materialized into `document_projection`.
     pub title: String,
-    /// Random queued outbox update ID persisted in `document_history_updates`.
-    pub queued_update_id: String,
+    /// Random queued outbox update ID persisted in `document_history_updates`,
+    /// or `None` when the note content and deferred version frontier had no
+    /// unexported CRDT operations to queue.
+    pub queued_update_id: Option<String>,
     /// Plaintext byte length written.
     pub byte_length: usize,
+    /// Secondary projection slices (Calendar / Contacts) touched by the save.
+    pub slice_changes: ProjectionSliceChanges,
 }
 
 /// Validates that `raw` is a single safe filename component (no `/`, `\`,
@@ -152,26 +163,67 @@ where
         )));
     }
 
-    let (local_id, server_doc_id, existing_doc) =
+    let resolved =
         resolve_existing_server_note(storage, &container, &clean_name, &normalized_file)?;
-    let peer_id = resolve_peer(&existing_doc)?;
+    let peer_id = resolve_peer(&resolved.doc_row)?;
     if peer_id == 0 {
         return Err(VfsError::Invalid(
             "peer_id must be non-zero and unique to this device writer".to_owned(),
         ));
     }
 
-    let doc = reconstruct_document_from_storage(storage, "documents", &local_id, peer_id)?.doc;
-    let before_vv = encode_version_vector(&doc);
+    let doc =
+        reconstruct_document_from_storage(storage, "documents", &resolved.local_id, peer_id)?.doc;
+    let export_from = compute_export_base_version(&resolved.doc_row, &doc)?;
     set_document_text(&doc, content_utf8)?;
-    let delta_bytes = export_updates_since(&doc, Some(&before_vv))?;
+    let current_vv = encode_version_vector(&doc);
+    let has_unexported_ops =
+        !satisfies_version_vector(Some(&export_from), &current_vv).unwrap_or(false);
+    if !has_unexported_ops {
+        return Ok(VfsWriteOutcome {
+            local_id: resolved.local_id,
+            document_id: resolved.server_doc_id,
+            file_name: resolved.matched_name,
+            title: resolved.projection.title,
+            queued_update_id: None,
+            byte_length: content_utf8.len(),
+            slice_changes: ProjectionSliceChanges::default(),
+        });
+    }
+
+    persist_vfs_note_delta(
+        storage,
+        rng,
+        &container,
+        resolved,
+        &doc,
+        &export_from,
+        &current_vv,
+        content_utf8.len(),
+        now_iso,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn persist_vfs_note_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    storage: &mut S,
+    rng: &mut R,
+    container: &ContainerRecord,
+    resolved: ResolvedServerNote,
+    doc: &loro::LoroDoc,
+    export_from: &str,
+    current_vv: &str,
+    byte_length: usize,
+    now_iso: &str,
+) -> Result<VfsWriteOutcome, VfsError> {
+    let delta_bytes = Zeroizing::new(export_updates_since(doc, Some(export_from))?);
     let meta = get_import_blob_metadata(&delta_bytes)?;
     let update_id = random_uuid_v4(rng)?;
 
     let history_row = DocumentHistoryUpdate {
         id: format!("local:{update_id}"),
         app_kind: "documents".to_owned(),
-        local_id: local_id.clone(),
+        local_id: resolved.local_id.clone(),
         update_data: encode_base64(&delta_bytes),
         created_at: now_iso.to_owned(),
         state: HistoryUpdateState::QueuedLocal {
@@ -183,39 +235,87 @@ where
             rekey_count: 0,
         },
     };
+    let stored_icon = read_stored_document_icon(doc);
+    let effective_icon = stored_icon
+        .as_deref()
+        .or(resolved.projection.icon.as_deref());
+    let updated_doc_row = resolved.doc_row.pending_base_version.as_ref().map(|_| {
+        let mut next = resolved.doc_row.clone();
+        next.pending_base_version = Some(current_vv.to_owned());
+        now_iso.clone_into(&mut next.updated_at);
+        next
+    });
 
     let summary = run_in_savepoint(storage, "vfs_update_note", |tx| {
+        if let Some(ref next_row) = updated_doc_row {
+            let _ = upsert_document(tx, next_row)?;
+        }
         append_history_updates(tx, &[history_row])?;
         materialize_document_projections(
             tx,
-            &doc,
+            doc,
             &DocumentMaterializationInput {
-                local_id: &local_id,
-                document_id: Some(&server_doc_id),
+                local_id: &resolved.local_id,
+                document_id: Some(&resolved.server_doc_id),
                 container_id: Some(&container.id),
                 organization_id: Some(&container.organization_id),
-                icon: None,
+                icon: effective_icon,
                 updated_at: now_iso,
             },
         )
     })?;
 
-    let materialized_file = list_container_children(storage, &container)?
+    let materialized_file = list_container_children(storage, container)?
         .into_iter()
         .find_map(|(name, child)| match child {
-            ContainerChild::Document { doc: proj, .. } if proj.local_id == local_id => Some(name),
+            ContainerChild::Document { doc: proj, .. } if proj.local_id == resolved.local_id => {
+                Some(name)
+            }
             _ => None,
         })
-        .unwrap_or_else(|| format!("{}.md", sanitize_vfs_name(&summary.title, &local_id)));
+        .unwrap_or_else(|| {
+            format!(
+                "{}.md",
+                sanitize_vfs_name(&summary.title, &resolved.local_id)
+            )
+        });
 
     Ok(VfsWriteOutcome {
-        local_id,
-        document_id: server_doc_id,
+        local_id: resolved.local_id,
+        document_id: resolved.server_doc_id,
         file_name: materialized_file,
         title: summary.title,
-        queued_update_id: update_id,
-        byte_length: content_utf8.len(),
+        queued_update_id: Some(update_id),
+        byte_length,
+        slice_changes: summary.slice_changes,
     })
+}
+
+fn compute_export_base_version(
+    existing: &DocumentRecord,
+    doc: &loro::LoroDoc,
+) -> Result<String, VfsError> {
+    let pending_base = existing
+        .pending_base_version
+        .as_deref()
+        .filter(|s| !s.is_empty());
+    let committed = existing
+        .committed_version
+        .as_deref()
+        .filter(|s| !s.is_empty());
+    match (pending_base, committed) {
+        (Some(pb), Some(cv)) => Ok(merge_version_vectors(&[pb, cv])?),
+        (Some(pb), None) => Ok(pb.to_owned()),
+        (None, _) => Ok(encode_encoded_version_vector(&doc.oplog_vv())),
+    }
+}
+
+struct ResolvedServerNote {
+    local_id: String,
+    server_doc_id: String,
+    matched_name: String,
+    projection: DocumentProjectionRecord,
+    doc_row: DocumentRecord,
 }
 
 fn resolve_existing_server_note<S: StoragePort + ?Sized>(
@@ -223,7 +323,7 @@ fn resolve_existing_server_note<S: StoragePort + ?Sized>(
     container: &ContainerRecord,
     clean_name: &str,
     normalized_file: &str,
-) -> Result<(String, String, DocumentRecord), VfsError> {
+) -> Result<ResolvedServerNote, VfsError> {
     let children = list_container_children(storage, container)?;
     let matched = children
         .into_iter()
@@ -264,7 +364,13 @@ fn resolve_existing_server_note<S: StoragePort + ?Sized>(
                         "document '{name}' has no server document_id; create via SyncEngine before VFS editing"
                     ))
                 })?;
-            Ok((doc.local_id, server_doc_id, doc_row))
+            Ok(ResolvedServerNote {
+                local_id: doc.local_id.clone(),
+                server_doc_id,
+                matched_name: name,
+                projection: doc,
+                doc_row,
+            })
         }
         None => Err(VfsError::NotFound(format!(
             "note '{clean_name}' not found; creating new documents requires signed SyncEngine creation"
