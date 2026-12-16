@@ -4,12 +4,12 @@ import type {
   ContainerDocumentLinks,
   CopyDocumentToContainerInput,
   CopyDocumentToContainerResult,
+  DocumentsRuntime,
   PurgeDocumentResult,
 } from "../../client";
-import type { DocumentSummary } from "../../data/documents";
+import type { DocumentSummary } from "../../data/documents/documentSummary";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import type { DocumentsWorkflowRuntime } from "../../workflows/documents";
 import { loadEngineDocumentSummary } from "../documents/engineDocumentQueries";
 import { getOrCreateEngineDocumentStore } from "../documents/engineDocumentStore";
 import { probeEngineAttachmentBlobKey } from "../documents/engineDocumentStoreHelpers";
@@ -391,12 +391,11 @@ export function createEngineDocumentLinks(
     rawWorkflowRuntime,
     effectiveOverlay,
   );
-  const legacyLinks = tearleads.containerContents.documentLinks();
   const canMutate = workflowRuntime.infra.dbStatus === "ready";
 
   const resolveDocumentRuntime = (
     containerId: string | null,
-  ): DocumentsWorkflowRuntime => {
+  ): DocumentsRuntime => {
     const raw = tearleads.documents.workflowRuntime(containerId);
     return withEngineWorkflowInfraOverlay(raw, effectiveOverlay);
   };
@@ -435,10 +434,6 @@ export function createEngineDocumentLinks(
       store.updateRuntime(docRuntime);
       return store;
     },
-    organizations: workflowRuntime.organizations,
-    principalPolicies: workflowRuntime.principalPolicies,
-    resolveProjectionUserKey: legacyLinks.resolveProjectionUserKey,
-    resolveTrustedUserIdentity: workflowRuntime.resolveTrustedUserIdentity,
     state: workflowRuntime.state,
     util: workflowRuntime.util,
   };

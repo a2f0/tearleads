@@ -39,12 +39,15 @@ function run(command: string[], cwd: string) {
 }
 
 const smokeTest = `import { expect, test } from "bun:test";
-import { createDocumentSignerDeviceId, Tearleads } from "@tearleads/client-sdk";
+import {
+  createDocumentSignerDeviceId,
+  createEngineRuntimeShell,
+} from "@tearleads/client-sdk";
 import { purgeOpfsSqliteDatabase } from "@tearleads/client-sdk/sqlite";
 import { trustedUserIdentityFromResponse } from "@tearleads/client-sdk/testing";
 
-test("the published package creates a client", () => {
-  const tearleads = new Tearleads();
+test("the published package creates an engine runtime shell", () => {
+  const tearleads = createEngineRuntimeShell();
   expect(tearleads.apiVersion.current).toBeNull();
   expect(createDocumentSignerDeviceId("abc")).toBe("signing-key:abc");
 });
@@ -143,7 +146,10 @@ assert.equal(verify(signature, payload, signingKeys.signingPublicKey), true);
 assert.equal(verify(signature, new Uint8Array([0]), signingKeys.signingPublicKey), false);
 `;
 
-const typecheckSource = `import { Tearleads } from "@tearleads/client-sdk";
+const typecheckSource = `import {
+  createEngineRuntimeShell,
+  type Tearleads,
+} from "@tearleads/client-sdk";
 import {
   type CoLocatedRustEngineCoordinator,
   createBrowserRustEngineCoordinator,
@@ -151,7 +157,7 @@ import {
 } from "@tearleads/client-sdk/sqlite";
 import { createTestTrustedUserIdentity } from "@tearleads/client-sdk/testing";
 
-export const tearleads = new Tearleads();
+export const tearleads: Tearleads = createEngineRuntimeShell();
 export const coordinator: (
   options: CreateBrowserRustEngineCoordinatorOptions,
 ) => CoLocatedRustEngineCoordinator = createBrowserRustEngineCoordinator;
@@ -183,9 +189,12 @@ function consumerTsconfig(
   });
 }
 
-const bundleEntry = `import { registerIdentity, Tearleads } from "@tearleads/client-sdk";
+const bundleEntry = `import {
+  createEngineRuntimeShell,
+  registerIdentity,
+} from "@tearleads/client-sdk";
 import { purgeOpfsSqliteDatabase } from "@tearleads/client-sdk/sqlite";
-console.log(Tearleads, registerIdentity, purgeOpfsSqliteDatabase);
+console.log(createEngineRuntimeShell, registerIdentity, purgeOpfsSqliteDatabase);
 `;
 
 function writeConsumer(projectDir: string, tarball: string) {

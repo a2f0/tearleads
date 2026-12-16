@@ -57,8 +57,6 @@ import type {
   WorkflowRuntimeAuthInput,
   WorkflowRuntimeCryptoInput,
 } from "../../workflows/shared/runtimeInput";
-import type { InternalRuntime } from "../runtime/workflowRuntime";
-import type { Session } from "../session/sessionTypes";
 
 /**
  * Platform-operator lookups. Every call is refused locally unless the session
@@ -157,18 +155,6 @@ export interface RootRuntime {
     readonly apiClient: RootApi;
     readonly auth: WorkflowRuntimeAuthInput;
     readonly crypto: Pick<WorkflowRuntimeCryptoInput, "signingFingerprint">;
-  };
-}
-
-/** The SDK's internal runtime, narrowed to what the root facade observes. */
-export function rootRuntimeOf(
-  runtime: Pick<InternalRuntime, "publicRuntime" | "workflowInput">,
-  session: Pick<Session, "authToken">,
-): RootRuntime {
-  return {
-    authToken: () => session.authToken,
-    subscribe: (listener) => runtime.publicRuntime.subscribe(listener),
-    workflowInput: () => runtime.workflowInput(),
   };
 }
 

@@ -22,7 +22,6 @@ import {
   type ContainerContentsWorkflowRuntimeInput,
   createContainerContentsWorkflowRuntime,
 } from "../../../src/workflows/container-contents/runtime";
-import { containerContentsOrganizationHost } from "../../../src/workflows/organizations/containerContentsHost";
 import { createAuthor } from "../data/containerFixtures";
 import { buildInitialGroupPolicyRequest } from "../data/groupMetadata";
 import { createSuccessorGroupPolicyBundle } from "../data/groupPolicyFixtures";
@@ -33,6 +32,7 @@ import {
 } from "../data/principalPolicyFixtures";
 import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
 import { createSyntheticUserEncryptionKeyTarget } from "../data/userEncryptionKeyFixtures";
+import { containerContentsOrganizationHost } from "./containerContentsOrganizationHost";
 import {
   repairPolicyPages,
   repairProtectionLease,

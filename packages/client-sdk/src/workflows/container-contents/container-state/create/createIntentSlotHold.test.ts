@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
+import { containerContentsOrganizationHost } from "../../../../../test/helpers/workflows/containerContentsOrganizationHost";
 import { withPrincipalPolicies } from "../../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import {
   type ContainerCreateIntentHold,
@@ -14,7 +15,6 @@ import {
   type DomainScope,
 } from "../../../../data/shared/domainScope";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
-import { containerContentsOrganizationHost } from "../../../organizations/containerContentsHost";
 import {
   type ContainerCreateIntentRecord,
   defaultContainerContentsPersistence,

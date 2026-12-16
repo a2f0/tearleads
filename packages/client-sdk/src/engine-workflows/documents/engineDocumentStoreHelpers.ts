@@ -6,17 +6,17 @@ import type {
 import { sha256Hex } from "@tearleads/crypto";
 import type { DocumentAttachmentUpload } from "../../client";
 import {
-  DEFAULT_DOCUMENT_KIND,
-  type DocumentFieldValidationIssue,
-  type DocumentRestoreContent,
-  type StoredDocumentKind,
-} from "../../data/documents";
-import type { EngineClient } from "../../engine";
-import type { DocumentSnapshot } from "../../stores/documents";
-import {
   createBlobByteSource,
   readBlobByteSource,
-} from "../../workflows/blobs";
+} from "../../data/blobs/blobContracts";
+import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
+import type {
+  DocumentFieldValidationIssue,
+  StoredDocumentKind,
+} from "../../data/documents/documentKindTypes";
+import type { DocumentRestoreContent } from "../../data/documents/documentRestore";
+import type { EngineClient } from "../../engine";
+import type { DocumentSnapshot } from "../../stores/documents/types";
 import { parseEngineAccessLevel } from "./engineDocumentQueryMappers";
 
 const LOCAL_ATTACHMENT_BLOB_PREFIX = "blob-local-";

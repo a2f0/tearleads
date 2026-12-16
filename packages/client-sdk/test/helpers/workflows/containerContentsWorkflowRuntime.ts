@@ -3,7 +3,7 @@ import {
   type ContainerContentsWorkflowRuntimeInput,
   createContainerContentsWorkflowRuntime as createRuntimeWithHost,
 } from "../../../src/workflows/container-contents/runtime";
-import { containerContentsOrganizationHost } from "../../../src/workflows/organizations/containerContentsHost";
+import { containerContentsOrganizationHost } from "./containerContentsOrganizationHost";
 
 /**
  * A container-contents runtime bound to the organization workflows, as

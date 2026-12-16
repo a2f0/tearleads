@@ -7,7 +7,6 @@ import { pinPrincipalPolicyCheckpoint } from "../../../../test/helpers/data/prin
 import { principalHistoryEntries } from "../../../data/sqlite/schema/principalHistoryEvidenceSchema";
 import { principalPolicyCheckpoints } from "../../../data/sqlite/schema/principalPolicySchema";
 import { createExecSql } from "../../../data/sqlite/sqlSchema";
-import { buildOrganizationGroupPolicyHistoryPage } from "../../organizations/policyHistory/groupPolicyHistoryPage";
 import { loadRecoveredPrincipalHistoryPage } from "./loadRecoveredPrincipalHistoryPage";
 import { recoverPrincipalPolicyHistory } from "./recoverPrincipalPolicyHistory";
 
@@ -49,30 +48,6 @@ test("history pages cover all versions with authenticated boundary predecessors 
     expect(last.entries.map(({ state }) => state.version)).toEqual([1, 2]);
     expect(last.predecessor).toBeNull();
     expect(last.nextBeforeVersion).toBeNull();
-    const displayPages = [first, second, last].map((page) =>
-      buildOrganizationGroupPolicyHistoryPage({
-        page,
-        groupId: history.expectedHead.principalId,
-        organizationId: f.options.organizationId,
-      }),
-    );
-    expect(
-      displayPages.flatMap(({ entries }) =>
-        entries
-          .filter(({ version }) => version > 1)
-          .flatMap(({ changes }) => changes),
-      ),
-    ).toEqual([]);
-    const member = history.bundle.currentProjection[0];
-    if (!member) throw new Error("Missing unchanged fixture member");
-    expect(displayPages[2]?.entries.at(-1)?.changes).toEqual([
-      {
-        changeType: "added",
-        userId: member.userId,
-        nextRole: "admin",
-        previousRole: null,
-      },
-    ]);
     expect(f.requests).toEqual([]);
     expect(f.options.protection.localKey.some((byte) => byte !== 0)).toBe(true);
   } finally {

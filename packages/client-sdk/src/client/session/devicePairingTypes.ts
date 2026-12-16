@@ -1,5 +1,5 @@
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
-import type { InstallDeviceKey, SessionTwoFactorCode } from "./sessionTypes";
+import type { SessionTwoFactorCode } from "./sessionTypes";
 
 export interface StartDevicePairingOptions {
   /**
@@ -43,20 +43,6 @@ export type FinishDevicePairingOutcome =
       readonly signingFingerprint: string;
     }
   | { readonly status: "unavailable"; readonly reason: string };
-
-export type DevicePairingSessionCommitter = (input: {
-  readonly authentication: {
-    readonly isRoot: boolean;
-    readonly organizationId: string;
-    readonly rootContainerId: string | null;
-    readonly token: string;
-    readonly twoFactorDeviceToken?: string | undefined;
-    readonly userId: string;
-    readonly wsTicket: string;
-  };
-  readonly deviceKey: InstallDeviceKey;
-  readonly rootFingerprint: string;
-}) => Promise<void>;
 
 export interface RecoverWithSeedPhraseOptions {
   /** What this install is, sealed into its new device entry; null for none. */

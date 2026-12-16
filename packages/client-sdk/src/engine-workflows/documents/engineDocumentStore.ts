@@ -1,6 +1,6 @@
 import type { EngineDocumentSessionEdit } from "@tearleads/core/engine-wasm";
 import type { DocumentStore, DocumentsRuntime } from "../../client";
-import type { StoredDocumentKind } from "../../data/documents";
+import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
 import type { EngineClient } from "../../engine";
 import {
   registerEngineDocumentWriteProbe,
@@ -32,6 +32,7 @@ export interface EngineDocumentStore extends DocumentStore {
    * mounted holder releases.
    */
   retainSession: () => () => void;
+  updateRuntime: (runtime: DocumentsRuntime) => void;
 }
 
 export function isEngineDocumentStore(

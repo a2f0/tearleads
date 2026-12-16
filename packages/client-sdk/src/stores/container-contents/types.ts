@@ -7,8 +7,8 @@ import type { ContainerWriterProjectionResponse } from "@tearleads/validators/re
 import type { PurgeOptions } from "../../workflows/container-contents/container-state/purge/purgeProgress";
 import type { ContainerContentsPersistence } from "../../workflows/container-contents/containerPersistence";
 import type { ContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
+import type { ContainerContentsStoreRuntime as ShellContainerContentsStoreRuntime } from "../../workflows/shared/shellRuntimeTypes";
 import type {
-  ContainerContentsStoreRuntime,
   ContainerContentsStoreSyncState,
   RefreshRootLaneOptions,
 } from "./syncAgent/syncAgentTypes";
@@ -233,7 +233,7 @@ export interface ContainerContentsStore {
   ) => ContainerWriterProjectionResponse | null;
   getSnapshot: () => ContainerContentsSnapshot;
   subscribe: (listener: () => void) => () => void;
-  updateRuntime: (runtime: ContainerContentsStoreRuntime) => void;
+  updateRuntime(runtime: ShellContainerContentsStoreRuntime): void;
 }
 
 export interface EnsureSystemContainerOptions {

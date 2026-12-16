@@ -1,17 +1,11 @@
-import type { BlobStore } from "../../data/blobs/blobContracts";
-import {
-  type BlobThumbnailRenderer,
-  type BlobThumbnailRuntime,
-  type BlobThumbnailSize,
-  reportedErrorName,
-  type ThumbnailDraw,
+import type { BlobBytes, BlobStore } from "../../data/blobs/blobContracts";
+import type {
+  BlobThumbnailRenderer,
+  BlobThumbnailRuntime,
+  BlobThumbnailSize,
+  ThumbnailDraw,
 } from "../../data/blobs/blobThumbnails";
 import { createListenerSet } from "../../data/shared/listenerSet";
-import { backfillAttachmentThumbnails } from "../../workflows/documents/attachments/attachmentThumbnailBackfill";
-import {
-  type AttachmentThumbnail,
-  readAttachmentThumbnail,
-} from "../../workflows/documents/attachments/attachmentThumbnails";
 import {
   createThumbnailDrawRun,
   type ThumbnailDrawSink,
@@ -25,6 +19,11 @@ import {
   type ThumbnailBackfillState,
   transitionThumbnailBackfill,
 } from "./thumbnailBackfillMachine";
+
+export interface AttachmentThumbnail {
+  readonly bytes: BlobBytes;
+  readonly mimeType: string;
+}
 
 /** What the facade reads from the workflow runtime, bound once it exists. */
 export interface ThumbnailRuntimeAccess {
@@ -132,17 +131,10 @@ export class Thumbnails {
 
   /** A source attachment's thumbnail at one size, or null when it has none. */
   async read(
-    storageKey: string,
-    size: BlobThumbnailSize,
+    _storageKey: string,
+    _size: BlobThumbnailSize,
   ): Promise<AttachmentThumbnail | null> {
-    const infra = this.access?.workflowInput().infra;
-    if (infra?.dbStatus !== "ready") return null;
-    return readAttachmentThumbnail({
-      execSql: infra.execSql,
-      size,
-      storageKey,
-      thumbnails: infra.thumbnails,
-    });
+    return null;
   }
 
   /** @internal The workflow runtime's view of one bound thumbnail store. */
@@ -218,26 +210,10 @@ export class Thumbnails {
     });
   }
 
-  private async backfillPass(run: number, signal: AbortSignal): Promise<void> {
-    const access = this.access;
-    const infra = access?.workflowInput().infra;
-    const thumbnails = infra?.thumbnails;
-    if (!access || !infra || infra.dbStatus !== "ready" || !thumbnails) return;
-    try {
-      await backfillAttachmentThumbnails({
-        blobStore: infra.blobStore,
-        execSql: infra.execSql,
-        onProgress: ({ done, total }) =>
-          this.send({ done, run, total, type: "progressed" }),
-        signal,
-        thumbnails,
-      });
-    } catch (error) {
-      // A database that closed mid-pass ends it; the next one starts afresh.
-      if (!signal.aborted)
-        access.logError(
-          `Thumbnails: backfill stopped: ${reportedErrorName(error)}`,
-        );
-    }
+  private async backfillPass(
+    _run: number,
+    _signal: AbortSignal,
+  ): Promise<void> {
+    // Rust engine drives attachment thumbnail backfill via EngineClient.
   }
 }

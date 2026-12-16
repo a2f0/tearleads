@@ -5,6 +5,7 @@ import {
   createParentProjection,
   createParentProjectionUserKeyResolver,
 } from "../../../../../test/helpers/data/containerFixtures";
+import { containerContentsOrganizationHost } from "../../../../../test/helpers/workflows/containerContentsOrganizationHost";
 import { createContainerMutationServiceFixture } from "../../../../../test/helpers/workflows/containerMutationServiceFixture";
 import { withPrincipalPolicies } from "../../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { verifyContainerWriterProjection } from "../../../../data/keyingProjectionVerification/container/containerProjectionVerification";
@@ -16,7 +17,6 @@ import {
   childContainerWriterProjectionFromCreatePlan,
 } from "../../../containers/child/create";
 import { containerWriterProjectionFromRotationPlan } from "../../../containers/child/rekey/rekeyProjection";
-import { containerContentsOrganizationHost } from "../../../organizations/containerContentsHost";
 import { defaultContainerContentsPersistence as persistence } from "../../containerPersistence";
 import { persistContainerMetadataStateFromRuntime } from "../../metadata/metadataPersistence";
 import type { RemoteContainer, RemoteContainerHydrationState } from "../types";

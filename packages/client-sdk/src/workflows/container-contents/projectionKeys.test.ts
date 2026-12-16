@@ -5,10 +5,10 @@ import {
   KeyingVerificationError,
 } from "@tearleads/crypto";
 import { createTestTrustedUserIdentity } from "../../../test/helpers/data/trustedUserIdentity";
+import { containerContentsOrganizationHost } from "../../../test/helpers/workflows/containerContentsOrganizationHost";
 import { defaultDocumentProjectorRegistry } from "../../data/documents/documentKinds";
 import { createDomainScope } from "../../data/shared/domainScope";
 import type { TrustedUserIdentity } from "../../data/trustedUserIdentity";
-import { containerContentsOrganizationHost } from "../organizations/containerContentsHost";
 import {
   type ContainerContentsProjectionKeyRuntime,
   createContainerContentsDocumentProjectionUserKeyResolver,

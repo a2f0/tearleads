@@ -1,16 +1,16 @@
 import type { EngineListAllDocumentsOptions } from "@tearleads/core/engine-wasm";
 import type { ContainerDocumentQueries } from "../../client";
-import type { DocumentSummary } from "../../data/documents";
-import type { EngineClient } from "../../engine";
-import {
-  type RecoveryOrganizationQueryInput,
-  type RecoverySummary,
-  syncedContainerDocumentObjectSyncState,
-} from "../../workflows/container-contents";
+import type { DocumentSummary } from "../../data/documents/documentSummary";
 import {
   classifySyncRefusalCode,
   type LocalSyncNotice,
-} from "../../workflows/sync";
+} from "../../data/sync/syncAttention";
+import type { EngineClient } from "../../engine";
+import type {
+  RecoveryOrganizationQueryInput,
+  RecoverySummary,
+} from "../../workflows/container-contents/documentQueries/types";
+import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
 import {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,

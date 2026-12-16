@@ -4,12 +4,12 @@ import type {
   EngineWasmContainerSyncState,
 } from "@tearleads/core/engine-wasm";
 import { isContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import type { ContainerNode } from "../../client";
 import {
   type ContainerDocumentObjectSyncState,
-  type ContainerNode,
   createContainerDocumentObjectSyncState,
-} from "../../client";
-import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents";
+  syncedContainerDocumentObjectSyncState,
+} from "../../workflows/container-contents/syncState";
 import { parseEngineAccessLevel } from "../documents/engineDocumentQueryMappers";
 
 function mapEngineContainerSyncState(

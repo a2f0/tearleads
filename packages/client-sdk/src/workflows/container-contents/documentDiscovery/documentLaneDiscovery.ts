@@ -1,8 +1,5 @@
 import { ContainerSyncWatermarkRepository } from "../../../data/persistence/container-contents/containerSyncWatermarkPersistence";
-import {
-  type DocumentLaneRevalidation,
-  DocumentLaneRevalidationRepository,
-} from "../../../data/persistence/container-contents/documentLaneRevalidationRepository";
+import { DocumentLaneRevalidationRepository } from "../../../data/persistence/container-contents/documentLaneRevalidationRepository";
 import { DocumentDiscoveryEvidenceRepository } from "../../../data/persistence/documents/documentDiscoveryEvidencePersistence";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 
@@ -84,26 +81,4 @@ export function requestDocumentLaneListings(
   containerIds: ReadonlyArray<string>,
 ): Promise<void> {
   return new DocumentLaneRevalidationRepository(execSql).request(containerIds);
-}
-
-export type { DocumentLaneRevalidation } from "../../../data/persistence/container-contents/documentLaneRevalidationRepository";
-
-/**
- * The listings a tree listing still owes these containers' lanes. A listing
- * reads them before its request, so it settles only what was owed before it
- * began.
- */
-export function findOwedDocumentLaneListings(
-  execSql: ExecSql,
-  containerIds: ReadonlyArray<string>,
-): Promise<ReadonlyArray<DocumentLaneRevalidation>> {
-  return new DocumentLaneRevalidationRepository(execSql).find(containerIds);
-}
-
-/** Settles the request a settled listing read before it began. */
-export function settleOwedDocumentLaneListing(
-  execSql: ExecSql,
-  owed: DocumentLaneRevalidation,
-): Promise<void> {
-  return new DocumentLaneRevalidationRepository(execSql).settle(owed);
 }

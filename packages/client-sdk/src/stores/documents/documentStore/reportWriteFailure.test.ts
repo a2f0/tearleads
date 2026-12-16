@@ -2,11 +2,13 @@ import { expect, test } from "bun:test";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { waitFor } from "../../../../test/helpers/data/waitFor";
+import { createEngineRuntimeShell } from "../../../client/runtime/engineRuntimeShell";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
-import { Tearleads } from "../../../Tearleads";
-import type {
-  DocumentsPersistence,
-  ExecSql,
+import type { Tearleads } from "../../../Tearleads";
+import {
+  createDocumentsWorkflowRuntime,
+  type DocumentsPersistence,
+  type ExecSql,
 } from "../../../workflows/documents";
 import type { DocumentsRuntime } from "../types";
 import { noopDocumentStorePersistenceEffects } from "./documentStore.testFixtures";
@@ -40,7 +42,11 @@ async function createWriteFailureStore(
   util?: Partial<DocumentsRuntime["util"]>,
 ): Promise<DocumentStoreState> {
   await sqlDocumentsPersistence.ensureSchema(execSql);
-  const runtime = sdk.documents.workflowRuntime();
+  const runtime = createDocumentsWorkflowRuntime({
+    ...sdk.documents.workflowRuntime(),
+    deleteDocumentPlacements: async () => undefined,
+    resolveTrustedUserIdentity: async () => null,
+  });
   const state = createDocumentStoreState(
     "write-failure-document",
     {
@@ -64,7 +70,7 @@ test.each(["success", "throw", "reject"])(
   async (result) => {
     const database = await createTestExecSql("document-write-failure");
     const reported: unknown[] = [];
-    const sdk = new Tearleads({
+    const sdk = createEngineRuntimeShell({
       logger: {
         log: () => undefined,
         logError: (_message, error) => {
@@ -179,7 +185,7 @@ test.each(["throw", "reject"])(
   "a failing host log cannot break the write chain: %s",
   async (result) => {
     const database = await createTestExecSql(`write-failure-log-${result}`);
-    const sdk = new Tearleads({
+    const sdk = createEngineRuntimeShell({
       logger: { log: () => undefined, logError: () => undefined },
     });
     try {
@@ -266,7 +272,7 @@ test("a text write refused as busy is saved again without another edit", async (
   const database = await createTestExecSql("document-busy-write-retry");
   const reported: unknown[] = [];
   const logged: string[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -296,7 +302,7 @@ test("a text write refused as busy is saved again without another edit", async (
 
 test("a busy retry saves the newest text, never a value a later write replaced", async () => {
   const database = await createTestExecSql("document-busy-write-newest");
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: () => undefined },
   });
   try {
@@ -336,7 +342,7 @@ test("a busy refusal at a write site that does not retry is still reported", () 
 test("a row write refused as busy is saved again without another edit", async () => {
   const database = await createTestExecSql("document-busy-row-retry");
   const reported: unknown[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -388,7 +394,7 @@ test("a guarded busy retry never replaces one that saves every unsaved edit", as
 test("a structured-field write refused as busy is saved again without another edit", async () => {
   const database = await createTestExecSql("document-busy-field-retry");
   const reported: unknown[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {

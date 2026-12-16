@@ -7,10 +7,10 @@ import {
 import { createParentProjection } from "../../../../test/helpers/data/containerFixtures";
 import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
 import { withTestExecSql } from "../../../../test/helpers/data/withTestExecSql";
+import { containerContentsOrganizationHost } from "../../../../test/helpers/workflows/containerContentsOrganizationHost";
 import { withPrincipalPolicies } from "../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { sqlContainerContentsPersistence } from "../../../data/persistence/container-contents/containerContentsPersistence";
 import type { SecurityIncidentContext } from "../../../data/shared/securityIncidents";
-import { containerContentsOrganizationHost } from "../../organizations/containerContentsHost";
 import type { ContainerContentsPersistence } from "../containerPersistence";
 import { verifyRemoteContainerDestination } from "./destination/verifiedDestination";
 import { localOnlyRootState } from "./localRootState.testFixtures";

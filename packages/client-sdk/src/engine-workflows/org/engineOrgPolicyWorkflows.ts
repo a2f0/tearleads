@@ -10,12 +10,10 @@ import {
   DeleteOrganizationGroupRequestSchema,
 } from "@tearleads/validators/request";
 import type { Organizations } from "../../client";
+import { UnreadablePrincipalMutationError } from "../../data/principals/principalMutationJournalRecord";
+import type { AuthoredPrincipalMutation } from "../../data/principals/principalMutationJournalShape";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import {
-  type AuthoredPrincipalMutation,
-  UnreadablePrincipalMutationError,
-} from "../../workflows/organizations";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {

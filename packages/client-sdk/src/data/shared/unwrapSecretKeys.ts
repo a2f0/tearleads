@@ -1,5 +1,4 @@
 import {
-  deriveUserEncryptionKeyPair,
   ML_KEM1024_PUBLIC_KEY_BYTES,
   ML_KEM1024_SECRET_KEY_BYTES,
   type RecipientEntry,
@@ -73,23 +72,6 @@ export function cloneUnwrapSecretKeys(
     }
   }
   return cloned;
-}
-
-/**
- * Derives ML-KEM-1024 secret keys for every held user key epoch, newest first,
- * so current-epoch envelopes open on the first check while historical wraps
- * still open with their predecessor epoch key.
- */
-export function deriveUserEncryptionSecretKeys(
-  keyEpochSecrets: readonly Uint8Array[],
-): Uint8Array[] {
-  const keys: Uint8Array[] = [];
-  for (let index = keyEpochSecrets.length - 1; index >= 0; index -= 1) {
-    const secret = keyEpochSecrets[index];
-    if (!secret) continue;
-    keys.push(deriveUserEncryptionKeyPair(secret).secretKey);
-  }
-  return keys;
 }
 
 const secretKeyFingerprintCache = new WeakMap<Uint8Array, Promise<string>>();

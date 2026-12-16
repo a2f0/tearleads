@@ -1,12 +1,11 @@
-import type { DocumentAttachmentStatus, DocumentsRuntime } from "../../client";
-import {
-  DEFAULT_DOCUMENT_KIND,
-  type StoredDocumentKind,
-} from "../../data/documents";
+import type { DocumentAttachmentStatus } from "../../client";
+import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
+import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
 import type {
   DocumentSnapshot,
   DocumentStoreOpenOptions,
-} from "../../stores/documents";
+} from "../../stores/documents/types";
+import type { DocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes";
 import {
   type EngineDocumentSessionState,
   INITIAL_ENGINE_DOCUMENT_SESSION_STATE,

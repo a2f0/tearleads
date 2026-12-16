@@ -178,23 +178,6 @@ export function denyOrganizationPresentationAccess(
   }
 }
 
-/**
- * Whether the scope's projection is currently denied because the server
- * refused it (as opposed to a local session reset). The flip back to readable
- * after this returns true is the "org access was just restored" edge.
- */
-export function wasOrganizationPresentationAccessDeniedByServer(
-  input: OrganizationPresentationAccessInput,
-  projection: OrganizationPresentationProjection,
-): boolean {
-  const executor = accessExecutorState(input.execSql);
-  const state = projectionState(
-    accessScopeState(executor, input.organizationId, input.requesterUserId),
-    projection,
-  );
-  return state.denied && state.deniedByServer;
-}
-
 export function restoreOrganizationPresentationAccess(
   input: OrganizationPresentationAccessInput,
   attempt: OrganizationPresentationAccessAttempt,

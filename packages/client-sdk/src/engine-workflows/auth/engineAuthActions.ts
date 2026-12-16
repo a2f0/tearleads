@@ -3,10 +3,7 @@ import { KeyingVerificationError } from "@tearleads/crypto";
 import type { SessionTwoFactorCode, UserSession } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import {
-  LegalTermsOutdatedError,
-  type ProvisionedSystemContainerSpec,
-} from "../../workflows/registration";
+import { LegalTermsOutdatedError } from "../../workflows/registration/legalTermsOutdatedError";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
@@ -15,6 +12,7 @@ import {
   readRecordField,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
+import type { ProvisionedSystemContainerSpec } from "../org/defaultProvisionedSystemContainers";
 import { DEFAULT_PROVISIONED_SYSTEM_CONTAINERS } from "../org/defaultProvisionedSystemContainers";
 import {
   dispatchEngineLoginWorkflow,

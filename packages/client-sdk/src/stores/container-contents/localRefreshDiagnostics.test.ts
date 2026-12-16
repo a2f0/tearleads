@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { createContainerContentsWorkflowRuntime } from "../../../test/helpers/workflows/containerContentsWorkflowRuntime";
+import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
 import { DatabaseUnavailableError } from "../../data/sqlite/availability/databaseUnavailable";
-import { Tearleads } from "../../Tearleads";
+import type { Tearleads } from "../../Tearleads";
 import type { ContainerContentsPersistence } from "../../workflows/container-contents/containerPersistence";
 import { ContainerStateMap } from "./containerState/containerStateMap";
 import {
@@ -15,7 +17,7 @@ function createRecordingSdk(input: {
   loggerResult: "reject" | "success" | "throw";
   reported: unknown[];
 }): Tearleads {
-  return new Tearleads({
+  return createEngineRuntimeShell({
     logger: {
       log: (message) => input.logMessages.push(message),
       logError: (_message, error) => {
@@ -34,7 +36,11 @@ function createRefreshState(input: {
   loadContainers: ContainerContentsPersistence["loadContainers"];
   sdk: Tearleads;
 }): LocalContainerRefreshState {
-  const runtime = input.sdk.containerContents.workflowRuntime();
+  const baseRuntime = input.sdk.containerContents.workflowRuntime();
+  const runtime = createContainerContentsWorkflowRuntime({
+    ...baseRuntime,
+    resolveTrustedUserIdentity: async () => null,
+  });
   return {
     containersById: new ContainerStateMap(),
     documentStoresNeedPriming: false,

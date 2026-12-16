@@ -9,6 +9,7 @@ import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { MAX_CONTAINER_PATH_LENGTH } from "@tearleads/validators/util";
 import { createAuthor } from "../../../../../test/helpers/data/documentFixturePrimitives";
 import { createTestTrustedUserIdentityResolver } from "../../../../../test/helpers/data/trustedUserIdentity";
+import { containerContentsOrganizationHost } from "../../../../../test/helpers/workflows/containerContentsOrganizationHost";
 import { withPrincipalPolicies } from "../../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { ContainerPathTooDeepError } from "../../../../data/containers/shared/containerPathLimits";
 import {
@@ -17,7 +18,6 @@ import {
 } from "../../../../data/containers/shared/createIntentHoldMachine";
 import { createDomainScope } from "../../../../data/shared/domainScope";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
-import { containerContentsOrganizationHost } from "../../../organizations/containerContentsHost";
 import {
   type ContainerCreateIntentRecord,
   defaultContainerContentsPersistence,

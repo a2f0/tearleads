@@ -37,6 +37,7 @@ const principalsDataSurface = [
   "principalKeyValidation",
   "principalMutationJournal",
   "principalMutationJournalRecord",
+  "principalMutationJournalShape",
   "principalPolicyCoordinator",
   "principalPolicyCrypto",
   "principalPolicyRecipients",
@@ -112,6 +113,8 @@ export const documentStoreSurface = [
   `${sdk}/data/documents/documentConstants.ts`,
   `${sdk}/data/documents/documentKindRegistry.ts`,
   `${sdk}/data/documents/documentKinds.ts`,
+  `${sdk}/data/documents/documentKindTypes.ts`,
+  `${sdk}/data/documents/documentRestore.ts`,
   `${sdk}/data/documents/documentSummary.ts`,
   `${sdk}/data/documents/documentSync.ts`,
   `${sdk}/data/documents/documentSyncEvents.ts`,
@@ -130,9 +133,11 @@ export const documentStoreSurface = [
   `${sdk}/stores/documents/documentStore/internalRelink.ts`,
   `${sdk}/stores/documents/documentStore/sync/remoteWork.ts`,
   `${sdk}/stores/documents/registry.ts`,
+  `${sdk}/stores/documents/types.ts`,
   `${sdk}/workflows/documents/attachments/attachmentThumbnailBackfill.ts`,
   `${sdk}/workflows/documents/attachments/attachmentThumbnails.ts`,
   `${sdk}/workflows/documents/attachments/thumbnailDrawLog.ts`,
+  `${sdk}/workflows/documents/history/documentHistoryTypes.ts`,
   `${sdk}/workflows/documents/persistence.ts`,
   `${sdk}/workflows/documents/purge/subtreePurgeScope.ts`,
   `${sdk}/workflows/documents/remoteReset/documentRemoteReset.ts`,
@@ -145,40 +150,40 @@ export const documentStoreSurface = [
 
 export const containerContentsClientSurface = [
   `${sdk}/client/containerContents/index.ts`,
-  `${sdk}/client/containerContents/documentDiscovery.ts`,
 ];
 
 export const containerContentsSurface = [
   `${sdk}/stores/container-contents/index.ts`,
   `${sdk}/workflows/container-contents/index.ts`,
   `${sdk}/workflows/container-contents/pendingWrites/index.ts`,
+  `${sdk}/workflows/container-contents/pendingWrites/pendingWritesTypes.ts`,
   `${sdk}/data/persistence/container-contents/containerContentsPersistence.ts`,
   `${sdk}/data/persistence/container-contents/containerPersistence.ts`,
   `${sdk}/data/persistence/container-contents/documentContainerProjectionPersistence.ts`,
   `${sdk}/stores/container-contents/types.ts`,
-  `${sdk}/workflows/container-contents/documentDiscovery/containerDocumentListing.ts`,
   `${sdk}/workflows/container-contents/metadata/containerMetadataDocument.ts`,
-  `${sdk}/workflows/container-contents/recovery/accessRestoration.ts`,
   `${sdk}/workflows/container-contents/remoteHydration/destination/destinationRoleCache.ts`,
   `${sdk}/workflows/container-contents/remoteReset/containerRemoteReset.ts`,
   `${sdk}/workflows/container-contents/syncLane.ts`,
   `${sdk}/workflows/container-contents/attribution/attributionVoids.ts`,
   `${sdk}/workflows/container-contents/attribution/documentAttributionRanges.ts`,
-  `${sdk}/workflows/container-contents/documentDiscovery/documentDiscoveryEvidence.ts`,
-  `${sdk}/workflows/container-contents/documentDiscovery/documentDiscoveryLanes.ts`,
   `${sdk}/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts`,
   `${sdk}/workflows/container-contents/documentDiscovery/documentDiscoveryTypes.ts`,
   `${sdk}/workflows/container-contents/documentQueries/documentStructure.ts`,
   `${sdk}/workflows/container-contents/documentQueries/index.ts`,
+  `${sdk}/workflows/container-contents/documentQueries/types.ts`,
   `${sdk}/workflows/container-contents/info/blobInfo.ts`,
+  `${sdk}/workflows/container-contents/info/blobInfoTypes.ts`,
   `${sdk}/workflows/container-contents/info/containerInfo.ts`,
   `${sdk}/workflows/container-contents/info/documentInfo.ts`,
   `${sdk}/workflows/container-contents/info/documentInfoRemote.ts`,
+  `${sdk}/workflows/container-contents/info/documentInfoTypes.ts`,
   `${sdk}/workflows/container-contents/projectionKeys.ts`,
   `${sdk}/workflows/container-contents/runtime.ts`,
+  `${sdk}/workflows/container-contents/calendar/calendarTypes.ts`,
   `${sdk}/workflows/container-contents/calendar/index.ts`,
   `${sdk}/workflows/container-contents/search/index.ts`,
-  `${sdk}/workflows/container-contents/syncPause/discoveryGuard.ts`,
+  `${sdk}/workflows/container-contents/search/searchTypes.ts`,
   `${sdk}/workflows/container-contents/syncState.ts`,
   `${sdk}/workflows/container-contents/tombstones/documentPurge.ts`,
   `${sdk}/workflows/container-contents/tombstones/documentTombstoneEvidence.ts`,
@@ -222,17 +227,17 @@ export const blobStorageSurface = [
 
 export const organizationClientSurface = [
   `${sdk}/client/organizations/index.ts`,
-  `${sdk}/client/organizations/organizationReadModels.ts`,
-  `${sdk}/client/organizations/recipientAdmission.ts`,
 ];
 
 export const organizationReadModelSurface = [
+  `${sdk}/workflows/organizations/billing.ts`,
   `${sdk}/workflows/organizations/groupShare/index.ts`,
   `${sdk}/workflows/organizations/index.ts`,
   `${sdk}/workflows/organizations/principalPolicy/index.ts`,
+  `${sdk}/workflows/organizations/profiles/organizationProfileMetadata.ts`,
   `${sdk}/workflows/organizations/readModel/index.ts`,
+  `${sdk}/workflows/organizations/readModel/types.ts`,
   `${sdk}/data/persistence/organizations/organizationProvisioningAttemptRepository.ts`,
-  `${sdk}/workflows/organizations/containerContentsHost.ts`,
   `${sdk}/workflows/organizations/groupPolicy/groupPolicyMutationHead.ts`,
   `${sdk}/workflows/organizations/organizationProfile.ts`,
   `${sdk}/workflows/organizations/principalMutations/principalMutationJournalManagement.ts`,
@@ -243,18 +248,10 @@ export const organizationReadModelSurface = [
   `${sdk}/workflows/organizations/groupMetadata/currentGroupMetadataAuthority.ts`,
   `${sdk}/workflows/organizations/groupMetadata/groupMetadataRuntime.ts`,
   `${sdk}/workflows/organizations/groupNames/groupMembershipName.ts`,
-  `${sdk}/workflows/organizations/groupNames/organizationGroupNames.ts`,
   `${sdk}/workflows/organizations/groupPolicy/commitCurrentGroupPolicyMutation.ts`,
   `${sdk}/workflows/organizations/groupPolicy/groupPolicyRequests.ts`,
-  `${sdk}/workflows/organizations/groups/createCurrentOrganizationGroup.ts`,
-  `${sdk}/workflows/organizations/groups/deleteCurrentOrganizationGroup.ts`,
-  `${sdk}/workflows/organizations/memberships/leaveRequestMembersEvidence.ts`,
   `${sdk}/workflows/organizations/memberships/leaveRequestVerification.ts`,
-  `${sdk}/workflows/organizations/memberships/rosterVouchedAdmission.ts`,
-  `${sdk}/workflows/organizations/policyHistory/groupPolicyHistoryPage.ts`,
-  `${sdk}/workflows/organizations/policyHistory/loadPolicyHistoryDetails.ts`,
   `${sdk}/workflows/organizations/principalMutations/runtimeCurrentGroupMutation.ts`,
-  `${sdk}/workflows/organizations/principalMutations/runtimeCurrentOrganizationMutation.ts`,
   `${sdk}/workflows/organizations/readModel/organizationPresentationAccessState.ts`,
   `${sdk}/workflows/organizations/trustedOrganizationUsers.ts`,
 ];
@@ -268,7 +265,6 @@ export const principalPolicySurface = [
   ...principalsWorkflowSurface,
   `${sdk}/data/persistence/principalCurrentAcknowledgementPersistence.ts`,
   `${sdk}/data/persistence/principalMutationJournalRepository.ts`,
-  `${sdk}/data/persistence/principalPolicy/heldOrganizationDirectories.ts`,
   `${sdk}/data/persistence/principalPolicy/principalPolicyBundleRepository.ts`,
   `${sdk}/data/persistence/principalPolicy/principalPolicyPersistence.ts`,
   `${sdk}/data/persistence/principalPolicy/principalPolicyRemoteReset.ts`,
@@ -278,6 +274,7 @@ export const principalPolicySurface = [
 
 export const registrationSurface = [
   `${sdk}/workflows/registration/index.ts`,
+  `${sdk}/workflows/registration/legalTermsOutdatedError.ts`,
   `${sdk}/workflows/registration/organizationProvisioning.ts`,
   `${sdk}/workflows/registration/provisionedStatePrimer.ts`,
 ];
@@ -301,17 +298,19 @@ export const syncCoordinationSurface = [
 ];
 
 export const identitySurface = [
+  `${sdk}/data/trustedUserIdentity/admission.ts`,
   `${sdk}/data/trustedUserIdentity/index.ts`,
   `${sdk}/data/trustedUserIdentity/identityLink.ts`,
+  `${sdk}/data/trustedUserIdentity/trustDomain.ts`,
   `${sdk}/data/trustedUserIdentity/validation.ts`,
 ];
 
 export const identitySessionClientSurface = [
   `${sdk}/client/identity/index.ts`,
   `${sdk}/client/session/engineShellSession.ts`,
-  `${sdk}/client/session/index.ts`,
   `${sdk}/client/session/sessionLifetime.ts`,
   `${sdk}/client/twoFactor/index.ts`,
+  `${sdk}/client/twoFactor/twoFactorTypes.ts`,
   `${sdk}/client/identity/keyPackage.ts`,
   `${sdk}/client/identity/userIdentities.ts`,
   `${sdk}/client/session/installDevice.ts`,
@@ -357,11 +356,13 @@ export const securityIncidentClientSurface = [
 
 export const securityIncidentSurface = [
   `${sdk}/data/shared/securityIncidents.ts`,
-  `${sdk}/data/persistence/securityIncidentPersistence.ts`,
 ];
 
 export const rustEngineClientSurface = [`${sdk}/engine/index.ts`];
-export const rustEngineWorkflowsSurface = [`${sdk}/engine-workflows/index.ts`];
+export const rustEngineWorkflowsSurface = [
+  `${sdk}/engine-workflows/index.ts`,
+  `${sdk}/engine-workflows/org/defaultProvisionedSystemContainers.ts`,
+];
 
 export const runtimeRootSurface = [
   `${sdk}/client/index.ts`,
@@ -369,6 +370,5 @@ export const runtimeRootSurface = [
   `${sdk}/TearleadsOptions.ts`,
   `${sdk}/client/host/`,
   `${sdk}/client/runtime/database.ts`,
-  `${sdk}/client/runtime/workflowRuntime.ts`,
   `${sdk}/index.ts`,
 ];

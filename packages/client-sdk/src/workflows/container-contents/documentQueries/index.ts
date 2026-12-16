@@ -1,9 +1,4 @@
-import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import type { SyncWatermark } from "@tearleads/validators/response";
-import type {
-  DiscoveredDocumentInput,
-  DocumentSummary,
-} from "../../../data/documents/documentSummary";
+import type { DocumentSummary } from "../../../data/documents/documentSummary";
 import { ensureContainerTables } from "../../../data/persistence/container-contents/containerPersistence";
 import {
   ContainerSyncWatermarkRepository,
@@ -23,22 +18,14 @@ import {
 } from "../../../data/persistence/documents/documentsPersistence";
 import { localIntentTables } from "../../../data/sqlite/schema";
 import { type ExecSql, ensureSqlTables } from "../../../data/sqlite/sqlSchema";
-import type { LocalSyncNotice } from "../../../data/sync/syncAttention";
-import type { ContainerDocumentListingRecord } from "../documentDiscovery/documentDiscoveryTypes";
 import {
   listPendingWrites,
-  type PendingWriteQueueItem,
   resetPendingWriteRetryState,
 } from "../pendingWrites";
-import {
-  createFolderRecoveryQueries,
-  type RecoveryFolder,
-  type RecoveryOrganizationQueryInput,
-} from "../recovery/folderRecovery";
+import { createFolderRecoveryQueries } from "../recovery/folderRecovery";
 import {
   getRecoverySummary,
   hasOrphanedDocumentsInRecovery,
-  type RecoverySummary,
 } from "../recovery/recoverySummary";
 import type { ContainerDocumentObjectSyncState } from "../syncState";
 import { hydratedProjectionSql } from "./hydrationSql";
@@ -46,10 +33,7 @@ import {
   getOrphanedDocumentQueryBind,
   getOrphanedDocumentWhereSql,
 } from "./orphanedDocumentSql";
-import {
-  listPendingDownloads,
-  type PendingDownloadQueueItem,
-} from "./pendingDownloads";
+import { listPendingDownloads } from "./pendingDownloads";
 import {
   mapContainerContentsDocumentSummaryRow,
   mapContainerContentsDocumentSyncStateRow,
@@ -68,17 +52,16 @@ import {
   listContainerContentsSqlIdBatches,
 } from "./sql";
 import type {
-  ContainerDocumentLinkInput,
+  ContainerDocumentQueries,
   ContainerDocumentQueriesRuntime,
-  ContainerDocumentSidebarWindow,
-  ContainerDocumentTombstone,
-  ContainerItemSort,
   ContainerItemWindow,
+  ListContainerItemWindowInput,
 } from "./types";
 import { readWindowWithTotal } from "./windowedRead";
 
 export type {
   ContainerDocumentLinkInput,
+  ContainerDocumentQueries,
   ContainerDocumentSidebarRow,
   ContainerDocumentTombstone,
   ContainerItemRow,
@@ -86,97 +69,6 @@ export type {
   ContainerItemSortDirection,
   ContainerItemSortKey,
 } from "./types";
-
-export type { RecoveryFolder, RecoveryOrganizationQueryInput, RecoverySummary };
-
-interface ListContainerItemWindowInput {
-  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
-  /** Null selects the virtual orphaned-documents recovery collection. */
-  containerId: string | null;
-  currentOrganizationId?: string | null | undefined;
-  limit: number;
-  offset: number;
-  sort: ContainerItemSort;
-  visibleForeignSystemContainerNames?: ReadonlyArray<string> | undefined;
-  visibleSystemSlots?: ReadonlyArray<ContainerSystemSlot> | undefined;
-}
-
-export interface ContainerDocumentQueries {
-  /** Read a hydrated linked document by cross-device identity, never a local id. */
-  loadContainerDocumentSummary(input: {
-    containerId: string;
-    documentId: string;
-  }): Promise<DocumentSummary | null>;
-  listRecoveryFolderMoveIds(
-    input: RecoveryOrganizationQueryInput,
-  ): Promise<string[]>;
-  listRecoveryFolders(
-    input: RecoveryOrganizationQueryInput,
-  ): Promise<RecoveryFolder[]>;
-  getRecoverySummary(
-    input: RecoveryOrganizationQueryInput,
-  ): Promise<RecoverySummary>;
-  listLocalSyncNotices(
-    input: RecoveryOrganizationQueryInput,
-  ): Promise<ReadonlyArray<LocalSyncNotice>>;
-  dismissLocalSyncNotice(id: string): Promise<boolean>;
-  discardRecoveryFolder(
-    input: Pick<RecoveryFolder, "containerId" | "organizationId" | "revision">,
-  ): Promise<boolean>;
-  applyContainerDocumentTombstones(
-    tombstones: ReadonlyArray<ContainerDocumentTombstone>,
-  ): Promise<ReadonlyArray<DocumentSummary>>;
-  hasOrphanedDocuments(input: RecoveryOrganizationQueryInput): Promise<boolean>;
-  listContainerDocumentSidebarWindow(input: {
-    accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
-    /** Null selects the virtual orphaned-documents recovery collection. */
-    containerId: string | null;
-    currentOrganizationId?: string | null | undefined;
-    documentKind?: string | undefined;
-    limit: number;
-    offset: number;
-  }): Promise<ContainerDocumentSidebarWindow>;
-  listContainerItemWindow(
-    input: ListContainerItemWindowInput,
-  ): Promise<ContainerItemWindow>;
-  loadDocumentSyncState(
-    localId: string,
-  ): Promise<ContainerDocumentObjectSyncState | null>;
-  loadDocumentSummary(
-    localId: string,
-    options?: { requireHydrated?: boolean },
-  ): Promise<DocumentSummary | null>;
-  loadOrphanedDocumentSummary(input: {
-    accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
-    requireHydrated?: boolean;
-    currentOrganizationId: string | null;
-    localId: string;
-  }): Promise<DocumentSummary | null>;
-  loadContainerDocumentWatermark(
-    containerId: string,
-  ): Promise<SyncWatermark | null>;
-  listLinkedContainerIdsByDocumentIds(
-    documentIds: ReadonlyArray<string>,
-  ): Promise<ReadonlyMap<string, ReadonlyArray<string>>>;
-  listPendingDownloads(): Promise<ReadonlyArray<PendingDownloadQueueItem>>;
-  listPendingWrites(): Promise<ReadonlyArray<PendingWriteQueueItem>>;
-  retryPendingWriteItem(input: {
-    localId: string;
-    namespace: string | null;
-    objectKind: PendingWriteQueueItem["objectKind"];
-  }): Promise<void>;
-  replaceDocumentLinksBatch(
-    inputs: ReadonlyArray<ContainerDocumentLinkInput>,
-  ): Promise<void>;
-  recordContainerDocumentListing(
-    containerId: string,
-    listing: ContainerDocumentListingRecord,
-  ): Promise<void>;
-  upsertDiscoveredDocuments(
-    inputs: ReadonlyArray<DiscoveredDocumentInput>,
-    assertCurrent?: () => void,
-  ): Promise<ReadonlyArray<DocumentSummary>>;
-}
 
 async function listContainerItemWindow(
   execSql: ExecSql,

@@ -3,12 +3,12 @@ import type {
   EngineDocumentSessionSnapshot,
 } from "@tearleads/core/engine-wasm";
 import type { DocumentStore, DocumentsRuntime } from "../../client";
-import type { StoredDocumentKind } from "../../data/documents";
+import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
 import type { EngineClient } from "../../engine";
 import type {
   DocumentMutationOptions,
   DocumentStructuredFieldPatch,
-} from "../../stores/documents";
+} from "../../stores/documents/types";
 import {
   type EngineDocumentOpsContext,
   requestEngineDocumentSync,

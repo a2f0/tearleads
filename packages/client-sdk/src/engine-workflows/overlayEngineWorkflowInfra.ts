@@ -1,4 +1,4 @@
-import type { WorkflowRuntimeInput as RuntimeSnapshot } from "../client/runtime/workflowRuntime";
+import type { WorkflowRuntimeInput as RuntimeSnapshot } from "../workflows/shared/shellRuntimeTypes";
 
 export interface EngineWorkflowInfraOverlay {
   readonly blobStore?: RuntimeSnapshot["infra"]["blobStore"] | undefined;

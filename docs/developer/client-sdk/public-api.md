@@ -253,14 +253,14 @@ mutations still verify current policy. The organization facade exposes
 `readPendingPolicyMutation(organizationId)`,
 `retryPendingPolicyMutation(organizationId)` and `abandonPendingPolicyMutation`,
 whose
-[`AbandonOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/principalMutationRecovery.ts)
+[`AbandonOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts)
 includes the inspected request. Org Manager shows saved work and requires
 confirmation before stopping retries. Unreadable inspection throws
 [`UnreadablePrincipalMutationError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts),
 distinguishing authentication and format failures. Advanced hosts can use
 [`discardUnreadableJournaledPrincipalMutation`](../../../packages/client-sdk/src/workflows/organizations/principalMutations/principalMutationJournalManagement.ts);
 the facade exposes `discardUnreadablePolicyMutation` with
-[`DiscardUnreadableOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/principalMutationRecovery.ts).
+[`DiscardUnreadableOrganizationPolicyMutationInput`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts).
 Both require the inspected opaque record identifier and explicit unknown-outcome
 acknowledgement. They clear only unchanged unreadable bytes, without HTTP or pin
 changes. Org Manager offers the same confirmed discard action. See
@@ -777,14 +777,14 @@ remembered device a host persists with the session. See
 `tearleads.devices` lists, renames, pairs, recovers, and removes the devices of
 the signed-in user's [device chain](../user-device-state.md): `list()` returns
 each active device as a
-[`UserDeviceSummary`](../../../packages/client-sdk/src/client/session/deviceManagement.ts)
+[`UserDeviceSummary`](../../../packages/client-sdk/src/client/session/installDevice.ts)
 (`deviceId`, `addedAt`, `isThisInstall`, `label`, and a `descriptor` of
 `UserDevicePlatform` and operating system, or null), `rename(deviceId, label)`
 returns a
-[`RenameUserDeviceOutcome`](../../../packages/client-sdk/src/client/session/deviceRename.ts),
+[`RenameUserDeviceOutcome`](../../../packages/client-sdk/src/client/session/installDevice.ts),
 `updateDescriptor(deviceId, descriptor)` corrects or clears any active
 device's descriptor and returns an
-[`UpdateUserDeviceDescriptorOutcome`](../../../packages/client-sdk/src/client/session/deviceDescriptorUpdate.ts),
+[`UpdateUserDeviceDescriptorOutcome`](../../../packages/client-sdk/src/client/session/installDevice.ts),
 and `remove(deviceId)` returns a `RemoveUserDeviceOutcome` (`removed` with
 `thisInstall` and optional `personalOrgRotated`, `not_active`, or
 `unavailable`). To approve a new device via public-key pairing, an existing
@@ -792,9 +792,9 @@ signed-in install calls `inspectPairing(rawToken)` and
 `approvePairing(candidate, options)`; the candidate's `reportedDescriptor` is
 what the new device said it is, for the user to confirm or correct as
 `ApproveDevicePairingOptions.descriptor`
-([`DevicePairingCandidate`](../../../packages/client-sdk/src/client/session/devicePairing.ts),
-[`InspectDevicePairingOutcome`](../../../packages/client-sdk/src/client/session/devicePairing.ts),
-[`ApproveDevicePairingOutcome`](../../../packages/client-sdk/src/client/session/devicePairing.ts)).
+([`DevicePairingCandidate`](../../../packages/client-sdk/src/client/session/installDevice.ts),
+[`InspectDevicePairingOutcome`](../../../packages/client-sdk/src/client/session/installDevice.ts),
+[`ApproveDevicePairingOutcome`](../../../packages/client-sdk/src/client/session/installDevice.ts)).
 A new device initiates seedless pairing with `startPairing(options)`, whose
 `StartDevicePairingOptions.descriptor` it seals for the approver,
 `pollPairing(pairingId)`, `finishPairing(pairingId, options)`, and

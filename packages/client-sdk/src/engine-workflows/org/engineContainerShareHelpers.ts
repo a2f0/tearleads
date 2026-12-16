@@ -8,9 +8,9 @@ import {
   type PrincipalPolicyBundleResponse,
   PrincipalPolicyBundleResponseSchema,
 } from "@tearleads/validators/response";
-import { UnverifiedUserIdentityError } from "../../client";
+import { UnverifiedUserIdentityError } from "../../data/trustedUserIdentity/admission";
 import type { EngineClient } from "../../engine";
-import type { ContainerContentsStoreRuntime } from "../../stores/container-contents";
+import type { ContainerContentsStoreRuntime } from "../../workflows/shared/shellRuntimeTypes";
 import {
   buildSyncCredentialsPayload,
   resolveEncryptionSecretKeys,

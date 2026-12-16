@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { createEngineRuntimeShell } from "../../../../client/runtime/engineRuntimeShell";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { DATABASE_BUSY_RUN_LIMIT } from "../../../../data/sqlite/availability/databaseBusyRetry";
-import { Tearleads } from "../../../../Tearleads";
-import type { DocumentsPersistence } from "../../../../workflows/documents";
+import type { Tearleads } from "../../../../Tearleads";
+import {
+  createDocumentsWorkflowRuntime,
+  type DocumentsPersistence,
+} from "../../../../workflows/documents";
 import { noopDocumentStorePersistenceEffects } from "../documentStore.testFixtures";
 import { setDocumentStructuredFields, setDocumentText } from "../mutations";
 import {
@@ -29,7 +33,11 @@ function createColdStore(input: {
   persistence: DocumentsPersistence;
   sdk: Tearleads;
 }) {
-  const runtime = input.sdk.documents.workflowRuntime();
+  const runtime = createDocumentsWorkflowRuntime({
+    ...input.sdk.documents.workflowRuntime(),
+    deleteDocumentPlacements: async () => undefined,
+    resolveTrustedUserIdentity: async () => null,
+  });
   return createDocumentStoreState(
     input.localId,
     {
@@ -48,7 +56,7 @@ test("ensureDocumentStoreReady retries busy refusals during load and creation", 
   const database = await createTestExecSql("init-busy-load-create");
   const reported: unknown[] = [];
   const logged: string[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -97,7 +105,7 @@ test("cold row, text, and structured-field calls succeed after a busy initializa
   const database = await createTestExecSql("init-busy-write-callers");
   const reported: unknown[] = [];
   const logged: string[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -189,7 +197,7 @@ test("exhausted busy initialization returns null from addRow and reports the los
   const database = await createTestExecSql("init-busy-exhausted");
   const reported: unknown[] = [];
   const logged: string[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -242,7 +250,7 @@ test("a store reset during the busy init pause neither clobbers the replacement 
   const database = await createTestExecSql("init-busy-reset-during-pause");
   const reported: unknown[] = [];
   const logged: string[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
@@ -306,7 +314,7 @@ test("a failed initialization after loading clears partial doc and record state"
   const database = await createTestExecSql("init-busy-partial-cleanup");
   const reported: unknown[] = [];
   const logged: string[] = [];
-  const sdk = new Tearleads({
+  const sdk = createEngineRuntimeShell({
     logger: { log: () => undefined, logError: (_m, e) => reported.push(e) },
   });
   try {
