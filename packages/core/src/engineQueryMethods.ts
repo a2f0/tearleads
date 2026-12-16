@@ -219,6 +219,7 @@ function buildQueryMethods<M extends CallMode>(
 }
 
 type SyncProtoQueryMethodKey =
+  | "bootstrapLocalRootContainer"
   | "deleteBlobThumbnail"
   | "getBlobThumbnail"
   | "getDatabaseCharacteristics"
@@ -232,7 +233,6 @@ export function createEngineQueryMethods(
   const b = <A extends readonly unknown[], R>(spec: QueryRpcSpec<A, R>) =>
     bindQuerySpec(spec, callJson, finishSyncRpc);
   return {
-    bootstrapLocalRootContainer: b(s.bootstrapLocalRootContainer),
     dismissLocalSyncNotice: b(s.dismissLocalSyncNotice),
     getBoundUserId: b(s.getBoundUserId),
     listAllDocuments: b(s.listAllDocuments),

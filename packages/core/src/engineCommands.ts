@@ -10,7 +10,6 @@ import {
   decodeRecordedIncident,
 } from "./engineCommandDecoders";
 import type {
-  EngineContainerTombstoneResult,
   EngineDomainMethods,
   EngineRecordSecurityIncidentInput,
 } from "./engineCommandTypes";
@@ -27,13 +26,10 @@ import type {
 } from "./engineSliceTypes";
 import {
   decodeCalendarItems,
-  decodeContainerSummary,
-  decodeContainers,
   decodeDocuments,
   decodeReadDocumentResult,
   decodeSaveDocumentResult,
   decodeStringArray,
-  prop,
   reqBoolean,
   reqNumber,
   reqString,
@@ -45,89 +41,6 @@ type EngineCallJson = (
   method: string,
   params: Record<string, unknown>,
 ) => Record<string, unknown>;
-
-function createContainerMethods(callJson: EngineCallJson) {
-  return {
-    deleteContainers(
-      ids: ReadonlyArray<string>,
-      options?: { readonly force?: boolean },
-    ) {
-      const res = callJson("deleteContainers", {
-        ids: [...ids],
-        ...(options?.force !== undefined ? { force: options.force } : {}),
-      });
-      const rawRetained = prop(res, "retainedSessionIds");
-      return {
-        deletedCount: reqNumber(res, "deletedCount", "deleteContainers"),
-        ...(rawRetained !== undefined && rawRetained !== null
-          ? {
-              retainedSessionIds: decodeStringArray(
-                res,
-                "retainedSessionIds",
-                "deleteContainers.retainedSessionIds",
-              ),
-            }
-          : {}),
-      };
-    },
-    getContainer(id: string) {
-      const res = callJson("getContainer", { id });
-      const raw = prop(res, "container");
-      return raw === null || raw === undefined
-        ? null
-        : decodeContainerSummary(raw);
-    },
-    listChildContainers(parentId: string) {
-      return decodeContainers(callJson("listChildContainers", { parentId }));
-    },
-    listContainers(organizationId?: string) {
-      return decodeContainers(
-        callJson(
-          "listContainers",
-          organizationId !== undefined ? { organizationId } : {},
-        ),
-      );
-    },
-    recordContainerTombstone(
-      containerId: string,
-      reason: "deleted" | "access_revoked",
-      updatedAt?: string,
-    ): EngineContainerTombstoneResult {
-      const res = callJson("recordContainerTombstone", {
-        containerId,
-        reason,
-        ...(updatedAt !== undefined ? { updatedAt } : {}),
-      });
-      const parsedReason = reqString(res, "reason", "recordContainerTombstone");
-      if (parsedReason !== "deleted" && parsedReason !== "access_revoked") {
-        throw new Error(`Invalid tombstone reason: ${parsedReason}`);
-      }
-      return {
-        cleared: reqBoolean(res, "cleared", "recordContainerTombstone"),
-        containerId: reqString(res, "containerId", "recordContainerTombstone"),
-        generation: reqNumber(res, "generation", "recordContainerTombstone"),
-        reason: parsedReason,
-        updatedAt: reqString(res, "updatedAt", "recordContainerTombstone"),
-      };
-    },
-    searchContainers(query: string, limit?: number) {
-      return decodeStringArray(
-        callJson("searchContainers", {
-          query,
-          ...(limit !== undefined ? { limit } : {}),
-        }),
-        "containerIds",
-        "searchContainers",
-      );
-    },
-    upsertContainer(
-      params: Parameters<EngineDomainMethods["upsertContainer"]>[0],
-    ) {
-      const res = callJson("upsertContainer", { ...params });
-      return { id: reqString(res, "id", "upsertContainer") };
-    },
-  };
-}
 
 function createDocumentMethods(
   callJson: EngineCallJson,
@@ -312,14 +225,13 @@ export function createEngineDomainMethods(
   protoTransport: CoreWasmTransport,
 ): EngineDomainMethods & EngineSliceMethods {
   return {
-    ...createContainerMethods(callJson),
     ...createDocumentMethods(callJson, runtimePeerSeed),
     ...createEngineMutationMethods(callJson, runtimePeerSeed),
     ...createEngineQueryMethods(callJson),
     ...createEngineSessionMethods(callJson, runtimePeerSeed),
-    ...createEngineWorkflowMethods(callJson, runtimePeerSeed),
+    ...createEngineWorkflowMethods(callJson),
     ...createOrgAndRuntimeMethods(callJson),
     ...createProjectionQueryMethods(callJson),
-    ...createEngineProtoMethods(protoTransport),
+    ...createEngineProtoMethods(protoTransport, runtimePeerSeed),
   };
 }

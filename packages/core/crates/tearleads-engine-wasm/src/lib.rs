@@ -82,8 +82,12 @@ mod proto_backup;
 #[cfg(feature = "billing")]
 mod proto_billing;
 mod proto_blobs;
+mod proto_containers;
+mod proto_containers_mutations;
+mod proto_containers_recovery;
 /// Stateful binary Protobuf RPC dispatcher (`tearleads.engine.*`).
 pub mod proto_dispatch;
+mod proto_sync_status;
 mod proto_system;
 mod proto_vfs;
 mod remote_secrets;
@@ -154,9 +158,15 @@ mod tests_proto_backup;
 #[cfg(test)]
 mod tests_proto_blobs;
 #[cfg(test)]
+mod tests_proto_containers;
+#[cfg(test)]
+mod tests_proto_containers_delete;
+#[cfg(test)]
 mod tests_proto_dispatch;
 #[cfg(test)]
 mod tests_proto_vfs;
+#[cfg(test)]
+mod tests_proto_vfs_extra;
 #[cfg(test)]
 mod tests_query_edge_cases;
 #[cfg(test)]

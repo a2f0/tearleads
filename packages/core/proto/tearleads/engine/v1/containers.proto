@@ -1,0 +1,358 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/sync_types.proto";
+
+// Stateful container CRUD, tree queries, FTS5 hybrid search, recovery folders,
+// device-first structural mutations, and local/remote delete, purge, and Trash
+// emptying over SQLite, Loro CRDT metadata documents, and the Sans-I/O sync
+// runtime.
+service EngineContainerService {
+  rpc BootstrapLocalRootContainer(BootstrapLocalRootContainerRequest) returns (BootstrapLocalRootContainerResponse);
+  rpc GetContainer(GetContainerRequest) returns (GetContainerResponse);
+  rpc ListContainers(ListContainersRequest) returns (ListContainersResponse);
+  rpc ListChildContainers(ListChildContainersRequest) returns (ListChildContainersResponse);
+  rpc UpsertContainer(UpsertContainerRequest) returns (UpsertContainerResponse);
+  rpc DeleteContainers(DeleteContainersRequest) returns (DeleteContainersResponse);
+  rpc SearchContainers(SearchContainersRequest) returns (SearchContainersResponse);
+  rpc RecordContainerTombstone(RecordContainerTombstoneRequest) returns (RecordContainerTombstoneResponse);
+  rpc SetContainerPrimaryDocument(SetContainerPrimaryDocumentRequest) returns (SetContainerPrimaryDocumentResponse);
+  rpc ListRecoveryFolders(ListRecoveryFoldersRequest) returns (ListRecoveryFoldersResponse);
+  rpc DiscardRecoveryFolder(DiscardRecoveryFolderRequest) returns (DiscardRecoveryFolderResponse);
+  rpc CreateChildContainer(CreateChildContainerRequest) returns (CreateChildContainerResponse);
+  rpc EnsureSystemContainer(EnsureSystemContainerRequest) returns (EnsureSystemContainerResponse);
+  rpc RenameContainer(RenameContainerRequest) returns (RenameContainerResponse);
+  rpc SetContainerIcon(SetContainerIconRequest) returns (SetContainerIconResponse);
+  rpc MoveContainer(MoveContainerRequest) returns (MoveContainerResponse);
+  rpc CancelContainerMove(CancelContainerMoveRequest) returns (CancelContainerMoveResponse);
+  rpc DiscardBlockedContainerCreate(DiscardBlockedContainerCreateRequest) returns (DiscardBlockedContainerCreateResponse);
+  rpc DeleteContainer(DeleteContainerRequest) returns (DeleteContainerResponse);
+  rpc PurgeContainer(PurgeContainerRequest) returns (PurgeContainerResponse);
+  rpc EmptyTrash(EmptyTrashRequest) returns (EmptyTrashResponse);
+}
+
+enum ContainerSyncState {
+  CONTAINER_SYNC_STATE_UNSPECIFIED = 0;
+  CONTAINER_SYNC_STATE_LOCAL_ONLY = 1;
+  CONTAINER_SYNC_STATE_PENDING = 2;
+  CONTAINER_SYNC_STATE_SYNCED = 3;
+  CONTAINER_SYNC_STATE_BLOCKED = 4;
+}
+
+enum ContainerTombstoneReason {
+  CONTAINER_TOMBSTONE_REASON_UNSPECIFIED = 0;
+  CONTAINER_TOMBSTONE_REASON_DELETED = 1;
+  CONTAINER_TOMBSTONE_REASON_ACCESS_REVOKED = 2;
+}
+
+message ContainerSummary {
+  string id = 1;
+  string organization_id = 2;
+  optional string parent_id = 3;
+  optional string metadata_document_id = 4;
+  optional string display_name = 5;
+  optional string icon = 6;
+  optional string system_slot = 7;
+  string effective_access_level = 8;
+  bool root_lane_member = 9;
+  string local_created_at = 10;
+  string local_updated_at = 11;
+  optional string server_created_at = 12;
+  optional string server_updated_at = 13;
+  optional string primary_document_id = 14;
+  ContainerSyncState sync_state = 15;
+}
+
+message ProjectionContainerNode {
+  string id = 1;
+  string organization_id = 2;
+  optional string parent_id = 3;
+  optional string metadata_document_id = 4;
+  optional string system_slot = 5;
+  optional string name = 6;
+  optional string icon = 7;
+  optional string primary_document_id = 8;
+  string effective_access_level = 9;
+  bool root_lane_member = 10;
+  bool metadata_ready = 11;
+}
+
+message RecoveryFolderSummary {
+  string container_id = 1;
+  string organization_id = 2;
+  optional string name = 3;
+  optional string icon = 4;
+  optional string primary_document_id = 5;
+  uint64 pending_update_count = 6;
+  bool has_structural_intent = 7;
+  string revision = 8;
+}
+
+message OrganizationIdFilter {
+  repeated string organization_ids = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message BootstrapLocalRootContainerRequest {
+  optional string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string organization_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string runtime_peer_seed = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message BootstrapLocalRootContainerResponse {
+  string container_id = 1;
+  bool created = 2;
+}
+
+message GetContainerRequest {
+  string id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message GetContainerResponse {
+  optional ContainerSummary container = 1;
+}
+
+message ListContainersRequest {
+  optional string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message ListContainersResponse {
+  repeated ContainerSummary containers = 1;
+}
+
+message ListChildContainersRequest {
+  string parent_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message ListChildContainersResponse {
+  repeated ContainerSummary containers = 1;
+}
+
+message UpsertContainerRequest {
+  string id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string organization_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string parent_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string metadata_document_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string display_name = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string system_slot = 6 [(tearleads.core.v1.require_well_formed) = true];
+  optional string icon = 7 [(tearleads.core.v1.require_well_formed) = true];
+  optional string effective_access_level = 8 [(tearleads.core.v1.require_well_formed) = true];
+  optional bool root_lane_member = 9;
+  optional string local_created_at = 10 [(tearleads.core.v1.require_well_formed) = true];
+  optional string local_updated_at = 11 [(tearleads.core.v1.require_well_formed) = true];
+  optional string server_created_at = 12 [(tearleads.core.v1.require_well_formed) = true];
+  optional string server_updated_at = 13 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message UpsertContainerResponse {
+  string id = 1;
+}
+
+message DeleteContainersRequest {
+  repeated string ids = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bool force = 2;
+}
+
+message DeleteContainersResponse {
+  uint64 deleted_count = 1;
+  repeated string retained_session_ids = 2;
+}
+
+message SearchContainersRequest {
+  string query = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 limit = 2;
+}
+
+message SearchContainersResponse {
+  repeated string container_ids = 1;
+}
+
+message RecordContainerTombstoneRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  ContainerTombstoneReason reason = 2;
+  optional string updated_at = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RecordContainerTombstoneResponse {
+  string container_id = 1;
+  ContainerTombstoneReason reason = 2;
+  int64 generation = 3;
+  bool cleared = 4;
+  string updated_at = 5;
+}
+
+message SetContainerPrimaryDocumentRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SetContainerPrimaryDocumentResponse {
+  ProjectionContainerNode container = 1;
+}
+
+message ListRecoveryFoldersRequest {
+  optional string current_organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  // Present when filtering by explicit accessible organizations (including an
+  // empty list to treat all organizations as inaccessible); omitted to disable
+  // the accessible-organization filter.
+  optional OrganizationIdFilter accessible_organizations = 2;
+}
+
+message ListRecoveryFoldersResponse {
+  repeated RecoveryFolderSummary recovery_folders = 1;
+}
+
+message DiscardRecoveryFolderRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string organization_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string expected_revision = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message DiscardRecoveryFolderResponse {
+  string container_id = 1;
+  bool discarded = 2;
+}
+
+message CreateChildContainerRequest {
+  string parent_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string organization_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string name = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string icon = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string system_slot = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string container_id = 6 [(tearleads.core.v1.require_well_formed) = true];
+  bool defer_remote_sync = 7;
+  bool await_parent_listing = 8;
+  string runtime_peer_seed = 9 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_id = 10 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message CreateChildContainerResponse {
+  ProjectionContainerNode container = 1;
+  bool intent_enqueued = 2;
+}
+
+message EnsureSystemContainerRequest {
+  string parent_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  // May be empty for local-only vaults before organization promotion.
+  string organization_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string system_slot = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string name = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string icon = 5 [(tearleads.core.v1.require_well_formed) = true];
+  bool defer_remote_sync = 6;
+  bool promote_local_only = 7;
+  bool await_parent_listing = 8;
+  string runtime_peer_seed = 9 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_id = 10 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message EnsureSystemContainerResponse {
+  ProjectionContainerNode container = 1;
+  bool created = 2;
+  bool promoted = 3;
+  bool intent_enqueued = 4;
+  bool metadata_updated = 5;
+}
+
+message RenameContainerRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string name = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RenameContainerResponse {
+  ProjectionContainerNode container = 1;
+}
+
+message SetContainerIconRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string icon = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SetContainerIconResponse {
+  ProjectionContainerNode container = 1;
+}
+
+message MoveContainerRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string target_parent_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message MoveContainerResponse {
+  ProjectionContainerNode container = 1;
+  string previous_parent_id = 2;
+  bool moved = 3;
+  bool intent_enqueued = 4;
+}
+
+message CancelContainerMoveRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message CancelContainerMoveResponse {
+  ProjectionContainerNode container = 1;
+  bool cancelled = 2;
+  optional string restored_parent_id = 3;
+}
+
+message DiscardBlockedContainerCreateRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message DiscardBlockedContainerCreateResponse {
+  string container_id = 1;
+  bool discarded = 2;
+}
+
+message LocalDeleteContainerResult {
+  string container_id = 1;
+  bool deleted = 2;
+  optional string deleted_at = 3;
+}
+
+message DeleteContainerRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string required_ancestor_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message DeleteContainerResponse {
+  oneof outcome {
+    LocalDeleteContainerResult local = 1;
+    SyncStatus remote_sync_status = 2;
+  }
+}
+
+message LocalPurgeContainerResult {
+  string root_container_id = 1;
+  uint64 purged_document_count = 2;
+  uint64 unlinked_document_count = 3;
+  repeated string deleted_container_ids = 4;
+}
+
+message PurgeContainerRequest {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message PurgeContainerResponse {
+  oneof outcome {
+    LocalPurgeContainerResult local = 1;
+    SyncStatus remote_sync_status = 2;
+  }
+}
+
+message EmptyTrashRequest {
+  string trash_container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message EmptyTrashResponse {
+  oneof outcome {
+    LocalPurgeContainerResult local = 1;
+    SyncStatus remote_sync_status = 2;
+  }
+}

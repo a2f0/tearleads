@@ -4,7 +4,7 @@ use tearleads_engine::blobs::{BlobError, BlobStorePort};
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::derive_record_peer_id;
 use tearleads_engine::vfs::{
-    VfsAttr as EngineVfsAttr, VfsEntryKind as EngineVfsEntryKind, VfsError, vfs_read_file,
+    VfsAttr as EngineVfsAttr, VfsEntryKind as EngineVfsEntryKind, VfsError, vfs_read_file_bounded,
     vfs_readdir, vfs_stat, vfs_update_note_with_peer_resolver,
 };
 use tearleads_proto::engine::v1::{
@@ -13,7 +13,6 @@ use tearleads_proto::engine::v1::{
     VfsUpdateNoteRequest, VfsUpdateNoteResponse,
 };
 use tearleads_proto::v1::ErrorCode;
-use zeroize::Zeroize as _;
 
 use crate::commands_backup::MAX_BACKUP_ARCHIVE_BYTES;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
@@ -58,6 +57,7 @@ impl<H: EngineHostCallbacks> BlobStorePort for LazyEncryptedBlobStore<'_, H> {
 fn map_vfs_err(err: &VfsError) -> EngineProtoError {
     let code = match err {
         VfsError::NotFound(_) => ErrorCode::NotFound,
+        VfsError::TooLarge(_) => ErrorCode::ResourceExhausted,
         VfsError::Invalid(_)
         | VfsError::ReadOnly(_)
         | VfsError::NotDirectory(_)
@@ -164,18 +164,8 @@ impl<H: EngineHostCallbacks> EngineVfsServiceHandler for EngineDispatchCtx<'_, H
             state: self.state,
             override_enc: override_ref(request.encryption.as_ref()),
         };
-        let mut data =
-            vfs_read_file(&mut storage, &mut blobs, path).map_err(|e| map_vfs_err(&e))?;
-        if data.len() > MAX_BACKUP_ARCHIVE_BYTES {
-            let len = data.len();
-            data.zeroize();
-            return Err(EngineProtoError {
-                code: ErrorCode::ResourceExhausted,
-                message: format!(
-                    "VFS file ({len} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit"
-                ),
-            });
-        }
+        let data = vfs_read_file_bounded(&mut storage, &mut blobs, path, MAX_BACKUP_ARCHIVE_BYTES)
+            .map_err(|e| map_vfs_err(&e))?;
         Ok(VfsReadFileResponse { data })
     }
 

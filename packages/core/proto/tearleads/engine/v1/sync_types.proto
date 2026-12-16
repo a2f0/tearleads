@@ -1,0 +1,222 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+// Shared Sans-I/O sync runtime status, host effect, and workflow result types
+// reused across `EngineContainerService`, `EngineDocumentService`,
+// `EngineSyncService`, and `EngineAuthService`.
+
+enum SyncLifecycle {
+  SYNC_LIFECYCLE_UNSPECIFIED = 0;
+  SYNC_LIFECYCLE_ACTIVE = 1;
+  SYNC_LIFECYCLE_LOGGED_OUT = 2;
+}
+
+enum RealtimeState {
+  REALTIME_STATE_UNSPECIFIED = 0;
+  REALTIME_STATE_DISCONNECTED = 1;
+  REALTIME_STATE_CONNECTING = 2;
+  REALTIME_STATE_AWAITING_TREE = 3;
+  REALTIME_STATE_DECLARING_INITIAL = 4;
+  REALTIME_STATE_ACKNOWLEDGED = 5;
+  REALTIME_STATE_CLOSED = 6;
+}
+
+enum SyncHttpMethod {
+  SYNC_HTTP_METHOD_UNSPECIFIED = 0;
+  SYNC_HTTP_METHOD_GET = 1;
+  SYNC_HTTP_METHOD_POST = 2;
+  SYNC_HTTP_METHOD_PUT = 3;
+  SYNC_HTTP_METHOD_PATCH = 4;
+  SYNC_HTTP_METHOD_DELETE = 5;
+}
+
+enum RemoteWorkflowKind {
+  REMOTE_WORKFLOW_KIND_UNSPECIFIED = 0;
+  REMOTE_WORKFLOW_KIND_REMOTE_CONTAINER_MUTATION = 1;
+  REMOTE_WORKFLOW_KIND_REMOTE_AUTH_WORKFLOW = 2;
+  REMOTE_WORKFLOW_KIND_REMOTE_ORG_WORKFLOW = 3;
+  REMOTE_WORKFLOW_KIND_REMOTE_ROOT_ADMIN = 4;
+  REMOTE_WORKFLOW_KIND_CONTAINER_DELETE_PURGE = 5;
+}
+
+message SyncHttpHeader {
+  string name = 1;
+  string value = 2;
+}
+
+message PendingDocumentSync {
+  string local_id = 1;
+  string document_id = 2;
+}
+
+message OrganizationMembershipSummary {
+  string organization_id = 1;
+  bool is_personal_organization_owner = 2;
+  bool sync_paused = 3;
+  optional string leave_requested_at = 4;
+}
+
+message SendHttpEffect {
+  uint64 request_id = 1;
+  SyncHttpMethod method = 2;
+  string url = 3;
+  repeated SyncHttpHeader headers = 4;
+  // Raw HTTP request body bytes (zero base64 encoding).
+  optional bytes body = 5;
+}
+
+message ConnectWebSocketEffect {
+  string url = 1;
+}
+
+message SendWebSocketEffect {
+  oneof frame {
+    string text = 1;
+    bytes binary = 2;
+  }
+}
+
+message CloseWebSocketEffect {
+  optional uint32 code = 1;
+  optional string reason = 2;
+}
+
+message ScheduleTimerEffect {
+  uint64 timer_id = 1;
+  uint64 delay_ms = 2;
+}
+
+message CancelTimerEffect {
+  uint64 timer_id = 1;
+}
+
+message InvalidateSlicesEffect {
+  repeated string slice_keys = 1;
+}
+
+message HostEffect {
+  oneof effect {
+    SendHttpEffect send_http = 1;
+    ConnectWebSocketEffect connect_web_socket = 2;
+    SendWebSocketEffect send_web_socket = 3;
+    CloseWebSocketEffect close_web_socket = 4;
+    ScheduleTimerEffect schedule_timer = 5;
+    CancelTimerEffect cancel_timer = 6;
+    InvalidateSlicesEffect invalidate_slices = 7;
+  }
+}
+
+message DocumentPullPageSummary {
+  bool has_more = 1;
+  optional string next_cursor = 2;
+  uint64 through_update_count = 3;
+  optional string through_update_id = 4;
+}
+
+message DocumentPullResponse {
+  string document_id = 1;
+  repeated string accepted_outgoing_update_ids = 2;
+  optional string commit_lsn = 3;
+  bool commit_lsn_tracked = 4;
+  // Compact JSON-encoded wire content-key bundle objects.
+  repeated string content_key_bundles_json = 5;
+  DocumentPullPageSummary pull_page = 6;
+  // Compact JSON-encoded wire update objects.
+  repeated string updates_json = 7;
+}
+
+message DocumentPullPageWorkflowResult {
+  uint64 request_id = 1;
+  bool ok = 2;
+  optional DocumentPullResponse response = 3;
+  optional string error = 4;
+}
+
+message PurgeProofFetchWorkflowResult {
+  uint64 request_id = 1;
+  bool ok = 2;
+  string document_id = 3;
+  optional string proof_json = 4;
+  optional string error = 5;
+}
+
+message ContainerProjectionFailure {
+  uint32 status = 1;
+  string code = 2;
+  string error = 3;
+}
+
+message ContainerProjectionEntry {
+  string projection_json = 1;
+  optional string metadata_document_json = 2;
+  optional ContainerProjectionFailure metadata_document_failure = 3;
+}
+
+message ContainerProjectionResultItem {
+  string container_id = 1;
+  oneof item {
+    ContainerProjectionEntry projection = 2;
+    ContainerProjectionFailure failure = 3;
+  }
+}
+
+message ContainerProjectionsQueryWorkflowResult {
+  uint64 request_id = 1;
+  bool ok = 2;
+  repeated ContainerProjectionResultItem results = 3;
+  optional string error = 4;
+}
+
+message DocumentAttachmentsListWorkflowResult {
+  uint64 request_id = 1;
+  bool ok = 2;
+  string document_id = 3;
+  repeated string attachments_json = 4;
+  optional string error = 5;
+}
+
+message RemoteWorkflowResult {
+  RemoteWorkflowKind kind = 1;
+  string operation = 2;
+  optional uint64 request_id = 3;
+  bool ok = 4;
+  optional string data_json = 5;
+  optional bool sensitive_result_available = 6;
+  optional string error = 7;
+  optional uint32 status = 8;
+  optional string error_code = 9;
+  optional bool server_may_have_committed = 10;
+}
+
+message SyncWorkflowResult {
+  oneof result {
+    DocumentPullPageWorkflowResult document_pull_page = 1;
+    PurgeProofFetchWorkflowResult purge_proof_fetch = 2;
+    ContainerProjectionsQueryWorkflowResult container_projections_query = 3;
+    DocumentAttachmentsListWorkflowResult document_attachments_list = 4;
+    RemoteWorkflowResult remote_workflow = 5;
+  }
+}
+
+message SyncStatus {
+  SyncLifecycle lifecycle = 1;
+  bool authenticated = 2;
+  bool credentials_installed = 3;
+  RealtimeState realtime_state = 4;
+  bool tree_ready = 5;
+  bool root_listing_confirmed = 6;
+  uint64 root_listing_confirmed_generation = 7;
+  optional string root_listing_confirmed_at = 8;
+  bool root_refresh_in_progress = 9;
+  bool discovery_http_in_flight = 10;
+  optional string organization_memberships_revision = 11;
+  repeated OrganizationMembershipSummary organization_memberships = 12;
+  optional uint64 pending_http_request_id = 13;
+  optional string primary_attention = 14;
+  map<string, string> last_lane_errors = 15;
+  repeated PendingDocumentSync pending_document_syncs = 16;
+  repeated PendingDocumentSync pending_attachment_syncs = 17;
+  optional SyncWorkflowResult last_workflow_result = 18;
+  repeated HostEffect effects = 19;
+}

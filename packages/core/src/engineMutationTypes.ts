@@ -10,6 +10,7 @@ export interface EngineCreateChildContainerInput {
   readonly containerId?: string;
   readonly deferRemoteSync?: boolean;
   readonly awaitParentListing?: boolean;
+  /** Ignored by engine hosts; the host's configured `runtimePeerSeed` always wins. */
   readonly runtimePeerSeed?: string;
   readonly userId?: string;
 }
@@ -28,6 +29,7 @@ export interface EngineEnsureSystemContainerInput {
   readonly deferRemoteSync?: boolean;
   readonly promoteLocalOnly?: boolean;
   readonly awaitParentListing?: boolean;
+  /** Ignored by engine hosts; the host's configured `runtimePeerSeed` always wins. */
   readonly runtimePeerSeed?: string;
   readonly userId?: string;
 }
@@ -43,6 +45,7 @@ export interface EngineEnsureSystemContainerResult {
 export interface EngineRenameContainerInput {
   readonly containerId: string;
   readonly name: string;
+  /** Ignored by engine hosts; the host's configured `runtimePeerSeed` always wins. */
   readonly runtimePeerSeed?: string;
   readonly userId?: string;
 }
@@ -50,6 +53,7 @@ export interface EngineRenameContainerInput {
 export interface EngineSetContainerIconInput {
   readonly containerId: string;
   readonly icon?: string | null;
+  /** Ignored by engine hosts; the host's configured `runtimePeerSeed` always wins. */
   readonly runtimePeerSeed?: string;
   readonly userId?: string;
 }

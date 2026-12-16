@@ -98,6 +98,8 @@ mod online_sync_mock_server;
 #[cfg(test)]
 mod online_sync_orgs_tests;
 #[cfg(test)]
+mod online_sync_purged_tests;
+#[cfg(test)]
 mod secrets_tests;
 #[cfg(test)]
 mod test_support;

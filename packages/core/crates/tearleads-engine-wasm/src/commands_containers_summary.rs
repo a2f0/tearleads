@@ -16,6 +16,33 @@ use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::commands_query_scope::{sql_placeholders, sql_str, sql_u64};
 use crate::session_state::{ContainerPrimaryDocCache, PrimaryDocCacheLookup};
 
+/// Materialized container sync badge classification shared by JSON and Protobuf encoders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContainerSyncStateKind {
+    LocalOnly,
+    Pending,
+    Synced,
+    Blocked,
+}
+
+impl ContainerSyncStateKind {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::LocalOnly => "local-only",
+            Self::Pending => "pending",
+            Self::Synced => "synced",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
+/// Enriched container summary computed once from SQLite + primary-doc Loro cache.
+pub(crate) struct EnrichedContainerSummary<'a> {
+    pub(crate) record: &'a ContainerRecord,
+    pub(crate) primary_document_id: Option<String>,
+    pub(crate) sync_state: ContainerSyncStateKind,
+}
+
 fn encode_container_summary_with(
     c: &ContainerRecord,
     primary_document_id: Option<&str>,
@@ -186,16 +213,15 @@ fn load_container_batch_meta<S: StoragePort + ?Sized>(
     })
 }
 
-/// Computes `primaryDocumentId` and `syncState` (`"local-only" | "pending" | "synced" | "blocked"`)
-/// for a batch of containers using ID-scoped chunked SQL queries (no full-table
-/// scans), strict SQL error propagation, and a fingerprint-keyed primary-doc
-/// cache to avoid redundant Loro CRDT reconstructions.
+/// Computes `primaryDocumentId` and [`ContainerSyncStateKind`] for a batch of
+/// containers using ID-scoped chunked SQL queries (no full-table scans), strict
+/// SQL error propagation, and a fingerprint-keyed primary-doc cache.
 #[inline(never)]
-pub(crate) fn encode_container_summaries<S: StoragePort + ?Sized>(
+pub(crate) fn build_container_summaries<'a, S: StoragePort + ?Sized>(
     storage: &mut S,
-    containers: &[ContainerRecord],
+    containers: &'a [ContainerRecord],
     cache: &mut ContainerPrimaryDocCache,
-) -> Result<Vec<Value>, (&'static str, String)> {
+) -> Result<Vec<EnrichedContainerSummary<'a>>, (&'static str, String)> {
     if containers.is_empty() {
         return Ok(Vec::new());
     }
@@ -208,7 +234,7 @@ pub(crate) fn encode_container_summaries<S: StoragePort + ?Sized>(
         let tail = batch.tail_stats.get(&c.id);
         let has_history = meta.is_some_and(|m| m.checkpoint_revision.is_some())
             || tail.is_some_and(|(cnt, _)| *cnt > 0);
-        let primary_doc_id = if has_history {
+        let primary_document_id = if has_history {
             let fp = format!(
                 "{}|{}|{}|{}",
                 meta.map_or("", |m| m.snapshot_end_version.as_str()),
@@ -231,28 +257,48 @@ pub(crate) fn encode_container_summaries<S: StoragePort + ?Sized>(
         let has_meta_failure = meta.is_some_and(|m| m.sync_failure);
         let has_remote_backing = c.server_created_at.is_some() || c.metadata_document_id.is_some();
         let sync_state = if batch.blocked_ids.contains(&c.id) || has_meta_failure {
-            "blocked"
+            ContainerSyncStateKind::Blocked
         } else if !has_remote_backing {
             // Unsynced containers without a queued structural intent remain
             // "local-only" even when their local container-metadata CRDT has
             // outbox rows (e.g. device-first system slots created with
             // deferRemoteSync: true before auth promotion).
             if batch.pending_intent_ids.contains(&c.id) {
-                "pending"
+                ContainerSyncStateKind::Pending
             } else {
-                "local-only"
+                ContainerSyncStateKind::LocalOnly
             }
         } else if batch.pending_intent_ids.contains(&c.id) || batch.pending_meta_ids.contains(&c.id)
         {
-            "pending"
+            ContainerSyncStateKind::Pending
         } else {
-            "synced"
+            ContainerSyncStateKind::Synced
         };
-        out.push(encode_container_summary_with(
-            c,
-            primary_doc_id.as_deref(),
+        out.push(EnrichedContainerSummary {
+            record: c,
+            primary_document_id,
             sync_state,
-        ));
+        });
     }
     Ok(out)
+}
+
+/// JSON encoder wrapper over [`build_container_summaries`].
+#[inline(never)]
+pub(crate) fn encode_container_summaries<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    containers: &[ContainerRecord],
+    cache: &mut ContainerPrimaryDocCache,
+) -> Result<Vec<Value>, (&'static str, String)> {
+    let summaries = build_container_summaries(storage, containers, cache)?;
+    Ok(summaries
+        .into_iter()
+        .map(|item| {
+            encode_container_summary_with(
+                item.record,
+                item.primary_document_id.as_deref(),
+                item.sync_state.as_str(),
+            )
+        })
+        .collect())
 }
