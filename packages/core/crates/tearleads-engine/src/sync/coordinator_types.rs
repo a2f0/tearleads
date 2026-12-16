@@ -210,14 +210,18 @@ pub fn load_interest_nodes<S: StoragePort + ?Sized>(
 }
 
 /// Classifies a [`SyncError`] into a user-facing [`SyncRefusalCode`], or `None`
-/// for a transport failure: nothing refused the request, so it is retried
-/// without asking the user to act.
+/// for a transient failure (transport drop, timeout, rate limit, `5xx`, `202`
+/// preparation pending, or `401` awaiting renewal): nothing refused the request
+/// permanently, so it is retried without asking the user to act.
 #[must_use]
 pub fn classify_sync_error(err: &SyncError) -> Option<SyncRefusalCode> {
-    if err.is_transport_failure() {
+    if err.is_transient_failure() {
         return None;
     }
     Some(match err {
+        #[cfg(feature = "billing")]
+        SyncError::PaymentRequired { .. } => SyncRefusalCode::BillingPaused,
+        SyncError::TwoFactorRequired { .. } => SyncRefusalCode::TwoFactorRequired,
         SyncError::HttpStatus {
             status,
             code,

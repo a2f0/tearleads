@@ -15,7 +15,7 @@ use tearleads_client::ports::{
 use crate::blobs::{BlobByteSource, BlobError, BlobStorePort};
 
 use super::SyncError;
-use super::error::{classify_http_error, parse_json_body, parse_retry_after_ms};
+use super::error::{classify_http_error, parse_json_response_body, parse_retry_after_ms};
 use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
 use super::origin::canonical_auth_origin;
@@ -212,7 +212,7 @@ pub fn decode_step_json_response(
 ) -> Result<Value, SyncError> {
     let resp = incoming?;
     if resp.status == 202 {
-        let parsed = parse_json_body(&resp.body)?;
+        let parsed = parse_json_response_body(&resp)?;
         let code = parsed.get("code").and_then(Value::as_str);
         let committed = parsed.get("committed").and_then(Value::as_bool);
         if code == Some("principal_history_preparation_pending") && committed == Some(false) {
@@ -236,7 +236,7 @@ pub fn decode_step_json_response(
         if resp.body.is_empty() {
             return Ok(Value::Null);
         }
-        return parse_json_body(&resp.body);
+        return parse_json_response_body(&resp);
     }
     Err(classify_http_error(&resp))
 }

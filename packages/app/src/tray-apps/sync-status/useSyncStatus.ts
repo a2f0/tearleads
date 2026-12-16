@@ -53,6 +53,8 @@ export interface SyncStatusResult {
   readonly billingBlock: BillingBlockScope | null;
   /** Organizations whose sync is paused on this device. */
   readonly pausedOrganizationCount: number;
+  /** Quiet transient retries persisted past the reconnect grace window. */
+  readonly reconnecting?: boolean | undefined;
   /** Why nothing on this device can sync until the user acts, if so. */
   readonly unavailableReason: SyncUnavailableReason | null;
 }
@@ -104,6 +106,7 @@ function deriveSyncStatusSummary(params: {
   otherOrganizationBillingBlocked: boolean;
   pausedOrganizationCount: number;
   queue: ReturnType<typeof usePendingWriteCount>;
+  reconnecting: boolean;
   syncActive: boolean;
   unavailableReason: SyncUnavailableReason | null;
   writesPaused: boolean;
@@ -117,6 +120,7 @@ function deriveSyncStatusSummary(params: {
     otherOrganizationBillingBlocked,
     pausedOrganizationCount,
     queue,
+    reconnecting,
     syncActive,
     unavailableReason,
     writesPaused,
@@ -130,6 +134,8 @@ function deriveSyncStatusSummary(params: {
     failedWriteCount: queue.failedCount,
     queueReadError: queue.readError,
     failedLaneCount: lanes.failed,
+    online,
+    reconnecting,
     syncActive,
   });
   const title = describeSyncStatus({
@@ -192,14 +198,19 @@ export function useSyncStatus(): SyncStatusResult {
     useSyncStatusRecoveryCounts({ appData, dbReady, documentQueries });
   const queue = usePendingWriteCount(documentQueries, domainScope, dbReady);
   const pausedOrganizationIds = usePausedOrganizationIds();
-  const { lanes, pausedOrganizationCount, syncActive, writesPaused } =
-    useSyncLaneHolds({
-      dbReady,
-      pausedOrganizationIds,
-      domainScope,
-      online,
-      writeOrganizationIds: queue.organizationIds,
-    });
+  const {
+    lanes,
+    pausedOrganizationCount,
+    reconnecting,
+    syncActive,
+    writesPaused,
+  } = useSyncLaneHolds({
+    dbReady,
+    pausedOrganizationIds,
+    domainScope,
+    online,
+    writeOrganizationIds: queue.organizationIds,
+  });
   const billingNeedsAttention = billing.view?.needsAttention ?? false;
   const otherOrganizationBillingBlocked = useOtherBillingBlocked(appData);
   const { status, title } = deriveSyncStatusSummary({
@@ -211,6 +222,7 @@ export function useSyncStatus(): SyncStatusResult {
     otherOrganizationBillingBlocked,
     pausedOrganizationCount,
     queue,
+    reconnecting,
     syncActive,
     unavailableReason,
     writesPaused,
@@ -235,6 +247,7 @@ export function useSyncStatus(): SyncStatusResult {
       lanes,
       billingBlock,
       pausedOrganizationCount,
+      reconnecting,
       unavailableReason,
     }),
     [
@@ -246,6 +259,7 @@ export function useSyncStatus(): SyncStatusResult {
       queue.failedCount,
       queue.twoFactorRequiredCount,
       queueReadFailed,
+      reconnecting,
       recoveryItemCount,
       recoveryNoticeCount,
       status,

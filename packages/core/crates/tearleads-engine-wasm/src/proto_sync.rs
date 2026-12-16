@@ -111,8 +111,14 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             validate_opt_non_empty(request.parent_id.as_deref(), "parentId")?.map(str::to_owned);
         let container_id = validate_opt_non_empty(request.container_id.as_deref(), "containerId")?
             .map(str::to_owned);
-        let rt = request_crawl_core(self.host, self.state, parent_id, container_id)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let rt = request_crawl_core(
+            self.host,
+            self.state,
+            parent_id,
+            container_id,
+            request.reset_backoff,
+        )
+        .map_err(EngineProtoError::from_cmd_err)?;
         let status = Some(encode_sync_status_proto(rt, &[], None));
         self.state.bump_slices(SYNC_LIFECYCLE_SLICES);
         Ok(SyncRequestCrawlResponse { status })

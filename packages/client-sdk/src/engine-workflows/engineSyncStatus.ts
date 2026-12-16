@@ -2,15 +2,17 @@ import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 
 /**
  * Whether sync is failing with nothing for the user to act on: the server could
- * not be reached, and the engine keeps retrying. A refusal sets
- * `primaryAttention` instead.
+ * not be reached, returned a transient error, or the session is renewing, and
+ * the engine keeps retrying. A refusal sets `primaryAttention` instead.
  */
 export function isEngineSyncRetrying(status: EngineWasmSyncStatus): boolean {
   return (
     status.lifecycle === "active" &&
     status.authenticated &&
     status.primaryAttention === null &&
-    Object.keys(status.lastLaneErrors ?? {}).length > 0
+    status.sessionStanding !== "sign_in_required" &&
+    (Object.keys(status.lastLaneErrors ?? {}).length > 0 ||
+      status.sessionStanding === "renewing")
   );
 }
 
@@ -35,7 +37,12 @@ export function isEngineDocumentSyncSettled(
     return false;
   }
   if (documentId === null) {
-    return status.primaryAttention === null && !isEngineSyncRetrying(status);
+    return (
+      status.primaryAttention === null &&
+      status.sessionStanding !== "sign_in_required" &&
+      Object.keys(status.lastLaneErrors ?? {}).length === 0 &&
+      !isEngineSyncRetrying(status)
+    );
   }
   const matches = (entry: {
     readonly documentId: string;

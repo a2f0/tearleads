@@ -309,6 +309,12 @@ export interface EngineWasmSyncMethods {
   syncRequestCrawl(options?: {
     readonly parentId?: string;
     readonly containerId?: string;
+    /**
+     * When `true` on a global crawl (neither `parentId` nor `containerId` set),
+     * clears all lane, WebSocket, and due session-renewal backoffs for an
+     * explicit user retry. Ignored on targeted crawls.
+     */
+    readonly resetBackoff?: boolean;
   }): EngineWasmSyncStatus;
   /**
    * Requests a root parent-lane refresh and tracks settlement via

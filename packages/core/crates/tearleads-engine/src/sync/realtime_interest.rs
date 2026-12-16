@@ -77,6 +77,19 @@ pub enum RealtimeConnectionState {
     Closed,
 }
 
+impl RealtimeConnectionState {
+    pub(super) const fn clear_reconnect_backoff(&mut self) {
+        if let Self::Disconnected {
+            next_reconnect_at_ms,
+            attempts,
+        } = self
+        {
+            *next_reconnect_at_ms = 0;
+            *attempts = 0;
+        }
+    }
+}
+
 /// Closed mutually-exclusive outcome classification of one realtime event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RealtimeOutcomeKind {

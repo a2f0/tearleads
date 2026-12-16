@@ -58,9 +58,9 @@ where
     ) -> Result<(), SyncError> {
         if self.fail_doc_id.as_deref() == Some(document_id) {
             return Err(SyncError::HttpStatus {
-                status: 500,
-                code: Some("transient_failure".to_owned()),
-                message: "boom".to_owned(),
+                status: 400,
+                code: Some("bad_request".to_owned()),
+                message: "rejected".to_owned(),
                 body: None,
                 retry_after_ms: None,
             });
@@ -268,7 +268,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
     assert_eq!(r1.lane_succeeded, Some(true));
     assert_eq!(exec.synced_docs.len(), 0);
 
-    // Tick 2: doc-a fails (HTTP 500) -> enters local backoff & sets primary_attention.
+    // Tick 2: doc-a fails (HTTP 400 refusal) -> enters local backoff & sets primary_attention.
     let r2 = engine
         .step(&mut deps, &mut exec, "2026-04-01T00:00:03Z")
         .unwrap();

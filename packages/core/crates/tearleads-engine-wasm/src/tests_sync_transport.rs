@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 use tearleads_proto::engine::v1::{SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse};
 
+use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::{empty_parent_pages_for_request, upsert_synced_ctr};
@@ -90,8 +91,8 @@ fn refusal_outlives_a_later_transport_failure_until_the_lane_succeeds() {
         &host,
         &mut state,
         request_id,
-        500,
-        &json!({ "error": "boom" }),
+        400,
+        &json!({ "error": "bad request" }),
     );
     assert_eq!(refused["primaryAttention"], "server_rejected");
 
@@ -188,4 +189,180 @@ fn deleting_a_document_forgets_its_failed_lane() {
         .keys()
         .collect();
     assert_eq!(keys, ["realtime:connect"]);
+}
+
+#[test]
+fn transient_http_statuses_and_captive_portal_html_raise_no_attention() {
+    for status in [408_u16, 429, 500, 502, 503, 504, 522] {
+        let (host, mut state, crawl) = start_root_crawl();
+        let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+        let failed = deliver_http_json(
+            &host,
+            &mut state,
+            request_id,
+            status,
+            &json!({ "error": format!("HTTP {status}") }),
+        );
+        assert!(
+            failed["primaryAttention"].is_null(),
+            "status {status} should retry quietly: {failed}"
+        );
+        assert!(
+            !failed["lastLaneErrors"].as_object().unwrap().is_empty(),
+            "status {status} should stay recorded for retrying state"
+        );
+    }
+
+    // Captive portal returning 200 text/html is treated as transient network failure.
+    let (host, mut state, crawl) = start_root_crawl();
+    let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+    let portal = call_ok(
+        &host,
+        &mut state,
+        "syncDeliverHttpResponse",
+        &json!({
+            "requestId": request_id,
+            "status": 200,
+            "headers": [{ "name": "Content-Type", "value": "text/html; charset=utf-8" }],
+            "bodyBase64": tearleads_core::keying::base64::encode_canonical_base64(
+                b"<html><body>Captive Portal</body></html>"
+            ),
+        }),
+    );
+    assert!(portal["primaryAttention"].is_null(), "{portal}");
+    assert!(!portal["lastLaneErrors"].as_object().unwrap().is_empty());
+}
+
+#[test]
+fn unauthorized_sync_response_stays_quiet_without_raising_attention() {
+    let (host, mut state, crawl) = start_root_crawl();
+    let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+    let unauthorized = deliver_http_json(
+        &host,
+        &mut state,
+        request_id,
+        401,
+        &json!({ "code": "unauthorized", "error": "session expired" }),
+    );
+    assert!(
+        unauthorized["primaryAttention"].is_null(),
+        "401 should retry quietly instead of flashing write_access_denied: {unauthorized}"
+    );
+    assert!(
+        !unauthorized["lastLaneErrors"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
+
+    // `401 session_refresh_required` hands off to SessionRenewal quietly without
+    // raising `primaryAttention` (`sign_in_required` here because no device
+    // enrollment is installed in `start_root_crawl`).
+    let (host2, mut state2, crawl2) = start_root_crawl();
+    let (req2, _, _, _) = find_http_effect(&crawl2).unwrap();
+    let refresh = deliver_http_json(
+        &host2,
+        &mut state2,
+        req2,
+        401,
+        &json!({ "code": "session_refresh_required", "error": "session expired" }),
+    );
+    assert!(refresh["primaryAttention"].is_null(), "{refresh}");
+    assert_eq!(refresh["sessionStanding"], "sign_in_required");
+}
+
+#[test]
+fn global_sync_now_clears_all_lane_and_ws_backoffs() {
+    let (host, mut state, _actor) = setup_authed_engine(true);
+    upsert_root(&host, &mut state);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "createChildContainer",
+        &json!({
+            "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Offline",
+            "systemSlot": Value::Null, "runtimePeerSeed": RUNTIME_SEED,
+        }),
+    );
+    // Drop and restore online to start ws-ticket + queued lanes, then fail all
+    // of them so both WS reconnect and every lane (including struct:intents) are
+    // in backoff.
+    let _ = set_online(&host, &mut state, false);
+    let mut status = set_online(&host, &mut state, true);
+    let mut failed_urls = Vec::new();
+    while let Some((_, _, url, _)) = find_http_effect(&status) {
+        failed_urls.push(url);
+        status = fail_transport(&host, &mut state, &status);
+    }
+    assert!(
+        failed_urls.iter().any(|u| u.ends_with("/auth/ws-ticket")),
+        "expected ws-ticket failure, got {failed_urls:?}"
+    );
+    assert!(
+        failed_urls
+            .iter()
+            .any(|u| u.contains("/containers/writer-projections/query")),
+        "expected struct:intents failure, got {failed_urls:?}"
+    );
+    let idle = call_ok(&host, &mut state, "syncStep", &json!({}));
+    assert!(
+        find_http_effect(&idle).is_none(),
+        "both ws and failed lanes should remain in backoff before syncNow: {idle}"
+    );
+
+    // Automated syncRequestCrawl (resetBackoff omitted / false) must NOT defeat
+    // WS reconnect or unrelated failed-lane backoffs (such as struct:intents).
+    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let after_auto = call_ok(&host, &mut state, "syncStep", &json!({}));
+    if let Some((_, _, url, _)) = find_http_effect(&after_auto) {
+        assert!(
+            !url.ends_with("/auth/ws-ticket")
+                && !url.contains("/containers/writer-projections/query"),
+            "default syncRequestCrawl should not clear WS or intent backoff, got {url}"
+        );
+        let _ = fail_transport(&host, &mut state, &after_auto);
+    }
+
+    // Calling syncRequestCrawl with resetBackoff: true (explicit user retry)
+    // must clear WS reconnect backoff and all failed lane backoffs immediately.
+    let crawl = call_ok(
+        &host,
+        &mut state,
+        "syncRequestCrawl",
+        &json!({ "resetBackoff": true }),
+    );
+    let woken = if find_http_effect(&crawl).is_some() {
+        crawl
+    } else {
+        call_ok(&host, &mut state, "syncStep", &json!({}))
+    };
+    let (ticket_id, _, woken_url, _) =
+        find_http_effect(&woken).expect("WS ticket retried immediately");
+    assert!(woken_url.ends_with("/auth/ws-ticket"), "{woken_url}");
+    let after_ticket = deliver_http_json(
+        &host,
+        &mut state,
+        ticket_id,
+        200,
+        &json!({ "ticket": "ws-recovered" }),
+    );
+    let (_, _, lane_url, _) =
+        find_http_effect(&after_ticket).expect("backed-off lane retried immediately");
+    assert!(
+        lane_url.contains("/containers/"),
+        "expected backed-off lane retried immediately, got {lane_url}"
+    );
+    // Confirm every failed lane's backoff was cleared (no future backoff deadline).
+    assert!(
+        state
+            .sync
+            .as_ref()
+            .unwrap()
+            .engine
+            .scheduler()
+            .next_wakeup_ms()
+            .unwrap_or(0)
+            <= host.now_ms(),
+        "syncNow should have cleared every lane backoff"
+    );
 }

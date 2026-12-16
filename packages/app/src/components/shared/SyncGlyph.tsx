@@ -1,4 +1,4 @@
-import { WarningIcon } from "../icons/themedIcons";
+import { WarningIcon, WifiSlashIcon } from "../icons/themedIcons";
 import { classNames } from "./classNames";
 import "./SyncGlyph.css";
 
@@ -13,16 +13,20 @@ export type SyncGlyphTone =
   | "synced"
   | "syncing"
   | "pending"
+  | "offline"
+  | "reconnecting"
   | "blocked"
   | "error"
   | "billing";
 
 /**
- * One sync vocabulary for the whole app: a coloured dot for the passive states
- * (green synced, a green ring while syncing, red unflushed, muted
- * not-yet-known, a muted ring when nothing can sync yet) and a warning glyph
- * for the two that need the user to act. Shared by the footer-tray indicator
- * and the Explorer's per-object badge so both read identically.
+ * One sync vocabulary for the whole app: a coloured dot for passive states
+ * (green synced, a pulsing green ring while syncing, calm blue for queued
+ * local edits, a pulsing muted ring while reconnecting, muted dot while
+ * checking, muted ring when nothing can sync yet), a muted offline icon when
+ * disconnected, and a warning glyph for states that need the user to act.
+ * Shared by the footer-tray indicator and Explorer's per-object badge so both
+ * read identically.
  */
 export function SyncGlyph({
   className,
@@ -45,6 +49,17 @@ export function SyncGlyph({
         focusable={false}
         size={18}
         weight="fill"
+      />
+    );
+  }
+
+  if (tone === "offline") {
+    return (
+      <WifiSlashIcon
+        aria-hidden
+        className={glyphClassName}
+        focusable={false}
+        size={18}
       />
     );
   }
