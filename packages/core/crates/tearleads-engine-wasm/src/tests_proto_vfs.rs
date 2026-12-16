@@ -471,7 +471,7 @@ fn proto_vfs_error_codes_remotely_purged_and_unsaved_session_guard()
     assert_eq!(queued_count(&h)?, queued_before_unsaved);
     let _ = h.state.editing_sessions.close_session("local-note-1");
 
-    // Mark the note RemotelyPurged and prove both VfsStat and VfsUpdateNote fail closed.
+    // Mark the note RemotelyPurged and prove VfsStat reports read-only and VfsUpdateNote fails closed.
     {
         let mut storage = HostStoragePort::new(&h.host);
         let mut rec =

@@ -132,30 +132,29 @@ fn ensure_container_metadata_doc<S: tearleads_client::ports::StoragePort + ?Size
 
 /// Idempotently ensures a local root container (`parent_id IS NULL`, no
 /// `system_slot`) and (for local-only roots) its `container-metadata` document.
-/// Honors explicit `containerId` and `organizationId` (defaulting to `""`).
+/// Honors explicit `container_id` and `organization_id` (defaulting to `""`).
 #[inline(never)]
-pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
+pub(crate) fn bootstrap_local_root_container_core<H: EngineHostCallbacks>(
     host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let explicit_id = opt_str(params, "containerId")?.map(str::to_owned);
-    let explicit_org_id = opt_str(params, "organizationId")?.map(str::to_owned);
-    let explicit_peer_seed = opt_str(params, "runtimePeerSeed")?.map(str::to_owned);
-    let user_id = opt_str(params, "userId")?.map(str::to_owned);
-    let target_org_id = explicit_org_id.as_deref().unwrap_or("");
+    explicit_id: Option<&str>,
+    explicit_org_id: Option<&str>,
+    explicit_peer_seed: Option<&str>,
+    user_id: Option<&str>,
+) -> Result<(String, bool), (&'static str, String)> {
+    let target_org_id = explicit_org_id.unwrap_or("");
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
     let runtime_peer_seed = match explicit_peer_seed {
-        Some(seed) => seed,
+        Some(seed) => seed.to_owned(),
         None => random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?,
     };
-    let candidate_id = match explicit_id.as_ref() {
-        Some(id) => id.clone(),
+    let candidate_id = match explicit_id {
+        Some(id) => id.to_owned(),
         None => random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?,
     };
-    let (container_id, created) = run_in_savepoint(&mut storage, "bootstrap_local_root", |tx| {
-        if let Some(ref req_id) = explicit_id {
+    run_in_savepoint(&mut storage, "bootstrap_local_root", |tx| {
+        if let Some(req_id) = explicit_id {
             if let Some(existing) = get_container(tx, req_id)? {
                 if existing.parent_id.is_some()
                     || existing
@@ -167,8 +166,8 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
                         "container '{req_id}' is not a root container"
                     )));
                 }
-                if let Some(ref req_org) = explicit_org_id
-                    && existing.organization_id != *req_org
+                if let Some(req_org) = explicit_org_id
+                    && existing.organization_id != req_org
                 {
                     return Err(RepoError::InvalidInput(format!(
                         "container '{req_id}' belongs to organization '{}', not '{req_org}'",
@@ -179,7 +178,7 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
                     tx,
                     &existing,
                     &runtime_peer_seed,
-                    user_id.as_deref(),
+                    user_id,
                     &now_iso,
                 )?;
                 return Ok((existing.id, false));
@@ -191,13 +190,7 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
                     && c.system_slot.as_deref().is_none_or(str::is_empty)
                     && c.organization_id == target_org_id
             }) {
-                ensure_container_metadata_doc(
-                    tx,
-                    existing,
-                    &runtime_peer_seed,
-                    user_id.as_deref(),
-                    &now_iso,
-                )?;
+                ensure_container_metadata_doc(tx, existing, &runtime_peer_seed, user_id, &now_iso)?;
                 return Ok((existing.id.clone(), false));
             }
         }
@@ -219,20 +212,33 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
         upsert_container(tx, &record)?;
         let normalized = normalize_document_search_text("/", 512);
         upsert_container_search_entry(tx, &record.id, "/", &normalized)?;
-        ensure_container_metadata_doc(
-            tx,
-            &record,
-            &runtime_peer_seed,
-            user_id.as_deref(),
-            &now_iso,
-        )?;
+        ensure_container_metadata_doc(tx, &record, &runtime_peer_seed, user_id, &now_iso)?;
         Ok((record.id, true))
     })
     .map_err(|e| match e {
         RepoError::InvalidInput(msg) => ("invalid_params", msg),
         other => ("repo_error", other.to_string()),
-    })?;
+    })
+}
 
+/// JSON command wrapper around [`bootstrap_local_root_container_core`].
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let explicit_id = opt_str(params, "containerId")?;
+    let explicit_org_id = opt_str(params, "organizationId")?;
+    let explicit_peer_seed = opt_str(params, "runtimePeerSeed")?;
+    let user_id = opt_str(params, "userId")?;
+    let (container_id, created) = bootstrap_local_root_container_core(
+        host,
+        explicit_id,
+        explicit_org_id,
+        explicit_peer_seed,
+        user_id,
+    )?;
     Ok(json!({
         "containerId": container_id,
         "created": created,

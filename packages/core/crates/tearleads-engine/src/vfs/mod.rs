@@ -416,6 +416,10 @@ pub fn vfs_readdir<S: StoragePort + ?Sized>(
 
 /// Reads the full projected or decrypted attachment bytes of file `path`.
 ///
+/// Terminally purged documents (`DocumentSyncFailure::RemotelyPurged`) remain
+/// intentionally readable here so users can inspect or export preserved local
+/// edits from Recovery while [`vfs_update_note`] refuses further writes.
+///
 /// # Errors
 /// Returns [`VfsError`] if `path` is not a file or an attachment blob is
 /// not hydrated locally, or [`VfsError::Blob`] on decryption/integrity failure.
@@ -424,18 +428,48 @@ pub fn vfs_read_file<S: StoragePort + ?Sized, B: BlobStorePort + ?Sized>(
     blobs: &mut B,
     path: &str,
 ) -> Result<Vec<u8>, VfsError> {
-    match resolve_node(storage, path)? {
-        ResolvedNode::Document { doc, .. } => render_document_bytes(storage, &doc),
+    vfs_read_file_bounded(storage, blobs, path, usize::MAX)
+}
+
+/// Reads the projected or decrypted attachment bytes of file `path`, enforcing
+/// `max_bytes` against projected attachment `byte_length` before decrypting
+/// and against the rendered/decrypted output length before returning.
+///
+/// # Errors
+/// Returns [`VfsError::TooLarge`] when the projected attachment size or final
+/// byte length exceeds `max_bytes`, or any [`VfsError`] from [`vfs_read_file`].
+pub fn vfs_read_file_bounded<S: StoragePort + ?Sized, B: BlobStorePort + ?Sized>(
+    storage: &mut S,
+    blobs: &mut B,
+    path: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, VfsError> {
+    let mut data = match resolve_node(storage, path)? {
+        ResolvedNode::Document { doc, .. } => render_document_bytes(storage, &doc)?,
         ResolvedNode::AttachmentFile { proj, .. } => {
+            let projected_len = u64::try_from(proj.byte_length).unwrap_or(0);
+            if projected_len > u64::try_from(max_bytes).unwrap_or(u64::MAX) {
+                return Err(VfsError::TooLarge(format!(
+                    "VFS attachment '{path}' ({projected_len} bytes) exceeds {max_bytes}-byte limit"
+                )));
+            }
             blobs.read_blob(&proj.storage_key)?.ok_or_else(|| {
                 VfsError::NotFound(format!(
                     "attachment blob '{}' is not hydrated locally",
                     proj.storage_key
                 ))
-            })
+            })?
         }
         ResolvedNode::Root | ResolvedNode::Container(_) | ResolvedNode::AttachmentDir { .. } => {
-            Err(VfsError::IsDirectory(format!("'{path}' is a directory")))
+            return Err(VfsError::IsDirectory(format!("'{path}' is a directory")));
         }
+    };
+    if data.len() > max_bytes {
+        let len = data.len();
+        zeroize::Zeroize::zeroize(&mut data);
+        return Err(VfsError::TooLarge(format!(
+            "VFS file '{path}' ({len} bytes) exceeds {max_bytes}-byte limit"
+        )));
     }
+    Ok(data)
 }

@@ -262,13 +262,17 @@ fn persist_vfs_note_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         )
     })?;
 
-    let materialized_file = list_container_children(storage, container)?
-        .into_iter()
-        .find_map(|(name, child)| match child {
-            ContainerChild::Document { doc: proj, .. } if proj.local_id == resolved.local_id => {
-                Some(name)
-            }
-            _ => None,
+    let materialized_file = list_container_children(storage, container)
+        .ok()
+        .and_then(|children| {
+            children.into_iter().find_map(|(name, child)| match child {
+                ContainerChild::Document { doc: proj, .. }
+                    if proj.local_id == resolved.local_id =>
+                {
+                    Some(name)
+                }
+                _ => None,
+            })
         })
         .unwrap_or_else(|| {
             format!(

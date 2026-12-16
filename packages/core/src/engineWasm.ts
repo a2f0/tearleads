@@ -65,12 +65,18 @@ export {
   BlobInfoSortDirection,
   BlobInfoSortKey,
   BlobThumbnailStatus,
+  ContainerSyncState,
+  ContainerTombstoneReason,
   createAsyncEngineProtoClients,
   createEngineProtoClients,
   type EngineProtoClients,
   OrganizationBillingPhaseKind,
   OrganizationBillingStatus,
   OrganizationBillingSubscriptionSource,
+  RealtimeState,
+  RemoteWorkflowKind,
+  SyncHttpMethod,
+  SyncLifecycle,
   VfsEntryKind,
 } from "./engineProtoClients";
 export type {

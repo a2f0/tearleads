@@ -163,13 +163,18 @@ impl DocumentSyncStepMachine {
             )
             .map_err(|err| SyncError::Protocol(err.to_string()))?;
         }
-        let _ = set_document_sync_failure(
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            &DocumentSyncFailure::None,
-            deps.env.now_iso,
-        )?;
+        let clear_sync_failure = !self.pull_only
+            || list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
+                .is_empty();
+        if clear_sync_failure {
+            let _ = set_document_sync_failure(
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &DocumentSyncFailure::None,
+                deps.env.now_iso,
+            )?;
+        }
         deps.exec
             .insert_verified_doc_projection(self.document_id.clone(), proj.clone());
         deps.exec.stats_mut().incr_document_sync();

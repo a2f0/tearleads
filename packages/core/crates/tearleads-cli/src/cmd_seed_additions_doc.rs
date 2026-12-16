@@ -16,6 +16,7 @@ use tearleads_engine::crdt::{
 use tearleads_engine::seed::document_builder::{
     apply_file_addition_to_doc, apply_note_addition_to_doc,
 };
+use tearleads_engine::sync::DocumentSyncPassOutcome;
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
@@ -56,15 +57,20 @@ pub(crate) fn apply_one_member_task<
             ..
         } => (local_id.as_str(), document_id.as_str()),
     };
-    let _ = session.pull_single_document(
-        store.db_mut(),
-        client,
-        &crypto,
-        rng,
-        local_id,
-        document_id,
-        now_iso,
-    )?;
+    if matches!(
+        session.pull_single_document(
+            store.db_mut(),
+            client,
+            &crypto,
+            rng,
+            local_id,
+            document_id,
+            now_iso,
+        )?,
+        DocumentSyncPassOutcome::TerminallyPurged
+    ) {
+        return Ok(false);
+    }
 
     let peer_id =
         session

@@ -16,6 +16,11 @@ import {
   createEngineProtoClients,
   type EngineProtoClients,
 } from "./engineProtoClients";
+import {
+  createAsyncContainerProtoMethods,
+  createContainerProtoMethods,
+  type EngineProtoContainerMethodKey,
+} from "./engineProtoContainerMethods";
 import type {
   EngineBlobsNeedingThumbnailsResult,
   EngineBlobThumbnailRecord,
@@ -55,6 +60,7 @@ import type {
 
 export type EngineProtoMethodKey =
   | EngineProtoBackupMethodKey
+  | EngineProtoContainerMethodKey
   | "version"
   | "migrateSchema"
   | "getDatabaseCharacteristics"
@@ -258,7 +264,10 @@ function mapBlobsNeedingThumbnails(
 
 function createCoreProtoMethods(
   clients: EngineProtoClients,
-): Omit<EngineProtoDomainMethods, EngineProtoBackupMethodKey> {
+): Omit<
+  EngineProtoDomainMethods,
+  EngineProtoBackupMethodKey | EngineProtoContainerMethodKey
+> {
   return {
     deleteBlob(storageKey) {
       clients.blobs.deleteBlob({ storageKey });
@@ -319,7 +328,10 @@ function createCoreProtoMethods(
 
 function createAsyncCoreProtoMethods(
   clients: AsyncEngineProtoClients,
-): Omit<AsyncEngineProtoDomainMethods, EngineProtoBackupMethodKey> {
+): Omit<
+  AsyncEngineProtoDomainMethods,
+  EngineProtoBackupMethodKey | EngineProtoContainerMethodKey
+> {
   return {
     async deleteBlob(storageKey) {
       await clients.blobs.deleteBlob({ storageKey });
@@ -386,10 +398,12 @@ function createAsyncCoreProtoMethods(
  */
 export function createEngineProtoMethods(
   transport: CoreWasmTransport,
+  runtimePeerSeed: string,
 ): EngineProtoDomainMethods {
   const clients = createEngineProtoClients(transport);
   return {
     ...createBackupProtoMethods(clients),
+    ...createContainerProtoMethods(clients, runtimePeerSeed),
     ...createCoreProtoMethods(clients),
   };
 }
@@ -401,10 +415,12 @@ export function createEngineProtoMethods(
  */
 export function createAsyncEngineProtoMethods(
   transport: CoreAsyncTransport,
+  runtimePeerSeed: string,
 ): AsyncEngineProtoDomainMethods {
   const clients = createAsyncEngineProtoClients(transport);
   return {
     ...createAsyncBackupProtoMethods(clients),
+    ...createAsyncContainerProtoMethods(clients, runtimePeerSeed),
     ...createAsyncCoreProtoMethods(clients),
   };
 }

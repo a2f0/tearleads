@@ -144,6 +144,13 @@ zeroize_on_drop! {
     engine::v1::FinishBackupRestoreRequest => [password],
     engine::v1::VfsReadFileResponse => [data],
     engine::v1::VfsUpdateNoteRequest => [content_utf8, runtime_peer_seed],
+    engine::v1::BootstrapLocalRootContainerRequest => [runtime_peer_seed],
+    engine::v1::SetContainerPrimaryDocumentRequest => [runtime_peer_seed],
+    engine::v1::CreateChildContainerRequest => [runtime_peer_seed],
+    engine::v1::EnsureSystemContainerRequest => [runtime_peer_seed],
+    engine::v1::RenameContainerRequest => [runtime_peer_seed],
+    engine::v1::SetContainerIconRequest => [runtime_peer_seed],
+    engine::v1::RemoteWorkflowResult => [data_json],
 }
 
 impl Drop for v1::RpcResponse {
@@ -168,6 +175,27 @@ impl Drop for engine::v1::ReadBlobResponse {
     fn drop(&mut self) {
         if let Some(data) = &mut self.data {
             data.zeroize();
+        }
+    }
+}
+
+impl Drop for engine::v1::SendHttpEffect {
+    fn drop(&mut self) {
+        if let Some(body) = &mut self.body {
+            body.zeroize();
+        }
+        for header in &mut self.headers {
+            header.value.zeroize();
+        }
+    }
+}
+
+impl Drop for engine::v1::SendWebSocketEffect {
+    fn drop(&mut self) {
+        match &mut self.frame {
+            Some(engine::v1::send_web_socket_effect::Frame::Text(text)) => text.zeroize(),
+            Some(engine::v1::send_web_socket_effect::Frame::Binary(bytes)) => bytes.zeroize(),
+            None => {}
         }
     }
 }

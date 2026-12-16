@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -11,13 +12,14 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
-    delete_container_on_server, delete_local_only_container, ensure_container_locally_empty,
-    purge_container_tree_local, purge_container_tree_remote, purge_local_document_rows,
-    purge_requires_remote_sync,
+    PurgeContainerOutcome as EnginePurgeContainerOutcome, delete_container_on_server,
+    delete_local_only_container, ensure_container_locally_empty, purge_container_tree_local,
+    purge_container_tree_remote, purge_local_document_rows, purge_requires_remote_sync,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
 use crate::commands::{opt_str, req_str};
+use crate::commands_remote::RemoteTapeRawOutput;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
@@ -203,14 +205,34 @@ pub(crate) fn on_remote_container_delete_purge_committed(
     rt.primary_doc_cache_dirty = true;
 }
 
-fn start_delete_purge_tape<H: EngineHostCallbacks>(
+/// Typed outcome for `deleteContainer` shared by Protobuf and JSON handlers.
+pub(crate) enum DeleteContainerOutcome {
+    Local {
+        container_id: String,
+    },
+    Remote {
+        effects: Vec<HostEffect>,
+        workflow: Option<Value>,
+    },
+}
+
+/// Typed outcome for `purgeContainer` / `emptyTrash` shared by Protobuf and JSON handlers.
+pub(crate) enum PurgeContainerOutcome {
+    Local(EnginePurgeContainerOutcome),
+    Remote {
+        effects: Vec<HostEffect>,
+        workflow: Option<Value>,
+    },
+}
+
+fn start_delete_purge_tape_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     spec: ContainerDeletePurgeSpec,
     require_creds: bool,
     label: &str,
     now_ms: u64,
-) -> Result<Value, (&'static str, String)> {
+) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
     let rt = state.sync.as_mut().ok_or_else(|| {
         (
             "sync_not_initialized",
@@ -225,7 +247,7 @@ fn start_delete_purge_tape<H: EngineHostCallbacks>(
             ),
         ));
     }
-    let status = rt.start_remote_tape(
+    let result = rt.start_remote_tape_raw(
         host,
         RemoteTapeSpec::ContainerDeletePurge(Box::new(spec)),
         true,
@@ -236,17 +258,61 @@ fn start_delete_purge_tape<H: EngineHostCallbacks>(
     if rt.take_primary_doc_cache_dirty() {
         state.primary_doc_cache.clear();
     }
-    Ok(json!({ "mode": "remote", "syncStatus": status }))
+    Ok(result)
+}
+
+fn ensure_container_intents_idle(
+    state: &WasmEngineState,
+    container_id: &str,
+    action: &str,
+) -> Result<(), (&'static str, String)> {
+    crate::commands_container_mutations::ensure_intent_not_in_flight(
+        state,
+        tearleads_client::repos::intents::LocalIntentLane::ContainerCreate,
+        container_id,
+        "container_create_in_flight",
+        action,
+    )?;
+    crate::commands_container_mutations::ensure_intent_not_in_flight(
+        state,
+        tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
+        container_id,
+        "container_move_in_flight",
+        action,
+    )
+}
+
+pub(crate) fn remote_mode_status_json(
+    state: &WasmEngineState,
+    effects: &[HostEffect],
+    workflow: Option<&Value>,
+) -> Value {
+    let status = state.sync.as_ref().map_or(Value::Null, |rt| {
+        rt.status_json_with_workflow(effects, workflow)
+    });
+    json!({ "mode": "remote", "syncStatus": status })
+}
+
+fn start_delete_purge_tape<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    spec: ContainerDeletePurgeSpec,
+    require_creds: bool,
+    label: &str,
+    now_ms: u64,
+) -> Result<Value, (&'static str, String)> {
+    let (effects, workflow) =
+        start_delete_purge_tape_raw(host, state, spec, require_creds, label, now_ms)?;
+    Ok(remote_mode_status_json(state, &effects, workflow.as_ref()))
 }
 
 #[inline(never)]
-pub(crate) fn cmd_delete_container<H: EngineHostCallbacks>(
+pub(crate) fn delete_container_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let container_id = req_str(params, "containerId")?;
-    let required_ancestor_id = opt_str(params, "requiredAncestorId")?.map(str::to_owned);
+    container_id: &str,
+    required_ancestor_id: Option<String>,
+) -> Result<DeleteContainerOutcome, (&'static str, String)> {
     let container = {
         let mut storage = HostStoragePort::new(host);
         get_container(&mut storage, container_id)
@@ -254,20 +320,7 @@ pub(crate) fn cmd_delete_container<H: EngineHostCallbacks>(
             .ok_or_else(|| ("not_found", format!("container '{container_id}' not found")))?
     };
     if container.server_created_at.is_none() {
-        crate::commands_container_mutations::ensure_intent_not_in_flight(
-            state,
-            tearleads_client::repos::intents::LocalIntentLane::ContainerCreate,
-            container_id,
-            "container_create_in_flight",
-            "delete",
-        )?;
-        crate::commands_container_mutations::ensure_intent_not_in_flight(
-            state,
-            tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
-            container_id,
-            "container_move_in_flight",
-            "delete",
-        )?;
+        ensure_container_intents_idle(state, container_id, "delete")?;
         let mut storage = HostStoragePort::new(host);
         let out = delete_local_only_container(&mut storage, container_id)
             .map_err(|e| ("invalid_input", e.to_string()))?;
@@ -277,12 +330,9 @@ pub(crate) fn cmd_delete_container<H: EngineHostCallbacks>(
             ids.insert(container_id.to_owned());
             rt.engine.drop_container_lanes(&ids);
         }
-        return Ok(json!({
-            "mode": "local",
-            "containerId": out.container_id,
-            "deleted": true,
-            "deletedAt": null,
-        }));
+        return Ok(DeleteContainerOutcome::Local {
+            container_id: out.container_id,
+        });
     }
     {
         let mut storage = HostStoragePort::new(host);
@@ -290,7 +340,7 @@ pub(crate) fn cmd_delete_container<H: EngineHostCallbacks>(
             .map_err(|e| ("invalid_input", e.to_string()))?;
     }
     let now_ms = host.now_ms();
-    start_delete_purge_tape(
+    let (effects, workflow) = start_delete_purge_tape_raw(
         host,
         state,
         ContainerDeletePurgeSpec::Delete {
@@ -300,35 +350,16 @@ pub(crate) fn cmd_delete_container<H: EngineHostCallbacks>(
         false,
         "deleteContainer",
         now_ms,
-    )
+    )?;
+    Ok(DeleteContainerOutcome::Remote { effects, workflow })
 }
 
-#[inline(never)]
-pub(crate) fn cmd_purge_container<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let container_id = req_str(params, "containerId")?;
-    run_purge_or_empty_trash(host, state, container_id, false)
-}
-
-#[inline(never)]
-pub(crate) fn cmd_empty_trash<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let trash_container_id = req_str(params, "trashContainerId")?;
-    run_purge_or_empty_trash(host, state, trash_container_id, true)
-}
-
-fn run_purge_or_empty_trash<H: EngineHostCallbacks>(
+pub(crate) fn purge_or_empty_trash_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     root_id: &str,
     keep_root: bool,
-) -> Result<Value, (&'static str, String)> {
+) -> Result<PurgeContainerOutcome, (&'static str, String)> {
     let needs_remote = {
         let mut storage = HostStoragePort::new(host);
         purge_requires_remote_sync(&mut storage, root_id, keep_root)
@@ -349,20 +380,7 @@ fn run_purge_or_empty_trash<H: EngineHostCallbacks>(
             .collect()
         };
         for cid in &to_delete_ids {
-            crate::commands_container_mutations::ensure_intent_not_in_flight(
-                state,
-                tearleads_client::repos::intents::LocalIntentLane::ContainerCreate,
-                cid,
-                "container_create_in_flight",
-                "purge",
-            )?;
-            crate::commands_container_mutations::ensure_intent_not_in_flight(
-                state,
-                tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
-                cid,
-                "container_move_in_flight",
-                "purge",
-            )?;
+            ensure_container_intents_idle(state, cid, "purge")?;
         }
         let mut storage = HostStoragePort::new(host);
         let out = purge_container_tree_local(&mut storage, root_id, keep_root)
@@ -374,13 +392,7 @@ fn run_purge_or_empty_trash<H: EngineHostCallbacks>(
             );
             rt.engine.drop_container_lanes(&ids);
         }
-        return Ok(json!({
-            "mode": "local",
-            "rootContainerId": out.root_container_id,
-            "purgedDocumentCount": out.purged_document_count,
-            "unlinkedDocumentCount": out.unlinked_document_count,
-            "deletedContainerIds": out.deleted_container_ids,
-        }));
+        return Ok(PurgeContainerOutcome::Local(out));
     }
     let now_ms = host.now_ms();
     let spec = if keep_root {
@@ -392,7 +404,9 @@ fn run_purge_or_empty_trash<H: EngineHostCallbacks>(
             container_id: root_id.to_owned(),
         }
     };
-    start_delete_purge_tape(host, state, spec, true, "purge/emptyTrash", now_ms)
+    let (effects, workflow) =
+        start_delete_purge_tape_raw(host, state, spec, true, "purge/emptyTrash", now_ms)?;
+    Ok(PurgeContainerOutcome::Remote { effects, workflow })
 }
 
 #[inline(never)]

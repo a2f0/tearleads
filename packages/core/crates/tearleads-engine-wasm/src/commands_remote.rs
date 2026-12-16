@@ -142,6 +142,8 @@ pub(crate) fn cmd_remote_root_admin<H: EngineHostCallbacks>(
     start_tape_cmd(host, state, params, spec, true)
 }
 
+pub(crate) type RemoteTapeRawOutput = (Vec<HostEffect>, Option<Value>);
+
 impl WasmSyncRuntime {
     pub(crate) fn ensure_remote_slot(
         &self,
@@ -177,7 +179,7 @@ impl WasmSyncRuntime {
         Ok(client)
     }
 
-    pub(crate) fn start_remote_tape<H: EngineHostCallbacks>(
+    pub(crate) fn start_remote_tape_raw<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         spec: RemoteTapeSpec,
@@ -185,7 +187,7 @@ impl WasmSyncRuntime {
         now_ms: u64,
         now_iso: String,
         claim_token_digest: Option<[u8; 32]>,
-    ) -> Result<Value, (&'static str, String)> {
+    ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
         self.ensure_remote_slot(requires_session)?;
         let kind = spec.workflow_kind();
         let operation = spec.operation_name();
@@ -222,7 +224,9 @@ impl WasmSyncRuntime {
                     initial_held_citations,
                     spec,
                 }));
-                Ok(self.emit_remote_http(op, request))
+                let mut effects = Vec::new();
+                self.schedule_remote_http(op, request, &mut effects);
+                Ok((effects, None))
             }
             RemoteStepOutcome::Diverged {
                 message,
@@ -235,7 +239,7 @@ impl WasmSyncRuntime {
                     &message,
                     server_may_have_committed,
                 );
-                Ok(self.status_json_with_workflow(&[], Some(&wf)))
+                Ok((Vec::new(), Some(wf)))
             }
             RemoteStepOutcome::Finished {
                 ok,
@@ -255,9 +259,29 @@ impl WasmSyncRuntime {
                     ok,
                     payload,
                 );
-                Ok(self.status_json_with_workflow(&effects, Some(&wf)))
+                Ok((effects, Some(wf)))
             }
         }
+    }
+
+    pub(crate) fn start_remote_tape<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        spec: RemoteTapeSpec,
+        requires_session: bool,
+        now_ms: u64,
+        now_iso: String,
+        claim_token_digest: Option<[u8; 32]>,
+    ) -> Result<Value, (&'static str, String)> {
+        let (effects, workflow) = self.start_remote_tape_raw(
+            host,
+            spec,
+            requires_session,
+            now_ms,
+            now_iso,
+            claim_token_digest,
+        )?;
+        Ok(self.status_json_with_workflow(&effects, workflow.as_ref()))
     }
 
     pub(crate) fn schedule_remote_http(

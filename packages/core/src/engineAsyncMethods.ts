@@ -442,6 +442,8 @@ export function createAsyncEngineHost(
     ...createAsyncWorkflowMethods(callJson, peerSeed),
     ...createAsyncProjectionAndOrgMethods(callJson),
     ...createAsyncSyncMethods(callJson, peerSeed),
-    ...(protoTransport ? createAsyncEngineProtoMethods(protoTransport) : {}),
+    ...(protoTransport
+      ? createAsyncEngineProtoMethods(protoTransport, peerSeed)
+      : {}),
   };
 }

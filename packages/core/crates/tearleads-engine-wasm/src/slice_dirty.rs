@@ -2,6 +2,7 @@
 //! canonical `ViewModel` slices for `tearleads-engine-wasm`.
 
 use serde_json::Value;
+use tearleads_client::execution::HostEffect;
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_projection::dirty_slices_for_projection_command;
@@ -28,6 +29,28 @@ fn expand_legacy_key(raw_key: &str, out: &mut Vec<SliceId>) {
         ]),
         "blobs" => out.extend([SliceId::DocumentSession, SliceId::SystemMonitor]),
         _ => {}
+    }
+}
+
+/// Extracts dirty [`SliceId`] values from [`HostEffect::InvalidateSlices`]
+/// items without allocating JSON.
+pub(crate) fn push_host_effect_slices(effects: &[HostEffect], out: &mut Vec<SliceId>) {
+    for eff in effects {
+        let HostEffect::InvalidateSlices { slice_keys } = eff else {
+            continue;
+        };
+        let mut has_canonical = false;
+        for raw_key in slice_keys {
+            if let Some(slice) = SliceId::parse_key(raw_key) {
+                has_canonical = true;
+                out.push(slice);
+            }
+        }
+        if !has_canonical {
+            for raw_key in slice_keys {
+                expand_legacy_key(raw_key, out);
+            }
+        }
     }
 }
 

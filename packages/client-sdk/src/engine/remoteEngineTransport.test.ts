@@ -463,7 +463,11 @@ describe.if(hasNative)(
             organizationId: "org-proto",
           },
         });
-        expect(jsonMethods).toEqual(["upsertContainer"]);
+        expect(jsonMethods).toEqual([]);
+        expect(protoCalls).toBeGreaterThanOrEqual(5);
+
+        await client.dispatch({ method: "listContacts" });
+        expect(jsonMethods).toEqual(["listContacts"]);
       } finally {
         await client.close();
       }

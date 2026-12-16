@@ -6,21 +6,43 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
 use tearleads_client::repos::containers::{
-    ContainerRecord, TombstoneReason, count_pending_container_intents, delete_containers_cascade,
-    get_container, list_all_containers, list_child_containers, record_container_tombstone,
-    upsert_container,
+    ContainerRecord, count_pending_container_intents, delete_containers_cascade, get_container,
+    list_all_containers, list_child_containers, upsert_container,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use tearleads_client::repos::containers::{TombstoneReason, record_container_tombstone};
 use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::{
     delete_container_search_entry, search_containers_hybrid, upsert_container_search_entry,
 };
 
-use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::commands::{opt_bool, req_str};
+use crate::commands::{opt_limit, opt_str};
 pub(crate) use crate::commands_containers_summary::encode_container_summaries;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
+pub(crate) fn upsert_container_core<H: EngineHostCallbacks>(
+    host: &H,
+    record: &ContainerRecord,
+) -> Result<(), (&'static str, String)> {
+    let mut storage = HostStoragePort::new(host);
+    run_in_savepoint(&mut storage, "engine_upsert_container", |tx| {
+        upsert_container(tx, record)?;
+        if let Some(ref name) = record.display_name {
+            let normalized = normalize_document_search_text(name, 512);
+            upsert_container_search_entry(tx, &record.id, name, &normalized)?;
+        } else {
+            let _ = delete_container_search_entry(tx, &record.id)?;
+        }
+        Ok(())
+    })
+    .map_err(crate::cmd_errors::repo_err)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -37,7 +59,7 @@ pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
         parent_id,
         metadata_document_id: opt_str(params, "metadataDocumentId")?.map(str::to_owned),
         system_slot: opt_str(params, "systemSlot")?.map(str::to_owned),
-        display_name: display_name.clone(),
+        display_name,
         icon: opt_str(params, "icon")?.map(str::to_owned),
         effective_access_level: opt_str(params, "effectiveAccessLevel")?
             .unwrap_or("admin")
@@ -52,21 +74,11 @@ pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
         server_created_at: opt_str(params, "serverCreatedAt")?.map(str::to_owned),
         server_updated_at: opt_str(params, "serverUpdatedAt")?.map(str::to_owned),
     };
-    let mut storage = HostStoragePort::new(host);
-    run_in_savepoint(&mut storage, "engine_upsert_container", |tx| {
-        upsert_container(tx, &record)?;
-        if let Some(ref name) = display_name {
-            let normalized = normalize_document_search_text(name, 512);
-            upsert_container_search_entry(tx, &id, name, &normalized)?;
-        } else {
-            let _ = delete_container_search_entry(tx, &id)?;
-        }
-        Ok(())
-    })
-    .map_err(crate::cmd_errors::repo_err)?;
+    upsert_container_core(host, &record)?;
     Ok(json!({ "id": id }))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_get_container<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -109,6 +121,7 @@ pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
     Ok(json!({ "containers": items }))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_list_child_containers<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -136,34 +149,13 @@ enum ContainerDeleteOutcome {
     },
 }
 
-/// Local-only cascade container cleanup (recursively deletes the requested
-/// containers, all descendant child containers, their FTS5 search entries, and
-/// dangling document container links; does not queue a server-side delete
-/// intent). Refuses containers belonging to a paused org or carrying pending
-/// local intents unless `force: true` is passed. `deletedCount` counts every
-/// existing container removed across the deleted subtree(s).
-pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
+/// Core local-only cascade container cleanup shared by Protobuf and JSON handlers.
+pub(crate) fn delete_containers_core<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let Some(arr) = params.get("ids").and_then(Value::as_array) else {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "missing required 'ids' array",
-        ));
-    };
-    let force = opt_bool(params, "force", false)?;
-    let mut seed_ids = BTreeSet::new();
-    for raw in arr {
-        let Some(id) = raw.as_str().filter(|s| !s.is_empty()) else {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "every entry in 'ids' must be a non-empty string",
-            ));
-        };
-        seed_ids.insert(id.to_owned());
-    }
+    seed_ids: BTreeSet<String>,
+    force: bool,
+) -> Result<(usize, Vec<String>), (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
     let outcome = run_in_savepoint(&mut storage, "engine_delete_containers", |tx| {
         let pauses = read_org_sync_pause_state(tx)?;
@@ -234,15 +226,48 @@ pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
                 );
                 retained_session_ids = failures.into_iter().map(|(lid, _)| lid).collect();
             }
-            if retained_session_ids.is_empty() {
-                Ok(json!({ "deletedCount": present }))
-            } else {
-                Ok(json!({
-                    "deletedCount": present,
-                    "retainedSessionIds": retained_session_ids,
-                }))
-            }
+            Ok((present, retained_session_ids))
         }
+    }
+}
+
+/// Local-only cascade container cleanup (recursively deletes the requested
+/// containers, all descendant child containers, their FTS5 search entries, and
+/// dangling document container links; does not queue a server-side delete
+/// intent). Refuses containers belonging to a paused org or carrying pending
+/// local intents unless `force: true` is passed. `deletedCount` counts every
+/// existing container removed across the deleted subtree(s).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let Some(arr) = params.get("ids").and_then(Value::as_array) else {
+        return Err(crate::cmd_errors::err_msg(
+            "invalid_params",
+            "missing required 'ids' array",
+        ));
+    };
+    let force = opt_bool(params, "force", false)?;
+    let mut seed_ids = BTreeSet::new();
+    for raw in arr {
+        let Some(id) = raw.as_str().filter(|s| !s.is_empty()) else {
+            return Err(crate::cmd_errors::err_msg(
+                "invalid_params",
+                "every entry in 'ids' must be a non-empty string",
+            ));
+        };
+        seed_ids.insert(id.to_owned());
+    }
+    let (present, retained_session_ids) = delete_containers_core(host, state, seed_ids, force)?;
+    if retained_session_ids.is_empty() {
+        Ok(json!({ "deletedCount": present }))
+    } else {
+        Ok(json!({
+            "deletedCount": present,
+            "retainedSessionIds": retained_session_ids,
+        }))
     }
 }
 
@@ -258,6 +283,7 @@ pub(crate) fn cmd_search_containers<H: EngineHostCallbacks>(
     Ok(json!({ "containerIds": ids }))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cmd_record_container_tombstone<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

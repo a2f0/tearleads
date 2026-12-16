@@ -11,6 +11,10 @@ import {
   createEngineBlobServiceClient,
 } from "./generated/tearleads/engine/v1/blobs_client";
 import {
+  createAsyncEngineContainerServiceClient,
+  createEngineContainerServiceClient,
+} from "./generated/tearleads/engine/v1/containers_client";
+import {
   createAsyncEngineSliceServiceClient,
   createEngineSliceServiceClient,
 } from "./generated/tearleads/engine/v1/slices_client";
@@ -38,6 +42,16 @@ export {
   BlobInfoSortDirection,
   BlobInfoSortKey,
 } from "./generated/tearleads/engine/v1/blobs_pb";
+export {
+  ContainerSyncState,
+  ContainerTombstoneReason,
+} from "./generated/tearleads/engine/v1/containers_pb";
+export {
+  RealtimeState,
+  RemoteWorkflowKind,
+  SyncHttpMethod,
+  SyncLifecycle,
+} from "./generated/tearleads/engine/v1/sync_types_pb";
 export { BlobThumbnailStatus } from "./generated/tearleads/engine/v1/thumbnails_pb";
 export { VfsEntryKind } from "./generated/tearleads/engine/v1/vfs_pb";
 
@@ -51,6 +65,7 @@ export function createEngineProtoClients(transport: CoreWasmTransport) {
     backup: createEngineBackupServiceClient(transport),
     billing: createEngineBillingServiceClient(transport),
     blobs: createEngineBlobServiceClient(transport),
+    containers: createEngineContainerServiceClient(transport),
     slices: createEngineSliceServiceClient(transport),
     system: createEngineSystemServiceClient(transport),
     thumbnails: createEngineThumbnailServiceClient(transport),
@@ -75,6 +90,7 @@ export function createAsyncEngineProtoClients(transport: CoreAsyncTransport) {
     backup: createAsyncEngineBackupServiceClient(transport),
     billing: createAsyncEngineBillingServiceClient(transport),
     blobs: createAsyncEngineBlobServiceClient(transport),
+    containers: createAsyncEngineContainerServiceClient(transport),
     slices: createAsyncEngineSliceServiceClient(transport),
     system: createAsyncEngineSystemServiceClient(transport),
     thumbnails: createAsyncEngineThumbnailServiceClient(transport),

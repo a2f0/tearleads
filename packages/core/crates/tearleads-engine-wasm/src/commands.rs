@@ -21,13 +21,15 @@ use crate::commands_backup_stream::{
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands_blob_info::cmd_list_blob_info;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::commands_bootstrap::cmd_get_database_characteristics;
 use crate::commands_bootstrap::{
-    cmd_bootstrap_local_root_container, cmd_get_bound_user_id, cmd_list_local_organizations,
-    cmd_set_identity_account_binding,
+    cmd_bootstrap_local_root_container, cmd_get_database_characteristics,
+};
+use crate::commands_bootstrap::{
+    cmd_get_bound_user_id, cmd_list_local_organizations, cmd_set_identity_account_binding,
 };
 use crate::commands_calendar_queries::{cmd_list_calendar_sources, cmd_query_calendar};
 use crate::commands_container_mutations::dispatch_mutation_or_seed_method;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_containers::{
     cmd_delete_containers, cmd_get_container, cmd_list_child_containers, cmd_list_containers,
     cmd_record_container_tombstone, cmd_search_containers, cmd_upsert_container,
@@ -44,10 +46,11 @@ use crate::commands_org::{
 };
 pub(crate) use crate::commands_params::{err_json, opt_bool, opt_limit, opt_str, req_str};
 use crate::commands_pending_writes::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::commands_projection::{
-    cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
-    cmd_list_recovery_folders, cmd_set_container_primary_document,
+    cmd_discard_recovery_folder, cmd_list_recovery_folders, cmd_set_container_primary_document,
 };
+use crate::commands_projection::{cmd_inspect_document_blame, cmd_list_pending_downloads};
 use crate::commands_queries::{
     cmd_list_all_documents, cmd_list_contact_identity_candidates, cmd_load_document_summary,
 };
@@ -190,6 +193,17 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
         "appendBackupRestoreChunk" => cmd_append_backup_restore_chunk(host, state, params),
         "finishBackupRestore" => cmd_finish_backup_restore(host, state, params),
         "abortBackupSession" => cmd_abort_backup_session(host, state, params),
+        "bootstrapLocalRootContainer" => cmd_bootstrap_local_root_container(host, params),
+        "getContainer" => cmd_get_container(host, state, params),
+        "listContainers" => cmd_list_containers(host, state, params),
+        "listChildContainers" => cmd_list_child_containers(host, state, params),
+        "upsertContainer" => cmd_upsert_container(host, params),
+        "deleteContainers" => cmd_delete_containers(host, state, params),
+        "searchContainers" => cmd_search_containers(host, params),
+        "recordContainerTombstone" => cmd_record_container_tombstone(host, params),
+        "setContainerPrimaryDocument" => cmd_set_container_primary_document(host, state, params),
+        "listRecoveryFolders" => cmd_list_recovery_folders(host, params),
+        "discardRecoveryFolder" => cmd_discard_recovery_folder(host, params),
         _ => return None,
     };
     Some(outcome)
@@ -204,15 +218,9 @@ fn dispatch_host_param_method<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Option<CmdResult> {
     let handler: HostParamHandler<H> = match method {
-        "bootstrapLocalRootContainer" => cmd_bootstrap_local_root_container,
         "getBoundUserId" => cmd_get_bound_user_id,
         "setIdentityAccountBinding" => cmd_set_identity_account_binding,
         "listLocalOrganizations" => cmd_list_local_organizations,
-        "upsertContainer" => cmd_upsert_container,
-        "searchContainers" => cmd_search_containers,
-        "recordContainerTombstone" => cmd_record_container_tombstone,
-        "listRecoveryFolders" => cmd_list_recovery_folders,
-        "discardRecoveryFolder" => cmd_discard_recovery_folder,
         "inspectDocumentBlame" => cmd_inspect_document_blame,
         "readDocument" => cmd_read_document,
         "inspectDocumentHistory" => cmd_inspect_document_history,
@@ -258,11 +266,6 @@ fn dispatch_method<H: EngineHostCallbacks>(
         return outcome;
     }
     match method {
-        "getContainer" => cmd_get_container(host, state, params),
-        "listContainers" => cmd_list_containers(host, state, params),
-        "listChildContainers" => cmd_list_child_containers(host, state, params),
-        "deleteContainers" => cmd_delete_containers(host, state, params),
-        "setContainerPrimaryDocument" => cmd_set_container_primary_document(host, state, params),
         "listPendingDownloads" => cmd_list_pending_downloads(host),
         "listDownloadHistory" => Ok(cmd_list_download_history(state)),
         "clearDownloadHistory" => Ok(cmd_clear_download_history(state)),
