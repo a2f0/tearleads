@@ -92,10 +92,11 @@ export function SyncStatusTrayControl({
 }
 
 // The Sync Status tray app. The glyph: green = synced, green ring = syncing
-// with nothing local waiting, red = unflushed data, red warning = writes or
-// sync tasks failing or the queue unreadable, amber warning = billing paused.
-// Clicking it opens a popover with the status, what is waiting in each
-// direction, Sync now, and links into the views that explain it.
+// with nothing local waiting, blue = local changes queued or uploading, muted
+// offline icon = offline, muted pulsing ring = reconnecting, red warning =
+// writes or sync tasks failing or the queue unreadable, amber warning = billing
+// paused. Clicking it opens a popover with the status, what is waiting in each
+// direction, Sync now / Retry now, and links into the views that explain it.
 export function SyncStatusTrayApp() {
   const sync = useSyncStatus();
   const renderPopover = useCallback(

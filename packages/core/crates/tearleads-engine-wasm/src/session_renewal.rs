@@ -84,6 +84,8 @@ pub(crate) enum SessionEvent {
     },
     /// The renewal's request was dropped before an answer (offline).
     Interrupted,
+    /// The user requested an immediate retry (`syncNow`), dropping any wait.
+    RetryNow,
     Renewed(CompletedRenewal),
     /// Another session was installed, or the runtime logged out.
     Replaced,
@@ -145,6 +147,7 @@ pub(crate) fn transition_session_standing(
         (SessionStanding::Renewing { attempt, .. }, SessionEvent::Interrupted) => {
             due(attempt, 0, 0)
         }
+        (SessionStanding::Due { attempt, .. }, SessionEvent::RetryNow) => due(attempt, 0, 0),
         (unchanged, _) => unchanged,
     }
 }
@@ -274,6 +277,7 @@ impl WasmSyncRuntime {
         self.session_renewal
             .on_session_replaced(self.driver.next_request_id());
         self.engine.scheduler_mut().clear_all_backoff();
+        self.engine.realtime_mut().clear_reconnect_backoff();
     }
 
     /// Returns whether `response` is `401 session_refresh_required`, recording it

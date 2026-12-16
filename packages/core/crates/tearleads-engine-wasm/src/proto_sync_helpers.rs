@@ -84,7 +84,8 @@ pub(crate) fn set_sync_session_core(
         }
     }
     runtime.set_session(session)?;
-    runtime.engine.scheduler_mut().clear_all_backoff();
+    runtime.engine.scheduler_mut().retry_failed_lanes_first();
+    runtime.engine.realtime_mut().clear_reconnect_backoff();
     Ok(runtime)
 }
 
@@ -104,11 +105,18 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
     if let Some(cid) = container_id {
         runtime.request_container_document_crawl_recovery(host, cid);
     } else {
-        let key = match parent_id.as_deref() {
-            None => "struct:parent:root".to_owned(),
-            Some(pid) => format!("struct:parent:{pid}"),
-        };
-        runtime.engine.scheduler_mut().clear_backoff(&key);
+        if let Some(pid) = parent_id.as_deref() {
+            runtime
+                .engine
+                .scheduler_mut()
+                .clear_backoff(&format!("struct:parent:{pid}"));
+        } else {
+            runtime.engine.scheduler_mut().retry_failed_lanes_first();
+            runtime.engine.realtime_mut().clear_reconnect_backoff();
+            runtime
+                .session_renewal
+                .apply(crate::session_renewal::SessionEvent::RetryNow);
+        }
         runtime.request_container_crawl(parent_id);
     }
     Ok(runtime)

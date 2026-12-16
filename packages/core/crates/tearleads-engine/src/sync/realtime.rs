@@ -462,9 +462,13 @@ impl RealtimeController {
         self.reconnect.on_stop();
     }
 
-    /// Suspends realtime connectivity for offline mode without transitioning to
-    /// terminal `Closed`: closes any open socket and resets to `Disconnected`
-    /// with zero backoff so going back online reconnects immediately.
+    /// Clears reconnect backoff while `Disconnected` so the next tick retries immediately.
+    pub const fn clear_reconnect_backoff(&mut self) {
+        self.state.clear_reconnect_backoff();
+    }
+
+    /// Suspends realtime for offline mode (closes socket, resets `Disconnected`
+    /// with zero backoff) without transitioning to terminal `Closed`.
     pub fn suspend_for_offline<W: WebSocketPort + ?Sized>(&mut self, ws: &mut W) {
         if matches!(self.state, RealtimeConnectionState::Closed) {
             return;

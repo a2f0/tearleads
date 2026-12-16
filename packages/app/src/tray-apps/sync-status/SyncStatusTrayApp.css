@@ -29,6 +29,7 @@
    the indicator is hovered or focused. */
 .sync-status-indicator:focus-visible .sync-glyph {
   --sync-glyph-synced-color: #6fbf87;
+  --sync-glyph-pending-color: #79c0ff;
   --sync-glyph-warning-color: #e3b341;
   --sync-glyph-error-color: #ec7a74;
   --sync-glyph-muted-color: var(--emphasis-text);
@@ -42,6 +43,7 @@
 
   .sync-status-indicator:hover .sync-glyph {
     --sync-glyph-synced-color: #6fbf87;
+    --sync-glyph-pending-color: #79c0ff;
     --sync-glyph-warning-color: #e3b341;
     --sync-glyph-error-color: #ec7a74;
     --sync-glyph-muted-color: var(--emphasis-text);

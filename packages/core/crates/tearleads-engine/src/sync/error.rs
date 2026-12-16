@@ -159,6 +159,32 @@ impl SyncError {
         matches!(self, Self::Port(PortError::Network(_)))
     }
 
+    /// Returns `true` when the server returned HTTP `401` for an expired or
+    /// unverified session token (two-factor `401` challenges map to
+    /// [`Self::TwoFactorRequired`], not [`Self::HttpStatus`]).
+    #[must_use]
+    pub const fn is_session_unauthorized(&self) -> bool {
+        matches!(self, Self::HttpStatus { status: 401, .. })
+    }
+
+    /// Returns `true` when the failure is temporary (unreachable server,
+    /// timeout, rate limit, `5xx` server/gateway outage, `202` preparation
+    /// pending, or expired session awaiting renewal), so the engine retries it
+    /// without raising a user-facing refusal code.
+    #[must_use]
+    pub const fn is_transient_failure(&self) -> bool {
+        matches!(
+            self,
+            Self::Port(PortError::Network(_))
+                | Self::PreparationExhausted { .. }
+                | Self::AmbiguousPreparationOutcome(_)
+                | Self::HttpStatus {
+                    status: 401 | 408 | 429 | 500..=599,
+                    ..
+                }
+        )
+    }
+
     /// Returns `true` only when the server returned HTTP `404` WITH the exact
     /// typed error `code` (e.g. `"document_not_found"` or `"container_not_found"`).
     /// Bare `404` responses without the authoritative code never authorize
@@ -243,7 +269,48 @@ pub(super) fn parse_json_body(body: &[u8]) -> Result<Value, SyncError> {
         .map_err(|err| SyncError::Protocol(format!("invalid JSON response body: {err}")))
 }
 
+fn non_json_content_type(headers: &[HttpHeader]) -> Option<&str> {
+    let raw = find_header(headers, "content-type")?;
+    let media_type = raw.split(';').next().unwrap_or("").trim();
+    if media_type.is_empty()
+        || media_type.eq_ignore_ascii_case("application/json")
+        || media_type
+            .len()
+            .checked_sub(5)
+            .and_then(|idx| media_type.get(idx..))
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case("+json"))
+    {
+        return None;
+    }
+    Some(media_type)
+}
+
+/// Parses a JSON HTTP response body. When parsing fails on a response carrying
+/// a non-JSON `Content-Type` (such as a captive portal or proxy HTML page),
+/// classifies it as a transient [`PortError::Network`] failure rather than a
+/// server protocol refusal.
+pub(super) fn parse_json_response_body(resp: &HttpResponse) -> Result<Value, SyncError> {
+    match parse_json_body(&resp.body) {
+        Ok(value) => Ok(value),
+        Err(err) => {
+            if let Some(media_type) = non_json_content_type(&resp.headers) {
+                Err(SyncError::Port(PortError::Network(format!(
+                    "unexpected non-JSON response ({media_type})"
+                ))))
+            } else {
+                Err(err)
+            }
+        }
+    }
+}
+
 pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
+    if (300..400).contains(&resp.status) {
+        return SyncError::Port(PortError::Network(format!(
+            "unexpected HTTP {} redirect",
+            resp.status
+        )));
+    }
     let parsed_body = serde_json::from_slice::<Value>(&resp.body).ok();
     let code = parsed_body
         .as_ref()
@@ -290,5 +357,138 @@ pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
         message,
         retry_after_ms,
         body: parsed_body,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resp(status: u16, content_type: Option<&str>, body: &[u8]) -> HttpResponse {
+        HttpResponse {
+            status,
+            headers: content_type
+                .map(|value| {
+                    vec![HttpHeader {
+                        name: "Content-Type".to_owned(),
+                        value: value.to_owned(),
+                    }]
+                })
+                .unwrap_or_default(),
+            body: body.to_vec(),
+        }
+    }
+
+    #[test]
+    fn captive_portal_html_and_redirects_classify_as_transient_network() {
+        let html = resp(200, Some("text/html; charset=utf-8"), b"<html>login</html>");
+        let err = parse_json_response_body(&html).unwrap_err();
+        assert!(err.is_transport_failure());
+        assert!(err.is_transient_failure());
+
+        let redirect = resp(302, Some("text/html"), b"");
+        let redirect_err = classify_http_error(&redirect);
+        assert!(redirect_err.is_transport_failure());
+        assert!(redirect_err.is_transient_failure());
+    }
+
+    #[test]
+    fn malformed_json_with_json_or_missing_content_type_stays_protocol_error() {
+        let broken_json = resp(200, Some("application/json; charset=utf-8"), b"{bad");
+        assert!(matches!(
+            parse_json_response_body(&broken_json),
+            Err(SyncError::Protocol(_))
+        ));
+
+        let broken_problem_json = resp(200, Some("application/problem+json"), b"{bad");
+        assert!(matches!(
+            parse_json_response_body(&broken_problem_json),
+            Err(SyncError::Protocol(_))
+        ));
+
+        let missing_header = resp(200, None, b"{bad");
+        assert!(matches!(
+            parse_json_response_body(&missing_header),
+            Err(SyncError::Protocol(_))
+        ));
+    }
+
+    #[test]
+    fn unauthorized_401_vs_two_factor_401_classification() {
+        let expired = classify_http_error(&resp(
+            401,
+            Some("application/json"),
+            br#"{"error":"expired token"}"#,
+        ));
+        assert!(expired.is_session_unauthorized());
+        assert!(expired.is_transient_failure());
+
+        let two_factor = classify_http_error(&resp(
+            401,
+            Some("application/json"),
+            br#"{"code":"two_factor_required","error":"2FA code needed"}"#,
+        ));
+        assert!(!two_factor.is_session_unauthorized());
+        assert!(!two_factor.is_transient_failure());
+        assert!(matches!(two_factor, SyncError::TwoFactorRequired { .. }));
+    }
+
+    #[test]
+    fn classify_sync_error_handles_transient_and_refusal_variants() {
+        use crate::sync::coordinator::classify_sync_error;
+        use tearleads_client::sync::attention::SyncRefusalCode;
+
+        let http = |status: u16, code: Option<&str>| SyncError::HttpStatus {
+            status,
+            code: code.map(str::to_owned),
+            message: format!("HTTP {status}"),
+            retry_after_ms: None,
+            body: None,
+        };
+        for status in [401, 408, 429, 500, 502, 503, 504] {
+            assert_eq!(classify_sync_error(&http(status, None)), None);
+        }
+        assert_eq!(
+            classify_sync_error(&SyncError::Port(PortError::Network("drop".to_owned()))),
+            None
+        );
+        assert_eq!(
+            classify_sync_error(&SyncError::PreparationExhausted {
+                attempts: 4,
+                progress_token: None,
+                retry_after_ms: None,
+            }),
+            None
+        );
+        assert_eq!(
+            classify_sync_error(&SyncError::AmbiguousPreparationOutcome(Box::new(http(
+                503, None
+            )))),
+            None
+        );
+        assert_eq!(
+            classify_sync_error(&SyncError::TwoFactorRequired {
+                code: "two_factor_required".to_owned(),
+                message: "2FA".to_owned(),
+                retry_after_ms: None,
+            }),
+            Some(SyncRefusalCode::TwoFactorRequired)
+        );
+        #[cfg(feature = "billing")]
+        assert_eq!(
+            classify_sync_error(&SyncError::PaymentRequired {
+                organization_id: Some("org-1".to_owned()),
+                message: "billing paused".to_owned(),
+            }),
+            Some(SyncRefusalCode::BillingPaused)
+        );
+        assert_eq!(
+            classify_sync_error(&http(403, Some("write_access_denied"))),
+            Some(SyncRefusalCode::WriteAccessDenied)
+        );
+        assert_eq!(
+            classify_sync_error(&http(400, None)),
+            Some(SyncRefusalCode::ServerRejected)
+        );
     }
 }

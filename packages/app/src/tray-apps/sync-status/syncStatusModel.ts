@@ -3,33 +3,30 @@ import type {
   OrganizationBillingView,
   PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
+import { formatSyncLaneError } from "../../components/shared/syncRefusalLabels";
 
 // The states the Sync Status tray app can be in. `inactive` outranks
 // everything: with no identity on this device yet, or its keys locked, there is
 // no local data to read or sync until the user acts, so waiting for the queue's
 // first read would leave the indicator "checking" forever. `billing` outranks
 // everything else: when the org cannot sync because billing lapsed, that is the
-// reason nothing flushes, so it is the more useful thing to surface than the
-// resulting red "pending" dot. `error` outranks `pending`: a queue item whose
-// last submission failed terminally (e.g. the server denied the write after
-// group access was revoked) will not flush on its own, which matters more than
-// the same item's generic unflushed-ness. A failed read of the queue itself is
-// also `error`: the true state is unknown, and waiting on a read that keeps
-// failing (e.g. an obsolete local schema) would otherwise leave the indicator
-// "checking" forever. `loading` covers the window before the local write queue
-// has been read once (or while the database is still booting), so a fresh mount
-// never flashes a misleading green before the first read resolves. A failed
-// sync task (a lane whose last run failed or stopped responding) is `error` as
-// well, while online: sync is failing now, whatever the queue holds. `syncing`
-// is `synced` while sync work has been running for a moment (see
-// `useHeldSyncActivity`): nothing local is waiting, but content is still
-// arriving, so it is not alarming.
+// reason nothing flushes, so it is the more useful thing to surface than a
+// queued write count. `error` outranks `offline`/`reconnecting`/`pending`: a
+// durable write refusal or non-transient lane refusal will not fix itself when
+// connectivity returns. `offline` covers a disconnected device calmly without
+// showing a misleading green dot or an alarming red pending dot. `reconnecting`
+// covers sustained transient inability to reach the server after the grace
+// window expires. `pending` covers local changes waiting or uploading while
+// online (calm blue, never red). `syncing` is active sync with nothing local
+// waiting, including the brief grace window on transient blips.
 export type SyncStatus =
   | "inactive"
   | "loading"
   | "synced"
   | "syncing"
   | "pending"
+  | "offline"
+  | "reconnecting"
   | "error"
   | "billing";
 
@@ -179,6 +176,10 @@ interface SyncStatusInput {
   readonly queueReadError: string | null;
   /** Sync tasks failing now; zero while offline, where failures are expected. */
   readonly failedLaneCount: number;
+  /** Whether the device reports connectivity (defaults to `true` when omitted). */
+  readonly online?: boolean | undefined;
+  /** Quiet transient retries persisted past the reconnect grace window. */
+  readonly reconnecting?: boolean | undefined;
   /** Sync work has been running for a moment (see `useHeldSyncActivity`). */
   readonly syncActive: boolean;
 }
@@ -197,11 +198,19 @@ export function resolveSyncStatus(input: SyncStatusInput): SyncStatus {
   if (input.failedWriteCount > 0 || input.failedLaneCount > 0) {
     return "error";
   }
+  if (input.online === false) {
+    return "offline";
+  }
+  if (input.reconnecting === true) {
+    return "reconnecting";
+  }
   if (input.pendingWriteCount > 0) {
     return "pending";
   }
   return input.syncActive ? "syncing" : "synced";
 }
+
+export const SYNC_STATUS_OFFLINE_SYNCED_LABEL = "Offline — all changes synced";
 
 const SYNC_STATUS_LABELS = {
   noIdentity: "Not syncing — this device has no identity yet",
@@ -209,6 +218,14 @@ const SYNC_STATUS_LABELS = {
   loading: "Checking sync status…",
   synced: "All changes synced",
   syncing: "Syncing updates…",
+  offlineSynced: SYNC_STATUS_OFFLINE_SYNCED_LABEL,
+  offlinePendingOne: "Offline — 1 change saved on this device",
+  offlinePendingPrefix: "Offline —",
+  offlinePendingOther: "changes saved on this device",
+  reconnectingIdle: "Can't reach server — retrying automatically",
+  reconnectingPendingOne: "Can't reach server — 1 change waiting",
+  reconnectingPendingPrefix: "Can't reach server —",
+  reconnectingPendingOther: "changes waiting",
   pendingOne: "1 change not yet synced",
   pendingOther: "changes not yet synced",
   pendingSyncingOne: "Syncing 1 change…",
@@ -307,9 +324,27 @@ function describeFailure(input: SyncStatusDescriptionInput): string {
         : SYNC_STATUS_LABELS.laneErrorOne
       : `${count} ${writes ? SYNC_STATUS_LABELS.errorOther : SYNC_STATUS_LABELS.laneErrorOther}`;
   // The recorded failure (e.g. "Write access denied by the server (403)") is
-  // the actionable part, so it rides along in the same label.
-  const reason = writes ? input.firstWriteError : input.firstLaneError;
+  // the actionable part, so it rides along in the same label. Closed lane
+  // refusal wire codes (such as `server_rejected`) are humanized here.
+  const reason = writes
+    ? input.firstWriteError
+    : input.firstLaneError
+      ? formatSyncLaneError(input.firstLaneError)
+      : null;
   return reason ? `${base} — ${reason}` : base;
+}
+
+function describeCountedStatus(
+  count: number,
+  labels: {
+    readonly zero: string;
+    readonly one: string;
+    readonly prefix: string;
+    readonly other: string;
+  },
+): string {
+  if (count === 0) return labels.zero;
+  return count === 1 ? labels.one : `${labels.prefix} ${count} ${labels.other}`;
 }
 
 function describePendingCount(input: SyncStatusDescriptionInput): string {
@@ -346,6 +381,20 @@ export function describeSyncStatus(input: SyncStatusDescriptionInput): string {
       return input.billingBlockScope === "other"
         ? SYNC_STATUS_LABELS.billingOtherOrganization
         : describeBillingBlock(input.billingStatus);
+    case "offline":
+      return describeCountedStatus(input.pendingWriteCount, {
+        one: SYNC_STATUS_LABELS.offlinePendingOne,
+        other: SYNC_STATUS_LABELS.offlinePendingOther,
+        prefix: SYNC_STATUS_LABELS.offlinePendingPrefix,
+        zero: SYNC_STATUS_LABELS.offlineSynced,
+      });
+    case "reconnecting":
+      return describeCountedStatus(input.pendingWriteCount, {
+        one: SYNC_STATUS_LABELS.reconnectingPendingOne,
+        other: SYNC_STATUS_LABELS.reconnectingPendingOther,
+        prefix: SYNC_STATUS_LABELS.reconnectingPendingPrefix,
+        zero: SYNC_STATUS_LABELS.reconnectingIdle,
+      });
     case "error":
       return describeFailure(input);
     case "pending":

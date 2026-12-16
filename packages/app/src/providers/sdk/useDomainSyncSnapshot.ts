@@ -272,6 +272,7 @@ const EMPTY_ENGINE_SYNC_SNAPSHOT: DomainSyncSnapshot =
   projectEngineSyncSnapshot(null, null);
 
 interface EngineSyncSnapshotStore {
+  getRetrying: () => boolean;
   getSnapshot: () => DomainSyncSnapshot;
   subscribe: (listener: () => void) => () => void;
 }
@@ -288,12 +289,14 @@ function getOrCreateEngineSyncSnapshotStore(
   if (existing) return existing;
 
   let snapshot = projectEngineSyncSnapshot(null, null);
+  let retrying = false;
   let hydrated = false;
   let unsubscribeEngine: (() => void) | null = null;
   const listeners = new Set<() => void>();
 
   const apply = (status: EngineWasmSyncStatus | null) => {
     hydrated = true;
+    retrying = status !== null && isEngineSyncRetrying(status);
     snapshot = projectEngineSyncSnapshot(status, snapshot);
     for (const listener of [...listeners]) {
       listener();
@@ -320,6 +323,7 @@ function getOrCreateEngineSyncSnapshotStore(
   };
 
   const store: EngineSyncSnapshotStore = {
+    getRetrying: () => retrying,
     getSnapshot: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
@@ -340,18 +344,41 @@ function getOrCreateEngineSyncSnapshotStore(
 const NOOP_SUBSCRIBE = () => () => undefined;
 
 const GET_EMPTY_ENGINE_SYNC_SNAPSHOT = () => EMPTY_ENGINE_SYNC_SNAPSHOT;
+const GET_NOT_RETRYING = () => false;
 
-/** The active engine's sync snapshot, projected into domain sync lanes. */
-export function useDomainSyncSnapshot(
-  _domainScope: DomainScope,
-): DomainSyncSnapshot {
+function useEngineSyncStoreValue<T>(
+  select: (store: EngineSyncSnapshotStore) => () => T,
+  fallback: () => T,
+): T {
   const engineClient = useIdentityEngineClient();
   const store = engineClient
     ? getOrCreateEngineSyncSnapshotStore(engineClient)
     : null;
   return useTearleadsExternalValue(
     store ? store.subscribe : NOOP_SUBSCRIBE,
-    store ? store.getSnapshot : GET_EMPTY_ENGINE_SYNC_SNAPSHOT,
+    store ? select(store) : fallback,
+  );
+}
+
+/** The active engine's sync snapshot, projected into domain sync lanes. */
+export function useDomainSyncSnapshot(
+  _domainScope: DomainScope,
+): DomainSyncSnapshot {
+  return useEngineSyncStoreValue(
+    (store) => store.getSnapshot,
+    GET_EMPTY_ENGINE_SYNC_SNAPSHOT,
+  );
+}
+
+/**
+ * Whether the active engine is quietly retrying transient failures with no
+ * user-actionable refusal (`isEngineSyncRetrying`). Shares the snapshot store
+ * subscription so callers add no extra RPCs.
+ */
+export function useEngineSyncRetrying(): boolean {
+  return useEngineSyncStoreValue(
+    (store) => store.getRetrying,
+    GET_NOT_RETRYING,
   );
 }
 

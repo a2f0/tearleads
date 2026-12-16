@@ -91,3 +91,35 @@ fn every_installed_sign_in_keeps_its_trusted_device_token() {
     assert_eq!(kept(None, Some("presented")).as_deref(), Some("presented"));
     assert_eq!(kept(None, None), None);
 }
+
+#[test]
+fn retry_now_clears_due_renewal_wait_keeping_attempt() {
+    let due = transition_session_standing(
+        transition_session_standing(
+            SessionStanding::Usable { last_renewal: None },
+            SessionEvent::Refused { now_ms: 10 },
+        ),
+        SessionEvent::Failed {
+            failure: RenewalFailure::Temporary,
+            now_ms: 10,
+        },
+    );
+    assert_eq!(
+        due,
+        SessionStanding::Due {
+            attempt: 1,
+            at_ms: 2_010
+        }
+    );
+    assert_eq!(
+        transition_session_standing(due, SessionEvent::RetryNow),
+        SessionStanding::Due {
+            attempt: 1,
+            at_ms: 0
+        }
+    );
+    assert_eq!(
+        transition_session_standing(SessionStanding::HostSignInRequired, SessionEvent::RetryNow),
+        SessionStanding::HostSignInRequired
+    );
+}

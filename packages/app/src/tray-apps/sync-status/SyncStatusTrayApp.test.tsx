@@ -69,7 +69,7 @@ test("renders a muted ring, not the checking dot, when nothing can sync yet", ()
   expect(container.querySelector(".sync-glyph--loading")).toBeNull();
 });
 
-test("renders a red dot for unflushed data", () => {
+test("renders a calm pending dot for unflushed data", () => {
   const { container } = render(
     <SyncStatusIndicatorView
       expanded={false}
@@ -83,6 +83,37 @@ test("renders a red dot for unflushed data", () => {
     container.querySelector(".sync-glyph--dot.sync-glyph--pending"),
   ).not.toBeNull();
   expect(container.querySelector("svg")).toBeNull();
+});
+
+test("renders offline and reconnecting states calmly without danger styling", () => {
+  const cases = [
+    {
+      selector: "svg.sync-glyph--offline",
+      status: "offline" as const,
+      title: "Offline — all changes synced",
+      withoutSelector: ".sync-glyph--dot",
+    },
+    {
+      selector: ".sync-glyph--dot.sync-glyph--reconnecting",
+      status: "reconnecting" as const,
+      title: "Can't reach server — retrying automatically",
+      withoutSelector: "svg",
+    },
+  ];
+  for (const entry of cases) {
+    const { getByRole, container } = render(
+      <SyncStatusIndicatorView
+        expanded={false}
+        onToggle={noop}
+        status={entry.status}
+        title={entry.title}
+      />,
+    );
+    expect(getByRole("button").getAttribute("aria-label")).toBe(entry.title);
+    expect(container.querySelector(entry.selector)).not.toBeNull();
+    expect(container.querySelector(entry.withoutSelector)).toBeNull();
+    cleanup();
+  }
 });
 
 test("renders a warning glyph (not a dot) when billing blocks sync", () => {
