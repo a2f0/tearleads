@@ -2,6 +2,7 @@ import {
   type ContainerAccessEventBody,
   type ContainerAccessManifestState,
   type ContainerKeyWrap,
+  compareCanonicalStrings,
   computeAccessManifestHash,
   computeContainerKekMaterialId,
   computeContainerKekRecipientTargetHash,
@@ -185,7 +186,8 @@ export async function grantUserOnContainer(input: {
     signer: input.signer,
     state: (previous) => ({
       directGrants: [...previous.directGrants, grant].sort((a, b) =>
-        `${a.subjectType}:${a.subjectId}`.localeCompare(
+        compareCanonicalStrings(
+          `${a.subjectType}:${a.subjectId}`,
           `${b.subjectType}:${b.subjectId}`,
         ),
       ),

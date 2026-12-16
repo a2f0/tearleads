@@ -29,7 +29,9 @@ function toSqliteBinding(
   ) {
     return value ?? null;
   }
-  return String(value);
+  throw new TypeError(
+    `Unsupported SQLite binding value of type ${typeof value}`,
+  );
 }
 
 function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
