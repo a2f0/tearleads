@@ -1,6 +1,5 @@
 import {
   decodeUtf8,
-  encodeBase64,
   encodeUtf8,
   executeHostBlobJson,
   executeHostSqlJson,
@@ -17,7 +16,7 @@ import {
   EngineWasmTrappedError,
   INITIAL_ENGINE_WASM_HOST_STATE,
   invokeWasmCommandRaw,
-  MAX_ENGINE_WASM_REQUEST_JSON_BYTES,
+  MAX_ENGINE_WASM_REQUEST_BYTES,
   readWasmMemorySlice,
   resolveBlobEncryptionConfig,
   type TearleadsEngineWasmExports,
@@ -25,6 +24,7 @@ import {
   writeWasmMemoryBuffer,
 } from "./engineWasmState";
 import type { CreateEngineWasmHostOptions } from "./engineWasmTypes";
+import { createEngineSystemServiceClient } from "./generated/tearleads/engine/v1/system_client";
 import type { CoreWasmTransport } from "./transport";
 
 export class EngineWasmHostImpl {
@@ -62,11 +62,9 @@ export class EngineWasmHostImpl {
         exports: bindEngineExports(instance),
         type: "INITIALIZED",
       });
-      this.callJson("installBlobKey", {
-        ...(options.allowLocalSeeding === true
-          ? { allowLocalSeeding: true }
-          : {}),
-        blobKeyBase64: encodeBase64(blobEnc.key),
+      createEngineSystemServiceClient(this.protoTransport()).installBlobKey({
+        allowLocalSeeding: options.allowLocalSeeding === true,
+        blobKey: blobEnc.key,
         blobNamespace: blobEnc.namespace,
       });
     } catch (error: unknown) {
@@ -88,7 +86,7 @@ export class EngineWasmHostImpl {
   dispose(): void {
     if (this.hostState.status === "ready") {
       try {
-        this.callJson("clearSession", {});
+        createEngineSystemServiceClient(this.protoTransport()).clearSession({});
       } catch {
         // Best-effort clear before wiping WASM linear memory.
       }
@@ -242,9 +240,9 @@ export class EngineWasmHostImpl {
 
   callRawProto(requestBytes: Uint8Array): Uint8Array {
     const exp = this.getExports();
-    if (requestBytes.byteLength > MAX_ENGINE_WASM_REQUEST_JSON_BYTES) {
+    if (requestBytes.byteLength > MAX_ENGINE_WASM_REQUEST_BYTES) {
       throw new Error(
-        `[invalid_params] proto request (${requestBytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_REQUEST_JSON_BYTES}-byte limit`,
+        `[invalid_params] proto request (${requestBytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_REQUEST_BYTES}-byte limit`,
       );
     }
     return invokeWasmCommandRaw(
@@ -271,9 +269,9 @@ export class EngineWasmHostImpl {
     const reqBytes = encodeUtf8(JSON.stringify({ method, params }));
     let respBytes: Uint8Array | null = null;
     try {
-      if (reqBytes.byteLength > MAX_ENGINE_WASM_REQUEST_JSON_BYTES) {
+      if (reqBytes.byteLength > MAX_ENGINE_WASM_REQUEST_BYTES) {
         throw new Error(
-          `[invalid_params] ${method} request (${reqBytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_REQUEST_JSON_BYTES}-byte limit`,
+          `[invalid_params] ${method} request (${reqBytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_REQUEST_BYTES}-byte limit`,
         );
       }
       respBytes = invokeWasmCommandRaw(

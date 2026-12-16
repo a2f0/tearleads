@@ -3,6 +3,10 @@ import {
   type EngineBillingServiceClient,
 } from "./generated/tearleads/engine/billing/v1/billing_client";
 import {
+  createEngineBackupServiceClient,
+  type EngineBackupServiceClient,
+} from "./generated/tearleads/engine/v1/backup_client";
+import {
   createEngineBlobServiceClient,
   type EngineBlobServiceClient,
 } from "./generated/tearleads/engine/v1/blobs_client";
@@ -38,6 +42,7 @@ export { BlobThumbnailStatus } from "./generated/tearleads/engine/v1/thumbnails_
  * transport).
  */
 export function createEngineProtoClients(transport: CoreWasmTransport): {
+  readonly backup: EngineBackupServiceClient;
   readonly billing: EngineBillingServiceClient;
   readonly blobs: EngineBlobServiceClient;
   readonly slices: EngineSliceServiceClient;
@@ -45,6 +50,7 @@ export function createEngineProtoClients(transport: CoreWasmTransport): {
   readonly thumbnails: EngineThumbnailServiceClient;
 } {
   return Object.freeze({
+    backup: createEngineBackupServiceClient(transport),
     billing: createEngineBillingServiceClient(transport),
     blobs: createEngineBlobServiceClient(transport),
     slices: createEngineSliceServiceClient(transport),

@@ -16,6 +16,7 @@ import {
   createMemoryBlobStore,
   ENGINE_WASM_PATH,
 } from "./engineWasm.testUtils";
+import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { openNativeMemoryEngine } from "./native";
 import { TearleadsCoreError } from "./rpc";
 import type { CoreWasmTransport } from "./transport";
@@ -47,16 +48,6 @@ function assertProtoRoundTrip(
   expect(stats.tableCount).toBe(getJsonTableCount());
   expect(stats.tableCount).toBeGreaterThanOrEqual(70);
 
-  // Blob key is already installed by host open; attempting to change the
-  // local seeding latch policy must fail closed.
-  expect(() =>
-    clients.system.installBlobKey({
-      allowLocalSeeding: true,
-      blobKey: new Uint8Array(32).fill(9),
-      blobNamespace: "duplicate-ns",
-    }),
-  ).toThrow(TearleadsCoreError);
-
   // Encrypted blob round-trip via Protobuf matches real encrypted storage.
   const payload = new TextEncoder().encode("unified-proto-blob-bytes");
   const wrote = clients.blobs.writeBlob({
@@ -65,6 +56,24 @@ function assertProtoRoundTrip(
   });
   expect(wrote.storageKey).toBe("proto/test-blob");
   expect(wrote.byteLength).toBe(BigInt(payload.byteLength));
+
+  // Blob key is already installed by host open; attempting to escalate the
+  // local seeding latch policy must fail closed with INVALID_ARGUMENT without
+  // overwriting the installed key (previously written blob remains readable).
+  let escalationErr: unknown;
+  try {
+    clients.system.installBlobKey({
+      allowLocalSeeding: true,
+      blobKey: new Uint8Array(32).fill(9),
+      blobNamespace: "duplicate-ns",
+    });
+  } catch (err: unknown) {
+    escalationErr = err;
+  }
+  expect(escalationErr).toBeInstanceOf(TearleadsCoreError);
+  expect((escalationErr as TearleadsCoreError).code).toBe(
+    ErrorCode.INVALID_ARGUMENT,
+  );
 
   const read = clients.blobs.readBlob({ storageKey: "proto/test-blob" });
   expect(read.data).toEqual(payload);
@@ -117,6 +126,43 @@ function assertProtoRoundTrip(
   expect(billing.isActive).toBe(true);
   expect(billing.canSync).toBe(true);
   expect(billing.phase).toBe(OrganizationBillingPhaseKind.ACTIVE);
+
+  // Binary Protobuf backup export + inspect + streaming export/abort (zero base64).
+  const exported = clients.backup.exportBackup({
+    allowUnencrypted: false,
+    includeBlobs: false,
+    kdfIterations: 1_000,
+    password: "proto-transport-backup-pw",
+  });
+  expect(exported.archive.byteLength).toBeGreaterThan(56);
+  const inspected = clients.backup.inspectBackup({
+    archive: exported.archive,
+    password: "proto-transport-backup-pw",
+  });
+  expect(inspected.encrypted).toBe(true);
+  expect(inspected.version).toBe(19);
+  const restored = clients.backup.restoreBackup({
+    allowUnencrypted: false,
+    archive: exported.archive,
+    password: "proto-transport-backup-pw",
+  });
+  expect(restored.tableCount).toBe(inspected.tableCount);
+
+  const streamBegin = clients.backup.beginBackupExport({
+    allowUnencrypted: true,
+    chunkSizeBytes: 1024,
+    includeBlobs: false,
+  });
+  expect(streamBegin.chunkCount).toBeGreaterThanOrEqual(1);
+  const firstChunk = clients.backup.readBackupExportChunk({
+    chunkIndex: 0,
+    sessionId: streamBegin.sessionId,
+  });
+  expect(firstChunk.byteLength).toBe(firstChunk.data.byteLength);
+  expect(
+    clients.backup.abortBackupSession({ sessionId: streamBegin.sessionId })
+      .aborted,
+  ).toBe(true);
 
   const deleted = clients.blobs.deleteBlob({ storageKey: "proto/test-blob" });
   expect(deleted.deleted).toBe(true);

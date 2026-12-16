@@ -215,7 +215,7 @@ export type {
 export {
   EngineWasmTrappedError,
   INITIAL_ENGINE_WASM_HOST_STATE,
-  MAX_ENGINE_WASM_REQUEST_JSON_BYTES,
+  MAX_ENGINE_WASM_REQUEST_BYTES,
   transitionEngineWasmHostState,
 } from "./engineWasmState";
 export type {
@@ -315,14 +315,15 @@ export function createEngineWasmHost(
     method: string,
     params: Record<string, unknown>,
   ): Record<string, unknown> => core.callJson(method, params);
-  const domain = createEngineDomainMethods(callJson, core.peerSeed);
+  const transport = core.protoTransport();
+  const domain = createEngineDomainMethods(callJson, core.peerSeed, transport);
   const sync = createEngineWasmSyncMethods(callJson, core.peerSeed);
   return {
     ...domain,
     ...sync,
     callRawProto: (requestBytes) => core.callRawProto(requestBytes),
     dispose: () => core.dispose(),
-    protoTransport: () => core.protoTransport(),
+    protoTransport: () => transport,
     get state() {
       return core.state;
     },

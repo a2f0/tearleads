@@ -8,6 +8,7 @@
 //! `sqlite3.wasm` (`opfs-sahpool`) handle and blob store with zero per-statement
 //! `postMessage`, zero `TransactionLease`, and zero `wasm-bindgen`.
 
+mod backup_stream_ops;
 mod backup_stream_store;
 mod cmd_errors;
 /// Coarse domain command dispatcher (`migrateSchema`, `saveDocument`, etc.).
@@ -75,6 +76,7 @@ mod commands_thumbnails;
 mod db_characteristics;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
+mod proto_backup;
 #[cfg(feature = "billing")]
 mod proto_billing;
 mod proto_blobs;
@@ -144,6 +146,8 @@ mod tests_mutations_container;
 mod tests_mutations_doc;
 #[cfg(test)]
 mod tests_projection;
+#[cfg(test)]
+mod tests_proto_backup;
 #[cfg(test)]
 mod tests_proto_blobs;
 #[cfg(test)]

@@ -1,0 +1,173 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/blobs.proto";
+
+// Synchronous and chunked-streaming `.tbu` v19 backup export, manifest
+// inspection, and verified restore over binary Protobuf (zero base64).
+service EngineBackupService {
+  rpc ExportBackup(ExportBackupRequest) returns (ExportBackupResponse);
+  rpc InspectBackup(InspectBackupRequest) returns (InspectBackupResponse);
+  rpc RestoreBackup(RestoreBackupRequest) returns (RestoreBackupResponse);
+  rpc BeginBackupExport(BeginBackupExportRequest) returns (BeginBackupExportResponse);
+  rpc ReadBackupExportChunk(ReadBackupExportChunkRequest) returns (ReadBackupExportChunkResponse);
+  rpc FinishBackupExport(FinishBackupExportRequest) returns (FinishBackupExportResponse);
+  rpc BeginBackupRestore(BeginBackupRestoreRequest) returns (BeginBackupRestoreResponse);
+  rpc AppendBackupRestoreChunk(AppendBackupRestoreChunkRequest)
+      returns (AppendBackupRestoreChunkResponse);
+  rpc FinishBackupRestore(FinishBackupRestoreRequest) returns (FinishBackupRestoreResponse);
+  rpc AbortBackupSession(AbortBackupSessionRequest) returns (AbortBackupSessionResponse);
+}
+
+message ExportBackupRequest {
+  optional string password = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bool allow_unencrypted = 2;
+  optional bool include_blobs = 3;
+  optional uint32 kdf_iterations = 4;
+  optional string database_id = 5;
+  optional string signing_fingerprint = 6;
+  optional string user_agent = 7;
+  optional BlobEncryptionOverride encryption = 8;
+}
+
+message ExportBackupResponse {
+  string file_name = 1;
+  bytes archive = 2;
+  uint64 table_count = 3;
+  uint64 row_count = 4;
+  uint64 blob_count = 5;
+  uint64 blob_bytes = 6;
+}
+
+message InspectBackupRequest {
+  bytes archive = 1;
+  optional string password = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message InspectBackupResponse {
+  string format = 1;
+  uint32 version = 2;
+  bool encrypted = 3;
+  string created_at = 4;
+  optional string signing_fingerprint = 5;
+  uint64 table_count = 6;
+  uint64 row_count = 7;
+  uint64 blob_count = 8;
+  uint64 blob_bytes = 9;
+}
+
+message RestoreBackupRequest {
+  bytes archive = 1;
+  optional string password = 2 [(tearleads.core.v1.require_well_formed) = true];
+  bool allow_unencrypted = 3;
+  optional string trust_domain = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional BlobEncryptionOverride encryption = 5;
+}
+
+message RestoreBackupResponse {
+  uint64 table_count = 1;
+  uint64 row_count = 2;
+  uint64 restored_blob_count = 3;
+  uint64 rebuilt_fts_tables = 4;
+  optional string signing_fingerprint = 5;
+}
+
+message BeginBackupExportRequest {
+  optional string password = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bool allow_unencrypted = 2;
+  optional bool include_blobs = 3;
+  optional uint32 kdf_iterations = 4;
+  optional uint32 chunk_size_bytes = 5;
+  optional string database_id = 6;
+  optional string signing_fingerprint = 7;
+  optional string user_agent = 8;
+  optional BlobEncryptionOverride encryption = 9;
+}
+
+message BeginBackupExportResponse {
+  string session_id = 1;
+  string file_name = 2;
+  uint64 total_bytes = 3;
+  uint32 chunk_size_bytes = 4;
+  uint32 chunk_count = 5;
+  uint64 table_count = 6;
+  uint64 row_count = 7;
+  uint64 blob_count = 8;
+  uint64 blob_bytes = 9;
+}
+
+message ReadBackupExportChunkRequest {
+  string session_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 chunk_index = 2;
+}
+
+message ReadBackupExportChunkResponse {
+  string session_id = 1;
+  uint32 chunk_index = 2;
+  bytes data = 3;
+  uint32 byte_length = 4;
+  uint64 bytes_read = 5;
+  uint64 total_bytes = 6;
+  bool done = 7;
+}
+
+message FinishBackupExportRequest {
+  string session_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message FinishBackupExportResponse {
+  string session_id = 1;
+  string file_name = 2;
+  uint64 total_bytes = 3;
+  uint64 bytes_read = 4;
+  bool completed = 5;
+}
+
+message BeginBackupRestoreRequest {
+  optional string password = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bool allow_unencrypted = 2;
+  optional string trust_domain = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint64 total_bytes = 4;
+  optional BlobEncryptionOverride encryption = 5;
+}
+
+message BeginBackupRestoreResponse {
+  string session_id = 1;
+}
+
+message AppendBackupRestoreChunkRequest {
+  string session_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bytes data = 2;
+  optional uint32 chunk_index = 3;
+}
+
+message AppendBackupRestoreChunkResponse {
+  string session_id = 1;
+  uint32 chunk_index = 2;
+  uint32 byte_length = 3;
+  uint64 total_bytes_received = 4;
+}
+
+message FinishBackupRestoreRequest {
+  string session_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string password = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message FinishBackupRestoreResponse {
+  uint64 table_count = 1;
+  uint64 row_count = 2;
+  uint64 restored_blob_count = 3;
+  uint64 rebuilt_fts_tables = 4;
+  optional string signing_fingerprint = 5;
+}
+
+message AbortBackupSessionRequest {
+  string session_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message AbortBackupSessionResponse {
+  string session_id = 1;
+  bool aborted = 2;
+}

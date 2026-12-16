@@ -8,8 +8,8 @@
 #[cfg(feature = "billing")]
 use tearleads_proto::engine::billing::v1::dispatch_engine_billing_service;
 use tearleads_proto::engine::v1::{
-    dispatch_engine_blob_service, dispatch_engine_slice_service, dispatch_engine_system_service,
-    dispatch_engine_thumbnail_service,
+    dispatch_engine_backup_service, dispatch_engine_blob_service, dispatch_engine_slice_service,
+    dispatch_engine_system_service, dispatch_engine_thumbnail_service,
 };
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
 use tearleads_proto::{DecodeError, Message as _};
@@ -52,8 +52,8 @@ impl EngineProtoError {
             "invalid_params" | "local_seeding_disabled" | "unsaved_session_edits" => {
                 ErrorCode::InvalidArgument
             }
-            "not_found" => ErrorCode::NotFound,
-            "resource_exhausted" => ErrorCode::ResourceExhausted,
+            "not_found" | "backup_session_not_found" => ErrorCode::NotFound,
+            "resource_exhausted" | "backup_session_limit" => ErrorCode::ResourceExhausted,
             _ => ErrorCode::Internal,
         };
         Self { code, message }
@@ -158,6 +158,14 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
             })
             .or_else(|| {
                 dispatch_engine_slice_service(
+                    &mut ctx,
+                    method,
+                    payload,
+                    EngineProtoError::from_decode,
+                )
+            })
+            .or_else(|| {
+                dispatch_engine_backup_service(
                     &mut ctx,
                     method,
                     payload,

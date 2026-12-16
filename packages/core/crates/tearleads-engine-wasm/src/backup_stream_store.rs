@@ -37,17 +37,15 @@ pub(crate) fn parse_chunk_size(params: &Value) -> Result<usize, (&'static str, S
     let Some(raw) = params.get("chunkSizeBytes").filter(|v| !v.is_null()) else {
         return Ok(DEFAULT_STREAM_CHUNK_BYTES);
     };
-    raw.as_u64()
-        .and_then(|n| usize::try_from(n).ok())
-        .filter(|v| (MIN_STREAM_CHUNK_BYTES..=MAX_STREAM_CHUNK_BYTES).contains(v))
-        .ok_or_else(|| {
-            (
-                "invalid_params",
-                format!(
-                    "'chunkSizeBytes' must be in {MIN_STREAM_CHUNK_BYTES}..={MAX_STREAM_CHUNK_BYTES}"
-                ),
-            )
-        })
+    let n = raw.as_u64().ok_or_else(|| {
+        (
+            "invalid_params",
+            format!(
+                "'chunkSizeBytes' must be in {MIN_STREAM_CHUNK_BYTES}..={MAX_STREAM_CHUNK_BYTES}"
+            ),
+        )
+    })?;
+    crate::backup_stream_ops::validate_chunk_size(Some(n))
 }
 
 pub(crate) fn parse_optional_chunk_index(

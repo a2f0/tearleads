@@ -55,8 +55,9 @@ impl<H: EngineHostCallbacks> EngineSystemServiceHandler for EngineDispatchCtx<'_
         &mut self,
         request: InstallBlobKeyRequest,
     ) -> Result<InstallBlobKeyResponse, Self::Error> {
-        let (key, namespace) = decode_raw_blob_key(&request.blob_key, &request.blob_namespace)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let (key, namespace) =
+            decode_raw_blob_key(&request.blob_key, &request.blob_namespace, "blobKey")
+                .map_err(EngineProtoError::from_cmd_err)?;
         self.state
             .latch_local_seeding_policy(request.allow_local_seeding)
             .map_err(EngineProtoError::from_cmd_err)?;

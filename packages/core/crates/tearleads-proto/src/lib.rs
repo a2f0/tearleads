@@ -133,6 +133,15 @@ zeroize_on_drop! {
     engine::v1::InstallBlobKeyRequest => [blob_key],
     engine::v1::BlobEncryptionOverride => [blob_key],
     engine::v1::WriteBlobRequest => [data],
+    engine::v1::ExportBackupRequest => [password],
+    engine::v1::ExportBackupResponse => [archive],
+    engine::v1::InspectBackupRequest => [archive, password],
+    engine::v1::RestoreBackupRequest => [archive, password],
+    engine::v1::BeginBackupExportRequest => [password],
+    engine::v1::ReadBackupExportChunkResponse => [data],
+    engine::v1::BeginBackupRestoreRequest => [password],
+    engine::v1::AppendBackupRestoreChunkRequest => [data],
+    engine::v1::FinishBackupRestoreRequest => [password],
 }
 
 impl Drop for v1::RpcResponse {
