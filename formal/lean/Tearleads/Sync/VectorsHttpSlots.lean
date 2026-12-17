@@ -67,7 +67,7 @@ private def activeSets : List (List SlotUse) := [
 
 private def candidates : List (SlotUse × Bool) := [
   (lane, true), (replay, true), (crawl, true), (⟨.background .other, some 1⟩, true),
-  (read, true), (⟨.foregroundConcurrent, some 1⟩, true), (⟨.foregroundConcurrent, some 2⟩, true),
+  (read, true), (read, false), (⟨.foregroundConcurrent, some 1⟩, true), (⟨.foregroundConcurrent, some 2⟩, true),
   (exclusive, true), (exclusive, false), (renewal, true), (logout, true)
 ]
 

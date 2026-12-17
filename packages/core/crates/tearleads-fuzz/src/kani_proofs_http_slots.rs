@@ -74,6 +74,8 @@ pub fn prove_http_slot_admission(inputs: &AdmissionInputs) {
     let context = decode_context(inputs);
     let class = decode_class(inputs.class_tag);
     let occupancy = context.occupancy;
+    let [replays, crawls, other, reads, exclusive] = inputs.counts;
+    let in_flight = replays | crawls | other | reads | exclusive;
     let admission = admit_http_slot(&context, class, inputs.authenticated);
     if admission.is_err() {
         assert_ne!(class, HttpSlotClass::Logout);
@@ -81,9 +83,9 @@ pub fn prove_http_slot_admission(inputs: &AdmissionInputs) {
     }
     match class {
         HttpSlotClass::Logout => {}
-        HttpSlotClass::ForegroundExclusive => assert_eq!(inputs.counts, [0; 5]),
+        HttpSlotClass::ForegroundExclusive => assert_eq!(in_flight, 0),
         HttpSlotClass::SessionRenewal => {
-            assert_eq!(inputs.counts, [0; 5]);
+            assert_eq!(in_flight, 0);
             assert_eq!(context.session, SessionGate::RenewalPending);
         }
         HttpSlotClass::Background(pass) => {

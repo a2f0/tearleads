@@ -266,8 +266,8 @@ across eight sections: 11 `docBirthMatch`, 6 `docAdoptedLinkDelta`, 14
   TypeScript's `test:protocol-conformance`.
 
 `lake exe sync-http-slot-vectors` prints
-[`vectors/sync_http_slots.json`](vectors/sync_http_slots.json), whose 418 cases
-try 11 candidates against 38 combinations of active operations, session
+[`vectors/sync_http_slots.json`](vectors/sync_http_slots.json), whose 456 cases
+try 12 candidates against 38 combinations of active operations, session
 standing, and drain lease:
 
 - [`lean_http_slot_vectors.rs`](../../packages/core/crates/tearleads-fuzz/src/lean_http_slot_vectors.rs)
@@ -382,6 +382,6 @@ and
   checkpoint, and 7 KEK lineage cases for Gate F4 access algebra (Rust and
   TypeScript), 24 canonical-ordering and `.tbu` v19 backup security-anchor
   cases (Rust only), 61 sync create-adoption, reconciliation-target, and
-  system-slot fold cases (Rust only), and 418 HTTP slot admission cases (Rust
+  system-slot fold cases (Rust only), and 456 HTTP slot admission cases (Rust
   only). A production divergence that shows only
   outside those bounds is not caught by the replay.

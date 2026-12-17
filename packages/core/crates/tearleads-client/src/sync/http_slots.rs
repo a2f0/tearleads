@@ -289,6 +289,9 @@ pub const fn admit_http_slot(
 }
 
 /// Drain state after an operation of `class` got `admission`.
+///
+/// Waiting behind another exclusive operation takes no lease. At most one
+/// background pass can then start in between, which the next attempt drains.
 #[must_use]
 pub const fn drain_after_request(
     context: &HttpSlotContext,
@@ -451,6 +454,21 @@ mod tests {
             Err(HttpSlotRefusal::WorkInFlight)
         );
         assert_eq!(admit_http_slot(&ctx, HttpSlotClass::Logout, true), Ok(()));
+    }
+
+    #[test]
+    fn a_session_that_needs_the_user_stops_only_background_work_and_renewal() {
+        let mut ctx = context(&[]);
+        ctx.session = SessionGate::SignInRequired;
+        for class in [LANE, HttpSlotClass::SessionRenewal] {
+            assert_eq!(
+                admit_http_slot(&ctx, class, true),
+                Err(HttpSlotRefusal::Session)
+            );
+        }
+        for class in [READ, EXCLUSIVE] {
+            assert_eq!(admit_http_slot(&ctx, class, true), Ok(()));
+        }
     }
 
     #[test]
