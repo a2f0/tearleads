@@ -267,8 +267,10 @@ pub(super) fn exec_sql_text3<S: StoragePort + ?Sized>(
     .rows_affected)
 }
 
-/// Resets `Denied` intents parked for `two_factor_required` back to `Pending`
-/// when a fresh session is installed or the user triggers manual Retry.
+/// Resets replayable `Denied` intents parked for `two_factor_required` back to
+/// `Pending` when a fresh session is installed or the user triggers manual
+/// Retry. Reconciled `document.placement` intents (`placement_reconciled`, whose
+/// link targets have already been cleared) stay parked.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -284,8 +286,12 @@ pub fn wake_two_factor_denied_intents<S: StoragePort + ?Sized>(
                last_error = NULL,
                updated_at = ?1
            WHERE sync_status = 'denied'
-             AND failure_code = 'two_factor_required'"#,
-        vec![SqlValue::Text(now_iso.to_owned())],
+             AND failure_code = 'two_factor_required'
+             AND COALESCE(hold_kind, '') <> ?2"#,
+        vec![
+            SqlValue::Text(now_iso.to_owned()),
+            SqlValue::Text(super::intents::PLACEMENT_RECONCILED_HOLD_KIND.to_owned()),
+        ],
     )?
     .rows_affected)
 }

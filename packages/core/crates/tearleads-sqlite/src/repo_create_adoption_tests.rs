@@ -287,3 +287,110 @@ fn adopted_create_settlement_breaks_retargeted_create_intent_cycle() {
     assert_eq!(retargeted.target_container_id, "root-1");
     assert_eq!(retargeted.source_container_id, None);
 }
+
+#[test]
+fn wake_two_factor_denied_skips_placement_reconciled_and_preserves_targets() {
+    use tearleads_client::repos::document_runtime::{
+        IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
+    };
+    use tearleads_client::repos::intent_ops::wake_two_factor_denied_intents;
+    use tearleads_client::repos::intents::{
+        LocalIntentHold, LocalIntentRecord, PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
+    };
+
+    let mut conn = open_migrated_db();
+    let now = "2026-04-07T00:08:00.000Z";
+    let mk = |id: &str, doc: &str, replace: bool, hold: LocalIntentHold| LocalIntentRecord {
+        id: id.to_owned(),
+        lane: LocalIntentLane::DocumentPlacement,
+        subject_id: doc.to_owned(),
+        intent_type: "document.move".to_owned(),
+        local_id: Some(format!("loc-{doc}")),
+        target_container_id: "c-dst".to_owned(),
+        source_container_id: Some("c-src".to_owned()),
+        replace_linked_containers: replace,
+        remote_container_id: None,
+        remote_metadata_document_id: None,
+        remote_metadata_access_state_hash: None,
+        sync_status: LocalIntentSyncStatus::Denied,
+        hold,
+        failure_code: Some("two_factor_required".to_owned()),
+        last_error: Some("2fa required".to_owned()),
+        last_attempted_at: Some(now.to_owned()),
+        created_at: now.to_owned(),
+        updated_at: now.to_owned(),
+    };
+    upsert_local_intent(
+        &mut conn,
+        &mk("i-rep", "doc-rep", true, LocalIntentHold::None),
+    )
+    .unwrap();
+    replace_intent_link_targets(
+        &mut conn,
+        "i-rep",
+        "i-rep",
+        &[
+            (IntentLinkOperation::Link, "c-dst".to_owned()),
+            (IntentLinkOperation::Unlink, "c-old".to_owned()),
+        ],
+    )
+    .unwrap();
+    upsert_local_intent(
+        &mut conn,
+        &mk("i-unl", "doc-unl", false, LocalIntentHold::None),
+    )
+    .unwrap();
+    replace_intent_link_targets(
+        &mut conn,
+        "i-unl",
+        "i-unl",
+        &[(IntentLinkOperation::Unlink, "c-old".to_owned())],
+    )
+    .unwrap();
+    upsert_local_intent(
+        &mut conn,
+        &mk(
+            "i-rec",
+            "doc-rec",
+            false,
+            LocalIntentHold::Held {
+                kind: PLACEMENT_RECONCILED_HOLD_KIND.to_owned(),
+                since: now.to_owned(),
+            },
+        ),
+    )
+    .unwrap();
+
+    assert_eq!(
+        wake_two_factor_denied_intents(&mut conn, "2026-04-07T00:09:00.000Z").unwrap(),
+        2
+    );
+
+    let rep = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-rep")
+        .unwrap()
+        .unwrap();
+    assert_eq!(rep.sync_status, LocalIntentSyncStatus::Pending);
+    assert!(rep.replace_linked_containers);
+    let rep_targets = list_intent_link_targets(&mut conn, &["i-rep".to_owned()]).unwrap();
+    assert_eq!(rep_targets.get("i-rep").unwrap().len(), 2);
+
+    let unl = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-unl")
+        .unwrap()
+        .unwrap();
+    assert_eq!(unl.sync_status, LocalIntentSyncStatus::Pending);
+    assert_eq!(
+        list_intent_link_targets(&mut conn, &["i-unl".to_owned()])
+            .unwrap()
+            .get("i-unl")
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Reconciled placement with cleared targets MUST remain Denied (never woken to legacy fallback).
+    let rec = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-rec")
+        .unwrap()
+        .unwrap();
+    assert_eq!(rec.sync_status, LocalIntentSyncStatus::Denied);
+    assert_eq!(rec.failure_code.as_deref(), Some("two_factor_required"));
+}
