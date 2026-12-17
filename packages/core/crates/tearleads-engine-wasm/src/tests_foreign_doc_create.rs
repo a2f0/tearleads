@@ -341,6 +341,7 @@ fn moving_parked_foreign_create_into_real_birth_folder_unparks_and_adopts() {
         "relinkDocument",
         &json!({ "localId": local_id, "targetContainerId": birth_id, "replaceLinkedContainers": true }),
     );
+    let before = state.sync.as_ref().unwrap().trust_epoch();
     let _ = drive_conflicted_doc_create(
         &host,
         &mut state,
@@ -349,6 +350,8 @@ fn moving_parked_foreign_create_into_real_birth_folder_unparks_and_adopts() {
         &own_birth_proj,
         Some(&doc_id),
     );
+    // The replay verified two projections, and adopting moved a checkpoint too.
+    assert_eq!(state.sync.as_ref().unwrap().trust_epoch(), before + 3);
     assert_adopted(&host, local_id, &doc_id);
 }
 

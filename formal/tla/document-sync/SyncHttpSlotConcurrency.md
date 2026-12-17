@@ -7,16 +7,24 @@ below the [lane scheduler](./SyncLaneConcurrency.md): the scheduler picks the
 next background pass, and the slot rules decide whether any operation, background
 or foreground, may start now.
 
+The rules live in
+[`http_slots.rs`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs).
+[`WasmSyncDriverState`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_state.rs)
+holds the operations in flight and asks the rules before each start, and
+[`sync_http_slots.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_http_slots.rs)
+gives every operation its class.
+
 | Model action or predicate | Production seam |
 | --- | --- |
 | `StartBackground` / `BoundedHttpSlots` | [`admit_http_slot`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) admits [`HttpSlotClass.Background`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) work one pass at a time, or one [`BackgroundPass.Discovery`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) crawl beside one [`BackgroundPass.IntentReplay`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) |
+| `StartBackground` demand | [`WasmSyncRuntime.pump_effects`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_background.rs) starts the next background pass whenever one is admitted |
 | `StartReader` / `MaxForeground` | `admit_http_slot` admits [`HttpSlotClass.ForegroundConcurrent`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) reads beside background work, up to [`MAX_FOREGROUND_CONCURRENT_HTTP`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) |
-| `AttemptExclusive` / `ExclusiveMutualExclusion` / `NoTapeOverlapWithBackground` | `admit_http_slot` admits [`HttpSlotClass.ForegroundExclusive`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) only when [`HttpSlotOccupancy.is_idle`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs), and nothing beside it |
-| `draining` | [`drain_after_request`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) takes [`ExclusiveDrainState.Draining`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) when work in flight refuses an exclusive attempt, and ends it when the attempt succeeds |
-| `LeaseExpires` / `RetryRenewsLease` | [`ExclusiveDrainState.holds`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) stops [`EXCLUSIVE_DRAIN_LEASE_MS`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) after the last refusal |
-| `PerOrgReadModelExclusivity` | [`HttpSlotOccupancy.count`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) reports a candidate's organization as busy while another pass reconciles its read model |
-| `Refused` / `StartRenewal` / `NoNewAuthenticatedWorkWhileRenewing` | `admit_http_slot` refuses authenticated work under [`SessionGate.RenewalPending`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) and starts [`HttpSlotClass.SessionRenewal`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) once nothing is in flight |
-| `Logout` | `admit_http_slot` always admits [`HttpSlotClass.Logout`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) |
+| `AttemptExclusive` / `ExclusiveMutualExclusion` / `NoTapeOverlapWithBackground` | `admit_http_slot` admits [`HttpSlotClass.ForegroundExclusive`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) (a [`RemoteTapeSpec`](../../../packages/core/crates/tearleads-engine-wasm/src/remote_tape.rs) workflow that replays its requests) only when [`HttpSlotOccupancy.is_idle`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs), and nothing beside it |
+| `draining` | [`WasmSyncDriverState.request_slot`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_state.rs) applies [`drain_after_request`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs), which takes [`ExclusiveDrainState.Draining`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) when work in flight refuses an exclusive attempt and ends it when the attempt succeeds |
+| `LeaseExpires` / `RetryRenewsLease` | [`ExclusiveDrainState.holds`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) stops [`EXCLUSIVE_DRAIN_LEASE_MS`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) after the last refusal, and [`WasmSyncRuntime.reconcile_wakeup_timer`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_realtime.rs) wakes the runtime then |
+| `PerOrgReadModelExclusivity` | [`HttpSlotOccupancy.count`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) reports a candidate's organization as busy while another pass reconciles its read model, and [`WasmSyncRuntime.start_org_read_model_sync`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org.rs) asks for a slot by that organization |
+| `Refused` / `StartRenewal` / `NoNewAuthenticatedWorkWhileRenewing` | `admit_http_slot` refuses authenticated work under [`SessionGate.RenewalPending`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) and starts [`HttpSlotClass.SessionRenewal`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) once nothing is in flight; [`WasmSyncRuntime.note_session_refusal`](../../../packages/core/crates/tearleads-engine-wasm/src/session_renewal.rs) records the first refusal of a session and ignores the rest |
+| `Logout` / `GoOffline` / `LogoutCancelsAllWaiters` | [`WasmSyncRuntime.set_online`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime_events.rs) and [`WasmSyncRuntime.logout_with_options`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime_events.rs) drop every operation and report a result for each foreground one; `admit_http_slot` always admits [`HttpSlotClass.Logout`](../../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) |
 
 The configuration has two foreground slots, three reads (one of which
 reconciles the organization a background pass also reconciles), one exclusive
@@ -51,6 +59,16 @@ whose vectors replay against `admit_http_slot` and `drain_after_request`.
 
 The model abstracts request contents, clock readings, multi-step workflows
 (which keep their slot between steps), failed renewals and their backoff, and a
-session that needs the user to sign in. `LogoutCancelsAllWaiters` states what the
-runtime owes its callers when it drops their requests; the slot rules do not
-deliver those answers.
+session that needs the user to sign in.
+
+Two consequences of overlap are outside the model and covered by runtime tests:
+
+- A local-intent replay repeats its steps against live SQLite, so
+  [`WasmSyncDriverState.hold_response`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_state.rs)
+  keeps the answer of a read that commits rows until the replay ends. The wait
+  lasts at most the replay in flight.
+- An answer can be older than a checkpoint that another operation moved after the
+  request went out, which would look like a rollback. Such a read starts over,
+  and only an answer asked for under the current checkpoint is refused as one
+  ([`FetchVerifiedProjectionStep`](../../../packages/core/crates/tearleads-engine/src/sync/step_projection.rs),
+  [`verified_read.rs`](../../../packages/core/crates/tearleads-engine/src/sync/verified_read.rs)).

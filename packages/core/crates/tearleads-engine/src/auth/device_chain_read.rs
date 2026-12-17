@@ -3,31 +3,22 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::RepoError;
-use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
-    get_user_device_chain_checkpoint,
-};
-use tearleads_core::hash::sha256_bytes;
+use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
 use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::{Obligations, read_artifact};
 
+use super::device_chain_pins::RootPinPolicy;
 pub use super::device_chain_pins::self_pin_root_identity;
-use super::device_chain_pins::{
-    RootPinPolicy, verify_against_stored_checkpoint, verify_root_identity_pin,
-    verify_server_head_agreement,
-};
+use super::device_chain_read_step::DeviceChainReadStep;
 
 use super::device_keys::{AuthoredDeviceStateBundle, DevicePublicKeys, PreviousChainContext};
 use super::req_str;
-use crate::sync::device_chain::{MAX_DEVICE_CHAIN_PAGES, USER_DEVICE_CHAIN_PAGE_LIMIT};
 use crate::sync::http::SyncHttpClient;
-use crate::sync::{
-    SyncError, artifact_from_json, f64_to_u64, hex_lower, validate_path_segment, verify_obligations,
-};
+use crate::sync::verified_read::run_verified_read;
+use crate::sync::{SyncError, artifact_from_json, f64_to_u64, hex_lower, verify_obligations};
 
 /// Verified user device chain snapshot including the full head [`UserDeviceState`]
 /// and every device's verified public keys (recovered from `addedDeviceKeys`).
@@ -147,95 +138,17 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    validate_path_segment(user_id, "userId")?;
-    let root_signing_fp = hex_lower(&sha256_bytes(root_signing_public_key));
-    let root_recovery_fp = hex_lower(&sha256_bytes(root_recovery_public_key));
-    verify_root_identity_pin(
-        storage,
-        client.api_origin(),
-        user_id,
-        &root_signing_fp,
-        &root_recovery_fp,
-        pin_policy,
-    )?;
-    let stored_cp = get_user_device_chain_checkpoint(
-        storage,
-        client.api_origin(),
-        user_id,
-        &root_signing_fp,
-        &root_recovery_fp,
-    )?;
-
-    let fetched = fetch_all_chain_links(client, user_id)?;
-    if fetched.links.is_empty() {
-        if let Some(cp) = stored_cp {
-            return Err(RepoError::RollbackDetected {
-                scope: format!("user_device_chain:{}/{user_id}", client.api_origin()),
-                stored_version: cp.version,
-                candidate_version: 0,
-            }
-            .into());
-        }
-        if fetched.head_version.is_some() || fetched.head_state_hash.is_some() {
-            return Err(SyncError::protocol(
-                "device-states returned non-null head with empty links array",
-            ));
-        }
-        return Ok(None);
-    }
-
-    let advance = verify_device_chain_links(
+    let mut step = DeviceChainReadStep::new(
         user_id,
         root_signing_public_key,
         root_recovery_public_key,
-        &fetched.links,
-    )?;
-    let head_state = advance
-        .head
-        .clone()
-        .ok_or_else(|| SyncError::protocol("verified non-empty device chain missing head state"))?;
-    let head_hash = advance
-        .state_hashes
-        .last()
-        .map(|h| hex_lower(h))
-        .ok_or_else(|| SyncError::protocol("verified chain missing head state hash"))?;
-    let head_version = f64_to_u64(head_state.version)?;
-    let head_version_sql = i64::try_from(head_version)
-        .map_err(|_| SyncError::protocol("device chain head version exceeds i64"))?;
-
-    verify_server_head_agreement(
-        fetched.head_version,
-        fetched.head_state_hash.as_deref(),
-        head_version,
-        &head_hash,
-    )?;
-
-    verify_against_stored_checkpoint(
-        client.api_origin(),
-        user_id,
-        stored_cp.as_ref(),
-        head_version_sql,
-        &advance.state_hashes,
-    )?;
-
-    let candidate_checkpoint = UserDeviceChainCheckpoint {
-        identity_trust_domain: client.api_origin().to_owned(),
-        user_id: user_id.to_owned(),
-        root_signing_key_fingerprint: root_signing_fp,
-        root_recovery_key_fingerprint: root_recovery_fp,
-        version: head_version_sql,
-        state_hash: head_hash,
-        updated_at: now_iso.to_owned(),
-    };
-    let mut snapshot =
-        build_verified_snapshot(user_id, head_state, &advance, candidate_checkpoint)?;
-    if persist_checkpoint {
-        snapshot.checkpoint = advance_user_device_chain_checkpoint(storage, &snapshot.checkpoint)?;
-    }
-    Ok(Some(snapshot))
+        pin_policy,
+        persist_checkpoint,
+    );
+    run_verified_read(&mut step, storage, client, now_iso)
 }
 
-fn build_verified_snapshot(
+pub(super) fn build_verified_snapshot(
     user_id: &str,
     head_state: UserDeviceState,
     advance: &tearleads_core::keying::device::progress::ChainAdvance,
@@ -291,7 +204,7 @@ fn build_verified_snapshot(
     })
 }
 
-fn verify_device_chain_links(
+pub(super) fn verify_device_chain_links(
     user_id: &str,
     root_signing_public_key: &[u8],
     root_recovery_public_key: &[u8],
@@ -402,84 +315,4 @@ where
         ));
     }
     Ok(())
-}
-
-/// Mirrors `sync/device_chain.rs::fetch_device_chain_pages` (`sync/` is kept
-/// untouched in this PR to avoid cross-PR overlap; consolidate once Wave 3 lands).
-struct FetchedDeviceChainLinks {
-    links: Vec<Value>,
-    head_version: Option<u64>,
-    head_state_hash: Option<String>,
-}
-
-fn fetch_all_chain_links<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut SyncHttpClient<'_, H, K>,
-    user_id: &str,
-) -> Result<FetchedDeviceChainLinks, SyncError> {
-    let mut all_links = Vec::new();
-    let mut after_version: u64 = 0;
-    let mut server_head_ver: Option<u64> = None;
-    let mut server_head_hash: Option<String> = None;
-    let mut reached_end = false;
-    for _ in 0..MAX_DEVICE_CHAIN_PAGES {
-        let path = if after_version > 0 {
-            format!("/auth/device-states/{user_id}?afterVersion={after_version}")
-        } else {
-            format!("/auth/device-states/{user_id}")
-        };
-        let resp = client.get_json(&path, true)?;
-        let head = resp.get("head").and_then(Value::as_object);
-        if let Some(head_uid) = head.and_then(|h| h.get("userId")).and_then(Value::as_str)
-            && head_uid != user_id
-        {
-            return Err(SyncError::Protocol(format!(
-                "device-states server head userId {head_uid} disagreed with requested {user_id}"
-            )));
-        }
-        server_head_ver = head.and_then(|h| h.get("version")).and_then(Value::as_u64);
-        server_head_hash = head
-            .and_then(|h| h.get("stateHash"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let links = resp
-            .get("links")
-            .and_then(Value::as_array)
-            .ok_or_else(|| SyncError::protocol("device-states response missing links array"))?;
-        if links.is_empty() {
-            reached_end = true;
-            break;
-        }
-        let mut last_ver = after_version;
-        for link in links {
-            let ver = link
-                .get("state")
-                .and_then(|s| s.get("version"))
-                .and_then(Value::as_u64)
-                .ok_or_else(|| SyncError::protocol("device-states link missing state.version"))?;
-            if ver <= last_ver {
-                return Err(SyncError::protocol(
-                    "device-states links did not advance strictly in version order",
-                ));
-            }
-            last_ver = ver;
-            all_links.push(link.clone());
-        }
-        after_version = last_ver;
-        if server_head_ver.is_some_and(|hv| after_version >= hv)
-            || links.len() < USER_DEVICE_CHAIN_PAGE_LIMIT
-        {
-            reached_end = true;
-            break;
-        }
-    }
-    if !reached_end {
-        return Err(SyncError::Protocol(format!(
-            "device-states pagination exceeded {MAX_DEVICE_CHAIN_PAGES} pages"
-        )));
-    }
-    Ok(FetchedDeviceChainLinks {
-        links: all_links,
-        head_version: server_head_ver,
-        head_state_hash: server_head_hash,
-    })
 }

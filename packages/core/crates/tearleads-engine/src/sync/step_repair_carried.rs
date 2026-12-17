@@ -146,6 +146,7 @@ pub(super) fn commit_rotation_ack<P: StepPorts>(
             )
             .collect();
     persist_acknowledged_container_mutations_atomically(deps.storage, &entries, deps.env.now_iso)?;
+    deps.exec.note_trust_commit();
     for (ep_id, kek) in std::iter::once((
         &primary_plan.container_key_epoch_id,
         &primary_plan.container_kek,

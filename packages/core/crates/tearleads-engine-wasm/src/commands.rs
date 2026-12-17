@@ -124,6 +124,7 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         return err_json("invalid_request", "engine command missing 'method' string");
     };
     let params = root.get("params").unwrap_or(&Value::Null);
+    state.begin_command();
     let track_sync_delta = is_sync_delta_method(method);
     let prev_sync_fp = track_sync_delta
         .then(|| state.sync_status_fingerprint())

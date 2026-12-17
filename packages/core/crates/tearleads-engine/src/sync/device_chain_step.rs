@@ -1,0 +1,242 @@
+//! Resumable form of [`super::device_chain::sync_user_device_chain`].
+
+use serde_json::Value;
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
+use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
+use tearleads_core::keying::device::progress::UserDeviceChain;
+
+use super::SyncError;
+use super::device_chain::{
+    FetchedDeviceChainPages, MAX_DEVICE_CHAIN_PAGES, PreparedDeviceChainSync,
+    SyncUserDeviceChainParams, SyncedUserDeviceChain, device_chain_page_path,
+    finalize_device_chain_sync, parse_device_chain_page, prepare_device_chain_sync,
+};
+use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
+use super::verified_read::{
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, take_read_response,
+};
+
+/// Whose chain to read, and from where.
+#[derive(Debug, Clone)]
+pub(crate) struct DeviceChainTarget {
+    pub(crate) user_id: String,
+    pub(crate) root_signing_public_key: Vec<u8>,
+    pub(crate) root_recovery_public_key: Vec<u8>,
+    pub(crate) starting_chain: Option<UserDeviceChain>,
+}
+
+/// Collects the pages of `GET /auth/device-states/{userId}`.
+pub(crate) struct DeviceChainPager {
+    user_id: String,
+    after_version: u64,
+    page_count: usize,
+    pub(crate) fetched: FetchedDeviceChainPages,
+}
+
+impl DeviceChainPager {
+    pub(crate) fn new(user_id: &str, after_version: u64) -> Self {
+        Self {
+            user_id: user_id.to_owned(),
+            after_version,
+            page_count: 0,
+            fetched: FetchedDeviceChainPages {
+                links: Vec::new(),
+                server_head_version: None,
+                server_head_hash: None,
+            },
+        }
+    }
+
+    /// Path of the next page.
+    pub(crate) fn path(&self) -> String {
+        device_chain_page_path(&self.user_id, self.after_version)
+    }
+
+    /// Adds a page, and returns whether it was the last.
+    pub(crate) fn add_page(&mut self, page: &Value) -> Result<bool, SyncError> {
+        let (after_version, head_version, head_hash, done) =
+            parse_device_chain_page(page, self.after_version, &mut self.fetched.links)?;
+        self.after_version = after_version;
+        self.fetched.server_head_version = head_version;
+        self.fetched.server_head_hash = head_hash;
+        self.page_count += 1;
+        if !done && self.page_count >= MAX_DEVICE_CHAIN_PAGES {
+            return Err(SyncError::Protocol(format!(
+                "device-states pagination exceeded maximum {MAX_DEVICE_CHAIN_PAGES} pages before reaching chain head"
+            )));
+        }
+        Ok(done)
+    }
+}
+
+/// Pages, verifies, and checkpoints one user's device chain.
+pub(crate) struct DeviceChainSyncStep {
+    target: DeviceChainTarget,
+    pages: Option<(PreparedDeviceChainSync, DeviceChainPager)>,
+    restarts: u8,
+}
+
+/// Whether two reads of one checkpoint row saw the same head.
+pub(crate) fn same_chain_checkpoint(
+    left: Option<&UserDeviceChainCheckpoint>,
+    right: Option<&UserDeviceChainCheckpoint>,
+) -> bool {
+    left.map(|cp| (cp.version, &cp.state_hash)) == right.map(|cp| (cp.version, &cp.state_hash))
+}
+
+impl DeviceChainSyncStep {
+    pub(crate) const fn new(target: DeviceChainTarget) -> Self {
+        Self {
+            target,
+            pages: None,
+            restarts: 0,
+        }
+    }
+
+    fn prepare<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        api_origin: &str,
+    ) -> Result<PreparedDeviceChainSync, SyncError> {
+        prepare_device_chain_sync(
+            storage,
+            api_origin,
+            &self.target.user_id,
+            &self.target.root_signing_public_key,
+            &self.target.root_recovery_public_key,
+            self.target.starting_chain.as_ref(),
+        )
+    }
+
+    fn begin(&mut self, prep: PreparedDeviceChainSync) -> String {
+        let pager = DeviceChainPager::new(&self.target.user_id, prep.start_version);
+        let path = pager.path();
+        self.pages = Some((prep, pager));
+        path
+    }
+}
+
+/// Where a chain sync on the shared sync runtime stands.
+pub(super) enum ChainSyncProgress {
+    NeedHttp(HttpRequest),
+    /// The server has no chain for the user, and none is known locally.
+    NoChain,
+    Synced(Box<SyncedUserDeviceChain>),
+}
+
+impl DeviceChainSyncStep {
+    /// Runs one step for background sync, which other operations may overlap.
+    pub(super) fn step_with_deps<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<ChainSyncProgress, SyncError> {
+        let incoming = incoming.map(decode_step_json_response);
+        let knows_nothing = self.target.starting_chain.is_none()
+            && self
+                .pages
+                .as_ref()
+                .is_some_and(|(_, pager)| pager.page_count == 0);
+        if knows_nothing
+            && matches!(
+                incoming,
+                Some(Err(SyncError::HttpStatus { status: 404, .. }))
+            )
+        {
+            return Ok(ChainSyncProgress::NoChain);
+        }
+        let (prep, pages) = match self.fetch(deps.storage, deps.env.api_origin, incoming)? {
+            VerifiedReadProgress::Get(path) => {
+                return deps
+                    .env
+                    .build_json_request(HttpMethod::Get, &path, None, true)
+                    .map(ChainSyncProgress::NeedHttp);
+            }
+            VerifiedReadProgress::Done(fetched) => fetched,
+        };
+        if pages.links.is_empty() && self.target.starting_chain.is_none() {
+            return Ok(ChainSyncProgress::NoChain);
+        }
+        let synced = self.verify(
+            deps.storage,
+            deps.env.api_origin,
+            deps.env.now_iso,
+            prep,
+            pages,
+        )?;
+        deps.exec.note_trust_commit();
+        deps.exec
+            .register_synced_user_chain(&self.target.root_signing_public_key, &synced)?;
+        Ok(ChainSyncProgress::Synced(Box::new(synced)))
+    }
+
+    /// Reads the pages, again if the checkpoint they must extend moved meanwhile.
+    fn fetch<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        api_origin: &str,
+        incoming: Option<Result<Value, SyncError>>,
+    ) -> Result<VerifiedReadProgress<(PreparedDeviceChainSync, FetchedDeviceChainPages)>, SyncError>
+    {
+        let Some((prep, mut pager)) = self.pages.take() else {
+            let prep = self.prepare(storage, api_origin)?;
+            return Ok(VerifiedReadProgress::Get(self.begin(prep)));
+        };
+        if !pager.add_page(&take_read_response(incoming)?)? {
+            let path = pager.path();
+            self.pages = Some((prep, pager));
+            return Ok(VerifiedReadProgress::Get(path));
+        }
+        let current = self.prepare(storage, api_origin)?;
+        if !same_chain_checkpoint(current.stored_cp.as_ref(), prep.stored_cp.as_ref())
+            && self.restarts < MAX_VERIFIED_READ_RESTARTS
+        {
+            self.restarts += 1;
+            return Ok(VerifiedReadProgress::Get(self.begin(current)));
+        }
+        Ok(VerifiedReadProgress::Done((current, pager.fetched)))
+    }
+
+    /// Verifies the pages and moves the user's checkpoint to their head.
+    fn verify<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        api_origin: &str,
+        now_iso: &str,
+        prep: PreparedDeviceChainSync,
+        pages: FetchedDeviceChainPages,
+    ) -> Result<SyncedUserDeviceChain, SyncError> {
+        finalize_device_chain_sync(
+            storage,
+            api_origin,
+            SyncUserDeviceChainParams {
+                user_id: &self.target.user_id,
+                root_signing_public_key: &self.target.root_signing_public_key,
+                root_recovery_public_key: &self.target.root_recovery_public_key,
+                starting_chain: self.target.starting_chain.clone(),
+                now_iso,
+            },
+            prep,
+            pages,
+        )
+    }
+}
+
+impl VerifiedReadStep for DeviceChainSyncStep {
+    type Output = SyncedUserDeviceChain;
+
+    fn step<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        api_origin: &str,
+        now_iso: &str,
+        incoming: Option<Result<Value, SyncError>>,
+    ) -> Result<VerifiedReadProgress<Self::Output>, SyncError> {
+        match self.fetch(storage, api_origin, incoming)? {
+            VerifiedReadProgress::Get(path) => Ok(VerifiedReadProgress::Get(path)),
+            VerifiedReadProgress::Done((prep, pages)) => self
+                .verify(storage, api_origin, now_iso, prep, pages)
+                .map(VerifiedReadProgress::Done),
+        }
+    }
+}

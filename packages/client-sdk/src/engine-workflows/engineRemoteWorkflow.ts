@@ -22,9 +22,9 @@ import {
   type EngineRemoteWorkflowOptions,
   extractStartedWorkflowId,
   findMatchingBufferedResult,
+  findMatchingResult,
   generateEngineClaimToken,
   isEngineSyncHttpBusyError,
-  isFreshWorkflowResult,
   isPlainRecord,
   type MatchingWorkflowPredicate,
   readNonEmptyString,
@@ -119,19 +119,11 @@ function resolveImmediateOrBufferedResult<
     match,
     status,
   } = input;
-  if (
-    expectedWorkflowId === null &&
-    status.pendingHttpRequestId === null &&
-    status.lastWorkflowResult &&
-    isFreshWorkflowResult(
-      status.lastWorkflowResult,
-      null,
-      consumedRequestIds,
-    ) &&
-    match(status.lastWorkflowResult, null)
-  ) {
-    return status.lastWorkflowResult;
-  }
+  const immediate =
+    expectedWorkflowId === null
+      ? findMatchingResult(status, null, consumedRequestIds, match)
+      : null;
+  if (immediate) return immediate;
   return findMatchingBufferedResult(
     bufferedStatuses,
     expectedWorkflowId,
@@ -192,21 +184,19 @@ async function runSingleWorkflowAttempt<
   };
 
   const unsubscribe = client.onSyncStatus((status) => {
-    const candidate = status.lastWorkflowResult;
-    if (
-      resolvePending &&
-      candidate &&
-      isFreshWorkflowResult(
-        candidate,
+    if (resolvePending) {
+      const result = findMatchingResult(
+        status,
         expectedWorkflowId,
         consumedRequestIds,
-      ) &&
-      match(candidate, expectedWorkflowId)
-    ) {
-      const resolve = resolvePending;
-      resolvePending = null;
-      resolve(recordAccepted(candidate));
-      return;
+        match,
+      );
+      if (result) {
+        const resolve = resolvePending;
+        resolvePending = null;
+        resolve(recordAccepted(result));
+        return;
+      }
     }
     bufferedStatuses.push(status);
   });

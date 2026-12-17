@@ -342,3 +342,33 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
         },
     );
 }
+
+/// Records `err`, refused while verifying `target`, as a security incident.
+pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    target: &ProjectionTarget,
+    api_origin: &str,
+    err: &SyncError,
+    now_iso: &str,
+) {
+    let (operation, object_kind, object_id) = match target {
+        ProjectionTarget::Container(id)
+        | ProjectionTarget::ContainerBatch { primary_id: id, .. }
+        | ProjectionTarget::ContainerMetadata {
+            container_id: id, ..
+        } => ("container.destination.verify", "container", id),
+        ProjectionTarget::Document(id) | ProjectionTarget::DocumentBatch { primary_id: id, .. } => {
+            ("document.sync", "document", id)
+        }
+    };
+    record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        operation,
+        object_kind,
+        Some(object_id),
+        None,
+        err,
+        now_iso,
+    );
+}

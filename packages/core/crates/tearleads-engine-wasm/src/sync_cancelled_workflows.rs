@@ -1,0 +1,90 @@
+//! Results for foreground workflows that end without their answer.
+
+use serde_json::{Value, json};
+
+use crate::sync_effects::PendingHttpOp;
+
+/// Why a foreground workflow ends without its answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CancelReason {
+    /// Sync went offline or signed out.
+    Stopped,
+    /// The server refused the session, whose renewal the workflow would delay.
+    SessionRefused,
+    /// Another user signed in.
+    UserChanged,
+}
+
+impl CancelReason {
+    const fn message(self) -> &'static str {
+        match self {
+            Self::Stopped => "sync logged out while request was in flight",
+            Self::SessionRefused => "the session is being renewed",
+            Self::UserChanged => "active session user changed mid-flight",
+        }
+    }
+
+    const fn error_code(self, server_may_have_committed: bool) -> &'static str {
+        match self {
+            Self::Stopped if server_may_have_committed => "logout_cancelled_outcome_unknown",
+            Self::Stopped => "logout_cancelled",
+            Self::SessionRefused => "session_refresh_required",
+            Self::UserChanged => "session_user_changed",
+        }
+    }
+}
+
+/// Failed result of a foreground workflow that ends without its answer, or
+/// `None` for background work.
+pub(crate) fn encode_cancelled_workflow(op: PendingHttpOp, reason: CancelReason) -> Option<Value> {
+    let error = reason.message();
+    match op {
+        PendingHttpOp::DocumentPullPage(p) => Some(json!({
+            "kind": "documentPullPage",
+            "requestId": p.request_id,
+            "ok": false,
+            "error": error,
+        })),
+        PendingHttpOp::PurgeProofFetch(p) => Some(json!({
+            "kind": "purgeProofFetch",
+            "requestId": p.request_id,
+            "ok": false,
+            "documentId": p.document_id,
+            "error": error,
+        })),
+        PendingHttpOp::ContainerProjectionsQuery(p) => Some(json!({
+            "kind": "containerProjectionsQuery",
+            "requestId": p.workflow_request_id,
+            "ok": false,
+            "error": error,
+        })),
+        PendingHttpOp::DocumentAttachmentsList(p) => Some(json!({
+            "kind": "documentAttachmentsList",
+            "requestId": p.request_id,
+            "ok": false,
+            "documentId": p.document_id,
+            "error": error,
+        })),
+        PendingHttpOp::RemoteWorkflow(r) if r.is_background() => None,
+        PendingHttpOp::RemoteWorkflow(r) => {
+            let committed = r.server_may_have_committed();
+            Some(json!({
+                "kind": r.workflow_kind(),
+                "operation": r.operation_name(),
+                "requestId": r.workflow_id(),
+                "ok": false,
+                "error": error,
+                "errorCode": reason.error_code(committed),
+                "serverMayHaveCommitted": committed,
+            }))
+        }
+        PendingHttpOp::MintWsTicket { .. }
+        | PendingHttpOp::ParentLanePage(_)
+        | PendingHttpOp::DocumentLanePage(_)
+        | PendingHttpOp::IntentReplay(_)
+        | PendingHttpOp::DocumentSync(_)
+        | PendingHttpOp::AttachmentSync(_)
+        | PendingHttpOp::RefreshOrganizationMemberships { .. }
+        | PendingHttpOp::Logout { .. } => None,
+    }
+}

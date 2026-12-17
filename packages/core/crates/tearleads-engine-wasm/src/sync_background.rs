@@ -1,0 +1,121 @@
+//! Starts background sync passes on [`WasmSyncRuntime`] as slots free up.
+
+use tearleads_client::execution::HostEffect;
+use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
+use tearleads_client::sync::http_slots::BackgroundPass;
+use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
+use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
+
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::session_state::InstalledBlobEncryption;
+use crate::sync_http_slots::MEMBERSHIPS_READ_MODEL;
+use crate::sync_memberships::load_org_pauses_from_storage;
+use crate::sync_runtime::WasmSyncRuntime;
+
+impl WasmSyncRuntime {
+    pub(crate) fn pump_effects<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let now_ms = host.now_ms();
+        if !self.online
+            || self.engine.lifecycle() != SyncEngineLifecycle::Active
+            || self.engine.session().is_none()
+        {
+            self.reconcile_wakeup_timer(now_ms, effects);
+            return;
+        }
+        if !self.session_renewal.allows_sync() {
+            if !self.driver.is_http_in_flight() {
+                self.try_start_session_renewal(host, now_ms, effects);
+            }
+            self.reconcile_wakeup_timer(now_ms, effects);
+            return;
+        }
+        if matches!(
+            self.engine.pause_read_state(),
+            OrganizationSyncPauseRead::Unread
+        ) {
+            let mut storage = HostStoragePort::new(host);
+            load_org_pauses_from_storage(&mut storage, &mut self.engine);
+        }
+        if self.admits_background(BackgroundPass::Other, None, now_ms) {
+            self.start_background_pass(host, blob_encryption, now_ms, effects);
+        } else if self.admits_background(BackgroundPass::Discovery, None, now_ms) {
+            self.try_admit_discovery_lane(host, now_ms, effects);
+        }
+        self.reconcile_wakeup_timer(now_ms, effects);
+    }
+
+    /// Starts the most urgent background pass that is due.
+    fn start_background_pass<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let idle = |rt: &Self| rt.admits_background(BackgroundPass::Other, None, now_ms);
+        self.try_start_realtime_connect(now_ms, effects);
+        if !idle(self) {
+            return;
+        }
+        if self
+            .engine
+            .realtime_mut()
+            .poll_reconnect_refresh_retry(now_ms)
+        {
+            self.engine.request_container_crawl(None);
+        }
+        self.start_pending_org_read_model_sync(host, now_ms, effects);
+        if self.memberships.refresh_pending
+            && self.admits_background(BackgroundPass::Other, Some(MEMBERSHIPS_READ_MODEL), now_ms)
+        {
+            self.memberships.refresh_pending = false;
+            self.try_start_background_memberships_refresh(now_ms, effects);
+        }
+        if idle(self) {
+            self.try_admit_next_lane(host, blob_encryption, now_ms, effects);
+        }
+    }
+
+    /// Starts the next hinted read-model pass, leaving an organization that a
+    /// foreground read is reconciling for later.
+    fn start_pending_org_read_model_sync<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let next_org = |rt: &Self| {
+            let admitted = |org_id: &&String| {
+                rt.admits_background(BackgroundPass::Other, Some(org_id), now_ms)
+            };
+            rt.pending_org_read_model_syncs
+                .keys()
+                .find(admitted)
+                .cloned()
+        };
+        while let Some(org_id) = next_org(self) {
+            let expected_cursor = self.pending_org_read_model_syncs.remove(&org_id).flatten();
+            if let (Some(cursor), Some(uid)) = (
+                expected_cursor.as_deref(),
+                self.engine.session().map(|s| s.user_id.as_str()),
+            ) && load_applied_org_read_model_cursor(
+                &mut HostStoragePort::new(host),
+                &org_id,
+                uid,
+            )
+            .ok()
+            .flatten()
+            .as_deref()
+                == Some(cursor)
+            {
+                continue;
+            }
+            self.try_start_background_org_read_model_sync(host, org_id, now_ms, effects);
+        }
+    }
+}

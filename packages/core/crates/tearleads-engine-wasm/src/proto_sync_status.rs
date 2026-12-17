@@ -405,5 +405,14 @@ pub(crate) fn encode_sync_status_proto(
         effects: effects.iter().filter_map(encode_host_effect).collect(),
         renewed_session_workflow_id: rt.session_renewal.renewed_workflow_id(),
         session_standing: session_standing.into(),
+        active_http_request_ids: rt.driver.active_http_request_ids(),
+        active_foreground_workflow_ids: rt.driver.active_foreground_workflow_ids(),
+        can_start_foreground_concurrent: rt.can_start_foreground_concurrent(),
+        can_start_exclusive: rt.can_start_exclusive(),
+        cancelled_workflow_results: rt
+            .cancelled_workflow_results
+            .iter()
+            .filter_map(encode_workflow_result)
+            .collect(),
     }
 }

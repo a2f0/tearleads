@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::sync::http_slots::{HttpSlotClass, HttpSlotUse};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, OrgReadModelReconciler, OrgReadModelSnapshot, OrgReadModelStep,
@@ -20,6 +21,7 @@ use tearleads_engine::admin::policy_journal::{
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::verified_read::is_rollback_refusal;
 
 pub(crate) use crate::commands_remote_org_local::{OrgWorkflowSpec, parse_org_workflow_spec};
 use crate::host_bridge::{
@@ -40,7 +42,13 @@ impl WasmSyncRuntime {
         requester_user_id: &str,
         now_iso: String,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
-        self.ensure_remote_slot(true)?;
+        self.take_remote_read_slot(
+            HttpSlotUse {
+                class: HttpSlotClass::ForegroundConcurrent,
+                read_model_organization: Some(&organization_id),
+            },
+            host.now_ms(),
+        )?;
         let mut storage = HostStoragePort::new(host);
         let reconciler =
             OrgReadModelReconciler::start(&mut storage, &organization_id, requester_user_id)
@@ -58,9 +66,11 @@ impl WasmSyncRuntime {
             request_id: workflow_id,
             session_user_id,
             organization_id,
+            requester_user_id: requester_user_id.to_owned(),
             now_iso,
             path_and_query,
             reconciler,
+            sent_at_epoch: Some(self.trust_epoch()),
             background: false,
         }));
         self.schedule_remote_http(op, request, &mut effects);
@@ -91,11 +101,13 @@ impl WasmSyncRuntime {
         let op = RemoteWorkflowOpState::OrgReadModel(Box::new(OrgReadModelSyncOpState {
             workflow_id,
             request_id: workflow_id,
-            session_user_id: Some(requester_user_id),
+            session_user_id: Some(requester_user_id.clone()),
             organization_id,
+            requester_user_id,
             now_iso: format_epoch_ms_iso(now_ms),
             path_and_query,
             reconciler,
+            sent_at_epoch: Some(self.trust_epoch()),
             background: true,
         }));
         self.schedule_remote_http(op, request, effects);
@@ -129,11 +141,15 @@ impl WasmSyncRuntime {
             .and_then(|sc| {
                 AdminHttpClient::from_sync_client(sc).get_json(&st.path_and_query, true)
             });
-        match apply_org_read_model_page(host, &mut st, page_result) {
+        let overtaken = st
+            .sent_at_epoch
+            .is_some_and(|epoch| epoch != self.trust_epoch());
+        match apply_org_read_model_page(host, &mut st, page_result, overtaken) {
             OrgReadModelPageOutcome::FetchNext(path_and_query) => {
                 match self.capture_admin_get(host.now_ms(), &path_and_query) {
                     Ok(next_request) => {
                         st.request_id = self.driver.alloc_request_id();
+                        st.sent_at_epoch = st.sent_at_epoch.is_some().then(|| self.trust_epoch());
                         st.path_and_query = path_and_query;
                         self.schedule_remote_http(
                             RemoteWorkflowOpState::OrgReadModel(Box::new(st)),
@@ -193,16 +209,30 @@ pub(crate) enum OrgReadModelPageOutcome {
 }
 
 /// Applies one fetched page result to an in-flight `OrgReadModelReconciler`.
+///
+/// A page that is older than a checkpoint another operation moved since the
+/// request was sent (`overtaken`) starts the pass over, once, instead of being refused.
 pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
     host: &H,
     st: &mut OrgReadModelSyncOpState,
     page_result: Result<Value, SyncError>,
+    overtaken: bool,
 ) -> OrgReadModelPageOutcome {
     let mut storage = HostStoragePort::new(host);
-    match st
+    let mut applied = st
         .reconciler
-        .apply_page_result(&mut storage, page_result, &st.now_iso)
-    {
+        .apply_page_result(&mut storage, page_result, &st.now_iso);
+    if overtaken && applied.as_ref().is_err_and(is_rollback_refusal) {
+        st.sent_at_epoch = None;
+        applied =
+            OrgReadModelReconciler::start(&mut storage, &st.organization_id, &st.requester_user_id)
+                .map(|reconciler| {
+                    let path_and_query = reconciler.next_request_path();
+                    st.reconciler = reconciler;
+                    OrgReadModelStep::FetchPage { path_and_query }
+                });
+    }
+    match applied {
         Ok(OrgReadModelStep::FetchPage { path_and_query }) => {
             OrgReadModelPageOutcome::FetchNext(path_and_query)
         }

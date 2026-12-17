@@ -17,7 +17,9 @@ use tearleads_core::pqc::{
 use super::SyncError;
 use super::crypto::sign_auth_challenge;
 use super::http::{LoginWsTicket, SessionContext, SyncHttpClient};
-use super::{hex_lower, is_sha256_hex, validate_path_segment};
+use super::user_identity_step::UserIdentityReadStep;
+use super::verified_read::run_verified_read;
+use super::{hex_lower, is_sha256_hex};
 
 const ML_DSA_87_SUITE: &str = "ML-DSA-87";
 const ML_KEM_1024_SUITE: &str = "ML-KEM-1024";
@@ -348,17 +350,8 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    validate_path_segment(user_id, "userId")?;
-    let resp = client.get_json(&format!("/auth/user-identity/{user_id}"), true)?;
-    let pin = verify_user_identity_response_unpinned(
-        client.api_origin(),
-        user_id,
-        &resp,
-        provenance,
-        now_iso,
-        expected,
-    )?;
-    Ok(upsert_trusted_user_identity_pin(storage, &pin)?)
+    let mut step = UserIdentityReadStep::new(user_id, provenance, expected);
+    run_verified_read(&mut step, storage, client, now_iso)
 }
 
 pub(crate) fn verify_and_pin_user_identity_response<S: StoragePort + ?Sized>(

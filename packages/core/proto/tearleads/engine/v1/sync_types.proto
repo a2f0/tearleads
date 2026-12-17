@@ -226,6 +226,7 @@ message SyncStatus {
   bool discovery_http_in_flight = 10;
   optional string organization_memberships_revision = 11;
   repeated OrganizationMembershipSummary organization_memberships = 12;
+  // First HTTP request in flight. `active_http_request_ids` has them all.
   optional uint64 pending_http_request_id = 13;
   optional string primary_attention = 14;
   map<string, string> last_lane_errors = 15;
@@ -238,4 +239,17 @@ message SyncStatus {
   // holds as the claim token.
   optional uint64 renewed_session_workflow_id = 20;
   SessionStanding session_standing = 21;
+  // Every HTTP request in flight, background and foreground, oldest first.
+  repeated uint64 active_http_request_ids = 22;
+  // Every workflow in flight that a foreground caller waits for, by the ID its
+  // result carries. The ID stays the same across the workflow's requests.
+  repeated uint64 active_foreground_workflow_ids = 23;
+  // Whether a foreground read could start now.
+  bool can_start_foreground_concurrent = 24;
+  // Whether a workflow that must run alone could start now.
+  bool can_start_exclusive = 25;
+  // Results of every workflow that going offline or signing out cancelled in
+  // this turn. `last_workflow_result` repeats the first, unless the command that
+  // cancelled them was itself a workflow.
+  repeated SyncWorkflowResult cancelled_workflow_results = 26;
 }

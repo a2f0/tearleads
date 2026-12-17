@@ -10,9 +10,10 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 
 use crate::host_bridge::HostStoragePort;
 use crate::tests_remote_auth_ops::{call_ok, call_raw, deliver_json, first_http, setup_sync};
-use crate::tests_remote_pairing_recovery::{
-    CLAIM_TOKEN, MockAuthServer, TEST_USER_ID, drive_workflow, setup_host,
+use crate::tests_remote_pairing_fixtures::{
+    MockAuthServer, TEST_USER_ID, drive_workflow, setup_host,
 };
+use crate::tests_remote_pairing_recovery::CLAIM_TOKEN;
 
 const VALID_TEST_PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
 

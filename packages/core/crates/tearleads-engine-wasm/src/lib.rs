@@ -79,6 +79,8 @@ mod commands_slices;
 mod commands_sync;
 mod commands_sync_creds;
 mod commands_thumbnails;
+mod commands_verified_device_read;
+mod commands_verified_read;
 mod db_characteristics;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
@@ -116,10 +118,13 @@ mod session_renewal;
 pub mod session_state;
 mod slice_dirty;
 mod sql_codec;
+mod sync_background;
+mod sync_cancelled_workflows;
 mod sync_doc_lane;
 mod sync_download_history;
 mod sync_durable_recovery;
 mod sync_effects;
+mod sync_http_slots;
 mod sync_intent_eligible;
 mod sync_intent_lanes;
 mod sync_intent_reconcile;
@@ -160,6 +165,10 @@ mod tests_delete_cleanup;
 mod tests_download_history;
 #[cfg(test)]
 mod tests_foreign_doc_create;
+#[cfg(test)]
+mod tests_http_slot_races;
+#[cfg(test)]
+mod tests_http_slots;
 #[cfg(test)]
 mod tests_intent_replay_and_seed;
 #[cfg(test)]
@@ -242,6 +251,8 @@ mod tests_remote_org_groups;
 mod tests_remote_org_mutations;
 #[cfg(test)]
 mod tests_remote_org_ops;
+#[cfg(test)]
+mod tests_remote_pairing_fixtures;
 #[cfg(test)]
 mod tests_remote_pairing_recovery;
 #[cfg(test)]

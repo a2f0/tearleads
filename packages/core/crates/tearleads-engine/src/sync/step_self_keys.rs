@@ -6,7 +6,6 @@
 
 use std::fmt;
 
-use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
@@ -25,11 +24,8 @@ use crate::auth::device_enrollment::{
 };
 
 use super::crypto::derive_user_encryption_key_pair;
-use super::device_chain::{
-    FetchedDeviceChainPages, MAX_DEVICE_CHAIN_PAGES, PreparedDeviceChainSync,
-    SyncUserDeviceChainParams, device_chain_page_path, finalize_device_chain_sync,
-    open_user_device_keys_response, parse_device_chain_page, prepare_device_chain_sync,
-};
+use super::device_chain::{SyncedUserDeviceChain, open_user_device_keys_response};
+use super::device_chain_step::{ChainSyncProgress, DeviceChainSyncStep, DeviceChainTarget};
 use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::UserEncryptionTarget;
 use super::step_http::{
@@ -43,14 +39,7 @@ struct SelfChainFetchState {
     enrollment: UserDeviceEnrollment,
     device_id: String,
     device_enc_sk: Zeroizing<Vec<u8>>,
-    root_signing_pk: Vec<u8>,
-    root_recovery_pk: Vec<u8>,
-    prep: PreparedDeviceChainSync,
-    after_version: u64,
-    page_count: usize,
-    links: Vec<Value>,
-    server_head_version: Option<u64>,
-    server_head_hash: Option<String>,
+    chain: DeviceChainSyncStep,
 }
 
 struct AwaitSelfKeysState {
@@ -65,7 +54,7 @@ struct AwaitSelfKeysState {
 
 enum SelfKeyRefreshPhase {
     Init,
-    AwaitChainPage(Box<SelfChainFetchState>),
+    SyncChain(Box<SelfChainFetchState>),
     AwaitKeys(Box<AwaitSelfKeysState>),
     Done,
 }
@@ -145,14 +134,14 @@ impl SelfKeyEpochRefreshStep {
         mut incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<bool>, SyncError> {
         match std::mem::replace(&mut self.phase, SelfKeyRefreshPhase::Done) {
-            SelfKeyRefreshPhase::Init => Ok(self
-                .begin_chain_fetch(deps)?
-                .map_or(SyncStepProgress::Done(false), SyncStepProgress::NeedHttp)),
-            SelfKeyRefreshPhase::AwaitChainPage(state) => {
-                let raw = require_incoming_response(incoming.take(), "self_key_refresh_chain")?;
-                Ok(self
-                    .handle_chain_page(deps, state, raw)?
-                    .map_or(SyncStepProgress::Done(false), SyncStepProgress::NeedHttp))
+            SelfKeyRefreshPhase::Init => {
+                let Some(state) = prepare_chain_sync(deps)? else {
+                    return Ok(SyncStepProgress::Done(false));
+                };
+                self.advance_chain_sync(deps, state, None)
+            }
+            SelfKeyRefreshPhase::SyncChain(state) => {
+                self.advance_chain_sync(deps, state, incoming.take())
             }
             SelfKeyRefreshPhase::AwaitKeys(state) => {
                 let raw = require_incoming_response(incoming.take(), "self_key_refresh_keys")?;
@@ -164,118 +153,30 @@ impl SelfKeyEpochRefreshStep {
         }
     }
 
-    fn begin_chain_fetch<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        let user_id = deps.exec.author().signer_user_id.clone();
-        let Some(enrollment) =
-            get_user_device_enrollment(deps.storage, deps.env.api_origin, &user_id)?
-        else {
-            return Ok(None);
-        };
-        if enrollment.status != DeviceEnrollmentStatus::Enrolled {
-            return Ok(None);
-        }
-        let Some(pin) = get_trusted_user_identity_pin(deps.storage, deps.env.api_origin, &user_id)?
-        else {
-            return Ok(None);
-        };
-        let (Some(root_sig), Some(root_rec)) = (
-            decode_canonical_base64(&pin.signing_public_key),
-            decode_canonical_base64(&pin.encapsulation_public_key),
-        ) else {
-            return Ok(None);
-        };
-        if root_sig.len() != ML_DSA87_PUBLIC_KEY_BYTES
-            || root_rec.len() != ML_KEM1024_PUBLIC_KEY_BYTES
-        {
-            return Ok(None);
-        }
-        let keys = decode_enrollment_keys(&enrollment)?;
-        let prep = prepare_device_chain_sync(
-            deps.storage,
-            deps.env.api_origin,
-            &user_id,
-            &root_sig,
-            &root_rec,
-            None,
-        )?;
-        let path = device_chain_page_path(&user_id, 0);
-        let req = deps
-            .env
-            .build_json_request(HttpMethod::Get, &path, None, true)?;
-        self.phase = SelfKeyRefreshPhase::AwaitChainPage(Box::new(SelfChainFetchState {
-            user_id,
-            enrollment,
-            device_id: keys.device_id,
-            device_enc_sk: keys.encapsulation_secret_key,
-            root_signing_pk: root_sig,
-            root_recovery_pk: root_rec,
-            prep,
-            after_version: 0,
-            page_count: 0,
-            links: Vec::new(),
-            server_head_version: None,
-            server_head_hash: None,
-        }));
-        Ok(Some(req))
-    }
-
-    fn handle_chain_page<P: StepPorts>(
+    fn advance_chain_sync<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut state: Box<SelfChainFetchState>,
-        raw: Result<HttpResponse, PortError>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        let resp = match decode_step_json_response(raw) {
-            Ok(val) => val,
-            Err(SyncError::HttpStatus { status: 404, .. }) if state.page_count == 0 => {
-                return Ok(None);
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<bool>, SyncError> {
+        let request = match state.chain.step_with_deps(deps, incoming)? {
+            ChainSyncProgress::NeedHttp(req) => {
+                self.phase = SelfKeyRefreshPhase::SyncChain(state);
+                Some(req)
             }
-            Err(err) => return Err(err),
+            ChainSyncProgress::NoChain => None,
+            ChainSyncProgress::Synced(synced) => self.request_newer_keys(deps, *state, *synced)?,
         };
-        let (next_ver, srv_ver, srv_hash, done) =
-            parse_device_chain_page(&resp, state.after_version, &mut state.links)?;
-        state.after_version = next_ver;
-        state.server_head_version = srv_ver;
-        state.server_head_hash = srv_hash;
-        state.page_count = state.page_count.saturating_add(1);
-        if !done {
-            if state.page_count >= MAX_DEVICE_CHAIN_PAGES {
-                return Err(SyncError::Protocol(format!(
-                    "device-states pagination exceeded maximum {MAX_DEVICE_CHAIN_PAGES} pages before reaching chain head"
-                )));
-            }
-            let path = device_chain_page_path(&state.user_id, state.after_version);
-            let req = deps
-                .env
-                .build_json_request(HttpMethod::Get, &path, None, true)?;
-            self.phase = SelfKeyRefreshPhase::AwaitChainPage(state);
-            return Ok(Some(req));
-        }
-        if state.links.is_empty() {
-            return Ok(None);
-        }
-        let synced = finalize_device_chain_sync(
-            deps.storage,
-            deps.env.api_origin,
-            SyncUserDeviceChainParams {
-                user_id: &state.user_id,
-                root_signing_public_key: &state.root_signing_pk,
-                root_recovery_public_key: &state.root_recovery_pk,
-                starting_chain: None,
-                now_iso: deps.env.now_iso,
-            },
-            state.prep,
-            FetchedDeviceChainPages {
-                links: state.links,
-                server_head_version: state.server_head_version,
-                server_head_hash: state.server_head_hash,
-            },
-        )?;
-        deps.exec
-            .register_synced_user_chain(&state.root_signing_pk, &synced)?;
+        Ok(request.map_or(SyncStepProgress::Done(false), SyncStepProgress::NeedHttp))
+    }
+
+    /// Asks for this device's key envelopes if the chain names an epoch it lacks.
+    fn request_newer_keys<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        state: SelfChainFetchState,
+        synced: SyncedUserDeviceChain,
+    ) -> Result<Option<HttpRequest>, SyncError> {
         let device_still_active = synced
             .chain
             .devices
@@ -362,4 +263,44 @@ impl SelfKeyEpochRefreshStep {
             &ordered_raw,
         )
     }
+}
+
+fn prepare_chain_sync<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+) -> Result<Option<Box<SelfChainFetchState>>, SyncError> {
+    let user_id = deps.exec.author().signer_user_id.clone();
+    let Some(enrollment) = get_user_device_enrollment(deps.storage, deps.env.api_origin, &user_id)?
+    else {
+        return Ok(None);
+    };
+    if enrollment.status != DeviceEnrollmentStatus::Enrolled {
+        return Ok(None);
+    }
+    let Some(pin) = get_trusted_user_identity_pin(deps.storage, deps.env.api_origin, &user_id)?
+    else {
+        return Ok(None);
+    };
+    let (Some(root_sig), Some(root_rec)) = (
+        decode_canonical_base64(&pin.signing_public_key),
+        decode_canonical_base64(&pin.encapsulation_public_key),
+    ) else {
+        return Ok(None);
+    };
+    if root_sig.len() != ML_DSA87_PUBLIC_KEY_BYTES || root_rec.len() != ML_KEM1024_PUBLIC_KEY_BYTES
+    {
+        return Ok(None);
+    }
+    let keys = decode_enrollment_keys(&enrollment)?;
+    Ok(Some(Box::new(SelfChainFetchState {
+        chain: DeviceChainSyncStep::new(DeviceChainTarget {
+            user_id: user_id.clone(),
+            root_signing_public_key: root_sig,
+            root_recovery_public_key: root_rec,
+            starting_chain: None,
+        }),
+        user_id,
+        enrollment,
+        device_id: keys.device_id,
+        device_enc_sk: keys.encapsulation_secret_key,
+    })))
 }

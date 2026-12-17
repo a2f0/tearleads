@@ -19,6 +19,7 @@ use crate::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
     encode_sync_error_payload,
 };
+use crate::sync_http_slots::FOREGROUND_READ;
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// Per-page state for step-driven `verifyDocumentHistory` (zero SQLite mutation).
@@ -36,7 +37,7 @@ impl WasmSyncRuntime {
         host: &H,
         params: &Value,
     ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
-        self.ensure_remote_slot(true)?;
+        self.take_remote_read_slot(FOREGROUND_READ, host.now_ms())?;
         if self.executor.is_none() {
             return Err(crate::cmd_errors::err_msg(
                 "sync_error",

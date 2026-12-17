@@ -3,6 +3,7 @@
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::sync::http_slots::BackgroundPass;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 use tearleads_engine::sync::ws_codec::resolve_ws_ticket;
@@ -127,11 +128,21 @@ impl WasmSyncRuntime {
         {
             return None;
         }
-        let in_flight = self.driver.is_http_in_flight();
-        let keep = |deadline: u64| !in_flight || deadline > now_ms;
-        if !self.session_renewal.allows_sync() {
-            return self.session_renewal.due_at_ms().filter(|&t| keep(t));
+        // A held read keeps its slot, so a renewal waits for it too.
+        if self.driver.has_released_response() {
+            return Some(now_ms);
         }
+        if !self.session_renewal.allows_sync() {
+            let in_flight = self.driver.is_http_in_flight();
+            return self
+                .session_renewal
+                .due_at_ms()
+                .filter(|&due| !in_flight || due > now_ms);
+        }
+        // Work that is due but held back starts when what holds it back ends,
+        // which a response or the end of the drain lease announces.
+        let blocked = !self.admits_background(BackgroundPass::Other, None, now_ms);
+        let keep = |deadline: u64| !blocked || deadline > now_ms;
         let ws_reconnect = if let RealtimeConnectionState::Disconnected {
             next_reconnect_at_ms,
             ..
@@ -151,7 +162,10 @@ impl WasmSyncRuntime {
             .scheduler()
             .next_wakeup_ms()
             .filter(|&t| keep(t));
-        min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes)
+        min_opt_u64(
+            min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes),
+            self.driver.drain_deadline_ms(now_ms),
+        )
     }
 
     pub(crate) fn reconcile_wakeup_timer(&mut self, now_ms: u64, effects: &mut Vec<HostEffect>) {

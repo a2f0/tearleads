@@ -204,6 +204,13 @@ impl WasmEngineState {
         Self::default()
     }
 
+    /// Forgets what the previous engine command reported once.
+    pub(crate) fn begin_command(&mut self) {
+        if let Some(sync) = self.sync.as_mut() {
+            sync.cancelled_workflow_results.clear();
+        }
+    }
+
     /// Returns `true` only when the host explicitly opted into local seeding at
     /// initialization (`installBlobKey` with `allowLocalSeeding: true`).
     #[must_use]

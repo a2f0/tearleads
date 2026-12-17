@@ -7,14 +7,18 @@
 
 mod device_chain_pins;
 mod device_chain_read;
+mod device_chain_read_step;
 #[cfg(test)]
 pub(crate) use device_chain_read::fetch_optional_verified_device_chain_unpersisted;
+pub use device_chain_read_step::DeviceChainReadStep;
 /// User device enrollment and verified chain persistence (`PUT /auth/device-state`).
 pub mod device_enrollment;
 mod device_enrollment_helpers;
 mod device_field_update;
 /// Device key generation, sealed labels/descriptors, and device-state authoring.
 pub mod device_keys;
+mod device_list_read;
+pub use device_list_read::{DeviceListRead, DeviceListReadStep};
 /// Device listing, label and descriptor updates, removal, and key-epoch rotation.
 pub mod device_management;
 mod device_management_ops;

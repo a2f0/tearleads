@@ -209,6 +209,7 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
 ) -> RpcResponse {
     let method = request.method.as_str();
     let payload = request.payload.as_slice();
+    state.begin_command();
     let mut ctx = EngineDispatchCtx { host, state };
     let dispatchers: &[EngineServiceDispatcher<'_, H>] = &[
         dispatch_engine_system_service,

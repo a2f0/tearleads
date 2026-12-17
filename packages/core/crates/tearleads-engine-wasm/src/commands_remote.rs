@@ -5,6 +5,7 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::sync::http_slots::{HttpSlotClass, HttpSlotUse};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::http::SyncHttpClient;
 use zeroize::Zeroizing;
@@ -14,11 +15,12 @@ use crate::commands_remote_auth::parse_auth_workflow_spec;
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_containers::parse_container_mutation_spec;
 use crate::commands_remote_dispatch::TapeStepInput;
-use crate::commands_remote_org::parse_org_workflow_spec;
+use crate::commands_remote_org::{OrgWorkflowSpec, parse_org_workflow_spec};
+use crate::commands_verified_read::VerifiedReadRequest;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, format_epoch_ms_iso};
 use crate::remote_secrets::{RemoteResultMeta, opt_claim_token_str, validate_claim_token_for_spec};
 use crate::remote_tape::{
-    RemoteStepOutcome, RemoteTapeSpec, RemoteWorkflowOpState, TapeWorkflowOpState,
+    RemoteStepOutcome, RemoteTapeSpec, RemoteTapeStart, RemoteWorkflowOpState, TapeWorkflowOpState,
     encode_diverged_result, http_request_digest, is_mutating_http_request,
     push_invalidation_effect,
 };
@@ -76,6 +78,17 @@ pub(crate) fn start_remote_auth_workflow_raw<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
     let parsed = parse_auth_workflow_spec(params)?;
+    if matches!(
+        parsed,
+        AuthWorkflowSpec::DeviceStateRead { .. } | AuthWorkflowSpec::ListDevices { .. }
+    ) {
+        let now_iso = resolve_now_iso(params, host.now_ms())?;
+        return require_sync(state)?.start_verified_read(
+            host,
+            VerifiedReadRequest::Auth(Box::new(parsed)),
+            now_iso,
+        );
+    }
     let req_sess = parsed.requires_session();
     start_tape_cmd_raw(
         host,
@@ -104,6 +117,17 @@ pub(crate) fn start_remote_org_workflow_raw<H: EngineHostCallbacks>(
         return Ok((effects, None));
     }
     let parsed = parse_org_workflow_spec(operation, params)?;
+    if matches!(
+        parsed,
+        OrgWorkflowSpec::ImportVerifiedUser { .. } | OrgWorkflowSpec::LoadPolicyHistory { .. }
+    ) {
+        let now_iso = resolve_now_iso(params, host.now_ms())?;
+        return require_sync(state)?.start_verified_read(
+            host,
+            VerifiedReadRequest::Org(Box::new(parsed)),
+            now_iso,
+        );
+    }
     let req_sess = parsed.requires_session();
     let spec = RemoteTapeSpec::OrgWorkflow(Box::new(parsed));
     start_tape_cmd_raw(host, state, params, spec, req_sess)
@@ -131,11 +155,14 @@ pub(crate) fn start_tape_spec_raw<H: EngineHostCallbacks>(
     let claim_token_digest = validate_claim_token_for_spec(&spec, claim_token)?;
     require_sync(state)?.start_remote_tape_raw(
         host,
-        spec,
-        requires_session,
-        now_ms,
-        resolved_now_iso,
-        claim_token_digest,
+        RemoteTapeStart {
+            slot: spec.slot_class(),
+            spec,
+            requires_session,
+            now_ms,
+            now_iso: resolved_now_iso,
+            claim_token_digest,
+        },
     )
 }
 
@@ -198,7 +225,8 @@ pub(crate) fn cmd_remote_org_workflow<H: EngineHostCallbacks>(
 pub(crate) type RemoteTapeRawOutput = (Vec<HostEffect>, Option<Value>);
 
 impl WasmSyncRuntime {
-    pub(crate) fn ensure_remote_slot(
+    /// Checks that the engine runs and, if needed, has a session.
+    pub(crate) fn ensure_remote_session(
         &self,
         requires_session: bool,
     ) -> Result<(), (&'static str, String)> {
@@ -211,16 +239,17 @@ impl WasmSyncRuntime {
                 "sync session required for authenticated remote workflows".to_owned(),
             ));
         }
-        if self.driver.is_http_in_flight() {
-            return Err((
-                "sync_http_busy",
-                "another sync HTTP operation is already in flight".to_owned(),
-            ));
-        }
-        if requires_session {
-            self.ensure_no_pending_renewal()?;
-        }
         Ok(())
+    }
+
+    /// Checks the session and takes the slot of an authenticated foreground read.
+    pub(crate) fn take_remote_read_slot(
+        &mut self,
+        slot: HttpSlotUse<'_>,
+        now_ms: u64,
+    ) -> Result<(), (&'static str, String)> {
+        self.ensure_remote_session(true)?;
+        self.take_foreground_slot(slot, true, now_ms)
     }
 
     pub(crate) fn build_step_sync_client<'a>(
@@ -238,16 +267,29 @@ impl WasmSyncRuntime {
     pub(crate) fn start_remote_tape_raw<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        spec: RemoteTapeSpec,
-        requires_session: bool,
-        now_ms: u64,
-        now_iso: String,
-        claim_token_digest: Option<[u8; 32]>,
+        start: RemoteTapeStart,
     ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
-        // Logging out must not wait for a renewal it makes pointless.
-        let overtakes_renewal = self.session_renewal.is_pending()
-            && matches!(&spec, RemoteTapeSpec::AuthWorkflow(s) if matches!(**s, AuthWorkflowSpec::Logout));
-        self.ensure_remote_slot(requires_session && !overtakes_renewal)?;
+        let RemoteTapeStart {
+            spec,
+            slot,
+            requires_session,
+            now_ms,
+            now_iso,
+            claim_token_digest,
+        } = start;
+        self.ensure_remote_session(requires_session)?;
+        self.take_foreground_slot(
+            HttpSlotUse {
+                class: slot,
+                read_model_organization: spec.read_model_key(),
+            },
+            requires_session,
+            now_ms,
+        )?;
+        let mut effects = Vec::new();
+        if slot == HttpSlotClass::Logout {
+            self.cancel_inflight_http(host, &mut effects);
+        }
         let kind = spec.workflow_kind();
         let operation = spec.operation_name();
         let mut rng_tape = Zeroizing::new(Vec::new());
@@ -270,6 +312,7 @@ impl WasmSyncRuntime {
             RemoteStepOutcome::Yield(request) => {
                 let workflow_id = self.driver.alloc_request_id();
                 let op = RemoteWorkflowOpState::Tape(Box::new(TapeWorkflowOpState {
+                    slot,
                     workflow_id,
                     request_id: workflow_id,
                     session_user_id: self.engine.session().map(|s| s.user_id.clone()),
@@ -283,7 +326,6 @@ impl WasmSyncRuntime {
                     initial_held_citations,
                     spec,
                 }));
-                let mut effects = Vec::new();
                 self.schedule_remote_http(op, request, &mut effects);
                 Ok((effects, None))
             }
@@ -298,14 +340,13 @@ impl WasmSyncRuntime {
                     &message,
                     server_may_have_committed,
                 );
-                Ok((Vec::new(), Some(wf)))
+                Ok((effects, Some(wf)))
             }
             RemoteStepOutcome::Finished {
                 ok,
                 payload,
                 invalidate_slices,
             } => {
-                let mut effects = Vec::new();
                 push_invalidation_effect(&mut effects, &invalidate_slices);
                 let wf = self.sensitive_workflow_results.finalize_result(
                     || self.driver.alloc_request_id(),
@@ -360,6 +401,9 @@ impl WasmSyncRuntime {
             }
             RemoteWorkflowOpState::VerifyDocumentHistory(st) => {
                 self.deliver_verify_document_history(host, *st, response, effects)
+            }
+            RemoteWorkflowOpState::VerifiedRead(st) => {
+                self.deliver_verified_read(host, *st, response, effects)
             }
             RemoteWorkflowOpState::RecoverDetachedAttachments(st) => self
                 .deliver_recover_detached_attachments(
