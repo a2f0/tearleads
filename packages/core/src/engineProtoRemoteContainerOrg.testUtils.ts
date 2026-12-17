@@ -14,11 +14,11 @@ import {
   openNativeMemoryEngine,
 } from "./native";
 
-export const API_ORIGIN = "https://api.example.test";
+const API_ORIGIN = "https://api.example.test";
+const DEVICE_ID = "33333333-3333-4333-8333-333333333333";
 export const [
   ORG_ID,
   USER_ID,
-  DEVICE_ID,
   GROUP_ID,
   CONTAINER_ID,
   CLAIM,
@@ -27,7 +27,6 @@ export const [
 ] = [
   "11111111-1111-4111-8111-111111111111",
   "22222222-2222-4222-8222-222222222222",
-  "33333333-3333-4333-8333-333333333333",
   "44444444-4444-4444-8444-444444444444",
   "55555555-5555-4555-8555-555555555555",
   "container-org-proto-claim-token-0123",
@@ -41,7 +40,7 @@ export const DSA_KEYS = pqc.mlDsa87Keygen({
 });
 const kem = pqc.mlKem1024Keygen({ seed: new Uint8Array(64).fill(6) });
 export const SIG_PUB_B64 = encodeBase64(DSA_KEYS.publicKey);
-export const SIG_SEC_B64 = encodeBase64(DSA_KEYS.secretKey);
+const SIG_SEC_B64 = encodeBase64(DSA_KEYS.secretKey);
 export const KEM_PUB_B64 = encodeBase64(kem.publicKey);
 export const KEK_B64 = encodeBase64(new Uint8Array(32).fill(0x77));
 

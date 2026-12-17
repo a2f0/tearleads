@@ -54,7 +54,7 @@ export function requireProtoSyncStatus(
   return mapProtoSyncStatus(status);
 }
 
-export function encodeBase64BytesMap(
+function encodeBase64BytesMap(
   entries: Readonly<Record<string, string>> | undefined,
   field: string,
   secrets: Uint8Array[] | null,
@@ -101,7 +101,7 @@ function isEnrolledDeviceAuthor(
   );
 }
 
-export function encodeAuthorCredentials(
+function encodeAuthorCredentials(
   author: EngineWasmSyncAuthorInput,
   secrets: Uint8Array[],
 ) {
@@ -165,7 +165,7 @@ export function buildSyncSetSessionRequest(
   };
 }
 
-export function encodeUserTargets(
+function encodeUserTargets(
   targets: EngineWasmSyncCredentialsInput["userTargets"],
 ) {
   return (targets ?? []).map((t) => ({
@@ -204,13 +204,13 @@ export function encodeGroupPolicy(
   };
 }
 
-export function encodeGroupPolicies(
+function encodeGroupPolicies(
   policies: EngineWasmSyncCredentialsInput["groupPolicies"],
 ) {
   return (policies ?? []).map(encodeGroupPolicy);
 }
 
-export function encodeSignerPublicKeys(
+function encodeSignerPublicKeys(
   signers: EngineWasmSyncCredentialsInput["signerPublicKeys"],
 ) {
   return (signers ?? []).map((s) => ({

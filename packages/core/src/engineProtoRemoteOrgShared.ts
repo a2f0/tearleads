@@ -84,7 +84,7 @@ export function encodePrincipalHeadRef(
   };
 }
 
-export function encodeProjectionEntry(
+function encodeProjectionEntry(
   entry: EngineRemotePrincipalProjectionEntryInput,
 ): MessageInitShape<typeof RemotePrincipalProjectionEntrySchema> {
   return {
@@ -112,7 +112,7 @@ export function encodeMemberTarget(
   };
 }
 
-export function encodeGrantList(
+function encodeGrantList(
   grants: ReadonlyArray<EngineRemotePrincipalGrantEntryInput> | undefined,
 ): Array<MessageInitShape<typeof RemotePrincipalGrantEntrySchema>> {
   return (grants ?? []).map((g) => ({
@@ -138,7 +138,7 @@ export function encodeMemberEnvelopes(
   }));
 }
 
-export function encodeCurrentSnapshot(
+function encodeCurrentSnapshot(
   cur: EngineRemoteCurrentPrincipalSnapshotInput,
 ): MessageInitShape<typeof RemoteCurrentPrincipalSnapshotSchema> {
   return {
@@ -206,7 +206,7 @@ export function encodeRetirementPin(
   };
 }
 
-export function encodeGroupCommitRemat(
+function encodeGroupCommitRemat(
   rem: EngineRemoteGroupCommitRematInput | undefined,
   secrets: Uint8Array[],
 ): MessageInitShape<typeof RemoteGroupCommitRematSchema> | undefined {
