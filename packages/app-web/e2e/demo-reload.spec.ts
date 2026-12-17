@@ -13,6 +13,12 @@ import { DEMO_APP_URL } from "./demoServer";
  * OPFS database, and raced Contacts bootstrap into HTTP 409 conflicts.
  */
 
+/**
+ * The first boot signs both peers in and shares between them, about 80 API
+ * requests. A busy CI runner needs more than 30 seconds for that.
+ */
+const BOOTSTRAP_SYNC_TIMEOUT_MS = 90_000;
+
 test.use({
   baseURL: DEMO_APP_URL,
   viewport: { height: 900, width: 1440 },
@@ -103,7 +109,7 @@ async function waitForPaneReady(pane: Locator): Promise<PaneStatus> {
   // durable outbox replay after reload to hit 409 on the committed resource.
   await expect(
     pane.getByRole("button", { exact: true, name: "All changes synced" }),
-  ).toBeVisible({ timeout: 30_000 });
+  ).toBeVisible({ timeout: BOOTSTRAP_SYNC_TIMEOUT_MS });
   return latest;
 }
 
@@ -181,7 +187,7 @@ async function assertReloadedPaneIntact(input: {
 test("both demo peers mount their persisted databases intact across hard reloads", async ({
   page,
 }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(90_000 + BOOTSTRAP_SYNC_TIMEOUT_MS);
 
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
