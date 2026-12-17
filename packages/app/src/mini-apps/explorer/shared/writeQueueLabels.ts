@@ -128,7 +128,7 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueRefusalRequestTooLarge:
     "Pending edits exceed the single-request sync size limit.",
   writeQueueRefusalRevalidationRefused:
-    "Remote refresh for this item was refused.",
+    "Remote verification for this item was refused. Restart the app to re-verify.",
   writeQueueRefusalTwoFactorRequired:
     "This organization requires two-factor authentication before syncing.",
   writeQueueRefusalWriteAccessDenied:

@@ -189,3 +189,71 @@ fn deleting_a_document_forgets_its_failed_lane() {
         .collect();
     assert_eq!(keys, ["realtime:connect"]);
 }
+
+#[test]
+fn adoption_cooldown_does_not_block_document_or_attachment_sync_lanes() {
+    use tearleads_engine::sync::coordinator_lanes::SyncLaneKind;
+
+    use crate::host_bridge::EngineHostCallbacks;
+    use crate::tests_intent_replay_extra::{hydrated_child, upsert_synced_ctr};
+    use crate::tests_live_sync_fixtures::{deliver_http_json, find_http_effect};
+    use crate::tests_mutations::ROOT_ID;
+
+    let (host, mut state, _actor) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let _folder_f = hydrated_child(&host, &mut state, "CooldownDocBarrier");
+
+    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (req, _, _, _) = find_http_effect(&step).expect("adoption query");
+    let _ = deliver_http_json(
+        &host,
+        &mut state,
+        req,
+        403,
+        &json!({ "code": "organization_two_factor_required", "error": "2fa required" }),
+    );
+
+    let now_ms = host.now_ms();
+    let rt = state.sync.as_mut().unwrap();
+    let retry_at = rt
+        .earliest_adoption_retry_after()
+        .expect("cooldown scheduled");
+    assert!(retry_at > now_ms);
+
+    rt.engine
+        .request_document_sync("loc-doc-1".to_owned(), "srv-doc-1".to_owned());
+    rt.engine
+        .request_attachment_sync("loc-att-1".to_owned(), "srv-att-1".to_owned());
+
+    // Before retry_at, BOTH DocumentSync and AttachmentSync MUST be admitted despite Delayed LocalIntents.
+    let first = rt
+        .engine
+        .scheduler_mut()
+        .admit_next(now_ms)
+        .expect("document/attachment lane must admit during adoption cooldown");
+    let second = rt
+        .engine
+        .scheduler_mut()
+        .admit_next(now_ms)
+        .expect("second document/attachment lane must admit during adoption cooldown");
+    let kinds = [&first.kind, &second.kind];
+    assert!(
+        kinds
+            .iter()
+            .any(|k| matches!(k, SyncLaneKind::DocumentSync { .. }))
+    );
+    assert!(
+        kinds
+            .iter()
+            .any(|k| matches!(k, SyncLaneKind::AttachmentSync { .. }))
+    );
+
+    rt.engine.settle_lane(&first.key, first.token);
+    rt.engine.settle_lane(&second.key, second.token);
+    let at_due = rt
+        .engine
+        .scheduler_mut()
+        .admit_next(retry_at)
+        .expect("LocalIntents must admit once cooldown elapses");
+    assert_eq!(at_due.kind, SyncLaneKind::LocalIntents);
+}
