@@ -339,7 +339,7 @@ fn build_history_index_rows(
     Ok((entry_rows, node_rows))
 }
 
-fn assert_no_checkpoint_rollback(
+pub(super) fn assert_no_checkpoint_rollback(
     head: &PrincipalHeadRef,
     existing_pin: &PrincipalPolicyPin,
 ) -> Result<(), SyncError> {

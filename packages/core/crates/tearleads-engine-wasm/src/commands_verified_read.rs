@@ -12,6 +12,7 @@ use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
     TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
+use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::admin::policy_history::PolicyHistoryReadStep;
 use tearleads_engine::auth::{DeviceChainReadStep, DeviceListReadStep};
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -37,8 +38,7 @@ use crate::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
     encode_sync_error_payload, push_invalidation_effect, run_in_commit_savepoint,
 };
-use crate::sync_effects::StepHttpPort;
-use crate::sync_http_slots::FOREGROUND_READ;
+use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// Result data and the slices it changes.
@@ -77,17 +77,22 @@ pub(crate) enum VerifiedReadRequest {
     Auth(Box<AuthWorkflowSpec>),
 }
 
-/// In-flight state of one verified read.
+/// One verified read, as far as it has come.
+pub(crate) struct VerifiedReadWorkflow {
+    pub(crate) names: ReadNames,
+    pub(crate) policy: WorkflowExecutionPolicy,
+    session_user_id: Option<String>,
+    now_iso: String,
+    read: VerifiedRead,
+}
+
+/// A verified read whose request is in flight.
 pub(crate) struct VerifiedReadOpState {
     pub(crate) workflow_id: u64,
     pub(crate) request_id: u64,
-    pub(crate) session_user_id: Option<String>,
-    pub(crate) names: ReadNames,
-    now_iso: String,
-    /// Path of the request in flight, once there is one.
-    path: Option<String>,
+    pub(crate) workflow: VerifiedReadWorkflow,
+    path: String,
     preparation_attempts: u32,
-    read: VerifiedRead,
 }
 
 /// Workflow kind and operation a read reports under.
@@ -101,12 +106,19 @@ impl fmt::Debug for VerifiedReadOpState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("VerifiedReadOpState")
             .field("request_id", &self.request_id)
-            .field("operation", &self.names.operation)
+            .field("operation", &self.workflow.names.operation)
             .finish_non_exhaustive()
     }
 }
 
 impl VerifiedReadRequest {
+    const fn policy(&self) -> WorkflowExecutionPolicy {
+        match self {
+            Self::Org(spec) => spec.operation().policy(),
+            Self::Auth(spec) => spec.operation().policy(),
+        }
+    }
+
     const fn names(&self) -> ReadNames {
         match self {
             Self::Org(spec) => ReadNames {
@@ -147,9 +159,8 @@ impl WasmSyncRuntime {
         now_iso: String,
     ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
         self.ensure_remote_session(true)?;
-        self.ensure_no_pending_renewal()?;
         let now_ms = host.now_ms();
-        let names = request.names();
+        let (names, policy) = (request.names(), request.policy());
         let mut effects = Vec::new();
         let mut finish_now = |result| {
             let result = names.finished(None, result, &mut effects);
@@ -159,8 +170,7 @@ impl WasmSyncRuntime {
             Ok(PreparedRead::Local(output)) => return finish_now(Ok(output)),
             Err(err) => return finish_now(Err(err)),
             Ok(PreparedRead::RaisePin { pin, fetch }) => {
-                self.take_foreground_slot(FOREGROUND_READ, true, now_ms)?;
-                if !self.driver.has_intent_replay() {
+                if !self.driver.has_open_replay() {
                     let raised =
                         upsert_trusted_user_identity_pin(&mut HostStoragePort::new(host), &pin);
                     return finish_now(
@@ -171,24 +181,40 @@ impl WasmSyncRuntime {
                 }
                 VerifiedRead::UserIdentity(fetch)
             }
-            Ok(PreparedRead::Remote(read)) => {
-                self.take_foreground_slot(FOREGROUND_READ, true, now_ms)?;
-                read
-            }
+            Ok(PreparedRead::Remote(read)) => read,
         };
-        let workflow_id = self.driver.alloc_request_id();
-        let st = VerifiedReadOpState {
-            workflow_id,
-            request_id: workflow_id,
-            session_user_id: self.engine.session().map(|s| s.user_id.clone()),
+        let mut workflow = VerifiedReadWorkflow {
             names,
+            policy,
+            session_user_id: self.session_user_id(),
             now_iso,
-            path: None,
-            preparation_attempts: 1,
             read,
         };
-        let result = self.advance_verified_read(host, st, None, &mut effects);
-        Ok((effects, result))
+        let path = match self.step_verified_read(host, &mut workflow, None) {
+            Ok(VerifiedReadProgress::Get(path)) => path,
+            Ok(VerifiedReadProgress::Done(output)) => return finish_now(Ok(output)),
+            Err(err) => return finish_now(Err(err)),
+        };
+        let request = match self.capture_admin_get(now_ms, &path) {
+            Ok(request) => request,
+            Err(err) => return finish_now(Err(err)),
+        };
+        let workflow_id = self.driver.alloc_request_id();
+        let op = RemoteWorkflowOpState::VerifiedRead(Box::new(VerifiedReadOpState {
+            workflow_id,
+            request_id: workflow_id,
+            workflow,
+            path,
+            preparation_attempts: 1,
+        }));
+        let mut effects = Vec::new();
+        self.start_foreground_http(
+            PendingHttpOp::RemoteWorkflow(Box::new(op)),
+            request,
+            now_ms,
+            &mut effects,
+        )?;
+        Ok((effects, None))
     }
 
     fn prepare_verified_read<H: EngineHostCallbacks>(
@@ -222,44 +248,50 @@ impl WasmSyncRuntime {
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
-        if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
+        if self.engine.session().map(|s| s.user_id.as_str())
+            != st.workflow.session_user_id.as_deref()
+        {
             return Some(encode_diverged_result(
-                st.names.kind,
-                st.names.operation,
+                st.workflow.names.kind,
+                st.workflow.names.operation,
                 Some(st.workflow_id),
                 "verified read aborted because active session user changed mid-flight",
                 false,
             ));
         }
-        let path = st.path.clone().unwrap_or_default();
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
         let body = self
             .build_step_sync_client(&mut http, &clock)
-            .and_then(|mut client| client.get_json(&path, true));
+            .and_then(|mut client| client.get_json(&st.path, true));
         if matches!(body, Err(SyncError::PreparationExhausted { .. }))
             && st.preparation_attempts < DEFAULT_MAX_PREPARATION_ATTEMPTS
         {
             st.preparation_attempts += 1;
-            return self.request_verified_read(host, st, path, effects);
+            return self.request_verified_read(host, st, effects);
         }
         st.preparation_attempts = 1;
-        self.advance_verified_read(host, st, Some(body), effects)
+        let result = match self.step_verified_read(host, &mut st.workflow, Some(body)) {
+            Ok(VerifiedReadProgress::Get(path)) => {
+                st.path = path;
+                return self.request_verified_read(host, st, effects);
+            }
+            Ok(VerifiedReadProgress::Done(output)) => Ok(output),
+            Err(err) => Err(err),
+        };
+        let names = st.workflow.names;
+        Some(names.finished(Some(st.workflow_id), result, effects))
     }
 
     fn request_verified_read<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         mut st: VerifiedReadOpState,
-        path: String,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
-        match self.capture_admin_get(host.now_ms(), &path) {
+        match self.capture_admin_get(host.now_ms(), &st.path) {
             Ok(request) => {
-                // The first request keeps the ID the caller waits for.
-                if st.path.replace(path).is_some() {
-                    st.request_id = self.driver.alloc_request_id();
-                }
+                st.request_id = self.driver.alloc_request_id();
                 self.schedule_remote_http(
                     RemoteWorkflowOpState::VerifiedRead(Box::new(st)),
                     request,
@@ -267,17 +299,20 @@ impl WasmSyncRuntime {
                 );
                 None
             }
-            Err(err) => Some(st.names.finished(Some(st.workflow_id), Err(err), effects)),
+            Err(err) => {
+                let names = st.workflow.names;
+                Some(names.finished(Some(st.workflow_id), Err(err), effects))
+            }
         }
     }
 
-    fn advance_verified_read<H: EngineHostCallbacks>(
+    /// Runs one step, and settles the read if it was the last.
+    fn step_verified_read<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        mut st: VerifiedReadOpState,
+        st: &mut VerifiedReadWorkflow,
         body: Option<Result<Value, SyncError>>,
-        effects: &mut Vec<HostEffect>,
-    ) -> Option<Value> {
+    ) -> Result<VerifiedReadProgress<ReadOutput>, SyncError> {
         let api_origin = self.engine.config().api_origin.clone();
         let mut storage = HostStoragePort::new(host);
         let answered = body.is_some();
@@ -288,22 +323,23 @@ impl WasmSyncRuntime {
             // Even a step that asks for more may have checked a device chain.
             self.note_trust_commit();
         }
-        let result = match progress {
-            Ok(VerifiedReadProgress::Get(path)) => {
-                return self.request_verified_read(host, st, path, effects);
-            }
+        match progress {
+            Ok(VerifiedReadProgress::Get(path)) => Ok(VerifiedReadProgress::Get(path)),
             Ok(VerifiedReadProgress::Done(output)) => {
-                self.on_verified_read_committed(host, &st.read, &output);
-                Ok(output.encode())
+                // An answer found locally may arrive while another workflow replays
+                // with the keys this would change.
+                if answered || !self.driver.has_open_replay() {
+                    self.on_verified_read_committed(host, &st.read, &output);
+                }
+                Ok(VerifiedReadProgress::Done(output.encode()))
             }
             Err(err) => {
                 if matches!(err, SyncError::Keying(_)) {
-                    record_read_incident(&mut storage, &api_origin, &st, &err);
+                    record_read_incident(&mut storage, &api_origin, st, &err);
                 }
                 Err(err)
             }
-        };
-        Some(st.names.finished(Some(st.workflow_id), result, effects))
+        }
     }
 
     /// Counter that moves whenever an operation may have moved a trust checkpoint.
@@ -315,7 +351,7 @@ impl WasmSyncRuntime {
         self.verified_read_commits + sync_commits
     }
 
-    fn note_trust_commit(&mut self) {
+    pub(crate) fn note_trust_commit(&mut self) {
         self.verified_read_commits += 1;
         if let Some(executor) = self.executor.as_mut() {
             executor.note_trust_commit();
@@ -349,7 +385,7 @@ impl WasmSyncRuntime {
 fn record_read_incident<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     api_origin: &str,
-    st: &VerifiedReadOpState,
+    st: &VerifiedReadWorkflow,
     err: &SyncError,
 ) {
     let operation = match st.read {

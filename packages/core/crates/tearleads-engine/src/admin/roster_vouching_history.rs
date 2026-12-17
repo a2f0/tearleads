@@ -8,10 +8,11 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::keying::device::progress::HeldSigningKey;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
 use super::policy_history_bundle::verify_and_build_current_bundle;
+use super::policy_history_persist::assert_no_checkpoint_rollback;
 use super::policy_history_walk::{
     HistoryWalkState, WalkPageContext, checkpoint_to_json, extract_state_hash,
     parse_head_from_state, parse_policy_page, walk_and_verify_page,
@@ -22,6 +23,7 @@ pub(super) use super::roster_vouching_cache::{
 };
 use super::wire::push_query_param;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
+use crate::sync::verified_read::is_rollback_refusal;
 use crate::sync::{SyncError, is_sha256_hex, validate_path_segment};
 
 const MAX_ROSTER_HISTORY_PAGES: usize = 512;
@@ -224,7 +226,10 @@ where
         ext_authority.as_ref(),
     ) {
         Ok(verified) => verified,
-        Err(SyncError::Keying(_)) if ext_authority.is_none() => {
+        // Another authority can vouch for an entry, but not against the checkpoint.
+        Err(err @ SyncError::Keying(_))
+            if ext_authority.is_none() && !contradicts_checkpoint(&err) =>
+        {
             retry_members_with_org_admins_authority(
                 storage,
                 client,
@@ -249,6 +254,17 @@ where
     })
 }
 
+const fn contradicts_checkpoint(err: &SyncError) -> bool {
+    is_rollback_refusal(err)
+        || matches!(
+            err,
+            SyncError::Keying(KeyingRefusal {
+                kind: KeyingRefusalKind::Verification(KeyingVerificationCode::Equivocation),
+                ..
+            })
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn fetch_and_verify_staged_policy<S, H, K>(
     storage: &mut S,
@@ -270,7 +286,9 @@ where
     {
         return Err(SyncError::protocol("pinned stateHash must be 64-hex"));
     }
-    let cp_json = get_principal_policy_checkpoint(storage, principal_type, principal_id)?
+    let checkpoint = get_principal_policy_checkpoint(storage, principal_type, principal_id)?;
+    let cp_json = checkpoint
+        .as_ref()
         .and_then(|cp| checkpoint_to_json(&cp.pin));
     let mut walk = HistoryWalkState::new();
     let mut after_version: u64 = 0;
@@ -327,6 +345,11 @@ where
                     slice.current_member_envelopes.as_ref(),
                 )?;
                 let head = parse_head_from_state(&slice.current_state)?;
+                // The walk only compares the checkpoint with a state of the same
+                // version, so a head from before it must be refused here.
+                if let Some(checkpoint) = &checkpoint {
+                    assert_no_checkpoint_rollback(&head, &checkpoint.pin)?;
+                }
                 let entries = walk.leaf_entries.into_iter().map(|(_, e)| e).collect();
                 return Ok(VerifiedStagedPolicy {
                     head,

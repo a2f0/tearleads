@@ -11,9 +11,8 @@ use tearleads_client::ports::{
 
 use super::SyncError;
 pub use super::error::find_header;
-use super::error::{
-    classify_http_error, parse_json_body, parse_json_response_body, parse_retry_after_ms,
-};
+use super::error::{classify_http_error, parse_json_body, parse_json_response_body};
+use super::http_preparation::{is_prep_pending, prep_retry_delay_ms};
 pub use super::http_session::{LoginWsTicket, SessionContext};
 pub use super::origin::canonical_auth_origin;
 
@@ -22,7 +21,6 @@ pub const API_VERSION_HEADER: &str = "x-tearleads-api-version";
 
 /// Default maximum attempts when the server returns `202 principal_history_preparation_pending`.
 pub const DEFAULT_MAX_PREPARATION_ATTEMPTS: u32 = 8;
-const MAX_PREPARATION_RETRY_AFTER_MS: u64 = 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PrepAttemptState {
@@ -470,21 +468,6 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             self.last_api_version = Some(ver);
         }
     }
-}
-
-fn is_prep_pending(parsed: &Value) -> bool {
-    parsed.get("code").and_then(Value::as_str) == Some("principal_history_preparation_pending")
-        && parsed.get("committed").and_then(Value::as_bool) == Some(false)
-}
-
-fn prep_retry_delay_ms(headers: &[HttpHeader], attempt: u32) -> u64 {
-    parse_retry_after_ms(headers).map_or_else(
-        || {
-            let shift = (attempt - 1).min(5);
-            250_u64.saturating_mul(1_u64 << shift).min(5_000)
-        },
-        |ms| ms.min(MAX_PREPARATION_RETRY_AFTER_MS),
-    )
 }
 
 fn is_absolute_url(raw: &str) -> bool {

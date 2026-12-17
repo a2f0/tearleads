@@ -203,53 +203,7 @@ impl AuthWorkflowSpec {
     }
 
     pub(crate) const fn operation_name(&self) -> &'static str {
-        match self {
-            Self::Login { .. } => "login",
-            Self::Logout => "logout",
-            Self::StartDevicePairing { .. } => "startDevicePairing",
-            Self::PollDevicePairingStatus { .. } => "pollDevicePairingStatus",
-            Self::CancelDevicePairing { .. } => "cancelDevicePairing",
-            Self::ExportPairingSession { .. } => "exportPairingSession",
-            Self::FinishDevicePairing { .. } => "finishDevicePairing",
-            Self::InspectDevicePairing { .. } => "inspectDevicePairing",
-            Self::ApproveDevicePairing { .. } => "approveDevicePairing",
-            Self::RecoverWithSeedPhrase { .. } => "recoverWithSeedPhrase",
-            Self::Register { .. } => "register",
-            Self::DeviceStateRead { .. } => "deviceStateRead",
-            Self::EnrollDevice { .. } => "enrollDevice",
-            Self::ListDevices { .. } => "listDevices",
-            Self::UpdateDeviceField {
-                update: DeviceFieldUpdate::Label(_),
-                ..
-            } => "renameDevice",
-            Self::UpdateDeviceField {
-                update: DeviceFieldUpdate::Descriptor(_),
-                ..
-            } => "updateDeviceDescriptor",
-            Self::RemoveDevice { .. } => "removeDevice",
-            Self::RotateDeviceKeyEpoch { .. } => "rotateDeviceKeyEpoch",
-            Self::TwoFactorStatus => "twoFactorStatus",
-            Self::TwoFactorSetup { .. } => "twoFactorSetup",
-            Self::TwoFactorEnable { .. } => "twoFactorEnable",
-            Self::TwoFactorDisable { .. } => "twoFactorDisable",
-            Self::TwoFactorRegenerateRecoveryCodes { .. } => "twoFactorRegenerateRecoveryCodes",
-            Self::ListSessions => "listSessions",
-            Self::RevokeSession { .. } => "revokeSession",
-        }
-    }
-
-    pub(crate) const fn requires_session(&self) -> bool {
-        !matches!(
-            self,
-            Self::Register { .. }
-                | Self::Login { .. }
-                | Self::StartDevicePairing { .. }
-                | Self::PollDevicePairingStatus { .. }
-                | Self::CancelDevicePairing { .. }
-                | Self::ExportPairingSession { .. }
-                | Self::FinishDevicePairing { .. }
-                | Self::RecoverWithSeedPhrase { .. }
-        )
+        self.operation().wire_name()
     }
 }
 

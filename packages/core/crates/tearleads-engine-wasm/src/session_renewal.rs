@@ -7,13 +7,13 @@ use std::fmt;
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::sync::http_slots::HttpSlotClass;
+use tearleads_client::sync::http_slots::{HttpSlotClass, HttpSlotUse};
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
-use crate::remote_tape::{RemoteTapeSpec, RemoteTapeStart, RemoteWorkflowOpState};
+use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeSlot};
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -308,14 +308,6 @@ impl WasmSyncRuntime {
         refused
     }
 
-    /// Makes a workflow wait for a pending renewal as it would for a busy slot.
-    pub(crate) fn ensure_no_pending_renewal(&self) -> Result<(), (&'static str, String)> {
-        if self.session_renewal.is_pending() {
-            return Err(("sync_http_busy", "the session is being renewed".to_owned()));
-        }
-        Ok(())
-    }
-
     pub(crate) fn try_start_session_renewal<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -327,6 +319,13 @@ impl WasmSyncRuntime {
             .due_at_ms()
             .is_none_or(|at_ms| at_ms > now_ms)
         {
+            return;
+        }
+        let slot = HttpSlotUse {
+            class: HttpSlotClass::SessionRenewal,
+            read_model_organization: None,
+        };
+        if !self.admits(slot, now_ms) {
             return;
         }
         let Some(session) = self.engine.session() else {
@@ -345,19 +344,18 @@ impl WasmSyncRuntime {
             two_factor_device_token: self.session_renewal.trusted_device_for(&session.user_id),
             install_session: Some(true),
         }));
-        let started = self.start_remote_tape_raw(
+        let started = self.start_remote_tape(
             host,
-            RemoteTapeStart {
+            RemoteWorkflowStart {
                 spec,
-                slot: HttpSlotClass::SessionRenewal,
-                requires_session: false,
                 now_ms,
                 now_iso: format_epoch_ms_iso(now_ms),
                 claim_token_digest: Some(claim_token_digest),
             },
+            TapeSlot::SessionRenewal,
         );
         let event = match started {
-            Ok((start_effects, None)) => {
+            (start_effects, None) => {
                 let workflow_id = start_effects.iter().find_map(|effect| match effect {
                     HostEffect::SendHttp { request_id, .. } => Some(*request_id),
                     _ => None,
@@ -372,12 +370,8 @@ impl WasmSyncRuntime {
                 )
             }
             // Refused before any request: no usable device enrollment here.
-            Ok((_, Some(_))) => SessionEvent::Failed {
+            (_, Some(_)) => SessionEvent::Failed {
                 failure: RenewalFailure::Final,
-                now_ms,
-            },
-            Err(_) => SessionEvent::Failed {
-                failure: RenewalFailure::Temporary,
                 now_ms,
             },
         };

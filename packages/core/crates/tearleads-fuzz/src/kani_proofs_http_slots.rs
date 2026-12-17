@@ -7,6 +7,7 @@ use tearleads_client::sync::http_slots::{
     MAX_FOREGROUND_CONCURRENT_HTTP, SessionGate, admit_http_slot, drain_after_request,
     transition_exclusive_drain,
 };
+use tearleads_client::sync::workflow_policy::{WorkflowExecutionPolicy, admit_workflow};
 
 /// Raw inputs of one admission decision.
 #[derive(Debug, Clone, Copy)]
@@ -133,6 +134,49 @@ pub fn prove_foreground_ignores_background(inputs: &AdmissionInputs) {
     );
 }
 
+/// Proves what a workflow policy promises: local work and a sign-out never wait, a
+/// read waits only for its request, a replay runs alone, and work before sign-in
+/// never waits for a session.
+///
+/// # Panics
+/// Panics if an admission breaks a policy.
+pub fn prove_workflow_policy(inputs: &AdmissionInputs, sends_request: bool) {
+    let context = decode_context(inputs);
+    let requires_session = inputs.authenticated;
+    let idle = context.occupancy.is_idle();
+    let local = WorkflowExecutionPolicy::LocalOnly;
+    let sign_out = WorkflowExecutionPolicy::PreemptAll;
+    assert_eq!(admit_workflow(&context, local, sends_request), Ok(()));
+    assert_eq!(admit_workflow(&context, sign_out, sends_request), Ok(()));
+
+    let read = WorkflowExecutionPolicy::ForegroundConcurrent {
+        requires_session,
+        stores_rows: inputs.read_model_busy,
+    };
+    assert_eq!(admit_workflow(&context, read, false), Ok(()));
+    assert_eq!(
+        admit_workflow(&context, read, true),
+        admit_http_slot(
+            &context,
+            HttpSlotClass::ForegroundConcurrent,
+            requires_session
+        )
+    );
+
+    let exclusive = WorkflowExecutionPolicy::ForegroundExclusive { requires_session };
+    if admit_workflow(&context, exclusive, sends_request).is_ok() {
+        assert!(idle);
+    }
+    if !requires_session {
+        for policy in [read, exclusive] {
+            assert_ne!(
+                admit_workflow(&context, policy, sends_request),
+                Err(HttpSlotRefusal::Session)
+            );
+        }
+    }
+}
+
 /// Proves the drain lease starts only when work in flight refuses an exclusive
 /// workflow, never outlasts one lease length, and ends when it should.
 ///
@@ -205,6 +249,12 @@ mod kani_harnesses {
 
     #[kani::proof]
     #[kani::unwind(4)]
+    fn kani_workflow_policy() {
+        prove_workflow_policy(&any_inputs(), kani::any());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
     fn kani_exclusive_drain_lease() {
         prove_exclusive_drain_lease(&any_inputs(), kani::any());
     }
@@ -253,6 +303,13 @@ mod tests {
         bolero::check!()
             .with_type::<RawInputs>()
             .for_each(|raw| prove_foreground_ignores_background(&narrow(raw)));
+    }
+
+    #[test]
+    fn kani_predicate_workflow_policy() {
+        bolero::check!()
+            .with_type::<(RawInputs, bool)>()
+            .for_each(|(raw, sends_request)| prove_workflow_policy(&narrow(raw), *sends_request));
     }
 
     #[test]
