@@ -13,10 +13,12 @@ topology and container metadata state. A pass runs in this order:
 2. Sync pending local container create intents (including verified adoption of
    hydrated or `409 container_manifest_already_exists` creates).
 3. Sync pending local container move intents.
-4. Sync container metadata document state, four containers at a time.
-5. Recover a stale [root](../../glossary/access.md#root-container), replay
-   pending document placement intents, promote local-only documents, and prime
-   document stores when needed.
+4. Replay pending document placement intents and promote local-only documents
+   (all four steps execute inside the `LocalIntents` structural lane).
+5. Recover a stale [root](../../glossary/access.md#root-container), prime
+   document stores, and schedule container metadata document sync
+   (`MetadataDocumentSync`, which executes in the subsequent document phase,
+   four containers at a time).
 
 Container creates run before moves so an offline-created destination can exist
 remotely before a later move targets it, and child creates, moves, placements,

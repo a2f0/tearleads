@@ -31,21 +31,22 @@ beside the account's container (`startedUnderAccountRoot = TRUE`). Leaving that
 copy out (`FoldUnderAccountRoot = FALSE`) left a refused create with nothing to
 fold it, and both containers in the tree for good.
 
-Listings get no fairness, so `CreateSettles` holds only through the hold's
-bound: a device whose listings never complete still posts once, and then
-either commits the slot or learns it is taken. A taken slot settles when a
-later listing folds the copy, which the model leaves to `ListParent`.
+In the model, listings get no fairness, so `CreateSettles` holds only through
+the `Expire` step and its hold bound: in that specification, a device whose
+listings never complete still posts once, and then either commits the slot or
+learns it is taken. A taken slot settles when a later listing folds the copy,
+which the model leaves to `ListParent`.
 
 The model covers the queued pass, not a system container made while signed
 in. That create is posted at once; if the slot is taken, the queued pass
 posts it once more before it records the refusal, so that rare race posts
-twice. It also abstracts two production details of the Rust engine: (1)
-`rehome_local_container_intents` clears holds when re-homing onto a folded
-server root and `select_create_intent` releases an `awaiting_parent_listing`
-hold once the parent lane's `checked_at` reaches the hold timestamp rather
-than on a fixed wall-clock timer (the model's `Expire` step abstracts bounded
-progress), and (2) for a pre-auth copy sitting directly under a kept account
-root, `promoteLocalSystemContainer` waits on `resolveAccountSystemContainer`
+twice. Production also differs from the model's `Expire` step in two ways: (1)
+`select_create_intent` lacks a wall-clock timeout fallback and waits until the
+parent lane's `checked_at` reaches the hold timestamp (never posting if
+listings never complete), while `rehome_local_container_intents` clears
+transient holds when re-homing onto a folded server root; and (2) for a
+pre-auth copy sitting directly under a kept account root,
+`promoteLocalSystemContainer` waits on `resolveAccountSystemContainer`
 (retrying failed listings with bounded backoff and no fixed timeout fallback).
 
 The configuration explores an account with and without the slot, and a local

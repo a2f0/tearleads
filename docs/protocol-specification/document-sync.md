@@ -89,20 +89,26 @@ names the [containers](../glossary/access.md#container) linked to the document.
   [`DocumentLinkDelta.lean`](../../formal/lean/Tearleads/Sync/DocumentLinkDelta.lean));
   if that placement move is later refused while the document remains readable,
   parking **MUST** reconcile local links from the verified head. As an explicit
-  exception for unambiguous single-target creates, discovery **MAY** bind a
+  exception for unambiguous single-target creates, discovery **MAY** adopt a
   local-only record (not parked as `foreign_document_create`) whose
   `derive_stable_document_id(local_id)` (or `recovery_document_id`) matches a
   listed document in its current container or sole recorded prior target
-  without first fetching the birth manifest: binding `document_id` alone
-  imports no content and advances no document checkpoint, because every
-  subsequent pull, write, or placement replay still verifies the signed
-  `DocumentWriterProjection` end to end. Ambiguous multi-target creates (or a
-  sole recorded target absent from the listing) **MUST** defer to the verified
-  `409` retry path; any listing naming a document whose create stays pending
-  **MUST NOT** bind the record to it and **MUST** remain staged/owed (and lane
-  watermarks **MUST** hold when a replayable placement intent skips items or
-  tombstones), because a create whose seed already committed publishes nothing
-  that would list it again. A read of
+  without running `classify_birth_manifest_match`: this path binds
+  `document_id`, stores the unsigned listing's advisory `access_epoch`,
+  `access_state_hash`, and `effective_access_level`, clears
+  `create_target_container_ids`, and (when the sole prior target differs from
+  `desired` and appears in the listing) queues a `document.placement` move.
+  Birth-signer ownership is not established on this discovery path (and
+  `DocumentCreateAdoption.tla` omits it, modeling only deferred listings and
+  the verified `409` path), though it imports no content and advances no
+  cryptographic checkpoint because every subsequent pull, write, or placement
+  replay verifies the signed `DocumentWriterProjection` end to end. Ambiguous
+  multi-target creates (or a sole recorded target absent from the listing)
+  **MUST** defer to the verified `409` retry path; any listing naming a
+  document whose create stays pending **MUST NOT** bind the record to it and
+  **MUST** remain staged/owed (and lane watermarks **MUST** hold when a
+  replayable placement intent skips items or tombstones), because a create whose
+  seed already committed publishes nothing that would list it again. A read of
   the committed document that the server refuses (`403`) **MUST** be recorded on
   the queued create as lost access (`write_access_denied`), not retried unseen;
   any other transient read failure leaves the create queued for a later retry.

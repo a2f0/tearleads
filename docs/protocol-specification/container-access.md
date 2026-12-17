@@ -57,10 +57,11 @@ Part of the [protocol specification](../protocol-specification.md)
   needed for the listing to succeed. Every signed-in Contacts creator —
   including system bootstrap (the sole UI creator of Contacts) and browser/CLI
   seeders — **MUST** uphold this current-slot rule without falling back to the
-  earlier slot, and a pre-auth
-  local copy sitting directly under a kept account root **MUST** fold into the
-  account's listed twin once that twin's creator signature is verified
-  ([`SystemSlotVersions.tla`](../../formal/tla/local-trust/SystemSlotVersions.md),
+  earlier slot, and a pre-auth local copy sitting directly under a kept account
+  root **MUST** fold into an account's listed twin on the same `systemSlot`
+  once that twin's creator signature is verified (a copy on a different slot
+  follows the re-slot or contact-migration rule above;
+  [`SystemSlotVersions.tla`](../../formal/tla/local-trust/SystemSlotVersions.md),
   [`SystemSlotFold.tla`](../../formal/tla/local-trust/SystemSlotFold.md),
   [`SystemSlotFold.lean`](../../formal/lean/Tearleads/Sync/SystemSlotFold.lean)).
 
