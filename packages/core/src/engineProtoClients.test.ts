@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { createEngineBillingServiceClient } from "./engineProtoBillingClients";
-import { activeStripeBillingRequest } from "./engineWasm.testUtils";
+import { activeStripeBillingRequest } from "./engineProtoBillingClients.testUtils";
 import {
   ErrorCode,
   RpcRequestSchema,

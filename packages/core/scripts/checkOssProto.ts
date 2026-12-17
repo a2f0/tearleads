@@ -1,4 +1,5 @@
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -21,7 +22,7 @@ const BILLING_IMPORT_PATTERNS = [
   /["'][^"']*engineProtoBillingClients(?:\.ts)?["']/,
 ];
 
-export function collectRelativeFiles(rootDir: string): string[] {
+function collectRelativeFiles(rootDir: string): string[] {
   const results: string[] = [];
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -38,6 +39,19 @@ export function collectRelativeFiles(rootDir: string): string[] {
   return results;
 }
 
+function isOssCheckedSourceFile(
+  relPath: string,
+  allowedCommercialRelPaths: ReadonlySet<string>,
+): boolean {
+  return (
+    relPath.endsWith(".ts") &&
+    !relPath.startsWith("generated/") &&
+    !relPath.endsWith(".test.ts") &&
+    !relPath.endsWith(".testUtils.ts") &&
+    !allowedCommercialRelPaths.has(relPath)
+  );
+}
+
 /**
  * Checks that no non-test TypeScript source file outside the isolated
  * commercial billing entrypoint imports generated billing bindings or the
@@ -49,13 +63,7 @@ export function findBillingImportViolations(
 ): string[] {
   const violations: string[] = [];
   for (const relPath of collectRelativeFiles(srcDir)) {
-    if (
-      relPath.startsWith("generated/") ||
-      relPath.endsWith(".test.ts") ||
-      relPath.endsWith(".testUtils.ts") ||
-      !relPath.endsWith(".ts") ||
-      allowedCommercialRelPaths.has(relPath)
-    ) {
+    if (!isOssCheckedSourceFile(relPath, allowedCommercialRelPaths)) {
       continue;
     }
     const content = readFileSync(join(srcDir, relPath), "utf8");
@@ -74,9 +82,6 @@ function verifyOssGeneratedFile(
   ossGeneratedDir: string,
   committedGeneratedDir: string,
 ): void {
-  if (relPath.startsWith(BILLING_GENERATED_PREFIX)) {
-    throw new Error(`OSS proto generation emitted billing file: ${relPath}`);
-  }
   const ossBytes = new Uint8Array(readFileSync(join(ossGeneratedDir, relPath)));
   const forbidden = findForbiddenOssTerms(ossBytes);
   if (forbidden.length > 0) {
@@ -161,8 +166,10 @@ function runChecked(cwd: string, cmd: readonly string[], label: string): void {
 
 /**
  * Typechecks the entire non-test `@tearleads/core` TypeScript source tree
- * (excluding `engineProtoBillingClients.ts`) against the OSS-generated proto
- * directory where `tearleads/engine/billing/` does not exist.
+ * (excluding `engineProtoBillingClients.ts`) copied into an isolated directory
+ * alongside the OSS-generated proto output where `tearleads/engine/billing/`
+ * does not exist. Copying rather than symlinking guarantees `tsc` resolves
+ * `./generated/...` strictly inside the billing-free tree.
  */
 function typecheckOssCoreSource(
   pkgRoot: string,
@@ -178,31 +185,26 @@ function typecheckOssCoreSource(
     join(repoRoot, "node_modules"),
     join(scratchRoot, "node_modules"),
   );
-  symlinkSync(join(pkgRoot, "package.json"), join(virtualPkg, "package.json"));
+  copyFileSync(join(pkgRoot, "package.json"), join(virtualPkg, "package.json"));
   const pkgNodeModules = join(pkgRoot, "node_modules");
   if (existsSync(pkgNodeModules)) {
     symlinkSync(pkgNodeModules, join(virtualPkg, "node_modules"));
   }
-  const pkgBuiltDir = join(pkgRoot, "pkg");
-  if (existsSync(pkgBuiltDir)) {
-    symlinkSync(pkgBuiltDir, join(virtualPkg, "pkg"));
-  }
 
   const realSrcDir = join(pkgRoot, "src");
   for (const relPath of collectRelativeFiles(realSrcDir)) {
-    if (
-      relPath.startsWith("generated/") ||
-      relPath.endsWith(".test.ts") ||
-      relPath.endsWith(".testUtils.ts") ||
-      ALLOWED_COMMERCIAL_SOURCE_FILES.has(relPath)
-    ) {
+    if (!isOssCheckedSourceFile(relPath, ALLOWED_COMMERCIAL_SOURCE_FILES)) {
       continue;
     }
     const targetPath = join(virtualSrc, relPath);
     mkdirSync(dirname(targetPath), { recursive: true });
-    symlinkSync(join(realSrcDir, relPath), targetPath);
+    copyFileSync(join(realSrcDir, relPath), targetPath);
   }
-  symlinkSync(ossGeneratedDir, join(virtualSrc, "generated"));
+  for (const relPath of collectRelativeFiles(ossGeneratedDir)) {
+    const targetPath = join(virtualSrc, "generated", relPath);
+    mkdirSync(dirname(targetPath), { recursive: true });
+    copyFileSync(join(ossGeneratedDir, relPath), targetPath);
+  }
 
   const tsconfigPath = join(virtualPkg, "tsconfig.oss.json");
   writeFileSync(
@@ -222,9 +224,10 @@ function typecheckOssCoreSource(
     "utf8",
   );
 
+  const tscBin = join(repoRoot, "node_modules", ".bin", "tsc");
   runChecked(
     pkgRoot,
-    ["bun", "x", "tsc", "-p", tsconfigPath, "--noEmit", "--pretty", "false"],
+    [tscBin, "-p", tsconfigPath, "--noEmit", "--pretty", "false"],
     "OSS TypeScript compile check",
   );
 }

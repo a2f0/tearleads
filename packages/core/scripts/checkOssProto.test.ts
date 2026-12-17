@@ -17,7 +17,7 @@ function withTempDir<T>(fn: (dir: string) => T): T {
 }
 
 describe("checkOssProto helpers", () => {
-  test("findBillingImportViolations allows isolated commercial file and flags non-commercial imports", () => {
+  test("findBillingImportViolations allows commercial entrypoint and test helpers while flagging OSS leaks", () => {
     withTempDir((dir) => {
       mkdirSync(join(dir, "generated/tearleads/engine/billing/v1"), {
         recursive: true,
@@ -33,6 +33,10 @@ describe("checkOssProto helpers", () => {
       writeFileSync(
         join(dir, "engineProtoTransport.test.ts"),
         'import { createEngineBillingServiceClient } from "./engineProtoBillingClients";\n',
+      );
+      writeFileSync(
+        join(dir, "engineProtoBillingClients.testUtils.ts"),
+        'import { OrganizationBillingStatus } from "./engineProtoBillingClients";\n',
       );
       expect(findBillingImportViolations(dir)).toEqual([]);
 
@@ -51,10 +55,18 @@ describe("checkOssProto helpers", () => {
     });
   });
 
-  test("verifyOssGeneratedTree passes on matching clean files and fails on billing leak or drift", () => {
+  test("verifyOssGeneratedTree checks emptiness, leaks, drift, extra files, and missing non-billing files", () => {
     withTempDir((dir) => {
       const ossDir = join(dir, "oss");
       const committedDir = join(dir, "committed");
+      mkdirSync(ossDir, { recursive: true });
+      mkdirSync(committedDir, { recursive: true });
+
+      // Empty OSS output must fail.
+      expect(() => verifyOssGeneratedTree(ossDir, committedDir)).toThrow(
+        /produced zero files/i,
+      );
+
       mkdirSync(join(ossDir, "tearleads/engine/v1"), { recursive: true });
       mkdirSync(join(committedDir, "tearleads/engine/v1"), { recursive: true });
       mkdirSync(join(committedDir, "tearleads/engine/billing/v1"), {
@@ -78,6 +90,26 @@ describe("checkOssProto helpers", () => {
       expect(verifyOssGeneratedTree(ossDir, committedDir)).toEqual({
         checkedFiles: 1,
       });
+
+      // Missing non-billing file from OSS output must fail.
+      writeFileSync(
+        join(committedDir, "tearleads/engine/v1/vfs_pb.ts"),
+        "export const vfs = 1;\n",
+      );
+      expect(() => verifyOssGeneratedTree(ossDir, committedDir)).toThrow(
+        /missing from OSS proto generation/i,
+      );
+      rmSync(join(committedDir, "tearleads/engine/v1/vfs_pb.ts"));
+
+      // Extra OSS file without committed counterpart must fail.
+      writeFileSync(
+        join(ossDir, "tearleads/engine/v1/extra_pb.ts"),
+        "export const extra = 1;\n",
+      );
+      expect(() => verifyOssGeneratedTree(ossDir, committedDir)).toThrow(
+        /no matching committed file/i,
+      );
+      rmSync(join(ossDir, "tearleads/engine/v1/extra_pb.ts"));
 
       // Forbidden commercial term in OSS-generated file must fail.
       writeFileSync(

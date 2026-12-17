@@ -87,12 +87,18 @@ describe("@tearleads/core root export surface", () => {
       coreVersion: () => "0.1.0",
       dispatch: () => new Uint8Array(),
     };
+    const fakeAsyncTransport = {
+      dispatch: async () => new Uint8Array(),
+    };
     const clients = engineWasmExports.createEngineProtoClients(fakeTransport);
+    const asyncClients =
+      engineWasmExports.createAsyncEngineProtoClients(fakeAsyncTransport);
     const ossSurfaces = [
       coreRootExports,
       engineWasmExports,
       nativeExports,
       clients,
+      asyncClients,
     ];
     for (const surface of ossSurfaces) {
       expect(

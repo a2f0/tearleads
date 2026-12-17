@@ -4,6 +4,7 @@ import {
   createEngineBillingServiceClient,
   OrganizationBillingPhaseKind,
 } from "./engineProtoBillingClients";
+import { activeStripeBillingRequest } from "./engineProtoBillingClients.testUtils";
 import {
   BlobThumbnailStatus,
   createEngineProtoClients,
@@ -11,7 +12,6 @@ import {
   EngineWasmTrappedError,
 } from "./engineWasm";
 import {
-  activeStripeBillingRequest,
   captureCoreErrorCode,
   openMemoryEngineWasmHost,
 } from "./engineWasm.testUtils";
