@@ -88,13 +88,21 @@ names the [containers](../glossary/access.md#container) linked to the document.
   proved in
   [`DocumentLinkDelta.lean`](../../formal/lean/Tearleads/Sync/DocumentLinkDelta.lean));
   if that placement move is later refused while the document remains readable,
-  parking **MUST** reconcile local links from the verified head. Discovery
-  **MAY** adopt unambiguous single-target local creates and **MUST** defer
-  ambiguous multi-target creates to the verified `409` retry path; a listing
-  naming a document whose create stays pending **MUST NOT** bind the record to
-  it and **MUST** remain staged/owed (and lane watermarks **MUST** hold when a
-  replayable placement intent skips items or tombstones), because a create whose
-  seed already committed publishes nothing that would list it again. A read of
+  parking **MUST** reconcile local links from the verified head. As an explicit
+  exception for unambiguous single-target creates, discovery **MAY** bind a
+  local-only record (not parked as `foreign_document_create`) whose
+  `derive_stable_document_id(local_id)` (or `recovery_document_id`) matches a
+  listed document in its current container or sole recorded prior target
+  without first fetching the birth manifest: binding `document_id` alone
+  imports no content and advances no document checkpoint, because every
+  subsequent pull, write, or placement replay still verifies the signed
+  `DocumentWriterProjection` end to end. Ambiguous multi-target creates (or a
+  sole recorded target absent from the listing) **MUST** defer to the verified
+  `409` retry path; any listing naming a document whose create stays pending
+  **MUST NOT** bind the record to it and **MUST** remain staged/owed (and lane
+  watermarks **MUST** hold when a replayable placement intent skips items or
+  tombstones), because a create whose seed already committed publishes nothing
+  that would list it again. A read of
   the committed document that the server refuses (`403`) **MUST** be recorded on
   the queued create as lost access (`write_access_denied`), not retried unseen;
   any other transient read failure leaves the create queued for a later retry.
@@ -262,7 +270,7 @@ missing or unknown codes **MUST** fail closed as terminal errors (`TLP-04-R13`):
   and, for lost-response adoption,
   [`QueuedDocumentCreate.tla`](../../formal/tla/local-trust/QueuedDocumentCreate.tla),
   [`DocumentCreateAdoption.tla`](../../formal/tla/local-trust/DocumentCreateAdoption.tla),
-  and Lean 4 Gate F4
+  and the Lean 4 sync-adoption proofs
   ([`DocumentBirth.lean`](../../formal/lean/Tearleads/Sync/DocumentBirth.lean),
   [`DocumentLinkDelta.lean`](../../formal/lean/Tearleads/Sync/DocumentLinkDelta.lean),
   [`formal/lean/vectors/sync_adoption.json`](../../formal/lean/vectors/sync_adoption.json)).

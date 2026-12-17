@@ -54,9 +54,10 @@ Part of the [protocol specification](../protocol-specification.md)
   account's folder. A listing that did not complete, or that was refused,
   leaves the answer unknown: the client creates nothing and asks again after
   a pause that doubles up to one minute, and no other device's write is
-  needed for the listing to succeed. Every signed-in creator — including system
-  bootstrap (the sole UI creator) and browser/CLI seeders — **MUST** uphold this
-  current-slot rule without falling back to the earlier slot, and a pre-auth
+  needed for the listing to succeed. Every signed-in Contacts creator —
+  including system bootstrap (the sole UI creator of Contacts) and browser/CLI
+  seeders — **MUST** uphold this current-slot rule without falling back to the
+  earlier slot, and a pre-auth
   local copy sitting directly under a kept account root **MUST** fold into the
   account's listed twin once that twin's creator signature is verified
   ([`SystemSlotVersions.tla`](../../formal/tla/local-trust/SystemSlotVersions.md),
@@ -342,9 +343,10 @@ extended client sync scheduling notes in
   [`ContainerCreateAdoption.tla`](../../formal/tla/local-trust/ContainerCreateAdoption.tla),
   [`SystemSlotFold.tla`](../../formal/tla/local-trust/SystemSlotFold.tla),
   [`SystemSlotVersions.tla`](../../formal/tla/local-trust/SystemSlotVersions.tla),
-  and Lean 4 Gate F4
+  and Lean 4 proofs — Gate F4
   ([`PathAccess.lean`](../../formal/lean/Tearleads/Access/PathAccess.lean),
-  [`ContainerAdoption.lean`](../../formal/lean/Tearleads/Sync/ContainerAdoption.lean),
+  [`formal/lean/vectors/access.json`](../../formal/lean/vectors/access.json))
+  and the sync-adoption and system-slot-fold modules
+  ([`ContainerAdoption.lean`](../../formal/lean/Tearleads/Sync/ContainerAdoption.lean),
   [`SystemSlotFold.lean`](../../formal/lean/Tearleads/Sync/SystemSlotFold.lean),
-  [`formal/lean/vectors/access.json`](../../formal/lean/vectors/access.json),
   [`formal/lean/vectors/sync_adoption.json`](../../formal/lean/vectors/sync_adoption.json)).

@@ -39,11 +39,14 @@ later listing folds the copy, which the model leaves to `ListParent`.
 The model covers the queued pass, not a system container made while signed
 in. That create is posted at once; if the slot is taken, the queued pass
 posts it once more before it records the refusal, so that rare race posts
-twice. It also abstracts the kept-account-root promotion wait: for a pre-auth
-copy sitting directly under a kept account root, `promoteLocalSystemContainer`
-waits on `resolveAccountSystemContainer` (retrying failed listings with bounded
-backoff and no two-minute `Expire` fallback), unlike a re-homed
-`awaiting_parent_listing` create intent.
+twice. It also abstracts two production details of the Rust engine: (1)
+`rehome_local_container_intents` clears holds when re-homing onto a folded
+server root and `select_create_intent` releases an `awaiting_parent_listing`
+hold once the parent lane's `checked_at` reaches the hold timestamp rather
+than on a fixed wall-clock timer (the model's `Expire` step abstracts bounded
+progress), and (2) for a pre-auth copy sitting directly under a kept account
+root, `promoteLocalSystemContainer` waits on `resolveAccountSystemContainer`
+(retrying failed listings with bounded backoff and no fixed timeout fallback).
 
 The configuration explores an account with and without the slot, and a local
 copy that arrives through `RootFold` as well as one that starts directly under
