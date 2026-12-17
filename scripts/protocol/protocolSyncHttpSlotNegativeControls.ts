@@ -69,4 +69,18 @@ export const SYNC_HTTP_SLOT_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "invariant", name: "LogoutCancelsAllWaiters" },
     why: "Every caller whose request was dropped needs its own answer.",
   },
+  {
+    ...SYNC_HTTP_SLOT_MODEL,
+    id: "http-slot-local-work-waits-for-slot",
+    constants: { LocalNeedsNoSlot: "FALSE" },
+    expect: { kind: "invariant", name: "LocalWorkNeverWaits" },
+    why: "Work that sends nothing has no reason to wait for other requests.",
+  },
+  {
+    ...SYNC_HTTP_SLOT_MODEL,
+    id: "http-slot-sign-out-waits-for-sync",
+    constants: { SignOutPreempts: "FALSE" },
+    expect: { kind: "liveness", name: "SignOutNeverStalls" },
+    why: "A sign-out that waits for a free slot never comes while sync has work.",
+  },
 ];

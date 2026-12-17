@@ -2,70 +2,30 @@
 //! operation to a class of [`tearleads_client::sync::http_slots`] and asks that
 //! state machine before starting one.
 
+use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::HttpRequest;
 use tearleads_client::sync::http_slots::{
     BackgroundPass, HttpSlotClass, HttpSlotRefusal, HttpSlotUse, SessionGate,
 };
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
+use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 
-use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_org::OrgWorkflowSpec;
-#[cfg(feature = "billing")]
-use crate::commands_remote_org_billing::OrgBillingOp;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::remote_operations::{ContainerOperation, OrgOperation, SyncReadOperation};
 use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState};
 use crate::session_renewal::SessionStanding;
 use crate::sync_effects::PendingHttpOp;
 use crate::sync_memberships::load_org_pauses_from_storage;
 use crate::sync_runtime::WasmSyncRuntime;
+use crate::sync_state::DriverEvent;
 
 /// Read-model key of the caller's membership list, which like an organization's
 /// read model must not be read twice at once: the older answer could land last.
 pub(crate) const MEMBERSHIPS_READ_MODEL: &str = "organization-memberships";
 
 impl RemoteTapeSpec {
-    /// Class of a workflow that replays its recorded requests. A replayed read
-    /// runs beside other work only if it sends a single request, which leaves no
-    /// later step for that work to change.
-    pub(crate) fn slot_class(&self) -> HttpSlotClass {
-        let single_request_read = match self {
-            Self::AuthWorkflow(spec) => {
-                if matches!(**spec, AuthWorkflowSpec::Logout) {
-                    return HttpSlotClass::Logout;
-                }
-                matches!(
-                    **spec,
-                    AuthWorkflowSpec::ListSessions | AuthWorkflowSpec::TwoFactorStatus
-                )
-            }
-            Self::OrgWorkflow(spec) => matches!(
-                **spec,
-                OrgWorkflowSpec::SyncDataUsage { .. }
-                    | OrgWorkflowSpec::ListPendingBlobDeletions { .. }
-                    | OrgWorkflowSpec::ListUserOrganizations
-            ),
-            #[cfg(feature = "billing")]
-            Self::BillingWorkflow(spec) => matches!(
-                spec.action,
-                OrgBillingOp::GetStatus
-                    | OrgBillingOp::GetHistory
-                    | OrgBillingOp::GetManagementUrl
-                    | OrgBillingOp::CheckNativeEligibility { .. }
-                    | OrgBillingOp::GetStripeOptions
-            ),
-            #[cfg(feature = "billing")]
-            Self::RootBillingAdmin(_) => false,
-            Self::ContainerMutation(_) | Self::ContainerDeletePurge(_) | Self::RootAdmin(_) => {
-                false
-            }
-        };
-        if single_request_read {
-            HttpSlotClass::ForegroundConcurrent
-        } else {
-            HttpSlotClass::ForegroundExclusive
-        }
-    }
-
     pub(crate) fn read_model_key(&self) -> Option<&str> {
         match self {
             Self::OrgWorkflow(spec) if matches!(**spec, OrgWorkflowSpec::ListUserOrganizations) => {
@@ -77,58 +37,79 @@ impl RemoteTapeSpec {
 }
 
 impl RemoteWorkflowOpState {
-    fn slot_use(&self) -> HttpSlotUse<'_> {
-        let (class, read_model_organization) = match self {
-            Self::Tape(st) => (st.slot, st.spec.read_model_key()),
-            Self::OrgReadModel(st) => (
-                if st.background {
-                    HttpSlotClass::Background(BackgroundPass::Other)
-                } else {
-                    HttpSlotClass::ForegroundConcurrent
-                },
-                Some(st.organization_id.as_str()),
-            ),
-            Self::VerifyDocumentHistory(_) | Self::VerifiedRead(_) => {
-                (HttpSlotClass::ForegroundConcurrent, None)
+    /// Policy of an operation that a caller waits for. A tape has its slot from
+    /// [`crate::remote_tape::TapeSlot`] instead.
+    fn foreground_policy(&self) -> Option<WorkflowExecutionPolicy> {
+        match self {
+            Self::Tape(_) => None,
+            Self::Answered(st) => Some(st.workflow.policy),
+            Self::VerifiedRead(st) => Some(st.workflow.policy),
+            Self::OrgReadModel(st) => {
+                (!st.background).then(|| OrgOperation::SyncReadModel.policy())
             }
-            // Queues recovered files as it goes, which attachment sync and a
-            // local-intent replay also read.
-            Self::RecoverDetachedAttachments(_) => (HttpSlotClass::ForegroundExclusive, None),
-        };
-        HttpSlotUse {
-            class,
-            read_model_organization,
+            Self::VerifyDocumentHistory(_) => {
+                Some(ContainerOperation::VerifyDocumentHistory.policy())
+            }
+            Self::RecoverDetachedAttachments(_) => {
+                Some(ContainerOperation::RecoverDetachedAttachments.policy())
+            }
+        }
+    }
+
+    fn read_model_key(&self) -> Option<&str> {
+        match self {
+            Self::Answered(st) => st.workflow.spec.read_model_key(),
+            Self::OrgReadModel(st) => Some(st.organization_id.as_str()),
+            _ => None,
+        }
+    }
+
+    const fn background_or_tape_class(&self) -> HttpSlotClass {
+        match self {
+            Self::Tape(st) => st.slot.class(),
+            _ => HttpSlotClass::Background(BackgroundPass::Other),
         }
     }
 }
 
 impl PendingHttpOp {
-    pub(crate) fn slot_use(&self) -> HttpSlotUse<'_> {
-        let (class, read_model_organization) = match self {
-            Self::IntentReplay(_) => (
-                HttpSlotClass::Background(BackgroundPass::IntentReplay),
-                None,
-            ),
-            Self::ParentLanePage(_) | Self::DocumentLanePage(_) => {
-                (HttpSlotClass::Background(BackgroundPass::Discovery), None)
-            }
-            Self::MintWsTicket { .. } | Self::DocumentSync(_) | Self::AttachmentSync(_) => {
-                (HttpSlotClass::Background(BackgroundPass::Other), None)
-            }
-            Self::RefreshOrganizationMemberships { .. } => (
-                HttpSlotClass::Background(BackgroundPass::Other),
-                Some(MEMBERSHIPS_READ_MODEL),
-            ),
-            Self::DocumentPullPage(_)
-            | Self::PurgeProofFetch(_)
-            | Self::ContainerProjectionsQuery(_)
-            | Self::DocumentAttachmentsList(_) => (HttpSlotClass::ForegroundConcurrent, None),
-            Self::RemoteWorkflow(op) => return op.slot_use(),
-            Self::Logout { .. } => (HttpSlotClass::Logout, None),
+    /// Policy of an operation that a caller waits for, unless it replays.
+    pub(crate) fn foreground_policy(&self) -> Option<WorkflowExecutionPolicy> {
+        let operation = match self {
+            Self::RemoteWorkflow(op) => return op.foreground_policy(),
+            Self::ContainerProjectionsQuery(_) => SyncReadOperation::ContainerProjections,
+            Self::DocumentPullPage(_) => SyncReadOperation::DocumentPullPage,
+            Self::PurgeProofFetch(_) => SyncReadOperation::PurgeProof,
+            Self::DocumentAttachmentsList(_) => SyncReadOperation::DocumentAttachments,
+            _ => return None,
         };
+        Some(operation.policy())
+    }
+
+    pub(crate) fn slot_use(&self) -> HttpSlotUse<'_> {
+        let declared = self
+            .foreground_policy()
+            .and_then(WorkflowExecutionPolicy::slot_class);
         HttpSlotUse {
-            class,
-            read_model_organization,
+            class: declared.unwrap_or_else(|| self.undeclared_class()),
+            read_model_organization: match self {
+                Self::RemoteWorkflow(op) => op.read_model_key(),
+                Self::RefreshOrganizationMemberships { .. } => Some(MEMBERSHIPS_READ_MODEL),
+                _ => None,
+            },
+        }
+    }
+
+    /// Class of an operation that no caller's policy covers.
+    fn undeclared_class(&self) -> HttpSlotClass {
+        match self {
+            Self::IntentReplay(_) => HttpSlotClass::Background(BackgroundPass::IntentReplay),
+            Self::ParentLanePage(_) | Self::DocumentLanePage(_) => {
+                HttpSlotClass::Background(BackgroundPass::Discovery)
+            }
+            Self::RemoteWorkflow(op) => op.background_or_tape_class(),
+            Self::Logout { .. } => HttpSlotClass::Logout,
+            _ => HttpSlotClass::Background(BackgroundPass::Other),
         }
     }
 
@@ -163,16 +144,22 @@ impl PendingHttpOp {
     /// Whether the operation stops when the session it was sent under is refused.
     /// A workflow that runs alone may be the sign-in that replaces it.
     pub(crate) fn needs_usable_session(&self) -> bool {
-        matches!(
-            self.slot_use().class,
-            HttpSlotClass::Background(_) | HttpSlotClass::ForegroundConcurrent
+        self.foreground_policy().map_or_else(
+            || matches!(self.slot_use().class, HttpSlotClass::Background(_)),
+            WorkflowExecutionPolicy::requires_session,
         )
     }
 
     /// Whether finishing this foreground read writes rows that a replayed
     /// workflow reads again at each of its steps.
     pub(crate) fn commits_local_rows(&self) -> bool {
-        matches!(self, Self::RemoteWorkflow(op) if !op.is_background())
+        matches!(
+            self.foreground_policy(),
+            Some(WorkflowExecutionPolicy::ForegroundConcurrent {
+                stores_rows: true,
+                ..
+            })
+        )
     }
 }
 
@@ -240,24 +227,20 @@ impl WasmSyncRuntime {
             && self.admits(slot, self.driver.last_now_ms())
     }
 
-    /// Asks for a foreground slot. A refused exclusive workflow holds new work
-    /// back until it gets its turn or stops asking.
-    pub(crate) fn take_foreground_slot(
+    /// Asks whether a workflow may go on: before its first step, and again once it
+    /// has a request. A refused exclusive workflow holds new work back until it
+    /// gets its turn or stops asking.
+    pub(crate) fn admit_foreground(
         &mut self,
-        slot: HttpSlotUse<'_>,
-        authenticated: bool,
+        policy: WorkflowExecutionPolicy,
+        read_model_organization: Option<&str>,
+        sends_request: bool,
         now_ms: u64,
     ) -> Result<(), (&'static str, String)> {
         let gate = self.session_gate();
         self.driver
-            .request_slot(slot, authenticated, gate, now_ms)
-            .map_err(|refusal| {
-                let message = match refusal {
-                    HttpSlotRefusal::Session => "the session is being renewed",
-                    _ => "another sync HTTP operation is already in flight",
-                };
-                ("sync_http_busy", message.to_owned())
-            })
+            .request_workflow(policy, read_model_organization, sends_request, gate, now_ms)
+            .map_err(slot_refusal)
     }
 
     /// Checks that a foreground read may use the session, and loads the sync
@@ -275,7 +258,6 @@ impl WasmSyncRuntime {
                 "sync session is required before starting HTTP workflows".to_owned(),
             ));
         }
-        self.ensure_no_pending_renewal()?;
         if matches!(
             self.engine.pause_read_state(),
             OrganizationSyncPauseRead::Unread
@@ -286,15 +268,41 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
-    pub(crate) fn take_read_slot<H: EngineHostCallbacks>(
+    /// Takes a slot for a foreground read and sends its first request. The read
+    /// comes here with the request in hand, so one that can answer from local
+    /// state never waits for a slot.
+    pub(crate) fn start_foreground_http(
         &mut self,
-        host: &H,
+        op: PendingHttpOp,
+        request: HttpRequest,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
     ) -> Result<(), (&'static str, String)> {
-        self.ensure_read_session(host)?;
-        self.take_foreground_slot(FOREGROUND_READ, true, host.now_ms())
+        let Some(policy) = op.foreground_policy() else {
+            return Err((
+                "sync_error",
+                "only a foreground read takes its slot with a request".to_owned(),
+            ));
+        };
+        self.admit_foreground(policy, op.slot_use().read_model_organization, true, now_ms)?;
+        let request_id = op.request_id();
+        self.driver.transition(DriverEvent::StartHttp(op), effects);
+        effects.push(HostEffect::SendHttp {
+            request_id,
+            request,
+        });
+        Ok(())
     }
 
     pub(crate) fn session_user_id(&self) -> Option<String> {
         self.engine.session().map(|s| s.user_id.clone())
     }
+}
+
+fn slot_refusal(refusal: HttpSlotRefusal) -> (&'static str, String) {
+    let message = match refusal {
+        HttpSlotRefusal::Session => "the session is being renewed",
+        _ => "another sync HTTP operation is already in flight",
+    };
+    ("sync_http_busy", message.to_owned())
 }

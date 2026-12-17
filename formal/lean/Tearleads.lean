@@ -19,4 +19,5 @@ import Tearleads.Sync.SystemSlotFold
 import Tearleads.Sync.HttpSlotAdmission
 import Tearleads.Sync.VectorsAdoption
 import Tearleads.Sync.VectorsHttpSlots
+import Tearleads.Sync.WorkflowPolicy
 import Tearleads.Sync.Vectors

@@ -1,5 +1,7 @@
 //! Transactional in-memory auth pairing/session scratch for `WasmSyncRuntime`.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::auth::PrimedBootstrapProjections;
@@ -53,12 +55,58 @@ impl AuthSessionTransition {
 /// POST; if the tab crashes mid-POST, re-running seed-phrase recovery or device
 /// pairing is idempotent.
 pub(crate) struct AuthRuntimeScratch {
-    pub(crate) initiator_pairings: StringMap<InitiatorPairingSession>,
-    pub(crate) inspected_pairings: StringMap<DevicePairingCandidate>,
+    pub(crate) initiator_pairings: PairingScratch<InitiatorPairingSession>,
+    pub(crate) inspected_pairings: PairingScratch<DevicePairingCandidate>,
     pub(crate) session_transition: AuthSessionTransition,
-    pub(crate) mutated_pairings: bool,
     pub(crate) authenticated_root: Option<(String, String, String)>,
     pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
+}
+
+/// Copy of the active pairings that commits only those a workflow changed, so
+/// that two overlapping pairing workflows keep each other's entries.
+pub(crate) struct PairingScratch<V> {
+    entries: StringMap<V>,
+    changed: BTreeSet<String>,
+}
+
+impl<V: Clone> PairingScratch<V> {
+    fn copy(live: Option<&StringMap<V>>) -> Self {
+        Self {
+            entries: live.cloned().unwrap_or_else(StringMap::new),
+            changed: BTreeSet::new(),
+        }
+    }
+
+    pub(crate) fn get(&self, pairing_id: &str) -> Option<&V> {
+        self.entries.get(pairing_id)
+    }
+
+    pub(crate) fn get_mut(&mut self, pairing_id: &str) -> Option<&mut V> {
+        let entry = self.entries.get_mut(pairing_id)?;
+        self.changed.insert(pairing_id.to_owned());
+        Some(entry)
+    }
+
+    pub(crate) fn insert(&mut self, pairing_id: String, pairing: V) {
+        self.changed.insert(pairing_id.clone());
+        self.entries.insert(pairing_id, pairing);
+    }
+
+    pub(crate) fn remove(&mut self, pairing_id: &str) {
+        self.changed.insert(pairing_id.to_owned());
+        self.entries.remove(pairing_id);
+    }
+
+    fn commit_to(mut self, live: &mut StringMap<V>) {
+        for pairing_id in self.changed {
+            match self.entries.remove(&pairing_id) {
+                Some(pairing) => insert_bounded(live, pairing_id, pairing),
+                None => {
+                    live.remove(&pairing_id);
+                }
+            }
+        }
+    }
 }
 
 /// Outcome of committing an [`AuthRuntimeScratch`] session transition.
@@ -92,18 +140,13 @@ impl SessionInstallOutcome {
 impl AuthRuntimeScratch {
     pub(crate) fn from_runtime(rt: &WasmSyncRuntime, copy_pairings: bool) -> Self {
         Self {
-            initiator_pairings: if copy_pairings {
-                rt.initiator_pairings.clone()
-            } else {
-                StringMap::new()
-            },
-            inspected_pairings: if copy_pairings {
-                rt.inspected_pairings.clone()
-            } else {
-                StringMap::new()
-            },
+            initiator_pairings: PairingScratch::copy(
+                copy_pairings.then_some(&rt.initiator_pairings),
+            ),
+            inspected_pairings: PairingScratch::copy(
+                copy_pairings.then_some(&rt.inspected_pairings),
+            ),
             session_transition: AuthSessionTransition::Unchanged,
-            mutated_pairings: false,
             authenticated_root: None,
             primed_bootstrap: None,
         }
@@ -114,10 +157,10 @@ impl AuthRuntimeScratch {
             rt.finalize_remote_logout();
             return SessionInstallOutcome::NotRequested;
         }
-        if self.mutated_pairings {
-            rt.initiator_pairings = self.initiator_pairings;
-            rt.inspected_pairings = self.inspected_pairings;
-        }
+        self.initiator_pairings
+            .commit_to(&mut rt.initiator_pairings);
+        self.inspected_pairings
+            .commit_to(&mut rt.inspected_pairings);
         if let Some(binding) = self.authenticated_root {
             rt.session_root_binding = Some(binding);
             rt.rejected_reconcile_targets.clear();
@@ -157,7 +200,7 @@ impl AuthRuntimeScratch {
     }
 }
 
-pub(crate) fn insert_bounded<V>(map: &mut StringMap<V>, key: String, value: V) {
+fn insert_bounded<V>(map: &mut StringMap<V>, key: String, value: V) {
     if !map.contains_key(&key) {
         while map.len() >= MAX_ACTIVE_PAIRINGS {
             let Some(oldest) = map.keys().next().cloned() else {

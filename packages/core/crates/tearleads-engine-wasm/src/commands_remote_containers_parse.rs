@@ -79,13 +79,7 @@ pub(crate) struct ContainerMutationSpec {
 
 impl ContainerMutationSpec {
     pub(crate) const fn operation_name(&self) -> &'static str {
-        match &self.op {
-            ContainerMutationOp::Create { .. } => "create",
-            ContainerMutationOp::Share { .. } => "share",
-            ContainerMutationOp::Move { .. } => "move",
-            ContainerMutationOp::Rekey { .. } => "rekey",
-            ContainerMutationOp::Revoke { .. } => "revoke",
-        }
+        self.operation().wire_name()
     }
 }
 

@@ -97,8 +97,8 @@ committed vector replays bind to production code on bounded inputs (through 32
 leaves / 16-leaf mutations for transparency; 11 path-access, 11 checkpoint, and
 7 KEK lineage cases for Gate F4 in both Rust and TypeScript; plus 24 canonical
 UTF-16 ordering / `.tbu` v19 backup security-anchor cases, 61 sync
-create-adoption / system-slot fold cases, and 456 HTTP slot admission cases in
-Rust). Twenty-two direct Kani proof harnesses across
+create-adoption / system-slot fold cases, and 988 HTTP slot and workflow
+admission cases in Rust). Twenty-three direct Kani proof harnesses across
 [`kani_proofs.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs),
 [`kani_proofs_checkpoints.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoints.rs),
 [`kani_proofs_checkpoint_decisions.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoint_decisions.rs),

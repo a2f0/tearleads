@@ -162,36 +162,8 @@ pub(crate) enum OrgWorkflowSpec {
 }
 
 impl OrgWorkflowSpec {
-    pub(crate) const fn requires_session(&self) -> bool {
-        !matches!(self, Self::RewrapPrincipalMemberEnvelopes { .. })
-    }
-
     pub(crate) const fn operation_name(&self) -> &'static str {
-        match self {
-            Self::SyncDataUsage { .. } => "syncDataUsage",
-            Self::ListPendingBlobDeletions { .. } => "listPendingBlobDeletions",
-            Self::PolicyJournalRecover { .. } => "policyJournalRecover",
-            Self::CreateOrganization { .. } | Self::FinalizeOrganizationReplacement { .. } => {
-                "createOrganization"
-            }
-            Self::ProvisionOrganization { .. } => "provisionOrganization",
-            Self::LeaveOrganization { .. } => "leaveOrganization",
-            Self::ListUserOrganizations => "listUserOrganizations",
-            Self::CreateGroup { .. } => "createGroup",
-            Self::DeleteGroup { .. } => "deleteGroup",
-            Self::AddUserToGroup { .. } => "addUserToGroup",
-            Self::RemoveUserFromGroup { .. } => "removeUserFromGroup",
-            Self::RevokeGrant { .. } => "revokeGrant",
-            Self::UpdateOrgProfile { .. } => "updateOrgProfile",
-            Self::UpdateRosterEntry { .. } => "updateRosterEntry",
-            Self::SetRosterTwoFactorRequired { .. } => "setRosterTwoFactorRequired",
-            Self::LoadPolicyHistory { .. } => "loadPolicyHistory",
-            Self::ImportVerifiedUser { .. } => "importVerifiedUser",
-            Self::RewrapPrincipalMemberEnvelopes { .. } => "rewrapPrincipalMemberEnvelopes",
-            Self::VerifyRosterRecipient(_) => "verifyRosterRecipient",
-            Self::FlushPersonalOrgRotation(_) => "flushPersonalOrgRotation",
-            Self::UpdateOrganizationMembership { .. } => "updateOrganizationMembership",
-        }
+        self.operation().wire_name()
     }
 }
 

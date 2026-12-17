@@ -15,6 +15,7 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::{Zeroize as _, Zeroizing};
 
+use crate::commands_answered_workflow::AnsweredWorkflowOpState;
 use crate::commands_container_delete_purge::ContainerDeletePurgeSpec;
 use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_containers::ContainerMutationSpec;
@@ -200,19 +201,37 @@ pub(crate) struct OrgReadModelSyncOpState {
     pub(crate) background: bool,
 }
 
-/// What [`crate::sync_runtime::WasmSyncRuntime`] needs to start a replayed workflow.
-pub(crate) struct RemoteTapeStart {
+/// What [`crate::sync_runtime::WasmSyncRuntime`] needs to start a remote workflow.
+pub(crate) struct RemoteWorkflowStart {
     pub(crate) spec: RemoteTapeSpec,
-    pub(crate) slot: HttpSlotClass,
-    pub(crate) requires_session: bool,
     pub(crate) now_ms: u64,
     pub(crate) now_iso: String,
     pub(crate) claim_token_digest: Option<[u8; 32]>,
 }
 
+/// Slots under which a workflow may replay its requests. Each one keeps every
+/// other operation out, because the replay repeats its steps against live rows
+/// and diverges if they changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TapeSlot {
+    Exclusive,
+    SessionRenewal,
+    Logout,
+}
+
+impl TapeSlot {
+    pub(crate) const fn class(self) -> HttpSlotClass {
+        match self {
+            Self::Exclusive => HttpSlotClass::ForegroundExclusive,
+            Self::SessionRenewal => HttpSlotClass::SessionRenewal,
+            Self::Logout => HttpSlotClass::Logout,
+        }
+    }
+}
+
 /// In-flight tape-replayed remote workflow state.
 pub(crate) struct TapeWorkflowOpState {
-    pub(crate) slot: HttpSlotClass,
+    pub(crate) slot: TapeSlot,
     pub(crate) workflow_id: u64,
     pub(crate) request_id: u64,
     pub(crate) session_user_id: Option<String>,
@@ -234,6 +253,7 @@ pub(crate) enum RemoteWorkflowOpState {
     VerifyDocumentHistory(Box<VerifyDocumentHistoryOpState>),
     RecoverDetachedAttachments(Box<RecoverDetachedAttachmentsOpState>),
     VerifiedRead(Box<VerifiedReadOpState>),
+    Answered(Box<AnsweredWorkflowOpState>),
 }
 
 impl RemoteWorkflowOpState {
@@ -244,6 +264,7 @@ impl RemoteWorkflowOpState {
             Self::VerifyDocumentHistory(st) => st.workflow_id,
             Self::RecoverDetachedAttachments(st) => st.workflow_id,
             Self::VerifiedRead(st) => st.workflow_id,
+            Self::Answered(st) => st.workflow_id,
         }
     }
 
@@ -254,6 +275,7 @@ impl RemoteWorkflowOpState {
             Self::VerifyDocumentHistory(st) => st.request_id,
             Self::RecoverDetachedAttachments(st) => st.request_id,
             Self::VerifiedRead(st) => st.request_id,
+            Self::Answered(st) => st.request_id,
         }
     }
 
@@ -264,7 +286,8 @@ impl RemoteWorkflowOpState {
             Self::VerifyDocumentHistory(_) | Self::RecoverDetachedAttachments(_) => {
                 "remoteContainerMutation"
             }
-            Self::VerifiedRead(st) => st.names.kind,
+            Self::VerifiedRead(st) => st.workflow.names.kind,
+            Self::Answered(st) => st.workflow.spec.workflow_kind(),
         }
     }
 
@@ -277,6 +300,7 @@ impl RemoteWorkflowOpState {
                         .iter()
                         .any(RecordedHttpStep::server_may_have_committed)
             }
+            Self::Answered(st) => st.server_may_have_committed(),
             Self::OrgReadModel(_)
             | Self::VerifyDocumentHistory(_)
             | Self::RecoverDetachedAttachments(_)
@@ -290,7 +314,8 @@ impl RemoteWorkflowOpState {
             Self::OrgReadModel(_) => "syncReadModel",
             Self::VerifyDocumentHistory(_) => "verifyDocumentHistory",
             Self::RecoverDetachedAttachments(_) => "recoverDetachedAttachments",
-            Self::VerifiedRead(st) => st.names.operation,
+            Self::VerifiedRead(st) => st.workflow.names.operation,
+            Self::Answered(st) => st.workflow.spec.operation_name(),
         }
     }
 
@@ -320,6 +345,7 @@ impl fmt::Debug for RemoteWorkflowOpState {
                 write!(f, "RecoverDetachedAttachments(req={})", st.request_id)
             }
             Self::VerifiedRead(st) => write!(f, "{st:?}"),
+            Self::Answered(st) => write!(f, "{st:?}"),
         }
     }
 }
@@ -352,8 +378,9 @@ fn savepoint_error_outcome(err: &PortError) -> RemoteStepOutcome {
 fn finish_remote_savepoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     outcome: RemoteStepOutcome,
+    keeps_rows: bool,
 ) -> RemoteStepOutcome {
-    if matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }) {
+    if keeps_rows && matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }) {
         if let Err(err) = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL) {
             let _ = exec_savepoint_sql(storage, SAVEPOINT_ROLLBACK_SQL);
             let _ = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL);
@@ -374,11 +401,24 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> RemoteStepOutcome,
 {
+    run_in_savepoint_keeping(storage, true, f)
+}
+
+/// Like [`run_in_remote_savepoint`], but undoes every write unless `keeps_rows`.
+pub(crate) fn run_in_savepoint_keeping<S, F>(
+    storage: &mut S,
+    keeps_rows: bool,
+    f: F,
+) -> RemoteStepOutcome
+where
+    S: StoragePort + ?Sized,
+    F: FnOnce(&mut S) -> RemoteStepOutcome,
+{
     if let Err(err) = exec_savepoint_sql(storage, SAVEPOINT_BEGIN_SQL) {
         return savepoint_error_outcome(&err);
     }
     let outcome = f(storage);
-    finish_remote_savepoint(storage, outcome)
+    finish_remote_savepoint(storage, outcome, keeps_rows)
 }
 
 /// Runs one step of a verified read inside a `SAVEPOINT`, keeping its writes

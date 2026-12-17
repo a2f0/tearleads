@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
 };
@@ -9,13 +10,14 @@ use crate::admin::policy_mutations_ops::{
     GroupPolicyUpdateContext, InitialOrgPolicyInput, RemoveGroupMemberInput,
     build_initial_organization_policy, build_remove_group_member_policy,
 };
-use crate::admin::policy_types::PrincipalSigner;
+use crate::admin::policy_types::{PrincipalSigner, SignedPrincipalPolicyOutput};
 use crate::admin::roster_vouching::RosterRecipientAdmission;
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, CAROL, DAVE, EVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN,
     RosterUser, add_member, init_group, run_verify,
 };
+use crate::sync::verified_read::is_rollback_refusal;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 #[test]
@@ -142,14 +144,15 @@ fn roster_vouching_two_hop_departed_and_device_signed_commits_observed_pins() {
     );
 }
 
-#[test]
-fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
-    let mut rng = TestRng(43);
-    let eve = RosterUser::create(&mut rng, EVE);
-    let dave = RosterUser::create(&mut rng, DAVE);
-    let m1 = init_group(&mut rng, &eve.root_signer(), MEMBER_GRP, &eve);
+/// A Members group in which Eve added Dave, and a server that shows it.
+fn eve_adds_dave(
+    rng: &mut TestRng,
+) -> (RosterUser, [SignedPrincipalPolicyOutput; 2], MockRosterHttp) {
+    let eve = RosterUser::create(rng, EVE);
+    let dave = RosterUser::create(rng, DAVE);
+    let m1 = init_group(rng, &eve.root_signer(), MEMBER_GRP, &eve);
     let m2 = add_member(
-        &mut rng,
+        rng,
         &eve.root_signer(),
         &m1,
         &[(&eve, "admin")],
@@ -161,6 +164,13 @@ fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
     http.register_user(&eve);
     http.register_user(&dave);
     http.register_policy("group", MEMBER_GRP, &[&m1, &m2]);
+    (eve, [m1, m2], http)
+}
+
+#[test]
+fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
+    let mut rng = TestRng(43);
+    let (eve, [m1, m2], mut http) = eve_adds_dave(&mut rng);
     let dir = TempTestDir::new("roster-unvouched");
     let mut db = open_chacha_db(&dir, "roster.db", 0x11);
 
@@ -209,4 +219,42 @@ fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
     let incidents = list_security_incidents(&mut db, 20).unwrap();
     assert_ne!(incidents.len(), 0);
     assert_eq!(incidents[0].operation, "container.share.roster_vouch");
+}
+
+#[test]
+fn roster_vouching_refuses_a_members_list_older_than_the_local_checkpoint() {
+    let (eve, _, mut http) = eve_adds_dave(&mut TestRng(44));
+
+    for newer_version_known in [false, true] {
+        let dir = TempTestDir::new("roster-rollback");
+        let mut db = open_chacha_db(&dir, "roster.db", 0x11);
+        upsert_trusted_user_identity_pin(&mut db, &eve.pin(IdentityPinProvenance::Link)).unwrap();
+        if newer_version_known {
+            // Dave may have left in version 3, which the server does not show.
+            advance_principal_policy_checkpoint(
+                &mut db,
+                "group",
+                MEMBER_GRP,
+                ORG_ID,
+                3,
+                &"3".repeat(64),
+                NOW_ISO,
+            )
+            .unwrap();
+        }
+        let checked = run_verify(&mut db, &mut http, DAVE, Some(MEMBER_GRP), None);
+        if newer_version_known {
+            let err = checked.unwrap_err();
+            assert!(is_rollback_refusal(&err), "{err}");
+            assert_eq!(list_security_incidents(&mut db, 20).unwrap().len(), 1);
+            let pin = get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE).unwrap();
+            assert!(pin.is_none());
+        } else {
+            let admission = checked.unwrap();
+            assert!(matches!(
+                admission,
+                RosterRecipientAdmission::RosterVouched { .. }
+            ));
+        }
+    }
 }

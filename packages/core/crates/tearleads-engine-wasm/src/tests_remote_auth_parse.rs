@@ -413,7 +413,8 @@ fn typed_remote_auth_decoder_covers_all_25_operations_and_rejects_malformed_inpu
     for (expected_op, expected_session, req) in cases {
         let spec = decode_remote_auth_workflow_request(&req).unwrap();
         assert_eq!(spec.operation_name(), expected_op);
-        assert_eq!(spec.requires_session(), expected_session);
+        let policy = spec.operation().policy();
+        assert_eq!(policy.requires_session(), expected_session);
     }
 
     let approve_enrolled = decode_remote_auth_workflow_request(&req_with(

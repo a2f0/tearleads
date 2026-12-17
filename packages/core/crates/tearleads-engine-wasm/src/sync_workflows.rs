@@ -20,9 +20,7 @@ use crate::sync_effects::{
     ContainerProjectionsOpState, DocumentAttachmentsOpState, DocumentPullOpState, PendingHttpOp,
     PurgeProofOpState, StepHttpPort,
 };
-use crate::sync_http_slots::FOREGROUND_READ;
 use crate::sync_runtime::WasmSyncRuntime;
-use crate::sync_state::DriverEvent;
 use crate::sync_workflow_codec::{
     encode_attachment_summary, encode_projection_item, encode_pull_response,
 };
@@ -62,16 +60,15 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
-    fn emit_workflow_http(&mut self, op: PendingHttpOp, request: HttpRequest) -> Vec<HostEffect> {
-        let request_id = op.request_id();
+    fn emit_workflow_http<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        op: PendingHttpOp,
+        request: HttpRequest,
+    ) -> Result<Vec<HostEffect>, (&'static str, String)> {
         let mut effects = Vec::new();
-        self.driver
-            .transition(DriverEvent::StartHttp(op), &mut effects);
-        effects.push(HostEffect::SendHttp {
-            request_id,
-            request,
-        });
-        effects
+        self.start_foreground_http(op, request, host.now_ms(), &mut effects)?;
+        Ok(effects)
     }
 
     pub(crate) fn start_document_pull_page<H: EngineHostCallbacks>(
@@ -79,7 +76,7 @@ impl WasmSyncRuntime {
         host: &H,
         frontier: DocumentPullFrontier,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
-        self.take_read_slot(host)?;
+        self.ensure_read_session(host)?;
         self.ensure_document_workflow_allowed(host, &frontier.document_id, true)?;
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
@@ -97,7 +94,8 @@ impl WasmSyncRuntime {
             return Err(("sync_error", msg));
         };
         let request_id = self.driver.alloc_request_id();
-        Ok(self.emit_workflow_http(
+        self.emit_workflow_http(
+            host,
             PendingHttpOp::DocumentPullPage(Box::new(DocumentPullOpState {
                 request_id,
                 session_user_id: self.session_user_id(),
@@ -105,7 +103,7 @@ impl WasmSyncRuntime {
                 cancelled: false,
             })),
             request,
-        ))
+        )
     }
 
     pub(crate) fn finish_document_pull_page<H: EngineHostCallbacks>(
@@ -160,7 +158,7 @@ impl WasmSyncRuntime {
         document_id: String,
         checkpoint_manifest_hash: Option<String>,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
-        self.take_read_slot(host)?;
+        self.ensure_read_session(host)?;
         self.ensure_document_workflow_allowed(host, &document_id, false)?;
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
@@ -182,7 +180,8 @@ impl WasmSyncRuntime {
             return Err(("sync_error", msg));
         };
         let request_id = self.driver.alloc_request_id();
-        Ok(self.emit_workflow_http(
+        self.emit_workflow_http(
+            host,
             PendingHttpOp::PurgeProofFetch(Box::new(PurgeProofOpState {
                 request_id,
                 session_user_id: self.session_user_id(),
@@ -190,7 +189,7 @@ impl WasmSyncRuntime {
                 checkpoint_manifest_hash,
             })),
             request,
-        ))
+        )
     }
 
     pub(crate) fn finish_purge_proof_fetch<H: EngineHostCallbacks>(
@@ -267,7 +266,6 @@ impl WasmSyncRuntime {
         {
             return Ok((Vec::new(), Some(cached)));
         }
-        self.take_foreground_slot(FOREGROUND_READ, true, host.now_ms())?;
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
         let mut client = self
@@ -292,6 +290,7 @@ impl WasmSyncRuntime {
         let request_id = self.driver.alloc_request_id();
         Ok((
             self.emit_workflow_http(
+                host,
                 PendingHttpOp::ContainerProjectionsQuery(Box::new(ContainerProjectionsOpState {
                     request_id,
                     workflow_request_id: request_id,
@@ -302,7 +301,7 @@ impl WasmSyncRuntime {
                     attempt: 0,
                 })),
                 request,
-            ),
+            )?,
             None,
         ))
     }
@@ -384,7 +383,7 @@ impl WasmSyncRuntime {
         host: &H,
         document_id: String,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
-        self.take_read_slot(host)?;
+        self.ensure_read_session(host)?;
         self.ensure_document_workflow_allowed(host, &document_id, true)?;
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
@@ -402,7 +401,8 @@ impl WasmSyncRuntime {
             return Err(("sync_error", msg));
         };
         let request_id = self.driver.alloc_request_id();
-        Ok(self.emit_workflow_http(
+        self.emit_workflow_http(
+            host,
             PendingHttpOp::DocumentAttachmentsList(Box::new(DocumentAttachmentsOpState {
                 request_id,
                 session_user_id: self.session_user_id(),
@@ -410,7 +410,7 @@ impl WasmSyncRuntime {
                 cancelled: false,
             })),
             request,
-        ))
+        )
     }
 
     pub(crate) fn finish_document_attachments_list<H: EngineHostCallbacks>(

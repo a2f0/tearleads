@@ -3,8 +3,8 @@
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::sync::http_slots::HttpSlotClass;
+use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
+use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::Zeroizing;
@@ -67,18 +67,6 @@ impl WasmSyncRuntime {
             initial_held: st.initial_held_citations.as_deref(),
         };
         match self.run_tape_step(host, &step_input, &mut st.completed, &mut st.rng_tape) {
-            RemoteStepOutcome::Yield(_) if st.slot == HttpSlotClass::ForegroundConcurrent => {
-                // Other work ran since the first request, so replaying it again
-                // could not be trusted. `RemoteTapeSpec::slot_class` admits only
-                // reads that never get here.
-                Some(encode_diverged_result(
-                    kind,
-                    operation,
-                    Some(st.workflow_id),
-                    "concurrent read asked for a second request",
-                    false,
-                ))
-            }
             RemoteStepOutcome::Yield(next_request) => {
                 if st.completed.len() >= MAX_REMOTE_WORKFLOW_STEPS {
                     return Some(encode_step_limit_result(
@@ -156,7 +144,7 @@ impl WasmSyncRuntime {
         });
 
         let mut executor_scratch = self.executor.clone();
-        let mut captured_keying_err: Option<tearleads_engine::sync::SyncError> = None;
+        let mut captured_keying_err: Option<SyncError> = None;
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
             let mut http = StepHttpPort::tape(std::mem::take(completed));
             let mut rng = HostRng::with_tape(host, rng_tape);
@@ -189,7 +177,7 @@ impl WasmSyncRuntime {
                     },
                     Err(err) => {
                         let payload = encode_sync_error_payload(&err, may_have_committed);
-                        if matches!(err, tearleads_engine::sync::SyncError::Keying(_)) {
+                        if matches!(err, SyncError::Keying(_)) {
                             captured_keying_err = Some(err);
                         }
                         RemoteStepOutcome::Finished {
@@ -208,21 +196,10 @@ impl WasmSyncRuntime {
             }
         });
         if let Some(ref err) = captured_keying_err {
-            let op_name = match input.spec.operation_name() {
-                "revokeGrant" | "revoke" => "principal.grant.revoke",
-                "createGrant" => "principal.grant.create",
-                "commitGroupPolicy" | "loadPolicyHistory" | "syncReadModel" => {
-                    "principal.policy.recover"
-                }
-                other => other,
-            };
-            tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+            record_workflow_keying_incident(
                 &mut storage,
-                Some(&api_origin),
-                op_name,
-                "principal",
-                None,
-                None,
+                &api_origin,
+                input.spec,
                 err,
                 input.now_iso,
             );
@@ -276,16 +253,6 @@ impl WasmSyncRuntime {
                 }
                 if matches!(
                     input.spec,
-                    RemoteTapeSpec::OrgWorkflow(spec)
-                        if matches!(
-                            **spec,
-                            crate::commands_remote_org_local::OrgWorkflowSpec::ListUserOrganizations
-                        )
-                ) {
-                    self.on_list_user_organizations_committed(host, payload);
-                }
-                if matches!(
-                    input.spec,
                     RemoteTapeSpec::AuthWorkflow(spec)
                         if matches!(
                             **spec,
@@ -313,4 +280,30 @@ impl WasmSyncRuntime {
             _ => {}
         }
     }
+}
+
+/// Records a keying refusal of a remote workflow as a security incident.
+pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    spec: &RemoteTapeSpec,
+    err: &SyncError,
+    now_iso: &str,
+) {
+    let operation = match spec.operation_name() {
+        "revokeGrant" | "revoke" => "principal.grant.revoke",
+        "createGrant" => "principal.grant.create",
+        "commitGroupPolicy" | "loadPolicyHistory" | "syncReadModel" => "principal.policy.recover",
+        other => other,
+    };
+    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        operation,
+        "principal",
+        None,
+        None,
+        err,
+        now_iso,
+    );
 }

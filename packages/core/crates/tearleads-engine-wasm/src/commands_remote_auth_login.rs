@@ -25,9 +25,7 @@ use crate::commands_remote_auth::AuthExecCtx;
 #[cfg(test)]
 use crate::commands_remote_auth_parse::parse_descriptor;
 use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedTwoFactorInput};
-pub(crate) use crate::commands_remote_auth_scratch::{
-    AuthRuntimeScratch, AuthSessionTransition, insert_bounded,
-};
+pub(crate) use crate::commands_remote_auth_scratch::{AuthRuntimeScratch, AuthSessionTransition};
 use crate::host_bridge::EngineHostCallbacks;
 #[cfg(test)]
 use crate::remote_tape::{opt_bool_tri, req_b64_bytes, req_b64_secret};
