@@ -41,7 +41,16 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     remoteRootAdmin(request) {
-      assertWellFormedString("params json", request?.paramsJson);
+      assertWellFormedString("user id", request?.userId);
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("cursor", request?.cursor);
+      assertWellFormedString("search", request?.search);
+      assertWellFormedString("fingerprint", request?.fingerprint);
+      assertWellFormedString("job id", request?.jobId);
+      assertWellFormedString("run id", request?.runId);
+      assertWellFormedString("subject id", request?.subjectId);
+      assertWellFormedString("now iso", request?.nowIso);
+      assertWellFormedString("claim token", request?.claimToken);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteRootAdmin", RemoteRootAdminRequestSchema, RemoteRootAdminResponseSchema, request);
     },
     takeRemoteWorkflowResult(request) {
@@ -107,7 +116,16 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     async remoteRootAdmin(request) {
-      assertWellFormedString("params json", request?.paramsJson);
+      assertWellFormedString("user id", request?.userId);
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("cursor", request?.cursor);
+      assertWellFormedString("search", request?.search);
+      assertWellFormedString("fingerprint", request?.fingerprint);
+      assertWellFormedString("job id", request?.jobId);
+      assertWellFormedString("run id", request?.runId);
+      assertWellFormedString("subject id", request?.subjectId);
+      assertWellFormedString("now iso", request?.nowIso);
+      assertWellFormedString("claim token", request?.claimToken);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteRootAdmin", RemoteRootAdminRequestSchema, RemoteRootAdminResponseSchema, request);
     },
     async takeRemoteWorkflowResult(request) {

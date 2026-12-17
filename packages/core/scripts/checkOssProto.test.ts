@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   findBillingImportViolations,
+  findForbiddenOssSourceViolations,
   verifyOssGeneratedTree,
 } from "./checkOssProto";
 
@@ -52,6 +53,14 @@ describe("checkOssProto helpers", () => {
         "leaked.ts",
         "leakedProto.ts",
       ]);
+
+      writeFileSync(
+        join(dir, "leakedTerm.ts"),
+        'export const revenuecatEvent = "unmatched";\n',
+      );
+      expect(
+        findForbiddenOssSourceViolations(dir).map((v) => v.relPath),
+      ).toEqual(["leaked.ts", "leakedProto.ts", "leakedTerm.ts"]);
     });
   });
 

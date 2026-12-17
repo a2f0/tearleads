@@ -17,7 +17,7 @@ use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_remote::{
     RemoteTapeRawOutput, start_remote_auth_workflow_raw, start_remote_container_mutation_raw,
-    start_remote_org_workflow_raw, start_remote_root_admin_raw,
+    start_remote_org_workflow_raw, start_tape_spec_raw,
 };
 use crate::commands_seed::{
     SeedLocalCommonCore, build_memory_assets_raw, require_local_seeding_enabled,
@@ -29,9 +29,11 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 use crate::proto_documents_encode::extract_blob_override;
+use crate::proto_remote_root::decode_remote_root_admin_request;
 use crate::proto_sync::finalize_sync_workflow_slices;
 use crate::proto_sync_status::encode_sync_status_proto;
 use crate::remote_secrets::take_remote_workflow_result_core;
+use crate::remote_tape::RemoteTapeSpec;
 
 fn parse_params_json_object(raw: &str) -> Result<Value, EngineProtoError> {
     let parsed: Value = serde_json::from_str(raw).map_err(|err| {
@@ -57,6 +59,17 @@ fn encode_remote_kind_proto(kind: &str) -> Result<i32, EngineProtoError> {
             format!("unsupported remote workflow kind '{kind}'"),
         ))),
     }
+}
+
+pub(crate) fn start_and_finish_remote_tape<H: EngineHostCallbacks>(
+    ctx: &mut EngineDispatchCtx<'_, H>,
+    spec: RemoteTapeSpec,
+    now_iso: Option<&str>,
+    claim_token: Option<&str>,
+) -> Result<Option<SyncStatus>, EngineProtoError> {
+    let raw = start_tape_spec_raw(ctx.host, ctx.state, spec, true, now_iso, claim_token)
+        .map_err(EngineProtoError::from_cmd_err)?;
+    finish_remote_workflow_proto(ctx, raw)
 }
 
 fn finish_remote_workflow_proto<H: EngineHostCallbacks>(
@@ -112,10 +125,13 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         &mut self,
         request: RemoteRootAdminRequest,
     ) -> Result<RemoteRootAdminResponse, Self::Error> {
-        let params = parse_params_json_object(&request.params_json)?;
-        let raw = start_remote_root_admin_raw(self.host, self.state, &params)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let status = finish_remote_workflow_proto(self, raw)?;
+        let spec = RemoteTapeSpec::RootAdmin(Box::new(decode_remote_root_admin_request(&request)?));
+        let status = start_and_finish_remote_tape(
+            self,
+            spec,
+            request.now_iso.as_deref(),
+            request.claim_token.as_deref(),
+        )?;
         Ok(RemoteRootAdminResponse { status })
     }
 

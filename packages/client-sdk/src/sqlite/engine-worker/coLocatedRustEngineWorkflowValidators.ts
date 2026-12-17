@@ -26,6 +26,8 @@ export const WORKFLOW_ENGINE_METHODS = new Set<string>([
   "remoteAuthWorkflow",
   "remoteOrgWorkflow",
   "remoteRootAdmin",
+  "remoteBillingWorkflow",
+  "remoteRootBillingAdmin",
   "takeRemoteWorkflowResult",
   "unwrapContainerKeks",
 ]);
@@ -150,7 +152,6 @@ const REMOTE_ORG_OPS = new Set([
   "syncReadModel",
   "syncDataUsage",
   "listPendingBlobDeletions",
-  "billing",
   "policyJournalRecover",
   "createOrganization",
   "provisionOrganization",
@@ -185,11 +186,26 @@ const REMOTE_ROOT_OPS = new Set([
   "listJobs",
   "listJobRuns",
   "getJobRun",
-  "listOrganizationRevenuecatEvents",
-  "listRevenuecatEventsReport",
   "listAuditEvents",
   "suspendIdentity",
   "liftIdentitySuspension",
+]);
+const REMOTE_BILLING_ACTIONS = new Set([
+  "getStatus",
+  "getHistory",
+  "getManagementUrl",
+  "checkNativeEligibility",
+  "startTrial",
+  "claimNativeSubscription",
+  "getStripeOptions",
+  "createStripeCheckout",
+  "createStripeCheckoutSession",
+  "cancelStripeSubscription",
+  "changeStripePlan",
+]);
+const REMOTE_ROOT_BILLING_OPS = new Set([
+  "listOrganizationRevenuecatEvents",
+  "listRevenuecatEventsReport",
 ]);
 
 function isValidStopIndex(v: unknown): boolean {
@@ -201,6 +217,34 @@ function isValidStopIndex(v: unknown): boolean {
 
 function isKnownOperation(op: unknown, allowed: ReadonlySet<string>): boolean {
   return typeof op === "string" && allowed.has(op);
+}
+
+function validateRemoteOpInput(
+  obj: Record<string, unknown>,
+  allowedOps: ReadonlySet<string>,
+  secretOps?: ReadonlySet<string>,
+): boolean {
+  const input = prop(obj, "input");
+  if (!isPlainRecord(input)) return false;
+  const op = prop(input, "operation");
+  if (!isKnownOperation(op, allowedOps)) return false;
+  const token = prop(input, "claimToken");
+  return secretOps?.has(String(op))
+    ? isValidClaimToken(token)
+    : isOptClaimToken(token);
+}
+
+function validateRootAdminInput(
+  obj: Record<string, unknown>,
+  allowedOps: ReadonlySet<string>,
+): boolean {
+  const input = prop(obj, "input");
+  return (
+    isPlainRecord(input) &&
+    typeof prop(input, "isRoot") === "boolean" &&
+    isKnownOperation(prop(input, "operation"), allowedOps) &&
+    isOptClaimToken(prop(input, "claimToken"))
+  );
 }
 
 const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
@@ -404,54 +448,32 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
   ],
   [
     "remoteContainerMutation",
-    (obj) => {
-      const input = prop(obj, "input");
-      if (!isPlainRecord(input)) return false;
-      const op = prop(input, "operation");
-      if (!isKnownOperation(op, REMOTE_CONTAINER_OPS)) return false;
-      const token = prop(input, "claimToken");
-      return SECRET_CONTAINER_OPS.has(String(op))
-        ? isValidClaimToken(token)
-        : isOptClaimToken(token);
-    },
+    (obj) =>
+      validateRemoteOpInput(obj, REMOTE_CONTAINER_OPS, SECRET_CONTAINER_OPS),
   ],
   [
     "remoteAuthWorkflow",
+    (obj) => validateRemoteOpInput(obj, REMOTE_AUTH_OPS, SECRET_AUTH_OPS),
+  ],
+  ["remoteOrgWorkflow", (obj) => validateRemoteOpInput(obj, REMOTE_ORG_OPS)],
+  ["remoteRootAdmin", (obj) => validateRootAdminInput(obj, REMOTE_ROOT_OPS)],
+  [
+    "remoteBillingWorkflow",
     (obj) => {
       const input = prop(obj, "input");
       if (!isPlainRecord(input)) return false;
-      const op = prop(input, "operation");
-      if (!isKnownOperation(op, REMOTE_AUTH_OPS)) return false;
+      if (!isNonEmptyString(prop(input, "organizationId"))) return false;
+      const action = prop(input, "action");
+      if (!isKnownOperation(action, REMOTE_BILLING_ACTIONS)) return false;
       const token = prop(input, "claimToken");
-      return SECRET_AUTH_OPS.has(String(op))
+      return action === "createStripeCheckout"
         ? isValidClaimToken(token)
         : isOptClaimToken(token);
     },
   ],
   [
-    "remoteOrgWorkflow",
-    (obj) => {
-      const input = prop(obj, "input");
-      if (!isPlainRecord(input)) return false;
-      const op = prop(input, "operation");
-      if (!isKnownOperation(op, REMOTE_ORG_OPS)) return false;
-      const token = prop(input, "claimToken");
-      const needsToken =
-        op === "billing" && prop(input, "action") === "createStripeCheckout";
-      return needsToken ? isValidClaimToken(token) : isOptClaimToken(token);
-    },
-  ],
-  [
-    "remoteRootAdmin",
-    (obj) => {
-      const input = prop(obj, "input");
-      return (
-        isPlainRecord(input) &&
-        typeof prop(input, "isRoot") === "boolean" &&
-        isKnownOperation(prop(input, "operation"), REMOTE_ROOT_OPS) &&
-        isOptClaimToken(prop(input, "claimToken"))
-      );
-    },
+    "remoteRootBillingAdmin",
+    (obj) => validateRootAdminInput(obj, REMOTE_ROOT_BILLING_OPS),
   ],
   [
     "takeRemoteWorkflowResult",

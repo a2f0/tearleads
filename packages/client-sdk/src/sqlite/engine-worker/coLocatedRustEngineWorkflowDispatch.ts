@@ -1,3 +1,5 @@
+import type { CoreWasmTransport } from "@tearleads/core";
+import { createEngineBillingProtoMethods } from "@tearleads/core/engine-billing";
 import type {
   EngineDomainMethods,
   EngineWasmSyncMethods,
@@ -98,6 +100,11 @@ function pickPrimaryDocParams(
   };
 }
 
+type WorkflowEngineHost = EngineDomainMethods &
+  EngineWasmSyncMethods & {
+    protoTransport(): CoreWasmTransport;
+  };
+
 type RemoteWorkflowCommand = Extract<
   ProjectionAndRemoteCommand,
   {
@@ -106,12 +113,14 @@ type RemoteWorkflowCommand = Extract<
       | "remoteAuthWorkflow"
       | "remoteOrgWorkflow"
       | "remoteRootAdmin"
+      | "remoteBillingWorkflow"
+      | "remoteRootBillingAdmin"
       | "takeRemoteWorkflowResult";
   }
 >;
 
 function dispatchRemoteWorkflowCommand(
-  engine: EngineDomainMethods & EngineWasmSyncMethods,
+  engine: WorkflowEngineHost,
   request: RemoteWorkflowCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): WorkflowDispatchResult {
@@ -133,6 +142,20 @@ function dispatchRemoteWorkflowCommand(
     }
     case "remoteRootAdmin": {
       const status = engine.remoteRootAdmin(request.input);
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteBillingWorkflow": {
+      const status = createEngineBillingProtoMethods(
+        engine.protoTransport(),
+      ).remoteBillingWorkflow(request.input);
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteRootBillingAdmin": {
+      const status = createEngineBillingProtoMethods(
+        engine.protoTransport(),
+      ).remoteRootBillingAdmin(request.input);
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };
     }
@@ -191,7 +214,7 @@ function dispatchPolicyOrKeyCommand(
 }
 
 function dispatchProjectionAndRemoteCommand(
-  engine: EngineDomainMethods & EngineWasmSyncMethods,
+  engine: WorkflowEngineHost,
   request: ProjectionAndRemoteCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): WorkflowDispatchResult {
@@ -200,6 +223,8 @@ function dispatchProjectionAndRemoteCommand(
     case "remoteAuthWorkflow":
     case "remoteOrgWorkflow":
     case "remoteRootAdmin":
+    case "remoteBillingWorkflow":
+    case "remoteRootBillingAdmin":
     case "takeRemoteWorkflowResult":
       return dispatchRemoteWorkflowCommand(engine, request, syncRunner);
     case "getPolicyJournalStatus":
@@ -277,7 +302,7 @@ function dispatchProjectionAndRemoteCommand(
 }
 
 export function dispatchWorkflowEngineCommand(
-  engine: EngineDomainMethods & EngineWasmSyncMethods,
+  engine: WorkflowEngineHost,
   request: CoLocatedRustEngineWorkflowCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): WorkflowDispatchResult {

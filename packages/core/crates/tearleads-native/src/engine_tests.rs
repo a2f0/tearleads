@@ -4,7 +4,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::json;
 use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1::{
     AppendBackupRestoreChunkRequest, BeginBackupExportRequest, BeginBackupExportResponse,
@@ -15,8 +14,8 @@ use tearleads_proto::engine::v1::{
     MeasureOrgDeviceDataUsageResponse, MigrateSchemaRequest, MigrateSchemaResponse,
     ReadBackupExportChunkRequest, ReadBackupExportChunkResponse, ReadBlobRequest, ReadBlobResponse,
     ReadDocumentRequest, ReadDocumentResponse, RemoteRootAdminRequest, RemoteRootAdminResponse,
-    SaveDocumentRequest, SyncInitRequest, SyncSetSessionRequest, UpsertContainerRequest,
-    WriteBlobRequest, sync_workflow_result,
+    RootAdminOperation, SaveDocumentRequest, SyncInitRequest, SyncSetSessionRequest,
+    UpsertContainerRequest, WriteBlobRequest, sync_workflow_result,
 };
 
 use crate::{
@@ -348,12 +347,13 @@ fn native_engine_projection_and_remote_root_guards() {
         "tearleads.engine.v1.EngineSyncService/SyncSetSession",
         sess_req.encode_to_vec(),
     );
+    let mut root_req = RemoteRootAdminRequest::default();
+    root_req.is_root = false;
+    root_req.operation = RootAdminOperation::ListJobs.into();
     let root_denied: RemoteRootAdminResponse = call_proto(
         handle,
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteRootAdmin",
-        &RemoteRootAdminRequest {
-            params_json: json!({ "isRoot": false, "operation": "listJobs" }).to_string(),
-        },
+        &root_req,
     );
     let wf = match root_denied
         .status

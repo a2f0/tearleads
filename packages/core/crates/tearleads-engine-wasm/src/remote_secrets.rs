@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_containers::ContainerMutationOp;
 #[cfg(feature = "billing")]
-use crate::commands_remote_org::{OrgBillingOp, OrgWorkflowSpec};
+use crate::commands_remote_org_billing::OrgBillingOp;
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteTapeSpec, encode_remote_workflow_result,
     encode_remote_workflow_result_flagged,
@@ -94,17 +94,39 @@ pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
                 | AuthWorkflowSpec::TwoFactorRegenerateRecoveryCodes { .. }
         ),
         #[cfg(feature = "billing")]
-        RemoteTapeSpec::OrgWorkflow(s) => matches!(
-            **s,
-            OrgWorkflowSpec::Billing {
-                action: OrgBillingOp::CreateStripeCheckout { .. },
-                ..
-            }
-        ),
-        #[cfg(not(feature = "billing"))]
-        RemoteTapeSpec::OrgWorkflow(_) => false,
-        RemoteTapeSpec::RootAdmin(_) | RemoteTapeSpec::ContainerDeletePurge(_) => false,
+        RemoteTapeSpec::BillingWorkflow(s) => {
+            matches!(s.action, OrgBillingOp::CreateStripeCheckout { .. })
+        }
+        #[cfg(feature = "billing")]
+        RemoteTapeSpec::RootBillingAdmin(_) => false,
+        RemoteTapeSpec::OrgWorkflow(_)
+        | RemoteTapeSpec::RootAdmin(_)
+        | RemoteTapeSpec::ContainerDeletePurge(_) => false,
     }
+}
+
+/// Validates an optional caller-supplied `claimToken` string against `spec`,
+/// refusing missing tokens on secret-returning operations before any HTTP
+/// request is emitted.
+pub(crate) fn validate_claim_token_for_spec(
+    spec: &RemoteTapeSpec,
+    claim_token: Option<&str>,
+) -> Result<Option<[u8; 32]>, (&'static str, String)> {
+    let digest = match claim_token {
+        None => None,
+        Some(token) => Some(validate_claim_token_str(token)?),
+    };
+    if spec_requires_claim_token(spec) && digest.is_none() {
+        return Err((
+            "invalid_params",
+            format!(
+                "{} '{}' requires a 'claimToken' nonce ({MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} characters)",
+                spec.workflow_kind(),
+                spec.operation_name()
+            ),
+        ));
+    }
+    Ok(digest)
 }
 
 /// Validates `claimToken` before any HTTP request is emitted, refusing missing

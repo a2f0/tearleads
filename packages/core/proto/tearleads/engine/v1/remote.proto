@@ -56,9 +56,49 @@ message RemoteOrgWorkflowResponse {
   SyncStatus status = 1;
 }
 
+enum RootAdminOperation {
+  ROOT_ADMIN_OPERATION_UNSPECIFIED = 0;
+  ROOT_ADMIN_OPERATION_LIST_IDENTITIES = 1;
+  ROOT_ADMIN_OPERATION_GET_IDENTITY = 2;
+  ROOT_ADMIN_OPERATION_LIST_IDENTITY_ORGANIZATIONS = 3;
+  ROOT_ADMIN_OPERATION_LIST_ORGANIZATIONS = 4;
+  ROOT_ADMIN_OPERATION_GET_ORGANIZATION = 5;
+  ROOT_ADMIN_OPERATION_LIST_ORGANIZATION_IDENTITIES = 6;
+  ROOT_ADMIN_OPERATION_GET_ORGANIZATION_DATA_USAGE = 7;
+  ROOT_ADMIN_OPERATION_LIST_DATA_USAGE_REPORT = 8;
+  ROOT_ADMIN_OPERATION_LIST_PENDING_BLOB_DELETIONS = 9;
+  ROOT_ADMIN_OPERATION_GET_OPS_HEALTH_REPORT = 10;
+  ROOT_ADMIN_OPERATION_LIST_JOBS = 11;
+  ROOT_ADMIN_OPERATION_LIST_JOB_RUNS = 12;
+  ROOT_ADMIN_OPERATION_GET_JOB_RUN = 13;
+  ROOT_ADMIN_OPERATION_LIST_AUDIT_EVENTS = 14;
+  ROOT_ADMIN_OPERATION_SUSPEND_IDENTITY = 15;
+  ROOT_ADMIN_OPERATION_LIFT_IDENTITY_SUSPENSION = 16;
+}
+
+enum RootJobRunStatusFilter {
+  ROOT_JOB_RUN_STATUS_FILTER_UNSPECIFIED = 0;
+  ROOT_JOB_RUN_STATUS_FILTER_RUNNING = 1;
+  ROOT_JOB_RUN_STATUS_FILTER_SUCCEEDED = 2;
+  ROOT_JOB_RUN_STATUS_FILTER_FAILED = 3;
+}
+
 message RemoteRootAdminRequest {
-  // Compact JSON-encoded root admin workflow input (zeroized on drop).
-  string params_json = 1 [
+  bool is_root = 1;
+  RootAdminOperation operation = 2;
+  optional string user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string organization_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string cursor = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 limit = 6;
+  optional string search = 7 [(tearleads.core.v1.require_well_formed) = true];
+  optional string fingerprint = 8 [(tearleads.core.v1.require_well_formed) = true];
+  optional bool root_only = 9;
+  optional string job_id = 10 [(tearleads.core.v1.require_well_formed) = true];
+  optional string run_id = 11 [(tearleads.core.v1.require_well_formed) = true];
+  RootJobRunStatusFilter status = 12;
+  optional string subject_id = 13 [(tearleads.core.v1.require_well_formed) = true];
+  optional string now_iso = 14 [(tearleads.core.v1.require_well_formed) = true];
+  optional string claim_token = 15 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];

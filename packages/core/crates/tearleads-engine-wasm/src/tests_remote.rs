@@ -439,32 +439,20 @@ fn remote_org_read_model_denial_billing_and_logout_cancel() {
         "access denial must invalidate org slices"
     );
 
-    #[cfg(feature = "billing")]
-    {
-        // Org billing changeStripePlan maps 503 to null cleanly.
-        let bill_start = call_ok(
-            &host,
-            &mut state,
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "billing",
-                "organizationId": "org-b1",
-                "action": "changeStripePlan",
-                "priceId": "price_pro",
-                "currentSeatCount": 2,
-            }),
-        );
-        let (bill_id, _, _) = first_send_http(&bill_start);
-        let bill_done = deliver_json(
-            &host,
-            &mut state,
-            bill_id,
-            503,
-            &json!({ "error": "stripe_unavailable" }),
-        );
-        assert_eq!(bill_done["result"]["lastWorkflowResult"]["ok"], true);
-        assert!(bill_done["result"]["lastWorkflowResult"]["data"]["change"].is_null());
-    }
+    // Billing remote workflows moved to EngineBillingService/RemoteBillingWorkflow;
+    // legacy JSON remoteOrgWorkflow rejects operation: "billing".
+    let bad_billing = call_state(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "billing",
+            "organizationId": "org-b1",
+            "action": "getStatus",
+        }),
+    );
+    assert_eq!(bad_billing["ok"], false);
+    assert_eq!(bad_billing["code"], "invalid_params");
 
     // syncLogout cancels an in-flight remote workflow with a terminal error result.
     let cancel_start = call_ok(

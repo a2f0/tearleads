@@ -1,22 +1,133 @@
-//! Step-driven remote organization billing workflow executor and view encoders.
+//! Step-driven commercial billing and root `RevenueCat` workflow specs,
+//! executors, and view encoders (compiled only when the `billing` feature is
+//! enabled).
 
 use serde_json::{Value, json};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_billing::{
-    OrganizationBilling, OrganizationBillingStatus, OrganizationBillingSubscriptionSource,
-    OrganizationBillingView, OrganizationNativePurchaseEligibility,
-    OrganizationNativePurchaseIneligibilityReason, StripePlanChange, cancel_stripe_subscription,
-    change_stripe_plan, check_native_purchase_eligibility, claim_native_organization_subscription,
+    NativeSubscriptionStore, OrganizationBilling, OrganizationBillingStatus,
+    OrganizationBillingSubscriptionSource, OrganizationBillingView,
+    OrganizationNativePurchaseEligibility, OrganizationNativePurchaseIneligibilityReason,
+    StripePlanChange, cancel_stripe_subscription, change_stripe_plan,
+    check_native_purchase_eligibility, claim_native_organization_subscription,
     create_stripe_checkout, create_stripe_checkout_session, get_organization_billing,
     get_organization_billing_history, get_organization_billing_management_url,
     get_stripe_checkout_options, resolve_organization_billing_view, start_organization_trial,
 };
+use tearleads_engine::admin::root::{
+    RootAdminContext, RootRevenuecatDisposition, root_list_organization_revenuecat_events,
+    root_list_revenuecat_events_report,
+};
 use tearleads_engine::sync::SyncError;
 
 use crate::commands_remote_org::parse_validated_json_body;
-use crate::commands_remote_org_local::OrgBillingOp;
 use crate::host_bridge::FixedClock;
 use crate::sync_effects::StepHttpPort;
+
+/// Typed billing action for `EngineBillingService/RemoteBillingWorkflow`.
+#[derive(Debug)]
+pub(crate) enum OrgBillingOp {
+    GetStatus,
+    GetHistory,
+    GetManagementUrl,
+    CheckNativeEligibility {
+        store: NativeSubscriptionStore,
+    },
+    StartTrial,
+    ClaimNativeSubscription {
+        store: NativeSubscriptionStore,
+    },
+    GetStripeOptions,
+    CreateStripeCheckout {
+        price_id: String,
+    },
+    CreateStripeCheckoutSession {
+        price_id: String,
+        return_url: String,
+    },
+    CancelStripeSubscription,
+    ChangeStripePlan {
+        price_id: String,
+        current_seat_count: u64,
+    },
+}
+
+/// Typed specification for `EngineBillingService/RemoteBillingWorkflow`.
+#[derive(Debug)]
+pub(crate) struct OrgBillingSpec {
+    pub(crate) organization_id: String,
+    pub(crate) action: OrgBillingOp,
+}
+
+/// Typed `/root/*` `RevenueCat` operation for `EngineBillingService/RemoteRootBillingAdmin`.
+#[derive(Debug)]
+pub(crate) enum RootBillingAdminOp {
+    ListOrganizationRevenuecatEvents {
+        organization_id: String,
+        cursor: Option<String>,
+        limit: Option<u32>,
+    },
+    ListRevenuecatEventsReport {
+        cursor: Option<String>,
+        limit: Option<u32>,
+        disposition: Option<RootRevenuecatDisposition>,
+    },
+}
+
+/// Typed specification for `EngineBillingService/RemoteRootBillingAdmin`.
+#[derive(Debug)]
+pub(crate) struct RootBillingAdminSpec {
+    pub(crate) is_root: bool,
+    pub(crate) op: RootBillingAdminOp,
+}
+
+impl RootBillingAdminSpec {
+    pub(crate) const fn operation_name(&self) -> &'static str {
+        match &self.op {
+            RootBillingAdminOp::ListOrganizationRevenuecatEvents { .. } => {
+                "listOrganizationRevenuecatEvents"
+            }
+            RootBillingAdminOp::ListRevenuecatEventsReport { .. } => "listRevenuecatEventsReport",
+        }
+    }
+}
+
+pub(crate) fn execute_root_billing_admin(
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    spec: &RootBillingAdminSpec,
+    last_ok_body: Option<&[u8]>,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let ctx = RootAdminContext::new(spec.is_root);
+    match &spec.op {
+        RootBillingAdminOp::ListOrganizationRevenuecatEvents {
+            organization_id,
+            cursor,
+            limit,
+        } => {
+            let _ = root_list_organization_revenuecat_events(
+                ctx,
+                client,
+                organization_id,
+                cursor.as_deref(),
+                *limit,
+            )?;
+        }
+        RootBillingAdminOp::ListRevenuecatEventsReport {
+            cursor,
+            limit,
+            disposition,
+        } => {
+            let _ = root_list_revenuecat_events_report(
+                ctx,
+                client,
+                cursor.as_deref(),
+                *limit,
+                *disposition,
+            )?;
+        }
+    }
+    Ok((parse_validated_json_body(last_ok_body)?, Vec::new()))
+}
 
 pub(crate) fn execute_org_billing(
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,

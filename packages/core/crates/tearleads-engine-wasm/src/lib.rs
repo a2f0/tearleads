@@ -99,6 +99,7 @@ mod proto_org_encode;
 mod proto_queries;
 mod proto_queries_encode;
 mod proto_remote;
+mod proto_remote_root;
 mod proto_sessions;
 mod proto_slices;
 mod proto_sync;
@@ -184,6 +185,8 @@ mod tests_projection;
 #[cfg(test)]
 mod tests_proto_backup;
 #[cfg(test)]
+mod tests_proto_billing;
+#[cfg(test)]
 mod tests_proto_blobs;
 #[cfg(test)]
 mod tests_proto_containers;
@@ -195,6 +198,8 @@ mod tests_proto_dispatch;
 mod tests_proto_documents;
 #[cfg(test)]
 mod tests_proto_org;
+#[cfg(test)]
+mod tests_proto_org_typed;
 #[cfg(test)]
 mod tests_proto_queries;
 #[cfg(test)]

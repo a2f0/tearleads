@@ -130,6 +130,17 @@ export interface EngineOrgContainerGrantSummary {
   readonly updatedAt: string;
 }
 
+export interface EngineOrgDataUsageCategoryBreakdown {
+  readonly category:
+    | "containerMetadata"
+    | "rosterProfiles"
+    | "organizationMetadata"
+    | "user";
+  readonly byteLength: number;
+  readonly documentCount: number;
+  readonly updateCount: number;
+}
+
 export interface EngineOrgDataUsageSummary {
   readonly projectionVersion: number;
   readonly blobCount: number;
@@ -138,7 +149,7 @@ export interface EngineOrgDataUsageSummary {
   readonly documentCount: number;
   readonly documentUpdateCount: number;
   readonly totalByteLength: number;
-  readonly categoryBreakdownJson: string;
+  readonly categoryBreakdown: ReadonlyArray<EngineOrgDataUsageCategoryBreakdown>;
   readonly refreshedAt: string;
 }
 
@@ -187,7 +198,7 @@ export interface EngineSecurityIncidentSummary {
   readonly objectKind: string;
   readonly objectId: string | null;
   readonly organizationId: string | null;
-  readonly evidenceHashesJson: string;
+  readonly evidenceHashes: Readonly<Record<string, string>>;
   readonly detectedAt: string;
   readonly lastDetectedAt: string;
   readonly occurrenceCount: number;

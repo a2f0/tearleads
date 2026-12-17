@@ -6,7 +6,9 @@ import type {
 import {
   EngineRemoteWorkflowError,
   runEngineRemoteRootAdmin,
+  runEngineRemoteRootBillingAdmin,
 } from "@tearleads/client-sdk/engine-workflows";
+import type { EngineRemoteRootBillingAdminInput } from "@tearleads/core/engine-billing";
 import type { EngineRemoteRootAdminInput } from "@tearleads/core/engine-wasm";
 import {
   OrganizationDataUsageResponseSchema,
@@ -104,6 +106,11 @@ type RootRunner = <T>(
   parse: (data: Readonly<Record<string, unknown>>) => T,
 ) => Promise<RootRequestOutcome<T>>;
 
+type RootBillingRunner = <T>(
+  input: Omit<EngineRemoteRootBillingAdminInput, "isRoot">,
+  parse: (data: Readonly<Record<string, unknown>>) => T,
+) => Promise<RootRequestOutcome<T>>;
+
 function isSessionUnchanged(
   started: RootPrincipalSnapshot,
   tearleads: Tearleads,
@@ -112,33 +119,49 @@ function isSessionUnchanged(
   return isRootAvailable(current) && sameRootPrincipal(started, current);
 }
 
+async function runGuardedRootRequest<T>(
+  tearleads: Tearleads,
+  execute: () => Promise<Readonly<Record<string, unknown>>>,
+  parse: (data: Readonly<Record<string, unknown>>) => T,
+): Promise<RootRequestOutcome<T>> {
+  const started = readRootPrincipal(tearleads);
+  if (!isRootAvailable(started)) return NOT_AVAILABLE;
+  try {
+    const data = await execute();
+    if (!isSessionUnchanged(started, tearleads)) return SESSION_CHANGED;
+    return { data: parse(data), ok: true };
+  } catch (error: unknown) {
+    if (!isSessionUnchanged(started, tearleads)) return SESSION_CHANGED;
+    return {
+      message: unknownErrorMessage(error),
+      ok: false,
+      status: error instanceof EngineRemoteWorkflowError ? error.status : null,
+    };
+  }
+}
+
 function buildRootRunner(
   client: EngineClient,
   tearleads: Tearleads,
 ): RootRunner {
-  return async <T>(
-    input: Omit<EngineRemoteRootAdminInput, "isRoot">,
-    parse: (data: Readonly<Record<string, unknown>>) => T,
-  ): Promise<RootRequestOutcome<T>> => {
-    const started = readRootPrincipal(tearleads);
-    if (!isRootAvailable(started)) return NOT_AVAILABLE;
-    try {
-      const data = await runEngineRemoteRootAdmin(client, {
-        ...input,
-        isRoot: true,
-      });
-      if (!isSessionUnchanged(started, tearleads)) return SESSION_CHANGED;
-      return { data: parse(data), ok: true };
-    } catch (error: unknown) {
-      if (!isSessionUnchanged(started, tearleads)) return SESSION_CHANGED;
-      return {
-        message: unknownErrorMessage(error),
-        ok: false,
-        status:
-          error instanceof EngineRemoteWorkflowError ? error.status : null,
-      };
-    }
-  };
+  return (input, parse) =>
+    runGuardedRootRequest(
+      tearleads,
+      () => runEngineRemoteRootAdmin(client, { ...input, isRoot: true }),
+      parse,
+    );
+}
+
+function buildRootBillingRunner(
+  client: EngineClient,
+  tearleads: Tearleads,
+): RootBillingRunner {
+  return (input, parse) =>
+    runGuardedRootRequest(
+      tearleads,
+      () => runEngineRemoteRootBillingAdmin(client, { ...input, isRoot: true }),
+      parse,
+    );
 }
 
 function buildRootDirectoryListings(
@@ -229,6 +252,7 @@ function buildRootDirectoryListings(
 
 function buildRootOperationsListings(
   run: RootRunner,
+  runBilling: RootBillingRunner,
 ): Pick<
   Tearleads["root"],
   | "listJobRuns"
@@ -269,7 +293,7 @@ function buildRootOperationsListings(
     },
     listOrganizationRevenuecatEvents: (organizationId, query) => {
       const limit = parseQueryLimit(query?.limit);
-      return run(
+      return runBilling(
         {
           ...(query?.cursor ? { cursor: query.cursor } : {}),
           ...(limit !== undefined ? { limit } : {}),
@@ -281,7 +305,7 @@ function buildRootOperationsListings(
     },
     listRevenuecatEventsReport: (query) => {
       const limit = parseQueryLimit(query?.limit);
-      return run(
+      return runBilling(
         {
           ...(query?.cursor ? { cursor: query.cursor } : {}),
           ...(query?.disposition ? { disposition: query.disposition } : {}),
@@ -299,12 +323,13 @@ export function createEngineRootAdmin(
   tearleads: Tearleads,
 ): Tearleads["root"] {
   const run = buildRootRunner(client, tearleads);
+  const runBilling = buildRootBillingRunner(client, tearleads);
   return {
     get isAvailable() {
       return isRootAvailable(readRootPrincipal(tearleads));
     },
     ...buildRootDirectoryListings(run),
-    ...buildRootOperationsListings(run),
+    ...buildRootOperationsListings(run, runBilling),
     liftIdentitySuspension: (userId) =>
       run(
         { operation: "liftIdentitySuspension", userId },

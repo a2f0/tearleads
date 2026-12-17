@@ -18,6 +18,7 @@ export type {
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
   EngineOrgContainerGrantSummary,
+  EngineOrgDataUsageCategoryBreakdown,
   EngineOrgDataUsageSummary,
   EngineOrgDirectoryUserSummary,
   EngineOrgGroupMemberSummary,

@@ -110,34 +110,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
-      readonly operation: "billing";
-      readonly organizationId: string;
-      readonly action: "createStripeCheckout";
-      readonly claimToken: string;
-      readonly priceId: string;
-      readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "billing";
-      readonly organizationId: string;
-      readonly action:
-        | "getStatus"
-        | "getHistory"
-        | "getManagementUrl"
-        | "checkNativeEligibility"
-        | "startTrial"
-        | "claimNativeSubscription"
-        | "getStripeOptions"
-        | "createStripeCheckoutSession"
-        | "cancelStripeSubscription"
-        | "changeStripePlan";
-      readonly store?: "app_store" | "play_store" | "test_store";
-      readonly priceId?: string;
-      readonly returnUrl?: string;
-      readonly currentSeatCount?: number;
-      readonly nowIso?: string;
-    }
-  | {
       readonly operation: "policyJournalRecover";
       readonly scope: EnginePolicyJournalScope;
       readonly signingPublicKeyBase64: string;

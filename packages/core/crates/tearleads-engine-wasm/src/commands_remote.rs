@@ -15,9 +15,12 @@ use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_containers::parse_container_mutation_spec;
 use crate::commands_remote_dispatch::TapeStepInput;
 use crate::commands_remote_org::parse_org_workflow_spec;
+#[cfg(test)]
 use crate::commands_remote_root::parse_root_admin_spec;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, format_epoch_ms_iso};
-use crate::remote_secrets::{RemoteResultMeta, parse_claim_token_for_spec};
+use crate::remote_secrets::{
+    RemoteResultMeta, parse_claim_token_for_spec, validate_claim_token_for_spec,
+};
 use crate::remote_tape::{
     RemoteStepOutcome, RemoteTapeSpec, RemoteWorkflowOpState, TapeWorkflowOpState,
     encode_diverged_result, http_request_digest, is_mutating_http_request,
@@ -110,6 +113,7 @@ pub(crate) fn start_remote_org_workflow_raw<H: EngineHostCallbacks>(
     start_tape_cmd_raw(host, state, params, spec, req_sess)
 }
 
+#[cfg(test)]
 pub(crate) fn start_remote_root_admin_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -117,6 +121,36 @@ pub(crate) fn start_remote_root_admin_raw<H: EngineHostCallbacks>(
 ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
     let spec = RemoteTapeSpec::RootAdmin(Box::new(parse_root_admin_spec(params)?));
     start_tape_cmd_raw(host, state, params, spec, true)
+}
+
+pub(crate) fn start_tape_spec_raw<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    spec: RemoteTapeSpec,
+    requires_session: bool,
+    now_iso: Option<&str>,
+    claim_token: Option<&str>,
+) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    let now_ms = host.now_ms();
+    let resolved_now_iso = match now_iso {
+        None => format_epoch_ms_iso(now_ms),
+        Some("") => {
+            return Err((
+                "invalid_params",
+                "optional field 'nowIso' must not be empty".to_owned(),
+            ));
+        }
+        Some(s) => s.to_owned(),
+    };
+    let claim_token_digest = validate_claim_token_for_spec(&spec, claim_token)?;
+    require_sync(state)?.start_remote_tape_raw(
+        host,
+        spec,
+        requires_session,
+        now_ms,
+        resolved_now_iso,
+        claim_token_digest,
+    )
 }
 
 fn start_tape_cmd_raw<H: EngineHostCallbacks>(

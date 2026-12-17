@@ -2,8 +2,8 @@
 // @generated from file tearleads/engine/v1/remote.proto (package tearleads.engine.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
-import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_tearleads_core_v1_rpc } from "../../core/v1/rpc_pb";
 import type { BlobEncryptionOverride } from "./blobs_pb";
 import { file_tearleads_engine_v1_blobs } from "./blobs_pb";
@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/engine/v1/remote.proto.
  */
 export const file_tearleads_engine_v1_remote: GenFile = /*@__PURE__*/
-  fileDesc("CiB0ZWFybGVhZHMvZW5naW5lL3YxL3JlbW90ZS5wcm90bxITdGVhcmxlYWRzLmVuZ2luZS52MSI/Ch5SZW1vdGVDb250YWluZXJNdXRhdGlvblJlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIlIKH1JlbW90ZUNvbnRhaW5lck11dGF0aW9uUmVzcG9uc2USLwoGc3RhdHVzGAEgASgLMh8udGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jU3RhdHVzIjoKGVJlbW90ZUF1dGhXb3JrZmxvd1JlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIk0KGlJlbW90ZUF1dGhXb3JrZmxvd1Jlc3BvbnNlEi8KBnN0YXR1cxgBIAEoCzIfLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY1N0YXR1cyI5ChhSZW1vdGVPcmdXb3JrZmxvd1JlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIkwKGVJlbW90ZU9yZ1dvcmtmbG93UmVzcG9uc2USLwoGc3RhdHVzGAEgASgLMh8udGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jU3RhdHVzIjcKFlJlbW90ZVJvb3RBZG1pblJlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIkoKF1JlbW90ZVJvb3RBZG1pblJlc3BvbnNlEi8KBnN0YXR1cxgBIAEoCzIfLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY1N0YXR1cyJVCh9UYWtlUmVtb3RlV29ya2Zsb3dSZXN1bHRSZXF1ZXN0EhMKC3dvcmtmbG93X2lkGAEgASgEEh0KC2NsYWltX3Rva2VuGAIgASgJQgiItRgBkLUYASLdAQogVGFrZVJlbW90ZVdvcmtmbG93UmVzdWx0UmVzcG9uc2USDQoFZm91bmQYASABKAgSEwoLd29ya2Zsb3dfaWQYAiABKAQSOgoEa2luZBgDIAEoDjInLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlV29ya2Zsb3dLaW5kSACIAQESFgoJb3BlcmF0aW9uGAQgASgJSAGIAQESHAoJZGF0YV9qc29uGAUgASgJQgSQtRgBSAKIAQFCBwoFX2tpbmRCDAoKX29wZXJhdGlvbkIMCgpfZGF0YV9qc29uIuAEChpTZWVkTG9jYWxDb250aW51aXR5UmVxdWVzdBIdCg9vcmdhbml6YXRpb25faWQYASABKAlCBIi1GAESFQoHcm9vdF9pZBgCIAEoCUIEiLUYARIcCg53cml0ZXJfdXNlcl9pZBgDIAEoCUIEiLUYARIhChNzaWduaW5nX3ByaXZhdGVfa2V5GAQgASgMQgSQtRgBEjQKIWVwb2NoMV91c2VyX2VuY3J5cHRpb25fc2VjcmV0X2tleRgFIAEoDEIEkLUYAUgAiAEBEigKFWlkZW50aXR5X3RydXN0X2RvbWFpbhgGIAEoCUIEiLUYAUgBiAEBEiEKDnJlZmVyZW5jZV9kYXRlGAcgASgJQgSItRgBSAKIAQESHgoWYXBwbHlfbWVtYmVyX2FkZGl0aW9ucxgIIAEoCBJRCgZhc3NldHMYCSADKAsyOy50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRMb2NhbENvbnRpbnVpdHlSZXF1ZXN0LkFzc2V0c0VudHJ5QgSQtRgBEkQKCmVuY3J5cHRpb24YCiABKAsyKy50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JFbmNyeXB0aW9uT3ZlcnJpZGVIA4gBARotCgtBc3NldHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAw6AjgBQiQKIl9lcG9jaDFfdXNlcl9lbmNyeXB0aW9uX3NlY3JldF9rZXlCGAoWX2lkZW50aXR5X3RydXN0X2RvbWFpbkIRCg9fcmVmZXJlbmNlX2RhdGVCDQoLX2VuY3J5cHRpb24i2wIKG1NlZWRMb2NhbENvbnRpbnVpdHlSZXNwb25zZRIWCg5kYXRhc2V0X3NoYTI1NhgBIAEoCRIdChVjb250YWN0c19jb250YWluZXJfaWQYAiABKAkSGQoRZG9jdW1lbnRzX2NyZWF0ZWQYAyABKAQSIgoaZG9jdW1lbnRzX3NraXBwZWRfZXhpc3RpbmcYBCABKAQSIAoYZG9jdW1lbnRzX3NraXBwZWRfcHVyZ2VkGAUgASgEEhcKD2ZvbGRlcnNfY3JlYXRlZBgGIAEoBBIYChBmb2xkZXJzX2V4aXN0aW5nGAcgASgEEhQKDGZvbGRlcnNfbGVmdBgIIAEoBBIbChNhdHRhY2htZW50c193cml0dGVuGAkgASgEEh4KFm5vdGVfYWRkaXRpb25zX2FwcGxpZWQYCiABKAQSHgoWZmlsZV9hZGRpdGlvbnNfYXBwbGllZBgLIAEoBCL3AQocU2VlZExvY2FsU3luY1JlZnVzYWxzUmVxdWVzdBIdCg9vcmdhbml6YXRpb25faWQYASABKAlCBIi1GAESFQoHcm9vdF9pZBgCIAEoCUIEiLUYARIjChB0YXJnZXRfZm9sZGVyX2lkGAMgASgJQgSItRgBSACIAQESIQoTc2lnbmluZ19wcml2YXRlX2tleRgEIAEoDEIEkLUYARImChlpbmNsdWRlX2xvY2FsX3N5bmNfbm90aWNlGAUgASgISAGIAQFCEwoRX3RhcmdldF9mb2xkZXJfaWRCHAoaX2luY2x1ZGVfbG9jYWxfc3luY19ub3RpY2UiSgoZQmxvY2tlZENvbnRhaW5lckNyZWF0ZUlkcxIWCg5mb3JlaWduX3BhcmVudBgBIAEoCRIVCg1wYXRoX3Rvb19kZWVwGAIgASgJItACChtTZWVkUmVmdXNhbERvY3VtZW50TG9jYWxJZHMSFQoNYWN0aXZlX29ycGhhbhgBIAEoCRIXCg9kZXRhY2hlZF9vcnBoYW4YAiABKAkSHAoUaW5jb21pbmdfcXVhcmFudGluZWQYAyABKAkSGgoSbW92ZV9hY2Nlc3NfZGVuaWVkGAQgASgJEiAKGG1vdmVfZGVzdGluYXRpb25fZGVsZXRlZBgFIAEoCRIeChZtb3ZlX3BhcnRpYWxseV9hcHBsaWVkGAYgASgJEhcKD3Jla2V5X2V4aGF1c3RlZBgHIAEoCRIXCg9yZW1vdGVseV9wdXJnZWQYCCABKAkSGQoRcmVxdWVzdF90b29fbGFyZ2UYCSABKAkSGwoTdHdvX2ZhY3Rvcl9yZXF1aXJlZBgKIAEoCRIbChN3cml0ZV9hY2Nlc3NfZGVuaWVkGAsgASgJIvACCh1TZWVkTG9jYWxTeW5jUmVmdXNhbHNSZXNwb25zZRJUChxibG9ja2VkX2NvbnRhaW5lcl9jcmVhdGVfaWRzGAEgASgLMi4udGVhcmxlYWRzLmVuZ2luZS52MS5CbG9ja2VkQ29udGFpbmVyQ3JlYXRlSWRzEiAKGGRldGFjaGVkX29yZ2FuaXphdGlvbl9pZBgCIAEoCRInCh9kZXRhY2hlZF9wZW5kaW5nX2ZvbGRlcl9tb3ZlX2lkGAMgASgJEiMKG2RldGFjaGVkX3JldGFpbmVkX2ZvbGRlcl9pZBgEIAEoCRJMChJkb2N1bWVudF9sb2NhbF9pZHMYBSABKAsyMC50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRSZWZ1c2FsRG9jdW1lbnRMb2NhbElkcxIVCg1maXh0dXJlX2NvdW50GAYgASgEEhYKCW5vdGljZV9pZBgHIAEoCUgAiAEBQgwKCl9ub3RpY2VfaWQi2AQKFlNlZWRWZXJpZnlMb2NhbFJlcXVlc3QSFQoHcm9vdF9pZBgBIAEoCUIEiLUYARIcCg53cml0ZXJfdXNlcl9pZBgCIAEoCUIEiLUYARIhChNzaWduaW5nX3ByaXZhdGVfa2V5GAMgASgMQgSQtRgBEjQKIWVwb2NoMV91c2VyX2VuY3J5cHRpb25fc2VjcmV0X2tleRgEIAEoDEIEkLUYAUgAiAEBEigKFWlkZW50aXR5X3RydXN0X2RvbWFpbhgFIAEoCUIEiLUYAUgBiAEBEjAKHXZlcmlmeV9mb2xkZXJzX3JlZmVyZW5jZV9kYXRlGAYgASgJQgSItRgBSAKIAQESHwoXZXhwZWN0X21lbWJlcl9hZGRpdGlvbnMYByABKAgSTQoGYXNzZXRzGAggAygLMjcudGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkVmVyaWZ5TG9jYWxSZXF1ZXN0LkFzc2V0c0VudHJ5QgSQtRgBEkQKCmVuY3J5cHRpb24YCSABKAsyKy50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JFbmNyeXB0aW9uT3ZlcnJpZGVIA4gBARotCgtBc3NldHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAw6AjgBQiQKIl9lcG9jaDFfdXNlcl9lbmNyeXB0aW9uX3NlY3JldF9rZXlCGAoWX2lkZW50aXR5X3RydXN0X2RvbWFpbkIgCh5fdmVyaWZ5X2ZvbGRlcnNfcmVmZXJlbmNlX2RhdGVCDQoLX2VuY3J5cHRpb24ioQEKF1NlZWRWZXJpZnlMb2NhbFJlc3BvbnNlEhAKCHZlcmlmaWVkGAEgASgIEhoKEmRvY3VtZW50c192ZXJpZmllZBgCIAEoBBIYChBmb2xkZXJzX3ZlcmlmaWVkGAMgASgEEhwKFGF0dGFjaG1lbnRzX3ZlcmlmaWVkGAQgASgEEiAKGHBsYWludGV4dF9ieXRlc192ZXJpZmllZBgFIAEoBDLvBwobRW5naW5lUmVtb3RlV29ya2Zsb3dTZXJ2aWNlEoQBChdSZW1vdGVDb250YWluZXJNdXRhdGlvbhIzLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlQ29udGFpbmVyTXV0YXRpb25SZXF1ZXN0GjQudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVDb250YWluZXJNdXRhdGlvblJlc3BvbnNlEnUKElJlbW90ZUF1dGhXb3JrZmxvdxIuLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlQXV0aFdvcmtmbG93UmVxdWVzdBovLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlQXV0aFdvcmtmbG93UmVzcG9uc2UScgoRUmVtb3RlT3JnV29ya2Zsb3cSLS50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZU9yZ1dvcmtmbG93UmVxdWVzdBouLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlT3JnV29ya2Zsb3dSZXNwb25zZRJsCg9SZW1vdGVSb290QWRtaW4SKy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVJvb3RBZG1pblJlcXVlc3QaLC50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVJvb3RBZG1pblJlc3BvbnNlEocBChhUYWtlUmVtb3RlV29ya2Zsb3dSZXN1bHQSNC50ZWFybGVhZHMuZW5naW5lLnYxLlRha2VSZW1vdGVXb3JrZmxvd1Jlc3VsdFJlcXVlc3QaNS50ZWFybGVhZHMuZW5naW5lLnYxLlRha2VSZW1vdGVXb3JrZmxvd1Jlc3VsdFJlc3BvbnNlEngKE1NlZWRMb2NhbENvbnRpbnVpdHkSLy50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRMb2NhbENvbnRpbnVpdHlSZXF1ZXN0GjAudGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkTG9jYWxDb250aW51aXR5UmVzcG9uc2USfgoVU2VlZExvY2FsU3luY1JlZnVzYWxzEjEudGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkTG9jYWxTeW5jUmVmdXNhbHNSZXF1ZXN0GjIudGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkTG9jYWxTeW5jUmVmdXNhbHNSZXNwb25zZRJsCg9TZWVkVmVyaWZ5TG9jYWwSKy50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRWZXJpZnlMb2NhbFJlcXVlc3QaLC50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRWZXJpZnlMb2NhbFJlc3BvbnNlYgZwcm90bzM", [file_tearleads_core_v1_rpc, file_tearleads_engine_v1_blobs, file_tearleads_engine_v1_sync_types]);
+  fileDesc("CiB0ZWFybGVhZHMvZW5naW5lL3YxL3JlbW90ZS5wcm90bxITdGVhcmxlYWRzLmVuZ2luZS52MSI/Ch5SZW1vdGVDb250YWluZXJNdXRhdGlvblJlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIlIKH1JlbW90ZUNvbnRhaW5lck11dGF0aW9uUmVzcG9uc2USLwoGc3RhdHVzGAEgASgLMh8udGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jU3RhdHVzIjoKGVJlbW90ZUF1dGhXb3JrZmxvd1JlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIk0KGlJlbW90ZUF1dGhXb3JrZmxvd1Jlc3BvbnNlEi8KBnN0YXR1cxgBIAEoCzIfLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY1N0YXR1cyI5ChhSZW1vdGVPcmdXb3JrZmxvd1JlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIkwKGVJlbW90ZU9yZ1dvcmtmbG93UmVzcG9uc2USLwoGc3RhdHVzGAEgASgLMh8udGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jU3RhdHVzIpgFChZSZW1vdGVSb290QWRtaW5SZXF1ZXN0Eg8KB2lzX3Jvb3QYASABKAgSOgoJb3BlcmF0aW9uGAIgASgOMicudGVhcmxlYWRzLmVuZ2luZS52MS5Sb290QWRtaW5PcGVyYXRpb24SGgoHdXNlcl9pZBgDIAEoCUIEiLUYAUgAiAEBEiIKD29yZ2FuaXphdGlvbl9pZBgEIAEoCUIEiLUYAUgBiAEBEhkKBmN1cnNvchgFIAEoCUIEiLUYAUgCiAEBEhIKBWxpbWl0GAYgASgNSAOIAQESGQoGc2VhcmNoGAcgASgJQgSItRgBSASIAQESHgoLZmluZ2VycHJpbnQYCCABKAlCBIi1GAFIBYgBARIWCglyb290X29ubHkYCSABKAhIBogBARIZCgZqb2JfaWQYCiABKAlCBIi1GAFIB4gBARIZCgZydW5faWQYCyABKAlCBIi1GAFICIgBARI7CgZzdGF0dXMYDCABKA4yKy50ZWFybGVhZHMuZW5naW5lLnYxLlJvb3RKb2JSdW5TdGF0dXNGaWx0ZXISHQoKc3ViamVjdF9pZBgNIAEoCUIEiLUYAUgJiAEBEhoKB25vd19pc28YDiABKAlCBIi1GAFICogBARIiCgtjbGFpbV90b2tlbhgPIAEoCUIIiLUYAZC1GAFIC4gBAUIKCghfdXNlcl9pZEISChBfb3JnYW5pemF0aW9uX2lkQgkKB19jdXJzb3JCCAoGX2xpbWl0QgkKB19zZWFyY2hCDgoMX2ZpbmdlcnByaW50QgwKCl9yb290X29ubHlCCQoHX2pvYl9pZEIJCgdfcnVuX2lkQg0KC19zdWJqZWN0X2lkQgoKCF9ub3dfaXNvQg4KDF9jbGFpbV90b2tlbiJKChdSZW1vdGVSb290QWRtaW5SZXNwb25zZRIvCgZzdGF0dXMYASABKAsyHy50ZWFybGVhZHMuZW5naW5lLnYxLlN5bmNTdGF0dXMiVQofVGFrZVJlbW90ZVdvcmtmbG93UmVzdWx0UmVxdWVzdBITCgt3b3JrZmxvd19pZBgBIAEoBBIdCgtjbGFpbV90b2tlbhgCIAEoCUIIiLUYAZC1GAEi3QEKIFRha2VSZW1vdGVXb3JrZmxvd1Jlc3VsdFJlc3BvbnNlEg0KBWZvdW5kGAEgASgIEhMKC3dvcmtmbG93X2lkGAIgASgEEjoKBGtpbmQYAyABKA4yJy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVdvcmtmbG93S2luZEgAiAEBEhYKCW9wZXJhdGlvbhgEIAEoCUgBiAEBEhwKCWRhdGFfanNvbhgFIAEoCUIEkLUYAUgCiAEBQgcKBV9raW5kQgwKCl9vcGVyYXRpb25CDAoKX2RhdGFfanNvbiLgBAoaU2VlZExvY2FsQ29udGludWl0eVJlcXVlc3QSHQoPb3JnYW5pemF0aW9uX2lkGAEgASgJQgSItRgBEhUKB3Jvb3RfaWQYAiABKAlCBIi1GAESHAoOd3JpdGVyX3VzZXJfaWQYAyABKAlCBIi1GAESIQoTc2lnbmluZ19wcml2YXRlX2tleRgEIAEoDEIEkLUYARI0CiFlcG9jaDFfdXNlcl9lbmNyeXB0aW9uX3NlY3JldF9rZXkYBSABKAxCBJC1GAFIAIgBARIoChVpZGVudGl0eV90cnVzdF9kb21haW4YBiABKAlCBIi1GAFIAYgBARIhCg5yZWZlcmVuY2VfZGF0ZRgHIAEoCUIEiLUYAUgCiAEBEh4KFmFwcGx5X21lbWJlcl9hZGRpdGlvbnMYCCABKAgSUQoGYXNzZXRzGAkgAygLMjsudGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkTG9jYWxDb250aW51aXR5UmVxdWVzdC5Bc3NldHNFbnRyeUIEkLUYARJECgplbmNyeXB0aW9uGAogASgLMisudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iRW5jcnlwdGlvbk92ZXJyaWRlSAOIAQEaLQoLQXNzZXRzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgMOgI4AUIkCiJfZXBvY2gxX3VzZXJfZW5jcnlwdGlvbl9zZWNyZXRfa2V5QhgKFl9pZGVudGl0eV90cnVzdF9kb21haW5CEQoPX3JlZmVyZW5jZV9kYXRlQg0KC19lbmNyeXB0aW9uItsCChtTZWVkTG9jYWxDb250aW51aXR5UmVzcG9uc2USFgoOZGF0YXNldF9zaGEyNTYYASABKAkSHQoVY29udGFjdHNfY29udGFpbmVyX2lkGAIgASgJEhkKEWRvY3VtZW50c19jcmVhdGVkGAMgASgEEiIKGmRvY3VtZW50c19za2lwcGVkX2V4aXN0aW5nGAQgASgEEiAKGGRvY3VtZW50c19za2lwcGVkX3B1cmdlZBgFIAEoBBIXCg9mb2xkZXJzX2NyZWF0ZWQYBiABKAQSGAoQZm9sZGVyc19leGlzdGluZxgHIAEoBBIUCgxmb2xkZXJzX2xlZnQYCCABKAQSGwoTYXR0YWNobWVudHNfd3JpdHRlbhgJIAEoBBIeChZub3RlX2FkZGl0aW9uc19hcHBsaWVkGAogASgEEh4KFmZpbGVfYWRkaXRpb25zX2FwcGxpZWQYCyABKAQi9wEKHFNlZWRMb2NhbFN5bmNSZWZ1c2Fsc1JlcXVlc3QSHQoPb3JnYW5pemF0aW9uX2lkGAEgASgJQgSItRgBEhUKB3Jvb3RfaWQYAiABKAlCBIi1GAESIwoQdGFyZ2V0X2ZvbGRlcl9pZBgDIAEoCUIEiLUYAUgAiAEBEiEKE3NpZ25pbmdfcHJpdmF0ZV9rZXkYBCABKAxCBJC1GAESJgoZaW5jbHVkZV9sb2NhbF9zeW5jX25vdGljZRgFIAEoCEgBiAEBQhMKEV90YXJnZXRfZm9sZGVyX2lkQhwKGl9pbmNsdWRlX2xvY2FsX3N5bmNfbm90aWNlIkoKGUJsb2NrZWRDb250YWluZXJDcmVhdGVJZHMSFgoOZm9yZWlnbl9wYXJlbnQYASABKAkSFQoNcGF0aF90b29fZGVlcBgCIAEoCSLQAgobU2VlZFJlZnVzYWxEb2N1bWVudExvY2FsSWRzEhUKDWFjdGl2ZV9vcnBoYW4YASABKAkSFwoPZGV0YWNoZWRfb3JwaGFuGAIgASgJEhwKFGluY29taW5nX3F1YXJhbnRpbmVkGAMgASgJEhoKEm1vdmVfYWNjZXNzX2RlbmllZBgEIAEoCRIgChhtb3ZlX2Rlc3RpbmF0aW9uX2RlbGV0ZWQYBSABKAkSHgoWbW92ZV9wYXJ0aWFsbHlfYXBwbGllZBgGIAEoCRIXCg9yZWtleV9leGhhdXN0ZWQYByABKAkSFwoPcmVtb3RlbHlfcHVyZ2VkGAggASgJEhkKEXJlcXVlc3RfdG9vX2xhcmdlGAkgASgJEhsKE3R3b19mYWN0b3JfcmVxdWlyZWQYCiABKAkSGwoTd3JpdGVfYWNjZXNzX2RlbmllZBgLIAEoCSLwAgodU2VlZExvY2FsU3luY1JlZnVzYWxzUmVzcG9uc2USVAocYmxvY2tlZF9jb250YWluZXJfY3JlYXRlX2lkcxgBIAEoCzIuLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvY2tlZENvbnRhaW5lckNyZWF0ZUlkcxIgChhkZXRhY2hlZF9vcmdhbml6YXRpb25faWQYAiABKAkSJwofZGV0YWNoZWRfcGVuZGluZ19mb2xkZXJfbW92ZV9pZBgDIAEoCRIjChtkZXRhY2hlZF9yZXRhaW5lZF9mb2xkZXJfaWQYBCABKAkSTAoSZG9jdW1lbnRfbG9jYWxfaWRzGAUgASgLMjAudGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkUmVmdXNhbERvY3VtZW50TG9jYWxJZHMSFQoNZml4dHVyZV9jb3VudBgGIAEoBBIWCglub3RpY2VfaWQYByABKAlIAIgBAUIMCgpfbm90aWNlX2lkItgEChZTZWVkVmVyaWZ5TG9jYWxSZXF1ZXN0EhUKB3Jvb3RfaWQYASABKAlCBIi1GAESHAoOd3JpdGVyX3VzZXJfaWQYAiABKAlCBIi1GAESIQoTc2lnbmluZ19wcml2YXRlX2tleRgDIAEoDEIEkLUYARI0CiFlcG9jaDFfdXNlcl9lbmNyeXB0aW9uX3NlY3JldF9rZXkYBCABKAxCBJC1GAFIAIgBARIoChVpZGVudGl0eV90cnVzdF9kb21haW4YBSABKAlCBIi1GAFIAYgBARIwCh12ZXJpZnlfZm9sZGVyc19yZWZlcmVuY2VfZGF0ZRgGIAEoCUIEiLUYAUgCiAEBEh8KF2V4cGVjdF9tZW1iZXJfYWRkaXRpb25zGAcgASgIEk0KBmFzc2V0cxgIIAMoCzI3LnRlYXJsZWFkcy5lbmdpbmUudjEuU2VlZFZlcmlmeUxvY2FsUmVxdWVzdC5Bc3NldHNFbnRyeUIEkLUYARJECgplbmNyeXB0aW9uGAkgASgLMisudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iRW5jcnlwdGlvbk92ZXJyaWRlSAOIAQEaLQoLQXNzZXRzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgMOgI4AUIkCiJfZXBvY2gxX3VzZXJfZW5jcnlwdGlvbl9zZWNyZXRfa2V5QhgKFl9pZGVudGl0eV90cnVzdF9kb21haW5CIAoeX3ZlcmlmeV9mb2xkZXJzX3JlZmVyZW5jZV9kYXRlQg0KC19lbmNyeXB0aW9uIqEBChdTZWVkVmVyaWZ5TG9jYWxSZXNwb25zZRIQCgh2ZXJpZmllZBgBIAEoCBIaChJkb2N1bWVudHNfdmVyaWZpZWQYAiABKAQSGAoQZm9sZGVyc192ZXJpZmllZBgDIAEoBBIcChRhdHRhY2htZW50c192ZXJpZmllZBgEIAEoBBIgChhwbGFpbnRleHRfYnl0ZXNfdmVyaWZpZWQYBSABKAQqmQYKElJvb3RBZG1pbk9wZXJhdGlvbhIkCiBST09UX0FETUlOX09QRVJBVElPTl9VTlNQRUNJRklFRBAAEigKJFJPT1RfQURNSU5fT1BFUkFUSU9OX0xJU1RfSURFTlRJVElFUxABEiUKIVJPT1RfQURNSU5fT1BFUkFUSU9OX0dFVF9JREVOVElUWRACEjQKMFJPT1RfQURNSU5fT1BFUkFUSU9OX0xJU1RfSURFTlRJVFlfT1JHQU5JWkFUSU9OUxADEisKJ1JPT1RfQURNSU5fT1BFUkFUSU9OX0xJU1RfT1JHQU5JWkFUSU9OUxAEEikKJVJPT1RfQURNSU5fT1BFUkFUSU9OX0dFVF9PUkdBTklaQVRJT04QBRI1CjFST09UX0FETUlOX09QRVJBVElPTl9MSVNUX09SR0FOSVpBVElPTl9JREVOVElUSUVTEAYSNAowUk9PVF9BRE1JTl9PUEVSQVRJT05fR0VUX09SR0FOSVpBVElPTl9EQVRBX1VTQUdFEAcSLworUk9PVF9BRE1JTl9PUEVSQVRJT05fTElTVF9EQVRBX1VTQUdFX1JFUE9SVBAIEjQKMFJPT1RfQURNSU5fT1BFUkFUSU9OX0xJU1RfUEVORElOR19CTE9CX0RFTEVUSU9OUxAJEi4KKlJPT1RfQURNSU5fT1BFUkFUSU9OX0dFVF9PUFNfSEVBTFRIX1JFUE9SVBAKEiIKHlJPT1RfQURNSU5fT1BFUkFUSU9OX0xJU1RfSk9CUxALEiYKIlJPT1RfQURNSU5fT1BFUkFUSU9OX0xJU1RfSk9CX1JVTlMQDBIkCiBST09UX0FETUlOX09QRVJBVElPTl9HRVRfSk9CX1JVThANEioKJlJPT1RfQURNSU5fT1BFUkFUSU9OX0xJU1RfQVVESVRfRVZFTlRTEA4SKQolUk9PVF9BRE1JTl9PUEVSQVRJT05fU1VTUEVORF9JREVOVElUWRAPEjEKLVJPT1RfQURNSU5fT1BFUkFUSU9OX0xJRlRfSURFTlRJVFlfU1VTUEVOU0lPThAQKr0BChZSb290Sm9iUnVuU3RhdHVzRmlsdGVyEioKJlJPT1RfSk9CX1JVTl9TVEFUVVNfRklMVEVSX1VOU1BFQ0lGSUVEEAASJgoiUk9PVF9KT0JfUlVOX1NUQVRVU19GSUxURVJfUlVOTklORxABEigKJFJPT1RfSk9CX1JVTl9TVEFUVVNfRklMVEVSX1NVQ0NFRURFRBACEiUKIVJPT1RfSk9CX1JVTl9TVEFUVVNfRklMVEVSX0ZBSUxFRBADMu8HChtFbmdpbmVSZW1vdGVXb3JrZmxvd1NlcnZpY2UShAEKF1JlbW90ZUNvbnRhaW5lck11dGF0aW9uEjMudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVDb250YWluZXJNdXRhdGlvblJlcXVlc3QaNC50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZUNvbnRhaW5lck11dGF0aW9uUmVzcG9uc2USdQoSUmVtb3RlQXV0aFdvcmtmbG93Ei4udGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVBdXRoV29ya2Zsb3dSZXF1ZXN0Gi8udGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVBdXRoV29ya2Zsb3dSZXNwb25zZRJyChFSZW1vdGVPcmdXb3JrZmxvdxItLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlT3JnV29ya2Zsb3dSZXF1ZXN0Gi4udGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVPcmdXb3JrZmxvd1Jlc3BvbnNlEmwKD1JlbW90ZVJvb3RBZG1pbhIrLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlUm9vdEFkbWluUmVxdWVzdBosLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlUm9vdEFkbWluUmVzcG9uc2UShwEKGFRha2VSZW1vdGVXb3JrZmxvd1Jlc3VsdBI0LnRlYXJsZWFkcy5lbmdpbmUudjEuVGFrZVJlbW90ZVdvcmtmbG93UmVzdWx0UmVxdWVzdBo1LnRlYXJsZWFkcy5lbmdpbmUudjEuVGFrZVJlbW90ZVdvcmtmbG93UmVzdWx0UmVzcG9uc2USeAoTU2VlZExvY2FsQ29udGludWl0eRIvLnRlYXJsZWFkcy5lbmdpbmUudjEuU2VlZExvY2FsQ29udGludWl0eVJlcXVlc3QaMC50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRMb2NhbENvbnRpbnVpdHlSZXNwb25zZRJ+ChVTZWVkTG9jYWxTeW5jUmVmdXNhbHMSMS50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRMb2NhbFN5bmNSZWZ1c2Fsc1JlcXVlc3QaMi50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRMb2NhbFN5bmNSZWZ1c2Fsc1Jlc3BvbnNlEmwKD1NlZWRWZXJpZnlMb2NhbBIrLnRlYXJsZWFkcy5lbmdpbmUudjEuU2VlZFZlcmlmeUxvY2FsUmVxdWVzdBosLnRlYXJsZWFkcy5lbmdpbmUudjEuU2VlZFZlcmlmeUxvY2FsUmVzcG9uc2ViBnByb3RvMw", [file_tearleads_core_v1_rpc, file_tearleads_engine_v1_blobs, file_tearleads_engine_v1_sync_types]);
 
 /**
  * @generated from message tearleads.engine.v1.RemoteContainerMutationRequest
@@ -130,11 +130,79 @@ export const RemoteOrgWorkflowResponseSchema: GenMessage<RemoteOrgWorkflowRespon
  */
 export type RemoteRootAdminRequest = Message<"tearleads.engine.v1.RemoteRootAdminRequest"> & {
   /**
-   * Compact JSON-encoded root admin workflow input (zeroized on drop).
-   *
-   * @generated from field: string params_json = 1;
+   * @generated from field: bool is_root = 1;
    */
-  paramsJson: string;
+  isRoot: boolean;
+
+  /**
+   * @generated from field: tearleads.engine.v1.RootAdminOperation operation = 2;
+   */
+  operation: RootAdminOperation;
+
+  /**
+   * @generated from field: optional string user_id = 3;
+   */
+  userId?: string | undefined;
+
+  /**
+   * @generated from field: optional string organization_id = 4;
+   */
+  organizationId?: string | undefined;
+
+  /**
+   * @generated from field: optional string cursor = 5;
+   */
+  cursor?: string | undefined;
+
+  /**
+   * @generated from field: optional uint32 limit = 6;
+   */
+  limit?: number | undefined;
+
+  /**
+   * @generated from field: optional string search = 7;
+   */
+  search?: string | undefined;
+
+  /**
+   * @generated from field: optional string fingerprint = 8;
+   */
+  fingerprint?: string | undefined;
+
+  /**
+   * @generated from field: optional bool root_only = 9;
+   */
+  rootOnly?: boolean | undefined;
+
+  /**
+   * @generated from field: optional string job_id = 10;
+   */
+  jobId?: string | undefined;
+
+  /**
+   * @generated from field: optional string run_id = 11;
+   */
+  runId?: string | undefined;
+
+  /**
+   * @generated from field: tearleads.engine.v1.RootJobRunStatusFilter status = 12;
+   */
+  status: RootJobRunStatusFilter;
+
+  /**
+   * @generated from field: optional string subject_id = 13;
+   */
+  subjectId?: string | undefined;
+
+  /**
+   * @generated from field: optional string now_iso = 14;
+   */
+  nowIso?: string | undefined;
+
+  /**
+   * @generated from field: optional string claim_token = 15;
+   */
+  claimToken?: string | undefined;
 };
 
 /**
@@ -621,6 +689,133 @@ export type SeedVerifyLocalResponse = Message<"tearleads.engine.v1.SeedVerifyLoc
  */
 export const SeedVerifyLocalResponseSchema: GenMessage<SeedVerifyLocalResponse> = /*@__PURE__*/
   messageDesc(file_tearleads_engine_v1_remote, 17);
+
+/**
+ * @generated from enum tearleads.engine.v1.RootAdminOperation
+ */
+export enum RootAdminOperation {
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_LIST_IDENTITIES = 1;
+   */
+  LIST_IDENTITIES = 1,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_GET_IDENTITY = 2;
+   */
+  GET_IDENTITY = 2,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_LIST_IDENTITY_ORGANIZATIONS = 3;
+   */
+  LIST_IDENTITY_ORGANIZATIONS = 3,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_LIST_ORGANIZATIONS = 4;
+   */
+  LIST_ORGANIZATIONS = 4,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_GET_ORGANIZATION = 5;
+   */
+  GET_ORGANIZATION = 5,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_LIST_ORGANIZATION_IDENTITIES = 6;
+   */
+  LIST_ORGANIZATION_IDENTITIES = 6,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_GET_ORGANIZATION_DATA_USAGE = 7;
+   */
+  GET_ORGANIZATION_DATA_USAGE = 7,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_LIST_DATA_USAGE_REPORT = 8;
+   */
+  LIST_DATA_USAGE_REPORT = 8,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_LIST_PENDING_BLOB_DELETIONS = 9;
+   */
+  LIST_PENDING_BLOB_DELETIONS = 9,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_GET_OPS_HEALTH_REPORT = 10;
+   */
+  GET_OPS_HEALTH_REPORT = 10,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_LIST_JOBS = 11;
+   */
+  LIST_JOBS = 11,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_LIST_JOB_RUNS = 12;
+   */
+  LIST_JOB_RUNS = 12,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_GET_JOB_RUN = 13;
+   */
+  GET_JOB_RUN = 13,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_LIST_AUDIT_EVENTS = 14;
+   */
+  LIST_AUDIT_EVENTS = 14,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_SUSPEND_IDENTITY = 15;
+   */
+  SUSPEND_IDENTITY = 15,
+
+  /**
+   * @generated from enum value: ROOT_ADMIN_OPERATION_LIFT_IDENTITY_SUSPENSION = 16;
+   */
+  LIFT_IDENTITY_SUSPENSION = 16,
+}
+
+/**
+ * Describes the enum tearleads.engine.v1.RootAdminOperation.
+ */
+export const RootAdminOperationSchema: GenEnum<RootAdminOperation> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_v1_remote, 0);
+
+/**
+ * @generated from enum tearleads.engine.v1.RootJobRunStatusFilter
+ */
+export enum RootJobRunStatusFilter {
+  /**
+   * @generated from enum value: ROOT_JOB_RUN_STATUS_FILTER_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: ROOT_JOB_RUN_STATUS_FILTER_RUNNING = 1;
+   */
+  RUNNING = 1,
+
+  /**
+   * @generated from enum value: ROOT_JOB_RUN_STATUS_FILTER_SUCCEEDED = 2;
+   */
+  SUCCEEDED = 2,
+
+  /**
+   * @generated from enum value: ROOT_JOB_RUN_STATUS_FILTER_FAILED = 3;
+   */
+  FAILED = 3,
+}
+
+/**
+ * Describes the enum tearleads.engine.v1.RootJobRunStatusFilter.
+ */
+export const RootJobRunStatusFilterSchema: GenEnum<RootJobRunStatusFilter> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_v1_remote, 1);
 
 /**
  * Step-driven remote workflows, one-shot sensitive workflow result claims,

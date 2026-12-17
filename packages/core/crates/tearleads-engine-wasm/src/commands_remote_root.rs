@@ -1,27 +1,21 @@
-//! Step-driven Root Admin workflow dispatcher (`remoteRootAdmin`) covering all
-//! 18 `/root/*` endpoints behind fail-closed [`RootAdminContext`] gating.
+//! Step-driven OSS Root Admin workflow dispatcher (`remoteRootAdmin`) covering
+//! all 16 OSS `/root/*` endpoints behind fail-closed [`RootAdminContext`] gating.
 
 use serde_json::Value;
 use tearleads_engine::admin::http::AdminHttpClient;
+#[cfg(test)]
+use tearleads_engine::admin::root::RootJobRunFilter;
 use tearleads_engine::admin::root::{
-    RootAdminContext, RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunFilter,
-    RootJobRunsQuery, RootOrganizationsQuery, RootPendingBlobDeletionsQuery, root_get_identity,
-    root_get_job_run, root_get_ops_health_report, root_get_organization,
-    root_get_organization_data_usage, root_lift_identity_suspension, root_list_audit_events,
-    root_list_data_usage_report, root_list_identities, root_list_identity_organizations,
-    root_list_job_runs, root_list_jobs, root_list_organization_identities, root_list_organizations,
-    root_list_pending_blob_deletions, root_suspend_identity,
-};
-#[cfg(feature = "billing")]
-use tearleads_engine::admin::root::{
-    RootRevenuecatDisposition, root_list_organization_revenuecat_events,
-    root_list_revenuecat_events_report,
+    self, RootAdminContext, RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunsQuery,
+    RootOrganizationsQuery, RootPendingBlobDeletionsQuery,
 };
 use tearleads_engine::sync::SyncError;
 
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
 use crate::commands_remote_org::parse_validated_json_body;
 use crate::host_bridge::FixedClock;
+#[cfg(test)]
 use crate::remote_tape::{opt_bool_tri, opt_u32};
 use crate::sync_effects::StepHttpPort;
 
@@ -59,18 +53,6 @@ pub(crate) enum RootAdminOp {
         job_id: String,
         run_id: String,
     },
-    #[cfg(feature = "billing")]
-    ListOrganizationRevenuecatEvents {
-        organization_id: String,
-        cursor: Option<String>,
-        limit: Option<u32>,
-    },
-    #[cfg(feature = "billing")]
-    ListRevenuecatEventsReport {
-        cursor: Option<String>,
-        limit: Option<u32>,
-        disposition: Option<RootRevenuecatDisposition>,
-    },
     ListAuditEvents(RootAuditEventsQuery),
     SuspendIdentity {
         user_id: String,
@@ -103,12 +85,6 @@ impl RootAdminSpec {
             RootAdminOp::ListJobs => "listJobs",
             RootAdminOp::ListJobRuns { .. } => "listJobRuns",
             RootAdminOp::GetJobRun { .. } => "getJobRun",
-            #[cfg(feature = "billing")]
-            RootAdminOp::ListOrganizationRevenuecatEvents { .. } => {
-                "listOrganizationRevenuecatEvents"
-            }
-            #[cfg(feature = "billing")]
-            RootAdminOp::ListRevenuecatEventsReport { .. } => "listRevenuecatEventsReport",
             RootAdminOp::ListAuditEvents(_) => "listAuditEvents",
             RootAdminOp::SuspendIdentity { .. } => "suspendIdentity",
             RootAdminOp::LiftIdentitySuspension { .. } => "liftIdentitySuspension",
@@ -116,6 +92,7 @@ impl RootAdminSpec {
     }
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_orgs_query(params: &Value) -> Result<RootOrganizationsQuery, (&'static str, String)> {
     Ok(RootOrganizationsQuery {
@@ -125,6 +102,7 @@ fn parse_orgs_query(params: &Value) -> Result<RootOrganizationsQuery, (&'static 
     })
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_root_ops_and_audit_op(
     operation: &str,
@@ -159,32 +137,6 @@ fn parse_root_ops_and_audit_op(
             job_id: req_str(params, "jobId")?.to_owned(),
             run_id: req_str(params, "runId")?.to_owned(),
         }),
-        #[cfg(feature = "billing")]
-        "listOrganizationRevenuecatEvents" => Ok(RootAdminOp::ListOrganizationRevenuecatEvents {
-            organization_id: req_str(params, "organizationId")?.to_owned(),
-            cursor: opt_str(params, "cursor")?.map(str::to_owned),
-            limit: opt_u32(params, "limit")?,
-        }),
-        #[cfg(feature = "billing")]
-        "listRevenuecatEventsReport" => {
-            let disposition = match opt_str(params, "disposition")? {
-                None => None,
-                Some("unmatched") => Some(RootRevenuecatDisposition::Unmatched),
-                Some("ignored") => Some(RootRevenuecatDisposition::Ignored),
-                Some("both") => Some(RootRevenuecatDisposition::Both),
-                Some(other) => {
-                    return Err((
-                        "invalid_params",
-                        format!("unknown revenuecat disposition '{other}'"),
-                    ));
-                }
-            };
-            Ok(RootAdminOp::ListRevenuecatEventsReport {
-                cursor: opt_str(params, "cursor")?.map(str::to_owned),
-                limit: opt_u32(params, "limit")?,
-                disposition,
-            })
-        }
         "listAuditEvents" => Ok(RootAdminOp::ListAuditEvents(RootAuditEventsQuery {
             cursor: opt_str(params, "cursor")?.map(str::to_owned),
             limit: opt_u32(params, "limit")?,
@@ -203,7 +155,8 @@ fn parse_root_ops_and_audit_op(
     }
 }
 
-/// Parses and validates `remoteRootAdmin` command parameters.
+/// Parses and validates legacy JSON `remoteRootAdmin` command parameters in tests.
+#[cfg(test)]
 pub(crate) fn parse_root_admin_spec(
     params: &Value,
 ) -> Result<RootAdminSpec, (&'static str, String)> {
@@ -263,26 +216,26 @@ pub(crate) fn execute_root_admin(
     let ctx = RootAdminContext::new(spec.is_root);
     match &spec.op {
         RootAdminOp::ListIdentities(q) => {
-            let _ = root_list_identities(ctx, client, q)?;
+            let _ = root::root_list_identities(ctx, client, q)?;
         }
         RootAdminOp::GetIdentity { user_id } => {
-            let _ = root_get_identity(ctx, client, user_id)?;
+            let _ = root::root_get_identity(ctx, client, user_id)?;
         }
         RootAdminOp::ListIdentityOrganizations { user_id } => {
-            let _ = root_list_identity_organizations(ctx, client, user_id)?;
+            let _ = root::root_list_identity_organizations(ctx, client, user_id)?;
         }
         RootAdminOp::ListOrganizations(q) => {
-            let _ = root_list_organizations(ctx, client, q)?;
+            let _ = root::root_list_organizations(ctx, client, q)?;
         }
         RootAdminOp::GetOrganization { organization_id } => {
-            let _ = root_get_organization(ctx, client, organization_id)?;
+            let _ = root::root_get_organization(ctx, client, organization_id)?;
         }
         RootAdminOp::ListOrganizationIdentities {
             organization_id,
             cursor,
             limit,
         } => {
-            let _ = root_list_organization_identities(
+            let _ = root::root_list_organization_identities(
                 ctx,
                 client,
                 organization_id,
@@ -291,62 +244,34 @@ pub(crate) fn execute_root_admin(
             )?;
         }
         RootAdminOp::GetOrganizationDataUsage { organization_id } => {
-            let _ = root_get_organization_data_usage(ctx, client, organization_id)?;
+            let _ = root::root_get_organization_data_usage(ctx, client, organization_id)?;
         }
         RootAdminOp::ListDataUsageReport(q) => {
-            let _ = root_list_data_usage_report(ctx, client, q)?;
+            let _ = root::root_list_data_usage_report(ctx, client, q)?;
         }
         RootAdminOp::ListPendingBlobDeletions(q) => {
-            let _ = root_list_pending_blob_deletions(ctx, client, q)?;
+            let _ = root::root_list_pending_blob_deletions(ctx, client, q)?;
         }
         RootAdminOp::GetOpsHealthReport => {
-            let _ = root_get_ops_health_report(ctx, client)?;
+            let _ = root::root_get_ops_health_report(ctx, client)?;
         }
         RootAdminOp::ListJobs => {
-            let _ = root_list_jobs(ctx, client)?;
+            let _ = root::root_list_jobs(ctx, client)?;
         }
         RootAdminOp::ListJobRuns { job_id, query } => {
-            let _ = root_list_job_runs(ctx, client, job_id, query)?;
+            let _ = root::root_list_job_runs(ctx, client, job_id, query)?;
         }
         RootAdminOp::GetJobRun { job_id, run_id } => {
-            let _ = root_get_job_run(ctx, client, job_id, run_id)?;
-        }
-        #[cfg(feature = "billing")]
-        RootAdminOp::ListOrganizationRevenuecatEvents {
-            organization_id,
-            cursor,
-            limit,
-        } => {
-            let _ = root_list_organization_revenuecat_events(
-                ctx,
-                client,
-                organization_id,
-                cursor.as_deref(),
-                *limit,
-            )?;
-        }
-        #[cfg(feature = "billing")]
-        RootAdminOp::ListRevenuecatEventsReport {
-            cursor,
-            limit,
-            disposition,
-        } => {
-            let _ = root_list_revenuecat_events_report(
-                ctx,
-                client,
-                cursor.as_deref(),
-                *limit,
-                *disposition,
-            )?;
+            let _ = root::root_get_job_run(ctx, client, job_id, run_id)?;
         }
         RootAdminOp::ListAuditEvents(q) => {
-            let _ = root_list_audit_events(ctx, client, q)?;
+            let _ = root::root_list_audit_events(ctx, client, q)?;
         }
         RootAdminOp::SuspendIdentity { user_id } => {
-            let _ = root_suspend_identity(ctx, client, user_id)?;
+            let _ = root::root_suspend_identity(ctx, client, user_id)?;
         }
         RootAdminOp::LiftIdentitySuspension { user_id } => {
-            let _ = root_lift_identity_suspension(ctx, client, user_id)?;
+            let _ = root::root_lift_identity_suspension(ctx, client, user_id)?;
         }
     }
     Ok((parse_validated_json_body(last_ok_body)?, Vec::new()))

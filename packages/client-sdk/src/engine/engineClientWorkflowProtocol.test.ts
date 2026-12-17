@@ -40,6 +40,8 @@ describe("EngineClient workflow read-only classification and worker protocol val
       "remoteAuthWorkflow",
       "remoteOrgWorkflow",
       "remoteRootAdmin",
+      "remoteBillingWorkflow",
+      "remoteRootBillingAdmin",
     ] as const) {
       expect(ENGINE_READ_ONLY_METHODS.has(method)).toBe(false);
     }
@@ -221,6 +223,26 @@ describe("EngineClient workflow read-only classification and worker protocol val
         method: "remoteRootAdmin",
       },
       {
+        id: 24,
+        input: { action: "getStatus", organizationId: "org-1" },
+        method: "remoteBillingWorkflow",
+      },
+      {
+        id: 25,
+        input: {
+          action: "createStripeCheckout",
+          claimToken: "initiator-nonce-0123456789abcdef",
+          organizationId: "org-1",
+          priceId: "price_1",
+        },
+        method: "remoteBillingWorkflow",
+      },
+      {
+        id: 26,
+        input: { isRoot: true, operation: "listRevenuecatEventsReport" },
+        method: "remoteRootBillingAdmin",
+      },
+      {
         claimToken: "initiator-nonce-0123456789abcdef",
         id: 21,
         method: "takeRemoteWorkflowResult",
@@ -278,6 +300,31 @@ describe("EngineClient workflow read-only classification and worker protocol val
         method: "remoteOrgWorkflow",
       },
       {
+        id: 27,
+        input: {
+          action: "createStripeCheckout",
+          organizationId: "org-1",
+          priceId: "price_1",
+        },
+        method: "remoteBillingWorkflow",
+      },
+      {
+        id: 28,
+        input: {
+          isRoot: true,
+          operation: "listRevenuecatEventsReport",
+        },
+        method: "remoteRootAdmin",
+      },
+      {
+        id: 29,
+        input: {
+          isRoot: true,
+          operation: "listJobs",
+        },
+        method: "remoteRootBillingAdmin",
+      },
+      {
         claimToken: "non-ascii-éééééééééééééé",
         id: 19,
         method: "takeRemoteWorkflowResult",
@@ -325,98 +372,85 @@ describe("EngineClient workflow read-only classification and worker protocol val
       signingFingerprint: "a".repeat(64),
       userId: "u-1",
     };
+    const discardRecovery = {
+      containerId: "c-1",
+      expectedRevision: "r-1",
+      method: "discardRecoveryFolder" as const,
+      organizationId: "org-1",
+    };
     expect(
-      dirtySlicesForRustCommand(
-        {
-          containerId: "c-1",
-          expectedRevision: "r-1",
-          method: "discardRecoveryFolder",
-          organizationId: "org-1",
-        },
-        {
-          kind: "recoveryFolderDiscarded",
-          result: { containerId: "c-1", discarded: true },
-        },
-      ),
+      dirtySlicesForRustCommand(discardRecovery, {
+        kind: "recoveryFolderDiscarded",
+        result: { containerId: "c-1", discarded: true },
+      }),
     ).toContain("explorer");
     expect(
-      dirtySlicesForRustCommand(
-        {
-          containerId: "c-1",
-          expectedRevision: "r-1",
-          method: "discardRecoveryFolder",
-          organizationId: "org-1",
-        },
-        {
-          kind: "recoveryFolderDiscarded",
-          result: { containerId: "c-1", discarded: false },
-        },
-      ),
+      dirtySlicesForRustCommand(discardRecovery, {
+        kind: "recoveryFolderDiscarded",
+        result: { containerId: "c-1", discarded: false },
+      }),
     ).toEqual([]);
-    expect(
-      dirtySlicesForRustCommand(
-        {
-          method: "abandonPolicyJournal",
-          params: {
-            acknowledgeUnknownOutcome: true,
-            expectedMutation: {
-              groupId: "g-1",
-              kind: "group-create",
-              request: {},
-            },
-            scope,
-            signingPublicKeyBase64: "AAAA",
-          },
+
+    const abandonJournal = {
+      method: "abandonPolicyJournal" as const,
+      params: {
+        acknowledgeUnknownOutcome: true,
+        expectedMutation: {
+          groupId: "g-1",
+          kind: "group-create" as const,
+          request: {},
         },
-        { abandoned: true, kind: "policyJournalAbandoned" },
-      ),
+        scope,
+        signingPublicKeyBase64: "AAAA",
+      },
+    };
+    expect(
+      dirtySlicesForRustCommand(abandonJournal, {
+        abandoned: true,
+        kind: "policyJournalAbandoned",
+      }),
     ).toContain("org-manager");
     expect(
-      dirtySlicesForRustCommand(
-        {
-          method: "abandonPolicyJournal",
-          params: {
-            acknowledgeUnknownOutcome: true,
-            expectedMutation: {
-              groupId: "g-1",
-              kind: "group-create",
-              request: {},
-            },
-            scope,
-            signingPublicKeyBase64: "AAAA",
-          },
-        },
-        { abandoned: false, kind: "policyJournalAbandoned" },
-      ),
+      dirtySlicesForRustCommand(abandonJournal, {
+        abandoned: false,
+        kind: "policyJournalAbandoned",
+      }),
     ).toEqual([]);
+
+    const discardUnreadable = {
+      method: "discardUnreadablePolicyJournal" as const,
+      params: {
+        acknowledgeUnknownOutcome: true,
+        expectedRecordId: "rec-1",
+        scope,
+        signingPublicKeyBase64: "AAAA",
+      },
+    };
     expect(
-      dirtySlicesForRustCommand(
-        {
-          method: "discardUnreadablePolicyJournal",
-          params: {
-            acknowledgeUnknownOutcome: true,
-            expectedRecordId: "rec-1",
-            scope,
-            signingPublicKeyBase64: "AAAA",
-          },
-        },
-        { discarded: true, kind: "policyJournalDiscarded" },
-      ),
+      dirtySlicesForRustCommand(discardUnreadable, {
+        discarded: true,
+        kind: "policyJournalDiscarded",
+      }),
     ).toContain("org-manager");
     expect(
-      dirtySlicesForRustCommand(
-        {
-          method: "discardUnreadablePolicyJournal",
-          params: {
-            acknowledgeUnknownOutcome: true,
-            expectedRecordId: "rec-1",
-            scope,
-            signingPublicKeyBase64: "AAAA",
-          },
-        },
-        { discarded: false, kind: "policyJournalDiscarded" },
-      ),
+      dirtySlicesForRustCommand(discardUnreadable, {
+        discarded: false,
+        kind: "policyJournalDiscarded",
+      }),
     ).toEqual([]);
+
+    expect(
+      dirtySlicesForRustCommand({
+        input: { action: "getStatus", organizationId: "org-1" },
+        method: "remoteBillingWorkflow",
+      }),
+    ).toContain("sync-queues");
+    expect(
+      dirtySlicesForRustCommand({
+        input: { isRoot: true, operation: "listRevenuecatEventsReport" },
+        method: "remoteRootBillingAdmin",
+      }),
+    ).toContain("sync-queues");
   });
 
   test.if(isNativeLibraryAvailable())(
