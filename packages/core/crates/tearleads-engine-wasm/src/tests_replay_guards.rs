@@ -9,12 +9,14 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::host_bridge::HostStoragePort;
+use crate::tests_answered_workflows::members_answer;
 use crate::tests_http_slot_races::{
     identity_answer, import_user, import_user_by, open_replay, with_open_replay,
 };
 use crate::tests_http_slots::{Sync, sends_http};
 use crate::tests_live_sync::setup_authed_engine;
 use crate::tests_remote_auth_ops::{call_raw, first_http};
+use crate::tests_remote_org_groups::{GroupFixture, MEMBER_GRP, ORG_ID, build_fixture};
 
 #[test]
 fn raising_a_pin_never_writes_under_an_open_replay() {
@@ -72,9 +74,20 @@ fn recover_attachment(sync: &mut Sync) -> Value {
 #[test]
 fn recovering_attachments_runs_alone_and_gets_the_next_turn() {
     let (mut sync, replay) = with_open_replay();
+    // An invalid call holds nothing back.
+    let invalid = call_raw(
+        &sync.host,
+        &mut sync.state,
+        "remoteContainerMutation",
+        &json!({ "operation": "recoverDetachedAttachments", "localId": "l-1" }),
+    );
+    assert_eq!(invalid["ok"], false);
+    assert_ne!(invalid["code"], "sync_http_busy", "{invalid}");
+    let status = sync.call("syncStatus", &json!({}));
+    assert_eq!(status["canStartForegroundConcurrent"], true);
+
     let refused = recover_attachment(&mut sync);
     assert_eq!(refused["code"], "sync_http_busy", "{refused}");
-
     // Nothing new starts until the work in flight has drained.
     let mut active = vec![json!(replay)];
     while let Some(request) = active.pop() {
@@ -111,4 +124,46 @@ fn raising_a_pin_never_writes_while_signing_out() {
         pin.unwrap().unwrap().provenance,
         IdentityPinProvenance::Observed
     );
+}
+
+/// Loads the Members history at its head, as the group manager does.
+fn load_members_history(sync: &mut Sync, fx: &GroupFixture) -> Value {
+    sync.call(
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "loadPolicyHistory",
+            "organizationId": ORG_ID,
+            "principalType": "group",
+            "principalId": MEMBER_GRP,
+            "pinnedStateHash": fx.members.head.state_hash,
+            "signers": [{
+                "userId": "u-1",
+                "signingPublicKeyBase64": encode_canonical_base64(&fx.alice.verify_key),
+            }],
+        }),
+    )
+}
+
+#[test]
+fn a_cached_history_changes_no_keys_under_a_replay() {
+    let (host, state, _) = setup_authed_engine(true);
+    let mut sync = Sync { host, state };
+    let fx = build_fixture(&sync.host);
+    let knows_group = |sync: &Sync| {
+        let runtime = sync.state.sync.as_ref().unwrap();
+        let executor = runtime.executor.as_ref().unwrap();
+        executor.group_policies().get(MEMBER_GRP).is_some()
+    };
+    let without_group = sync.state.sync.as_ref().unwrap().executor.clone();
+    let asked = first_http(&load_members_history(&mut sync, &fx)).0;
+    let loaded = sync.deliver(asked, 200, &members_answer(&fx));
+    assert_eq!(loaded["lastWorkflowResult"]["ok"], true, "{loaded}");
+    assert!(knows_group(&sync));
+
+    sync.state.sync.as_mut().unwrap().executor = without_group;
+    let (mut sync, _) = open_replay(sync);
+    let cached = load_members_history(&mut sync, &fx);
+    assert!(!sends_http(&cached), "{cached}");
+    assert_eq!(cached["lastWorkflowResult"]["ok"], true, "{cached}");
+    assert!(!knows_group(&sync));
 }

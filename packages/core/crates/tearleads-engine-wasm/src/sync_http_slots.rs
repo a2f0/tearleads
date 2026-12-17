@@ -42,8 +42,8 @@ impl RemoteWorkflowOpState {
     fn foreground_policy(&self) -> Option<WorkflowExecutionPolicy> {
         match self {
             Self::Tape(_) => None,
-            Self::Answered(st) => Some(st.policy()),
-            Self::VerifiedRead(st) => Some(st.policy),
+            Self::Answered(st) => Some(st.workflow.policy),
+            Self::VerifiedRead(st) => Some(st.workflow.policy),
             Self::OrgReadModel(st) => {
                 (!st.background).then(|| OrgOperation::SyncReadModel.policy())
             }
@@ -58,7 +58,7 @@ impl RemoteWorkflowOpState {
 
     fn read_model_key(&self) -> Option<&str> {
         match self {
-            Self::Answered(st) => st.spec.read_model_key(),
+            Self::Answered(st) => st.workflow.spec.read_model_key(),
             Self::OrgReadModel(st) => Some(st.organization_id.as_str()),
             _ => None,
         }

@@ -164,7 +164,7 @@
     "packages/core/crates/tearleads-core/src/keying/container/grants": 274,
     "packages/core/crates/tearleads-core/src/keying/document/access": 116,
     "packages/core/crates/tearleads-core/src/keying/principal/policy": 263,
-    "packages/core/crates/tearleads-engine-wasm/src": 5867,
+    "packages/core/crates/tearleads-engine-wasm/src": 5850,
     "packages/core/crates/tearleads-engine/src": 5173,
     "packages/core/crates/tearleads-engine/src/admin": 1353,
     "packages/core/crates/tearleads-engine/src/auth": 731,

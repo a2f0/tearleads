@@ -286,8 +286,8 @@ impl RemoteWorkflowOpState {
             Self::VerifyDocumentHistory(_) | Self::RecoverDetachedAttachments(_) => {
                 "remoteContainerMutation"
             }
-            Self::VerifiedRead(st) => st.names.kind,
-            Self::Answered(st) => st.spec.workflow_kind(),
+            Self::VerifiedRead(st) => st.workflow.names.kind,
+            Self::Answered(st) => st.workflow.spec.workflow_kind(),
         }
     }
 
@@ -314,8 +314,8 @@ impl RemoteWorkflowOpState {
             Self::OrgReadModel(_) => "syncReadModel",
             Self::VerifyDocumentHistory(_) => "verifyDocumentHistory",
             Self::RecoverDetachedAttachments(_) => "recoverDetachedAttachments",
-            Self::VerifiedRead(st) => st.names.operation,
-            Self::Answered(st) => st.spec.operation_name(),
+            Self::VerifiedRead(st) => st.workflow.names.operation,
+            Self::Answered(st) => st.workflow.spec.operation_name(),
         }
     }
 

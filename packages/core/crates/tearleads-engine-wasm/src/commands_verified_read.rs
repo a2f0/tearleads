@@ -77,18 +77,22 @@ pub(crate) enum VerifiedReadRequest {
     Auth(Box<AuthWorkflowSpec>),
 }
 
-/// In-flight state of one verified read.
+/// One verified read, as far as it has come.
+pub(crate) struct VerifiedReadWorkflow {
+    pub(crate) names: ReadNames,
+    pub(crate) policy: WorkflowExecutionPolicy,
+    session_user_id: Option<String>,
+    now_iso: String,
+    read: VerifiedRead,
+}
+
+/// A verified read whose request is in flight.
 pub(crate) struct VerifiedReadOpState {
     pub(crate) workflow_id: u64,
     pub(crate) request_id: u64,
-    pub(crate) session_user_id: Option<String>,
-    pub(crate) names: ReadNames,
-    pub(crate) policy: WorkflowExecutionPolicy,
-    now_iso: String,
-    /// Path of the request in flight, once there is one.
-    path: Option<String>,
+    pub(crate) workflow: VerifiedReadWorkflow,
+    path: String,
     preparation_attempts: u32,
-    read: VerifiedRead,
 }
 
 /// Workflow kind and operation a read reports under.
@@ -102,7 +106,7 @@ impl fmt::Debug for VerifiedReadOpState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("VerifiedReadOpState")
             .field("request_id", &self.request_id)
-            .field("operation", &self.names.operation)
+            .field("operation", &self.workflow.names.operation)
             .finish_non_exhaustive()
     }
 }
@@ -179,18 +183,14 @@ impl WasmSyncRuntime {
             }
             Ok(PreparedRead::Remote(read)) => read,
         };
-        let mut st = VerifiedReadOpState {
-            workflow_id: 0,
-            request_id: 0,
-            session_user_id: self.session_user_id(),
+        let mut workflow = VerifiedReadWorkflow {
             names,
             policy,
+            session_user_id: self.session_user_id(),
             now_iso,
-            path: None,
-            preparation_attempts: 1,
             read,
         };
-        let path = match self.step_verified_read(host, &mut st, None) {
+        let path = match self.step_verified_read(host, &mut workflow, None) {
             Ok(VerifiedReadProgress::Get(path)) => path,
             Ok(VerifiedReadProgress::Done(output)) => return finish_now(Ok(output)),
             Err(err) => return finish_now(Err(err)),
@@ -199,10 +199,14 @@ impl WasmSyncRuntime {
             Ok(request) => request,
             Err(err) => return finish_now(Err(err)),
         };
-        st.workflow_id = self.driver.alloc_request_id();
-        st.request_id = st.workflow_id;
-        st.path = Some(path);
-        let op = RemoteWorkflowOpState::VerifiedRead(Box::new(st));
+        let workflow_id = self.driver.alloc_request_id();
+        let op = RemoteWorkflowOpState::VerifiedRead(Box::new(VerifiedReadOpState {
+            workflow_id,
+            request_id: workflow_id,
+            workflow,
+            path,
+            preparation_attempts: 1,
+        }));
         let mut effects = Vec::new();
         self.start_foreground_http(
             PendingHttpOp::RemoteWorkflow(Box::new(op)),
@@ -244,48 +248,49 @@ impl WasmSyncRuntime {
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
-        if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
+        if self.engine.session().map(|s| s.user_id.as_str())
+            != st.workflow.session_user_id.as_deref()
+        {
             return Some(encode_diverged_result(
-                st.names.kind,
-                st.names.operation,
+                st.workflow.names.kind,
+                st.workflow.names.operation,
                 Some(st.workflow_id),
                 "verified read aborted because active session user changed mid-flight",
                 false,
             ));
         }
-        let path = st.path.clone().unwrap_or_default();
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
         let body = self
             .build_step_sync_client(&mut http, &clock)
-            .and_then(|mut client| client.get_json(&path, true));
+            .and_then(|mut client| client.get_json(&st.path, true));
         if matches!(body, Err(SyncError::PreparationExhausted { .. }))
             && st.preparation_attempts < DEFAULT_MAX_PREPARATION_ATTEMPTS
         {
             st.preparation_attempts += 1;
-            return self.request_verified_read(host, st, path, effects);
+            return self.request_verified_read(host, st, effects);
         }
         st.preparation_attempts = 1;
-        let result = match self.step_verified_read(host, &mut st, Some(body)) {
+        let result = match self.step_verified_read(host, &mut st.workflow, Some(body)) {
             Ok(VerifiedReadProgress::Get(path)) => {
-                return self.request_verified_read(host, st, path, effects);
+                st.path = path;
+                return self.request_verified_read(host, st, effects);
             }
             Ok(VerifiedReadProgress::Done(output)) => Ok(output),
             Err(err) => Err(err),
         };
-        Some(st.names.finished(Some(st.workflow_id), result, effects))
+        let names = st.workflow.names;
+        Some(names.finished(Some(st.workflow_id), result, effects))
     }
 
     fn request_verified_read<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         mut st: VerifiedReadOpState,
-        path: String,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
-        match self.capture_admin_get(host.now_ms(), &path) {
+        match self.capture_admin_get(host.now_ms(), &st.path) {
             Ok(request) => {
-                st.path = Some(path);
                 st.request_id = self.driver.alloc_request_id();
                 self.schedule_remote_http(
                     RemoteWorkflowOpState::VerifiedRead(Box::new(st)),
@@ -294,7 +299,10 @@ impl WasmSyncRuntime {
                 );
                 None
             }
-            Err(err) => Some(st.names.finished(Some(st.workflow_id), Err(err), effects)),
+            Err(err) => {
+                let names = st.workflow.names;
+                Some(names.finished(Some(st.workflow_id), Err(err), effects))
+            }
         }
     }
 
@@ -302,7 +310,7 @@ impl WasmSyncRuntime {
     fn step_verified_read<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        st: &mut VerifiedReadOpState,
+        st: &mut VerifiedReadWorkflow,
         body: Option<Result<Value, SyncError>>,
     ) -> Result<VerifiedReadProgress<ReadOutput>, SyncError> {
         let api_origin = self.engine.config().api_origin.clone();
@@ -318,7 +326,11 @@ impl WasmSyncRuntime {
         match progress {
             Ok(VerifiedReadProgress::Get(path)) => Ok(VerifiedReadProgress::Get(path)),
             Ok(VerifiedReadProgress::Done(output)) => {
-                self.on_verified_read_committed(host, &st.read, &output);
+                // An answer found locally may arrive while another workflow replays
+                // with the keys this would change.
+                if answered || !self.driver.has_open_replay() {
+                    self.on_verified_read_committed(host, &st.read, &output);
+                }
                 Ok(VerifiedReadProgress::Done(output.encode()))
             }
             Err(err) => {
@@ -373,7 +385,7 @@ impl WasmSyncRuntime {
 fn record_read_incident<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     api_origin: &str,
-    st: &VerifiedReadOpState,
+    st: &VerifiedReadWorkflow,
     err: &SyncError,
 ) {
     let operation = match st.read {

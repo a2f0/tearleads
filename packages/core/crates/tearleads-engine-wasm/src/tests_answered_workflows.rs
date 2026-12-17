@@ -35,7 +35,7 @@ fn check_bob(sync: &mut Sync, fx: &GroupFixture) -> u64 {
     request
 }
 
-fn members_answer(fx: &GroupFixture) -> Value {
+pub(crate) fn members_answer(fx: &GroupFixture) -> Value {
     let request = &fx.members.request_json;
     let mut state = request["state"].clone();
     state["stateHash"] = json!(fx.members.head.state_hash);
@@ -43,7 +43,20 @@ fn members_answer(fx: &GroupFixture) -> Value {
         "currentState": state,
         "currentProjection": request["projection"],
         "currentGrants": request["grants"],
-        "currentMemberEnvelopes": request["memberEnvelopes"],
+        "currentPayload": {
+            "principalType": "group",
+            "principalId": MEMBER_GRP,
+            "stateHash": fx.members.head.state_hash,
+            "ciphertext": request["encryptedPayload"]["ciphertext"],
+            "ciphertextHash": request["encryptedPayload"]["ciphertextHash"],
+        },
+        "currentMemberEnvelopes": {
+            "principalType": "group",
+            "principalId": MEMBER_GRP,
+            "epoch": 1,
+            "stateHash": fx.members.head.state_hash,
+            "envelopes": request["memberEnvelopes"],
+        },
         "previousStates": [],
         "historyPage": { "afterVersion": 0, "nextAfterVersion": Value::Null },
     })

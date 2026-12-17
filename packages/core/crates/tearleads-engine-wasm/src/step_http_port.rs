@@ -110,6 +110,9 @@ impl HttpPort for StepHttpPort {
                     "step-driven HTTP replay received unexpected second request".to_owned(),
                 ))
             }),
+            Self::Answered {
+                wanted: Some(_), ..
+            } => Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned())),
             Self::Answered { answers, wanted } => {
                 let digest = http_request_digest(request);
                 if let Some(answer) = answers.iter().find(|a| a.request_digest == digest) {
@@ -120,9 +123,7 @@ impl HttpPort for StepHttpPort {
                         "remote workflow may change server state only once".to_owned(),
                     ));
                 }
-                if wanted.is_none() {
-                    *wanted = Some(request.clone());
-                }
+                *wanted = Some(request.clone());
                 Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned()))
             }
             Self::Tape { completed, phase } => match phase {
@@ -186,7 +187,7 @@ mod tests {
         assert_eq!(port.send(&b).unwrap().status, 202);
         assert_eq!(port.send(&a).unwrap().status, 201);
         assert!(port.send(&c).is_err());
-        assert!(port.send(&request(HttpMethod::Get, "/d")).is_err());
+        assert!(port.send(&a).is_err(), "nothing is answered after a gap");
         let (answers, wanted) = port.into_answers();
         assert_eq!(answers.len(), 2);
         assert_eq!(wanted, Some(c), "asks for the first one it lacks");

@@ -39,19 +39,14 @@ use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// One workflow and the answers it has so far.
-pub(crate) struct AnsweredWorkflowOpState {
-    pub(crate) workflow_id: u64,
-    pub(crate) request_id: u64,
+pub(crate) struct AnsweredWorkflow {
     pub(crate) spec: RemoteTapeSpec,
-    policy: WorkflowExecutionPolicy,
+    pub(crate) policy: WorkflowExecutionPolicy,
     session_user_id: Option<String>,
     claim_token_digest: Option<[u8; 32]>,
     now_ms: u64,
     now_iso: String,
     answers: Vec<RecordedHttpStep>,
-    /// Digest of the request in flight, and whether it changes server state.
-    asked: Option<([u8; 32], bool)>,
-    preparation_attempts: u32,
     /// Randomness drawn so far, so that a run repeats the requests before it.
     rng_tape: Zeroizing<Vec<u8>>,
     /// Trust epoch when the first of `answers` was asked for.
@@ -59,12 +54,23 @@ pub(crate) struct AnsweredWorkflowOpState {
     restarts: u8,
 }
 
+/// A workflow whose request is in flight.
+pub(crate) struct AnsweredWorkflowOpState {
+    pub(crate) workflow_id: u64,
+    pub(crate) request_id: u64,
+    pub(crate) workflow: AnsweredWorkflow,
+    request_digest: [u8; 32],
+    /// Whether the request changes server state.
+    mutating: bool,
+    preparation_attempts: u32,
+}
+
 impl fmt::Debug for AnsweredWorkflowOpState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AnsweredWorkflowOpState")
             .field("request_id", &self.request_id)
-            .field("operation", &self.spec.operation_name())
-            .field("answers", &self.answers.len())
+            .field("operation", &self.workflow.spec.operation_name())
+            .field("answers", &self.workflow.answers.len())
             .finish_non_exhaustive()
     }
 }
@@ -74,42 +80,67 @@ enum AnsweredRun {
     Finished(Value),
 }
 
-impl AnsweredWorkflowOpState {
-    pub(crate) const fn policy(&self) -> WorkflowExecutionPolicy {
-        self.policy
+impl AnsweredWorkflow {
+    fn server_may_have_committed(&self) -> bool {
+        self.answers
+            .iter()
+            .any(RecordedHttpStep::server_may_have_committed)
     }
 
-    pub(crate) fn server_may_have_committed(&self) -> bool {
-        matches!(self.asked, Some((_, true)))
-            || self
-                .answers
-                .iter()
-                .any(RecordedHttpStep::server_may_have_committed)
+    fn keeps_rows(&self) -> bool {
+        // A workflow that asked nothing learned nothing worth storing.
+        !self.answers.is_empty()
+            && matches!(
+                self.policy,
+                WorkflowExecutionPolicy::ForegroundConcurrent {
+                    stores_rows: true,
+                    ..
+                }
+            )
     }
 
-    fn ask(&mut self, request: &HttpRequest) {
-        self.asked = Some((
-            http_request_digest(request),
-            is_mutating_http_request(request),
-        ));
-    }
-
-    fn add_answer(&mut self, response: Result<HttpResponse, PortError>) {
-        let Some((request_digest, mutating)) = self.asked.take() else {
-            return;
+    /// Puts `request` in flight. `preparation_attempts` counts how often the same
+    /// request went out.
+    fn ask(
+        self,
+        ids: (u64, u64),
+        request: &HttpRequest,
+        preparation_attempts: u32,
+    ) -> RemoteWorkflowOpState {
+        let (workflow_id, request_id) = ids;
+        let st = AnsweredWorkflowOpState {
+            workflow_id,
+            request_id,
+            workflow: self,
+            request_digest: http_request_digest(request),
+            mutating: is_mutating_http_request(request),
+            preparation_attempts,
         };
+        RemoteWorkflowOpState::Answered(Box::new(st))
+    }
+}
+
+impl AnsweredWorkflowOpState {
+    pub(crate) fn server_may_have_committed(&self) -> bool {
+        self.mutating || self.workflow.server_may_have_committed()
+    }
+
+    /// Adds the answer to the workflow, and returns how often its next request will
+    /// have gone out. A server that is still preparing leaves no answer, so the
+    /// next run asks it the same again.
+    fn add_answer(self, response: Result<HttpResponse, PortError>) -> (AnsweredWorkflow, u32) {
+        let mut workflow = self.workflow;
         let pending = response.as_ref().is_ok_and(is_preparation_pending);
-        if pending && !mutating && self.preparation_attempts < DEFAULT_MAX_PREPARATION_ATTEMPTS {
-            // Without an answer the next run asks the same again.
-            self.preparation_attempts += 1;
-            return;
+        if pending && !self.mutating && self.preparation_attempts < DEFAULT_MAX_PREPARATION_ATTEMPTS
+        {
+            return (workflow, self.preparation_attempts + 1);
         }
-        self.preparation_attempts = 1;
-        self.answers.push(RecordedHttpStep {
-            request_digest,
-            mutating,
+        workflow.answers.push(RecordedHttpStep {
+            request_digest: self.request_digest,
+            mutating: self.mutating,
             response,
         });
+        (workflow, 1)
     }
 }
 
@@ -125,9 +156,7 @@ impl WasmSyncRuntime {
         let requires_session = policy.requires_session();
         self.ensure_remote_session(requires_session)?;
         let mut effects = Vec::new();
-        let mut st = AnsweredWorkflowOpState {
-            workflow_id: 0,
-            request_id: 0,
+        let mut workflow = AnsweredWorkflow {
             spec: start.spec,
             policy,
             session_user_id: self.session_user_id(),
@@ -135,27 +164,22 @@ impl WasmSyncRuntime {
             now_ms: start.now_ms,
             now_iso: start.now_iso,
             answers: Vec::new(),
-            asked: None,
-            preparation_attempts: 1,
             rng_tape: Zeroizing::new(Vec::new()),
             asked_at_epoch: self.trust_epoch(),
             restarts: 0,
         };
-        match self.run_answered_workflow(host, &mut st, None, &mut effects) {
+        match self.run_answered_workflow(host, &mut workflow, None, &mut effects) {
             AnsweredRun::Finished(result) => Ok((effects, Some(result))),
             AnsweredRun::Asks(_) if policy.slot_class().is_none() => Err((
                 "sync_error",
                 "a local workflow asked for a request".to_owned(),
             )),
             AnsweredRun::Asks(request) => {
-                st.workflow_id = self.driver.alloc_request_id();
-                st.request_id = st.workflow_id;
-                st.ask(&request);
-                let now_ms = st.now_ms;
+                let workflow_id = self.driver.alloc_request_id();
+                let now_ms = workflow.now_ms;
+                let op = workflow.ask((workflow_id, workflow_id), &request, 1);
                 self.start_foreground_http(
-                    PendingHttpOp::RemoteWorkflow(Box::new(RemoteWorkflowOpState::Answered(
-                        Box::new(st),
-                    ))),
+                    PendingHttpOp::RemoteWorkflow(Box::new(op)),
                     request,
                     now_ms,
                     &mut effects,
@@ -168,35 +192,34 @@ impl WasmSyncRuntime {
     pub(crate) fn deliver_answered_workflow<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        mut st: AnsweredWorkflowOpState,
+        st: AnsweredWorkflowOpState,
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
-        let (kind, operation) = (st.spec.workflow_kind(), st.spec.operation_name());
-        if st.policy.requires_session() && self.session_user_id() != st.session_user_id {
+        let workflow_id = st.workflow_id;
+        let spec = &st.workflow.spec;
+        let (kind, operation) = (spec.workflow_kind(), spec.operation_name());
+        if st.workflow.policy.requires_session()
+            && self.session_user_id() != st.workflow.session_user_id
+        {
             return Some(encode_diverged_result(
                 kind,
                 operation,
-                Some(st.workflow_id),
+                Some(workflow_id),
                 "remote workflow aborted because active session user changed mid-flight",
                 st.server_may_have_committed(),
             ));
         }
-        st.add_answer(response);
-        let workflow_id = Some(st.workflow_id);
-        match self.run_answered_workflow(host, &mut st, workflow_id, effects) {
+        let (mut workflow, attempts) = st.add_answer(response);
+        match self.run_answered_workflow(host, &mut workflow, Some(workflow_id), effects) {
             AnsweredRun::Finished(result) => Some(result),
-            AnsweredRun::Asks(_) if st.answers.len() >= MAX_REMOTE_WORKFLOW_STEPS => Some(
-                encode_step_limit_result(kind, operation, st.workflow_id, &st.answers),
+            AnsweredRun::Asks(_) if workflow.answers.len() >= MAX_REMOTE_WORKFLOW_STEPS => Some(
+                encode_step_limit_result(kind, operation, workflow_id, &workflow.answers),
             ),
             AnsweredRun::Asks(request) => {
-                st.request_id = self.driver.alloc_request_id();
-                st.ask(&request);
-                self.schedule_remote_http(
-                    RemoteWorkflowOpState::Answered(Box::new(st)),
-                    request,
-                    effects,
-                );
+                let request_id = self.driver.alloc_request_id();
+                let op = workflow.ask((workflow_id, request_id), &request, attempts);
+                self.schedule_remote_http(op, request, effects);
                 None
             }
         }
@@ -205,7 +228,7 @@ impl WasmSyncRuntime {
     fn run_answered_workflow<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        st: &mut AnsweredWorkflowOpState,
+        st: &mut AnsweredWorkflow,
         workflow_id: Option<u64>,
         effects: &mut Vec<HostEffect>,
     ) -> AnsweredRun {
@@ -254,7 +277,7 @@ impl WasmSyncRuntime {
     fn run_once<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        st: &mut AnsweredWorkflowOpState,
+        st: &mut AnsweredWorkflow,
         overtaken: bool,
     ) -> Option<RemoteStepOutcome> {
         let api_origin = self.engine.config().api_origin.clone();
@@ -271,15 +294,7 @@ impl WasmSyncRuntime {
             Some(Zeroizing::new(response.body.clone()))
         });
         let mut failure = None;
-        // A workflow that asked nothing learned nothing worth storing.
-        let keeps_rows = !st.answers.is_empty()
-            && matches!(
-                st.policy,
-                WorkflowExecutionPolicy::ForegroundConcurrent {
-                    stores_rows: true,
-                    ..
-                }
-            );
+        let keeps_rows = st.keeps_rows();
         // Local work may unwrap keys with the installed credentials. A read gets
         // none, since nothing it changed in them would be kept.
         let mut executor = (st.policy == WorkflowExecutionPolicy::LocalOnly)
@@ -355,7 +370,7 @@ enum AnsweredFailure {
 fn evaluate<H: EngineHostCallbacks>(
     host: &H,
     tx: &mut HostStoragePort<'_, H>,
-    st: &mut AnsweredWorkflowOpState,
+    st: &mut AnsweredWorkflow,
     input: &AnswerInput<'_>,
     executor: Option<&mut DefaultSyncLaneExecutor>,
     auth_scratch: Option<&mut AuthRuntimeScratch>,
