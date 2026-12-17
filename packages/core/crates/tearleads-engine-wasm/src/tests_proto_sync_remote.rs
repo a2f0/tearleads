@@ -1,7 +1,6 @@
 //! Stateful Protobuf handler tests for `EngineSliceService/GetSliceSnapshot`,
 //! `EngineSyncService`, and `EngineRemoteWorkflowService`.
 
-use serde_json::json;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_proto::engine::v1::{
     BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse, CalendarSliceParams,
@@ -9,13 +8,14 @@ use tearleads_proto::engine::v1::{
     DocumentHistorySliceParams, DocumentSessionSliceParams, ExplorerSliceParams,
     FavoritesSliceParams, GetSliceSnapshotRequest, GetSliceSnapshotResponse, GetSyncStatusRequest,
     GetSyncStatusResponse, InstallBlobKeyRequest, InstallBlobKeyResponse, OrgManagerSliceParams,
-    RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse, RemoteContainerMutationRequest,
-    RemoteOrgWorkflowRequest, RemoteRootAdminRequest, RemoteRootAdminResponse, RootAdminOperation,
-    RuntimeSliceParams, SaveDocumentRequest, SaveDocumentResponse, SeedLocalSyncRefusalsRequest,
-    SeedLocalSyncRefusalsResponse, SyncAuthorCredentials, SyncDeliverHttpErrorRequest,
-    SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse,
-    SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse, SyncHttpHeader, SyncInitRequest,
-    SyncInitResponse, SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLifecycle,
+    RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse,
+    RemoteContainerMutationRequest, RemoteOrgWorkflowRequest, RemoteRootAdminRequest,
+    RemoteRootAdminResponse, RootAdminOperation, RuntimeSliceParams, SaveDocumentRequest,
+    SaveDocumentResponse, SeedLocalSyncRefusalsRequest, SeedLocalSyncRefusalsResponse,
+    SyncAuthorCredentials, SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse,
+    SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse, SyncFetchPurgeProofRequest,
+    SyncFetchPurgeProofResponse, SyncHttpHeader, SyncInitRequest, SyncInitResponse,
+    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLifecycle,
     SyncListDocumentAttachmentsRequest, SyncListDocumentAttachmentsResponse, SyncLoginWsTicket,
     SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest, SyncOnTimerResponse,
     SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest, SyncOnWsFrameResponse,
@@ -405,12 +405,9 @@ fn remote_service_workflows_claim_and_seed_refusals() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     init_authed_sync(&mut h)?;
 
-    let auth: RemoteAuthWorkflowResponse = h.call(
-        &remote_rpc("RemoteAuthWorkflow"),
-        &RemoteAuthWorkflowRequest {
-            params_json: json!({ "operation": "twoFactorStatus" }).to_string(),
-        },
-    )?;
+    let mut auth_req = RemoteAuthWorkflowRequest::default();
+    auth_req.operation = RemoteAuthWorkflowOperation::TwoFactorStatus.into();
+    let auth: RemoteAuthWorkflowResponse = h.call(&remote_rpc("RemoteAuthWorkflow"), &auth_req)?;
     let http_req = find_send_http_request_id(auth.status.as_ref())
         .ok_or("expected SendHttp effect for twoFactorStatus")?;
     let _: SyncDeliverHttpErrorResponse = h.call(

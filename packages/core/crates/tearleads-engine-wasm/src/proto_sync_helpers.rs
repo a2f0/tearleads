@@ -295,11 +295,11 @@ pub(crate) fn handle_unwrap_container_keks<H: EngineHostCallbacks>(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use tearleads_proto::engine::v1::{
-        RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse, SyncDeliverHttpResponseRequest,
-        SyncDeliverHttpResponseResponse, SyncHttpHeader, SyncInitRequest, SyncInitResponse,
-        SyncSetSessionRequest, SyncSetSessionResponse, sync_workflow_result,
+        RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse,
+        SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse, SyncHttpHeader,
+        SyncInitRequest, SyncInitResponse, SyncSetSessionRequest, SyncSetSessionResponse,
+        sync_workflow_result,
     };
 
     use super::decode_http_response_proto;
@@ -411,12 +411,13 @@ mod tests {
     -> TestRes<()> {
         let mut h = open_authed_http_harness()?;
 
+        let mut two_factor_req = RemoteAuthWorkflowRequest::default();
+        two_factor_req.operation = RemoteAuthWorkflowOperation::TwoFactorStatus.into();
+
         // 1. Invalid HTTP status (600) delivered to an active workflow fails the workflow cleanly.
         let wf1: RemoteAuthWorkflowResponse = h.call(
             "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
-            &RemoteAuthWorkflowRequest {
-                params_json: json!({ "operation": "twoFactorStatus" }).to_string(),
-            },
+            &two_factor_req,
         )?;
         let req1 = wf1
             .status
@@ -453,9 +454,7 @@ mod tests {
         let mut h2 = open_authed_http_harness()?;
         let wf2: RemoteAuthWorkflowResponse = h2.call(
             "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
-            &RemoteAuthWorkflowRequest {
-                params_json: json!({ "operation": "twoFactorStatus" }).to_string(),
-            },
+            &two_factor_req,
         )?;
         let req2 = wf2
             .status

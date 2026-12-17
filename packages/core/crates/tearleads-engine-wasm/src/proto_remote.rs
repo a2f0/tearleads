@@ -16,7 +16,7 @@ use tearleads_proto::engine::v1::{
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_remote::{
-    RemoteTapeRawOutput, start_remote_auth_workflow_raw, start_remote_container_mutation_raw,
+    RemoteTapeRawOutput, start_auth_spec_raw, start_remote_container_mutation_raw,
     start_remote_org_workflow_raw, start_tape_spec_raw,
 };
 use crate::commands_seed::{
@@ -29,6 +29,7 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 use crate::proto_documents_encode::extract_blob_override;
+use crate::proto_remote_auth::decode_remote_auth_workflow_request;
 use crate::proto_remote_root::decode_remote_root_admin_request;
 use crate::proto_sync::finalize_sync_workflow_slices;
 use crate::proto_sync_status::encode_sync_status_proto;
@@ -103,9 +104,15 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         &mut self,
         request: RemoteAuthWorkflowRequest,
     ) -> Result<RemoteAuthWorkflowResponse, Self::Error> {
-        let params = parse_params_json_object(&request.params_json)?;
-        let raw = start_remote_auth_workflow_raw(self.host, self.state, &params)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let parsed = decode_remote_auth_workflow_request(&request)?;
+        let raw = start_auth_spec_raw(
+            self.host,
+            self.state,
+            parsed,
+            request.now_iso.as_deref(),
+            request.claim_token.as_deref(),
+        )
+        .map_err(EngineProtoError::from_cmd_err)?;
         let status = finish_remote_workflow_proto(self, raw)?;
         Ok(RemoteAuthWorkflowResponse { status })
     }

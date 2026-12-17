@@ -4,6 +4,7 @@ import type {
   EngineProtoClients,
 } from "./engineProtoClients";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
+import { buildRemoteAuthWorkflowRequest } from "./engineProtoRemoteAuthMappers";
 import {
   buildRemoteRootAdminRequest,
   buildSeedLocalContinuityRequest,
@@ -40,13 +41,16 @@ export function createRemoteProtoMethods(
 ): RemoteProtoMethods {
   return {
     remoteAuthWorkflow(input) {
-      return requireProtoSyncStatus(
-        clients.remote.remoteAuthWorkflow({
-          paramsJson: JSON.stringify(input),
-        }).status,
-        "RemoteAuthWorkflow",
-        "EngineRemoteWorkflowService",
-      );
+      const { request, secrets } = buildRemoteAuthWorkflowRequest(input);
+      try {
+        return requireProtoSyncStatus(
+          clients.remote.remoteAuthWorkflow(request).status,
+          "RemoteAuthWorkflow",
+          "EngineRemoteWorkflowService",
+        );
+      } finally {
+        zeroizeBuffers(secrets);
+      }
     },
     remoteContainerMutation(input) {
       return requireProtoSyncStatus(
@@ -120,14 +124,17 @@ export function createAsyncRemoteProtoMethods(
 ): AsyncRemoteProtoMethods {
   return {
     async remoteAuthWorkflow(input) {
-      const res = await clients.remote.remoteAuthWorkflow({
-        paramsJson: JSON.stringify(input),
-      });
-      return requireProtoSyncStatus(
-        res.status,
-        "RemoteAuthWorkflow",
-        "EngineRemoteWorkflowService",
-      );
+      const { request, secrets } = buildRemoteAuthWorkflowRequest(input);
+      try {
+        const res = await clients.remote.remoteAuthWorkflow(request);
+        return requireProtoSyncStatus(
+          res.status,
+          "RemoteAuthWorkflow",
+          "EngineRemoteWorkflowService",
+        );
+      } finally {
+        zeroizeBuffers(secrets);
+      }
     },
     async remoteContainerMutation(input) {
       const res = await clients.remote.remoteContainerMutation({

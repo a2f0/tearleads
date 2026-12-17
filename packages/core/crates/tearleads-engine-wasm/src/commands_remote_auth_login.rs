@@ -19,13 +19,18 @@ use tearleads_engine::sync::auth::{
 use tearleads_engine::sync::{SyncError, hex_lower};
 use zeroize::Zeroizing;
 
+#[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_remote_auth::AuthExecCtx;
-use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedTwoFactorInput, parse_descriptor};
+#[cfg(test)]
+use crate::commands_remote_auth_parse::parse_descriptor;
+use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedTwoFactorInput};
 pub(crate) use crate::commands_remote_auth_scratch::{AuthRuntimeScratch, AuthSessionTransition};
 use crate::host_bridge::EngineHostCallbacks;
+#[cfg(test)]
 use crate::remote_tape::{opt_bool_tri, req_b64_bytes, req_b64_secret};
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_optional_two_factor(
     params: &Value,
@@ -57,6 +62,7 @@ pub(crate) fn parse_optional_two_factor(
     }))
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_login_spec(params: &Value) -> Result<AuthWorkflowSpec, (&'static str, String)> {
     let use_enrolled_device_key = opt_bool(params, "useEnrolledDeviceKey", false)?;
@@ -83,6 +89,7 @@ pub(crate) fn parse_login_spec(params: &Value) -> Result<AuthWorkflowSpec, (&'st
     })
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_recover_seed_phrase_spec(
     params: &Value,
