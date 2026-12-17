@@ -13,15 +13,15 @@ use tearleads_client::repos::intents::{
 };
 
 use super::super::SyncError;
+use super::super::adopt_decisions::{
+    REFUSAL_REVALIDATION, needs_owed_container_move, verify_adoptable_container_identity,
+};
 use super::super::document_write::random_uuid_v4;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
 use super::super::http::SyncHttpClient;
-use super::super::local_root_reconcile::{
-    collect_projection_bundles_by_hash, trace_create_manifest_bundle,
-};
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::step_projection_checkpoints::record_keying_security_incident;
 use super::create_adoption::ContainerCreateReplayOutcome;
@@ -39,97 +39,6 @@ pub(super) struct VerifiedAdoptableContainerCreate {
     pub(super) server_created_at: String,
     pub(super) birth_parent_id: String,
     pub(super) head_parent_id: String,
-}
-
-fn check_state_scope<'a>(
-    state: &'a Value,
-    expected_org_id: &str,
-    expected_slot: Option<&str>,
-) -> Result<&'a str, &'static str> {
-    if state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id) {
-        return Err("remote projection belongs to a different organization");
-    }
-    if state.get("systemSlot").and_then(Value::as_str) != expected_slot {
-        return Err("remote projection systemSlot disagrees with local create intent");
-    }
-    state
-        .get("parentContainerId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or("remote projection is a root container, not a child folder")
-}
-
-const REFUSAL_FOREIGN: &str = "foreign_container_create";
-const REFUSAL_REVALIDATION: &str = "revalidation_refused";
-
-fn verify_adoptable_container_identity(
-    projection: &Value,
-    container: &ContainerRecord,
-    expected_org_id: &str,
-    expected_parent_id: &str,
-    expected_signer_user_id: &str,
-) -> Result<(String, String, String), (&'static str, String)> {
-    let malformed = |msg: &str| (REFUSAL_REVALIDATION, msg.to_owned());
-    let foreign = |msg: &str| (REFUSAL_FOREIGN, msg.to_owned());
-    if expected_org_id.is_empty() {
-        return Err(malformed(
-            "cannot verify remote projection without intended organizationId",
-        ));
-    }
-    let leaf = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .ok_or_else(|| malformed("container projection missing leaf bundle"))?;
-    let state = leaf
-        .get("state")
-        .ok_or_else(|| malformed("leaf bundle missing state"))?;
-    if state.get("containerId").and_then(Value::as_str) != Some(container.id.as_str()) {
-        return Err(malformed("remote projection containerId mismatch"));
-    }
-    let head_parent_id =
-        check_state_scope(state, expected_org_id, container.system_slot.as_deref())
-            .map_err(foreign)?;
-
-    let bundles_by_hash = collect_projection_bundles_by_hash(projection);
-    let birth = trace_create_manifest_bundle(leaf, &bundles_by_hash, &container.id)
-        .map_err(|err| (REFUSAL_REVALIDATION, err.to_string()))?;
-    let birth_state = birth
-        .get("state")
-        .ok_or_else(|| malformed("birth bundle missing state"))?;
-    let birth_parent_id = check_state_scope(
-        birth_state,
-        expected_org_id,
-        container.system_slot.as_deref(),
-    )
-    .map_err(foreign)?;
-    if container.system_slot.is_some() && birth_parent_id != expected_parent_id {
-        return Err(foreign(
-            "remote systemSlot parentContainerId disagrees with local create",
-        ));
-    }
-    let birth_event = birth
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .ok_or_else(|| malformed("birth bundle missing signed event"))?;
-    if birth_event.get("signerUserId").and_then(Value::as_str) != Some(expected_signer_user_id) {
-        return Err(foreign("container id was created by a different user"));
-    }
-
-    let meta = projection.get("metadataDocument");
-    let meta_doc_id = meta
-        .and_then(|m| m.get("documentId"))
-        .and_then(Value::as_str)
-        .or_else(|| state.get("metadataDocumentId").and_then(Value::as_str))
-        .or_else(|| projection.get("metadataDocumentId").and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| malformed("remote projection missing metadataDocumentId"))?
-        .to_owned();
-    Ok((
-        meta_doc_id,
-        birth_parent_id.to_owned(),
-        head_parent_id.to_owned(),
-    ))
 }
 
 fn build_verified_adoptable_create(
@@ -306,9 +215,11 @@ fn settle_verified_adopted_container_create<S: StoragePort + ?Sized, R: RngPort 
     now_iso: &str,
 ) -> Result<ContainerCreateReplayOutcome, SyncError> {
     exec.insert_verified_container_projection(container_id.to_owned(), remote_proj);
-    let owed_move_id = if intent.target_container_id != verified.birth_parent_id
-        && intent.target_container_id != verified.head_parent_id
-    {
+    let owed_move_id = if needs_owed_container_move(
+        &verified.birth_parent_id,
+        &verified.head_parent_id,
+        &intent.target_container_id,
+    ) {
         Some(random_uuid_v4(rng)?)
     } else {
         None

@@ -247,17 +247,11 @@ pub(super) fn find_existing_contacts_container<S: StoragePort + ?Sized>(
     v2_slot: Option<&str>,
 ) -> Result<Option<String>, SeedError> {
     let children = list_child_containers(storage, root_id)?;
-    Ok(children
-        .iter()
-        .find(|c| c.system_slot.as_deref() == Some(v1_slot))
-        .or_else(|| {
-            v2_slot.and_then(|s2| {
-                children
-                    .iter()
-                    .find(|c| c.system_slot.as_deref() == Some(s2))
-            })
-        })
-        .map(|c| c.id.clone()))
+    Ok(
+        crate::sync::adopt_decisions::select_contacts_existing_container(
+            &children, v1_slot, v2_slot,
+        ),
+    )
 }
 
 /// Resolves the active Contacts system slot for local/offline seeding

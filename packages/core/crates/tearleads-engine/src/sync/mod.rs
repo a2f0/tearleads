@@ -2,6 +2,8 @@
 //! I/O ports (`StoragePort`, `HttpPort`, `WebSocketPort`, `ClockPort`,
 //! `RngPort`, `BulkCryptoPort`) and `tearleads-core` keying/PQC verifiers.
 
+/// Pure decision functions for create adoption, link deltas, and system-slot folding.
+pub mod adopt_decisions;
 /// Attachment blob v2 encryption, multipart staging, binding/detach, and hydration.
 pub mod attachments;
 /// Challenge-response authentication and immutable user-identity pinning.

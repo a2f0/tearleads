@@ -233,13 +233,13 @@ fn select_local_container_reconciliation<S: StoragePort + ?Sized>(
                 continue;
             }
             if let Some(local_sys) = all.iter().find(|c| {
-                c.id != remote_sys.id
-                    && c.server_created_at.is_none()
-                    && c.metadata_document_id.is_none()
-                    && c.system_slot.as_deref() == Some(slot)
-                    && (c.organization_id.is_empty()
-                        || (c.organization_id == remote_root.organization_id
-                            && c.parent_id.as_deref() == Some(remote_root.id.as_str())))
+                tearleads_engine::sync::adopt_decisions::is_foldable_local_system_copy(
+                    c,
+                    &remote_sys.id,
+                    &remote_root.id,
+                    &remote_root.organization_id,
+                    slot,
+                )
             }) {
                 return Ok(Some(ReplayWorkItem::ReconcileLocalSystemContainer {
                     local_container_id: local_sys.id.clone(),

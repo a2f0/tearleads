@@ -12,3 +12,9 @@ import Tearleads.Access.Vectors
 import Tearleads.Canonical.Ordering
 import Tearleads.Backup.Anchors
 import Tearleads.Backup.Vectors
+import Tearleads.Sync.DocumentBirth
+import Tearleads.Sync.DocumentLinkDelta
+import Tearleads.Sync.ContainerAdoption
+import Tearleads.Sync.SystemSlotFold
+import Tearleads.Sync.VectorsAdoption
+import Tearleads.Sync.Vectors
