@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./bun": "./src/bunLoader.ts",
+    "./engine-billing": "./src/engineProtoBillingClients.ts",
     "./engine-wasm": "./src/engineWasm.ts",
     "./native": "./src/native.ts",
     "./wasm": {
@@ -32,9 +33,11 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "check:kani": "bash ./scripts/runKani.sh",
     "check:oss-billing": "bun ./scripts/checkOssBilling.ts",
+    "check:oss-proto": "bun ./scripts/checkOssProto.ts",
     "fuzz:libfuzzer": "bash ./scripts/runLibfuzzer.sh",
     "generate:native-abi": "bun ./scripts/generateNativeAbi.ts",
     "generate:proto": "buf generate",
+    "generate:proto:oss": "buf generate --exclude-path proto/tearleads/engine/billing",
     "lint:native-abi:fresh": "bash ./scripts/checkNativeAbiGenerated.sh",
     "lint:proto": "buf lint",
     "lint:proto:fresh": "bash ./scripts/checkProtoGenerated.sh",

@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { createEngineBillingServiceClient } from "./engineProtoBillingClients";
+import { activeStripeBillingRequest } from "./engineWasm.testUtils";
 import {
   ErrorCode,
   RpcRequestSchema,
   RpcResponseSchema,
 } from "./generated/tearleads/core/v1/rpc_pb";
-import { createEngineBillingServiceClient } from "./generated/tearleads/engine/billing/v1/billing_client";
 import {
   OrganizationBillingPhaseKind,
   OrganizationBillingStatus,
@@ -284,20 +285,9 @@ describe("generated tearleads.engine.v1 TypeScript clients", () => {
       expect.objectContaining({ revision: 3n, slice: "explorer" }),
     ]);
 
-    const billingView = billing.resolveBillingView({
-      billing: {
-        activeMemberCount: 1n,
-        assignedSeatCount: 1n,
-        assignedUserIds: ["u-1"],
-        canCancelDirectly: true,
-        currentUserHasSyncSeat: true,
-        organizationId: "org-1",
-        seatCount: 5n,
-        status: OrganizationBillingStatus.ACTIVE,
-        subscriptionSource: OrganizationBillingSubscriptionSource.STRIPE,
-      },
-      nowMs: 1_775_520_000_000n,
-    });
+    const billingView = billing.resolveBillingView(
+      activeStripeBillingRequest("org-1"),
+    );
     expect(billingView.isActive).toBe(true);
     expect(billingView.canSync).toBe(true);
     expect(billingView.seatCount).toBe(5n);

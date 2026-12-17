@@ -42,6 +42,7 @@ jobs:
           bun run --cwd packages/core lint:rust:deny
           bun run --cwd packages/core lint:proto
           bun run --cwd packages/core lint:proto:fresh
+          bun run --cwd packages/core check:oss-proto
           bun run --cwd packages/core lint:native-abi:fresh
 
       - name: Test Rust, build WASM, and run TypeScript bindings tests
