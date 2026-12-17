@@ -219,6 +219,10 @@ off requests in flight runs between workflows instead:
   `syncStart` uses it, because a start with another configuration replaces the
   running engine.
 
+From the moment either gets its turn until it ends, new workflows wait, so steady
+reads cannot hold it off and nothing starts only to be cut off. A workflow counts
+as in flight until its secret result, such as a session token, has been claimed.
+
 ### Adding a workflow
 
 1. Add a row with its policy in `remote_operations.rs` and map its spec to the

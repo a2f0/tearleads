@@ -252,3 +252,62 @@ describe("work that interrupts the engine", () => {
     ]);
   });
 });
+
+describe("work that starts while the engine is being interrupted", () => {
+  test("a read waits for a sync start that is already running", async () => {
+    const engine = syncingEngine();
+    const starting = Promise.withResolvers<void>();
+    const start = runEngineSyncStart(engine.client, () => starting.promise);
+    await Bun.sleep(5);
+    const read = listSessions(engine.client);
+    await Bun.sleep(20);
+    expect(engine.dispatched).toEqual([]);
+    starting.resolve();
+    await start;
+    await Bun.sleep(5);
+    engine.settle("listSessions");
+    await read;
+  });
+
+  test("steady reads cannot keep the device from going offline", async () => {
+    const engine = syncingEngine();
+    const first = listSessions(engine.client);
+    await Bun.sleep(5);
+    const dispatchedWhenOffline: string[][] = [];
+    const goingOffline = enqueueClientWorkflow(engine.client, async () => {
+      dispatchedWhenOffline.push([...engine.dispatched]);
+    });
+    await Bun.sleep(5);
+    // Arrives while going offline is waiting, so it waits in turn.
+    const second = listSessions(engine.client);
+    await Bun.sleep(5);
+    engine.settle("listSessions");
+    await Promise.all([first, goingOffline]);
+    expect(dispatchedWhenOffline).toEqual([["listSessions"]]);
+    await Bun.sleep(5);
+    engine.settle("listSessions");
+    await second;
+  });
+
+  test("an aborted caller never starts once interrupting work ends", async () => {
+    const engine = syncingEngine();
+    const offline = Promise.withResolvers<void>();
+    const goingOffline = enqueueClientWorkflow(
+      engine.client,
+      () => offline.promise,
+    );
+    await Bun.sleep(5);
+    const caller = new AbortController();
+    const read = runEngineRemoteAuthWorkflow(
+      engine.client,
+      { operation: "listSessions" },
+      { signal: caller.signal },
+    );
+    caller.abort();
+    await expect(read).rejects.toThrow("aborted");
+    offline.resolve();
+    await goingOffline;
+    await Bun.sleep(5);
+    expect(engine.dispatched).toEqual([]);
+  });
+});

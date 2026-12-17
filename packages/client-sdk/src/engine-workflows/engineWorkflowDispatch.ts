@@ -17,6 +17,7 @@ import {
   scheduleAbandonedSecretCleanup,
   waitForHttpSlotFree,
   wasDroppedByLogout,
+  wasDroppedWhileStarting,
   workflowDroppedError,
 } from "./engineRemoteWorkflowMatch";
 
@@ -58,6 +59,16 @@ export interface WorkflowDispatch<
   readonly timeoutMs?: number | undefined;
 }
 
+/** The ids this client's callers already took, shared by attempts that overlap. */
+function consumedRequestIdsOf(client: EngineClient): Set<number> {
+  let consumed = consumedRequestIdsByClient.get(client);
+  if (!consumed) {
+    consumed = new Set();
+    consumedRequestIdsByClient.set(client, consumed);
+  }
+  return consumed;
+}
+
 function abandonWorkflow(
   client: EngineClient,
   workflowId: number,
@@ -81,7 +92,7 @@ async function runWorkflowAttempt<
   timeoutMs: number,
 ): Promise<WorkflowOutcome<TResult, TLocal>> {
   const { claimToken, client, command, match, operationLabel, signal } = input;
-  const consumed = consumedRequestIdsByClient.get(client) ?? null;
+  const consumed = consumedRequestIdsOf(client);
   const bufferedStatuses: EngineWasmSyncStatus[] = [];
   let workflowId: number | null = null;
   let waiting: {
@@ -132,6 +143,9 @@ async function runWorkflowAttempt<
         : null) ??
       findMatchingBufferedResult(bufferedStatuses, startedId, consumed, match);
     if (early) return await accept(early);
+    if (wasDroppedWhileStarting(bufferedStatuses, startedId)) {
+      throw workflowDroppedError(operationLabel);
+    }
     const completed = await awaitWorkflowCompletion<TResult>({
       onAbandoned:
         startedId === null
@@ -170,9 +184,10 @@ export async function dispatchWorkflow<
       throw new Error(`Remote workflow '${operationLabel}' aborted.`);
     }
     try {
-      const attemptMs = Math.max(1, deadline - Date.now());
-      return await trackForegroundWork(client, () =>
-        runWorkflowAttempt(input, attemptMs),
+      return await trackForegroundWork(
+        client,
+        () => runWorkflowAttempt(input, Math.max(1, deadline - Date.now())),
+        signal,
       );
     } catch (error: unknown) {
       if (!isEngineSyncHttpBusyError(error) || Date.now() >= deadline) {

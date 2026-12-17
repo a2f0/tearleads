@@ -231,6 +231,25 @@ export function wasDroppedByLogout(
   );
 }
 
+/**
+ * Whether sync logged out, among the statuses that arrived before the engine's
+ * reply, after one of them had shown the workflow in flight. An earlier status
+ * may predate the workflow, so it proves nothing.
+ */
+export function wasDroppedWhileStarting(
+  statuses: ReadonlyArray<EngineWasmSyncStatus>,
+  workflowId: number | null,
+): boolean {
+  if (workflowId === null) return false;
+  const seen = statuses.findIndex((status) =>
+    isWorkflowInFlight(status, workflowId),
+  );
+  return (
+    seen >= 0 &&
+    statuses.slice(seen + 1).some((s) => wasDroppedByLogout(s, workflowId))
+  );
+}
+
 export function workflowDroppedError(
   operation: string,
 ): EngineRemoteWorkflowError {

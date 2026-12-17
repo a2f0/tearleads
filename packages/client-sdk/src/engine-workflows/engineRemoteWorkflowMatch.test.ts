@@ -5,7 +5,10 @@ import type {
 } from "@tearleads/core/engine-wasm";
 import type { EngineClient, EngineWorkflowPolicy } from "../engine";
 import { dispatchAndAwaitWorkflowResult } from "./engineRemoteWorkflow";
-import { waitForHttpSlotFree } from "./engineRemoteWorkflowMatch";
+import {
+  waitForHttpSlotFree,
+  wasDroppedWhileStarting,
+} from "./engineRemoteWorkflowMatch";
 
 const RENEWING = new Error("[sync_http_busy] the session is being renewed");
 
@@ -127,6 +130,27 @@ function scriptedClient(
   };
   return { client, emit };
 }
+
+describe("wasDroppedWhileStarting", () => {
+  const status = (lifecycle: string, ids: ReadonlyArray<number>) =>
+    ({
+      activeForegroundWorkflowIds: ids,
+      activeHttpRequestIds: ids,
+      lifecycle,
+    }) as unknown as EngineWasmSyncStatus;
+
+  test("sees a sign-out that followed the workflow's start", () => {
+    const statuses = [status("active", [4]), status("logged_out", [])];
+    expect(wasDroppedWhileStarting(statuses, 4)).toBe(true);
+    expect(wasDroppedWhileStarting(statuses, null)).toBe(false);
+  });
+
+  test("ignores a signed-out status from before the workflow", () => {
+    // A sign-in starts while signed out, and is then seen in flight.
+    const statuses = [status("logged_out", []), status("logged_out", [4])];
+    expect(wasDroppedWhileStarting(statuses, 4)).toBe(false);
+  });
+});
 
 describe("dispatchAndAwaitWorkflowResult", () => {
   test("takes a cached answer while background sync has a request in flight", async () => {

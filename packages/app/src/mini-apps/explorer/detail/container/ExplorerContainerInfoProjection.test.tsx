@@ -339,8 +339,10 @@ test("folded sync cursor rows keep the cursor and saved times", () => {
   }
 });
 
+const RENDER_SCOPE = {};
+
 /** Renders the panel's state over loads whose groups arrive on request. */
-function renderInfo() {
+function renderInfo(projection: OrganizationDirectoryAndGroups | null = null) {
   const info = containerInfo();
   const remoteInfo = info.remoteInfo as NonNullable<typeof info.remoteInfo>;
   const loads: Array<ReturnType<typeof Promise.withResolvers<Groups>>> = [];
@@ -355,6 +357,9 @@ function renderInfo() {
       useExplorerContainerInfo({
         containerId: "container-1",
         loadContainerInfo,
+        organizationReadModelProjection: projection,
+        organizationReadModelRevision: projection ? 1 : 0,
+        organizationReadModelScope: RENDER_SCOPE,
         reloadToken,
       }),
     { initialProps: { reloadToken: "rev-1" } },
@@ -409,4 +414,18 @@ test("a failed group load is reported beside the container info", async () => {
   await act(async () => loads[0]?.reject(new Error("groups unavailable")));
   expect(view.result.current.containerInfoError).toBe("groups unavailable");
   expect(view.result.current.containerInfo?.remoteInfo).toBeTruthy();
+});
+
+test("live group names outlast this load's names and its failure", async () => {
+  for (const settle of ["resolve", "reject"] as const) {
+    const { groupNames, loads, view } = renderInfo(readModel());
+    await waitFor(() => expect(groupNames()).toEqual(["Admins", "Authors"]));
+    await act(async () => {
+      if (settle === "resolve") loads[0]?.resolve([group("group-9", "Old")]);
+      else loads[0]?.reject(new Error("groups unavailable"));
+    });
+    expect(groupNames()).toEqual(["Admins", "Authors"]);
+    expect(view.result.current.containerInfoError).toBeNull();
+    cleanup();
+  }
 });

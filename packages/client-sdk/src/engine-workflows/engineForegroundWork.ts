@@ -1,44 +1,74 @@
 import type { EngineClient } from "../engine";
 import { createClientQueue, raceWithAbort } from "./engineClientQueue";
 
-const inFlightByClient = new WeakMap<EngineClient, Set<Promise<unknown>>>();
+interface ForegroundWork {
+  /** Attempts at workflows, and interrupting work, that have begun. */
+  readonly inFlight: Set<Promise<unknown>>;
+  /** Settles once no interrupting work is waiting or running. */
+  interrupting: Promise<void> | null;
+}
+
+const workByClient = new WeakMap<EngineClient, ForegroundWork>();
 const enqueueStart = createClientQueue();
+
+function workOf(client: EngineClient): ForegroundWork {
+  let work = workByClient.get(client);
+  if (!work) {
+    work = { inFlight: new Set(), interrupting: null };
+    workByClient.set(client, work);
+  }
+  return work;
+}
 
 /**
  * Runs one attempt at a workflow, counting it as in flight until it ends. A
- * caller that was refused and waits to try again is not in flight.
+ * caller that was refused and waits to try again is not in flight. The attempt
+ * begins only once no interrupting work is waiting or running, because that work
+ * would cut it off.
  */
-export function trackForegroundWork<T>(
+export async function trackForegroundWork<T>(
   client: EngineClient,
   attempt: () => Promise<T>,
+  signal?: AbortSignal | undefined,
 ): Promise<T> {
-  const inFlight = inFlightByClient.get(client) ?? new Set();
-  inFlightByClient.set(client, inFlight);
+  const work = workOf(client);
+  while (work.interrupting) {
+    await raceWithAbort(work.interrupting, signal);
+  }
+  // Nothing may be awaited between the check above and this.
   const running = attempt().finally(() => {
-    inFlight.delete(running);
+    work.inFlight.delete(running);
   });
-  inFlight.add(running);
+  work.inFlight.add(running);
   return running;
 }
 
 /**
- * Runs `work` that would cut off requests in flight once this client has none,
- * and counts it as in flight, so that two such pieces of work never overlap.
+ * Runs `work` that would cut off requests in flight, once this client has none.
+ * New attempts wait from the moment this is called, so steady reads cannot hold
+ * it off, and two such pieces of work take turns.
  */
 export async function interruptWhenSettled<T>(
   client: EngineClient,
   work: () => Promise<T>,
   signal?: AbortSignal | undefined,
 ): Promise<T> {
-  for (
-    let inFlight = inFlightByClient.get(client);
-    inFlight && inFlight.size > 0;
-    inFlight = inFlightByClient.get(client)
-  ) {
-    await raceWithAbort(Promise.allSettled(inFlight), signal);
+  const state = workOf(client);
+  const previous = state.interrupting;
+  const done = Promise.withResolvers<void>();
+  const barrier = (previous ?? Promise.resolve()).then(() => done.promise);
+  state.interrupting = barrier;
+  try {
+    if (previous) await raceWithAbort(previous, signal);
+    while (state.inFlight.size > 0) {
+      await raceWithAbort(Promise.allSettled(state.inFlight), signal);
+    }
+    if (signal?.aborted) throw new Error("Remote engine workflow aborted.");
+    return await work();
+  } finally {
+    done.resolve();
+    if (state.interrupting === barrier) state.interrupting = null;
   }
-  // Nothing may be awaited between the check above and this.
-  return trackForegroundWork(client, work);
 }
 
 /**
