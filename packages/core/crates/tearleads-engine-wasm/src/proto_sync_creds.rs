@@ -1,6 +1,8 @@
 //! Protobuf credential decoders for `EngineSyncService` (`SyncInstallCredentials`,
 //! `UnwrapContainerKeks`).
 
+use std::collections::HashMap;
+
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
@@ -82,7 +84,18 @@ fn decode_author_proto(
     }))
 }
 
-fn decode_user_targets_proto(
+pub(crate) fn decode_explicit_author_proto(
+    author: Option<&SyncAuthorCredentials>,
+) -> Result<ContainerMutationAuthor, EngineProtoError> {
+    match decode_author_proto(author)? {
+        SyncAuthorInputCore::Explicit(explicit) => Ok(explicit),
+        SyncAuthorInputCore::Enrolled { .. } => Err(EngineProtoError::invalid_argument(
+            "author.useEnrolledDeviceSigner is not supported for this operation",
+        )),
+    }
+}
+
+pub(crate) fn decode_user_targets_proto(
     items: &[SyncUserEncryptionTarget],
 ) -> Result<StringMap<UserEncryptionTarget>, EngineProtoError> {
     let mut out = StringMap::new();
@@ -119,53 +132,54 @@ fn validate_member_user_ids(ids: &[String]) -> Result<Vec<String>, EngineProtoEr
     Ok(out)
 }
 
-fn decode_group_policies_proto(
+pub(crate) fn decode_group_policy_ref_proto(
+    item: &SyncGroupPrincipalPolicy,
+) -> Result<GroupPrincipalPolicyRef, EngineProtoError> {
+    let principal_id = require_non_empty(&item.principal_id, "principalId")?.to_owned();
+    let state_hash = require_non_empty(&item.state_hash, "stateHash")?.to_owned();
+    let key_fingerprint = require_non_empty(&item.key_fingerprint, "keyFingerprint")?.to_owned();
+    if item.encapsulation_public_key.is_empty() {
+        return Err(EngineProtoError::invalid_argument(
+            "groupPolicy 'encapsulationPublicKey' must not be empty",
+        ));
+    }
+    let mut historical_heads = Vec::with_capacity(item.historical_heads.len());
+    for h in &item.historical_heads {
+        historical_heads.push(HistoricalGroupPrincipalHead {
+            version: h.version,
+            key_epoch: h.key_epoch,
+            state_hash: require_non_empty(&h.state_hash, "stateHash")?.to_owned(),
+            key_fingerprint: require_non_empty(&h.key_fingerprint, "keyFingerprint")?.to_owned(),
+            member_user_ids: validate_member_user_ids(&h.member_user_ids)?,
+        });
+    }
+    let member_user_ids = validate_member_user_ids(&item.member_user_ids)?;
+    Ok(GroupPrincipalPolicyRef {
+        principal_id,
+        version: item.version,
+        key_epoch: item.key_epoch,
+        state_hash,
+        key_fingerprint,
+        encapsulation_public_key_b64: tearleads_core::keying::base64::encode_canonical_base64(
+            &item.encapsulation_public_key,
+        ),
+        member_user_ids,
+        historical_heads,
+    })
+}
+
+pub(crate) fn decode_group_policies_proto(
     items: &[SyncGroupPrincipalPolicy],
 ) -> Result<StringMap<GroupPrincipalPolicyRef>, EngineProtoError> {
     let mut out = StringMap::new();
     for item in items {
-        let principal_id = require_non_empty(&item.principal_id, "principalId")?.to_owned();
-        let state_hash = require_non_empty(&item.state_hash, "stateHash")?.to_owned();
-        let key_fingerprint =
-            require_non_empty(&item.key_fingerprint, "keyFingerprint")?.to_owned();
-        if item.encapsulation_public_key.is_empty() {
-            return Err(EngineProtoError::invalid_argument(
-                "groupPolicy 'encapsulationPublicKey' must not be empty",
-            ));
-        }
-        let mut historical_heads = Vec::with_capacity(item.historical_heads.len());
-        for h in &item.historical_heads {
-            historical_heads.push(HistoricalGroupPrincipalHead {
-                version: h.version,
-                key_epoch: h.key_epoch,
-                state_hash: require_non_empty(&h.state_hash, "stateHash")?.to_owned(),
-                key_fingerprint: require_non_empty(&h.key_fingerprint, "keyFingerprint")?
-                    .to_owned(),
-                member_user_ids: validate_member_user_ids(&h.member_user_ids)?,
-            });
-        }
-        let member_user_ids = validate_member_user_ids(&item.member_user_ids)?;
-        out.insert(
-            principal_id.clone(),
-            GroupPrincipalPolicyRef {
-                principal_id,
-                version: item.version,
-                key_epoch: item.key_epoch,
-                state_hash,
-                key_fingerprint,
-                encapsulation_public_key_b64:
-                    tearleads_core::keying::base64::encode_canonical_base64(
-                        &item.encapsulation_public_key,
-                    ),
-                member_user_ids,
-                historical_heads,
-            },
-        );
+        let policy = decode_group_policy_ref_proto(item)?;
+        out.insert(policy.principal_id.clone(), policy);
     }
     Ok(out)
 }
 
-fn decode_signer_public_keys_proto(
+pub(crate) fn decode_signer_public_keys_proto(
     items: &[SyncTrustedSignerPublicKey],
 ) -> Result<WriterKeyMap, EngineProtoError> {
     let mut out = WriterKeyMap::new();
@@ -186,13 +200,11 @@ fn decode_signer_public_keys_proto(
     Ok(out)
 }
 
-pub(crate) fn decode_install_credentials_request(
-    request: &SyncInstallCredentialsRequest,
-) -> Result<SyncInstallCredentialsCoreInput, EngineProtoError> {
-    let runtime_peer_seed =
-        require_non_empty(&request.runtime_peer_seed, "runtimePeerSeed")?.to_owned();
+pub(crate) fn decode_known_keks_proto<S: std::hash::BuildHasher>(
+    entries: &HashMap<String, Vec<u8>, S>,
+) -> Result<StringMap<Zeroizing<[u8; 32]>>, EngineProtoError> {
     let mut known_keks = StringMap::new();
-    for (epoch_id, bytes) in &request.known_keks {
+    for (epoch_id, bytes) in entries {
         let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
             EngineProtoError::invalid_argument(format!(
                 "knownKeks['{epoch_id}'] must be exactly 32 bytes"
@@ -200,13 +212,21 @@ pub(crate) fn decode_install_credentials_request(
         })?;
         known_keks.insert(epoch_id.clone(), Zeroizing::new(arr));
     }
+    Ok(known_keks)
+}
+
+pub(crate) fn decode_install_credentials_request(
+    request: &SyncInstallCredentialsRequest,
+) -> Result<SyncInstallCredentialsCoreInput, EngineProtoError> {
+    let runtime_peer_seed =
+        require_non_empty(&request.runtime_peer_seed, "runtimePeerSeed")?.to_owned();
     Ok(SyncInstallCredentialsCoreInput {
         author: decode_author_proto(request.author.as_ref())?,
         caller_keys: decode_caller_keys_proto(request.caller_keys.as_ref()),
         user_targets: decode_user_targets_proto(&request.user_targets)?,
         group_policies: decode_group_policies_proto(&request.group_policies)?,
         signer_public_keys: decode_signer_public_keys_proto(&request.signer_public_keys)?,
-        known_keks,
+        known_keks: decode_known_keks_proto(&request.known_keks)?,
         runtime_peer_seed,
     })
 }

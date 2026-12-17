@@ -25,12 +25,12 @@ use crate::commands_remote_recover_attachments::RecoverDetachedAttachmentsOpStat
 use crate::commands_remote_root::RootAdminSpec;
 use crate::commands_remote_verify_history::VerifyDocumentHistoryOpState;
 use crate::commands_verified_read::VerifiedReadOpState;
-#[cfg(test)]
-pub(crate) use crate::remote_tape_codec::opt_bool_tri;
 pub(crate) use crate::remote_tape_codec::{
     encode_diverged_result, encode_remote_workflow_result, encode_remote_workflow_result_flagged,
-    encode_sync_error_payload, opt_u32, push_invalidation_effect, req_b64_bytes, req_b64_secret,
+    encode_sync_error_payload, push_invalidation_effect, req_b64_bytes, req_b64_secret,
 };
+#[cfg(test)]
+pub(crate) use crate::remote_tape_codec::{opt_bool_tri, opt_u32};
 
 /// Hard upper bound on HTTP round-trips for a single tape-driven remote workflow.
 pub(crate) const MAX_REMOTE_WORKFLOW_STEPS: usize = 64;

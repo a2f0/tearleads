@@ -17,15 +17,21 @@ use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead,
 };
 
+#[cfg(test)]
 use crate::commands::req_str;
 use crate::commands_remote_containers::merge_caller_keys;
+#[cfg(test)]
 use crate::commands_remote_containers_parse::parse_caller_keys;
+#[cfg(test)]
 use crate::commands_remote_org_groups_parse::req_u64_field;
+#[cfg(test)]
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 pub(crate) use crate::commands_remote_org_policy_persist::persist_committed_group_policy_bundles;
 use crate::host_bridge::{EngineHostCallbacks, HostRng};
+#[cfg(test)]
 use crate::remote_tape::req_b64_bytes;
 
+#[cfg(test)]
 pub(crate) fn parse_rewrap_envelopes_spec(
     params: &Value,
 ) -> Result<OrgWorkflowSpec, (&'static str, String)> {

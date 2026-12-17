@@ -6,6 +6,7 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_engine::blobs::PureRustBulkCrypto;
+#[cfg(test)]
 use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::step_doc_verify::VerifyDocumentHistoryStepMachine;
@@ -13,6 +14,7 @@ use tearleads_engine::sync::step_http::{
     ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
 };
 
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::remote_tape::{
@@ -32,10 +34,12 @@ pub(crate) struct VerifyDocumentHistoryOpState {
 }
 
 impl WasmSyncRuntime {
-    pub(crate) fn start_verify_document_history<H: EngineHostCallbacks>(
+    pub(crate) fn start_verify_document_history_core<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        params: &Value,
+        local_id: String,
+        document_id: String,
+        app_kind: String,
     ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
         self.take_remote_read_slot(FOREGROUND_READ, host.now_ms())?;
         if self.executor.is_none() {
@@ -44,11 +48,6 @@ impl WasmSyncRuntime {
                 "verifyDocumentHistory requires installed sync credentials",
             ));
         }
-        let local_id = req_str(params, "localId")?.to_owned();
-        let document_id = req_str(params, "documentId")?.to_owned();
-        let app_kind = opt_str(params, "appKind")?
-            .unwrap_or(DOCUMENTS_APP_KIND)
-            .to_owned();
         let workflow_id = self.driver.alloc_request_id();
         let session_user_id = self.engine.session().map(|s| s.user_id.clone());
         let mut st = VerifyDocumentHistoryOpState {
@@ -89,6 +88,20 @@ impl WasmSyncRuntime {
                 Ok((Vec::new(), Some(wf)))
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_verify_document_history<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        params: &Value,
+    ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
+        let local_id = req_str(params, "localId")?.to_owned();
+        let document_id = req_str(params, "documentId")?.to_owned();
+        let app_kind = opt_str(params, "appKind")?
+            .unwrap_or(DOCUMENTS_APP_KIND)
+            .to_owned();
+        self.start_verify_document_history_core(host, local_id, document_id, app_kind)
     }
 
     pub(crate) fn deliver_verify_document_history<H: EngineHostCallbacks>(

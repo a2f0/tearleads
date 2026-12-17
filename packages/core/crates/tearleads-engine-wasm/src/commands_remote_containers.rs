@@ -17,8 +17,10 @@ use tearleads_engine::sync::mutations::{
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::warm_missing_projection_device_signers;
 
+#[cfg(test)]
+pub(crate) use crate::commands_remote_containers_parse::parse_container_mutation_spec;
 pub(crate) use crate::commands_remote_containers_parse::{
-    ContainerMutationOp, ContainerMutationSpec, OwnedShareRecipient, parse_container_mutation_spec,
+    ContainerMutationOp, ContainerMutationSpec, OwnedShareRecipient,
 };
 use crate::commands_remote_containers_rotate::{
     encode_mutation_ack, execute_move, execute_rekey_or_revoke,

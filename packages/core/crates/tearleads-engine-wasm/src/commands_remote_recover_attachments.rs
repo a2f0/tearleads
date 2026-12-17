@@ -16,6 +16,7 @@ use tearleads_engine::sync::step_http::{
     ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
 };
 
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::remote_tape::{
@@ -27,7 +28,7 @@ use crate::sync_effects::MAX_SYNC_HTTP_BLOB_BODY_BYTES;
 use crate::sync_http_slots::EXCLUSIVE_WORKFLOW;
 use crate::sync_runtime::WasmSyncRuntime;
 
-const MAX_RECOVER_TARGETS_PER_CALL: usize = 256;
+pub(crate) const MAX_RECOVER_TARGETS_PER_CALL: usize = 256;
 const RECOVER_INVALIDATION_SLICES: [&str; 4] = [
     "explorer",
     "document-session",
@@ -46,6 +47,7 @@ pub(crate) struct RecoverDetachedAttachmentsOpState {
     pub(crate) machine: RecoverDetachedAttachmentsStepMachine,
 }
 
+#[cfg(test)]
 fn parse_recover_targets(
     params: &Value,
 ) -> Result<Vec<RecoverDetachedTargetSlot>, (&'static str, String)> {
@@ -115,11 +117,13 @@ fn encode_recover_result(res: &RecoverDetachedAttachmentsResult) -> Value {
 }
 
 impl WasmSyncRuntime {
-    pub(crate) fn start_recover_detached_attachments<H: EngineHostCallbacks>(
+    pub(crate) fn start_recover_detached_attachments_core<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         blob_encryption: Option<&InstalledBlobEncryption>,
-        params: &Value,
+        local_id: String,
+        document_id: String,
+        targets: Vec<RecoverDetachedTargetSlot>,
     ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
         self.ensure_remote_session(true)?;
         if self.executor.is_none() {
@@ -134,9 +138,6 @@ impl WasmSyncRuntime {
                 "recoverDetachedAttachments requires an installed blob encryption key; call installBlobKey first",
             ));
         }
-        let local_id = req_str(params, "localId")?.to_owned();
-        let document_id = req_str(params, "documentId")?.to_owned();
-        let targets = parse_recover_targets(params)?;
         self.take_foreground_slot(EXCLUSIVE_WORKFLOW, true, host.now_ms())?;
         let workflow_id = self.driver.alloc_request_id();
         let session_user_id = self.engine.session().map(|s| s.user_id.clone());
@@ -189,6 +190,25 @@ impl WasmSyncRuntime {
                 Ok((Vec::new(), Some(wf)))
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_recover_detached_attachments<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        params: &Value,
+    ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
+        let local_id = req_str(params, "localId")?.to_owned();
+        let document_id = req_str(params, "documentId")?.to_owned();
+        let targets = parse_recover_targets(params)?;
+        self.start_recover_detached_attachments_core(
+            host,
+            blob_encryption,
+            local_id,
+            document_id,
+            targets,
+        )
     }
 
     pub(crate) fn deliver_recover_detached_attachments<H: EngineHostCallbacks>(

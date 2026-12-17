@@ -4,18 +4,26 @@
 //! `setRosterTwoFactorRequired`, `loadPolicyHistory`, `importVerifiedUser`).
 
 use serde_json::Value;
+#[cfg(test)]
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+#[cfg(test)]
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::org_leave::OrganizationLeaveMembersHead;
+#[cfg(test)]
 use tearleads_engine::sync::hex_lower;
+#[cfg(test)]
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 
+#[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
+use crate::commands_remote_org_groups_parse::OwnedPrincipalSigner;
+#[cfg(test)]
 use crate::commands_remote_org_groups_parse::{
-    OwnedPrincipalSigner, parse_head_ref, parse_org_group_spec, parse_owned_signer, req_obj_field,
-    req_u64_field,
+    parse_head_ref, parse_org_group_spec, parse_owned_signer, req_obj_field, req_u64_field,
 };
+#[cfg(test)]
 use crate::commands_remote_org_local::OrgWorkflowSpec;
+#[cfg(test)]
 use crate::remote_tape::req_b64_bytes;
 
 pub(crate) enum LeaveOrgPayload {
@@ -33,6 +41,7 @@ pub(crate) struct OwnedRetirementPin {
     pub(crate) policy_state_hash: String,
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_extended_org_workflow_spec(
     operation: &str,
@@ -139,6 +148,7 @@ pub(crate) fn parse_extended_org_workflow_spec(
     }
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_import_verified_user(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
     let prov_raw = opt_str(params, "provenance")?.unwrap_or("observed");
@@ -165,6 +175,7 @@ fn parse_import_verified_user(params: &Value) -> Result<OrgWorkflowSpec, (&'stat
     })
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
     let finalize_replacement = opt_bool(params, "finalizeReplacement", false)?;
@@ -210,6 +221,7 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
     })
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
     let organization_id = req_str(params, "organizationId")?.to_owned();
@@ -236,6 +248,7 @@ fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, Str
     })
 }
 
+#[cfg(test)]
 pub(crate) fn parse_policy_signers_array(
     signers_arr: &[Value],
 ) -> Result<Vec<PrincipalPolicySignerKey>, (&'static str, String)> {
@@ -268,6 +281,7 @@ pub(crate) fn parse_policy_signers_array(
     Ok(signers)
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
     let signers_arr = params

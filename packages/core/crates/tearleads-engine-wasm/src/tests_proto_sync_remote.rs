@@ -432,16 +432,12 @@ fn remote_service_workflows_claim_and_seed_refusals() -> TestRes<()> {
 
     h.expect_err(
         &remote_rpc("RemoteContainerMutation"),
-        &RemoteContainerMutationRequest {
-            params_json: "[]".to_owned(),
-        },
+        &RemoteContainerMutationRequest::default(),
         ErrorCode::InvalidArgument,
     )?;
     h.expect_err(
         &remote_rpc("RemoteOrgWorkflow"),
-        &RemoteOrgWorkflowRequest {
-            params_json: "{}".to_owned(),
-        },
+        &RemoteOrgWorkflowRequest::default(),
         ErrorCode::InvalidArgument,
     )?;
 

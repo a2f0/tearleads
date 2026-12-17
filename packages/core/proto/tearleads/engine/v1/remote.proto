@@ -4,6 +4,8 @@ package tearleads.engine.v1;
 
 import "tearleads/core/v1/rpc.proto";
 import "tearleads/engine/v1/blobs.proto";
+import "tearleads/engine/v1/remote_types.proto";
+import "tearleads/engine/v1/sync.proto";
 import "tearleads/engine/v1/sync_types.proto";
 
 // Step-driven remote workflows, one-shot sensitive workflow result claims,
@@ -20,12 +22,89 @@ service EngineRemoteWorkflowService {
   rpc SeedVerifyLocal(SeedVerifyLocalRequest) returns (SeedVerifyLocalResponse);
 }
 
+enum RemoteContainerMutationOperation {
+  REMOTE_CONTAINER_MUTATION_OPERATION_UNSPECIFIED = 0;
+  REMOTE_CONTAINER_MUTATION_OPERATION_CREATE = 1;
+  REMOTE_CONTAINER_MUTATION_OPERATION_SHARE = 2;
+  REMOTE_CONTAINER_MUTATION_OPERATION_MOVE = 3;
+  REMOTE_CONTAINER_MUTATION_OPERATION_REKEY = 4;
+  REMOTE_CONTAINER_MUTATION_OPERATION_REVOKE = 5;
+  REMOTE_CONTAINER_MUTATION_OPERATION_VERIFY_DOCUMENT_HISTORY = 6;
+  REMOTE_CONTAINER_MUTATION_OPERATION_RECOVER_DETACHED_ATTACHMENTS = 7;
+}
+
+enum RemoteShareRecipientKind {
+  REMOTE_SHARE_RECIPIENT_KIND_UNSPECIFIED = 0;
+  REMOTE_SHARE_RECIPIENT_KIND_USER = 1;
+  REMOTE_SHARE_RECIPIENT_KIND_GROUP = 2;
+}
+
+message RemoteShareRecipient {
+  RemoteShareRecipientKind kind = 1;
+  // User ID when kind is USER; principal group ID when kind is GROUP.
+  string subject_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string access_level = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteInitialGroupGrant {
+  string principal_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string access_level = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteKekKeyringEntry {
+  string container_key_epoch_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  // Raw 32-byte KEK key material (zeroized on drop).
+  bytes key_material = 2 [(tearleads.core.v1.zeroize) = true];
+}
+
+message RemoteDetachedAttachmentTarget {
+  string slot_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string name = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string mime_type = 3 [(tearleads.core.v1.require_well_formed) = true];
+  uint64 byte_length = 4;
+  string content_sha256 = 5 [(tearleads.core.v1.require_well_formed) = true];
+}
+
 message RemoteContainerMutationRequest {
-  // Compact JSON-encoded container mutation workflow input (zeroized on drop).
-  string params_json = 1 [
+  reserved 1;
+  reserved "params_json";
+  RemoteContainerMutationOperation operation = 2;
+  optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string claim_token = 4 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
+  // Shared author & unwrap context for create/share/move/rekey/revoke.
+  optional SyncAuthorCredentials author = 5;
+  optional SyncCallerUnwrapKeys caller_keys = 6;
+  repeated SyncUserEncryptionTarget user_targets = 7;
+  repeated SyncGroupPrincipalPolicy group_policies = 8;
+  repeated SyncTrustedSignerPublicKey signer_public_keys = 9;
+  map<string, bytes> known_keks = 10 [(tearleads.core.v1.zeroize) = true];
+  // Opaque server-signed ContainerWriterProjectionResponse wire JSON objects
+  // preserved verbatim for cryptographic verification without lossy re-encoding.
+  optional string parent_projection_json = 11 [(tearleads.core.v1.require_well_formed) = true];
+  optional string projection_json = 12 [(tearleads.core.v1.require_well_formed) = true];
+  optional string source_projection_json = 13 [(tearleads.core.v1.require_well_formed) = true];
+  optional string dest_projection_json = 14 [(tearleads.core.v1.require_well_formed) = true];
+  optional string container_id = 15 [(tearleads.core.v1.require_well_formed) = true];
+  optional string metadata_document_id = 16 [(tearleads.core.v1.require_well_formed) = true];
+  optional string system_slot = 17 [(tearleads.core.v1.require_well_formed) = true];
+  repeated RemoteInitialGroupGrant initial_group_grants = 18;
+  optional RemoteShareRecipient recipient = 19;
+  optional string read_model_cursor = 20 [(tearleads.core.v1.require_well_formed) = true];
+  optional string destination_parent_id = 21 [(tearleads.core.v1.require_well_formed) = true];
+  bool adopt_applied_move = 22;
+  repeated RemoteKekKeyringEntry keyring_entries_override = 23;
+  // Distinguishes an explicit empty override list from omitted default behavior.
+  bool has_keyring_entries_override = 24;
+  optional string subject_type = 25 [(tearleads.core.v1.require_well_formed) = true];
+  optional string subject_id = 26 [(tearleads.core.v1.require_well_formed) = true];
+  // `verifyDocumentHistory` and `recoverDetachedAttachments` fields.
+  optional string local_id = 27 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_id = 28 [(tearleads.core.v1.require_well_formed) = true];
+  optional string app_kind = 29 [(tearleads.core.v1.require_well_formed) = true];
+  repeated RemoteDetachedAttachmentTarget attachments = 30;
 }
 
 message RemoteContainerMutationResponse {
@@ -59,64 +138,6 @@ enum RemoteAuthWorkflowOperation {
   REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_REGENERATE_RECOVERY_CODES = 23;
   REMOTE_AUTH_WORKFLOW_OPERATION_LIST_SESSIONS = 24;
   REMOTE_AUTH_WORKFLOW_OPERATION_REVOKE_SESSION = 25;
-}
-
-enum RemoteTwoFactorMethod {
-  REMOTE_TWO_FACTOR_METHOD_UNSPECIFIED = 0;
-  REMOTE_TWO_FACTOR_METHOD_TOTP = 1;
-  REMOTE_TWO_FACTOR_METHOD_RECOVERY_CODE = 2;
-}
-
-enum RemoteDevicePlatform {
-  REMOTE_DEVICE_PLATFORM_UNSPECIFIED = 0;
-  REMOTE_DEVICE_PLATFORM_ANDROID = 1;
-  REMOTE_DEVICE_PLATFORM_CLI = 2;
-  REMOTE_DEVICE_PLATFORM_DESKTOP = 3;
-  REMOTE_DEVICE_PLATFORM_IOS = 4;
-  REMOTE_DEVICE_PLATFORM_WEB = 5;
-}
-
-enum RemoteDeviceActorKind {
-  REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED = 0;
-  REMOTE_DEVICE_ACTOR_KIND_ROOT = 1;
-  REMOTE_DEVICE_ACTOR_KIND_DEVICE = 2;
-  REMOTE_DEVICE_ACTOR_KIND_ENROLLED_DEVICE = 3;
-}
-
-message RemoteRootKeys {
-  bytes signing_public_key = 1;
-  bytes signing_secret_key = 2 [(tearleads.core.v1.zeroize) = true];
-  bytes recovery_public_key = 3;
-  bytes recovery_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
-}
-
-message RemoteDeviceDescriptor {
-  RemoteDevicePlatform platform = 1;
-  optional string os = 2 [(tearleads.core.v1.require_well_formed) = true];
-}
-
-message RemoteDeviceActor {
-  RemoteDeviceActorKind kind = 1;
-  optional RemoteRootKeys root_keys = 2;
-  optional string device_id = 3 [(tearleads.core.v1.require_well_formed) = true];
-  optional bytes signing_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
-  optional bytes encapsulation_secret_key = 5 [(tearleads.core.v1.zeroize) = true];
-}
-
-message RemoteTwoFactorInput {
-  string code = 1 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
-  RemoteTwoFactorMethod method = 2;
-  bool remember_device = 3;
-  bool single_use_device_token = 4;
-}
-
-message RemoteProvisionedSystemContainer {
-  string slot_namespace = 1 [(tearleads.core.v1.require_well_formed) = true];
-  string name = 2 [(tearleads.core.v1.require_well_formed) = true];
-  optional string icon = 3 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteAuthWorkflowRequest {
@@ -184,18 +205,6 @@ message RemoteAuthWorkflowRequest {
 }
 
 message RemoteAuthWorkflowResponse {
-  SyncStatus status = 1;
-}
-
-message RemoteOrgWorkflowRequest {
-  // Compact JSON-encoded organization workflow input (zeroized on drop).
-  string params_json = 1 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
-}
-
-message RemoteOrgWorkflowResponse {
   SyncStatus status = 1;
 }
 

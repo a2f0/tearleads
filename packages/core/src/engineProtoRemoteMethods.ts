@@ -5,6 +5,7 @@ import type {
 } from "./engineProtoClients";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import { buildRemoteAuthWorkflowRequest } from "./engineProtoRemoteAuthMappers";
+import { buildRemoteContainerMutationRequest } from "./engineProtoRemoteContainerMappers";
 import {
   buildRemoteRootAdminRequest,
   buildSeedLocalContinuityRequest,
@@ -15,11 +16,16 @@ import {
   mapSeedVerifyLocalResponse,
   mapTakeRemoteWorkflowResultResponse,
 } from "./engineProtoRemoteMappers";
+import { buildRemoteOrgWorkflowRequest } from "./engineProtoRemoteOrgMappers";
 import {
   requireProtoSyncStatus,
   zeroizeBuffers,
 } from "./engineProtoSyncMappers";
-import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
+import type {
+  EngineWasmSyncMethods,
+  EngineWasmSyncStatus,
+} from "./engineWasmSyncTypes";
+import type { SyncStatus } from "./generated/tearleads/engine/v1/sync_types_pb";
 import type { AsyncifyMethods } from "./transport";
 
 export type EngineProtoRemoteMethodKey =
@@ -36,77 +42,108 @@ type AllRemoteMethods = EngineDomainMethods & EngineWasmSyncMethods;
 type RemoteProtoMethods = Pick<AllRemoteMethods, EngineProtoRemoteMethodKey>;
 type AsyncRemoteProtoMethods = AsyncifyMethods<RemoteProtoMethods>;
 
+interface SecretBuiltRequest<TReq> {
+  readonly request: TReq;
+  readonly secrets: Uint8Array[];
+}
+
+function callWithZeroizedSecrets<TReq, TOut>(
+  built: SecretBuiltRequest<TReq>,
+  run: (request: TReq) => TOut,
+): TOut {
+  try {
+    return run(built.request);
+  } finally {
+    zeroizeBuffers(built.secrets);
+  }
+}
+
+async function callAsyncWithZeroizedSecrets<TReq, TOut>(
+  built: SecretBuiltRequest<TReq>,
+  run: (request: TReq) => Promise<TOut>,
+): Promise<TOut> {
+  try {
+    return await run(built.request);
+  } finally {
+    zeroizeBuffers(built.secrets);
+  }
+}
+
+function requireRemoteStatus(
+  res: { readonly status?: SyncStatus | undefined },
+  method: string,
+): EngineWasmSyncStatus {
+  return requireProtoSyncStatus(
+    res.status,
+    method,
+    "EngineRemoteWorkflowService",
+  );
+}
+
 export function createRemoteProtoMethods(
   clients: EngineProtoClients,
 ): RemoteProtoMethods {
   return {
     remoteAuthWorkflow(input) {
-      const { request, secrets } = buildRemoteAuthWorkflowRequest(input);
-      try {
-        return requireProtoSyncStatus(
-          clients.remote.remoteAuthWorkflow(request).status,
-          "RemoteAuthWorkflow",
-          "EngineRemoteWorkflowService",
-        );
-      } finally {
-        zeroizeBuffers(secrets);
-      }
+      return callWithZeroizedSecrets(
+        buildRemoteAuthWorkflowRequest(input),
+        (req) =>
+          requireRemoteStatus(
+            clients.remote.remoteAuthWorkflow(req),
+            "RemoteAuthWorkflow",
+          ),
+      );
     },
     remoteContainerMutation(input) {
-      return requireProtoSyncStatus(
-        clients.remote.remoteContainerMutation({
-          paramsJson: JSON.stringify(input),
-        }).status,
-        "RemoteContainerMutation",
-        "EngineRemoteWorkflowService",
+      return callWithZeroizedSecrets(
+        buildRemoteContainerMutationRequest(input),
+        (req) =>
+          requireRemoteStatus(
+            clients.remote.remoteContainerMutation(req),
+            "RemoteContainerMutation",
+          ),
       );
     },
     remoteOrgWorkflow(input) {
-      return requireProtoSyncStatus(
-        clients.remote.remoteOrgWorkflow({
-          paramsJson: JSON.stringify(input),
-        }).status,
-        "RemoteOrgWorkflow",
-        "EngineRemoteWorkflowService",
+      return callWithZeroizedSecrets(
+        buildRemoteOrgWorkflowRequest(input),
+        (req) =>
+          requireRemoteStatus(
+            clients.remote.remoteOrgWorkflow(req),
+            "RemoteOrgWorkflow",
+          ),
       );
     },
     remoteRootAdmin(input) {
-      return requireProtoSyncStatus(
-        clients.remote.remoteRootAdmin(buildRemoteRootAdminRequest(input))
-          .status,
+      return requireRemoteStatus(
+        clients.remote.remoteRootAdmin(buildRemoteRootAdminRequest(input)),
         "RemoteRootAdmin",
-        "EngineRemoteWorkflowService",
       );
     },
     seedLocalContinuity(params) {
-      const { request, secrets } = buildSeedLocalContinuityRequest(params);
-      try {
-        return mapSeedLocalContinuityResponse(
-          clients.remote.seedLocalContinuity(request),
-        );
-      } finally {
-        zeroizeBuffers(secrets);
-      }
+      return callWithZeroizedSecrets(
+        buildSeedLocalContinuityRequest(params),
+        (req) =>
+          mapSeedLocalContinuityResponse(
+            clients.remote.seedLocalContinuity(req),
+          ),
+      );
     },
     seedLocalSyncRefusals(params) {
-      const { request, secrets } = buildSeedLocalSyncRefusalsRequest(params);
-      try {
-        return mapSeedLocalSyncRefusalsResponse(
-          clients.remote.seedLocalSyncRefusals(request),
-        );
-      } finally {
-        zeroizeBuffers(secrets);
-      }
+      return callWithZeroizedSecrets(
+        buildSeedLocalSyncRefusalsRequest(params),
+        (req) =>
+          mapSeedLocalSyncRefusalsResponse(
+            clients.remote.seedLocalSyncRefusals(req),
+          ),
+      );
     },
     seedVerifyLocal(params) {
-      const { request, secrets } = buildSeedVerifyLocalRequest(params);
-      try {
-        return mapSeedVerifyLocalResponse(
-          clients.remote.seedVerifyLocal(request),
-        );
-      } finally {
-        zeroizeBuffers(secrets);
-      }
+      return callWithZeroizedSecrets(
+        buildSeedVerifyLocalRequest(params),
+        (req) =>
+          mapSeedVerifyLocalResponse(clients.remote.seedVerifyLocal(req)),
+      );
     },
     takeRemoteWorkflowResult(workflowId, claimToken) {
       return mapTakeRemoteWorkflowResultResponse(
@@ -123,78 +160,68 @@ export function createAsyncRemoteProtoMethods(
   clients: AsyncEngineProtoClients,
 ): AsyncRemoteProtoMethods {
   return {
-    async remoteAuthWorkflow(input) {
-      const { request, secrets } = buildRemoteAuthWorkflowRequest(input);
-      try {
-        const res = await clients.remote.remoteAuthWorkflow(request);
-        return requireProtoSyncStatus(
-          res.status,
-          "RemoteAuthWorkflow",
-          "EngineRemoteWorkflowService",
-        );
-      } finally {
-        zeroizeBuffers(secrets);
-      }
-    },
-    async remoteContainerMutation(input) {
-      const res = await clients.remote.remoteContainerMutation({
-        paramsJson: JSON.stringify(input),
-      });
-      return requireProtoSyncStatus(
-        res.status,
-        "RemoteContainerMutation",
-        "EngineRemoteWorkflowService",
+    remoteAuthWorkflow(input) {
+      return callAsyncWithZeroizedSecrets(
+        buildRemoteAuthWorkflowRequest(input),
+        async (req) =>
+          requireRemoteStatus(
+            await clients.remote.remoteAuthWorkflow(req),
+            "RemoteAuthWorkflow",
+          ),
       );
     },
-    async remoteOrgWorkflow(input) {
-      const res = await clients.remote.remoteOrgWorkflow({
-        paramsJson: JSON.stringify(input),
-      });
-      return requireProtoSyncStatus(
-        res.status,
-        "RemoteOrgWorkflow",
-        "EngineRemoteWorkflowService",
+    remoteContainerMutation(input) {
+      return callAsyncWithZeroizedSecrets(
+        buildRemoteContainerMutationRequest(input),
+        async (req) =>
+          requireRemoteStatus(
+            await clients.remote.remoteContainerMutation(req),
+            "RemoteContainerMutation",
+          ),
+      );
+    },
+    remoteOrgWorkflow(input) {
+      return callAsyncWithZeroizedSecrets(
+        buildRemoteOrgWorkflowRequest(input),
+        async (req) =>
+          requireRemoteStatus(
+            await clients.remote.remoteOrgWorkflow(req),
+            "RemoteOrgWorkflow",
+          ),
       );
     },
     async remoteRootAdmin(input) {
-      const res = await clients.remote.remoteRootAdmin(
-        buildRemoteRootAdminRequest(input),
-      );
-      return requireProtoSyncStatus(
-        res.status,
+      return requireRemoteStatus(
+        await clients.remote.remoteRootAdmin(
+          buildRemoteRootAdminRequest(input),
+        ),
         "RemoteRootAdmin",
-        "EngineRemoteWorkflowService",
       );
     },
-    async seedLocalContinuity(params) {
-      const { request, secrets } = buildSeedLocalContinuityRequest(params);
-      try {
-        return mapSeedLocalContinuityResponse(
-          await clients.remote.seedLocalContinuity(request),
-        );
-      } finally {
-        zeroizeBuffers(secrets);
-      }
+    seedLocalContinuity(params) {
+      return callAsyncWithZeroizedSecrets(
+        buildSeedLocalContinuityRequest(params),
+        async (req) =>
+          mapSeedLocalContinuityResponse(
+            await clients.remote.seedLocalContinuity(req),
+          ),
+      );
     },
-    async seedLocalSyncRefusals(params) {
-      const { request, secrets } = buildSeedLocalSyncRefusalsRequest(params);
-      try {
-        return mapSeedLocalSyncRefusalsResponse(
-          await clients.remote.seedLocalSyncRefusals(request),
-        );
-      } finally {
-        zeroizeBuffers(secrets);
-      }
+    seedLocalSyncRefusals(params) {
+      return callAsyncWithZeroizedSecrets(
+        buildSeedLocalSyncRefusalsRequest(params),
+        async (req) =>
+          mapSeedLocalSyncRefusalsResponse(
+            await clients.remote.seedLocalSyncRefusals(req),
+          ),
+      );
     },
-    async seedVerifyLocal(params) {
-      const { request, secrets } = buildSeedVerifyLocalRequest(params);
-      try {
-        return mapSeedVerifyLocalResponse(
-          await clients.remote.seedVerifyLocal(request),
-        );
-      } finally {
-        zeroizeBuffers(secrets);
-      }
+    seedVerifyLocal(params) {
+      return callAsyncWithZeroizedSecrets(
+        buildSeedVerifyLocalRequest(params),
+        async (req) =>
+          mapSeedVerifyLocalResponse(await clients.remote.seedVerifyLocal(req)),
+      );
     },
     async takeRemoteWorkflowResult(workflowId, claimToken) {
       return mapTakeRemoteWorkflowResultResponse(

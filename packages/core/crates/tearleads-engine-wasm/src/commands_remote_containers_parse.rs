@@ -3,16 +3,21 @@
 use std::fmt;
 
 use serde_json::Value;
+#[cfg(test)]
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::sync::crypto_kek_seal::ContainerKekKeyringEntryInput;
+#[cfg(test)]
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
+#[cfg(test)]
+use tearleads_engine::sync::mutations::HistoricalGroupPrincipalHead;
 use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationAuthor, GroupPrincipalPolicyRef,
-    HistoricalGroupPrincipalHead, UserEncryptionTarget,
+    CallerUnwrapKeys, ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
 use zeroize::Zeroizing;
 
+#[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
+#[cfg(test)]
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};
 
 /// Owned share recipient specification.
@@ -93,9 +98,12 @@ impl fmt::Debug for ContainerMutationSpec {
     }
 }
 
+#[cfg(test)]
 type SecretBytesMap = tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>;
+#[cfg(test)]
 type KekMap = tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>;
 
+#[cfg(test)]
 fn parse_32_byte_secret(
     params: &Value,
     field: &str,
@@ -110,6 +118,7 @@ fn parse_32_byte_secret(
     Ok(Zeroizing::new(arr))
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_author(
     params: &Value,
@@ -126,6 +135,7 @@ pub(crate) fn parse_author(
     })
 }
 
+#[cfg(test)]
 fn parse_secret_map(obj: &Value, field: &str) -> Result<SecretBytesMap, (&'static str, String)> {
     let mut out = tearleads_core::canonical::StringMap::new();
     let Some(map) = obj.get(field).and_then(Value::as_object) else {
@@ -149,6 +159,7 @@ fn parse_secret_map(obj: &Value, field: &str) -> Result<SecretBytesMap, (&'stati
     Ok(out)
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_caller_keys(
     params: &Value,
@@ -162,6 +173,7 @@ pub(crate) fn parse_caller_keys(
     })
 }
 
+#[cfg(test)]
 fn parse_string_vec(val: &Value, field: &str) -> Result<Vec<String>, (&'static str, String)> {
     let arr = val.get(field).and_then(Value::as_array).ok_or_else(|| {
         (
@@ -182,6 +194,7 @@ fn parse_string_vec(val: &Value, field: &str) -> Result<Vec<String>, (&'static s
     Ok(out)
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_user_targets(
     params: &Value,
@@ -216,6 +229,7 @@ pub(crate) fn parse_user_targets(
     Ok(map)
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_group_policy_ref(
     item: &Value,
@@ -264,6 +278,7 @@ pub(crate) fn parse_group_policy_ref(
     })
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_group_policies(
     params: &Value,
@@ -279,6 +294,7 @@ pub(crate) fn parse_group_policies(
     Ok(map)
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_signer_public_keys(
     params: &Value,
@@ -298,6 +314,7 @@ pub(crate) fn parse_signer_public_keys(
     Ok(map)
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_known_keks(params: &Value) -> Result<KekMap, (&'static str, String)> {
     let mut map = tearleads_core::canonical::StringMap::new();
@@ -328,6 +345,7 @@ pub(crate) fn parse_known_keks(params: &Value) -> Result<KekMap, (&'static str, 
     Ok(map)
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn req_obj_clone(params: &Value, field: &str) -> Result<Value, (&'static str, String)> {
     params
@@ -337,6 +355,7 @@ fn req_obj_clone(params: &Value, field: &str) -> Result<Value, (&'static str, St
         .ok_or_else(|| ("invalid_params", format!("'{field}' must be a JSON object")))
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_rekey_or_revoke_op(
     operation: &str,
@@ -382,6 +401,7 @@ fn parse_rekey_or_revoke_op(
 }
 
 /// Parses and validates `remoteContainerMutation` command parameters.
+#[cfg(test)]
 pub(crate) fn parse_container_mutation_spec(
     params: &Value,
 ) -> Result<ContainerMutationSpec, (&'static str, String)> {

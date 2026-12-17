@@ -1,3 +1,4 @@
+import type { DescMessage, MessageInitShape } from "@bufbuild/protobuf";
 import type {
   EngineSeedLocalContinuityInput,
   EngineSeedLocalContinuityResult,
@@ -291,6 +292,96 @@ export function encodeOptionalEnum<T>(
 ): T {
   if (value === undefined) return unspecified;
   return encodeRequiredEnum(value, map, label);
+}
+
+export function copyOptStringFields<
+  TReq extends object,
+  TIn extends object,
+  K extends keyof TReq & keyof TIn,
+>(req: TReq, input: TIn, keys: ReadonlyArray<K>): void {
+  for (const key of keys) {
+    const val = input[key];
+    if (val != null) {
+      req[key] = val as unknown as TReq[K];
+    }
+  }
+}
+
+export type ProtoInit<T extends DescMessage> = Exclude<
+  MessageInitShape<T>,
+  { readonly $typeName: string }
+>;
+
+export type RemoteWorkflowHandlers<
+  TReq,
+  TIn extends { readonly operation: string },
+> = {
+  readonly [K in TIn["operation"]]: (
+    req: TReq,
+    input: Extract<TIn, { readonly operation: K }>,
+    secrets: Uint8Array[],
+  ) => void;
+};
+
+function camelToScreamingSnake(name: string): string {
+  return name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase();
+}
+
+export function createRemoteWorkflowBuilder<
+  TReq extends {
+    claimToken?: string | undefined;
+    nowIso?: string | undefined;
+    operation?: number | undefined;
+  },
+  TIn extends {
+    readonly claimToken?: string | undefined;
+    readonly nowIso?: string | undefined;
+    readonly operation: string;
+  },
+>(
+  enumObj: Readonly<Record<string, number | string>>,
+  opLabel: string,
+  handlers: RemoteWorkflowHandlers<TReq, TIn>,
+): (input: TIn) => { readonly request: TReq; readonly secrets: Uint8Array[] } {
+  const entries = new Map<
+    string,
+    {
+      readonly apply: (req: TReq, input: TIn, secrets: Uint8Array[]) => void;
+      readonly enumValue: number;
+    }
+  >();
+  for (const [op, apply] of Object.entries(handlers)) {
+    const member = enumObj[camelToScreamingSnake(op)];
+    if (typeof member !== "number" || member === 0) {
+      throw new Error(`Missing protobuf enum member for ${opLabel} '${op}'`);
+    }
+    entries.set(op, {
+      apply: apply as (req: TReq, input: TIn, secrets: Uint8Array[]) => void,
+      enumValue: member,
+    });
+  }
+  return (input: TIn) => {
+    const entry = entries.get(input.operation);
+    if (entry === undefined) {
+      throw new TearleadsCoreError(
+        ErrorCode.INVALID_ARGUMENT,
+        `unknown ${opLabel} '${String(input.operation)}'`,
+      );
+    }
+    const secrets: Uint8Array[] = [];
+    try {
+      const request = {
+        ...(input.claimToken != null ? { claimToken: input.claimToken } : {}),
+        ...(input.nowIso != null ? { nowIso: input.nowIso } : {}),
+        operation: entry.enumValue,
+      } as TReq;
+      entry.apply(request, input, secrets);
+      return { request, secrets };
+    } catch (err: unknown) {
+      zeroizeBuffers(secrets);
+      throw err;
+    }
+  };
 }
 
 const ROOT_ADMIN_OPERATION_MAP: ReadonlyMap<string, RootAdminOperation> =

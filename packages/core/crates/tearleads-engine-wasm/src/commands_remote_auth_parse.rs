@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+#[cfg(test)]
 use serde_json::Value;
 use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
@@ -11,11 +12,13 @@ use tearleads_engine::auth::register::ProvisionedSystemContainerSpec;
 use tearleads_engine::auth::two_factor::TwoFactorMethod;
 use zeroize::Zeroizing;
 
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
 #[cfg(test)]
 pub(crate) use crate::commands_remote_auth_parse_json::{
     parse_auth_workflow_spec, parse_descriptor,
 };
+#[cfg(test)]
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};
 
 /// Owned signing/unwrap actor for device-chain mutations (secrets zeroized on drop).
@@ -261,6 +264,7 @@ impl fmt::Debug for AuthWorkflowSpec {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn parse_root_keys(params: &Value) -> Result<RootKeyMaterial, (&'static str, String)> {
     let obj = params.get("rootKeys").unwrap_or(params);
     Ok(RootKeyMaterial {
@@ -271,6 +275,7 @@ pub(crate) fn parse_root_keys(params: &Value) -> Result<RootKeyMaterial, (&'stat
     })
 }
 
+#[cfg(test)]
 pub(crate) fn parse_device_actor(
     params: &Value,
 ) -> Result<OwnedDeviceActor, (&'static str, String)> {
@@ -289,6 +294,7 @@ pub(crate) fn parse_device_actor(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn parse_system_containers(
     params: &Value,
 ) -> Result<Vec<ProvisionedSystemContainerSpec>, (&'static str, String)> {
