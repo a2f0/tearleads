@@ -6,7 +6,10 @@ export async function uploadNativeSentryMaps(
   upload: () => Promise<number>,
 ): Promise<void> {
   try {
-    if ((await upload()) !== 0)
+    // One sentry-cli run waits at most five minutes for Sentry to process the
+    // bundle, and a slow queue can take longer. Run it once more while the maps
+    // still exist; a failed release has to rebuild them.
+    if ((await upload()) !== 0 && (await upload()) !== 0)
       throw new Error(
         "Native source map upload failed; release must not be packaged",
       );

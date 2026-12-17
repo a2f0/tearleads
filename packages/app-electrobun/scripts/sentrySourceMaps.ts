@@ -265,8 +265,10 @@ export function assertStagedSourceMaps(
 }
 
 // Uploads exactly the staged pairs under their dist, from the dist directory,
-// then removes staging whatever happens. A failed upload must stop the release
-// before publishing.
+// then removes staging whatever happens. One sentry-cli run waits at most five
+// minutes for Sentry to process the bundle, and a slow queue can take longer, so
+// a failed upload runs once more. A second failure must stop the release before
+// publishing.
 export async function uploadDesktopSourceMaps(
   stagingDir: string,
   identity: StagedSourceMapIdentity,
@@ -274,7 +276,11 @@ export async function uploadDesktopSourceMaps(
 ): Promise<void> {
   try {
     const dist = assertStagedSourceMaps(stagingDir, identity);
-    if ((await upload(dist, join(stagingDir, dist))) !== 0)
+    const directory = join(stagingDir, dist);
+    if (
+      (await upload(dist, directory)) !== 0 &&
+      (await upload(dist, directory)) !== 0
+    )
       throw new Error(
         "Desktop source map upload failed; release must not be published",
       );
@@ -306,8 +312,7 @@ export function desktopSourceMapUploadArgs(options: {
     "--no-rewrite",
     "--validate",
     "--strict",
-    "--wait-for",
-    "60",
+    "--wait",
     options.directory,
   ];
 }
