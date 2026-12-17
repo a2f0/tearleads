@@ -11,28 +11,22 @@ import type {
   EngineWasmRemoteWorkflowKind,
   EngineWasmSyncWorkflowResult,
 } from "@tearleads/core/engine-wasm";
-import type {
-  EngineClient,
-  EngineClientCommand,
-  EngineWasmSyncStatus,
-} from "../engine";
+import type { EngineClient, EngineClientCommand } from "../engine";
+import { workflowPolicyOf } from "../engine";
+import { createClientQueue, runUnlessAborted } from "./engineClientQueue";
+import { interruptWhenSettled } from "./engineForegroundWork";
 import {
-  awaitWorkflowCompletion,
   EngineRemoteWorkflowError,
   type EngineRemoteWorkflowOptions,
-  extractStartedWorkflowId,
-  findMatchingBufferedResult,
-  findMatchingResult,
   generateEngineClaimToken,
-  isEngineSyncHttpBusyError,
   isPlainRecord,
-  type MatchingWorkflowPredicate,
   readNonEmptyString,
   readRecordField,
-  recordConsumedWorkflowRequestId,
-  scheduleAbandonedSecretCleanup,
-  waitForHttpSlotFree,
 } from "./engineRemoteWorkflowMatch";
+import {
+  dispatchWorkflow,
+  type WorkflowDispatch,
+} from "./engineWorkflowDispatch";
 
 export {
   EngineRemoteWorkflowError,
@@ -43,250 +37,96 @@ export {
   readRecordField,
 };
 
-const DEFAULT_WORKFLOW_TIMEOUT_MS = 30_000;
+const enqueueExclusiveWorkflow = createClientQueue();
 
-const clientWorkflowQueues = new WeakMap<EngineClient, Promise<void>>();
-const consumedRequestIdsByClient = new WeakMap<EngineClient, Set<number>>();
-
-export function raceWithAbort<T>(
-  promise: Promise<T>,
-  signal: AbortSignal | undefined,
+/**
+ * Runs `work`, which dispatches `command`, the way the engine lets that workflow
+ * run. Exclusive workflows queue for their turn, and nothing else waits here.
+ */
+export function runWithPolicy<T>(
+  client: EngineClient,
+  command: EngineClientCommand,
+  work: () => Promise<T>,
+  signal?: AbortSignal | undefined,
 ): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted) {
-    // Attach a handler so an already-started rejected promise never surfaces
-    // as an unhandled rejection after we return the abort error immediately.
-    void promise.catch(() => undefined);
-    return Promise.reject(new Error("Remote engine workflow aborted."));
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new Error("Remote engine workflow aborted."));
-    signal.addEventListener("abort", onAbort, { once: true });
-    void promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-  });
+  return workflowPolicyOf(command) === "exclusive"
+    ? enqueueExclusiveWorkflow(client, work, signal)
+    : runUnlessAborted(work, signal);
 }
 
+/**
+ * Runs `work` that would cut off requests in flight, like going offline, once every
+ * queued workflow and every read in flight has ended.
+ */
 export function enqueueClientWorkflow<T>(
   client: EngineClient,
   work: () => Promise<T>,
   signal?: AbortSignal | undefined,
 ): Promise<T> {
-  if (signal?.aborted) {
-    return Promise.reject(new Error("Remote engine workflow aborted."));
-  }
-  const previous = clientWorkflowQueues.get(client) ?? Promise.resolve();
-  const guardedWork = () => {
-    if (signal?.aborted) {
-      return Promise.reject(new Error("Remote engine workflow aborted."));
-    }
-    return work();
-  };
-  const next = previous.then(guardedWork, guardedWork);
-  clientWorkflowQueues.set(
+  return enqueueExclusiveWorkflow(
     client,
-    next.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
-  // If `signal` aborts while queued behind a slow head-of-line request, reject
-  // the caller promptly instead of blocking until the earlier request settles.
-  return raceWithAbort(next, signal);
-}
-
-function resolveImmediateOrBufferedResult<
-  TResult extends EngineWasmSyncWorkflowResult,
->(input: {
-  readonly bufferedStatuses: ReadonlyArray<EngineWasmSyncStatus>;
-  readonly consumedRequestIds: ReadonlySet<number> | null;
-  readonly expectedWorkflowId: number | null;
-  readonly match: MatchingWorkflowPredicate<TResult>;
-  readonly status: EngineWasmSyncStatus;
-}): TResult | null {
-  const {
-    bufferedStatuses,
-    consumedRequestIds,
-    expectedWorkflowId,
-    match,
-    status,
-  } = input;
-  const immediate =
-    expectedWorkflowId === null
-      ? findMatchingResult(status, null, consumedRequestIds, match)
-      : null;
-  if (immediate) return immediate;
-  return findMatchingBufferedResult(
-    bufferedStatuses,
-    expectedWorkflowId,
-    consumedRequestIds,
-    match,
-  );
-}
-
-function createWorkflowAbandonHandler(
-  client: EngineClient,
-  expectedWorkflowId: number | null,
-  claimToken: string | undefined,
-): (() => void) | undefined {
-  if (expectedWorkflowId === null) return undefined;
-  return () => {
-    recordConsumedWorkflowRequestId(
-      consumedRequestIdsByClient,
-      client,
-      expectedWorkflowId,
-    );
-    if (claimToken) {
-      scheduleAbandonedSecretCleanup(client, expectedWorkflowId, claimToken);
-    }
-  };
-}
-
-async function runSingleWorkflowAttempt<
-  TResult extends EngineWasmSyncWorkflowResult,
->(input: {
-  readonly claimToken?: string | undefined;
-  readonly client: EngineClient;
-  readonly command: EngineClientCommand;
-  readonly match: MatchingWorkflowPredicate<TResult>;
-  readonly operationLabel: string;
-  readonly signal?: AbortSignal | undefined;
-  readonly timeoutMs: number;
-}): Promise<TResult> {
-  const {
-    claimToken,
-    client,
-    command,
-    match,
-    operationLabel,
+    () => interruptWhenSettled(client, work, signal),
     signal,
-    timeoutMs,
-  } = input;
-  const consumedRequestIds = consumedRequestIdsByClient.get(client) ?? null;
-  const bufferedStatuses: EngineWasmSyncStatus[] = [];
-  let expectedWorkflowId: number | null = null;
-  let resolvePending: ((result: TResult) => void) | null = null;
-  const recordAccepted = (result: TResult): TResult => {
-    recordConsumedWorkflowRequestId(
-      consumedRequestIdsByClient,
-      client,
-      result.requestId,
-    );
-    return result;
-  };
-
-  const unsubscribe = client.onSyncStatus((status) => {
-    if (resolvePending) {
-      const result = findMatchingResult(
-        status,
-        expectedWorkflowId,
-        consumedRequestIds,
-        match,
-      );
-      if (result) {
-        const resolve = resolvePending;
-        resolvePending = null;
-        resolve(recordAccepted(result));
-        return;
-      }
-    }
-    bufferedStatuses.push(status);
-  });
-
-  let dispatched: Awaited<ReturnType<EngineClient["dispatch"]>>;
-  try {
-    dispatched = await client.dispatch(command);
-  } catch (error: unknown) {
-    unsubscribe();
-    throw error;
-  }
-
-  if (dispatched.kind !== "syncStatus") {
-    unsubscribe();
-    throw new Error(
-      `Unexpected response kind '${dispatched.kind}' for '${operationLabel}'.`,
-    );
-  }
-
-  expectedWorkflowId = extractStartedWorkflowId(dispatched.status);
-  const immediate = resolveImmediateOrBufferedResult({
-    bufferedStatuses,
-    consumedRequestIds,
-    expectedWorkflowId,
-    match,
-    status: dispatched.status,
-  });
-  if (immediate) {
-    unsubscribe();
-    return recordAccepted(immediate);
-  }
-
-  return awaitWorkflowCompletion({
-    onAbandoned: createWorkflowAbandonHandler(
-      client,
-      expectedWorkflowId,
-      claimToken,
-    ),
-    onResolveReady: (resolve) => {
-      resolvePending = resolve;
-    },
-    operationLabel,
-    signal,
-    timeoutMs,
-    unsubscribe: () => {
-      resolvePending = null;
-      unsubscribe();
-    },
-  });
+  );
 }
 
 export async function dispatchAndAwaitWorkflowResult<
   TResult extends EngineWasmSyncWorkflowResult,
->(input: {
-  readonly claimToken?: string | undefined;
-  readonly client: EngineClient;
-  readonly command: EngineClientCommand;
-  readonly match: MatchingWorkflowPredicate<TResult>;
-  readonly operationLabel: string;
-  readonly signal?: AbortSignal | undefined;
-  readonly timeoutMs?: number | undefined;
-}): Promise<TResult> {
-  const { client, operationLabel, signal } = input;
-  const timeoutMs = input.timeoutMs ?? DEFAULT_WORKFLOW_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
-
-  while (true) {
-    if (signal?.aborted) {
-      throw new Error(`Remote workflow '${operationLabel}' aborted.`);
-    }
-    const remainingMs = Math.max(1, deadline - Date.now());
-    try {
-      return await runSingleWorkflowAttempt({
-        ...input,
-        timeoutMs: remainingMs,
-      });
-    } catch (error: unknown) {
-      if (isEngineSyncHttpBusyError(error) && Date.now() < deadline) {
-        await waitForHttpSlotFree(client, signal, error);
-        continue;
-      }
-      throw error;
-    }
-  }
+>(
+  input: Omit<WorkflowDispatch<TResult, never>, "readStart">,
+): Promise<TResult> {
+  const outcome = await dispatchWorkflow<TResult, never>({
+    ...input,
+    readStart: (response) =>
+      response.kind === "syncStatus"
+        ? { kind: "started", status: response.status }
+        : null,
+  });
+  // Only a command with a local mode ends without a result.
+  return outcome.kind === "result" ? outcome.result : outcome.value;
 }
 
 type EngineRemoteWorkflowResult = Extract<
   EngineWasmSyncWorkflowResult,
   { readonly kind: EngineWasmRemoteWorkflowKind }
 >;
+
+/** The error for a remote workflow that ended without success. */
+export function remoteWorkflowFailure(
+  result: Extract<EngineRemoteWorkflowResult, { readonly ok: false }>,
+  operation: string,
+): EngineRemoteWorkflowError {
+  return new EngineRemoteWorkflowError(result.error, {
+    errorCode: result.errorCode ?? null,
+    operation,
+    serverMayHaveCommitted: result.serverMayHaveCommitted ?? false,
+    status: result.status ?? null,
+  });
+}
+
+/** Adds the secret part of a result, which the engine hands out only once. */
+async function claimSensitiveResult(
+  client: EngineClient,
+  result: EngineRemoteWorkflowResult,
+  claimToken: string | undefined,
+): Promise<EngineRemoteWorkflowResult> {
+  if (
+    !result.ok ||
+    !result.sensitiveResultAvailable ||
+    result.requestId === null ||
+    !claimToken
+  ) {
+    return result;
+  }
+  const claimed = await client.dispatch({
+    claimToken,
+    method: "takeRemoteWorkflowResult",
+    workflowId: result.requestId,
+  });
+  return claimed.kind === "remoteWorkflowResult" && claimed.result.found
+    ? { ...result, data: { ...result.data, ...claimed.result.data } }
+    : result;
+}
 
 export async function runTypedRemoteWorkflow(
   client: EngineClient,
@@ -296,13 +136,15 @@ export async function runTypedRemoteWorkflow(
   claimToken: string | undefined,
   options?: EngineRemoteWorkflowOptions,
 ): Promise<Readonly<Record<string, unknown>>> {
-  return enqueueClientWorkflow(
+  return runWithPolicy(
     client,
+    command,
     async () => {
       const result =
         await dispatchAndAwaitWorkflowResult<EngineRemoteWorkflowResult>({
           claimToken,
           client,
+          collect: (done) => claimSensitiveResult(client, done, claimToken),
           command,
           match: (wf, expectedId): wf is EngineRemoteWorkflowResult =>
             wf.kind === kind &&
@@ -314,27 +156,7 @@ export async function runTypedRemoteWorkflow(
         });
 
       if (!result.ok) {
-        throw new EngineRemoteWorkflowError(result.error, {
-          errorCode: result.errorCode ?? null,
-          operation,
-          serverMayHaveCommitted: result.serverMayHaveCommitted ?? false,
-          status: result.status ?? null,
-        });
-      }
-
-      if (
-        result.sensitiveResultAvailable &&
-        result.requestId !== null &&
-        claimToken
-      ) {
-        const claimed = await client.dispatch({
-          claimToken,
-          method: "takeRemoteWorkflowResult",
-          workflowId: result.requestId,
-        });
-        if (claimed.kind === "remoteWorkflowResult" && claimed.result.found) {
-          return { ...result.data, ...claimed.result.data };
-        }
+        throw remoteWorkflowFailure(result, operation);
       }
 
       return result.data;
@@ -418,37 +240,60 @@ export function runEngineRemoteRootBillingAdmin(
   );
 }
 
-type DocumentPullPageWorkflowResult = Extract<
+type SyncReadResult = Extract<
   EngineWasmSyncWorkflowResult,
-  { readonly kind: "documentPullPage" }
+  { readonly kind: "containerProjectionsQuery" | "documentPullPage" }
 >;
 
-export function runEngineSyncPullDocumentPage(
+function isSuccessOf<TKind extends SyncReadResult["kind"]>(
+  result: SyncReadResult,
+  kind: TKind,
+): result is Extract<
+  SyncReadResult,
+  { readonly kind: TKind; readonly ok: true }
+> {
+  return result.ok && result.kind === kind;
+}
+
+/** Runs a sync read and returns its result, the only one of its `kind`. */
+export function runSyncRead<TKind extends SyncReadResult["kind"]>(
+  client: EngineClient,
+  kind: TKind,
+  command: EngineClientCommand,
+  options?: EngineRemoteWorkflowOptions,
+) {
+  return runWithPolicy(
+    client,
+    command,
+    async () => {
+      const result = await dispatchAndAwaitWorkflowResult<SyncReadResult>({
+        client,
+        command,
+        match: (wf, expectedId): wf is SyncReadResult =>
+          wf.kind === kind &&
+          (expectedId === null || wf.requestId === expectedId),
+        operationLabel: command.method,
+        signal: options?.signal,
+        timeoutMs: options?.timeoutMs,
+      });
+      if (isSuccessOf(result, kind)) return result;
+      throw new EngineRemoteWorkflowError(
+        result.ok
+          ? `Unexpected result '${result.kind}' for '${command.method}'.`
+          : result.error,
+        { operation: command.method },
+      );
+    },
+    options?.signal,
+  );
+}
+
+export async function runEngineSyncPullDocumentPage(
   client: EngineClient,
   frontier: EngineWasmPullDocumentPageInput,
   options?: EngineRemoteWorkflowOptions,
 ): Promise<EngineWasmDocumentPullResponse> {
-  return enqueueClientWorkflow(
-    client,
-    async () => {
-      const result =
-        await dispatchAndAwaitWorkflowResult<DocumentPullPageWorkflowResult>({
-          client,
-          command: { frontier, method: "syncPullDocumentPage" },
-          match: (wf, expectedId): wf is DocumentPullPageWorkflowResult =>
-            wf.kind === "documentPullPage" &&
-            (expectedId === null || wf.requestId === expectedId),
-          operationLabel: "syncPullDocumentPage",
-          signal: options?.signal,
-          timeoutMs: options?.timeoutMs,
-        });
-      if (!result.ok) {
-        throw new EngineRemoteWorkflowError(result.error, {
-          operation: "syncPullDocumentPage",
-        });
-      }
-      return result.response;
-    },
-    options?.signal,
-  );
+  const command = { frontier, method: "syncPullDocumentPage" } as const;
+  return (await runSyncRead(client, "documentPullPage", command, options))
+    .response;
 }

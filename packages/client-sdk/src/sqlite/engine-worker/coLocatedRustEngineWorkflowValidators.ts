@@ -1,3 +1,5 @@
+import { ENGINE_WORKFLOW_POLICIES } from "./coLocatedRustEngineWorkflowPolicies";
+
 const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
 const MAX_ORG_IDS = 1_000;
 
@@ -112,101 +114,18 @@ function isValidJournalScope(value: unknown): boolean {
   );
 }
 
-const REMOTE_CONTAINER_OPS = new Set([
-  "create",
-  "share",
-  "move",
-  "rekey",
-  "revoke",
-  "verifyDocumentHistory",
-  "recoverDetachedAttachments",
-]);
-const REMOTE_AUTH_OPS = new Set([
-  "login",
-  "logout",
-  "startDevicePairing",
-  "pollDevicePairingStatus",
-  "cancelDevicePairing",
-  "exportPairingSession",
-  "finishDevicePairing",
-  "inspectDevicePairing",
-  "approveDevicePairing",
-  "recoverWithSeedPhrase",
-  "register",
-  "deviceStateRead",
-  "enrollDevice",
-  "listDevices",
-  "renameDevice",
-  "updateDeviceDescriptor",
-  "removeDevice",
-  "rotateDeviceKeyEpoch",
-  "twoFactorStatus",
-  "twoFactorSetup",
-  "twoFactorEnable",
-  "twoFactorDisable",
-  "twoFactorRegenerateRecoveryCodes",
-  "listSessions",
-  "revokeSession",
-]);
-const REMOTE_ORG_OPS = new Set([
-  "syncReadModel",
-  "syncDataUsage",
-  "listPendingBlobDeletions",
-  "policyJournalRecover",
-  "createOrganization",
-  "provisionOrganization",
-  "leaveOrganization",
-  "listUserOrganizations",
-  "updateOrganizationMembership",
-  "createGroup",
-  "deleteGroup",
-  "addUserToGroup",
-  "removeUserFromGroup",
-  "revokeGrant",
-  "updateOrgProfile",
-  "updateRosterEntry",
-  "setRosterTwoFactorRequired",
-  "loadPolicyHistory",
-  "importVerifiedUser",
-  "rewrapPrincipalMemberEnvelopes",
-  "verifyRosterRecipient",
-  "flushPersonalOrgRotation",
-]);
-const REMOTE_ROOT_OPS = new Set([
-  "listIdentities",
-  "getIdentity",
-  "listIdentityOrganizations",
-  "listOrganizations",
-  "getOrganization",
-  "listOrganizationIdentities",
-  "getOrganizationDataUsage",
-  "listDataUsageReport",
-  "listPendingBlobDeletions",
-  "getOpsHealthReport",
-  "listJobs",
-  "listJobRuns",
-  "getJobRun",
-  "listAuditEvents",
-  "suspendIdentity",
-  "liftIdentitySuspension",
-]);
-const REMOTE_BILLING_ACTIONS = new Set([
-  "getStatus",
-  "getHistory",
-  "getManagementUrl",
-  "checkNativeEligibility",
-  "startTrial",
-  "claimNativeSubscription",
-  "getStripeOptions",
-  "createStripeCheckout",
-  "createStripeCheckoutSession",
-  "cancelStripeSubscription",
-  "changeStripePlan",
-]);
-const REMOTE_ROOT_BILLING_OPS = new Set([
-  "listOrganizationRevenuecatEvents",
-  "listRevenuecatEventsReport",
-]);
+function operationsOf(
+  method: keyof typeof ENGINE_WORKFLOW_POLICIES,
+): ReadonlySet<string> {
+  return new Set(Object.keys(ENGINE_WORKFLOW_POLICIES[method]));
+}
+
+const REMOTE_CONTAINER_OPS = operationsOf("remoteContainerMutation");
+const REMOTE_AUTH_OPS = operationsOf("remoteAuthWorkflow");
+const REMOTE_ORG_OPS = operationsOf("remoteOrgWorkflow");
+const REMOTE_ROOT_OPS = operationsOf("remoteRootAdmin");
+const REMOTE_BILLING_ACTIONS = operationsOf("remoteBillingWorkflow");
+const REMOTE_ROOT_BILLING_OPS = operationsOf("remoteRootBillingAdmin");
 
 function isValidStopIndex(v: unknown): boolean {
   return (

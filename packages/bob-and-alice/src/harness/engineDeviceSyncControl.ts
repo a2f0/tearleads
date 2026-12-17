@@ -7,11 +7,11 @@ import {
 import {
   buildSyncCredentialsPayload,
   computeCredentialsFingerprint,
-  enqueueClientWorkflow,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,
   resolveLiveSyncSigner,
   resolveSignerDeviceId,
+  runEngineSyncStart,
 } from "@tearleads/client-sdk/engine-workflows";
 import { readEnrolledDeviceCryptoFromDb } from "./engineDeviceDb";
 import type { EngineDeviceStorage } from "./engineDeviceTypes";
@@ -121,7 +121,7 @@ async function ensureSyncStartedOrSessionUpdated(input: {
     statusRes.status.authenticated;
   const needsStart = !isActive || prev?.startKey !== startKey;
   if (needsStart) {
-    await enqueueClientWorkflow(engine, async () => {
+    await runEngineSyncStart(engine, async () => {
       await engine.dispatch({
         config: {
           apiOrigin: trustDomain,

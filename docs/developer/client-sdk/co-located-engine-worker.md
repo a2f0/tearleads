@@ -170,8 +170,9 @@ workflow families:
   `EngineClient` command bus.
 - **Step-driven remote workflows** (`remoteContainerMutation`,
   `remoteAuthWorkflow`, `remoteOrgWorkflow`, `remoteRootAdmin`,
-  `takeRemoteWorkflowResult`): share the single in-flight HTTP slot
-  (`sync_http_busy` while occupied), preserve a stable workflow ID across
+  `remoteBillingWorkflow`, `remoteRootBillingAdmin`,
+  `takeRemoteWorkflowResult`): run as their
+  [policy](#workflow-policies) allows, preserve a stable workflow ID across
   multi-step exchanges, verify canonical request digests on replay (reporting
   `replay_diverged_outcome_unknown` with `serverMayHaveCommitted: true` if a
   mutating request already succeeded or returned an ambiguous status), and
@@ -181,6 +182,60 @@ workflow families:
   `takeRemoteWorkflowResult`, requiring an initiator-supplied `claimToken` nonce
   (16–256 chars, verified in constant time) up front on every secret-returning
   operation before any HTTP request is emitted.
+
+## Workflow policies
+
+Every remote workflow declares how it may run beside background sync and other
+workflows. The engine keeps the list in
+[`remote_operations.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/remote_operations.rs):
+
+| Policy | Workflows | Waits for |
+| --- | --- | --- |
+| Local | Exporting a pairing, rewrapping envelopes | Nothing |
+| Concurrent | Reads: projections, document pages, history checks, device and session lists, read models, billing and root lookups, and starting or polling a device pairing | A free read slot (four at once), an exclusive workflow, and a session renewal if it sends the session |
+| Exclusive | Everything that changes state or replays its requests | All requests in flight |
+| Preempt | Signing out | Nothing, and it cancels the rest |
+
+A concurrent workflow takes a slot only once it has a request to send. One that
+finds a verified answer on the device never waits. A workflow that cannot start
+is refused with `sync_http_busy`, and the SDK tries again as soon as the status
+says it could start (`canStartForegroundConcurrent`, `canStartExclusive`). A
+refused exclusive workflow holds new work back for two seconds, so it gets its
+turn after at most one more background request.
+
+Several requests can be in flight, so `pendingHttpRequestId` names only the first.
+`activeHttpRequestIds` has them all, and `activeForegroundWorkflowIds` has the
+workflows that callers wait for. Going offline or signing out answers each of
+those callers through `cancelledWorkflowResults`.
+
+In the SDK, only exclusive workflows queue behind each other. Work that would cut
+off requests in flight runs between workflows instead:
+
+- [`enqueueClientWorkflow`](../../../packages/client-sdk/src/engine-workflows/engineRemoteWorkflow.ts)
+  waits for the queue and for reads in flight. Going offline and reconnecting use
+  it.
+- [`runEngineSyncStart`](../../../packages/client-sdk/src/engine-workflows/engineForegroundWork.ts)
+  waits only for workflows in flight, not for callers that are still trying.
+  `syncStart` uses it, because a start with another configuration replaces the
+  running engine.
+
+### Adding a workflow
+
+1. Add a row with its policy in `remote_operations.rs` and map its spec to the
+   row. Either one alone does not compile.
+2. Write the shared table with
+   `UPDATE_WORKFLOW_POLICIES=1 cargo test -p tearleads-engine-wasm policy_file`.
+3. Add the operation to
+   [`ENGINE_WORKFLOW_POLICIES`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorkflowPolicies.ts).
+   A missing operation does not compile, and a test compares it with the shared
+   table.
+4. For a concurrent workflow, add a request to the matrix in
+   [`tests_remote_operations.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/tests_remote_operations.rs),
+   which runs each one while background sync has a request in flight.
+
+Choose concurrent only for a workflow that tolerates local rows changing between
+its requests. One that replays its requests must be exclusive, and the engine has
+no way to express anything else.
 
 ## Cross-browser benchmarks
 

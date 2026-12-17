@@ -4,7 +4,8 @@
 //! [`WorkflowExecutionPolicy`]. A row without a policy does not compile, and each
 //! parsed spec maps to its operation in a match without wildcards, so a new
 //! operation cannot run before someone decided how. `tests_remote_operations`
-//! keeps the same rows in `workflow-policies.json` for other languages.
+//! keeps the same rows in `workflow-policies.json`, which the client SDK's own
+//! table is tested against.
 
 #![deny(
     clippy::wildcard_enum_match_arm,

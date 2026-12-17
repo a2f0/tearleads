@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import type { MiniAppSelectMenuOption } from "../../../../components/mini-app/controls/MiniAppSelectMenuState";
+import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import { EXPLORER_LABELS } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
@@ -40,7 +41,7 @@ export interface ExplorerContainerInfoPanelProps {
   canShareContainer: boolean;
   canShareWithPeer: boolean;
   primaryDocumentSettings: ReactNode;
-  loadContainerInfo: (containerId: string) => Promise<ContainerInfo>;
+  loadContainerInfo: LoadContainerInfo;
   logError: (message: string | Error, cause?: unknown) => void;
   onOpenGrant: (
     grant: {

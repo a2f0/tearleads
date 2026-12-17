@@ -278,7 +278,9 @@ impl WasmSyncRuntime {
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) -> Result<(), (&'static str, String)> {
-        let Some(policy) = op.foreground_policy() else {
+        let Some(policy @ WorkflowExecutionPolicy::ForegroundConcurrent { .. }) =
+            op.foreground_policy()
+        else {
             return Err((
                 "sync_error",
                 "only a foreground read takes its slot with a request".to_owned(),

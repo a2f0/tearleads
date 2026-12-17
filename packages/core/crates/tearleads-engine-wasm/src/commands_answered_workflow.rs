@@ -210,6 +210,7 @@ impl WasmSyncRuntime {
                 st.server_may_have_committed(),
             ));
         }
+        let asked = st.request_digest;
         let (mut workflow, attempts) = st.add_answer(response);
         match self.run_answered_workflow(host, &mut workflow, Some(workflow_id), effects) {
             AnsweredRun::Finished(result) => Some(result),
@@ -218,6 +219,9 @@ impl WasmSyncRuntime {
             ),
             AnsweredRun::Asks(request) => {
                 let request_id = self.driver.alloc_request_id();
+                // Another request starts with a fresh count.
+                let same = http_request_digest(&request) == asked;
+                let attempts = if same { attempts } else { 1 };
                 let op = workflow.ask((workflow_id, request_id), &request, attempts);
                 self.schedule_remote_http(op, request, effects);
                 None
@@ -233,8 +237,10 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> AnsweredRun {
         loop {
-            let overtaken =
-                self.trust_epoch() != st.asked_at_epoch && st.restarts < MAX_VERIFIED_READ_RESTARTS;
+            // Starting over would repeat a request that changed the server.
+            let overtaken = self.trust_epoch() != st.asked_at_epoch
+                && st.restarts < MAX_VERIFIED_READ_RESTARTS
+                && !st.answers.iter().any(|answer| answer.mutating);
             let Some(outcome) = self.run_once(host, st, overtaken) else {
                 // Another operation verified something newer than these answers.
                 st.restarts += 1;

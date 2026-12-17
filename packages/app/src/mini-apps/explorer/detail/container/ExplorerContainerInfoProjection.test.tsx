@@ -17,6 +17,7 @@ import {
   getFoldedSecondaryTexts,
   mockPhoneRoutedLayout,
 } from "../../../../../test/helpers/compactTableFold";
+import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import {
   EXPLORER_LABELS,
   getExplorerContainerInfoEventLabel,
@@ -27,6 +28,8 @@ import {
   ExplorerContainerInfoSyncCursorsSection,
 } from "./ExplorerContainerInfoSecuritySyncSections";
 import { useExplorerContainerInfo } from "./ExplorerContainerInfoState";
+
+type Groups = ReadonlyArray<OrganizationGroupSummary>;
 
 function group(groupId: string, name: string): OrganizationGroupSummary {
   return {
@@ -334,4 +337,76 @@ test("folded sync cursor rows keep the cursor and saved times", () => {
     cleanup();
     restoreLayout();
   }
+});
+
+/** Renders the panel's state over loads whose groups arrive on request. */
+function renderInfo() {
+  const info = containerInfo();
+  const remoteInfo = info.remoteInfo as NonNullable<typeof info.remoteInfo>;
+  const loads: Array<ReturnType<typeof Promise.withResolvers<Groups>>> = [];
+  const loadContainerInfo: LoadContainerInfo = async (_id, onGroupsLoading) => {
+    const groups = Promise.withResolvers<Groups>();
+    loads.push(groups);
+    onGroupsLoading?.(groups.promise);
+    return { ...info, remoteInfo: { ...remoteInfo, groups: [] } };
+  };
+  const view = renderHook(
+    ({ reloadToken }: { reloadToken: string }) =>
+      useExplorerContainerInfo({
+        containerId: "container-1",
+        loadContainerInfo,
+        reloadToken,
+      }),
+    { initialProps: { reloadToken: "rev-1" } },
+  );
+  const groupNames = () =>
+    view.result.current.containerInfo?.remoteInfo?.groups.map(
+      (group) => group.name,
+    );
+  return { groupNames, loads, view };
+}
+
+test("container info shows before its group names arrive", async () => {
+  const { groupNames, loads, view } = renderInfo();
+  await waitFor(() => {
+    expect(view.result.current.containerInfo?.remoteInfo).toBeTruthy();
+  });
+  expect(view.result.current.isLoadingContainerInfo).toBe(false);
+  expect(groupNames()).toEqual([]);
+  expect(view.result.current.draftShareGroupId).toBe("");
+
+  await act(async () => loads[0]?.resolve([group("group-2", "Writers")]));
+  expect(groupNames()).toEqual(["Writers"]);
+  expect(view.result.current.draftShareGroupId).toBe("group-2");
+});
+
+test("a refresh keeps the group names on screen until newer ones arrive", async () => {
+  const { groupNames, loads, view } = renderInfo();
+  await waitFor(() => expect(loads).toHaveLength(1));
+  await act(async () => loads[0]?.resolve([group("group-2", "Writers")]));
+
+  view.rerender({ reloadToken: "rev-2" });
+  await waitFor(() => expect(loads).toHaveLength(2));
+  await act(async () => {});
+  expect(groupNames()).toEqual(["Writers"]);
+  await act(async () => loads[1]?.resolve([group("group-2", "Authors")]));
+  expect(groupNames()).toEqual(["Authors"]);
+});
+
+test("names from a superseded load never replace newer ones", async () => {
+  const { groupNames, loads, view } = renderInfo();
+  await waitFor(() => expect(loads).toHaveLength(1));
+  view.rerender({ reloadToken: "rev-2" });
+  await waitFor(() => expect(loads).toHaveLength(2));
+  await act(async () => loads[1]?.resolve([group("group-2", "Authors")]));
+  await act(async () => loads[0]?.resolve([group("group-2", "Writers")]));
+  expect(groupNames()).toEqual(["Authors"]);
+});
+
+test("a failed group load is reported beside the container info", async () => {
+  const { loads, view } = renderInfo();
+  await waitFor(() => expect(loads).toHaveLength(1));
+  await act(async () => loads[0]?.reject(new Error("groups unavailable")));
+  expect(view.result.current.containerInfoError).toBe("groups unavailable");
+  expect(view.result.current.containerInfo?.remoteInfo).toBeTruthy();
 });

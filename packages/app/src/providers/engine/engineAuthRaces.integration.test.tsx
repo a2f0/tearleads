@@ -200,21 +200,21 @@ test("finishEngineDevicePairing and recoverEngineWithSeedPhrase refuse late auth
   }
 });
 
-test("logoutRemoteViaEngine honors wall-clock timeout even when queued behind a hung workflow", async () => {
+test("logoutRemoteViaEngine signs out at once beside a hung workflow and honors its wall-clock timeout", async () => {
   const tearleads = await createTestTearleads({
     authenticated: true,
     organizationId: "org-1",
     userId: "user-1",
   });
   let afterLogoutCalls = 0;
-  let dispatchedLogout = false;
+  let logoutsDispatched = 0;
   const stuckController = new AbortController();
   const client = createEngineClient({
     async close() {},
     async execute(command) {
       if (command.method === "remoteAuthWorkflow") {
         if (command.input.operation === "logout") {
-          dispatchedLogout = true;
+          logoutsDispatched += 1;
         }
         return {
           kind: "syncStatus",
@@ -229,7 +229,7 @@ test("logoutRemoteViaEngine honors wall-clock timeout even when queued behind a 
   });
 
   try {
-    // Park a slow/hung workflow at the head of this client's workflow queue.
+    // Leave a slow/hung workflow in flight.
     const stuck = runEngineRemoteAuthWorkflow(
       client,
       { operation: "listSessions" },
@@ -245,17 +245,18 @@ test("logoutRemoteViaEngine honors wall-clock timeout even when queued behind a 
       60,
     );
     const elapsedMs = Date.now() - startedAt;
+    expect(logoutsDispatched).toBe(1);
     expect(remoteSucceeded).toBe(false);
     expect(elapsedMs).toBeLessThan(1_000);
     expect(tearleads.session.isAuthenticated).toBe(false);
     expect(tearleads.session.authToken).toBeNull();
     expect(afterLogoutCalls).toBe(1);
 
-    // Abort the stuck workflow and confirm the cancelled logout never runs late.
+    // Abort the stuck workflow and confirm the timed-out logout never runs again.
     stuckController.abort();
     await expect(stuck).rejects.toThrow("aborted");
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(dispatchedLogout).toBe(false);
+    expect(logoutsDispatched).toBe(1);
   } finally {
     await client.close();
     tearleads.dispose();

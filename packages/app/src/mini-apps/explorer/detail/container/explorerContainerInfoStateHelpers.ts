@@ -6,6 +6,7 @@ import type {
   OrganizationGroupSummary,
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef } from "react";
+import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 
 export const DEFAULT_SHARE_ACCESS_LEVEL: ContainerShareAccessLevel = "write";
@@ -286,12 +287,14 @@ export function isBlockingContainerInfoReload(
   return state.status === "loading" && state.mode === "blocking";
 }
 
+type GroupsLoading = Promise<ReadonlyArray<OrganizationGroupSummary>>;
+
 interface ContainerInfoReloadRuntime {
   readonly containerId: string;
   readonly containerInfoRef: { current: ContainerInfo | null };
   readonly dispatchReload: (event: ContainerInfoReloadEvent) => void;
   readonly isMountedRef: { current: boolean };
-  readonly loadContainerInfo: (containerId: string) => Promise<ContainerInfo>;
+  readonly loadContainerInfo: LoadContainerInfo;
   readonly organizationGroupsRef: {
     current: ReadonlyArray<OrganizationGroupSummary> | null;
   };
@@ -320,6 +323,65 @@ function resetContainerInfoState(runtime: ContainerInfoReloadRuntime): void {
   runtime.setDraftShareGroupId("");
   runtime.setDraftShareAccessLevel(DEFAULT_SHARE_ACCESS_LEVEL);
   runtime.setPanelError(null);
+}
+
+/**
+ * Loads the container info. While group names are still on their way it carries
+ * the ones already on screen, so that a refresh does not blank them.
+ */
+async function loadInfoWithKnownGroups(
+  runtime: ContainerInfoReloadRuntime,
+): Promise<{
+  readonly groupsLoading: GroupsLoading | null;
+  readonly info: ContainerInfo;
+}> {
+  const shown = runtime.containerInfoRef.current?.remoteInfo?.groups;
+  const pending: { groups: GroupsLoading | null } = { groups: null };
+  const info = await runtime.loadContainerInfo(
+    runtime.containerId,
+    (groups) => {
+      pending.groups = groups;
+      // A superseded reload never looks at them again.
+      void groups.catch(() => undefined);
+    },
+  );
+  const live = runtime.organizationGroupsRef.current;
+  const groups = live ?? (pending.groups ? shown : null);
+  return {
+    groupsLoading: pending.groups,
+    info: groups ? replaceContainerInfoOrganizationGroups(info, groups) : info,
+  };
+}
+
+/**
+ * Adds group names to the info on screen once they arrive. A failure is reported
+ * beside the info, which stays usable without them.
+ */
+async function mergeOrganizationGroups(
+  runtime: ContainerInfoReloadRuntime,
+  requestId: number,
+  groupsLoading: GroupsLoading,
+): Promise<void> {
+  try {
+    const groups = await groupsLoading;
+    const info = runtime.containerInfoRef.current;
+    // The organization's live projection has newer names than this load.
+    const superseded = runtime.organizationGroupsRef.current !== null;
+    if (superseded || !info || !isCurrentRequest(runtime, requestId)) {
+      return;
+    }
+    commitContainerInfo({
+      containerId: runtime.containerId,
+      containerInfoRef: runtime.containerInfoRef,
+      info: replaceContainerInfoOrganizationGroups(info, groups),
+      setContainerInfo: runtime.setContainerInfo,
+      setDraftShareGroupId: runtime.setDraftShareGroupId,
+    });
+  } catch (error) {
+    if (isCurrentRequest(runtime, requestId)) {
+      runtime.setContainerInfoError(unknownErrorMessage(error));
+    }
+  }
 }
 
 export async function reloadExplorerContainerInfo(
@@ -356,17 +418,14 @@ export async function reloadExplorerContainerInfo(
     commitInfo(optimisticInfo, { optimisticGrant: options.optimisticGrant });
   }
   try {
-    const loadedInfo = await runtime.loadContainerInfo(runtime.containerId);
+    const { groupsLoading, info } = await loadInfoWithKnownGroups(runtime);
     if (!isCurrentRequest(runtime, requestId)) {
       return;
     }
-    const groups = runtime.organizationGroupsRef.current;
-    commitInfo(
-      groups
-        ? replaceContainerInfoOrganizationGroups(loadedInfo, groups)
-        : loadedInfo,
-      options,
-    );
+    commitInfo(info, options);
+    if (groupsLoading) {
+      void mergeOrganizationGroups(runtime, requestId, groupsLoading);
+    }
   } catch (error) {
     if (!isCurrentRequest(runtime, requestId)) {
       return;

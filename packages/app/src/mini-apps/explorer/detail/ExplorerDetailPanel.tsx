@@ -3,7 +3,6 @@ import type {
   BlobInfo,
   BlobStore,
   ContainerDocumentQueries,
-  ContainerInfo,
   ContainerItemRow,
   ContainerNode,
   ContainerShareAccessLevel,
@@ -17,6 +16,7 @@ import type { MouseEvent } from "react";
 import { ContainerDocumentView } from "../../../document-types/container-views/ContainerDocumentView";
 import { ContainerPrimaryDocumentField } from "../../../document-types/container-views/ContainerPrimaryDocumentField";
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
+import type { LoadContainerInfo } from "../../../stores/explorer/containerInfo";
 import type { ExplorerDocumentAttributionRangesLoader } from "../../../stores/explorer/documentInfo";
 import type { SetExplorerDocumentIcon } from "../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { BlobPickTarget } from "../../shared/blob-pick/BlobPickProvider";
@@ -91,7 +91,7 @@ interface ExplorerDetailPanelProps {
   isAuthenticated: boolean;
   linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>;
   loadBlobInfo: ExplorerBlobInfoLoader;
-  loadContainerInfo: (containerId: string) => Promise<ContainerInfo>;
+  loadContainerInfo: LoadContainerInfo;
   loadDocumentAttributionRanges: ExplorerDocumentAttributionRangesLoader;
   loadDocumentInfo: (localId: string) => Promise<DocumentInfo>;
   loadDocumentSummary: (localId: string) => Promise<DocumentSummary | null>;

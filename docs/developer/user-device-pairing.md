@@ -82,6 +82,12 @@ supports pairing in both directions without moving the recovery phrase:
   best-effort rollback to the previous identity on failure in
   [`useDevicePairingAndRecoveryActions.ts`](../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts)).
 
+Starting, polling, cancelling, and inspecting a pairing run beside background
+sync, so both directions work while a signed-in device is still downloading its
+data. Approving and finishing one change the device chain, so each waits for the
+requests in flight and then runs alone. See
+[workflow policies](client-sdk/co-located-engine-worker.md#workflow-policies).
+
 ## Staying signed in
 
 A paired or recovered install holds no root signing key, so it can never

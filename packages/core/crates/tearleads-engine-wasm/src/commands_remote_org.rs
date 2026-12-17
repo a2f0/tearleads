@@ -49,7 +49,7 @@ impl WasmSyncRuntime {
                 .map_err(|e| ("org_error", e.to_string()))?;
         let path_and_query = reconciler.next_request_path();
         let request = self
-            .capture_admin_get(host.now_ms(), &path_and_query)
+            .capture_admin_get(now_ms, &path_and_query)
             .map_err(crate::cmd_errors::sync_err)?;
         let workflow_id = self.driver.alloc_request_id();
         let session_user_id = self.engine.session().map(|s| s.user_id.clone());

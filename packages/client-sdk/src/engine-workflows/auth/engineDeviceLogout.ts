@@ -1,9 +1,9 @@
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { raceWithAbort } from "../engineClientQueue";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
-  raceWithAbort,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";

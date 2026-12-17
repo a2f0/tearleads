@@ -3,13 +3,13 @@ import type {
   EngineWasmSyncStatus,
   EngineWasmSyncWorkflowResult,
 } from "@tearleads/core/engine-wasm";
-import type { EngineClient } from "../engine";
+import type { EngineClient, EngineWorkflowPolicy } from "../engine";
 import { dispatchAndAwaitWorkflowResult } from "./engineRemoteWorkflow";
 import { waitForHttpSlotFree } from "./engineRemoteWorkflowMatch";
 
 const RENEWING = new Error("[sync_http_busy] the session is being renewed");
 
-function watchWait(busyError: Error) {
+function watchWait(busyError: Error, policy?: EngineWorkflowPolicy) {
   let listener: (status: EngineWasmSyncStatus) => void = () => {};
   const client = {
     onSyncStatus(next: typeof listener) {
@@ -18,9 +18,11 @@ function watchWait(busyError: Error) {
     },
   } as unknown as EngineClient;
   let finished = false;
-  const done = waitForHttpSlotFree(client, undefined, busyError).then(() => {
-    finished = true;
-  });
+  const done = waitForHttpSlotFree(client, undefined, busyError, policy).then(
+    () => {
+      finished = true;
+    },
+  );
   return {
     done,
     emit: (status: Partial<EngineWasmSyncStatus>) =>
@@ -37,6 +39,30 @@ describe("waitForHttpSlotFree", () => {
     expect(wait.isFinished()).toBe(false);
     wait.emit({ pendingHttpRequestId: null, sessionStanding: "usable" });
     await wait.done;
+  });
+
+  test("wakes each workflow once its own kind of slot is free", async () => {
+    // Background sync went straight on after the renewal, so a request is always
+    // in flight. The refusal leaves a second to wait if no status wakes it.
+    const beside = {
+      canStartExclusive: false,
+      canStartForegroundConcurrent: true,
+      pendingHttpRequestId: 7,
+      sessionStanding: "usable",
+    } as const;
+    const read = watchWait(RENEWING, "concurrent");
+    const exclusive = watchWait(RENEWING, "exclusive");
+    read.emit({ ...beside, canStartForegroundConcurrent: false });
+    await Bun.sleep(5);
+    expect(read.isFinished()).toBe(false);
+    read.emit(beside);
+    exclusive.emit(beside);
+    await Bun.sleep(5);
+    expect(read.isFinished()).toBe(true);
+    expect(exclusive.isFinished()).toBe(false);
+    exclusive.emit({ ...beside, canStartExclusive: true });
+    await Bun.sleep(5);
+    expect(exclusive.isFinished()).toBe(true);
   });
 
   test("still retries soon when only another request is in the way", async () => {

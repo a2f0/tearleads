@@ -5,34 +5,17 @@ import type {
   EngineRemoteContainerMutationInput,
   EngineWasmContainerProjectionItem,
   EngineWasmRemoteWorkflowKind,
-  EngineWasmSyncStatus,
   EngineWasmSyncWorkflowResult,
 } from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../../engine";
 import {
-  dispatchAndAwaitWorkflowResult,
-  EngineRemoteWorkflowError,
   type EngineRemoteWorkflowOptions,
-  enqueueClientWorkflow,
+  remoteWorkflowFailure,
+  runSyncRead,
   runTypedRemoteWorkflow,
+  runWithPolicy,
 } from "../engineRemoteWorkflow";
-import {
-  awaitWorkflowCompletion,
-  extractStartedWorkflowId,
-  findMatchingBufferedResult,
-  findMatchingResult,
-  isEngineSyncHttpBusyError,
-  recordConsumedWorkflowRequestId,
-  waitForHttpSlotFree,
-} from "../engineRemoteWorkflowMatch";
-
-const DEFAULT_CONTAINER_WORKFLOW_TIMEOUT_MS = 30_000;
-const consumedDeletePurgeIdsByClient = new WeakMap<EngineClient, Set<number>>();
-
-type ContainerProjectionsWorkflowResult = Extract<
-  EngineWasmSyncWorkflowResult,
-  { readonly kind: "containerProjectionsQuery" }
->;
+import { dispatchWorkflow } from "../engineWorkflowDispatch";
 
 type ContainerDeletePurgeWorkflowResult = Extract<
   EngineWasmSyncWorkflowResult,
@@ -60,7 +43,7 @@ export function runEngineRemoteContainerMutation(
   );
 }
 
-export function runEngineSyncQueryContainerProjections(
+export async function runEngineSyncQueryContainerProjections(
   client: EngineClient,
   containerIds: ReadonlyArray<string>,
   includeMetadataDocument = false,
@@ -68,38 +51,17 @@ export function runEngineSyncQueryContainerProjections(
     readonly bypassCache?: boolean | undefined;
   },
 ): Promise<ReadonlyArray<EngineWasmContainerProjectionItem>> {
-  return enqueueClientWorkflow(
-    client,
-    async () => {
-      const result =
-        await dispatchAndAwaitWorkflowResult<ContainerProjectionsWorkflowResult>(
-          {
-            client,
-            command: {
-              ...(options?.bypassCache !== undefined
-                ? { bypassCache: options.bypassCache }
-                : {}),
-              containerIds,
-              includeMetadataDocument,
-              method: "syncQueryContainerProjections",
-            },
-            match: (wf, expectedId): wf is ContainerProjectionsWorkflowResult =>
-              wf.kind === "containerProjectionsQuery" &&
-              (expectedId === null || wf.requestId === expectedId),
-            operationLabel: "syncQueryContainerProjections",
-            signal: options?.signal,
-            timeoutMs: options?.timeoutMs,
-          },
-        );
-      if (!result.ok) {
-        throw new EngineRemoteWorkflowError(result.error, {
-          operation: "syncQueryContainerProjections",
-        });
-      }
-      return result.results;
-    },
-    options?.signal,
-  );
+  const command = {
+    ...(options?.bypassCache !== undefined
+      ? { bypassCache: options.bypassCache }
+      : {}),
+    containerIds,
+    includeMetadataDocument,
+    method: "syncQueryContainerProjections",
+  } as const;
+  return (
+    await runSyncRead(client, "containerProjectionsQuery", command, options)
+  ).results;
 }
 
 type DeletePurgeCommand =
@@ -116,166 +78,26 @@ type DeletePurgeCommand =
       readonly method: "purgeDocument";
     };
 
+type DeletePurgeLocalResult =
+  | Extract<EngineDeleteContainerResult, { readonly mode: "local" }>
+  | Extract<EnginePurgeContainerResult, { readonly mode: "local" }>
+  | Extract<EnginePurgeDocumentResult, { readonly mode: "local" }>;
+
 type DeletePurgeOutcome =
-  | {
-      readonly mode: "local";
-      readonly result:
-        | Extract<EngineDeleteContainerResult, { readonly mode: "local" }>
-        | Extract<EnginePurgeContainerResult, { readonly mode: "local" }>
-        | Extract<EnginePurgeDocumentResult, { readonly mode: "local" }>;
-    }
+  | { readonly mode: "local"; readonly result: DeletePurgeLocalResult }
   | {
       readonly data: Readonly<Record<string, unknown>>;
       readonly mode: "remote";
     };
 
-function acceptDeletePurgeWorkflowResult(
-  client: EngineClient,
-  operation: ContainerDeletePurgeOperation,
-  wf: ContainerDeletePurgeWorkflowResult,
-): DeletePurgeOutcome {
-  recordConsumedWorkflowRequestId(
-    consumedDeletePurgeIdsByClient,
-    client,
-    wf.requestId,
-  );
-  if (!wf.ok) {
-    throw new EngineRemoteWorkflowError(wf.error, {
-      errorCode: wf.errorCode ?? null,
-      operation,
-      serverMayHaveCommitted: wf.serverMayHaveCommitted ?? false,
-      status: wf.status ?? null,
-    });
-  }
-  return { data: wf.data, mode: "remote" };
-}
-
-function findImmediateDeletePurgeResult(input: {
-  readonly bufferedStatuses: ReadonlyArray<EngineWasmSyncStatus>;
-  readonly consumedIds: ReadonlySet<number> | null;
-  readonly expectedWorkflowId: number | null;
-  readonly match: (
-    wf: EngineWasmSyncWorkflowResult,
+function isDeletePurgeOf(operation: ContainerDeletePurgeOperation) {
+  return (
+    workflow: EngineWasmSyncWorkflowResult,
     expectedId: number | null,
-  ) => wf is ContainerDeletePurgeWorkflowResult;
-  readonly syncStatus: EngineWasmSyncStatus;
-}): ContainerDeletePurgeWorkflowResult | null {
-  const {
-    bufferedStatuses,
-    consumedIds,
-    expectedWorkflowId,
-    match,
-    syncStatus,
-  } = input;
-  const immediate =
-    expectedWorkflowId === null
-      ? findMatchingResult(syncStatus, null, consumedIds, match)
-      : null;
-  if (immediate) return immediate;
-  return findMatchingBufferedResult(
-    bufferedStatuses,
-    expectedWorkflowId,
-    consumedIds,
-    match,
-  );
-}
-
-async function runSingleDeletePurgeAttempt(input: {
-  readonly client: EngineClient;
-  readonly command: DeletePurgeCommand;
-  readonly operation: ContainerDeletePurgeOperation;
-  readonly signal?: AbortSignal | undefined;
-  readonly timeoutMs: number;
-}): Promise<DeletePurgeOutcome> {
-  const { client, command, operation, signal, timeoutMs } = input;
-  const consumedIds = consumedDeletePurgeIdsByClient.get(client) ?? null;
-  const bufferedStatuses: EngineWasmSyncStatus[] = [];
-  let expectedWorkflowId: number | null = null;
-  let resolvePending:
-    | ((result: ContainerDeletePurgeWorkflowResult) => void)
-    | null = null;
-
-  const match = (
-    wf: EngineWasmSyncWorkflowResult,
-    expectedId: number | null,
-  ): wf is ContainerDeletePurgeWorkflowResult =>
-    wf.kind === "containerDeletePurge" &&
-    wf.operation === operation &&
-    (expectedId === null || wf.requestId === expectedId);
-
-  const unsubscribe = client.onSyncStatus((status) => {
-    const result =
-      resolvePending &&
-      findMatchingResult(status, expectedWorkflowId, consumedIds, match);
-    if (resolvePending && result) {
-      const resolve = resolvePending;
-      resolvePending = null;
-      resolve(result);
-      return;
-    }
-    bufferedStatuses.push(status);
-  });
-
-  let dispatched: Awaited<ReturnType<EngineClient["dispatch"]>>;
-  try {
-    dispatched = await client.dispatch(command);
-  } catch (error: unknown) {
-    unsubscribe();
-    throw error;
-  }
-
-  if (
-    dispatched.kind !== "containerDeleted" &&
-    dispatched.kind !== "containerPurged" &&
-    dispatched.kind !== "documentPurged"
-  ) {
-    unsubscribe();
-    throw new Error(
-      `Unexpected response kind '${dispatched.kind}' for '${operation}'.`,
-    );
-  }
-  if (dispatched.result.mode === "local") {
-    unsubscribe();
-    return { mode: "local", result: dispatched.result };
-  }
-
-  expectedWorkflowId = extractStartedWorkflowId(dispatched.result.syncStatus);
-  const immediate = findImmediateDeletePurgeResult({
-    bufferedStatuses,
-    consumedIds,
-    expectedWorkflowId,
-    match,
-    syncStatus: dispatched.result.syncStatus,
-  });
-  if (immediate) {
-    unsubscribe();
-    return acceptDeletePurgeWorkflowResult(client, operation, immediate);
-  }
-
-  const completed =
-    await awaitWorkflowCompletion<ContainerDeletePurgeWorkflowResult>({
-      onAbandoned:
-        expectedWorkflowId !== null
-          ? () => {
-              recordConsumedWorkflowRequestId(
-                consumedDeletePurgeIdsByClient,
-                client,
-                expectedWorkflowId,
-              );
-            }
-          : undefined,
-      onResolveReady: (resolve) => {
-        resolvePending = resolve;
-      },
-      operationLabel: `containerDeletePurge:${operation}`,
-      signal,
-      timeoutMs,
-      unsubscribe: () => {
-        resolvePending = null;
-        unsubscribe();
-      },
-    });
-  return acceptDeletePurgeWorkflowResult(client, operation, completed);
+  ): workflow is ContainerDeletePurgeWorkflowResult =>
+    workflow.kind === "containerDeletePurge" &&
+    workflow.operation === operation &&
+    (expectedId === null || workflow.requestId === expectedId);
 }
 
 export function runEngineContainerDeletePurge(
@@ -284,32 +106,41 @@ export function runEngineContainerDeletePurge(
   operation: ContainerDeletePurgeOperation,
   options?: EngineRemoteWorkflowOptions,
 ): Promise<DeletePurgeOutcome> {
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_CONTAINER_WORKFLOW_TIMEOUT_MS;
-  return enqueueClientWorkflow(
+  return runWithPolicy(
     client,
+    command,
     async () => {
-      const deadline = Date.now() + timeoutMs;
-      while (true) {
-        if (options?.signal?.aborted) {
-          throw new Error(`Remote workflow '${operation}' aborted.`);
-        }
-        const remainingMs = Math.max(1, deadline - Date.now());
-        try {
-          return await runSingleDeletePurgeAttempt({
-            client,
-            command,
-            operation,
-            signal: options?.signal,
-            timeoutMs: remainingMs,
-          });
-        } catch (error: unknown) {
-          if (isEngineSyncHttpBusyError(error) && Date.now() < deadline) {
-            await waitForHttpSlotFree(client, options?.signal, error);
-            continue;
+      const outcome = await dispatchWorkflow<
+        ContainerDeletePurgeWorkflowResult,
+        DeletePurgeLocalResult
+      >({
+        client,
+        command,
+        match: isDeletePurgeOf(operation),
+        operationLabel: `containerDeletePurge:${operation}`,
+        readStart: (response) => {
+          if (
+            response.kind !== "containerDeleted" &&
+            response.kind !== "containerPurged" &&
+            response.kind !== "documentPurged"
+          ) {
+            return null;
           }
-          throw error;
-        }
+          return response.result.mode === "local"
+            ? { kind: "local", value: response.result }
+            : { kind: "started", status: response.result.syncStatus };
+        },
+        signal: options?.signal,
+        timeoutMs: options?.timeoutMs,
+      });
+      if (outcome.kind === "local") {
+        return { mode: "local", result: outcome.value };
       }
+      const { result } = outcome;
+      if (!result.ok) {
+        throw remoteWorkflowFailure(result, operation);
+      }
+      return { data: result.data, mode: "remote" };
     },
     options?.signal,
   );

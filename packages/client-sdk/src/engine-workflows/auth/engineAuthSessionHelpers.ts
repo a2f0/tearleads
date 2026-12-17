@@ -16,11 +16,11 @@ import {
 } from "../../data/documents/documentConstants";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { raceWithAbort } from "../engineClientQueue";
+import { runEngineSyncStart } from "../engineForegroundWork";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
-  enqueueClientWorkflow,
-  raceWithAbort,
   readNonEmptyString,
   readRecordField,
 } from "../engineRemoteWorkflow";
@@ -125,7 +125,7 @@ export async function ensureUnauthenticatedEngineSyncActive(
   if (await isEngineSyncActive(client)) {
     return;
   }
-  await enqueueClientWorkflow(client, async () => {
+  await runEngineSyncStart(client, async () => {
     if (await isEngineSyncActive(client)) {
       return;
     }
@@ -190,7 +190,7 @@ export async function ensureAuthenticatedEngineSyncSession(
   if (!isCurrentAndActive()) {
     return;
   }
-  await enqueueClientWorkflow(
+  await runEngineSyncStart(
     client,
     async () => {
       if (!isCurrentAndActive()) {

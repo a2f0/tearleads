@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import { runAfterBusyPaint } from "../../../../components/mini-app/MiniAppLayout";
+import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import { EXPLORER_LABELS } from "../../labels";
 import {
   DEFAULT_SHARE_ACCESS_LEVEL,
@@ -75,7 +76,7 @@ export interface ExplorerContainerInfoUserShareRequest {
 
 interface ExplorerContainerInfoParams {
   containerId: string;
-  loadContainerInfo: (containerId: string) => Promise<ContainerInfo>;
+  loadContainerInfo: LoadContainerInfo;
   organizationReadModelProjection?:
     | OrganizationDirectoryAndGroups
     | null
@@ -164,8 +165,8 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
           containerInfoRef,
           dispatchReload,
           isMountedRef,
-          loadContainerInfo: (requestedContainerId) =>
-            loadContainerInfoRef.current(requestedContainerId),
+          loadContainerInfo: (requestedContainerId, onGroupsLoading) =>
+            loadContainerInfoRef.current(requestedContainerId, onGroupsLoading),
           organizationGroupsRef,
           requestIdRef,
           setContainerInfo: setScopedContainerInfo,
