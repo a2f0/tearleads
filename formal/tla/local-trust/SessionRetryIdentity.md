@@ -19,6 +19,14 @@ neither starts a renewal nor replays.
 | `RecheckCallerScope` | [`requestRetired`](../../../packages/api-client/src/sessionResponse.ts) before `shouldRetryAfterSessionExpired` renews, and the `stillCurrent` check after renewal |
 | `RetiredCallersNeitherRenewNorReplay` | `fetchResponseRequest` returns a cancellation for a retired caller instead of renewing or replaying |
 
+The Rust engine sends several requests at once
+([HTTP slots](../document-sync/SyncHttpSlotConcurrency.md)), and binds each to
+the actor and session that sent it. Every foreground operation records its
+`session_user_id`, and its answer is refused if another user is signed in when it
+arrives. [`SessionRenewal`](../../../packages/core/crates/tearleads-engine-wasm/src/session_renewal.rs)
+keeps `first_request_id`, so a late 401 for a request from an earlier session
+starts no renewal, and several 401s for one session start a single one.
+
 Bounds are two actors, one renewal, one identity switch, and one observed request.
 A concurrent request may initiate the renewal before this request receives its
 401 response.

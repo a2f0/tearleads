@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import type {
+  EngineWasmSyncStatus,
+  EngineWasmSyncWorkflowResult,
+} from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../engine";
+import { dispatchAndAwaitWorkflowResult } from "./engineRemoteWorkflow";
 import { waitForHttpSlotFree } from "./engineRemoteWorkflowMatch";
 
 const RENEWING = new Error("[sync_http_busy] the session is being renewed");
@@ -39,5 +43,86 @@ describe("waitForHttpSlotFree", () => {
     const wait = watchWait(new Error("[sync_http_busy] already in flight"));
     await Bun.sleep(60);
     expect(wait.isFinished()).toBe(true);
+  });
+});
+
+type QueryResult = Extract<
+  EngineWasmSyncWorkflowResult,
+  { readonly kind: "containerProjectionsQuery" }
+>;
+
+function queryResult(requestId: number, ok: boolean): QueryResult {
+  return ok
+    ? { kind: "containerProjectionsQuery", ok, requestId, results: [] }
+    : {
+        error: "sync logged out while request was in flight",
+        kind: "containerProjectionsQuery",
+        ok,
+        requestId,
+      };
+}
+
+function awaitQuery(client: EngineClient): Promise<QueryResult> {
+  return dispatchAndAwaitWorkflowResult<QueryResult>({
+    client,
+    command: {
+      containerIds: ["ctr-1"],
+      method: "syncQueryContainerProjections",
+    },
+    match: (workflow, expectedId): workflow is QueryResult =>
+      workflow.kind === "containerProjectionsQuery" &&
+      (expectedId === null || workflow.requestId === expectedId),
+    operationLabel: "syncQueryContainerProjections",
+    timeoutMs: 200,
+  });
+}
+
+/** A client whose dispatches return `statuses` in turn. */
+function scriptedClient(
+  statuses: ReadonlyArray<Partial<EngineWasmSyncStatus>>,
+) {
+  const listeners = new Set<(status: EngineWasmSyncStatus) => void>();
+  const remaining = [...statuses];
+  const client = {
+    dispatch: () =>
+      Promise.resolve({
+        kind: "syncStatus",
+        status: { effects: [], lastWorkflowResult: null, ...remaining.shift() },
+      }),
+    onSyncStatus(listener: (status: EngineWasmSyncStatus) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  } as unknown as EngineClient;
+  const emit = (status: Partial<EngineWasmSyncStatus>) => {
+    for (const listener of [...listeners]) {
+      listener(status as EngineWasmSyncStatus);
+    }
+  };
+  return { client, emit };
+}
+
+describe("dispatchAndAwaitWorkflowResult", () => {
+  test("takes a cached answer while background sync has a request in flight", async () => {
+    const answer = queryResult(9, true);
+    const { client } = scriptedClient([
+      { lastWorkflowResult: answer, pendingHttpRequestId: 7 },
+    ]);
+    expect(await awaitQuery(client)).toEqual(answer);
+  });
+
+  test("answers every caller whose workflow was cancelled", async () => {
+    const { client, emit } = scriptedClient([
+      { pendingHttpRequestId: 5 },
+      { pendingHttpRequestId: 6 },
+    ]);
+    const waiting = [awaitQuery(client), awaitQuery(client)];
+    await Bun.sleep(5);
+    const cancelled = [queryResult(5, false), queryResult(6, false)];
+    emit({
+      cancelledWorkflowResults: cancelled,
+      lastWorkflowResult: queryResult(5, false),
+    });
+    expect(await Promise.all(waiting)).toEqual(cancelled);
   });
 });

@@ -43,6 +43,12 @@ transaction commits, with the final cursor; the client applies it only while it
 still holds the cursor it sent, at any later time or never. The same three
 invariants hold with these applies interleaved with ordinary reconciles.
 
+The single client reconciles one page at a time. In the engine that holds per
+organization: `PerOrgReadModelExclusivity` in
+[`SyncHttpSlotConcurrency.tla`](../document-sync/SyncHttpSlotConcurrency.md)
+keeps a background pass and a foreground read from reconciling the same
+organization at once.
+
 Four negative controls each break one rule. Two break the concurrency
 contract. `SerializeAllocation = FALSE` allocates the cursor outside the
 head row lock, as a database sequence would, so a later cursor can commit first

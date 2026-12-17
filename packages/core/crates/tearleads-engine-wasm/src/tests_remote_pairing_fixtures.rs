@@ -1,0 +1,302 @@
+//! Auth server double and root enrollment shared by device tests.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::device::state::UserDeviceState;
+use tearleads_core::keying::{KeyingRefusal, read_artifact};
+use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_engine::sync::{artifact_from_json, hex_lower};
+
+use crate::session_state::WasmEngineState;
+use crate::test_host::NativeCallbackHost;
+use crate::tests_remote_auth_ops::{call_ok, deliver_json};
+
+pub(crate) const TEST_USER_ID: &str = "11111111-1111-4111-8111-111111111111";
+
+/// Base64 root keys of [`TEST_USER_ID`].
+pub(crate) struct RootKeys {
+    pub(crate) verify: String,
+    pub(crate) sign: String,
+    pub(crate) encap: String,
+    pub(crate) decap: String,
+}
+
+impl RootKeys {
+    pub(crate) fn new() -> Self {
+        let (verify, sign) = ml_dsa87_keygen(&[0x41_u8; 32]).unwrap();
+        let (encap, decap) = ml_kem1024_keygen(&[0x42_u8; 64]).unwrap();
+        Self {
+            verify: encode_canonical_base64(&verify),
+            sign: encode_canonical_base64(&sign),
+            encap: encode_canonical_base64(&encap),
+            decap: encode_canonical_base64(&decap),
+        }
+    }
+}
+
+/// Enrolls the root device of [`TEST_USER_ID`] with `server`.
+pub(crate) fn enroll_root(
+    server: &mut MockAuthServer,
+    keys: &RootKeys,
+) -> (NativeCallbackHost, WasmEngineState) {
+    let (host, mut state) = setup_host(TEST_USER_ID, true);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "setIdentityAccountBinding",
+        &json!({
+            "identityTrustDomain": "https://api.tearleads.test",
+            "userId": TEST_USER_ID,
+            "signingPublicKeyBase64": keys.verify,
+            "encapsulationPublicKeyBase64": keys.encap,
+            "provenance": "self"
+        }),
+    );
+    let started = call_ok(
+        &host,
+        &mut state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "enrollDevice",
+            "userId": TEST_USER_ID,
+            "signingPublicKeyBase64": keys.verify,
+            "signingSecretKeyBase64": keys.sign,
+            "recoveryPublicKeyBase64": keys.encap,
+            "recoverySecretKeyBase64": keys.decap,
+            "label": "Founder Root",
+        }),
+    );
+    let enrolled = drive_workflow(&host, &mut state, server, started);
+    assert_eq!(enrolled["lastWorkflowResult"]["ok"], true);
+    (host, state)
+}
+
+pub(crate) fn setup_host(
+    user_id: &str,
+    authenticated: bool,
+) -> (NativeCallbackHost, WasmEngineState) {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncInit",
+        &json!({
+            "apiOrigin": "https://api.tearleads.test",
+            "userId": user_id,
+            "deviceId": "dev-test",
+            "runtimePeerSeed": "peer-seed-pair"
+        }),
+    );
+    if authenticated {
+        let _ = call_ok(
+            &host,
+            &mut state,
+            "syncSetSession",
+            &json!({
+                "userId": user_id,
+                "token": "tok-initial",
+                "issuedAtMs": 1_775_044_800_000_u64,
+                "loginWsTicket": { "ticket": "ws-init", "issuedAtMs": 1_775_044_800_000_u64 }
+            }),
+        );
+    }
+    (host, state)
+}
+
+#[derive(Default)]
+pub(crate) struct MockAuthServer {
+    user_id: String,
+    links: Vec<Value>,
+    head: Option<Value>,
+    key_envelopes: Value,
+    sealed_keyring: Value,
+    pairing_seq: u32,
+    pairing_id: String,
+    status_token: String,
+    pending_pairing: Option<Value>,
+    completed_pairing: Option<Value>,
+    tok_seq: u32,
+}
+
+impl MockAuthServer {
+    pub(crate) fn new(user_id: &str) -> Self {
+        Self {
+            user_id: user_id.to_owned(),
+            key_envelopes: Value::Array(Vec::new()),
+            ..Self::default()
+        }
+    }
+
+    fn handle_auth_and_chain(
+        &mut self,
+        method: &str,
+        url: &str,
+        body: &Value,
+    ) -> Option<(u16, Value)> {
+        if method == "POST" && url.ends_with("/auth/challenge") {
+            return Some((200, json!({ "challenge": "a".repeat(64) })));
+        }
+        if method == "POST" && url.ends_with("/auth/verify") {
+            self.tok_seq += 1;
+            return Some((
+                200,
+                json!({
+                    "authenticated": true, "userId": self.user_id,
+                    "token": format!("secret-tok-{}", self.tok_seq),
+                    "wsTicket": format!("secret-ws-{}", self.tok_seq),
+                    "organizationId": "org-personal", "rootContainerId": "ctr-root", "isRoot": false
+                }),
+            ));
+        }
+        if method == "POST" && url.ends_with("/auth/logout") {
+            return Some((200, json!({ "loggedOut": true })));
+        }
+        if method == "POST" && url.ends_with("/auth/ws-ticket") {
+            return Some((200, json!({ "ticket": "ws-live-1" })));
+        }
+        if method == "GET" && url.contains("/auth/device-states/") {
+            let after: u64 = url
+                .split_once("afterVersion=")
+                .and_then(|(_, r)| r.parse().ok())
+                .unwrap_or(0);
+            let slice: Vec<Value> = self
+                .links
+                .iter()
+                .filter(|l| l["state"]["version"].as_u64().unwrap_or(0) > after)
+                .cloned()
+                .collect();
+            return Some((200, json!({ "head": self.head, "links": slice })));
+        }
+        if method == "GET" && url.ends_with("/auth/device-state/keys") {
+            return Some((
+                200,
+                json!({
+                    "head": self.head,
+                    "keyEnvelopes": self.key_envelopes,
+                    "sealedUserKeyring": self.sealed_keyring
+                }),
+            ));
+        }
+        if method == "PUT" && url.ends_with("/auth/device-state") {
+            let link = body["link"].clone();
+            let st_val = &link["state"];
+            let art = artifact_from_json(st_val).unwrap();
+            let state_hash = read_artifact(Some(&art), "state", |v| {
+                let (st, _) = UserDeviceState::normalize_signed(v)?;
+                Ok::<_, KeyingRefusal>(hex_lower(&st.hash()?))
+            })
+            .unwrap()
+            .unwrap();
+            let head = json!({ "userId": st_val["userId"], "version": st_val["version"], "stateHash": state_hash });
+            self.links.push(link);
+            self.head = Some(head.clone());
+            self.key_envelopes = body["keyEnvelopes"].clone();
+            self.sealed_keyring = body["sealedUserKeyring"].clone();
+            return Some((200, json!({ "head": head })));
+        }
+        None
+    }
+
+    fn handle_pairing(&mut self, method: &str, url: &str, body: &Value) -> Option<(u16, Value)> {
+        if method == "POST" && url.ends_with("/auth/device-pairing") {
+            self.pairing_seq += 1;
+            self.pairing_id = format!("{:032x}", self.pairing_seq);
+            self.status_token = format!("{:064x}", self.pairing_seq);
+            self.pending_pairing = Some(body.clone());
+            self.completed_pairing = None;
+            return Some((
+                201,
+                json!({ "pairingId": self.pairing_id, "statusToken": self.status_token, "expiresAt": "2026-06-01T00:10:00.000Z" }),
+            ));
+        }
+        if method == "POST" && url.ends_with("/complete") {
+            self.completed_pairing = Some(json!({
+                "pairingId": self.pairing_id, "status": "completed", "expiresAt": "2026-06-01T00:10:00.000Z",
+                "userId": body["userId"], "rootSigningPublicKey": body["rootSigningPublicKey"],
+                "rootRecoveryPublicKey": body["rootRecoveryPublicKey"],
+                "headStateHash": body["headStateHash"], "approvalTag": body["approvalTag"],
+            }));
+            return Some((
+                200,
+                json!({ "pairingId": self.pairing_id, "status": "completed" }),
+            ));
+        }
+        if method == "GET" && url.ends_with("/status") {
+            return Some((
+                200,
+                self.completed_pairing.clone().unwrap_or_else(|| {
+                    json!({ "pairingId": self.pairing_id, "status": "pending", "expiresAt": "2026-06-01T00:10:00.000Z" })
+                }),
+            ));
+        }
+        if method == "GET" && url.contains("/auth/device-pairing/") {
+            let req = self.pending_pairing.as_ref().unwrap();
+            return Some((
+                200,
+                json!({
+                    "pairingId": self.pairing_id, "deviceId": req["deviceId"],
+                    "signingPublicKey": req["signingPublicKey"],
+                    "encapsulationPublicKey": req["encapsulationPublicKey"],
+                    "sealedDescriptor": req["sealedDescriptor"], "selfSignature": req["selfSignature"],
+                    "expiresAt": "2026-06-01T00:10:00.000Z"
+                }),
+            ));
+        }
+        None
+    }
+
+    fn handle(&mut self, method: &str, url: &str, body: &Value) -> (u16, Value) {
+        self.handle_auth_and_chain(method, url, body)
+            .or_else(|| self.handle_pairing(method, url, body))
+            .unwrap_or_else(|| panic!("unexpected HTTP route: {method} {url}"))
+    }
+}
+
+pub(crate) fn drive_workflow(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    mut status: Value,
+) -> Value {
+    let mut captured_wf: Option<Value> = None;
+    for _ in 0..32 {
+        if captured_wf.is_none() && !status["lastWorkflowResult"].is_null() {
+            captured_wf = Some(status["lastWorkflowResult"].clone());
+        }
+        let Some(req_id) = status.get("pendingHttpRequestId").and_then(Value::as_u64) else {
+            if let Some(wf) = captured_wf {
+                status["lastWorkflowResult"] = wf;
+            }
+            return status;
+        };
+        status = answer_request(host, state, server, &status, req_id);
+    }
+    panic!("workflow exceeded 32 HTTP steps");
+}
+
+pub(crate) fn answer_request(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    status: &Value,
+    req_id: u64,
+) -> Value {
+    let eff = status["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "sendHttp" && e["requestId"].as_u64() == Some(req_id))
+        .unwrap_or_else(|| panic!("expected matching sendHttp effect, got {status}"));
+    let method = eff["method"].as_str().unwrap();
+    let url = eff["url"].as_str().unwrap();
+    let body: Value = eff["bodyBase64"].as_str().map_or(Value::Null, |b| {
+        let raw = decode_canonical_base64(b).unwrap();
+        serde_json::from_slice(&raw).unwrap_or(Value::Null)
+    });
+    let (code, resp_json) = server.handle(method, url, &body);
+    deliver_json(host, state, req_id, code, &resp_json)
+}

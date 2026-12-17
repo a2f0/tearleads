@@ -43,6 +43,7 @@ pub(crate) struct DocumentLanePageState {
 #[derive(Debug)]
 pub(crate) struct DocumentPullOpState {
     pub(crate) request_id: u64,
+    pub(crate) session_user_id: Option<String>,
     pub(crate) frontier: DocumentPullFrontier,
     pub(crate) cancelled: bool,
 }
@@ -51,6 +52,7 @@ pub(crate) struct DocumentPullOpState {
 #[derive(Debug)]
 pub(crate) struct PurgeProofOpState {
     pub(crate) request_id: u64,
+    pub(crate) session_user_id: Option<String>,
     pub(crate) document_id: String,
     pub(crate) checkpoint_manifest_hash: Option<String>,
 }
@@ -60,6 +62,10 @@ pub(crate) struct PurgeProofOpState {
 pub(crate) struct ContainerProjectionsOpState {
     pub(crate) request_id: u64,
     pub(crate) workflow_request_id: u64,
+    pub(crate) session_user_id: Option<String>,
+    /// Citations the request named. The server leaves those bundles out, so the
+    /// answer is read with them even if another operation evicts some meanwhile.
+    pub(crate) cited: Box<HeldProjectionCitations>,
     pub(crate) container_ids: Vec<String>,
     pub(crate) include_metadata_document: bool,
     pub(crate) attempt: u8,
@@ -69,6 +75,7 @@ pub(crate) struct ContainerProjectionsOpState {
 #[derive(Debug)]
 pub(crate) struct DocumentAttachmentsOpState {
     pub(crate) request_id: u64,
+    pub(crate) session_user_id: Option<String>,
     pub(crate) document_id: String,
     pub(crate) cancelled: bool,
 }
@@ -117,7 +124,7 @@ pub(crate) struct IntentReplayOpState {
     pub(crate) initial_create_adopt_hydrated: bool,
 }
 
-/// Closed state of the single in-flight async HTTP operation driven by JS `fetch`.
+/// Closed state of one in-flight async HTTP operation driven by JS `fetch`.
 #[derive(Debug)]
 pub(crate) enum PendingHttpOp {
     MintWsTicket {
@@ -484,15 +491,4 @@ pub(crate) fn decode_http_response(
         headers,
         body,
     })
-}
-
-/// Types a request the host could not complete. A response the host received but
-/// rejected (over its size limit) fails the same way on every retry, so it is
-/// not a transport failure.
-pub(crate) const fn host_http_error(message: String, response_rejected: bool) -> PortError {
-    if response_rejected {
-        PortError::Io(message)
-    } else {
-        PortError::Network(message)
-    }
 }

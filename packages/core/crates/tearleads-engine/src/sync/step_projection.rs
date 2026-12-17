@@ -29,11 +29,12 @@ use super::step_policy_warmup::GroupPolicyWarmupStep;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::step_projection_checkpoints::{
-    enforce_and_advance_projection_checkpoints, record_keying_security_incident,
+    enforce_and_advance_projection_checkpoints, record_projection_incident,
 };
 use super::step_projection_codec::{
     build_projection_query_body, decode_projection_query_result, verify_and_filter_staged_batch,
 };
+use super::verified_read::RollbackCheck;
 
 /// Target of [`FetchVerifiedProjectionStep`].
 #[derive(Debug, Clone)]
@@ -81,6 +82,7 @@ pub(super) struct FetchVerifiedProjectionStep {
     target: ProjectionTarget,
     attempt: u8,
     phase: ProjectionStepPhase,
+    rollback: RollbackCheck,
 }
 
 impl fmt::Debug for FetchVerifiedProjectionStep {
@@ -105,58 +107,49 @@ fn is_checkpoint_conflict(err: &SyncError) -> bool {
 }
 
 impl FetchVerifiedProjectionStep {
-    #[must_use]
-    pub(super) fn document(document_id: impl Into<String>) -> Self {
+    const fn new(target: ProjectionTarget) -> Self {
         Self {
-            target: ProjectionTarget::Document(document_id.into()),
+            target,
             attempt: 0,
             phase: ProjectionStepPhase::StartQuery,
+            rollback: RollbackCheck::new(),
         }
+    }
+
+    #[must_use]
+    pub(super) fn document(document_id: impl Into<String>) -> Self {
+        Self::new(ProjectionTarget::Document(document_id.into()))
     }
 
     #[must_use]
     pub(super) fn document_batch(primary_id: impl Into<String>, extra_ids: Vec<String>) -> Self {
         let primary_id = primary_id.into();
-        let target = if extra_ids.is_empty() {
+        Self::new(if extra_ids.is_empty() {
             ProjectionTarget::Document(primary_id)
         } else {
             ProjectionTarget::DocumentBatch {
                 primary_id,
                 extra_ids,
             }
-        };
-        Self {
-            target,
-            attempt: 0,
-            phase: ProjectionStepPhase::StartQuery,
-        }
+        })
     }
 
     #[must_use]
     pub(super) fn container(container_id: impl Into<String>) -> Self {
-        Self {
-            target: ProjectionTarget::Container(container_id.into()),
-            attempt: 0,
-            phase: ProjectionStepPhase::StartQuery,
-        }
+        Self::new(ProjectionTarget::Container(container_id.into()))
     }
 
     #[must_use]
     pub(super) fn container_batch(primary_id: impl Into<String>, extra_ids: Vec<String>) -> Self {
         let primary_id = primary_id.into();
-        let target = if extra_ids.is_empty() {
+        Self::new(if extra_ids.is_empty() {
             ProjectionTarget::Container(primary_id)
         } else {
             ProjectionTarget::ContainerBatch {
                 primary_id,
                 extra_ids,
             }
-        };
-        Self {
-            target,
-            attempt: 0,
-            phase: ProjectionStepPhase::StartQuery,
-        }
+        })
     }
 
     #[must_use]
@@ -165,53 +158,42 @@ impl FetchVerifiedProjectionStep {
         document_id: impl Into<String>,
         extra_containers: Vec<(String, String)>,
     ) -> Self {
-        Self {
-            target: ProjectionTarget::ContainerMetadata {
-                container_id: container_id.into(),
-                document_id: document_id.into(),
-                extra_containers,
-            },
-            attempt: 0,
-            phase: ProjectionStepPhase::StartQuery,
-        }
+        Self::new(ProjectionTarget::ContainerMetadata {
+            container_id: container_id.into(),
+            document_id: document_id.into(),
+            extra_containers,
+        })
     }
 
-    fn record_projection_verification_incident<P: StepPorts>(
-        &self,
+    /// Queries again if another operation overtook the answer that `err` refuses.
+    fn refetch_if_overtaken(
+        &mut self,
+        err: SyncError,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<(), SyncError> {
+        if !self.rollback.excuses(&err) {
+            return Err(err);
+        }
+        self.phase = ProjectionStepPhase::StartQuery;
+        // The refused answer may be a peer's device chain, so read those again too.
+        warmed_users.clear();
+        Ok(())
+    }
+
+    pub(super) fn step<P: StepPorts>(
+        &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        err: &SyncError,
-    ) {
-        let (op, obj_kind, obj_id) = match &self.target {
-            ProjectionTarget::Container(cid)
-            | ProjectionTarget::ContainerBatch {
-                primary_id: cid, ..
-            }
-            | ProjectionTarget::ContainerMetadata {
-                container_id: cid, ..
-            } => (
-                "container.destination.verify",
-                "container",
-                Some(cid.as_str()),
-            ),
-            ProjectionTarget::Document(did)
-            | ProjectionTarget::DocumentBatch {
-                primary_id: did, ..
-            } => ("document.sync", "document", Some(did.as_str())),
-        };
-        record_keying_security_incident(
-            deps.storage,
-            Some(deps.env.api_origin),
-            op,
-            obj_kind,
-            obj_id,
-            None,
-            err,
-            deps.env.now_iso,
-        );
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<SyncStepProgress<Value>, SyncError> {
+        self.rollback.resume(deps.exec.trust_commit_epoch());
+        let progress = self.advance(deps, incoming, warmed_users);
+        self.rollback.pause(deps.exec.trust_commit_epoch());
+        progress
     }
 
     #[inline(never)]
-    pub(super) fn step<P: StepPorts>(
+    fn advance<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
@@ -245,8 +227,9 @@ impl FetchVerifiedProjectionStep {
                     extras,
                     used_citations,
                     mut warmup,
-                } => match warmup.step(deps, incoming.take(), warmed_users)? {
-                    SyncStepProgress::NeedHttp(req) => {
+                } => match warmup.step(deps, incoming.take(), warmed_users) {
+                    Err(err) => self.refetch_if_overtaken(err, warmed_users)?,
+                    Ok(SyncStepProgress::NeedHttp(req)) => {
                         self.phase = ProjectionStepPhase::WarmProjectionPeers {
                             projection,
                             extras,
@@ -255,7 +238,7 @@ impl FetchVerifiedProjectionStep {
                         };
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
-                    SyncStepProgress::Done(()) => {
+                    Ok(SyncStepProgress::Done(())) => {
                         self.enter_policy_warmup(deps, projection, extras, used_citations);
                     }
                 },
@@ -287,8 +270,16 @@ impl FetchVerifiedProjectionStep {
                                 self.phase = ProjectionStepPhase::StartQuery;
                             }
                             Err(err) => {
-                                self.record_projection_verification_incident(deps, &err);
-                                return Err(err);
+                                if let Err(err) = self.refetch_if_overtaken(err, warmed_users) {
+                                    record_projection_incident(
+                                        deps.storage,
+                                        &self.target,
+                                        deps.env.api_origin,
+                                        &err,
+                                        deps.env.now_iso,
+                                    );
+                                    return Err(err);
+                                }
                             }
                         }
                     }
@@ -297,7 +288,7 @@ impl FetchVerifiedProjectionStep {
                         self.attempt = 1;
                         self.phase = ProjectionStepPhase::StartQuery;
                     }
-                    Err(err) => return Err(err),
+                    Err(err) => self.refetch_if_overtaken(err, warmed_users)?,
                 },
             }
         }
@@ -314,6 +305,7 @@ impl FetchVerifiedProjectionStep {
         let req = deps
             .env
             .build_json_request(HttpMethod::Post, endpoint, Some(&body_val), true)?;
+        self.rollback.query_sent();
         self.phase = ProjectionStepPhase::AwaitQuery {
             body,
             has_citations,
@@ -402,6 +394,7 @@ impl FetchVerifiedProjectionStep {
                     Some(&body_val),
                     true,
                 )?;
+                self.rollback.query_sent();
                 self.phase = ProjectionStepPhase::AwaitQuery {
                     body,
                     has_citations: false,
@@ -460,6 +453,7 @@ impl FetchVerifiedProjectionStep {
             groups,
         )?;
         commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, deps.env.now_iso)?;
+        deps.exec.note_trust_commit();
         enforce_and_advance_projection_checkpoints(
             deps.storage,
             &self.target,

@@ -48,7 +48,8 @@ pub enum HttpSlotClass {
 pub struct HttpSlotUse<'a> {
     /// Concurrency class.
     pub class: HttpSlotClass,
-    /// Organization whose read model the operation reconciles, if any.
+    /// Key of the read model the operation reconciles, if any: its organization,
+    /// or the host's key for a list that is read the same way.
     pub read_model_organization: Option<&'a str>,
 }
 

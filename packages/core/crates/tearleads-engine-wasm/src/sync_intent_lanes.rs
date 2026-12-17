@@ -17,6 +17,7 @@ use crate::commands_documents::has_durable_attachment_work;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
+use crate::remote_secrets::apply_held_citations_delta;
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, http_request_digest,
     is_mutating_http_request, run_in_remote_savepoint,
@@ -464,9 +465,11 @@ impl WasmSyncRuntime {
             record_intent_keying_incident(&mut storage, &api_origin, work, err, now_iso);
         }
         if let Some(new_held) = committed_held {
-            *self.engine.held_citations_mut() = new_held;
+            apply_held_citations_delta(self.engine.held_citations_mut(), initial_held, new_held);
             scratch_exec.set_replay_eviction_since(None);
             scratch_exec.replay_evictions_since(initial_cache_eviction_epoch);
+            // The replayed mutations moved the checkpoints of what they changed.
+            scratch_exec.note_trust_commit();
             self.executor = Some(scratch_exec);
         }
         (outcome, replay_err)

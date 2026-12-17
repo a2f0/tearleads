@@ -1,0 +1,437 @@
+//! Step-driven verified reads (`importVerifiedUser`, `loadPolicyHistory`,
+//! `deviceStateRead`, `listDevices`) on [`crate::sync_runtime::WasmSyncRuntime`].
+//!
+//! Each response advances the read once and nothing is replayed, so a read may
+//! run beside background sync even though both fill the same caches.
+
+use std::fmt;
+
+use serde_json::Value;
+use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::identity_pins::{
+    TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
+};
+use tearleads_engine::admin::policy_history::PolicyHistoryReadStep;
+use tearleads_engine::auth::{DeviceChainReadStep, DeviceListReadStep};
+use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::http::DEFAULT_MAX_PREPARATION_ATTEMPTS;
+use tearleads_engine::sync::user_identity_step::UserIdentityReadStep;
+use tearleads_engine::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
+
+use crate::commands_remote::RemoteTapeRawOutput;
+use crate::commands_remote_auth_parse::AuthWorkflowSpec;
+use crate::commands_remote_org::OrgWorkflowSpec;
+use crate::commands_remote_org_identity::{
+    encode_imported_user, encode_policy_history, prepare_import_verified_user,
+    prepare_load_policy_history,
+};
+use crate::commands_remote_org_rewrap::warm_executor_from_verified_group_history;
+use crate::commands_verified_device_read::{
+    encode_device_list, encode_device_state, prepare_device_list, prepare_device_state_read,
+};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::remote_tape::{
+    RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
+    encode_sync_error_payload, push_invalidation_effect, run_in_commit_savepoint,
+};
+use crate::sync_effects::StepHttpPort;
+use crate::sync_http_slots::FOREGROUND_READ;
+use crate::sync_runtime::WasmSyncRuntime;
+
+/// Result data and the slices it changes.
+pub(crate) type ReadOutput = (Value, Vec<&'static str>);
+
+/// How a requested read can be answered.
+pub(crate) enum PreparedRead {
+    /// From verified local state.
+    Local(ReadOutput),
+    /// From a verified pin that the caller now vouches for more strongly. The pin
+    /// is raised here unless a local-intent replay is open, which must not see
+    /// rows change; then the read fetches the identity and raises it at the end.
+    RaisePin {
+        pin: Box<TrustedUserIdentityPin>,
+        fetch: UserIdentityReadStep,
+    },
+    /// By asking the server.
+    Remote(VerifiedRead),
+}
+
+/// One read and its position in it.
+pub(crate) enum VerifiedRead {
+    UserIdentity(UserIdentityReadStep),
+    PolicyHistory {
+        step: Box<PolicyHistoryReadStep>,
+        /// Group whose verified keys the sync executor should learn.
+        group_id: Option<String>,
+    },
+    DeviceState(Box<DeviceChainReadStep>),
+    DeviceList(Box<DeviceListReadStep<'static, PureRustBulkCrypto>>),
+}
+
+/// Parsed request for a verified read.
+pub(crate) enum VerifiedReadRequest {
+    Org(Box<OrgWorkflowSpec>),
+    Auth(Box<AuthWorkflowSpec>),
+}
+
+/// In-flight state of one verified read.
+pub(crate) struct VerifiedReadOpState {
+    pub(crate) workflow_id: u64,
+    pub(crate) request_id: u64,
+    pub(crate) session_user_id: Option<String>,
+    pub(crate) names: ReadNames,
+    now_iso: String,
+    /// Path of the request in flight, once there is one.
+    path: Option<String>,
+    preparation_attempts: u32,
+    read: VerifiedRead,
+}
+
+/// Workflow kind and operation a read reports under.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ReadNames {
+    pub(crate) kind: &'static str,
+    pub(crate) operation: &'static str,
+}
+
+impl fmt::Debug for VerifiedReadOpState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VerifiedReadOpState")
+            .field("request_id", &self.request_id)
+            .field("operation", &self.names.operation)
+            .finish_non_exhaustive()
+    }
+}
+
+impl VerifiedReadRequest {
+    const fn names(&self) -> ReadNames {
+        match self {
+            Self::Org(spec) => ReadNames {
+                kind: "remoteOrgWorkflow",
+                operation: spec.operation_name(),
+            },
+            Self::Auth(spec) => ReadNames {
+                kind: "remoteAuthWorkflow",
+                operation: spec.operation_name(),
+            },
+        }
+    }
+}
+
+impl ReadNames {
+    fn finished(
+        self,
+        workflow_id: Option<u64>,
+        result: Result<ReadOutput, SyncError>,
+        effects: &mut Vec<HostEffect>,
+    ) -> Value {
+        let (ok, payload) = match result {
+            Ok((payload, slices)) => {
+                push_invalidation_effect(effects, &slices);
+                (true, payload)
+            }
+            Err(err) => (false, encode_sync_error_payload(&err, false)),
+        };
+        encode_remote_workflow_result(self.kind, self.operation, workflow_id, ok, payload)
+    }
+}
+
+impl WasmSyncRuntime {
+    pub(crate) fn start_verified_read<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        request: VerifiedReadRequest,
+        now_iso: String,
+    ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+        self.ensure_remote_session(true)?;
+        self.ensure_no_pending_renewal()?;
+        let now_ms = host.now_ms();
+        let names = request.names();
+        let mut effects = Vec::new();
+        let mut finish_now = |result| {
+            let result = names.finished(None, result, &mut effects);
+            Ok((std::mem::take(&mut effects), Some(result)))
+        };
+        let read = match self.prepare_verified_read(host, request, now_ms) {
+            Ok(PreparedRead::Local(output)) => return finish_now(Ok(output)),
+            Err(err) => return finish_now(Err(err)),
+            Ok(PreparedRead::RaisePin { pin, fetch }) => {
+                self.take_foreground_slot(FOREGROUND_READ, true, now_ms)?;
+                if !self.driver.has_intent_replay() {
+                    let raised =
+                        upsert_trusted_user_identity_pin(&mut HostStoragePort::new(host), &pin);
+                    return finish_now(
+                        raised
+                            .map(|pin| encode_imported_user(&pin))
+                            .map_err(SyncError::from),
+                    );
+                }
+                VerifiedRead::UserIdentity(fetch)
+            }
+            Ok(PreparedRead::Remote(read)) => {
+                self.take_foreground_slot(FOREGROUND_READ, true, now_ms)?;
+                read
+            }
+        };
+        let workflow_id = self.driver.alloc_request_id();
+        let st = VerifiedReadOpState {
+            workflow_id,
+            request_id: workflow_id,
+            session_user_id: self.engine.session().map(|s| s.user_id.clone()),
+            names,
+            now_iso,
+            path: None,
+            preparation_attempts: 1,
+            read,
+        };
+        let result = self.advance_verified_read(host, st, None, &mut effects);
+        Ok((effects, result))
+    }
+
+    fn prepare_verified_read<H: EngineHostCallbacks>(
+        &self,
+        host: &H,
+        request: VerifiedReadRequest,
+        now_ms: u64,
+    ) -> Result<PreparedRead, SyncError> {
+        let mut storage = HostStoragePort::new(host);
+        let api_origin = self.engine.config().api_origin.as_str();
+        match request {
+            VerifiedReadRequest::Org(spec) => match *spec {
+                spec @ OrgWorkflowSpec::ImportVerifiedUser { .. } => {
+                    prepare_import_verified_user(&mut storage, api_origin, &spec)
+                }
+                spec => prepare_load_policy_history(self.executor.as_ref(), spec, now_ms),
+            },
+            VerifiedReadRequest::Auth(spec) => match *spec {
+                spec @ AuthWorkflowSpec::DeviceStateRead { .. } => {
+                    prepare_device_state_read(&mut storage, api_origin, &spec)
+                }
+                spec => prepare_device_list(&mut storage, api_origin, spec),
+            },
+        }
+    }
+
+    pub(crate) fn deliver_verified_read<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        mut st: VerifiedReadOpState,
+        response: Result<HttpResponse, PortError>,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
+            return Some(encode_diverged_result(
+                st.names.kind,
+                st.names.operation,
+                Some(st.workflow_id),
+                "verified read aborted because active session user changed mid-flight",
+                false,
+            ));
+        }
+        let path = st.path.clone().unwrap_or_default();
+        let clock = FixedClock(host.now_ms());
+        let mut http = StepHttpPort::replay(response);
+        let body = self
+            .build_step_sync_client(&mut http, &clock)
+            .and_then(|mut client| client.get_json(&path, true));
+        if matches!(body, Err(SyncError::PreparationExhausted { .. }))
+            && st.preparation_attempts < DEFAULT_MAX_PREPARATION_ATTEMPTS
+        {
+            st.preparation_attempts += 1;
+            return self.request_verified_read(host, st, path, effects);
+        }
+        st.preparation_attempts = 1;
+        self.advance_verified_read(host, st, Some(body), effects)
+    }
+
+    fn request_verified_read<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        mut st: VerifiedReadOpState,
+        path: String,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        match self.capture_admin_get(host.now_ms(), &path) {
+            Ok(request) => {
+                // The first request keeps the ID the caller waits for.
+                if st.path.replace(path).is_some() {
+                    st.request_id = self.driver.alloc_request_id();
+                }
+                self.schedule_remote_http(
+                    RemoteWorkflowOpState::VerifiedRead(Box::new(st)),
+                    request,
+                    effects,
+                );
+                None
+            }
+            Err(err) => Some(st.names.finished(Some(st.workflow_id), Err(err), effects)),
+        }
+    }
+
+    fn advance_verified_read<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        mut st: VerifiedReadOpState,
+        body: Option<Result<Value, SyncError>>,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let api_origin = self.engine.config().api_origin.clone();
+        let mut storage = HostStoragePort::new(host);
+        let answered = body.is_some();
+        let progress = run_in_commit_savepoint(&mut storage, |tx| {
+            st.read.step(tx, &api_origin, &st.now_iso, body)
+        });
+        if answered && progress.is_ok() {
+            // Even a step that asks for more may have checked a device chain.
+            self.note_trust_commit();
+        }
+        let result = match progress {
+            Ok(VerifiedReadProgress::Get(path)) => {
+                return self.request_verified_read(host, st, path, effects);
+            }
+            Ok(VerifiedReadProgress::Done(output)) => {
+                self.on_verified_read_committed(host, &st.read, &output);
+                Ok(output.encode())
+            }
+            Err(err) => {
+                if matches!(err, SyncError::Keying(_)) {
+                    record_read_incident(&mut storage, &api_origin, &st, &err);
+                }
+                Err(err)
+            }
+        };
+        Some(st.names.finished(Some(st.workflow_id), result, effects))
+    }
+
+    /// Counter that moves whenever an operation may have moved a trust checkpoint.
+    pub(crate) fn trust_epoch(&self) -> u64 {
+        let sync_commits = self
+            .executor
+            .as_ref()
+            .map_or(0, DefaultSyncLaneExecutor::trust_commit_epoch);
+        self.verified_read_commits + sync_commits
+    }
+
+    fn note_trust_commit(&mut self) {
+        self.verified_read_commits += 1;
+        if let Some(executor) = self.executor.as_mut() {
+            executor.note_trust_commit();
+        }
+    }
+
+    /// Shares what a finished read verified with the live sync executor.
+    fn on_verified_read_committed<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        read: &VerifiedRead,
+        output: &VerifiedReadResult,
+    ) {
+        if let Some(executor) = self.executor.as_mut()
+            && let (
+                VerifiedRead::PolicyHistory {
+                    group_id: Some(group_id),
+                    ..
+                },
+                VerifiedReadResult::PolicyHistory(summary),
+            ) = (read, output)
+        {
+            warm_executor_from_verified_group_history(executor, group_id, summary);
+        }
+        if matches!(read, VerifiedRead::DeviceState(_)) {
+            crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
+        }
+    }
+}
+
+fn record_read_incident<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    api_origin: &str,
+    st: &VerifiedReadOpState,
+    err: &SyncError,
+) {
+    let operation = match st.read {
+        VerifiedRead::PolicyHistory { .. } => "principal.policy.recover",
+        _ => st.names.operation,
+    };
+    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        operation,
+        "principal",
+        None,
+        None,
+        err,
+        &st.now_iso,
+    );
+}
+
+/// Verified result of a finished read.
+enum VerifiedReadResult {
+    UserIdentity(Box<TrustedUserIdentityPin>),
+    PolicyHistory(Box<tearleads_engine::admin::policy_history::VerifiedPrincipalHistorySummary>),
+    DeviceState(
+        Option<Box<tearleads_engine::auth::device_enrollment::VerifiedDeviceChainSnapshot>>,
+    ),
+    DeviceList(Vec<tearleads_engine::auth::device_management::UserDeviceSummary>),
+}
+
+impl VerifiedReadResult {
+    fn encode(self) -> ReadOutput {
+        match self {
+            Self::UserIdentity(pin) => encode_imported_user(&pin),
+            Self::PolicyHistory(summary) => (
+                encode_policy_history(*summary),
+                vec!["org-manager", "system-monitor"],
+            ),
+            Self::DeviceState(snapshot) => (
+                encode_device_state(snapshot.as_deref()),
+                vec!["runtime", "system-monitor"],
+            ),
+            Self::DeviceList(devices) => (encode_device_list(devices), Vec::new()),
+        }
+    }
+}
+
+impl VerifiedRead {
+    fn step<H: EngineHostCallbacks>(
+        &mut self,
+        storage: &mut HostStoragePort<'_, H>,
+        api_origin: &str,
+        now_iso: &str,
+        body: Option<Result<Value, SyncError>>,
+    ) -> Result<VerifiedReadProgress<VerifiedReadResult>, SyncError> {
+        fn done<T>(
+            progress: VerifiedReadProgress<T>,
+            wrap: impl FnOnce(T) -> VerifiedReadResult,
+        ) -> VerifiedReadProgress<VerifiedReadResult> {
+            match progress {
+                VerifiedReadProgress::Get(path) => VerifiedReadProgress::Get(path),
+                VerifiedReadProgress::Done(output) => VerifiedReadProgress::Done(wrap(output)),
+            }
+        }
+        Ok(match self {
+            Self::UserIdentity(step) => {
+                done(step.step(storage, api_origin, now_iso, body)?, |pin| {
+                    VerifiedReadResult::UserIdentity(Box::new(pin))
+                })
+            }
+            Self::PolicyHistory { step, .. } => {
+                done(step.step(storage, api_origin, now_iso, body)?, |summary| {
+                    VerifiedReadResult::PolicyHistory(Box::new(summary))
+                })
+            }
+            Self::DeviceState(step) => {
+                done(step.step(storage, api_origin, now_iso, body)?, |snapshot| {
+                    VerifiedReadResult::DeviceState(snapshot.map(Box::new))
+                })
+            }
+            Self::DeviceList(step) => done(
+                step.step(storage, api_origin, now_iso, body)?,
+                VerifiedReadResult::DeviceList,
+            ),
+        })
+    }
+}

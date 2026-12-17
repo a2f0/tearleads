@@ -75,7 +75,7 @@ fn setup_paused_and_active_orgs() -> (NativeCallbackHost, WasmEngineState) {
 }
 
 #[test]
-fn workflow_busy_stale_request_error_delivery_and_one_shot_result() {
+fn concurrent_reads_stale_request_error_delivery_and_one_shot_result() {
     let (host, mut state) = setup_authenticated_sync();
 
     let started = call_state(
@@ -87,15 +87,28 @@ fn workflow_busy_stale_request_error_delivery_and_one_shot_result() {
     assert_eq!(started["ok"], true);
     let req_id = started["result"]["pendingHttpRequestId"].as_u64().unwrap();
 
-    // Second concurrent workflow fails with sync_http_busy.
-    let busy = call_state(
+    // A second read starts beside it and settles on its own.
+    let beside = call_state(
         &host,
         &mut state,
         "syncListDocumentAttachments",
         &json!({ "documentId": "doc-1" }),
     );
-    assert_eq!(busy["ok"], false);
-    assert_eq!(busy["code"], "sync_http_busy");
+    let beside_req = req_id + 1;
+    assert_eq!(
+        beside["result"]["activeForegroundWorkflowIds"],
+        json!([req_id, beside_req])
+    );
+    let beside_err = call_state(
+        &host,
+        &mut state,
+        "syncDeliverHttpError",
+        &json!({ "requestId": beside_req, "message": "network timeout" }),
+    );
+    assert_eq!(
+        beside_err["result"]["lastWorkflowResult"]["requestId"],
+        beside_req
+    );
 
     // Stale/mismatched requestId is ignored without completing the in-flight op.
     let mismatched = call_state(

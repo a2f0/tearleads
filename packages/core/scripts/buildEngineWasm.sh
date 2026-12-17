@@ -59,7 +59,7 @@ gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
 # #4031 session renewal and #4032 sync requeue) when adding verified epoch-1
 # container create adoption, savepoint-atomic tombstone create reconciliation,
 # adoption cycle-breaking, per-intent retry backoff, and parent-lane widening.
-max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2445000}"
+max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2460000}"
 if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
   rm -f "$WASM_FILE"
   echo "error: tearleads_engine_wasm.wasm gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2

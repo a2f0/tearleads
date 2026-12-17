@@ -370,7 +370,14 @@ function mapSyncWorkflowResult(
  */
 export function mapProtoSyncStatus(status: SyncStatus): EngineWasmSyncStatus {
   return {
+    activeForegroundWorkflowIds: status.activeForegroundWorkflowIds.map(Number),
+    activeHttpRequestIds: status.activeHttpRequestIds.map(Number),
     authenticated: status.authenticated,
+    cancelledWorkflowResults: status.cancelledWorkflowResults.map(
+      mapSyncWorkflowResult,
+    ),
+    canStartExclusive: status.canStartExclusive,
+    canStartForegroundConcurrent: status.canStartForegroundConcurrent,
     credentialsInstalled: status.credentialsInstalled,
     discoveryHttpInFlight: status.discoveryHttpInFlight,
     effects: status.effects.map(mapHostEffect),

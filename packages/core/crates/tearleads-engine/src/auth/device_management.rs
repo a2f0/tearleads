@@ -17,14 +17,14 @@ use super::device_enrollment::{
 pub use super::device_field_update::{
     DeviceFieldUpdate, UpdateUserDeviceFieldOutcome, update_user_device_field,
 };
-use super::device_keys::{
-    DeviceStateSigner, UserDeviceDescriptor, open_user_device_descriptor, open_user_device_label,
-};
+use super::device_keys::{DeviceStateSigner, UserDeviceDescriptor};
+use super::device_list_read::{DeviceListRead, DeviceListReadStep};
 pub(crate) use super::device_management_ops::persist_chain_head_and_enrollment;
 pub use super::device_management_ops::{remove_user_device, rotate_user_device_key_epoch};
 use super::is_stale_device_chain_head_key_error;
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::verified_read::run_verified_read;
 use crate::sync::{SyncError, f64_to_u64};
 
 /// Signing and unwrapping actor for device-chain mutations.
@@ -215,61 +215,17 @@ where
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let Some(snap) = fetch_optional_verified_device_chain(
-        storage,
-        client,
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        now_iso,
-    )?
-    else {
-        return Ok(Vec::new());
-    };
-    let recovered = fetch_and_open_user_device_keys(
-        client,
+    let mut step = DeviceListReadStep::new(
         crypto,
-        &snap.chain,
-        &snap.head_state,
-        unwrap_secret_key,
-    )?;
-    let head_secret = recovered
-        .secrets_by_epoch
-        .get(&recovered.head_key_epoch)
-        .ok_or_else(|| SyncError::crypto("missing head key epoch secret"))?;
-    let mut out = Vec::with_capacity(snap.head_state.devices.len());
-    for chain_dev in &snap.chain.devices {
-        if !chain_dev.active {
-            continue;
-        }
-        let Some(entry) = snap
-            .head_state
-            .devices
-            .iter()
-            .find(|e| e.device_id == chain_dev.device_id)
-        else {
-            continue;
-        };
-        // Any active peer device may write a label or descriptor, so an entry
-        // that fails decryption reads as `None` rather than blocking the device
-        // list (matching `deviceManagement.ts` peer-DoS protection).
-        let label = entry.encrypted_label.as_deref().and_then(|sealed| {
-            open_user_device_label(crypto, head_secret, user_id, &entry.device_id, sealed).ok()
-        });
-        let descriptor = entry.encrypted_descriptor.as_deref().and_then(|sealed| {
-            open_user_device_descriptor(crypto, head_secret, user_id, &entry.device_id, sealed).ok()
-        });
-        out.push(UserDeviceSummary {
-            device_id: entry.device_id.clone(),
-            signing_key_fingerprint: entry.signing_key_fingerprint.clone(),
-            encapsulation_key_fingerprint: entry.encapsulation_key_fingerprint.clone(),
-            added_at: entry.added_at.clone(),
-            label,
-            descriptor,
-            is_current_device: current_device_id == Some(entry.device_id.as_str()),
-        });
-    }
-    Ok(out)
+        DeviceListRead {
+            user_id: user_id.to_owned(),
+            root_signing_public_key: root_signing_public_key.to_vec(),
+            root_recovery_public_key: root_recovery_public_key.to_vec(),
+            unwrap_secret_key: Zeroizing::new(unwrap_secret_key.to_vec()),
+            current_device_id: current_device_id.map(str::to_owned),
+        },
+    );
+    run_verified_read(&mut step, storage, client, now_iso)
 }
 
 pub(crate) fn require_chain<S, H, K>(

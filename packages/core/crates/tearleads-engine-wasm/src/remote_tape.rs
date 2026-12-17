@@ -8,8 +8,10 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{
     HttpMethod, HttpRequest, HttpResponse, PortError, SqlQuery, StoragePort,
 };
+use tearleads_client::sync::http_slots::HttpSlotClass;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::org_read_model::OrgReadModelReconciler;
+use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -20,6 +22,7 @@ use crate::commands_remote_org::OrgWorkflowSpec;
 use crate::commands_remote_recover_attachments::RecoverDetachedAttachmentsOpState;
 use crate::commands_remote_root::RootAdminSpec;
 use crate::commands_remote_verify_history::VerifyDocumentHistoryOpState;
+use crate::commands_verified_read::VerifiedReadOpState;
 pub(crate) use crate::remote_tape_codec::{
     encode_diverged_result, encode_remote_workflow_result, encode_remote_workflow_result_flagged,
     encode_sync_error_payload, opt_bool_tri, opt_u32, push_invalidation_effect, req_b64_bytes,
@@ -173,14 +176,28 @@ pub(crate) struct OrgReadModelSyncOpState {
     pub(crate) request_id: u64,
     pub(crate) session_user_id: Option<String>,
     pub(crate) organization_id: String,
+    pub(crate) requester_user_id: String,
     pub(crate) now_iso: String,
     pub(crate) path_and_query: String,
     pub(crate) reconciler: OrgReadModelReconciler,
+    /// Trust epoch when the request in flight was sent, until the pass starts over.
+    pub(crate) sent_at_epoch: Option<u64>,
     pub(crate) background: bool,
+}
+
+/// What [`crate::sync_runtime::WasmSyncRuntime`] needs to start a replayed workflow.
+pub(crate) struct RemoteTapeStart {
+    pub(crate) spec: RemoteTapeSpec,
+    pub(crate) slot: HttpSlotClass,
+    pub(crate) requires_session: bool,
+    pub(crate) now_ms: u64,
+    pub(crate) now_iso: String,
+    pub(crate) claim_token_digest: Option<[u8; 32]>,
 }
 
 /// In-flight tape-replayed remote workflow state.
 pub(crate) struct TapeWorkflowOpState {
+    pub(crate) slot: HttpSlotClass,
     pub(crate) workflow_id: u64,
     pub(crate) request_id: u64,
     pub(crate) session_user_id: Option<String>,
@@ -201,6 +218,7 @@ pub(crate) enum RemoteWorkflowOpState {
     OrgReadModel(Box<OrgReadModelSyncOpState>),
     VerifyDocumentHistory(Box<VerifyDocumentHistoryOpState>),
     RecoverDetachedAttachments(Box<RecoverDetachedAttachmentsOpState>),
+    VerifiedRead(Box<VerifiedReadOpState>),
 }
 
 impl RemoteWorkflowOpState {
@@ -210,6 +228,7 @@ impl RemoteWorkflowOpState {
             Self::OrgReadModel(st) => st.workflow_id,
             Self::VerifyDocumentHistory(st) => st.workflow_id,
             Self::RecoverDetachedAttachments(st) => st.workflow_id,
+            Self::VerifiedRead(st) => st.workflow_id,
         }
     }
 
@@ -219,6 +238,7 @@ impl RemoteWorkflowOpState {
             Self::OrgReadModel(st) => st.request_id,
             Self::VerifyDocumentHistory(st) => st.request_id,
             Self::RecoverDetachedAttachments(st) => st.request_id,
+            Self::VerifiedRead(st) => st.request_id,
         }
     }
 
@@ -229,6 +249,7 @@ impl RemoteWorkflowOpState {
             Self::VerifyDocumentHistory(_) | Self::RecoverDetachedAttachments(_) => {
                 "remoteContainerMutation"
             }
+            Self::VerifiedRead(st) => st.names.kind,
         }
     }
 
@@ -243,7 +264,8 @@ impl RemoteWorkflowOpState {
             }
             Self::OrgReadModel(_)
             | Self::VerifyDocumentHistory(_)
-            | Self::RecoverDetachedAttachments(_) => false,
+            | Self::RecoverDetachedAttachments(_)
+            | Self::VerifiedRead(_) => false,
         }
     }
 
@@ -253,6 +275,7 @@ impl RemoteWorkflowOpState {
             Self::OrgReadModel(_) => "syncReadModel",
             Self::VerifyDocumentHistory(_) => "verifyDocumentHistory",
             Self::RecoverDetachedAttachments(_) => "recoverDetachedAttachments",
+            Self::VerifiedRead(st) => st.names.operation,
         }
     }
 
@@ -281,6 +304,7 @@ impl fmt::Debug for RemoteWorkflowOpState {
             Self::RecoverDetachedAttachments(st) => {
                 write!(f, "RecoverDetachedAttachments(req={})", st.request_id)
             }
+            Self::VerifiedRead(st) => write!(f, "{st:?}"),
         }
     }
 }
@@ -340,4 +364,21 @@ where
     }
     let outcome = f(storage);
     finish_remote_savepoint(storage, outcome)
+}
+
+/// Runs one step of a verified read inside a `SAVEPOINT`, keeping its writes
+/// only if it succeeds.
+pub(crate) fn run_in_commit_savepoint<S, T, F>(storage: &mut S, f: F) -> Result<T, SyncError>
+where
+    S: StoragePort + ?Sized,
+    F: FnOnce(&mut S) -> Result<T, SyncError>,
+{
+    exec_savepoint_sql(storage, SAVEPOINT_BEGIN_SQL)?;
+    let result = f(storage)
+        .and_then(|value| Ok(exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL).map(|()| value)?));
+    if result.is_err() {
+        let _ = exec_savepoint_sql(storage, SAVEPOINT_ROLLBACK_SQL);
+        let _ = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL);
+    }
+    result
 }

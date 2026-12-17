@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::sync::http_slots::HttpSlotClass;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::Zeroizing;
@@ -66,6 +67,18 @@ impl WasmSyncRuntime {
             initial_held: st.initial_held_citations.as_deref(),
         };
         match self.run_tape_step(host, &step_input, &mut st.completed, &mut st.rng_tape) {
+            RemoteStepOutcome::Yield(_) if st.slot == HttpSlotClass::ForegroundConcurrent => {
+                // Other work ran since the first request, so replaying it again
+                // could not be trusted. `RemoteTapeSpec::slot_class` admits only
+                // reads that never get here.
+                Some(encode_diverged_result(
+                    kind,
+                    operation,
+                    Some(st.workflow_id),
+                    "concurrent read asked for a second request",
+                    false,
+                ))
+            }
             RemoteStepOutcome::Yield(next_request) => {
                 if st.completed.len() >= MAX_REMOTE_WORKFLOW_STEPS {
                     return Some(encode_step_limit_result(
@@ -282,7 +295,6 @@ impl WasmSyncRuntime {
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::FinishDevicePairing { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
-                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::DeviceStateRead { .. }
                         )
                 ) {
                     crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);

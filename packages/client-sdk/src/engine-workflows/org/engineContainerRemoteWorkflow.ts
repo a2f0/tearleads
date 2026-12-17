@@ -20,8 +20,8 @@ import {
   awaitWorkflowCompletion,
   extractStartedWorkflowId,
   findMatchingBufferedResult,
+  findMatchingResult,
   isEngineSyncHttpBusyError,
-  isFreshWorkflowResult,
   recordConsumedWorkflowRequestId,
   waitForHttpSlotFree,
 } from "../engineRemoteWorkflowMatch";
@@ -167,15 +167,11 @@ function findImmediateDeletePurgeResult(input: {
     match,
     syncStatus,
   } = input;
-  if (
-    expectedWorkflowId === null &&
-    syncStatus.pendingHttpRequestId === null &&
-    syncStatus.lastWorkflowResult &&
-    isFreshWorkflowResult(syncStatus.lastWorkflowResult, null, consumedIds) &&
-    match(syncStatus.lastWorkflowResult, null)
-  ) {
-    return syncStatus.lastWorkflowResult;
-  }
+  const immediate =
+    expectedWorkflowId === null
+      ? findMatchingResult(syncStatus, null, consumedIds, match)
+      : null;
+  if (immediate) return immediate;
   return findMatchingBufferedResult(
     bufferedStatuses,
     expectedWorkflowId,
@@ -208,16 +204,13 @@ async function runSingleDeletePurgeAttempt(input: {
     (expectedId === null || wf.requestId === expectedId);
 
   const unsubscribe = client.onSyncStatus((status) => {
-    const candidate = status.lastWorkflowResult;
-    if (
+    const result =
       resolvePending &&
-      candidate &&
-      isFreshWorkflowResult(candidate, expectedWorkflowId, consumedIds) &&
-      match(candidate, expectedWorkflowId)
-    ) {
+      findMatchingResult(status, expectedWorkflowId, consumedIds, match);
+    if (resolvePending && result) {
       const resolve = resolvePending;
       resolvePending = null;
-      resolve(candidate);
+      resolve(result);
       return;
     }
     bufferedStatuses.push(status);

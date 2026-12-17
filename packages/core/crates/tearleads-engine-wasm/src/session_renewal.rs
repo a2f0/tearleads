@@ -7,12 +7,13 @@ use std::fmt;
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::sync::http_slots::HttpSlotClass;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
-use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState};
+use crate::remote_tape::{RemoteTapeSpec, RemoteTapeStart, RemoteWorkflowOpState};
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -346,11 +347,14 @@ impl WasmSyncRuntime {
         }));
         let started = self.start_remote_tape_raw(
             host,
-            spec,
-            false,
-            now_ms,
-            format_epoch_ms_iso(now_ms),
-            Some(claim_token_digest),
+            RemoteTapeStart {
+                spec,
+                slot: HttpSlotClass::SessionRenewal,
+                requires_session: false,
+                now_ms,
+                now_iso: format_epoch_ms_iso(now_ms),
+                claim_token_digest: Some(claim_token_digest),
+            },
         );
         let event = match started {
             Ok((start_effects, None)) => {

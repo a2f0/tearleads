@@ -1,37 +1,54 @@
-//! Remote organization policy history verification (`loadPolicyHistory`) and
-//! verified user identity import/pinning (`importVerifiedUser`) handlers.
+//! Organization policy history (`loadPolicyHistory`) and verified user identity
+//! (`importVerifiedUser`) reads: what local state answers, and how results are
+//! encoded.
 
 use serde_json::{Value, json};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::identity_pins::{
-    TrustedUserIdentityPin, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
+    TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
 use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_history::{
-    PrincipalHistoryFetchRequest, ProjectionHistoryFetchRequest,
-    fetch_and_verify_principal_policy_history, fetch_and_verify_projection_policy_history,
+    PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, VerifiedPrincipalHistorySummary,
 };
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::{
-    ExpectedUserIdentityFingerprints, fetch_and_pin_verified_user_identity,
-    verify_expected_identity_fingerprints,
+    ExpectedUserIdentityFingerprints, verify_expected_identity_fingerprints,
 };
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
+use tearleads_engine::sync::user_identity_step::UserIdentityReadStep;
 
 use crate::commands_remote_org_local::OrgWorkflowSpec;
-use crate::commands_remote_org_rewrap::warm_executor_from_verified_group_history;
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
-use crate::sync_effects::StepHttpPort;
+use crate::commands_verified_read::{PreparedRead, ReadOutput, VerifiedRead};
 
-#[inline(never)]
-pub(crate) fn exec_load_policy_history<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
-    spec: &OrgWorkflowSpec,
+/// Adds the signers the sync executor already trusts to the caller's.
+fn merge_trusted_signers(
+    mut signers: Vec<PrincipalPolicySignerKey>,
+    executor: Option<&DefaultSyncLaneExecutor>,
+) -> Vec<PrincipalPolicySignerKey> {
+    for (id, public_key) in executor
+        .into_iter()
+        .flat_map(DefaultSyncLaneExecutor::signer_public_keys)
+    {
+        if !signers.iter().any(|s| {
+            s.user_id == id.writer_user_id && s.signing_key_fingerprint == id.writer_key_fingerprint
+        }) {
+            signers.push(PrincipalPolicySignerKey {
+                user_id: id.writer_user_id.clone(),
+                signing_key_fingerprint: id.writer_key_fingerprint.clone(),
+                signing_public_key: public_key.clone(),
+            });
+        }
+    }
+    signers
+}
+
+pub(crate) fn prepare_load_policy_history(
+    executor: Option<&DefaultSyncLaneExecutor>,
+    spec: OrgWorkflowSpec,
     now_ms: u64,
-    now_iso: &str,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
+) -> Result<PreparedRead, SyncError> {
     let OrgWorkflowSpec::LoadPolicyHistory {
         organization_id,
         principal_type,
@@ -49,64 +66,33 @@ pub(crate) fn exec_load_policy_history<H: EngineHostCallbacks>(
             "expected LoadPolicyHistory spec".to_owned(),
         ));
     };
-    let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
-    let mut merged_signers = signers.clone();
-    if let Some(exec) = executor.as_deref() {
-        for (id, pk) in exec.signer_public_keys() {
-            if !merged_signers.iter().any(|s| {
-                s.user_id == id.writer_user_id
-                    && s.signing_key_fingerprint == id.writer_key_fingerprint
-            }) {
-                merged_signers.push(
-                    tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey {
-                        user_id: id.writer_user_id.clone(),
-                        signing_key_fingerprint: id.writer_key_fingerprint.clone(),
-                        signing_public_key: pk.clone(),
-                    },
-                );
-            }
-        }
-    }
-    let summary = if let Some(grant_token) = grant.as_deref() {
-        fetch_and_verify_projection_policy_history(
-            storage,
-            client,
-            &ProjectionHistoryFetchRequest {
-                organization_id,
-                principal_type,
-                principal_id,
-                grant: grant_token,
-                known_current_state: known_current_state.as_ref(),
-                signers: &merged_signers,
-                external_authority: external_authority.as_ref(),
-                expected_references,
-                now_iso,
-                now_epoch_ms,
+    let group_id = (principal_type == "group").then(|| principal_id.clone());
+    let step = PolicyHistoryReadStep::new(PolicyHistoryRead {
+        organization_id,
+        principal_type,
+        principal_id,
+        source: match grant {
+            Some(grant) => PolicyHistorySource::Projection {
+                grant,
+                known_current_state,
             },
-        )?
-    } else {
-        fetch_and_verify_principal_policy_history(
-            storage,
-            client,
-            &PrincipalHistoryFetchRequest {
-                organization_id,
-                principal_type,
-                principal_id,
-                pinned_state_hash: pinned_state_hash.as_deref(),
-                signers: &merged_signers,
-                external_authority: external_authority.as_ref(),
-                expected_references,
-                now_iso,
-                now_epoch_ms,
-                stage_id: stage_id.as_deref(),
+            None => PolicyHistorySource::Principal {
+                pinned_state_hash,
+                stage_id,
             },
-        )?
-    };
-    if principal_type == "group"
-        && let Some(exec) = executor
-    {
-        warm_executor_from_verified_group_history(exec, principal_id, &summary);
-    }
+        },
+        signers: merge_trusted_signers(signers, executor),
+        external_authority,
+        expected_references,
+        now_epoch_ms: i64::try_from(now_ms).unwrap_or(i64::MAX),
+    });
+    Ok(PreparedRead::Remote(VerifiedRead::PolicyHistory {
+        step: Box::new(step),
+        group_id,
+    }))
+}
+
+pub(crate) fn encode_policy_history(summary: VerifiedPrincipalHistorySummary) -> Value {
     let raw_head_json = summary.head.to_json();
     let mut head_json = raw_head_json.clone();
     if let Some(obj) = head_json.as_object_mut() {
@@ -116,21 +102,18 @@ pub(crate) fn exec_load_policy_history<H: EngineHostCallbacks>(
         );
         obj.insert("memberUserIds".to_owned(), json!(summary.member_user_ids));
     }
-    Ok((
-        json!({
-            "scopeId": summary.scope_id,
-            "head": head_json,
-            "currentBundle": summary.current_bundle,
-            "externalAuthority": {
-                "currentHead": raw_head_json,
-                "states": summary.authority_states,
-            },
-            "indexRootHash": summary.index_root_hash,
-            "treeSize": summary.tree_size,
-            "pagesFetched": summary.pages_fetched,
-        }),
-        vec!["org-manager", "system-monitor"],
-    ))
+    json!({
+        "scopeId": summary.scope_id,
+        "head": head_json,
+        "currentBundle": summary.current_bundle,
+        "externalAuthority": {
+            "currentHead": raw_head_json,
+            "states": summary.authority_states,
+        },
+        "indexRootHash": summary.index_root_hash,
+        "treeSize": summary.tree_size,
+        "pagesFetched": summary.pages_fetched,
+    })
 }
 
 fn verify_cached_user_identity_pin(
@@ -156,6 +139,14 @@ fn verify_cached_user_identity_pin(
     )
 }
 
+/// Result of `importVerifiedUser` for a pin the caller may rely on.
+pub(crate) fn encode_imported_user(pin: &TrustedUserIdentityPin) -> ReadOutput {
+    (
+        encode_user_identity_pin(pin, false),
+        vec!["contacts", "org-manager"],
+    )
+}
+
 pub(crate) fn encode_user_identity_pin(pin: &TrustedUserIdentityPin, include_found: bool) -> Value {
     let mut val = json!({
         "identityTrustDomain": pin.identity_trust_domain,
@@ -173,13 +164,12 @@ pub(crate) fn encode_user_identity_pin(pin: &TrustedUserIdentityPin, include_fou
     val
 }
 
-#[inline(never)]
-pub(crate) fn exec_import_verified_user<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+/// Answers from the local pin when the caller allows it, or prepares the fetch.
+pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
     spec: &OrgWorkflowSpec,
-    now_iso: &str,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
+) -> Result<PreparedRead, SyncError> {
     let OrgWorkflowSpec::ImportVerifiedUser {
         user_id,
         provenance,
@@ -199,43 +189,34 @@ pub(crate) fn exec_import_verified_user<H: EngineHostCallbacks>(
         encapsulation_key_fingerprint: expected_encapsulation_key_fingerprint.as_deref(),
         bundle_fingerprint: expected_bundle_fingerprint.as_deref(),
     };
-    let api_origin = client.as_sync_client().api_origin().to_owned();
     if *pin_only {
-        let Some(cached) = get_trusted_user_identity_pin(storage, &api_origin, user_id)?
+        let Some(cached) = get_trusted_user_identity_pin(storage, api_origin, user_id)?
             .filter(|pin| pin.provenance >= *provenance)
         else {
-            return Ok((json!({ "found": false }), Vec::new()));
+            return Ok(PreparedRead::Local((json!({ "found": false }), Vec::new())));
         };
-        verify_cached_user_identity_pin(&api_origin, user_id, &cached, expected)?;
-        return Ok((encode_user_identity_pin(&cached, true), Vec::new()));
+        verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
+        return Ok(PreparedRead::Local((
+            encode_user_identity_pin(&cached, true),
+            Vec::new(),
+        )));
     }
-    let pin = if *use_cached_pin
-        && let Some(cached) = get_trusted_user_identity_pin(storage, &api_origin, user_id)?
+    if *use_cached_pin
+        && let Some(cached) = get_trusted_user_identity_pin(storage, api_origin, user_id)?
     {
-        verify_cached_user_identity_pin(&api_origin, user_id, &cached, expected)?;
-        if cached.provenance < *provenance {
-            upsert_trusted_user_identity_pin(
-                storage,
-                &TrustedUserIdentityPin {
-                    provenance: *provenance,
-                    ..cached
-                },
-            )?
-        } else {
-            cached
+        verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
+        if cached.provenance >= *provenance {
+            return Ok(PreparedRead::Local(encode_imported_user(&cached)));
         }
-    } else {
-        fetch_and_pin_verified_user_identity(
-            storage,
-            client.as_sync_client_mut(),
-            user_id,
-            *provenance,
-            now_iso,
-            expected,
-        )?
-    };
-    Ok((
-        encode_user_identity_pin(&pin, false),
-        vec!["contacts", "org-manager"],
-    ))
+        return Ok(PreparedRead::RaisePin {
+            pin: Box::new(TrustedUserIdentityPin {
+                provenance: *provenance,
+                ..cached
+            }),
+            fetch: UserIdentityReadStep::new(user_id, *provenance, expected),
+        });
+    }
+    Ok(PreparedRead::Remote(VerifiedRead::UserIdentity(
+        UserIdentityReadStep::new(user_id, *provenance, expected),
+    )))
 }

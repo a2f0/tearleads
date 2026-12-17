@@ -240,14 +240,13 @@ fn remote_auth_sessions_work() {
     assert_eq!(list_method, "GET");
     assert!(list_url.ends_with("/auth/sessions"));
 
-    let busy = call_state(
+    let beside = call_ok(
         &host,
         &mut state,
         "remoteAuthWorkflow",
         &json!({ "operation": "twoFactorStatus" }),
     );
-    assert_eq!(busy["ok"], false);
-    assert_eq!(busy["code"], "sync_http_busy");
+    assert!(first_send_http(&beside).2.ends_with("/auth/two-factor"));
 
     let session_hex = "a".repeat(64);
     let fp_hex = "b".repeat(64);

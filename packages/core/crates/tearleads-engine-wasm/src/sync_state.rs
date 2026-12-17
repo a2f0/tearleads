@@ -1,8 +1,13 @@
 //! Explicit closed state machine governing `WasmSyncRuntime`'s in-flight HTTP
-//! slot, reconciled wakeup timer, and WebSocket state.
+//! operations, reconciled wakeup timer, and WebSocket state.
 
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::WebSocketState;
+use tearleads_client::ports::{HttpResponse, PortError, WebSocketState};
+use tearleads_client::sync::http_slots::{
+    BackgroundPass, ExclusiveDrainEvent, ExclusiveDrainState, HttpSlotClass, HttpSlotContext,
+    HttpSlotOccupancy, HttpSlotRefusal, HttpSlotUse, SessionGate, admit_http_slot,
+    drain_after_request, transition_exclusive_drain,
+};
 
 use crate::sync_effects::PendingHttpOp;
 pub(crate) use crate::sync_root_refresh::{
@@ -37,10 +42,23 @@ pub(crate) enum IntentReplayWaitState {
     WaitingParentListing,
 }
 
+/// One HTTP operation in flight.
+#[derive(Debug)]
+struct InFlightHttp {
+    op: PendingHttpOp,
+    /// Answer that arrived while a local-intent replay was open. The replay
+    /// repeats its steps against live SQLite, so rows committed between two of
+    /// them would change what it sends.
+    held_response: Option<Result<HttpResponse, PortError>>,
+}
+
 /// Explicit driver state for `WasmSyncRuntime` I/O effects.
 #[derive(Debug)]
 pub(crate) struct WasmSyncDriverState {
-    http_ops: Vec<PendingHttpOp>,
+    http_ops: Vec<InFlightHttp>,
+    drain: ExclusiveDrainState,
+    /// Latest clock reading, for status reports that carry none of their own.
+    last_now_ms: u64,
     timer: WakeupTimerState,
     ws_state: WebSocketState,
     next_request_id: u64,
@@ -52,6 +70,8 @@ impl WasmSyncDriverState {
     pub(crate) const fn new() -> Self {
         Self {
             http_ops: Vec::new(),
+            drain: ExclusiveDrainState::Inactive,
+            last_now_ms: 0,
             timer: WakeupTimerState::Idle,
             ws_state: WebSocketState::Closed,
             next_request_id: 1,
@@ -64,15 +84,154 @@ impl WasmSyncDriverState {
         !self.http_ops.is_empty()
     }
 
-    #[must_use]
-    pub(crate) fn has_only_intent_replay_in_flight(&self) -> bool {
-        self.http_ops.len() == 1
-            && matches!(self.http_ops.first(), Some(PendingHttpOp::IntentReplay(_)))
+    fn ops(&self) -> impl Iterator<Item = &PendingHttpOp> {
+        self.http_ops.iter().map(|flight| &flight.op)
+    }
+
+    fn slot_context(
+        &self,
+        slot: HttpSlotUse<'_>,
+        session: SessionGate,
+        now_ms: u64,
+    ) -> HttpSlotContext {
+        HttpSlotContext {
+            occupancy: HttpSlotOccupancy::count(
+                self.ops().map(PendingHttpOp::slot_use),
+                slot.read_model_organization,
+            ),
+            drain: self.drain,
+            session,
+            now_ms,
+        }
+    }
+
+    /// Decides whether an operation may start, without asking for its slot.
+    pub(crate) fn admit_slot(
+        &self,
+        slot: HttpSlotUse<'_>,
+        authenticated: bool,
+        session: SessionGate,
+        now_ms: u64,
+    ) -> Result<(), HttpSlotRefusal> {
+        admit_http_slot(
+            &self.slot_context(slot, session, now_ms),
+            slot.class,
+            authenticated,
+        )
+    }
+
+    /// Asks for a slot on behalf of a caller, which may start or end a drain.
+    pub(crate) fn request_slot(
+        &mut self,
+        slot: HttpSlotUse<'_>,
+        authenticated: bool,
+        session: SessionGate,
+        now_ms: u64,
+    ) -> Result<(), HttpSlotRefusal> {
+        self.last_now_ms = now_ms;
+        let context = self.slot_context(slot, session, now_ms);
+        let admission = admit_http_slot(&context, slot.class, authenticated);
+        self.drain = drain_after_request(&context, slot.class, admission);
+        admission
+    }
+
+    pub(crate) const fn last_now_ms(&self) -> u64 {
+        self.last_now_ms
+    }
+
+    /// When the drain lease held at `now_ms` runs out.
+    pub(crate) fn drain_deadline_ms(&self, now_ms: u64) -> Option<u64> {
+        self.drain
+            .holds(now_ms)
+            .then(|| self.drain.deadline_ms())
+            .flatten()
+    }
+
+    pub(crate) fn has_intent_replay(&self) -> bool {
+        self.ops().any(|op| {
+            op.slot_use().class == HttpSlotClass::Background(BackgroundPass::IntentReplay)
+        })
+    }
+
+    /// Keeps `response` for later if finishing its operation now would commit
+    /// rows under an open local-intent replay. Otherwise returns it.
+    pub(crate) fn hold_response(
+        &mut self,
+        request_id: u64,
+        response: Result<HttpResponse, PortError>,
+    ) -> Option<Result<HttpResponse, PortError>> {
+        let replaying = self.has_intent_replay();
+        match self.http_ops.iter_mut().find(|flight| {
+            replaying && flight.op.request_id() == request_id && flight.op.commits_local_rows()
+        }) {
+            Some(flight) => {
+                flight.held_response.get_or_insert(response);
+                None
+            }
+            None => Some(response),
+        }
+    }
+
+    /// Whether a held response can be finished now.
+    pub(crate) fn has_released_response(&self) -> bool {
+        !self.has_intent_replay()
+            && self
+                .http_ops
+                .iter()
+                .any(|flight| flight.held_response.is_some())
+    }
+
+    /// Takes the next held response once no local-intent replay is open.
+    pub(crate) fn take_released_response(
+        &mut self,
+    ) -> Option<(PendingHttpOp, Result<HttpResponse, PortError>)> {
+        if self.has_intent_replay() {
+            return None;
+        }
+        let idx = self
+            .http_ops
+            .iter()
+            .position(|flight| flight.held_response.is_some())?;
+        let flight = self.http_ops.remove(idx);
+        Some((flight.op, flight.held_response?))
+    }
+
+    /// Takes back the next request of an operation that a refused session can no
+    /// longer answer, before the host sends it. `first_id` is the first request
+    /// ID that this turn could have handed out.
+    pub(crate) fn take_refused_follow_up(
+        &mut self,
+        session_refused: bool,
+        first_id: u64,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<PendingHttpOp> {
+        let idx = self.http_ops.iter().position(|flight| {
+            session_refused
+                && flight.op.request_id() >= first_id
+                && flight.op.needs_usable_session()
+        })?;
+        let op = self.http_ops.remove(idx).op;
+        effects.retain(|effect| {
+            !matches!(effect, HostEffect::SendHttp { request_id, .. } if *request_id == op.request_id())
+        });
+        Some(op)
+    }
+
+    /// Every request in flight, oldest first.
+    pub(crate) fn active_http_request_ids(&self) -> Vec<u64> {
+        self.ops().map(PendingHttpOp::request_id).collect()
+    }
+
+    /// Every workflow a foreground caller waits for.
+    pub(crate) fn active_foreground_workflow_ids(&self) -> Vec<u64> {
+        self.ops()
+            .filter_map(PendingHttpOp::foreground_workflow_id)
+            .collect()
     }
 
     #[must_use]
     pub(crate) fn has_discovery_http_in_flight(&self) -> bool {
-        self.http_ops.iter().any(|op| {
+        self.ops().any(|op| {
             matches!(
                 op,
                 PendingHttpOp::ParentLanePage(_) | PendingHttpOp::DocumentLanePage(_)
@@ -86,7 +245,7 @@ impl WasmSyncDriverState {
         lane: tearleads_client::repos::intents::LocalIntentLane,
         subject_id: &str,
     ) -> bool {
-        self.http_ops.iter().any(|op| {
+        self.ops().any(|op| {
             matches!(
                 op,
                 PendingHttpOp::IntentReplay(state)
@@ -101,12 +260,12 @@ impl WasmSyncDriverState {
 
     #[must_use]
     pub(crate) fn pending_http_request_id(&self) -> Option<u64> {
-        self.http_ops.first().map(PendingHttpOp::request_id)
+        self.ops().next().map(PendingHttpOp::request_id)
     }
 
     #[must_use]
     pub(crate) fn in_flight_document_sync(&self) -> Option<(&str, &str)> {
-        self.http_ops.iter().find_map(|op| match op {
+        self.ops().find_map(|op| match op {
             PendingHttpOp::DocumentSync(doc) if !doc.cancelled => {
                 Some((doc.local_id.as_str(), doc.document_id.as_str()))
             }
@@ -116,7 +275,7 @@ impl WasmSyncDriverState {
 
     #[must_use]
     pub(crate) fn in_flight_attachment_sync(&self) -> Option<(&str, &str)> {
-        self.http_ops.iter().find_map(|op| match op {
+        self.ops().find_map(|op| match op {
             PendingHttpOp::AttachmentSync(att) if !att.cancelled => {
                 Some((att.local_id.as_str(), att.document_id.as_str()))
             }
@@ -148,14 +307,21 @@ impl WasmSyncDriverState {
                 self.ws_state = state;
             }
             DriverEvent::StartHttp(op) => {
-                self.http_ops.push(op);
+                self.http_ops.push(InFlightHttp {
+                    op,
+                    held_response: None,
+                });
             }
             DriverEvent::ReconcileTimer {
                 now_ms,
                 desired_at_ms,
-            } => self.reconcile_timer(now_ms, desired_at_ms, effects),
+            } => {
+                self.last_now_ms = now_ms;
+                self.reconcile_timer(now_ms, desired_at_ms, effects);
+            }
             DriverEvent::SuspendOffline | DriverEvent::ResetForLogout => {
                 self.http_ops.clear();
+                self.drain = transition_exclusive_drain(self.drain, ExclusiveDrainEvent::Ended);
                 self.reconcile_timer(0, None, effects);
             }
         }
@@ -164,12 +330,15 @@ impl WasmSyncDriverState {
     /// Takes all currently in-flight HTTP operations (used on offline/logout).
     pub(crate) fn take_all_http(&mut self) -> Vec<PendingHttpOp> {
         std::mem::take(&mut self.http_ops)
+            .into_iter()
+            .map(|flight| flight.op)
+            .collect()
     }
 
     /// Drops an in-flight remote workflow so its late response is ignored.
     pub(crate) fn drop_remote_workflow(&mut self, workflow_id: u64) {
-        self.http_ops.retain(|op| {
-            !matches!(op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
+        self.http_ops.retain(|flight| {
+            !matches!(&flight.op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
         });
     }
 
@@ -178,8 +347,8 @@ impl WasmSyncDriverState {
         let idx = self
             .http_ops
             .iter()
-            .position(|op| op.request_id() == request_id)?;
-        Some(self.http_ops.remove(idx))
+            .position(|flight| flight.op.request_id() == request_id)?;
+        Some(self.http_ops.remove(idx).op)
     }
 
     /// Returns `true` when `request_id` belongs to an in-flight `AttachmentSync`
@@ -187,7 +356,7 @@ impl WasmSyncDriverState {
     /// blob downloads up to `MAX_SYNC_HTTP_BLOB_BODY_BYTES`).
     #[must_use]
     pub(crate) fn is_attachment_sync_request(&self, request_id: u64) -> bool {
-        self.http_ops.iter().any(|op| match op {
+        self.ops().any(|op| match op {
             PendingHttpOp::AttachmentSync(att) => att.request_id == request_id,
             PendingHttpOp::RemoteWorkflow(wf) => matches!(
                 wf.as_ref(),
@@ -203,8 +372,8 @@ impl WasmSyncDriverState {
     /// `(is_attachment, local_id, document_id)` so the lane can be cleanly
     /// re-queued under the new executor.
     pub(crate) fn cancel_inflight_live_sync(&mut self) -> Option<(bool, String, String)> {
-        for op in &mut self.http_ops {
-            match op {
+        for flight in &mut self.http_ops {
+            match &mut flight.op {
                 PendingHttpOp::DocumentSync(doc_op) => {
                     doc_op.cancelled = true;
                     return Some((false, doc_op.local_id.clone(), doc_op.document_id.clone()));
@@ -229,8 +398,8 @@ impl WasmSyncDriverState {
     ) {
         let matches =
             |doc_id: &str| doc_id == local_id || server_doc_id.is_some_and(|sid| doc_id == sid);
-        for op in &mut self.http_ops {
-            match op {
+        for flight in &mut self.http_ops {
+            match &mut flight.op {
                 PendingHttpOp::DocumentSync(doc_op)
                     if matches(&doc_op.local_id) || matches(&doc_op.document_id) =>
                 {

@@ -14,67 +14,9 @@ use tearleads_engine::sync::realtime::RealtimeConnectionState;
 
 #[cfg(test)]
 use crate::session_renewal::SessionStanding;
-use crate::sync_effects::PendingHttpOp;
 #[cfg(test)]
 use crate::sync_effects::encode_host_effects;
 use crate::sync_runtime::WasmSyncRuntime;
-
-pub(crate) fn encode_logout_cancelled_workflow(op: PendingHttpOp) -> Option<Value> {
-    match op {
-        PendingHttpOp::DocumentPullPage(p) => Some(json!({
-            "kind": "documentPullPage",
-            "requestId": p.request_id,
-            "ok": false,
-            "error": "sync logged out while request was in flight",
-        })),
-        PendingHttpOp::PurgeProofFetch(p) => Some(json!({
-            "kind": "purgeProofFetch",
-            "requestId": p.request_id,
-            "ok": false,
-            "documentId": p.document_id,
-            "error": "sync logged out while request was in flight",
-        })),
-        PendingHttpOp::ContainerProjectionsQuery(p) => Some(json!({
-            "kind": "containerProjectionsQuery",
-            "requestId": p.workflow_request_id,
-            "ok": false,
-            "error": "sync logged out while request was in flight",
-        })),
-        PendingHttpOp::DocumentAttachmentsList(p) => Some(json!({
-            "kind": "documentAttachmentsList",
-            "requestId": p.request_id,
-            "ok": false,
-            "documentId": p.document_id,
-            "error": "sync logged out while request was in flight",
-        })),
-        PendingHttpOp::RemoteWorkflow(r) if r.is_background() => None,
-        PendingHttpOp::RemoteWorkflow(r) => {
-            let committed = r.server_may_have_committed();
-            let code = if committed {
-                "logout_cancelled_outcome_unknown"
-            } else {
-                "logout_cancelled"
-            };
-            Some(json!({
-                "kind": r.workflow_kind(),
-                "operation": r.operation_name(),
-                "requestId": r.workflow_id(),
-                "ok": false,
-                "error": "sync logged out while request was in flight",
-                "errorCode": code,
-                "serverMayHaveCommitted": committed,
-            }))
-        }
-        PendingHttpOp::MintWsTicket { .. }
-        | PendingHttpOp::ParentLanePage(_)
-        | PendingHttpOp::DocumentLanePage(_)
-        | PendingHttpOp::IntentReplay(_)
-        | PendingHttpOp::DocumentSync(_)
-        | PendingHttpOp::AttachmentSync(_)
-        | PendingHttpOp::RefreshOrganizationMemberships { .. }
-        | PendingHttpOp::Logout { .. } => None,
-    }
-}
 
 pub(crate) fn encode_pull_response(resp: &DocumentSyncResponseWire) -> Value {
     let updates: Vec<Value> = resp
@@ -251,6 +193,11 @@ impl WasmSyncRuntime {
             "pendingDocumentSyncs": pending_docs,
             "pendingAttachmentSyncs": pending_atts,
             "lastWorkflowResult": workflow_result,
+            "activeHttpRequestIds": self.driver.active_http_request_ids(),
+            "activeForegroundWorkflowIds": self.driver.active_foreground_workflow_ids(),
+            "canStartForegroundConcurrent": self.can_start_foreground_concurrent(),
+            "canStartExclusive": self.can_start_exclusive(),
+            "cancelledWorkflowResults": self.cancelled_workflow_results,
             "effects": encode_host_effects(effects),
         })
     }
@@ -262,7 +209,7 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
         let mut retry_http = crate::sync_effects::StepHttpPort::capture();
-        let mut held_scratch = self.engine.held_citations_mut().clone();
+        let cited = Box::new(self.engine.held_citations_mut().clone());
         let captured = self
             .engine
             .http_client(&mut retry_http, &clock)
@@ -271,7 +218,7 @@ impl WasmSyncRuntime {
                     &mut client,
                     &op.container_ids,
                     op.include_metadata_document,
-                    &mut held_scratch,
+                    &mut cited.as_ref().clone(),
                 );
             })
             .ok()
@@ -284,6 +231,8 @@ impl WasmSyncRuntime {
                         crate::sync_effects::ContainerProjectionsOpState {
                             request_id: next_request_id,
                             workflow_request_id: op.workflow_request_id,
+                            session_user_id: op.session_user_id.clone(),
+                            cited,
                             container_ids: op.container_ids.clone(),
                             include_metadata_document: op.include_metadata_document,
                             attempt: op.attempt.saturating_add(1),
