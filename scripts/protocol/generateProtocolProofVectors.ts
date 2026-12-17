@@ -3,8 +3,9 @@
  * artifacts with the standalone paranoid kernel checker
  * (`leanchecker-paranoid`), and regenerates the Lean vector fixtures
  * (`formal/lean/vectors/transparency.json`, `access.json`,
- * `backup_anchors.json`, and `sync_adoption.json`) from their vector exporters. `--check`
- * verifies every committed fixture matches instead of writing it. The replay
+ * `backup_anchors.json`, `sync_adoption.json`, and `sync_http_slots.json`) from
+ * their vector exporters. `--check` verifies every committed fixture matches
+ * instead of writing it. The replay
  * suites drive these fixtures through the Rust core and `@tearleads/crypto`
  * production verifiers.
  */
@@ -40,6 +41,10 @@ const VECTOR_TARGETS: readonly VectorTarget[] = [
   {
     executable: "sync-adoption-vectors",
     fixturePath: `${LEAN_PROJECT}/vectors/sync_adoption.json`,
+  },
+  {
+    executable: "sync-http-slot-vectors",
+    fixturePath: `${LEAN_PROJECT}/vectors/sync_http_slots.json`,
   },
 ];
 

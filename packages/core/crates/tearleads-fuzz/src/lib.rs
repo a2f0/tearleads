@@ -21,6 +21,9 @@ pub mod kani_proofs_checkpoint_decisions;
 /// Direct Kani proof predicates and harnesses for `tearleads-core` local
 /// access-manifest checkpoint chain verification.
 pub mod kani_proofs_checkpoints;
+/// Direct Kani proof predicates and harnesses for HTTP slot admission and the
+/// exclusive drain lease.
+pub mod kani_proofs_http_slots;
 /// Direct Kani proof predicates and harnesses for Sans-I/O sync state machines
 /// (settlement and reconciliation).
 pub mod kani_proofs_sync;
@@ -44,6 +47,8 @@ mod engine;
 mod keying;
 #[cfg(test)]
 mod lean_backup_vectors;
+#[cfg(test)]
+mod lean_http_slot_vectors;
 #[cfg(test)]
 mod lean_sync_vectors;
 #[cfg(test)]

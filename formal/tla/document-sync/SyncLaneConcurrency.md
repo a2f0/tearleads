@@ -36,6 +36,10 @@ trailing request retention, backoff isolation, or timer expiry and require the
 corresponding property to fail. Runtime regressions in the coordinator
 concurrency and watchdog tests exercise those production seams.
 
+This model covers the scheduler's choice among lanes. Which HTTP operations may
+be in flight together, including foreground ones that no lane drives, is
+[`SyncHttpSlotConcurrency.tla`](./SyncHttpSlotConcurrency.md).
+
 The model abstracts timestamps, dynamic lane registration, disposal, priority
 ranking, byte transfers, and document/SQL/cryptographic behavior. It does not
 model pump teardown, wake-up delivery, or the

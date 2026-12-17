@@ -20,8 +20,10 @@
 18 formal/tla/backup-restore/TerminalAnchors.tla|formal/tla/backup-restore/TerminalAnchors.cfg
 16 formal/tla/document-sync/SyncLaneConcurrency.tla|formal/tla/document-sync/SyncLaneConcurrency.cfg
 15 formal/tla/document-sync/MetadataListingConvergence.tla|formal/tla/document-sync/MetadataListingConvergence.cfg
+7 formal/tla/document-sync/SyncHttpSlotConcurrency.tla|formal/tla/document-sync/SyncHttpSlotConcurrency.cfg
 6 formal/tla/container-keying/NoBrickedDevice.tla|formal/tla/container-keying/NoBrickedDeviceAdversary.cfg
 3 formal/tla/container-keying/GroupGrantRevocation.tla|formal/tla/container-keying/GroupGrantRevocation.cfg
+3 formal/tla/local-trust/UserDeviceChain.tla|formal/tla/local-trust/UserDeviceChain.cfg
 2 formal/tla/document-sync/RestartProbeConvergence.tla|formal/tla/document-sync/RestartProbeConvergence.cfg
 2 formal/tla/document-sync/VoidUpdateProgress.tla|formal/tla/document-sync/VoidUpdateProgressTraps.cfg
 2 formal/tla/local-trust/DurableIdentityBinding.tla|formal/tla/local-trust/DurableIdentityBinding.cfg
@@ -31,6 +33,7 @@
 1 formal/tla/container-keying/ManifestHistory.tla|formal/tla/container-keying/ManifestHistory.cfg
 1 formal/tla/document-sync/ContentWriteAuthority.tla|formal/tla/document-sync/ContentWriteAuthority.cfg
 1 formal/tla/document-sync/DiscoveryLaneResumption.tla|formal/tla/document-sync/DiscoveryLaneResumption.cfg
+1 formal/tla/document-sync/RootAccessPropagation.tla|formal/tla/document-sync/RootAccessPropagation.cfg
 1 formal/tla/local-trust/DocumentMovePlacement.tla|formal/tla/local-trust/DocumentMovePlacement.cfg
 1 formal/tla/realtime/ContainerInterest.tla|formal/tla/realtime/ContainerInterest.cfg
 1 formal/tla/realtime/MembershipRevision.tla|formal/tla/realtime/MembershipRevision.cfg
@@ -54,7 +57,6 @@
 0 formal/tla/document-sync/BlobEnvelopeAuthority.tla|formal/tla/document-sync/BlobEnvelopeAuthority.cfg
 0 formal/tla/document-sync/CatchUpCoordination.tla|formal/tla/document-sync/CatchUpCoordination.cfg
 0 formal/tla/document-sync/DiscoveryPublication.tla|formal/tla/document-sync/DiscoveryPublication.cfg
-1 formal/tla/document-sync/RootAccessPropagation.tla|formal/tla/document-sync/RootAccessPropagation.cfg
 0 formal/tla/document-sync/SharedCopyReclaim.tla|formal/tla/document-sync/SharedCopyReclaim.cfg
 0 formal/tla/local-trust/CanonicalMeSelection.tla|formal/tla/local-trust/CanonicalMeSelection.cfg
 0 formal/tla/local-trust/ContactAddressRecovery.tla|formal/tla/local-trust/ContactAddressRecovery.cfg
@@ -74,4 +76,3 @@
 0 formal/tla/local-trust/SubtreePurgeScope.tla|formal/tla/local-trust/SubtreePurgeScope.cfg
 0 formal/tla/local-trust/SystemDestination.tla|formal/tla/local-trust/SystemDestination.cfg
 0 formal/tla/local-trust/UnacknowledgedInput.tla|formal/tla/local-trust/UnacknowledgedInput.cfg
-3 formal/tla/local-trust/UserDeviceChain.tla|formal/tla/local-trust/UserDeviceChain.cfg

@@ -14,8 +14,8 @@ cryptographic verification, database constraints, or integration tests.
 | Suite | Tool | What it checks | Guide |
 | --- | --- | --- | --- |
 | [`tla/`](./tla/README.md) | TLA+ / TLC | Bounded state-space safety and liveness models across concurrency, keying, sync, attachments, local trust, realtime, and backup restore, plus fault-injected implementation trace bridges and negative controls | [TLA+ guide](./tla/README.md) and [model index](./tla/models.md) |
-| [`lean/`](./lean/README.md) | Lean 4 + `leanchecker-paranoid` | Unbounded machine-checked proofs for the keying transparency log (Gate F3 of #2192), container path-access, checkpoint, and KEK lineage algebra (Gate F4 of #2682), canonical UTF-16 ordering, `.tbu` v19 backup security-anchor merges, and sync create-adoption / system-slot fold algebra, bound to production code via committed vector fixtures | [Lean proofs guide](./lean/README.md) |
-| [`tearleads-fuzz`](../packages/core/crates/tearleads-fuzz/src/lib.rs) | Kani (CI) + Bolero (`cargo test` & nightly `libFuzzer`) | 19 `#[kani::proof]` harnesses over production Rust functions (Merkle split, canonical UTF-16 order, `.tbu` headers and IV injectivity, Gregorian date bijection, access-manifest / principal-policy / document-purge checkpoint transitions, and sync settlement / reconciliation / catch-up / lane / pause state machines) plus single-`check!()` Bolero fuzz harnesses with committed UTF-8 `.hex` seed corpora | [Lean Charon/Kani decision](./lean/README.md#charon-and-aeneas-rust-to-lean-extraction-evaluation) |
+| [`lean/`](./lean/README.md) | Lean 4 + `leanchecker-paranoid` | Unbounded machine-checked proofs for the keying transparency log (Gate F3 of #2192), container path-access, checkpoint, and KEK lineage algebra (Gate F4 of #2682), canonical UTF-16 ordering, `.tbu` v19 backup security-anchor merges, sync create-adoption / system-slot fold algebra, and HTTP slot admission, bound to production code via committed vector fixtures | [Lean proofs guide](./lean/README.md) |
+| [`tearleads-fuzz`](../packages/core/crates/tearleads-fuzz/src/lib.rs) | Kani (CI) + Bolero (`cargo test` & nightly `libFuzzer`) | 22 `#[kani::proof]` harnesses over production Rust functions (Merkle split, canonical UTF-16 order, `.tbu` headers and IV injectivity, Gregorian date bijection, access-manifest / principal-policy / document-purge checkpoint transitions, and sync settlement / reconciliation / catch-up / lane / pause / HTTP slot state machines) plus single-`check!()` Bolero fuzz harnesses with committed UTF-8 `.hex` seed corpora | [Lean Charon/Kani decision](./lean/README.md#charon-and-aeneas-rust-to-lean-extraction-evaluation) |
 | [`verification-gates.md`](./verification-gates.md) | Cross-layer matrix | Maps the no-bricked-device requirement, keying verifier properties, and member identity admission rules to the TLA+ models, `fast-check` property suites, and Lean proofs that enforce them | [Verification gates](./verification-gates.md) |
 
 ## How the layers fit together
@@ -31,23 +31,25 @@ cryptographic verification, database constraints, or integration tests.
   arbitrary sizes and histories—every Merkle tree size for transparency
   inclusion and consistency, arbitrary container path lengths, checkpoint
   chains, and KEK epoch histories, canonical UTF-16 ordering across all Unicode
-  scalars, monotonic `.tbu` v19 security-anchor restore merges, and sync
-  create-adoption, reconciliation-target, and system-slot fold rules—with zero
-  Lake dependencies, zero proof escapes, and an independent
+  scalars, monotonic `.tbu` v19 security-anchor restore merges, sync
+  create-adoption, reconciliation-target, and system-slot fold rules, and HTTP
+  slot admission for any set of operations in flight—with zero Lake
+  dependencies, zero proof escapes, and an independent
   `leanchecker-paranoid` kernel check. Committed JSON fixtures under
   [`lean/vectors/`](./lean/vectors/) replay `transparency.json` and
   `access.json` through both `cargo test` in `@tearleads/core` and
   `test:protocol-conformance` in `@tearleads/crypto`, and replay
-  `backup_anchors.json` (24 cases) and `sync_adoption.json` (61 cases) directly
-  through Rust in
-  [`lean_backup_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs)
+  `backup_anchors.json` (24 cases), `sync_adoption.json` (61 cases), and
+  `sync_http_slots.json` (456 cases) directly through Rust in
+  [`lean_backup_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs),
+  [`lean_sync_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_sync_vectors.rs),
   and
-  [`lean_sync_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_sync_vectors.rs).
+  [`lean_http_slot_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_http_slot_vectors.rs).
 - **Kani harnesses and Bolero fuzzing
   ([`packages/core/crates/tearleads-fuzz/`](../packages/core/crates/tearleads-fuzz/))**
   verify production Rust trust-kernel, framing, date-math, checkpoint/epoch
   transition, and sync state-machine predicates directly without modeling
-  indirection. The 19 `#[kani::proof]` harnesses run under real CBMC in CI via
+  indirection. The 22 `#[kani::proof]` harnesses run under real CBMC in CI via
   [`.github/workflows/kani-and-fuzz.yml`](../.github/workflows/kani-and-fuzz.yml)
   (`Kani proofs`) whenever [`packages/core/`](../packages/core/) changes and on
   the nightly schedule; the same workflow runs `libFuzzer` nightly across all
@@ -83,7 +85,7 @@ Lean 4 proofs use a separate ~2.8 GB toolchain pinned in
 [`.mise.toml`](../.mise.toml) and [`lean/lean-toolchain`](./lean/lean-toolchain),
 so CI runs them in the conditional `Lean proofs` job whenever
 [`lean/`](./lean/README.md) or its tooling changes (while TypeScript replays
-the transparency and access vector suites in `Lint`, and Rust replays all four
+the transparency and access vector suites in `Lint`, and Rust replays all five
 committed vector suites in `Rust and WASM core` whenever
 [`packages/core/`](../packages/core/) or
 [`formal/lean/vectors/`](./lean/vectors/) change):
