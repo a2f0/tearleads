@@ -215,6 +215,9 @@ lives in
 [`cross-browser-baseline.md`](../../../packages/performance/results/engine-worker/cross-browser-baseline.md)
 and
 [`cross-browser-baseline.json`](../../../packages/performance/results/engine-worker/cross-browser-baseline.json).
-To inspect `tearleads_engine_wasm.wasm` section and symbol attribution against
-its 2,460,000 B gzip ceiling, run
-`bun run perf:wasm-size -- --engine [--symbols]`.
+To inspect `tearleads_engine_wasm.wasm` section and symbol attribution (built
+under the 2,460,000 B gzip ceiling in
+[`buildEngineWasm.sh`](../../../packages/core/scripts/buildEngineWasm.sh); the
+inspector defaults to 2,445,000 B in
+[`wasmBinaryInspect.ts`](../../../packages/core/scripts/wasmBinaryInspect.ts)),
+run `bun run perf:wasm-size -- --engine [--symbols]`.

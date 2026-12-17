@@ -31,12 +31,18 @@ four rules:
 2. **Return status codes**
    ([`buffer.rs`](../../packages/core/crates/tearleads-native/src/buffer.rs)):
    - `0` (`STATUS_OK`): success; `(out_ptr, out_len)` holds the response bytes
-     (or `(0, 0)` when empty).
-   - `1` (`STATUS_ERROR`): domain/input/I/O error; `(out_ptr, out_len)` (or
-     `(out_err_ptr, out_err_len)` on open calls) holds a UTF-8 JSON error
-     envelope (`{"kind": "...", "message": "...", "sqliteMessage"?: "..."}`).
+     (or `(0, 0)` when empty). For `tearleads_native_dispatch_rpc` and
+     `tearleads_native_engine_proto_call`, RPC-level errors still return
+     `STATUS_OK` with `RpcResponse.error` populated in `(out_ptr, out_len)`.
+   - `1` (`STATUS_ERROR`): FFI-level failure (null/invalid pointers, unknown
+     handle, or poisoned engine lock) or domain/I/O error on direct non-RPC
+     calls; `(out_ptr, out_len)` (or `(out_err_ptr, out_err_len)` on open calls)
+     holds a UTF-8 JSON error envelope
+     (`{"kind": "...", "message": "...", "sqliteMessage"?: "..."}`).
    - `2` (`STATUS_PANIC`): caught panic at the FFI boundary; `(out_ptr, out_len)`
-     holds a UTF-8 JSON panic envelope.
+     (or `(out_err_ptr, out_err_len)` on open calls) holds a UTF-8 JSON panic
+     envelope. On a stateful engine handle, a caught panic poisons the instance
+     mutex until the handle is closed and reopened.
 3. **Zeroizing buffer ownership**: Every non-empty `(out_ptr, out_len)`
    allocated by the library MUST be released exactly once by calling
    `tearleads_native_free(ptr_addr, len)`. `tearleads_native_free` wipes the
@@ -64,19 +70,31 @@ four rules:
 ### Browser WASM ABI (`tearleads-engine-wasm` and `tearleads-wasm`)
 
 - Both WASM binaries expose 6 `extern "C"` symbols with zero `wasm-bindgen`
-  glue: allocate request memory (`*_alloc`), dispatch an `RpcRequest`
-  (`tearleads_engine_proto_call` / `tearleads_wasm_dispatch`), read response
-  length (`*_result_len`), copy bytes out, and release via `*_free` (which
-  zeroizes linear memory before freeing).
+  glue:
+  - `tearleads-engine-wasm`: `tearleads_engine_alloc`, `tearleads_engine_free`,
+    `tearleads_engine_proto_call`, `tearleads_engine_result_len`,
+    `tearleads_engine_version_ptr`, `tearleads_engine_version_len`.
+  - `tearleads-wasm`: `tearleads_wasm_alloc`, `tearleads_wasm_free`,
+    `tearleads_wasm_dispatch`, `tearleads_wasm_result_len`,
+    `tearleads_wasm_core_version_ptr`, `tearleads_wasm_core_version_len`.
+- Call flow: allocate request memory via `*_alloc`, copy encoded `RpcRequest`
+  bytes in, and call `tearleads_engine_proto_call` / `tearleads_wasm_dispatch`.
+  Dispatch **takes ownership of the request buffer** and zeroizes/frees it
+  internally; the host MUST NOT call `*_free` on the request pointer after
+  dispatch. Read the response length via `*_result_len`, copy response bytes
+  out, and release the returned response pointer exactly once via `*_free`
+  (which zeroizes linear memory before freeing).
 - `tearleads-engine-wasm` imports 5 synchronous functions from module
   `tearleads_host` (`host_sql_exec`, `host_blob_op`, `host_last_len`,
   `host_now_ms`, `host_random_bytes`) so SQLite and OPFS blob operations run
   inside the same Dedicated Worker without async re-entrancy. See
   [Co-located browser Rust engine worker](client-sdk/co-located-engine-worker.md).
 - Under `panic = "abort"`, a WASM trap (`WebAssembly.RuntimeError`) poisons the
-  instance. The host transport MUST zeroize linear memory and instantiate a
-  fresh module (see
-  [`createWasmTransport`](../../packages/core/scripts/wasmRuntime.ts)).
+  instance. For stateless `tearleads-wasm`,
+  [`createWasmTransport`](../../packages/core/scripts/wasmRuntime.ts) zeroizes
+  linear memory and instantiates a fresh module. For a trapped
+  `tearleads-engine-wasm` Dedicated Worker, the host terminates and respawns the
+  worker and re-opens SQLite/OPFS.
 
 ## 2. Protobuf RPC framing, errors, and buffer isolation
 
@@ -167,7 +185,8 @@ Commercial billing and RevenueCat/Stripe remote workflows live exclusively in:
 
 - **Schema**:
   [`packages/core/proto/tearleads/engine/billing/v1/billing.proto`](../../packages/core/proto/tearleads/engine/billing/v1/billing.proto)
-  (`EngineBillingService`: `RemoteBillingWorkflow`, `RemoteRootBillingAdmin`).
+  (`EngineBillingService`: `ResolveBillingView`, `RemoteBillingWorkflow`,
+  `RemoteRootBillingAdmin`).
 - **Rust**: gated behind Cargo feature `billing` (`default = ["billing"]`).
   Building with `--no-default-features` (or `TEARLEADS_CORE_OSS=1`) compiles
   zero billing schemas, handlers, or strings; dispatching any
@@ -179,8 +198,11 @@ Commercial billing and RevenueCat/Stripe remote workflows live exclusively in:
 - **CI gates**:
   - `bun run --cwd packages/core check:oss-billing`
     ([`checkOssBilling.ts`](../../packages/core/scripts/checkOssBilling.ts))
-    runs `--no-default-features` Cargo tests across all workspace crates, builds
-    all 4 OSS binaries (`tearleads_wasm.wasm`, `tearleads_engine_wasm.wasm`,
+    runs `--no-default-features` Cargo tests across 10 OSS workspace crates
+    (`tearleads-proto`, `tearleads-client`, `tearleads-ffi`, `tearleads-engine`,
+    `tearleads-engine-wasm`, `tearleads-native`, `tearleads-host`,
+    `tearleads-cli`, `tearleads-sim`, `tearleads-fuzz`), builds all 4 OSS
+    binaries (`tearleads_wasm.wasm`, `tearleads_engine_wasm.wasm`,
     `libtearleads_native.*`, `tearleads` CLI), and asserts **0** ASCII matches
     for `stripe`, `revenuecat`, or `billing`.
   - `bun run --cwd packages/core check:oss-proto`
@@ -192,20 +214,24 @@ Commercial billing and RevenueCat/Stripe remote workflows live exclusively in:
 ## 5. Sans-I/O sync driver and the 7 `HostEffect` rules
 
 Stateful sync and remote workflows never open sockets or spawn threads inside
-Rust. Every `EngineSyncService`, `EngineRemoteWorkflowService`, and
-`EngineBillingService` call returns a `SyncStatus` message containing an ordered
-list of `HostEffect` values
-([`sync_types.proto`](../../packages/core/proto/tearleads/engine/v1/sync_types.proto)).
+Rust. Step-driven RPCs on `EngineSyncService`, `EngineRemoteWorkflowService`,
+`EngineBillingService` (`RemoteBillingWorkflow`, `RemoteRootBillingAdmin`), and
+sync-coupled container/document mutations return a `SyncStatus` message
+containing an ordered list of `HostEffect` values
+([`sync_types.proto`](../../packages/core/proto/tearleads/engine/v1/sync_types.proto));
+local/utility RPCs (`ClearRemoteSyncState`, `UnwrapContainerKeks`,
+`TakeRemoteWorkflowResult`, `SeedLocal*`, `SeedVerifyLocal`,
+`ResolveBillingView`) return their own typed responses without `SyncStatus`.
 The host executes each effect asynchronously and delivers results back via
 `EngineSyncService`:
 
 | `HostEffect` | Host action | Feedback RPC | Required invariants |
 | --- | --- | --- | --- |
-| `send_http` (`SendHttpEffect`) | Execute HTTP request (`method`, `url`, `headers`, optional raw `body` bytes) | `SyncDeliverHttpResponse` or `SyncDeliverHttpError` with matching `request_id` | Preserve raw response body bytes, status code, and headers verbatim; refuse sending Bearer auth off the configured `api_origin`; never silently retry non-idempotent requests; report transport/abort failures via `SyncDeliverHttpError` with accurate `transient` flag |
-| `connect_web_socket` (`ConnectWebSocketEffect`) | Open WebSocket to `url` (contains single-use ticket, `[(zeroize) = true]`) | `SyncDeliverWsOpen`, `SyncDeliverWsMessage`, `SyncDeliverWsClose` | Never log the ticket URL; close any superseded socket before opening the replacement |
-| `send_web_socket` (`SendWebSocketEffect`) | Transmit text or binary frame on the active WebSocket | `SyncDeliverWsClose` if send fails | Preserve exact text/binary frame type |
-| `close_web_socket` (`CloseWebSocketEffect`) | Close active WebSocket with optional `code` and `reason` | `SyncDeliverWsClose` once closed | Idempotent if already closed |
-| `schedule_timer` (`ScheduleTimerEffect`) | Schedule single-shot timer `(timer_id, delay_ms)` | `SyncFireTimer(timer_id)` when due | Scheduling an existing `timer_id` replaces the previous deadline; never fire a cancelled timer |
+| `send_http` (`SendHttpEffect`) | Execute HTTP request (`method`, `url`, `headers`, optional raw `body` bytes) | `SyncDeliverHttpResponse` or `SyncDeliverHttpError` with matching `request_id` | Preserve raw response body bytes, status code, and headers verbatim; refuse sending Bearer auth off the configured `api_origin`; never silently retry non-idempotent requests; report failures via `SyncDeliverHttpError` setting `response_rejected = true` when the host refused a received response (e.g., size limit) and `false` for transport failures |
+| `connect_web_socket` (`ConnectWebSocketEffect`) | Open WebSocket to `url` (contains single-use ticket, `[(zeroize) = true]`) | `SyncOnWsOpen`, `SyncOnWsFrame`, `SyncOnWsClose` | Never log the ticket URL; close any superseded socket before opening the replacement |
+| `send_web_socket` (`SendWebSocketEffect`) | Transmit text or binary frame on the active WebSocket | `SyncOnWsClose` if send fails | Preserve exact text/binary frame type |
+| `close_web_socket` (`CloseWebSocketEffect`) | Close active WebSocket with optional `code` and `reason` | `SyncOnWsClose` once closed | Idempotent if already closed |
+| `schedule_timer` (`ScheduleTimerEffect`) | Schedule single-shot timer `(timer_id, delay_ms)` | `SyncOnTimer(timer_id)` when due | Scheduling an existing `timer_id` replaces the previous deadline; never fire a cancelled timer |
 | `cancel_timer` (`CancelTimerEffect`) | Cancel pending timer `timer_id` | None | Idempotent if already fired or unknown |
 | `invalidate_slices` (`InvalidateSlicesEffect`) | Notify UI / subscribers for each canonical slice key in `slice_keys` | Subscribers re-query `EngineSliceService/GetSliceSnapshot` | Coalesce duplicate notifications per tick; never drop a slice key |
 
@@ -216,9 +242,12 @@ The host executes each effect asynchronously and delivers results back via
   [`remote_operations.rs`](../../packages/core/crates/tearleads-engine-wasm/src/remote_operations.rs)
   (mirrored for non-Rust hosts in
   [`workflow-policies.json`](../../packages/core/crates/tearleads-engine-wasm/workflow-policies.json))
-  and is admitted through
-  [`http_slots.rs`](../../packages/core/crates/tearleads-client/src/sync/http_slots.rs)
-  (`LocalOnly`, `ForegroundConcurrent`, `ForegroundExclusive`, `PreemptAll`).
+  using
+  [`WorkflowExecutionPolicy`](../../packages/core/crates/tearleads-client/src/sync/workflow_policy.rs)
+  (`LocalOnly` / `"local"`, `ForegroundConcurrent` / `"concurrent"`,
+  `ForegroundExclusive` / `"exclusive"`, `PreemptAll` / `"preempt"`) and is
+  admitted through
+  [`http_slots.rs`](../../packages/core/crates/tearleads-client/src/sync/http_slots.rs).
   See
   [`SyncHttpSlotConcurrency.md`](../../formal/tla/document-sync/SyncHttpSlotConcurrency.md)
   for the TLA+ and Lean-proved admission rules:
@@ -231,13 +260,18 @@ The host executes each effect asynchronously and delivers results back via
     lease renews until in-flight work settles.
   - `PreemptAll` (`logout`) cancels all in-flight operations and reports
     terminal outcomes to every foreground waiter.
-- **Automatic session renewal (`SessionStanding::Renewing`)**: When the server
+- **Automatic session renewal (`SESSION_STANDING_RENEWING`)**: When the server
   returns `401 session_refresh_required`,
   [`session_renewal.rs`](../../packages/core/crates/tearleads-engine-wasm/src/session_renewal.rs)
-  pauses new authenticated work (`SessionGate::RenewalPending`), signs in again
-  once in-flight requests drain using the enrolled device key, installs the
-  refreshed token, and surfaces renewal state in `SyncStatus` (or transitions to
-  `HostSignInRequired` when interactive sign-in is needed).
+  pauses new authenticated work (`SessionGate::RenewalPending`), reports
+  `SessionStanding = SESSION_STANDING_RENEWING` (hosts MUST NOT initiate
+  interactive sign-in while renewing), signs in again once in-flight requests
+  drain using the enrolled device key, and installs the refreshed token. Once
+  renewed, `SyncStatus.renewed_session_workflow_id` is populated and the host
+  collects the new session via `TakeRemoteWorkflowResult` using its previously
+  held token as `claim_token`. If automatic renewal cannot recover,
+  `SessionStanding` transitions to `SESSION_STANDING_SIGN_IN_REQUIRED` and the
+  host must sign in interactively.
 - **One-shot sensitive workflow claims (`TakeRemoteWorkflowResult`)**: Remote
   workflows that yield secrets (`secret`, `otpauthUri`, `recoveryCodes`,
   `deviceToken`, `containerKekBase64`, `metadataDocumentDekBase64`) redact those
@@ -254,16 +288,23 @@ across `tearleads.engine.v1` and `tearleads.engine.billing.v1` use typed
 Protobuf fields (zero `params_json` catch-all strings).
 
 A narrow set of `*_json` fields intentionally carry **opaque HTTP wire JSON
-objects** that originate from or are signed for the REST API (`projection_json`,
-`parent_projection_json`, `source_projection_json`, `dest_projection_json`,
-`request_body_json`, `leave_request_json`, `request_json`,
-`organization_policy_json`, `container_mutations_json`,
-`known_current_state_json`, `external_authority_json`,
-`pairing_session_handoff_json`, `content_key_bundles_json`, `updates_json`,
-`purge_proof_json`, `attachments_json`). Hosts treat these fields as opaque JSON
-objects without mutating key names or schema structure; every sensitive
-`*_json` field carries both `[(require_well_formed) = true]` and
-`[(zeroize) = true]`.
+objects** that originate from or are signed for the REST API. Hosts treat these
+fields as opaque JSON without mutating key names or schema structure:
+
+- **Request fields** (`UnwrapContainerKeksRequest.projection_json`,
+  `parent_projection_json`, `projection_json`, `source_projection_json`,
+  `dest_projection_json`, `pairing_session_handoff_json`, `request_body_json`,
+  `leave_request_json`, `request_json`, `organization_policy_json`,
+  `container_mutations_json`, `known_current_state_json`,
+  `external_authority_json`): carry both `[(require_well_formed) = true]` and
+  `[(zeroize) = true]`.
+- **Workflow result payload** (`data_json` in
+  `TakeRemoteWorkflowResultResponse` and `SyncWorkflowResult`): carries
+  `[(zeroize) = true]`.
+- **Server-returned response fields** (`content_key_bundles_json`,
+  `updates_json`, `proof_json`, `ContainerProjectionEntry.projection_json`,
+  `metadata_document_json`, `attachments_json`): carry neither field option
+  (raw `RpcResponse` wire slabs are still zeroized after decoding).
 
 ## 7. Native C ABI vs. WASM runtime trade-offs
 
@@ -273,7 +314,7 @@ objects without mutating key names or schema structure; every sensitive
 | SQLite & blobs | Native `SQLite3MultipleCiphers` (ChaCha20, POSIX `0600` + symlink/temp-file refusal) and disk blobs inside Rust | In-worker `sqlite3.wasm` (`opfs-sahpool`) + OPFS `TLB2` dual-pack blobs via 5 `tearleads_host` imports |
 | Concurrency / isolation | Cross-process `StoreLock` + `guard_fn_addr` write guard | Multi-tab Web Locks + `BroadcastChannel` leader election |
 | Bundle / memory budget | `release-native` (`opt-level = 3`), hardware AES-NI / NEON | `release` (`opt-level = "z"`) + `wasm-opt -Oz`, ≤ `2,460,000 B` gzip |
-| Panic / trap behavior | `catch_unwind` returns `STATUS_PANIC` (`2`) without terminating process | `panic = "abort"` traps WASM instance; host wipes memory and re-instantiates |
+| Panic / trap behavior | `catch_unwind` returns `STATUS_PANIC` (`2`) without terminating process; stateful handle mutex remains poisoned until closed and reopened | `panic = "abort"` traps WASM instance; host wipes stateless memory and re-instantiates or terminates/respawns the engine worker |
 
 ## 8. Checklist for adding a new host language binding
 
@@ -291,6 +332,10 @@ objects without mutating key names or schema structure; every sensitive
    `send_web_socket`, `close_web_socket`, `schedule_timer`, `cancel_timer`,
    `invalidate_slices`) respecting `workflow-policies.json` and `sync_http_busy`
    retries.
-5. **Pass the black-box conformance suite** (offline engine lifecycle, CRUD,
-   sessions, slices, VFS, `.tbu` backup round trip, OSS `UNIMPLEMENTED` check,
-   and live-API parity against `@tearleads/api`).
+5. **Pass offline, OSS, and live-API verification**: verify offline engine
+   lifecycle, CRUD, sessions, slices, VFS, `.tbu` backup round trip, and OSS
+   `UNIMPLEMENTED` checks alongside the existing repo gates
+   (`bun run --cwd packages/core test:ts`,
+   `bun run --cwd packages/core check:oss-billing`,
+   `bun run --cwd packages/core check:oss-proto`, and
+   `bun run test:rust-live-api`).
