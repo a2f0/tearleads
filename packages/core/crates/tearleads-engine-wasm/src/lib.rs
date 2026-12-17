@@ -268,6 +268,8 @@ mod tests_remote_org_ops;
 #[cfg(test)]
 mod tests_remote_org_proto;
 #[cfg(test)]
+mod tests_remote_org_proto_groups;
+#[cfg(test)]
 mod tests_remote_pairing_fixtures;
 #[cfg(test)]
 mod tests_remote_pairing_recovery;

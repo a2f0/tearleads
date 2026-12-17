@@ -294,15 +294,15 @@ export function encodeOptionalEnum<T>(
   return encodeRequiredEnum(value, map, label);
 }
 
-export function copyOptStringFields<
-  TReq extends object,
-  TIn extends object,
-  K extends keyof TReq & keyof TIn,
->(req: TReq, input: TIn, keys: ReadonlyArray<K>): void {
+export function copyOptStringFields<K extends string>(
+  req: { [P in K]?: string | undefined },
+  input: { readonly [P in K]?: string | null | undefined },
+  keys: ReadonlyArray<K>,
+): void {
   for (const key of keys) {
     const val = input[key];
     if (val != null) {
-      req[key] = val as unknown as TReq[K];
+      req[key] = val;
     }
   }
 }
@@ -328,10 +328,11 @@ function camelToScreamingSnake(name: string): string {
 }
 
 export function createRemoteWorkflowBuilder<
+  TOp extends number,
   TReq extends {
     claimToken?: string | undefined;
     nowIso?: string | undefined;
-    operation?: number | undefined;
+    operation?: TOp | undefined;
   },
   TIn extends {
     readonly claimToken?: string | undefined;
@@ -339,30 +340,39 @@ export function createRemoteWorkflowBuilder<
     readonly operation: string;
   },
 >(
-  enumObj: Readonly<Record<string, number | string>>,
+  enumObj: Readonly<Record<string, TOp | string>>,
   opLabel: string,
+  createInit: (base: {
+    claimToken?: string;
+    nowIso?: string;
+    operation: TOp;
+  }) => TReq,
   handlers: RemoteWorkflowHandlers<TReq, TIn>,
 ): (input: TIn) => { readonly request: TReq; readonly secrets: Uint8Array[] } {
-  const entries = new Map<
+  const opEnums = new Map<string, TOp>();
+  const opHandlers = new Map<
     string,
-    {
-      readonly apply: (req: TReq, input: TIn, secrets: Uint8Array[]) => void;
-      readonly enumValue: number;
-    }
+    (req: TReq, input: TIn, secrets: Uint8Array[]) => void
   >();
-  for (const [op, apply] of Object.entries(handlers)) {
+  for (const op of Object.keys(handlers) as Array<TIn["operation"]>) {
     const member = enumObj[camelToScreamingSnake(op)];
     if (typeof member !== "number" || member === 0) {
       throw new Error(`Missing protobuf enum member for ${opLabel} '${op}'`);
     }
-    entries.set(op, {
-      apply: apply as (req: TReq, input: TIn, secrets: Uint8Array[]) => void,
-      enumValue: member,
+    opEnums.set(op, member);
+    const fn = handlers[op];
+    opHandlers.set(op, (req, input, secrets) => {
+      fn(
+        req,
+        input as Extract<TIn, { readonly operation: typeof op }>,
+        secrets,
+      );
     });
   }
   return (input: TIn) => {
-    const entry = entries.get(input.operation);
-    if (entry === undefined) {
+    const enumValue = opEnums.get(input.operation);
+    const apply = opHandlers.get(input.operation);
+    if (enumValue === undefined || apply === undefined) {
       throw new TearleadsCoreError(
         ErrorCode.INVALID_ARGUMENT,
         `unknown ${opLabel} '${String(input.operation)}'`,
@@ -370,12 +380,12 @@ export function createRemoteWorkflowBuilder<
     }
     const secrets: Uint8Array[] = [];
     try {
-      const request = {
+      const request = createInit({
         ...(input.claimToken != null ? { claimToken: input.claimToken } : {}),
         ...(input.nowIso != null ? { nowIso: input.nowIso } : {}),
-        operation: entry.enumValue,
-      } as TReq;
-      entry.apply(request, input, secrets);
+        operation: enumValue,
+      });
+      apply(request, input, secrets);
       return { request, secrets };
     } catch (err: unknown) {
       zeroizeBuffers(secrets);

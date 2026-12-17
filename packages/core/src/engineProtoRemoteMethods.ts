@@ -59,9 +59,10 @@ function callWithZeroizedSecrets<TReq, TOut>(
 }
 
 async function callAsyncWithZeroizedSecrets<TReq, TOut>(
-  built: SecretBuiltRequest<TReq>,
+  build: () => SecretBuiltRequest<TReq>,
   run: (request: TReq) => Promise<TOut>,
 ): Promise<TOut> {
+  const built = build();
   try {
     return await run(built.request);
   } finally {
@@ -162,7 +163,7 @@ export function createAsyncRemoteProtoMethods(
   return {
     remoteAuthWorkflow(input) {
       return callAsyncWithZeroizedSecrets(
-        buildRemoteAuthWorkflowRequest(input),
+        () => buildRemoteAuthWorkflowRequest(input),
         async (req) =>
           requireRemoteStatus(
             await clients.remote.remoteAuthWorkflow(req),
@@ -172,7 +173,7 @@ export function createAsyncRemoteProtoMethods(
     },
     remoteContainerMutation(input) {
       return callAsyncWithZeroizedSecrets(
-        buildRemoteContainerMutationRequest(input),
+        () => buildRemoteContainerMutationRequest(input),
         async (req) =>
           requireRemoteStatus(
             await clients.remote.remoteContainerMutation(req),
@@ -182,7 +183,7 @@ export function createAsyncRemoteProtoMethods(
     },
     remoteOrgWorkflow(input) {
       return callAsyncWithZeroizedSecrets(
-        buildRemoteOrgWorkflowRequest(input),
+        () => buildRemoteOrgWorkflowRequest(input),
         async (req) =>
           requireRemoteStatus(
             await clients.remote.remoteOrgWorkflow(req),
@@ -200,7 +201,7 @@ export function createAsyncRemoteProtoMethods(
     },
     seedLocalContinuity(params) {
       return callAsyncWithZeroizedSecrets(
-        buildSeedLocalContinuityRequest(params),
+        () => buildSeedLocalContinuityRequest(params),
         async (req) =>
           mapSeedLocalContinuityResponse(
             await clients.remote.seedLocalContinuity(req),
@@ -209,7 +210,7 @@ export function createAsyncRemoteProtoMethods(
     },
     seedLocalSyncRefusals(params) {
       return callAsyncWithZeroizedSecrets(
-        buildSeedLocalSyncRefusalsRequest(params),
+        () => buildSeedLocalSyncRefusalsRequest(params),
         async (req) =>
           mapSeedLocalSyncRefusalsResponse(
             await clients.remote.seedLocalSyncRefusals(req),
@@ -218,7 +219,7 @@ export function createAsyncRemoteProtoMethods(
     },
     seedVerifyLocal(params) {
       return callAsyncWithZeroizedSecrets(
-        buildSeedVerifyLocalRequest(params),
+        () => buildSeedVerifyLocalRequest(params),
         async (req) =>
           mapSeedVerifyLocalResponse(await clients.remote.seedVerifyLocal(req)),
       );

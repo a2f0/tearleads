@@ -138,132 +138,140 @@ function applyTwoFactorCodeMethod(
 }
 
 export const buildRemoteAuthWorkflowRequest = createRemoteWorkflowBuilder<
+  RemoteAuthWorkflowOperation,
   AuthReqInit,
   EngineRemoteAuthWorkflowInput
->(RemoteAuthWorkflowOperation, "remoteAuthWorkflow operation", {
-  approveDevicePairing(req, input, secrets) {
-    applyDeviceTargetCommon(req, input, secrets);
-    req.pairingId = input.pairingId;
-    if (input.label !== undefined) req.label = input.label;
-  },
-  cancelDevicePairing: applyPairingId,
-  deviceStateRead(req, input, secrets) {
-    applyDeviceTargetCommon(req, input, secrets);
-    req.selfPinRoot = input.selfPinRoot ?? false;
-    req.useCachedEnrollment = input.useCachedEnrollment ?? false;
-  },
-  enrollDevice(req, input, secrets) {
-    req.userId = input.userId;
-    req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
-    if (input.label !== undefined) req.label = input.label;
-    if (input.descriptor !== undefined) {
-      req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
-    }
-  },
-  exportPairingSession: applyPairingId,
-  finishDevicePairing(req, input) {
-    applyCommonTwoFactorFields(req, input);
-    req.pairingId = input.pairingId;
-    if (input.pairingSessionHandoff !== undefined) {
-      req.pairingSessionHandoffJson = JSON.stringify(
-        input.pairingSessionHandoff,
-      );
-    }
-  },
-  inspectDevicePairing(req, input) {
-    req.pairingToken = input.pairingToken;
-  },
-  listDevices(req, input, secrets) {
-    applyDeviceTargetCommon(req, input, secrets);
-    if (input.currentDeviceId !== undefined) {
-      req.currentDeviceId = input.currentDeviceId;
-    }
-    if (input.unwrapSecretKeyBase64 !== undefined) {
-      req.unwrapSecretKey = decodeSecretBytes(
-        input.unwrapSecretKeyBase64,
-        "unwrapSecretKeyBase64",
+>(
+  RemoteAuthWorkflowOperation,
+  "remoteAuthWorkflow operation",
+  (base): AuthReqInit => base,
+  {
+    approveDevicePairing(req, input, secrets) {
+      applyDeviceTargetCommon(req, input, secrets);
+      req.pairingId = input.pairingId;
+      if (input.label !== undefined) req.label = input.label;
+    },
+    cancelDevicePairing: applyPairingId,
+    deviceStateRead(req, input, secrets) {
+      applyDeviceTargetCommon(req, input, secrets);
+      req.selfPinRoot = input.selfPinRoot ?? false;
+      req.useCachedEnrollment = input.useCachedEnrollment ?? false;
+    },
+    enrollDevice(req, input, secrets) {
+      req.userId = input.userId;
+      req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
+      if (input.label !== undefined) req.label = input.label;
+      if (input.descriptor !== undefined) {
+        req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
+      }
+    },
+    exportPairingSession: applyPairingId,
+    finishDevicePairing(req, input) {
+      applyCommonTwoFactorFields(req, input);
+      req.pairingId = input.pairingId;
+      if (input.pairingSessionHandoff !== undefined) {
+        req.pairingSessionHandoffJson = JSON.stringify(
+          input.pairingSessionHandoff,
+        );
+      }
+    },
+    inspectDevicePairing(req, input) {
+      req.pairingToken = input.pairingToken;
+    },
+    listDevices(req, input, secrets) {
+      applyDeviceTargetCommon(req, input, secrets);
+      if (input.currentDeviceId !== undefined) {
+        req.currentDeviceId = input.currentDeviceId;
+      }
+      if (input.unwrapSecretKeyBase64 !== undefined) {
+        req.unwrapSecretKey = decodeSecretBytes(
+          input.unwrapSecretKeyBase64,
+          "unwrapSecretKeyBase64",
+          secrets,
+        );
+      }
+    },
+    listSessions() {},
+    login(req, input, secrets) {
+      applyCommonTwoFactorFields(req, input);
+      copyOptStringFields(req, input, ["userId", "challengeHex"]);
+      if (input.useEnrolledDeviceKey) {
+        req.useEnrolledDeviceKey = true;
+        if (input.rootSigningKeyFingerprint !== undefined) {
+          req.rootSigningKeyFingerprint = input.rootSigningKeyFingerprint;
+        }
+        return;
+      }
+      req.useEnrolledDeviceKey = false;
+      applySigningKeypair(
+        req,
+        input.signingPublicKeyBase64,
+        "signingPublicKeyBase64",
+        input.signingSecretKeyBase64,
+        "signingSecretKeyBase64",
         secrets,
       );
-    }
-  },
-  listSessions() {},
-  login(req, input, secrets) {
-    applyCommonTwoFactorFields(req, input);
-    copyOptStringFields(req, input, ["userId", "challengeHex"]);
-    if (input.useEnrolledDeviceKey) {
-      req.useEnrolledDeviceKey = true;
-      if (input.rootSigningKeyFingerprint !== undefined) {
-        req.rootSigningKeyFingerprint = input.rootSigningKeyFingerprint;
+    },
+    logout() {},
+    pollDevicePairingStatus: applyPairingId,
+    recoverWithSeedPhrase(req, input) {
+      applyCommonTwoFactorFields(req, input);
+      req.removeOtherDevices = input.removeOtherDevices ?? false;
+      req.seedPhrase = input.seedPhrase;
+      copyOptStringFields(req, input, ["label", "expectedRootFingerprint"]);
+      if (input.descriptor !== undefined) {
+        req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
       }
-      return;
-    }
-    req.useEnrolledDeviceKey = false;
-    applySigningKeypair(
-      req,
-      input.signingPublicKeyBase64,
-      "signingPublicKeyBase64",
-      input.signingSecretKeyBase64,
-      "signingSecretKeyBase64",
-      secrets,
-    );
+    },
+    register(req, input, secrets) {
+      req.acceptedLegalTermsVersion = input.acceptedLegalTermsVersion;
+      req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
+      req.systemContainers = encodeRemoteSystemContainers(
+        input.systemContainers,
+      );
+      copyOptStringFields(req, input, [
+        "userId",
+        "rootContainerId",
+        "organizationProfileName",
+        "rosterProfileNickname",
+      ]);
+      if (input.deviceLabel !== undefined) req.label = input.deviceLabel;
+      if (input.deviceDescriptor !== undefined) {
+        req.descriptor = encodeRemoteDeviceDescriptor(input.deviceDescriptor);
+      }
+    },
+    removeDevice(req, input, secrets) {
+      applyDeviceTargetCommon(req, input, secrets);
+      req.targetDeviceId = input.targetDeviceId;
+    },
+    renameDevice(req, input, secrets) {
+      applyDeviceTargetCommon(req, input, secrets);
+      req.targetDeviceId = input.targetDeviceId;
+      if (input.newLabel !== undefined) req.label = input.newLabel;
+    },
+    revokeSession(req, input) {
+      req.sessionId = input.sessionId;
+    },
+    rotateDeviceKeyEpoch: applyDeviceTargetCommon,
+    startDevicePairing(req, input) {
+      if (input.descriptor !== undefined) {
+        req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
+      }
+    },
+    twoFactorDisable: applyTwoFactorCodeMethod,
+    twoFactorEnable(req, input, secrets) {
+      applyRootSigningKeypair(req, input, secrets);
+      req.rememberDevice = input.rememberDevice ?? false;
+      req.setupChallenge = input.setupChallenge;
+      req.twoFactorCode = input.totpCode;
+    },
+    twoFactorRegenerateRecoveryCodes: applyTwoFactorCodeMethod,
+    twoFactorSetup: applyRootSigningKeypair,
+    twoFactorStatus() {},
+    updateDeviceDescriptor(req, input, secrets) {
+      applyDeviceTargetCommon(req, input, secrets);
+      req.targetDeviceId = input.targetDeviceId;
+      applyDescriptorUpdate(req, input.descriptor);
+    },
   },
-  logout() {},
-  pollDevicePairingStatus: applyPairingId,
-  recoverWithSeedPhrase(req, input) {
-    applyCommonTwoFactorFields(req, input);
-    req.removeOtherDevices = input.removeOtherDevices ?? false;
-    req.seedPhrase = input.seedPhrase;
-    copyOptStringFields(req, input, ["label", "expectedRootFingerprint"]);
-    if (input.descriptor !== undefined) {
-      req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
-    }
-  },
-  register(req, input, secrets) {
-    req.acceptedLegalTermsVersion = input.acceptedLegalTermsVersion;
-    req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
-    req.systemContainers = encodeRemoteSystemContainers(input.systemContainers);
-    copyOptStringFields(req, input, [
-      "userId",
-      "rootContainerId",
-      "organizationProfileName",
-      "rosterProfileNickname",
-    ]);
-    if (input.deviceLabel !== undefined) req.label = input.deviceLabel;
-    if (input.deviceDescriptor !== undefined) {
-      req.descriptor = encodeRemoteDeviceDescriptor(input.deviceDescriptor);
-    }
-  },
-  removeDevice(req, input, secrets) {
-    applyDeviceTargetCommon(req, input, secrets);
-    req.targetDeviceId = input.targetDeviceId;
-  },
-  renameDevice(req, input, secrets) {
-    applyDeviceTargetCommon(req, input, secrets);
-    req.targetDeviceId = input.targetDeviceId;
-    if (input.newLabel !== undefined) req.label = input.newLabel;
-  },
-  revokeSession(req, input) {
-    req.sessionId = input.sessionId;
-  },
-  rotateDeviceKeyEpoch: applyDeviceTargetCommon,
-  startDevicePairing(req, input) {
-    if (input.descriptor !== undefined) {
-      req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
-    }
-  },
-  twoFactorDisable: applyTwoFactorCodeMethod,
-  twoFactorEnable(req, input, secrets) {
-    applyRootSigningKeypair(req, input, secrets);
-    req.rememberDevice = input.rememberDevice ?? false;
-    req.setupChallenge = input.setupChallenge;
-    req.twoFactorCode = input.totpCode;
-  },
-  twoFactorRegenerateRecoveryCodes: applyTwoFactorCodeMethod,
-  twoFactorSetup: applyRootSigningKeypair,
-  twoFactorStatus() {},
-  updateDeviceDescriptor(req, input, secrets) {
-    applyDeviceTargetCommon(req, input, secrets);
-    req.targetDeviceId = input.targetDeviceId;
-    applyDescriptorUpdate(req, input.descriptor);
-  },
-});
+);

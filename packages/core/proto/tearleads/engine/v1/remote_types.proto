@@ -205,7 +205,7 @@ message RemoteOrgWorkflowRequest {
   // `createOrganization` / `provisionOrganization` fields.
   bool finalize_replacement = 13;
   optional string root_container_id = 14 [(tearleads.core.v1.require_well_formed) = true];
-  // Verbatim signed HTTP JSON request body for `createOrganization`.
+  // Opaque signed HTTP JSON request body for `createOrganization` (zeroized on drop).
   optional string request_body_json = 15 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
@@ -219,7 +219,7 @@ message RemoteOrgWorkflowRequest {
   repeated RemoteProvisionedSystemContainer system_containers = 22;
   // `leaveOrganization` / `updateOrganizationMembership` fields.
   bool withdraw = 23;
-  // Verbatim pre-signed HTTP JSON request body for `leaveOrganization`.
+  // Opaque pre-signed HTTP JSON request body for `leaveOrganization` (zeroized on drop).
   optional string leave_request_json = 24 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
@@ -229,7 +229,7 @@ message RemoteOrgWorkflowRequest {
   optional bool sync_paused = 27;
   // Group mutation, journal, and `revokeGrant` fields.
   optional RemoteJournalSubmission journal = 28;
-  // Verbatim pre-authored signed HTTP JSON request body for group mutations / `revokeGrant`.
+  // Opaque pre-authored signed HTTP JSON request body for group mutations / `revokeGrant`.
   optional string request_json = 29 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
@@ -240,14 +240,20 @@ message RemoteOrgWorkflowRequest {
   repeated RemoteMemberEncryptionTarget member_targets = 33;
   repeated RemotePrincipalGrantEntry initial_grants = 34;
   optional RemotePrincipalHeadRef external_authority_head = 35;
-  // Verbatim signed organization policy JSON object attached to group commits.
-  optional string organization_policy_json = 36 [(tearleads.core.v1.require_well_formed) = true];
+  // Opaque signed organization policy JSON object attached to group commits (zeroized on drop).
+  optional string organization_policy_json = 36 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional RemoteCurrentPrincipalSnapshot current = 37;
   optional RemotePrincipalProjectionEntry target_member = 38;
   optional RemoteMemberEncryptionTarget target_encryption = 39;
   optional bytes signer_encryption_secret_key = 40 [(tearleads.core.v1.zeroize) = true];
-  // Verbatim signed container mutation JSON objects bundled with a group commit.
-  repeated string container_mutations_json = 41 [(tearleads.core.v1.require_well_formed) = true];
+  // Opaque signed container mutation JSON objects bundled with a group commit (zeroized on drop).
+  repeated string container_mutations_json = 41 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   bool has_container_mutations = 42;
   optional string removed_user_id = 43 [(tearleads.core.v1.require_well_formed) = true];
   optional RemoteGroupCommitRemat rematerialize = 44;
@@ -263,11 +269,17 @@ message RemoteOrgWorkflowRequest {
   optional string principal_id = 51 [(tearleads.core.v1.require_well_formed) = true];
   optional string pinned_state_hash = 52 [(tearleads.core.v1.require_well_formed) = true];
   optional string grant = 53 [(tearleads.core.v1.require_well_formed) = true];
-  // Verbatim server policy state JSON object for `loadPolicyHistory`.
-  optional string known_current_state_json = 54 [(tearleads.core.v1.require_well_formed) = true];
+  // Opaque server policy state JSON object for `loadPolicyHistory` (zeroized on drop).
+  optional string known_current_state_json = 54 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   repeated RemotePolicyHistorySigner policy_signers = 55;
-  // Verbatim `PrincipalPolicyExternalAuthority` wire JSON object for `loadPolicyHistory`.
-  optional string external_authority_json = 56 [(tearleads.core.v1.require_well_formed) = true];
+  // Opaque `PrincipalPolicyExternalAuthority` wire JSON object for `loadPolicyHistory` (zeroized on drop).
+  optional string external_authority_json = 56 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   repeated RemotePrincipalHeadRef expected_references = 57;
   optional string stage_id = 58 [(tearleads.core.v1.require_well_formed) = true];
   IdentityPinProvenance provenance = 59;

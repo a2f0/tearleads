@@ -81,12 +81,24 @@ message RemoteContainerMutationRequest {
   repeated SyncGroupPrincipalPolicy group_policies = 8;
   repeated SyncTrustedSignerPublicKey signer_public_keys = 9;
   map<string, bytes> known_keks = 10 [(tearleads.core.v1.zeroize) = true];
-  // Opaque server-signed ContainerWriterProjectionResponse wire JSON objects
-  // preserved verbatim for cryptographic verification without lossy re-encoding.
-  optional string parent_projection_json = 11 [(tearleads.core.v1.require_well_formed) = true];
-  optional string projection_json = 12 [(tearleads.core.v1.require_well_formed) = true];
-  optional string source_projection_json = 13 [(tearleads.core.v1.require_well_formed) = true];
-  optional string dest_projection_json = 14 [(tearleads.core.v1.require_well_formed) = true];
+  // Opaque server-signed ContainerWriterProjectionResponse JSON objects
+  // forwarded across the ABI for cryptographic verification (zeroized on drop).
+  optional string parent_projection_json = 11 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional string projection_json = 12 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional string source_projection_json = 13 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional string dest_projection_json = 14 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional string container_id = 15 [(tearleads.core.v1.require_well_formed) = true];
   optional string metadata_document_id = 16 [(tearleads.core.v1.require_well_formed) = true];
   optional string system_slot = 17 [(tearleads.core.v1.require_well_formed) = true];

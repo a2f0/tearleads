@@ -133,10 +133,10 @@ message DocumentPullResponse {
   repeated string accepted_outgoing_update_ids = 2;
   optional string commit_lsn = 3;
   bool commit_lsn_tracked = 4;
-  // Opaque server-signed wire content-key bundle JSON objects preserved verbatim.
+  // Opaque server-signed wire content-key bundle JSON objects.
   repeated string content_key_bundles_json = 5;
   DocumentPullPageSummary pull_page = 6;
-  // Opaque server-signed wire document update JSON objects preserved verbatim.
+  // Opaque server-signed wire document update JSON objects.
   repeated string updates_json = 7;
 }
 
@@ -151,7 +151,7 @@ message PurgeProofFetchWorkflowResult {
   uint64 request_id = 1;
   bool ok = 2;
   string document_id = 3;
-  // Opaque server-signed purge proof JSON object preserved verbatim.
+  // Opaque server-signed purge proof JSON object.
   optional string proof_json = 4;
   optional string error = 5;
 }
@@ -189,7 +189,7 @@ message DocumentAttachmentsListWorkflowResult {
   uint64 request_id = 1;
   bool ok = 2;
   string document_id = 3;
-  // Opaque server wire attachment descriptor JSON objects preserved verbatim.
+  // Opaque server wire attachment descriptor JSON objects.
   repeated string attachments_json = 4;
   optional string error = 5;
 }

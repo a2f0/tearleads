@@ -368,7 +368,7 @@ export type DocumentPullResponse = Message<"tearleads.engine.v1.DocumentPullResp
   commitLsnTracked: boolean;
 
   /**
-   * Opaque server-signed wire content-key bundle JSON objects preserved verbatim.
+   * Opaque server-signed wire content-key bundle JSON objects.
    *
    * @generated from field: repeated string content_key_bundles_json = 5;
    */
@@ -380,7 +380,7 @@ export type DocumentPullResponse = Message<"tearleads.engine.v1.DocumentPullResp
   pullPage?: DocumentPullPageSummary | undefined;
 
   /**
-   * Opaque server-signed wire document update JSON objects preserved verbatim.
+   * Opaque server-signed wire document update JSON objects.
    *
    * @generated from field: repeated string updates_json = 7;
    */
@@ -446,7 +446,7 @@ export type PurgeProofFetchWorkflowResult = Message<"tearleads.engine.v1.PurgePr
   documentId: string;
 
   /**
-   * Opaque server-signed purge proof JSON object preserved verbatim.
+   * Opaque server-signed purge proof JSON object.
    *
    * @generated from field: optional string proof_json = 4;
    */
@@ -609,7 +609,7 @@ export type DocumentAttachmentsListWorkflowResult = Message<"tearleads.engine.v1
   documentId: string;
 
   /**
-   * Opaque server wire attachment descriptor JSON objects preserved verbatim.
+   * Opaque server wire attachment descriptor JSON objects.
    *
    * @generated from field: repeated string attachments_json = 4;
    */

@@ -134,6 +134,15 @@ fn decode_provision_org(
 fn decode_leave_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, EngineProtoError> {
     let organization_id =
         require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?.to_owned();
+    let has_sign_fields = req.members_head.is_some() || req.signer.is_some();
+    let modes = usize::from(req.withdraw)
+        + usize::from(req.leave_request_json.is_some())
+        + usize::from(has_sign_fields);
+    if modes != 1 {
+        return Err(EngineProtoError::invalid_argument(
+            "leaveOrganization requires exactly one mode: withdraw, leaveRequest, or membersHead+signer",
+        ));
+    }
     let payload = if req.withdraw {
         LeaveOrgPayload::Withdraw
     } else if let Some(raw_leave) = req.leave_request_json.as_deref() {
