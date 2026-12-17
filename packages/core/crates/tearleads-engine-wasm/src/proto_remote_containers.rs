@@ -97,12 +97,16 @@ fn decode_rekey_op(
                     "keyringEntriesOverride.containerKeyEpochId",
                 )?
                 .to_owned();
-                let arr: [u8; 32] = entry.key_material.as_slice().try_into().map_err(|_| {
-                    EngineProtoError::invalid_argument("'keyMaterial' must be exactly 32 bytes")
-                })?;
+                if entry.key_material.len() != 32 {
+                    return Err(EngineProtoError::invalid_argument(
+                        "'keyMaterial' must be exactly 32 bytes",
+                    ));
+                }
+                let mut key_material = Zeroizing::new([0u8; 32]);
+                key_material.copy_from_slice(&entry.key_material);
                 entries.push(ContainerKekKeyringEntryInput {
                     container_key_epoch_id: epoch_id,
-                    key_material: Zeroizing::new(arr),
+                    key_material,
                 });
             }
             Some(entries)

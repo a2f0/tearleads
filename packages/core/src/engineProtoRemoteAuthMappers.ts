@@ -271,7 +271,9 @@ function applyAuthCoreAndPairing(
       return null;
     case "startDevicePairing":
       req.operation = RemoteAuthWorkflowOperation.START_DEVICE_PAIRING;
-      applyDescriptorUpdate(req, payload.descriptor);
+      if (payload.descriptor !== undefined) {
+        req.descriptor = encodeRemoteDeviceDescriptor(payload.descriptor);
+      }
       return null;
     case "pollDevicePairingStatus":
       setPairingIdOp(

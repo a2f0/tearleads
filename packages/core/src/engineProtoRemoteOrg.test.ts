@@ -413,6 +413,80 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
       assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>
         host.remoteOrgWorkflow(input),
       );
+
+      const proj = {
+        identityBundleFingerprint: HEX64_B,
+        role: "member",
+        userId: USER_ID,
+      } as const;
+      const target = {
+        publicKeyBase64: KEM_PUB_B64,
+        userDeviceStateHash: HEX64_A,
+        userId: USER_ID,
+        userKeyEpoch: 1,
+      } as const;
+      const snap = {
+        encapsulationPublicKey: KEM_PUB_B64,
+        grants: [],
+        head: HEAD,
+        memberEnvelopes: [ENVELOPE],
+        payloadCiphertext: "c",
+        projection: [proj],
+      } as const;
+      const authorCases: ReadonlyArray<
+        readonly [EngineRemoteOrgWorkflowInput, ExpectedRemoteOutcome]
+      > = [
+        [
+          {
+            ...JOURNAL,
+            initialMemberTargets: [target],
+            initialProjection: [proj],
+            operation: "createGroup",
+            payloadCiphertext: "c",
+            signer: SIGNER,
+          },
+          {
+            errorIncludes: "journal target or signer differs",
+            kind: "local",
+            ok: false,
+          },
+        ],
+        [
+          {
+            ...JOURNAL,
+            current: snap,
+            currentMemberTargets: [target],
+            operation: "addUserToGroup",
+            rematerialize: { ...BASE_CREDS, groupKeyRotated: true },
+            signer: SIGNER,
+            targetEncryption: target,
+            targetMember: proj,
+          },
+          {
+            errorIncludes: "user is already a group member",
+            kind: "local",
+            ok: false,
+          },
+        ],
+        [
+          {
+            ...JOURNAL,
+            current: snap,
+            operation: "removeUserFromGroup",
+            remainingMemberTargets: [target],
+            removedUserId: USER_ID,
+            signer: SIGNER,
+          },
+          {
+            errorIncludes: "must match principal projection users 1:1",
+            kind: "local",
+            ok: false,
+          },
+        ],
+      ];
+      assertRemoteRoundTrips(host, "remoteOrgWorkflow", authorCases, (input) =>
+        host.remoteOrgWorkflow(input),
+      );
     } finally {
       host.close();
     }

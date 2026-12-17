@@ -27,10 +27,7 @@ use crate::proto_sync_creds::{
     decode_group_policy_ref_proto, decode_known_keks_proto, decode_signer_public_keys_proto,
     decode_user_targets_proto,
 };
-
-fn is_sha256_hex(raw: &str) -> bool {
-    raw.len() == 64 && raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
+use tearleads_engine::sync::is_sha256_hex;
 
 pub(crate) fn decode_principal_signer_proto(
     raw: Option<&RemotePrincipalSigner>,
@@ -59,33 +56,20 @@ pub(crate) fn decode_principal_head_ref_proto(
         &format!("{field}.principalType"),
     )?
     .to_owned();
-    if principal_type != "group" && principal_type != "organization" {
-        return Err(EngineProtoError::invalid_argument(format!(
-            "invalid principalType '{principal_type}'"
-        )));
-    }
-    if raw.version < 1 || raw.key_epoch < 1 {
-        return Err(EngineProtoError::invalid_argument(
-            "principal head version and keyEpoch must be >= 1",
-        ));
-    }
+    let principal_id =
+        require_non_empty(&raw.principal_id, &format!("{field}.principalId"))?.to_owned();
     let state_hash = require_non_empty(&raw.state_hash, &format!("{field}.stateHash"))?.to_owned();
     let key_fingerprint =
         require_non_empty(&raw.key_fingerprint, &format!("{field}.keyFingerprint"))?.to_owned();
-    if !is_sha256_hex(&state_hash) || !is_sha256_hex(&key_fingerprint) {
-        return Err(EngineProtoError::invalid_argument(
-            "principal head stateHash and keyFingerprint must be 64-hex",
-        ));
-    }
-    Ok(PrincipalHeadRef {
+    PrincipalHeadRef::new_validated(
         principal_type,
-        principal_id: require_non_empty(&raw.principal_id, &format!("{field}.principalId"))?
-            .to_owned(),
-        version: raw.version,
-        key_epoch: raw.key_epoch,
+        principal_id,
+        raw.version,
+        raw.key_epoch,
         state_hash,
         key_fingerprint,
-    })
+    )
+    .map_err(|err| EngineProtoError::invalid_argument(err.to_string()))
 }
 
 pub(crate) fn decode_leave_members_head_proto(
@@ -93,13 +77,25 @@ pub(crate) fn decode_leave_members_head_proto(
 ) -> Result<OrganizationLeaveMembersHead, EngineProtoError> {
     let mh =
         raw.ok_or_else(|| EngineProtoError::invalid_argument("missing required 'membersHead'"))?;
+    if mh.version < 1 || mh.key_epoch < 1 {
+        return Err(EngineProtoError::invalid_argument(
+            "membersHead version and keyEpoch must be >= 1",
+        ));
+    }
+    let state_hash = require_non_empty(&mh.state_hash, "membersHead.stateHash")?.to_owned();
+    let key_fingerprint =
+        require_non_empty(&mh.key_fingerprint, "membersHead.keyFingerprint")?.to_owned();
+    if !is_sha256_hex(&state_hash) || !is_sha256_hex(&key_fingerprint) {
+        return Err(EngineProtoError::invalid_argument(
+            "membersHead stateHash and keyFingerprint must be 64-hex",
+        ));
+    }
     Ok(OrganizationLeaveMembersHead {
         principal_id: require_non_empty(&mh.principal_id, "membersHead.principalId")?.to_owned(),
         version: mh.version,
         key_epoch: mh.key_epoch,
-        state_hash: require_non_empty(&mh.state_hash, "membersHead.stateHash")?.to_owned(),
-        key_fingerprint: require_non_empty(&mh.key_fingerprint, "membersHead.keyFingerprint")?
-            .to_owned(),
+        state_hash,
+        key_fingerprint,
     })
 }
 

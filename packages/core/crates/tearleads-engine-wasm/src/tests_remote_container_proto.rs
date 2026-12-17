@@ -289,10 +289,44 @@ fn container_mutation_decoder_rejects_invalid_inputs() {
                 key_material: vec![1, 2, 3],
             }];
         }),
+        cm_req(
+            RemoteContainerMutationOperation::RecoverDetachedAttachments,
+            |r| {
+                r.local_id = Some("loc-1".to_owned());
+                r.document_id = Some("doc-1".to_owned());
+                r.attachments = vec![sample_attachment("s", HEX64_A); 257];
+            },
+        ),
+        cm_req(
+            RemoteContainerMutationOperation::RecoverDetachedAttachments,
+            |r| {
+                r.local_id = Some("loc-1".to_owned());
+                r.document_id = Some("doc-1".to_owned());
+                r.attachments = vec![sample_attachment("", HEX64_A)];
+            },
+        ),
+        cm_req(
+            RemoteContainerMutationOperation::RecoverDetachedAttachments,
+            |r| {
+                r.local_id = Some("loc-1".to_owned());
+                r.document_id = Some("doc-1".to_owned());
+                r.attachments = vec![sample_attachment("s-1", "")];
+            },
+        ),
     ] {
         let Err(err) = decode_remote_container_mutation_request(&bad_cm) else {
             panic!("expected invalid_argument for malformed container mutation");
         };
         assert_eq!(err.code, ErrorCode::InvalidArgument);
+    }
+}
+
+fn sample_attachment(slot_id: &str, content_sha256: &str) -> RemoteDetachedAttachmentTarget {
+    RemoteDetachedAttachmentTarget {
+        slot_id: slot_id.to_owned(),
+        name: "f".to_owned(),
+        mime_type: None,
+        byte_length: 1,
+        content_sha256: content_sha256.to_owned(),
     }
 }

@@ -429,3 +429,72 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
         assert!(decode_remote_org_workflow_request(&restore_req).is_err());
     }
 }
+
+#[test]
+fn org_decoder_rejects_invalid_head_refs_and_empty_optional_bytes() {
+    let bad_head = |f: fn(&mut tearleads_proto::engine::v1::RemotePrincipalHeadRef)| {
+        let mut h = sample_head(Some("group"));
+        f(&mut h);
+        h
+    };
+    let bad_type = sample_head(Some("bogus"));
+    let zero_ver = bad_head(|h| h.version = 0);
+    let bad_hash = bad_head(|h| h.state_hash = "not-64-hex".to_owned());
+    let mut cases: Vec<_> = [
+        bad_type.clone(),
+        zero_ver.clone(),
+        bad_head(|h| h.key_epoch = 0),
+        bad_hash.clone(),
+        bad_head(|h| h.key_fingerprint = "ZZZZ".to_owned()),
+    ]
+    .into_iter()
+    .map(|bad| {
+        org_req(RemoteOrgWorkflowOperation::LoadPolicyHistory, |r| {
+            r.organization_id = Some("org-1".to_owned());
+            r.principal_type = Some("group".to_owned());
+            r.principal_id = Some("grp-1".to_owned());
+            r.expected_references = vec![bad];
+        })
+    })
+    .collect();
+    cases.extend(vec![
+        org_req(RemoteOrgWorkflowOperation::CreateGroup, |r| {
+            r.journal = Some(sample_journal());
+            r.payload_ciphertext = Some("cipher".to_owned());
+            r.external_authority_head = Some(bad_type);
+            r.signer = Some(sample_signer());
+        }),
+        org_req(RemoteOrgWorkflowOperation::RemoveUserFromGroup, |r| {
+            let mut snap = sample_snapshot();
+            snap.head = Some(zero_ver);
+            r.journal = Some(sample_journal());
+            r.current = Some(snap);
+            r.removed_user_id = Some("u-2".to_owned());
+            r.signer = Some(sample_signer());
+        }),
+        org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
+            r.organization_id = Some("org-1".to_owned());
+            r.members_head = Some(bad_hash);
+            r.signer = Some(sample_signer());
+        }),
+        org_req(RemoteOrgWorkflowOperation::CreateOrganization, |r| {
+            r.finalize_replacement = true;
+            r.user_id = Some("u-1".to_owned());
+            r.replaces_organization_id = Some("org-old".to_owned());
+            r.replacement_signer_public_key = Some(Vec::new());
+        }),
+        org_req(RemoteOrgWorkflowOperation::AddUserToGroup, |r| {
+            r.journal = Some(sample_journal());
+            r.current = Some(sample_snapshot());
+            r.target_member = Some(sample_projection_entry());
+            r.target_encryption = Some(sample_member_target());
+            r.signer_encryption_secret_key = Some(Vec::new());
+            r.signer = Some(sample_signer());
+        }),
+    ]);
+    for bad_req in cases {
+        assert!(
+            matches!(decode_remote_org_workflow_request(&bad_req), Err(e) if e.code == ErrorCode::InvalidArgument)
+        );
+    }
+}
