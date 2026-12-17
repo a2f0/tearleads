@@ -50,6 +50,7 @@ pub(crate) fn validate_claim_token_str(token: &str) -> Result<[u8; 32], (&'stati
 }
 
 /// Extracts an optional `claimToken` string from a legacy JSON command payload.
+#[cfg(test)]
 pub(crate) fn opt_claim_token_str(params: &Value) -> Result<Option<&str>, (&'static str, String)> {
     let Some(raw) = params.get("claimToken").filter(|v| !v.is_null()) else {
         return Ok(None);

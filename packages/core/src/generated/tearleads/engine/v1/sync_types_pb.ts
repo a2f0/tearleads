@@ -368,7 +368,7 @@ export type DocumentPullResponse = Message<"tearleads.engine.v1.DocumentPullResp
   commitLsnTracked: boolean;
 
   /**
-   * Compact JSON-encoded wire content-key bundle objects.
+   * Opaque server-signed wire content-key bundle JSON objects.
    *
    * @generated from field: repeated string content_key_bundles_json = 5;
    */
@@ -380,7 +380,7 @@ export type DocumentPullResponse = Message<"tearleads.engine.v1.DocumentPullResp
   pullPage?: DocumentPullPageSummary | undefined;
 
   /**
-   * Compact JSON-encoded wire update objects.
+   * Opaque server-signed wire document update JSON objects.
    *
    * @generated from field: repeated string updates_json = 7;
    */
@@ -446,6 +446,8 @@ export type PurgeProofFetchWorkflowResult = Message<"tearleads.engine.v1.PurgePr
   documentId: string;
 
   /**
+   * Opaque server-signed purge proof JSON object.
+   *
    * @generated from field: optional string proof_json = 4;
    */
   proofJson?: string | undefined;
@@ -495,11 +497,15 @@ export const ContainerProjectionFailureSchema: GenMessage<ContainerProjectionFai
  */
 export type ContainerProjectionEntry = Message<"tearleads.engine.v1.ContainerProjectionEntry"> & {
   /**
+   * Opaque server-signed ContainerWriterProjectionResponse wire JSON object.
+   *
    * @generated from field: string projection_json = 1;
    */
   projectionJson: string;
 
   /**
+   * Opaque server-signed container metadata document wire JSON object.
+   *
    * @generated from field: optional string metadata_document_json = 2;
    */
   metadataDocumentJson?: string | undefined;
@@ -603,6 +609,8 @@ export type DocumentAttachmentsListWorkflowResult = Message<"tearleads.engine.v1
   documentId: string;
 
   /**
+   * Opaque server wire attachment descriptor JSON objects.
+   *
    * @generated from field: repeated string attachments_json = 4;
    */
   attachmentsJson: string[];

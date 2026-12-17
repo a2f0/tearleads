@@ -29,6 +29,7 @@ pub(crate) fn req_str<'a>(
         })
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn opt_str<'a>(
     params: &'a Value,
@@ -55,6 +56,7 @@ pub(crate) fn opt_str<'a>(
     Ok(Some(s))
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn opt_bool(
     params: &Value,

@@ -8,9 +8,9 @@ use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 #[cfg(test)]
 use tearleads_engine::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 
+pub(crate) use crate::commands_params::req_str;
 #[cfg(test)]
-pub(crate) use crate::commands_params::{err_json, opt_limit};
-pub(crate) use crate::commands_params::{opt_bool, opt_str, req_str};
+pub(crate) use crate::commands_params::{err_json, opt_bool, opt_limit, opt_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 #[cfg(test)]

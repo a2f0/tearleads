@@ -1,7 +1,7 @@
-import type { MessageInitShape } from "@bufbuild/protobuf";
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
 import {
   decodeSecretBytes,
+  decodeSigningKeyPair,
   encodeRemoteDeviceActor,
   encodeRemoteDeviceDescriptor,
   encodeRemoteRootKeys,
@@ -9,8 +9,13 @@ import {
   encodeRemoteTwoFactorInput,
   TWO_FACTOR_METHOD_MAP,
 } from "./engineProtoRemoteAuthShared";
-import { encodeRequiredEnum } from "./engineProtoRemoteMappers";
-import { zeroizeBuffers } from "./engineProtoSyncMappers";
+import {
+  assertNeverOperation,
+  copyOptStringFields,
+  encodeRequiredEnum,
+  type ProtoInit,
+  runRemoteWorkflowBuilder,
+} from "./engineProtoRemoteMappers";
 import type {
   EngineRemoteAuthWorkflowInput,
   EngineRemoteDeviceActorInput,
@@ -22,52 +27,11 @@ import {
   type RemoteAuthWorkflowRequestSchema,
 } from "./generated/tearleads/engine/v1/remote_pb";
 
-type AuthReqInit = Exclude<
-  MessageInitShape<typeof RemoteAuthWorkflowRequestSchema>,
-  { readonly $typeName: "tearleads.engine.v1.RemoteAuthWorkflowRequest" }
+type AuthReqInit = ProtoInit<typeof RemoteAuthWorkflowRequestSchema>;
+type AuthOp<K extends EngineRemoteAuthWorkflowInput["operation"]> = Extract<
+  EngineRemoteAuthWorkflowInput,
+  { readonly operation: K }
 >;
-
-function assertUnreachableAuthOp(value: never): never {
-  throw new Error(`Unsupported remoteAuthWorkflow operation: ${String(value)}`);
-}
-
-const AUTH_OPERATION_TABLE: Readonly<
-  Record<
-    EngineRemoteAuthWorkflowInput["operation"],
-    RemoteAuthWorkflowOperation
-  >
-> = {
-  approveDevicePairing: RemoteAuthWorkflowOperation.APPROVE_DEVICE_PAIRING,
-  cancelDevicePairing: RemoteAuthWorkflowOperation.CANCEL_DEVICE_PAIRING,
-  deviceStateRead: RemoteAuthWorkflowOperation.DEVICE_STATE_READ,
-  enrollDevice: RemoteAuthWorkflowOperation.ENROLL_DEVICE,
-  exportPairingSession: RemoteAuthWorkflowOperation.EXPORT_PAIRING_SESSION,
-  finishDevicePairing: RemoteAuthWorkflowOperation.FINISH_DEVICE_PAIRING,
-  inspectDevicePairing: RemoteAuthWorkflowOperation.INSPECT_DEVICE_PAIRING,
-  listDevices: RemoteAuthWorkflowOperation.LIST_DEVICES,
-  listSessions: RemoteAuthWorkflowOperation.LIST_SESSIONS,
-  login: RemoteAuthWorkflowOperation.LOGIN,
-  logout: RemoteAuthWorkflowOperation.LOGOUT,
-  pollDevicePairingStatus:
-    RemoteAuthWorkflowOperation.POLL_DEVICE_PAIRING_STATUS,
-  recoverWithSeedPhrase: RemoteAuthWorkflowOperation.RECOVER_WITH_SEED_PHRASE,
-  register: RemoteAuthWorkflowOperation.REGISTER,
-  removeDevice: RemoteAuthWorkflowOperation.REMOVE_DEVICE,
-  renameDevice: RemoteAuthWorkflowOperation.RENAME_DEVICE,
-  revokeSession: RemoteAuthWorkflowOperation.REVOKE_SESSION,
-  rotateDeviceKeyEpoch: RemoteAuthWorkflowOperation.ROTATE_DEVICE_KEY_EPOCH,
-  startDevicePairing: RemoteAuthWorkflowOperation.START_DEVICE_PAIRING,
-  twoFactorDisable: RemoteAuthWorkflowOperation.TWO_FACTOR_DISABLE,
-  twoFactorEnable: RemoteAuthWorkflowOperation.TWO_FACTOR_ENABLE,
-  twoFactorRegenerateRecoveryCodes:
-    RemoteAuthWorkflowOperation.TWO_FACTOR_REGENERATE_RECOVERY_CODES,
-  twoFactorSetup: RemoteAuthWorkflowOperation.TWO_FACTOR_SETUP,
-  twoFactorStatus: RemoteAuthWorkflowOperation.TWO_FACTOR_STATUS,
-  updateDeviceDescriptor: RemoteAuthWorkflowOperation.UPDATE_DEVICE_DESCRIPTOR,
-};
-
-const AUTH_OPERATION_MAP: ReadonlyMap<string, RemoteAuthWorkflowOperation> =
-  new Map(Object.entries(AUTH_OPERATION_TABLE));
 
 function applyCommonTwoFactorFields(
   req: AuthReqInit,
@@ -90,6 +54,7 @@ function applyCommonTwoFactorFields(
 
 function applyDeviceTargetCommon(
   req: AuthReqInit,
+  op: RemoteAuthWorkflowOperation,
   input: {
     readonly userId: string;
     readonly rootSigningPublicKeyBase64: string;
@@ -98,6 +63,7 @@ function applyDeviceTargetCommon(
   },
   secrets: Uint8Array[],
 ): void {
+  req.operation = op;
   req.userId = input.userId;
   req.signingPublicKey = decodeCanonicalBase64Bytes(
     input.rootSigningPublicKeyBase64,
@@ -112,131 +78,6 @@ function applyDeviceTargetCommon(
   }
 }
 
-function applyLoginFields(
-  req: AuthReqInit,
-  input: Extract<
-    EngineRemoteAuthWorkflowInput,
-    { readonly operation: "login" }
-  >,
-  secrets: Uint8Array[],
-): void {
-  applyCommonTwoFactorFields(req, input);
-  if (input.userId !== undefined) req.userId = input.userId;
-  if (input.challengeHex !== undefined) req.challengeHex = input.challengeHex;
-  if (input.useEnrolledDeviceKey) {
-    req.useEnrolledDeviceKey = true;
-    if (input.rootSigningKeyFingerprint !== undefined) {
-      req.rootSigningKeyFingerprint = input.rootSigningKeyFingerprint;
-    }
-    return;
-  }
-  req.useEnrolledDeviceKey = false;
-  applySigningKeypair(
-    req,
-    input.signingPublicKeyBase64,
-    "signingPublicKeyBase64",
-    input.signingSecretKeyBase64,
-    "signingSecretKeyBase64",
-    secrets,
-  );
-}
-
-function applyRegisterFields(
-  req: AuthReqInit,
-  input: Extract<
-    EngineRemoteAuthWorkflowInput,
-    { readonly operation: "register" }
-  >,
-  secrets: Uint8Array[],
-): void {
-  req.acceptedLegalTermsVersion = input.acceptedLegalTermsVersion;
-  req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
-  req.systemContainers = encodeRemoteSystemContainers(input.systemContainers);
-  if (input.userId !== undefined) req.userId = input.userId;
-  if (input.rootContainerId !== undefined) {
-    req.rootContainerId = input.rootContainerId;
-  }
-  if (input.deviceLabel !== undefined) req.label = input.deviceLabel;
-  if (input.deviceDescriptor !== undefined) {
-    req.descriptor = encodeRemoteDeviceDescriptor(input.deviceDescriptor);
-  }
-  if (input.organizationProfileName !== undefined) {
-    req.organizationProfileName = input.organizationProfileName;
-  }
-  if (input.rosterProfileNickname !== undefined) {
-    req.rosterProfileNickname = input.rosterProfileNickname;
-  }
-}
-
-function applyRecoveryFields(
-  req: AuthReqInit,
-  input: Extract<
-    EngineRemoteAuthWorkflowInput,
-    { readonly operation: "recoverWithSeedPhrase" }
-  >,
-): void {
-  applyCommonTwoFactorFields(req, input);
-  req.removeOtherDevices = input.removeOtherDevices ?? false;
-  req.seedPhrase = input.seedPhrase;
-  if (input.label !== undefined) req.label = input.label;
-  if (input.descriptor !== undefined) {
-    req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
-  }
-  if (input.expectedRootFingerprint !== undefined) {
-    req.expectedRootFingerprint = input.expectedRootFingerprint;
-  }
-}
-
-function applyPairingFields(
-  req: AuthReqInit,
-  input: Extract<
-    EngineRemoteAuthWorkflowInput,
-    {
-      readonly operation:
-        | "startDevicePairing"
-        | "pollDevicePairingStatus"
-        | "cancelDevicePairing"
-        | "exportPairingSession"
-        | "finishDevicePairing"
-        | "inspectDevicePairing"
-        | "approveDevicePairing";
-    }
-  >,
-  secrets: Uint8Array[],
-): void {
-  switch (input.operation) {
-    case "startDevicePairing":
-      if (input.descriptor !== undefined) {
-        req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
-      }
-      return;
-    case "pollDevicePairingStatus":
-    case "cancelDevicePairing":
-    case "exportPairingSession":
-      req.pairingId = input.pairingId;
-      return;
-    case "finishDevicePairing":
-      applyCommonTwoFactorFields(req, input);
-      req.pairingId = input.pairingId;
-      if (input.pairingSessionHandoff !== undefined) {
-        req.pairingSessionHandoffJson = JSON.stringify(
-          input.pairingSessionHandoff,
-        );
-      }
-      return;
-    case "inspectDevicePairing":
-      req.pairingToken = input.pairingToken;
-      return;
-    case "approveDevicePairing":
-      applyDeviceTargetCommon(req, input, secrets);
-      req.pairingId = input.pairingId;
-      if (input.label !== undefined) req.label = input.label;
-      return;
-    default:
-      assertUnreachableAuthOp(input);
-  }
-}
-
 function applyDescriptorUpdate(
   req: AuthReqInit,
   descriptor: EngineRemoteDeviceDescriptorInput | null | undefined,
@@ -248,228 +89,365 @@ function applyDescriptorUpdate(
   }
 }
 
-function applyDeviceMgmtFields(
-  req: AuthReqInit,
-  input: Extract<
-    EngineRemoteAuthWorkflowInput,
-    {
-      readonly operation:
-        | "deviceStateRead"
-        | "enrollDevice"
-        | "listDevices"
-        | "renameDevice"
-        | "updateDeviceDescriptor"
-        | "removeDevice"
-        | "rotateDeviceKeyEpoch";
-    }
-  >,
-  secrets: Uint8Array[],
-): void {
-  switch (input.operation) {
-    case "deviceStateRead":
-      applyDeviceTargetCommon(req, input, secrets);
-      req.selfPinRoot = input.selfPinRoot ?? false;
-      req.useCachedEnrollment = input.useCachedEnrollment ?? false;
-      return;
-    case "enrollDevice":
-      req.userId = input.userId;
-      req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
-      if (input.label !== undefined) req.label = input.label;
-      if (input.descriptor !== undefined) {
-        req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
-      }
-      return;
-    case "listDevices":
-      applyDeviceTargetCommon(req, input, secrets);
-      if (input.currentDeviceId !== undefined) {
-        req.currentDeviceId = input.currentDeviceId;
-      }
-      if (input.unwrapSecretKeyBase64 !== undefined) {
-        req.unwrapSecretKey = decodeSecretBytes(
-          input.unwrapSecretKeyBase64,
-          "unwrapSecretKeyBase64",
-          secrets,
-        );
-      }
-      return;
-    case "renameDevice":
-      applyDeviceTargetCommon(req, input, secrets);
-      req.targetDeviceId = input.targetDeviceId;
-      if (input.newLabel !== undefined) req.label = input.newLabel;
-      return;
-    case "updateDeviceDescriptor":
-      applyDeviceTargetCommon(req, input, secrets);
-      req.targetDeviceId = input.targetDeviceId;
-      applyDescriptorUpdate(req, input.descriptor);
-      return;
-    case "removeDevice":
-      applyDeviceTargetCommon(req, input, secrets);
-      req.targetDeviceId = input.targetDeviceId;
-      return;
-    case "rotateDeviceKeyEpoch":
-      applyDeviceTargetCommon(req, input, secrets);
-      return;
-    default:
-      assertUnreachableAuthOp(input);
-  }
-}
-
-function applySigningKeypair(
-  req: AuthReqInit,
-  publicKeyBase64: string,
-  publicKeyField: string,
-  secretKeyBase64: string,
-  secretKeyField: string,
-  secrets: Uint8Array[],
-): void {
-  req.signingPublicKey = decodeCanonicalBase64Bytes(
-    publicKeyBase64,
-    publicKeyField,
-  );
-  req.signingSecretKey = decodeSecretBytes(
-    secretKeyBase64,
-    secretKeyField,
-    secrets,
-  );
-}
-
 function applyRootSigningKeypair(
   req: AuthReqInit,
+  op: RemoteAuthWorkflowOperation,
   input: {
     readonly rootSigningPublicKeyBase64: string;
     readonly rootSigningSecretKeyBase64: string;
   },
   secrets: Uint8Array[],
 ): void {
-  applySigningKeypair(
+  req.operation = op;
+  Object.assign(
     req,
-    input.rootSigningPublicKeyBase64,
-    "rootSigningPublicKeyBase64",
-    input.rootSigningSecretKeyBase64,
-    "rootSigningSecretKeyBase64",
-    secrets,
+    decodeSigningKeyPair(
+      input.rootSigningPublicKeyBase64,
+      input.rootSigningSecretKeyBase64,
+      "root",
+      secrets,
+    ),
   );
 }
 
-function applyTwoFactorOrSessionFields(
+function applyLoginFields(
   req: AuthReqInit,
-  input: Extract<
-    EngineRemoteAuthWorkflowInput,
-    {
-      readonly operation:
-        | "twoFactorStatus"
-        | "twoFactorSetup"
-        | "twoFactorEnable"
-        | "twoFactorDisable"
-        | "twoFactorRegenerateRecoveryCodes"
-        | "listSessions"
-        | "revokeSession";
-    }
-  >,
+  input: AuthOp<"login">,
   secrets: Uint8Array[],
 ): void {
-  switch (input.operation) {
-    case "twoFactorStatus":
-    case "listSessions":
-      return;
-    case "twoFactorSetup":
-      applyRootSigningKeypair(req, input, secrets);
-      return;
-    case "twoFactorEnable":
-      applyRootSigningKeypair(req, input, secrets);
-      req.rememberDevice = input.rememberDevice ?? false;
-      req.setupChallenge = input.setupChallenge;
-      req.twoFactorCode = input.totpCode;
-      return;
-    case "twoFactorDisable":
-    case "twoFactorRegenerateRecoveryCodes":
-      req.twoFactorCode = input.code;
-      req.twoFactorMethod = encodeRequiredEnum(
-        input.method,
-        TWO_FACTOR_METHOD_MAP,
-        "two-factor method",
-      );
-      return;
-    case "revokeSession":
-      req.sessionId = input.sessionId;
-      return;
-    default:
-      assertUnreachableAuthOp(input);
+  req.operation = RemoteAuthWorkflowOperation.LOGIN;
+  applyCommonTwoFactorFields(req, input);
+  copyOptStringFields(req, input, ["userId", "challengeHex"]);
+  if (input.useEnrolledDeviceKey) {
+    req.useEnrolledDeviceKey = true;
+    if (input.rootSigningKeyFingerprint !== undefined) {
+      req.rootSigningKeyFingerprint = input.rootSigningKeyFingerprint;
+    }
+    return;
+  }
+  req.useEnrolledDeviceKey = false;
+  Object.assign(
+    req,
+    decodeSigningKeyPair(
+      input.signingPublicKeyBase64,
+      input.signingSecretKeyBase64,
+      "",
+      secrets,
+    ),
+  );
+}
+
+function applyRegisterFields(
+  req: AuthReqInit,
+  input: AuthOp<"register">,
+  secrets: Uint8Array[],
+): void {
+  req.operation = RemoteAuthWorkflowOperation.REGISTER;
+  req.acceptedLegalTermsVersion = input.acceptedLegalTermsVersion;
+  req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
+  req.systemContainers = encodeRemoteSystemContainers(input.systemContainers);
+  copyOptStringFields(req, input, [
+    "userId",
+    "rootContainerId",
+    "organizationProfileName",
+    "rosterProfileNickname",
+  ]);
+  if (input.deviceLabel !== undefined) req.label = input.deviceLabel;
+  if (input.deviceDescriptor !== undefined) {
+    req.descriptor = encodeRemoteDeviceDescriptor(input.deviceDescriptor);
   }
 }
 
-function applyAuthOpFields(
+function applyListDevicesFields(
   req: AuthReqInit,
-  input: EngineRemoteAuthWorkflowInput,
+  input: AuthOp<"listDevices">,
   secrets: Uint8Array[],
 ): void {
-  switch (input.operation) {
+  applyDeviceTargetCommon(
+    req,
+    RemoteAuthWorkflowOperation.LIST_DEVICES,
+    input,
+    secrets,
+  );
+  if (input.currentDeviceId !== undefined) {
+    req.currentDeviceId = input.currentDeviceId;
+  }
+  if (input.unwrapSecretKeyBase64 !== undefined) {
+    req.unwrapSecretKey = decodeSecretBytes(
+      input.unwrapSecretKeyBase64,
+      "unwrapSecretKeyBase64",
+      secrets,
+    );
+  }
+}
+
+function applyEnrollDeviceFields(
+  req: AuthReqInit,
+  input: AuthOp<"enrollDevice">,
+  secrets: Uint8Array[],
+): void {
+  req.operation = RemoteAuthWorkflowOperation.ENROLL_DEVICE;
+  req.userId = input.userId;
+  req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
+  if (input.label !== undefined) req.label = input.label;
+  if (input.descriptor !== undefined) {
+    req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
+  }
+}
+
+function applyFinishPairingFields(
+  req: AuthReqInit,
+  input: AuthOp<"finishDevicePairing">,
+): void {
+  req.operation = RemoteAuthWorkflowOperation.FINISH_DEVICE_PAIRING;
+  applyCommonTwoFactorFields(req, input);
+  req.pairingId = input.pairingId;
+  if (input.pairingSessionHandoff !== undefined) {
+    req.pairingSessionHandoffJson = JSON.stringify(input.pairingSessionHandoff);
+  }
+}
+
+function applyRecoveryFields(
+  req: AuthReqInit,
+  input: AuthOp<"recoverWithSeedPhrase">,
+): void {
+  req.operation = RemoteAuthWorkflowOperation.RECOVER_WITH_SEED_PHRASE;
+  applyCommonTwoFactorFields(req, input);
+  req.removeOtherDevices = input.removeOtherDevices ?? false;
+  req.seedPhrase = input.seedPhrase;
+  copyOptStringFields(req, input, ["label", "expectedRootFingerprint"]);
+  if (input.descriptor !== undefined) {
+    req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
+  }
+}
+
+function setSimpleAuthOp(
+  req: AuthReqInit,
+  op: RemoteAuthWorkflowOperation,
+): void {
+  req.operation = op;
+}
+
+function setPairingIdOp(
+  req: AuthReqInit,
+  op: RemoteAuthWorkflowOperation,
+  pairingId: string,
+): void {
+  req.operation = op;
+  req.pairingId = pairingId;
+}
+
+function setTwoFactorCodeOp(
+  req: AuthReqInit,
+  op: RemoteAuthWorkflowOperation,
+  input: { readonly code: string; readonly method: "totp" | "recovery_code" },
+): void {
+  req.operation = op;
+  req.twoFactorCode = input.code;
+  req.twoFactorMethod = encodeRequiredEnum(
+    input.method,
+    TWO_FACTOR_METHOD_MAP,
+    "two-factor method",
+  );
+}
+
+function applyAuthCoreAndPairing(
+  req: AuthReqInit,
+  payload: EngineRemoteAuthWorkflowInput,
+  secrets: Uint8Array[],
+) {
+  switch (payload.operation) {
     case "login":
-      applyLoginFields(req, input, secrets);
-      return;
+      applyLoginFields(req, payload, secrets);
+      return null;
     case "logout":
-      return;
+      setSimpleAuthOp(req, RemoteAuthWorkflowOperation.LOGOUT);
+      return null;
     case "register":
-      applyRegisterFields(req, input, secrets);
-      return;
+      applyRegisterFields(req, payload, secrets);
+      return null;
     case "recoverWithSeedPhrase":
-      applyRecoveryFields(req, input);
-      return;
+      applyRecoveryFields(req, payload);
+      return null;
     case "startDevicePairing":
+      req.operation = RemoteAuthWorkflowOperation.START_DEVICE_PAIRING;
+      if (payload.descriptor !== undefined) {
+        req.descriptor = encodeRemoteDeviceDescriptor(payload.descriptor);
+      }
+      return null;
     case "pollDevicePairingStatus":
+      setPairingIdOp(
+        req,
+        RemoteAuthWorkflowOperation.POLL_DEVICE_PAIRING_STATUS,
+        payload.pairingId,
+      );
+      return null;
     case "cancelDevicePairing":
+      setPairingIdOp(
+        req,
+        RemoteAuthWorkflowOperation.CANCEL_DEVICE_PAIRING,
+        payload.pairingId,
+      );
+      return null;
     case "exportPairingSession":
+      setPairingIdOp(
+        req,
+        RemoteAuthWorkflowOperation.EXPORT_PAIRING_SESSION,
+        payload.pairingId,
+      );
+      return null;
     case "finishDevicePairing":
+      applyFinishPairingFields(req, payload);
+      return null;
     case "inspectDevicePairing":
+      req.operation = RemoteAuthWorkflowOperation.INSPECT_DEVICE_PAIRING;
+      req.pairingToken = payload.pairingToken;
+      return null;
+    default:
+      return payload;
+  }
+}
+
+function applyAuthDevices(
+  req: AuthReqInit,
+  payload: NonNullable<ReturnType<typeof applyAuthCoreAndPairing>>,
+  secrets: Uint8Array[],
+) {
+  switch (payload.operation) {
     case "approveDevicePairing":
-      applyPairingFields(req, input, secrets);
-      return;
+      applyDeviceTargetCommon(
+        req,
+        RemoteAuthWorkflowOperation.APPROVE_DEVICE_PAIRING,
+        payload,
+        secrets,
+      );
+      req.pairingId = payload.pairingId;
+      copyOptStringFields(req, payload, ["label"]);
+      return null;
     case "deviceStateRead":
+      applyDeviceTargetCommon(
+        req,
+        RemoteAuthWorkflowOperation.DEVICE_STATE_READ,
+        payload,
+        secrets,
+      );
+      req.selfPinRoot = Boolean(payload.selfPinRoot);
+      req.useCachedEnrollment = Boolean(payload.useCachedEnrollment);
+      return null;
     case "enrollDevice":
+      applyEnrollDeviceFields(req, payload, secrets);
+      return null;
     case "listDevices":
+      applyListDevicesFields(req, payload, secrets);
+      return null;
     case "renameDevice":
+      applyDeviceTargetCommon(
+        req,
+        RemoteAuthWorkflowOperation.RENAME_DEVICE,
+        payload,
+        secrets,
+      );
+      req.targetDeviceId = payload.targetDeviceId;
+      if (payload.newLabel !== undefined) req.label = payload.newLabel;
+      return null;
     case "updateDeviceDescriptor":
+      applyDeviceTargetCommon(
+        req,
+        RemoteAuthWorkflowOperation.UPDATE_DEVICE_DESCRIPTOR,
+        payload,
+        secrets,
+      );
+      req.targetDeviceId = payload.targetDeviceId;
+      applyDescriptorUpdate(req, payload.descriptor);
+      return null;
     case "removeDevice":
+      applyDeviceTargetCommon(
+        req,
+        RemoteAuthWorkflowOperation.REMOVE_DEVICE,
+        payload,
+        secrets,
+      );
+      req.targetDeviceId = payload.targetDeviceId;
+      return null;
     case "rotateDeviceKeyEpoch":
-      applyDeviceMgmtFields(req, input, secrets);
-      return;
+      applyDeviceTargetCommon(
+        req,
+        RemoteAuthWorkflowOperation.ROTATE_DEVICE_KEY_EPOCH,
+        payload,
+        secrets,
+      );
+      return null;
+    default:
+      return payload;
+  }
+}
+
+function applyAuthTwoFactorAndSessions(
+  req: AuthReqInit,
+  payload: NonNullable<ReturnType<typeof applyAuthDevices>>,
+  secrets: Uint8Array[],
+): void {
+  switch (payload.operation) {
     case "twoFactorStatus":
+      setSimpleAuthOp(req, RemoteAuthWorkflowOperation.TWO_FACTOR_STATUS);
+      return;
     case "twoFactorSetup":
+      applyRootSigningKeypair(
+        req,
+        RemoteAuthWorkflowOperation.TWO_FACTOR_SETUP,
+        payload,
+        secrets,
+      );
+      return;
     case "twoFactorEnable":
+      applyRootSigningKeypair(
+        req,
+        RemoteAuthWorkflowOperation.TWO_FACTOR_ENABLE,
+        payload,
+        secrets,
+      );
+      req.rememberDevice = Boolean(payload.rememberDevice);
+      req.setupChallenge = payload.setupChallenge;
+      req.twoFactorCode = payload.totpCode;
+      return;
     case "twoFactorDisable":
+      setTwoFactorCodeOp(
+        req,
+        RemoteAuthWorkflowOperation.TWO_FACTOR_DISABLE,
+        payload,
+      );
+      return;
     case "twoFactorRegenerateRecoveryCodes":
+      setTwoFactorCodeOp(
+        req,
+        RemoteAuthWorkflowOperation.TWO_FACTOR_REGENERATE_RECOVERY_CODES,
+        payload,
+      );
+      return;
     case "listSessions":
+      setSimpleAuthOp(req, RemoteAuthWorkflowOperation.LIST_SESSIONS);
+      return;
     case "revokeSession":
-      applyTwoFactorOrSessionFields(req, input, secrets);
+      req.operation = RemoteAuthWorkflowOperation.REVOKE_SESSION;
+      req.sessionId = payload.sessionId;
       return;
     default:
-      assertUnreachableAuthOp(input);
+      assertNeverOperation("remoteAuthWorkflow operation", payload);
   }
 }
 
 export function buildRemoteAuthWorkflowRequest(
   input: EngineRemoteAuthWorkflowInput,
-): {
-  readonly request: MessageInitShape<typeof RemoteAuthWorkflowRequestSchema>;
-  readonly secrets: Uint8Array[];
-} {
-  const secrets: Uint8Array[] = [];
-  try {
-    const request: AuthReqInit = {
-      ...(input.claimToken !== undefined
-        ? { claimToken: input.claimToken }
-        : {}),
-      ...(input.nowIso !== undefined ? { nowIso: input.nowIso } : {}),
-      operation: encodeRequiredEnum(
-        input.operation,
-        AUTH_OPERATION_MAP,
-        "remoteAuthWorkflow operation",
-      ),
-    };
-    applyAuthOpFields(request, input, secrets);
-    return { request, secrets };
-  } catch (err: unknown) {
-    zeroizeBuffers(secrets);
-    throw err;
-  }
+) {
+  return runRemoteWorkflowBuilder<AuthReqInit, EngineRemoteAuthWorkflowInput>(
+    input,
+    {},
+    (req, payload, secrets) => {
+      const afterCore = applyAuthCoreAndPairing(req, payload, secrets);
+      if (afterCore === null) return;
+      const afterDevices = applyAuthDevices(req, afterCore, secrets);
+      if (afterDevices === null) return;
+      applyAuthTwoFactorAndSessions(req, afterDevices, secrets);
+    },
+  );
 }

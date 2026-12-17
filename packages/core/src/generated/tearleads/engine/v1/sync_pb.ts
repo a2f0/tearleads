@@ -1271,7 +1271,8 @@ export const ClearRemoteSyncStateResponseSchema: GenMessage<ClearRemoteSyncState
  */
 export type UnwrapContainerKeksRequest = Message<"tearleads.engine.v1.UnwrapContainerKeksRequest"> & {
   /**
-   * Compact JSON-encoded verified ContainerWriterProjectionResponse object.
+   * Opaque server-signed ContainerWriterProjectionResponse JSON object
+   * forwarded across the ABI for cryptographic verification (zeroized on drop).
    *
    * @generated from field: string projection_json = 1;
    */

@@ -9,9 +9,9 @@ use crate::commands_remote_auth_pairing_handoff::parse_pairing_handoff_value;
 use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor, OwnedTwoFactorInput};
 use crate::proto_dispatch::{EngineProtoError, require_opt_non_empty, validate_opt_non_empty};
 use crate::proto_remote_auth_shared::{
-    decode_descriptor, decode_device_actor, decode_opt_descriptor, decode_opt_two_factor,
-    decode_root_keys, decode_system_containers, decode_two_factor_method, opt_secret_string,
-    opt_string, require_bytes, require_secret_bytes,
+    decode_descriptor, decode_device_actor, decode_operation_enum, decode_opt_descriptor,
+    decode_opt_two_factor, decode_org_profile_and_containers, decode_root_keys,
+    decode_two_factor_method, opt_secret_string, opt_string, require_bytes, require_secret_bytes,
 };
 
 fn decode_root_device_identity(
@@ -129,6 +129,11 @@ fn decode_recover_with_seed_phrase(
 }
 
 fn decode_register(req: &RemoteAuthWorkflowRequest) -> Result<AuthWorkflowSpec, EngineProtoError> {
+    let profile = decode_org_profile_and_containers(
+        req.organization_profile_name.as_deref(),
+        req.roster_profile_nickname.as_deref(),
+        &req.system_containers,
+    )?;
     Ok(AuthWorkflowSpec::Register {
         root_keys: decode_root_keys(req.root_keys.as_ref())?,
         accepted_legal_terms_version: require_opt_non_empty(
@@ -140,15 +145,9 @@ fn decode_register(req: &RemoteAuthWorkflowRequest) -> Result<AuthWorkflowSpec, 
         root_container_id: opt_string(req.root_container_id.as_deref(), "rootContainerId")?,
         device_label: opt_string(req.label.as_deref(), "deviceLabel")?,
         device_descriptor: decode_opt_descriptor(req.descriptor.as_ref())?,
-        organization_profile_name: opt_string(
-            req.organization_profile_name.as_deref(),
-            "organizationProfileName",
-        )?,
-        roster_profile_nickname: opt_string(
-            req.roster_profile_nickname.as_deref(),
-            "rosterProfileNickname",
-        )?,
-        system_containers: decode_system_containers(&req.system_containers)?,
+        organization_profile_name: profile.organization_profile_name,
+        roster_profile_nickname: profile.roster_profile_nickname,
+        system_containers: profile.system_containers,
     })
 }
 
@@ -308,12 +307,8 @@ fn decode_two_factor_enable(
 pub(crate) fn decode_remote_auth_workflow_request(
     req: &RemoteAuthWorkflowRequest,
 ) -> Result<AuthWorkflowSpec, EngineProtoError> {
-    let op = RemoteAuthWorkflowOperation::try_from(req.operation).map_err(|_| {
-        EngineProtoError::invalid_argument(format!(
-            "unknown RemoteAuthWorkflowRequest operation '{}'",
-            req.operation
-        ))
-    })?;
+    let op: RemoteAuthWorkflowOperation =
+        decode_operation_enum(req.operation, "RemoteAuthWorkflowRequest")?;
     let pairing_id =
         || require_opt_non_empty(req.pairing_id.as_deref(), "pairingId").map(str::to_owned);
     match op {

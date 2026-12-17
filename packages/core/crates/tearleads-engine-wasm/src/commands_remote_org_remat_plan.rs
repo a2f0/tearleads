@@ -22,7 +22,9 @@ use tearleads_engine::sync::projections_wire::{
 use tearleads_engine::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
 use zeroize::Zeroizing;
 
+#[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
+#[cfg(test)]
 use crate::commands_remote_containers_parse::{
     parse_author, parse_caller_keys, parse_group_policies, parse_group_policy_ref,
     parse_known_keks, parse_signer_public_keys, parse_user_targets,
@@ -99,6 +101,7 @@ pub(crate) struct RematClientPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) warmed_chains: &'a mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
 }
 
+#[cfg(test)]
 fn parse_grant_list(
     obj: &Value,
     field: &str,
@@ -117,6 +120,7 @@ fn parse_grant_list(
 }
 
 /// Parses an optional `rematerialize` block on a group commit request.
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_opt_group_remat(
     params: &Value,

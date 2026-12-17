@@ -93,7 +93,7 @@ export function mapOrgDeviceDataUsageResponse(
   };
 }
 
-function encodePolicyJournalScope(scope: EnginePolicyJournalScope) {
+export function encodePolicyJournalScope(scope: EnginePolicyJournalScope) {
   return {
     ...(scope.deviceSigner !== undefined && scope.deviceSigner !== null
       ? {

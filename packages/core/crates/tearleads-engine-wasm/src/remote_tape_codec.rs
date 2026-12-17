@@ -161,6 +161,7 @@ pub(crate) fn req_b64_secret(
 }
 
 /// Decodes an optional positive `u32` parameter.
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn opt_u32(params: &Value, field: &str) -> Result<Option<u32>, (&'static str, String)> {
     match params.get(field) {

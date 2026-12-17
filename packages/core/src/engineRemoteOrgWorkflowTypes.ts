@@ -35,6 +35,7 @@ export interface EngineRemotePrincipalSignerInput {
 }
 
 export interface EngineRemotePrincipalHeadRefInput {
+  readonly principalType?: string;
   readonly principalId: string;
   readonly version: number;
   readonly keyEpoch: number;

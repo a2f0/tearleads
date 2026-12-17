@@ -3,15 +3,21 @@
 
 use serde_json::Value;
 use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
+#[cfg(test)]
+use tearleads_engine::admin::policy_mutations::PrincipalMemberEnvelope;
 use tearleads_engine::admin::policy_mutations::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, PrincipalGrantEntry, PrincipalHeadRef,
-    PrincipalMemberEnvelope, PrincipalProjectionEntry, PrincipalSigner,
+    PrincipalProjectionEntry, PrincipalSigner,
 };
 use zeroize::Zeroizing;
 
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
+#[cfg(test)]
 use crate::commands_remote_org_local::{OrgWorkflowSpec, parse_journal_scope};
+#[cfg(test)]
 use crate::commands_remote_org_remat::parse_opt_group_remat;
+#[cfg(test)]
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};
 
 pub(crate) struct OwnedPrincipalSigner {
@@ -88,6 +94,7 @@ pub(crate) enum RemoveGroupMemberPayload {
     Author(Box<RemoveGroupMemberAuthorSpec>),
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn req_u64_field(val: &Value, field: &str) -> Result<u64, (&'static str, String)> {
     val.get(field).and_then(Value::as_u64).ok_or_else(|| {
@@ -98,6 +105,7 @@ pub(crate) fn req_u64_field(val: &Value, field: &str) -> Result<u64, (&'static s
     })
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn req_obj_field<'a>(
     val: &'a Value,
@@ -111,6 +119,7 @@ pub(crate) fn req_obj_field<'a>(
     })
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_owned_signer(
     val: &Value,
@@ -124,10 +133,12 @@ pub(crate) fn parse_owned_signer(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn parse_head_ref(val: &Value) -> Result<PrincipalHeadRef, (&'static str, String)> {
     PrincipalHeadRef::from_json(val).map_err(|e| ("invalid_params", e.to_string()))
 }
 
+#[cfg(test)]
 fn parse_opt_head_ref(
     params: &Value,
     field: &str,
@@ -138,6 +149,7 @@ fn parse_opt_head_ref(
     }
 }
 
+#[cfg(test)]
 fn parse_projection_entry(val: &Value) -> Result<PrincipalProjectionEntry, (&'static str, String)> {
     Ok(PrincipalProjectionEntry {
         user_id: req_str(val, "userId")?.to_owned(),
@@ -146,6 +158,7 @@ fn parse_projection_entry(val: &Value) -> Result<PrincipalProjectionEntry, (&'st
     })
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_projection_list(
     params: &Value,
@@ -158,6 +171,7 @@ fn parse_projection_list(
     arr.iter().map(parse_projection_entry).collect()
 }
 
+#[cfg(test)]
 fn parse_member_target(val: &Value) -> Result<MemberEncryptionTarget, (&'static str, String)> {
     Ok(MemberEncryptionTarget {
         user_id: req_str(val, "userId")?.to_owned(),
@@ -167,6 +181,7 @@ fn parse_member_target(val: &Value) -> Result<MemberEncryptionTarget, (&'static 
     })
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_member_targets(
     params: &Value,
@@ -179,6 +194,7 @@ fn parse_member_targets(
     arr.iter().map(parse_member_target).collect()
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_grants(
     params: &Value,
@@ -204,6 +220,7 @@ fn parse_grants(
         .collect()
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_envelopes(
     params: &Value,
@@ -227,6 +244,7 @@ fn parse_envelopes(
         .collect()
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_current_snapshot(
     params: &Value,
@@ -243,6 +261,7 @@ fn parse_current_snapshot(
     })
 }
 
+#[cfg(test)]
 #[inline(never)]
 fn parse_journal_submission(
     params: &Value,
@@ -256,6 +275,7 @@ fn parse_journal_submission(
     })
 }
 
+#[cfg(test)]
 fn parse_opt_container_mutations(
     params: &Value,
 ) -> Result<Option<Vec<Value>>, (&'static str, String)> {
@@ -269,6 +289,7 @@ fn parse_opt_container_mutations(
     }
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_org_group_spec(
     operation: &str,

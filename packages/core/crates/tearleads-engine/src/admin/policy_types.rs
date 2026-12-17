@@ -158,28 +158,32 @@ impl PrincipalHeadRef {
         })
     }
 
-    /// Parses wire JSON into [`PrincipalHeadRef`].
+    /// Constructs a [`PrincipalHeadRef`] after validating principal type,
+    /// non-empty identifiers, positive version/key epoch, and 64-hex digests.
     ///
     /// # Errors
-    /// Returns [`SyncError::Protocol`] if fields are missing or invalid.
-    pub fn from_json(value: &Value) -> Result<Self, SyncError> {
-        let ctx = "principal_head_ref";
-        let obj = req_obj(value, ctx)?;
-        let principal_type = req_str(obj, "principalType", ctx)?;
+    /// Returns [`SyncError::Protocol`] if any field violates invariants.
+    pub fn new_validated(
+        principal_type: String,
+        principal_id: String,
+        version: u64,
+        key_epoch: u64,
+        state_hash: String,
+        key_fingerprint: String,
+    ) -> Result<Self, SyncError> {
         if principal_type != "group" && principal_type != "organization" {
             return Err(SyncError::Protocol(format!(
                 "invalid principalType '{principal_type}'"
             )));
         }
-        let version = req_u64(obj, "version", ctx)?;
-        let key_epoch = req_u64(obj, "keyEpoch", ctx)?;
+        if principal_id.is_empty() {
+            return Err(SyncError::protocol("principal head principalId is empty"));
+        }
         if version < 1 || key_epoch < 1 {
             return Err(SyncError::protocol(
                 "principal head version and keyEpoch must be >= 1",
             ));
         }
-        let state_hash = req_non_empty_str(obj, "stateHash", ctx)?;
-        let key_fingerprint = req_non_empty_str(obj, "keyFingerprint", ctx)?;
         if !crate::sync::is_sha256_hex(&state_hash) || !crate::sync::is_sha256_hex(&key_fingerprint)
         {
             return Err(SyncError::protocol(
@@ -188,12 +192,29 @@ impl PrincipalHeadRef {
         }
         Ok(Self {
             principal_type,
-            principal_id: req_non_empty_str(obj, "principalId", ctx)?,
+            principal_id,
             version,
             key_epoch,
             state_hash,
             key_fingerprint,
         })
+    }
+
+    /// Parses wire JSON into [`PrincipalHeadRef`].
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Protocol`] if fields are missing or invalid.
+    pub fn from_json(value: &Value) -> Result<Self, SyncError> {
+        let ctx = "principal_head_ref";
+        let obj = req_obj(value, ctx)?;
+        Self::new_validated(
+            req_str(obj, "principalType", ctx)?,
+            req_non_empty_str(obj, "principalId", ctx)?,
+            req_u64(obj, "version", ctx)?,
+            req_u64(obj, "keyEpoch", ctx)?,
+            req_non_empty_str(obj, "stateHash", ctx)?,
+            req_non_empty_str(obj, "keyFingerprint", ctx)?,
+        )
     }
 }
 

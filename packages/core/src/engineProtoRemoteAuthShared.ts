@@ -16,7 +16,7 @@ import {
   type RemoteRootKeysSchema,
   type RemoteTwoFactorInputSchema,
   RemoteTwoFactorMethod,
-} from "./generated/tearleads/engine/v1/remote_pb";
+} from "./generated/tearleads/engine/v1/remote_types_pb";
 
 export const TWO_FACTOR_METHOD_MAP: ReadonlyMap<string, RemoteTwoFactorMethod> =
   new Map([
@@ -42,6 +42,32 @@ export function decodeSecretBytes(
   return bytes;
 }
 
+export function decodeSigningKeyPair(
+  signingPublicKeyBase64: string,
+  signingSecretKeyBase64: string,
+  prefix: string,
+  secrets: Uint8Array[],
+): {
+  readonly signingPublicKey: Uint8Array;
+  readonly signingSecretKey: Uint8Array;
+} {
+  const stem =
+    prefix === "" || prefix.endsWith(".")
+      ? `${prefix}signing`
+      : `${prefix}Signing`;
+  return {
+    signingPublicKey: decodeCanonicalBase64Bytes(
+      signingPublicKeyBase64,
+      `${stem}PublicKeyBase64`,
+    ),
+    signingSecretKey: decodeSecretBytes(
+      signingSecretKeyBase64,
+      `${stem}SecretKeyBase64`,
+      secrets,
+    ),
+  };
+}
+
 export function encodeRemoteRootKeys(
   keys: EngineRemoteRootKeysInput,
   secrets: Uint8Array[],
@@ -56,13 +82,10 @@ export function encodeRemoteRootKeys(
       "recoverySecretKeyBase64",
       secrets,
     ),
-    signingPublicKey: decodeCanonicalBase64Bytes(
+    ...decodeSigningKeyPair(
       keys.signingPublicKeyBase64,
-      "signingPublicKeyBase64",
-    ),
-    signingSecretKey: decodeSecretBytes(
       keys.signingSecretKeyBase64,
-      "signingSecretKeyBase64",
+      "",
       secrets,
     ),
   };

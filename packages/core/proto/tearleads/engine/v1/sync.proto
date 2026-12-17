@@ -328,7 +328,8 @@ message ClearRemoteSyncStateResponse {
 }
 
 message UnwrapContainerKeksRequest {
-  // Compact JSON-encoded verified ContainerWriterProjectionResponse object.
+  // Opaque server-signed ContainerWriterProjectionResponse JSON object
+  // forwarded across the ABI for cryptographic verification (zeroized on drop).
   string projection_json = 1 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true

@@ -22,7 +22,9 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::verified_read::is_rollback_refusal;
 
-pub(crate) use crate::commands_remote_org_local::{OrgWorkflowSpec, parse_org_workflow_spec};
+pub(crate) use crate::commands_remote_org_local::OrgWorkflowSpec;
+#[cfg(test)]
+pub(crate) use crate::commands_remote_org_local::parse_org_workflow_spec;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
