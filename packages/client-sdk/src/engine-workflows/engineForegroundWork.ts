@@ -8,6 +8,8 @@ interface ForegroundWork {
   interrupting: Promise<void> | null;
 }
 
+const ABORTED = "Remote engine workflow aborted.";
+
 const workByClient = new WeakMap<EngineClient, ForegroundWork>();
 const enqueueStart = createClientQueue();
 
@@ -35,6 +37,7 @@ export async function trackForegroundWork<T>(
   while (work.interrupting) {
     await raceWithAbort(work.interrupting, signal);
   }
+  if (signal?.aborted) throw new Error(ABORTED);
   // Nothing may be awaited between the check above and this.
   const running = attempt().finally(() => {
     work.inFlight.delete(running);
@@ -56,18 +59,23 @@ export async function interruptWhenSettled<T>(
   const state = workOf(client);
   const previous = state.interrupting;
   const done = Promise.withResolvers<void>();
-  const barrier = (previous ?? Promise.resolve()).then(() => done.promise);
+  // Stands until this and all earlier interrupting work has ended, even if this
+  // caller gives up while the earlier work still runs.
+  const barrier = (previous ?? Promise.resolve())
+    .then(() => done.promise)
+    .then(() => {
+      if (state.interrupting === barrier) state.interrupting = null;
+    });
   state.interrupting = barrier;
   try {
     if (previous) await raceWithAbort(previous, signal);
     while (state.inFlight.size > 0) {
       await raceWithAbort(Promise.allSettled(state.inFlight), signal);
     }
-    if (signal?.aborted) throw new Error("Remote engine workflow aborted.");
+    if (signal?.aborted) throw new Error(ABORTED);
     return await work();
   } finally {
     done.resolve();
-    if (state.interrupting === barrier) state.interrupting = null;
   }
 }
 

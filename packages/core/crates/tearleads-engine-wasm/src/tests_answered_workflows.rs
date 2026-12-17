@@ -4,11 +4,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::PortError;
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
+use crate::commands_answered_workflow::{attempts_for, may_start_over};
 use crate::host_bridge::HostStoragePort;
+use crate::remote_tape::RecordedHttpStep;
 use crate::tests_http_slot_races::{identity_answer, import_user};
 use crate::tests_http_slots::{Sync, sends_http};
 use crate::tests_remote_auth_ops::first_http;
@@ -204,4 +207,22 @@ fn only_a_server_that_says_it_is_preparing_is_asked_again() {
     let answered = sync.deliver(first_http(&pairing).0, 202, &pending);
     assert!(!sends_http(&answered), "{answered}");
     assert_eq!(answered["lastWorkflowResult"]["ok"], false);
+}
+
+#[test]
+fn a_workflow_that_changed_the_server_never_starts_over() {
+    let answer = |mutating| RecordedHttpStep {
+        request_digest: [0; 32],
+        mutating,
+        response: Err(PortError::Network("offline".to_owned())),
+    };
+    assert!(may_start_over(&[]));
+    assert!(may_start_over(&[answer(false), answer(false)]));
+    assert!(!may_start_over(&[answer(false), answer(true)]));
+}
+
+#[test]
+fn each_request_has_its_own_count_of_preparation_attempts() {
+    assert_eq!(attempts_for([1; 32], [1; 32], 7), 7);
+    assert_eq!(attempts_for([1; 32], [2; 32], 7), 1);
 }

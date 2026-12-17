@@ -15,6 +15,7 @@ import {
 import { runAfterBusyPaint } from "../../../../components/mini-app/MiniAppLayout";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import { EXPLORER_LABELS } from "../../labels";
+import { useContainerInfoOrganizationGroups } from "./explorerContainerInfoGroups";
 import {
   DEFAULT_SHARE_ACCESS_LEVEL,
   type ExplorerShareScope,
@@ -25,7 +26,6 @@ import {
   reloadExplorerContainerInfo,
   transitionContainerInfoReload,
   useContainerInfoAutoReload,
-  useContainerInfoOrganizationGroups,
   useMountedRef,
   useShareScopeGuard,
 } from "./explorerContainerInfoStateHelpers";
@@ -153,6 +153,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
     projection: organizationReadModelProjection,
     revision: organizationReadModelRevision,
     setContainerInfo: setScopedContainerInfo,
+    setContainerInfoError,
     setDraftShareGroupId,
   });
   const requestIdRef = useRef(0);

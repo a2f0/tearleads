@@ -1,11 +1,11 @@
 import type {
-  ContainerInfo,
   ContainerItemRow,
   DocumentInfo,
   DocumentSummary,
 } from "@tearleads/client-sdk";
 import type { MouseEvent } from "react";
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
+import type { LoadContainerInfo } from "../../../stores/explorer/containerInfo";
 import type { ExplorerDocumentAttributionRangesLoader } from "../../../stores/explorer/documentInfo";
 import type { SetExplorerDocumentIcon } from "../../../stores/explorer/useSetExplorerDocumentIcon";
 import type {
@@ -58,7 +58,7 @@ export interface ExplorerPanelState {
   documentVersionCopy: ExplorerDocumentVersionCopy;
   uploadManager: ExplorerUploadManager;
   loadBlobInfo: ExplorerBlobInfoLoader;
-  loadContainerInfo: (containerId: string) => Promise<ContainerInfo>;
+  loadContainerInfo: LoadContainerInfo;
   loadDocumentAttributionRanges: ExplorerDocumentAttributionRangesLoader;
   loadDocumentInfo: (localId: string) => Promise<DocumentInfo>;
   loadDocumentSummary: (localId: string) => Promise<DocumentSummary | null>;

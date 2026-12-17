@@ -311,3 +311,31 @@ describe("work that starts while the engine is being interrupted", () => {
     expect(engine.dispatched).toEqual([]);
   });
 });
+
+test("interrupting work that gives up leaves the work before it protected", async () => {
+  const engine = syncingEngine();
+  const offline = Promise.withResolvers<void>();
+  const goingOffline = enqueueClientWorkflow(
+    engine.client,
+    () => offline.promise,
+  );
+  await Bun.sleep(5);
+  const caller = new AbortController();
+  const start = runEngineSyncStart(
+    engine.client,
+    async () => {},
+    caller.signal,
+  );
+  await Bun.sleep(5);
+  caller.abort();
+  await expect(start).rejects.toThrow("aborted");
+
+  const read = listSessions(engine.client);
+  await Bun.sleep(20);
+  expect(engine.dispatched).toEqual([]);
+  offline.resolve();
+  await goingOffline;
+  await Bun.sleep(5);
+  engine.settle("listSessions");
+  await read;
+});

@@ -353,16 +353,19 @@ function renderInfo(projection: OrganizationDirectoryAndGroups | null = null) {
     return { ...info, remoteInfo: { ...remoteInfo, groups: [] } };
   };
   const view = renderHook(
-    ({ reloadToken }: { reloadToken: string }) =>
+    (props: {
+      projection: OrganizationDirectoryAndGroups | null;
+      reloadToken: string;
+    }) =>
       useExplorerContainerInfo({
         containerId: "container-1",
         loadContainerInfo,
-        organizationReadModelProjection: projection,
-        organizationReadModelRevision: projection ? 1 : 0,
+        organizationReadModelProjection: props.projection,
+        organizationReadModelRevision: props.projection ? 1 : 0,
         organizationReadModelScope: RENDER_SCOPE,
-        reloadToken,
+        reloadToken: props.reloadToken,
       }),
-    { initialProps: { reloadToken: "rev-1" } },
+    { initialProps: { projection, reloadToken: "rev-1" } },
   );
   const groupNames = () =>
     view.result.current.containerInfo?.remoteInfo?.groups.map(
@@ -390,7 +393,7 @@ test("a refresh keeps the group names on screen until newer ones arrive", async 
   await waitFor(() => expect(loads).toHaveLength(1));
   await act(async () => loads[0]?.resolve([group("group-2", "Writers")]));
 
-  view.rerender({ reloadToken: "rev-2" });
+  view.rerender({ projection: null, reloadToken: "rev-2" });
   await waitFor(() => expect(loads).toHaveLength(2));
   await act(async () => {});
   expect(groupNames()).toEqual(["Writers"]);
@@ -401,7 +404,7 @@ test("a refresh keeps the group names on screen until newer ones arrive", async 
 test("names from a superseded load never replace newer ones", async () => {
   const { groupNames, loads, view } = renderInfo();
   await waitFor(() => expect(loads).toHaveLength(1));
-  view.rerender({ reloadToken: "rev-2" });
+  view.rerender({ projection: null, reloadToken: "rev-2" });
   await waitFor(() => expect(loads).toHaveLength(2));
   await act(async () => loads[1]?.resolve([group("group-2", "Authors")]));
   await act(async () => loads[0]?.resolve([group("group-2", "Writers")]));
@@ -428,4 +431,14 @@ test("live group names outlast this load's names and its failure", async () => {
     expect(view.result.current.containerInfoError).toBeNull();
     cleanup();
   }
+});
+
+test("live group names clear an earlier failure to load them", async () => {
+  const { groupNames, loads, view } = renderInfo();
+  await waitFor(() => expect(loads).toHaveLength(1));
+  await act(async () => loads[0]?.reject(new Error("groups unavailable")));
+  expect(view.result.current.containerInfoError).toBe("groups unavailable");
+  view.rerender({ projection: readModel(), reloadToken: "rev-1" });
+  await waitFor(() => expect(groupNames()).toEqual(["Admins", "Authors"]));
+  expect(view.result.current.containerInfoError).toBeNull();
 });

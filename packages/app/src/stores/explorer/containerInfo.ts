@@ -41,7 +41,7 @@ import {
  */
 export type LoadContainerInfo = (
   containerId: string,
-  onGroupsLoading?: (
+  onGroupsLoading: (
     groups: Promise<ReadonlyArray<OrganizationGroupSummary>>,
   ) => void,
 ) => Promise<ContainerInfo>;
@@ -366,7 +366,7 @@ async function loadEngineContainerInfo(input: {
   if (remoteInfoMode !== "if-synced" || !hasSyncedContainer) {
     return { local, remoteInfo: null };
   }
-  input.onGroupsLoading?.(loadOrganizationGroupsForEngineContainer(input));
+  input.onGroupsLoading(loadOrganizationGroupsForEngineContainer(input));
   const projection = await queryContainerProjectionForInfo(
     engineClient,
     containerId,

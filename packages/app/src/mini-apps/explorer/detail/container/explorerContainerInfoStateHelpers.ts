@@ -1,7 +1,6 @@
 import type {
   ContainerInfo,
   ContainerShareAccessLevel,
-  OrganizationDirectoryAndGroups,
   OrganizationDirectoryUser,
   OrganizationGroupSummary,
 } from "@tearleads/client-sdk";
@@ -10,7 +9,6 @@ import type { LoadContainerInfo } from "../../../../stores/explorer/containerInf
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 
 export const DEFAULT_SHARE_ACCESS_LEVEL: ContainerShareAccessLevel = "write";
-const EMPTY_ORGANIZATION_GROUPS: ReadonlyArray<OrganizationGroupSummary> = [];
 
 export type ExplorerContainerInfoGrant = NonNullable<
   ContainerInfo["remoteInfo"]
@@ -109,7 +107,7 @@ export function getContainerInfoShareableUsers(
   );
 }
 
-function replaceContainerInfoOrganizationGroups(
+export function replaceContainerInfoOrganizationGroups(
   info: ContainerInfo,
   groups: ReadonlyArray<OrganizationGroupSummary>,
 ): ContainerInfo {
@@ -146,7 +144,7 @@ export function useMountedRef() {
   return isMountedRef;
 }
 
-function commitContainerInfo(params: {
+export function commitContainerInfo(params: {
   containerId: string;
   containerInfoRef: { current: ContainerInfo | null };
   info: ContainerInfo;
@@ -198,46 +196,6 @@ export function useContainerInfoAutoReload(params: {
   ]);
 }
 
-export function useContainerInfoOrganizationGroups(params: {
-  readonly containerId: string;
-  readonly containerInfoRef: { current: ContainerInfo | null };
-  readonly projection?: OrganizationDirectoryAndGroups | null | undefined;
-  readonly revision: number;
-  readonly setContainerInfo: (info: ContainerInfo) => void;
-  readonly setDraftShareGroupId: (updater: (current: string) => string) => void;
-}) {
-  const groups =
-    params.revision > 0
-      ? (params.projection?.groups ?? EMPTY_ORGANIZATION_GROUPS)
-      : null;
-  const groupsRef = useRef<ReadonlyArray<OrganizationGroupSummary> | null>(
-    groups,
-  );
-  groupsRef.current = groups;
-  useEffect(() => {
-    if (groups === null || !params.containerInfoRef.current) {
-      return;
-    }
-    commitContainerInfo({
-      containerId: params.containerId,
-      containerInfoRef: params.containerInfoRef,
-      info: replaceContainerInfoOrganizationGroups(
-        params.containerInfoRef.current,
-        groups,
-      ),
-      setContainerInfo: params.setContainerInfo,
-      setDraftShareGroupId: params.setDraftShareGroupId,
-    });
-  }, [
-    groups,
-    params.containerId,
-    params.containerInfoRef,
-    params.setContainerInfo,
-    params.setDraftShareGroupId,
-  ]);
-  return groupsRef;
-}
-
 export type ContainerInfoReloadMode = "blocking" | "quiet";
 
 export type ContainerInfoReloadState =
@@ -287,6 +245,14 @@ export function isBlockingContainerInfoReload(
   return state.status === "loading" && state.mode === "blocking";
 }
 
+/** Group names from the organization's live projection. */
+export interface LiveOrganizationGroups {
+  /** The names, or `null` while there is no projection. */
+  current: ReadonlyArray<OrganizationGroupSummary> | null;
+  /** Whether the error on screen is a failed load of group names. */
+  loadFailed: boolean;
+}
+
 type GroupsLoading = Promise<ReadonlyArray<OrganizationGroupSummary>>;
 
 interface ContainerInfoReloadRuntime {
@@ -295,9 +261,7 @@ interface ContainerInfoReloadRuntime {
   readonly dispatchReload: (event: ContainerInfoReloadEvent) => void;
   readonly isMountedRef: { current: boolean };
   readonly loadContainerInfo: LoadContainerInfo;
-  readonly organizationGroupsRef: {
-    current: ReadonlyArray<OrganizationGroupSummary> | null;
-  };
+  readonly organizationGroupsRef: LiveOrganizationGroups;
   readonly requestIdRef: { current: number };
   readonly setContainerInfo: (info: ContainerInfo | null) => void;
   readonly setContainerInfoError: (error: string | null) => void;
@@ -381,6 +345,7 @@ async function mergeOrganizationGroups(
     // Live names make this load's failure irrelevant.
     const superseded = runtime.organizationGroupsRef.current !== null;
     if (!superseded && isCurrentRequest(runtime, requestId)) {
+      runtime.organizationGroupsRef.loadFailed = true;
       runtime.setContainerInfoError(unknownErrorMessage(error));
     }
   }
@@ -411,6 +376,7 @@ export async function reloadExplorerContainerInfo(
       ? "quiet"
       : "blocking";
   runtime.dispatchReload({ mode: reloadMode, requestId, type: "start" });
+  runtime.organizationGroupsRef.loadFailed = false;
   runtime.setContainerInfoError(null);
   if (options.resetDrafts) {
     resetContainerInfoState(runtime);

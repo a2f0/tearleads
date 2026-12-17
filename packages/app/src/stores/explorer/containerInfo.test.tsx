@@ -28,6 +28,8 @@ const SAMPLE_NODE: ContainerNode = {
   syncState: syncedContainerDocumentObjectSyncState,
 };
 
+const ignoreGroups = () => {};
+
 test("useExplorerContainerInfoLoader keeps callback identity when auth/state objects rotate without mode changes", async () => {
   const dispatched: Array<{
     readonly method?: string;
@@ -96,7 +98,7 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
   view.rerender({ isAuthenticated: true, online: true });
   expect(view.result.current).toBe(initialLoader);
 
-  const firstInfo = await view.result.current("container-1");
+  const firstInfo = await view.result.current("container-1", ignoreGroups);
   expect(firstInfo).toEqual({
     local: {
       createdAt: "2026-05-18T10:00:00.000Z",
@@ -111,7 +113,7 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
   // Going offline updates the loader identity and stays local-only.
   view.rerender({ isAuthenticated: true, online: false });
   expect(view.result.current).not.toBe(initialLoader);
-  const offlineInfo = await view.result.current("container-1");
+  const offlineInfo = await view.result.current("container-1", ignoreGroups);
   expect(offlineInfo.remoteInfo).toBeNull();
 });
 
