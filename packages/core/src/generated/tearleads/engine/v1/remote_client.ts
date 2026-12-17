@@ -33,7 +33,39 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteContainerMutation", RemoteContainerMutationRequestSchema, RemoteContainerMutationResponseSchema, request);
     },
     remoteAuthWorkflow(request) {
-      assertWellFormedString("params json", request?.paramsJson);
+      assertWellFormedString("now iso", request?.nowIso);
+      assertWellFormedString("claim token", request?.claimToken);
+      assertWellFormedString("user id", request?.userId);
+      assertWellFormedString("root signing key fingerprint", request?.rootSigningKeyFingerprint);
+      assertWellFormedString("challenge hex", request?.challengeHex);
+      assertWellFormedString("two factor.code", request?.twoFactor?.code);
+      assertWellFormedString("two factor device token", request?.twoFactorDeviceToken);
+      assertWellFormedString("pairing id", request?.pairingId);
+      assertWellFormedString("pairing token", request?.pairingToken);
+      assertWellFormedString("pairing session handoff json", request?.pairingSessionHandoffJson);
+      assertWellFormedString("descriptor.os", request?.descriptor?.os);
+      assertWellFormedString("actor.device id", request?.actor?.deviceId);
+      assertWellFormedString("label", request?.label);
+      assertWellFormedString("seed phrase", request?.seedPhrase);
+      assertWellFormedString("expected root fingerprint", request?.expectedRootFingerprint);
+      assertWellFormedString("accepted legal terms version", request?.acceptedLegalTermsVersion);
+      assertWellFormedString("root container id", request?.rootContainerId);
+      assertWellFormedString("organization profile name", request?.organizationProfileName);
+      assertWellFormedString("roster profile nickname", request?.rosterProfileNickname);
+      for (const item of request?.systemContainers ?? []) {
+        assertWellFormedString("system containers.slot namespace", item?.slotNamespace);
+      }
+      for (const item of request?.systemContainers ?? []) {
+        assertWellFormedString("system containers.name", item?.name);
+      }
+      for (const item of request?.systemContainers ?? []) {
+        assertWellFormedString("system containers.icon", item?.icon);
+      }
+      assertWellFormedString("current device id", request?.currentDeviceId);
+      assertWellFormedString("target device id", request?.targetDeviceId);
+      assertWellFormedString("setup challenge", request?.setupChallenge);
+      assertWellFormedString("two factor code", request?.twoFactorCode);
+      assertWellFormedString("session id", request?.sessionId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow", RemoteAuthWorkflowRequestSchema, RemoteAuthWorkflowResponseSchema, request);
     },
     remoteOrgWorkflow(request) {
@@ -108,7 +140,39 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteContainerMutation", RemoteContainerMutationRequestSchema, RemoteContainerMutationResponseSchema, request);
     },
     async remoteAuthWorkflow(request) {
-      assertWellFormedString("params json", request?.paramsJson);
+      assertWellFormedString("now iso", request?.nowIso);
+      assertWellFormedString("claim token", request?.claimToken);
+      assertWellFormedString("user id", request?.userId);
+      assertWellFormedString("root signing key fingerprint", request?.rootSigningKeyFingerprint);
+      assertWellFormedString("challenge hex", request?.challengeHex);
+      assertWellFormedString("two factor.code", request?.twoFactor?.code);
+      assertWellFormedString("two factor device token", request?.twoFactorDeviceToken);
+      assertWellFormedString("pairing id", request?.pairingId);
+      assertWellFormedString("pairing token", request?.pairingToken);
+      assertWellFormedString("pairing session handoff json", request?.pairingSessionHandoffJson);
+      assertWellFormedString("descriptor.os", request?.descriptor?.os);
+      assertWellFormedString("actor.device id", request?.actor?.deviceId);
+      assertWellFormedString("label", request?.label);
+      assertWellFormedString("seed phrase", request?.seedPhrase);
+      assertWellFormedString("expected root fingerprint", request?.expectedRootFingerprint);
+      assertWellFormedString("accepted legal terms version", request?.acceptedLegalTermsVersion);
+      assertWellFormedString("root container id", request?.rootContainerId);
+      assertWellFormedString("organization profile name", request?.organizationProfileName);
+      assertWellFormedString("roster profile nickname", request?.rosterProfileNickname);
+      for (const item of request?.systemContainers ?? []) {
+        assertWellFormedString("system containers.slot namespace", item?.slotNamespace);
+      }
+      for (const item of request?.systemContainers ?? []) {
+        assertWellFormedString("system containers.name", item?.name);
+      }
+      for (const item of request?.systemContainers ?? []) {
+        assertWellFormedString("system containers.icon", item?.icon);
+      }
+      assertWellFormedString("current device id", request?.currentDeviceId);
+      assertWellFormedString("target device id", request?.targetDeviceId);
+      assertWellFormedString("setup challenge", request?.setupChallenge);
+      assertWellFormedString("two factor code", request?.twoFactorCode);
+      assertWellFormedString("session id", request?.sessionId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow", RemoteAuthWorkflowRequestSchema, RemoteAuthWorkflowResponseSchema, request);
     },
     async remoteOrgWorkflow(request) {

@@ -152,13 +152,10 @@ fn verify_handoff_commitment_and_tag(
 }
 
 #[inline(never)]
-pub(crate) fn parse_optional_pairing_handoff(
-    params: &Value,
+pub(crate) fn parse_pairing_handoff_value(
+    raw: &Value,
     expected_pairing_id: &str,
-) -> Result<Option<InitiatorPairingSession>, (&'static str, String)> {
-    let Some(raw) = params.get("pairingSessionHandoff").filter(|v| !v.is_null()) else {
-        return Ok(None);
-    };
+) -> Result<InitiatorPairingSession, (&'static str, String)> {
     let pairing_id = req_str(raw, "pairingId")?.to_owned();
     if pairing_id != expected_pairing_id {
         return Err(crate::cmd_errors::err_msg(
@@ -199,7 +196,7 @@ pub(crate) fn parse_optional_pairing_handoff(
         &commitment_hex,
     )?;
 
-    Ok(Some(InitiatorPairingSession {
+    Ok(InitiatorPairingSession {
         state: InitiatorPairingState::Approved(approved),
         device_keys,
         pairing_nonce_hex,
@@ -209,5 +206,17 @@ pub(crate) fn parse_optional_pairing_handoff(
         token: Zeroizing::new(req_str(raw, "pairingToken")?.to_owned()),
         sas_code: req_str(raw, "sasCode")?.to_owned(),
         expires_at: req_str(raw, "expiresAt")?.to_owned(),
-    }))
+    })
+}
+
+#[cfg(test)]
+#[inline(never)]
+pub(crate) fn parse_optional_pairing_handoff(
+    params: &Value,
+    expected_pairing_id: &str,
+) -> Result<Option<InitiatorPairingSession>, (&'static str, String)> {
+    let Some(raw) = params.get("pairingSessionHandoff").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    parse_pairing_handoff_value(raw, expected_pairing_id).map(Some)
 }

@@ -11,6 +11,7 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use zeroize::Zeroizing;
 
 use crate::commands::{opt_str, req_str};
+#[cfg(test)]
 use crate::commands_remote_auth::parse_auth_workflow_spec;
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_containers::parse_container_mutation_spec;
@@ -72,31 +73,59 @@ pub(crate) fn start_remote_container_mutation_raw<H: EngineHostCallbacks>(
     start_tape_cmd_raw(host, state, params, spec, true)
 }
 
+fn resolve_opt_now_iso(
+    now_iso: Option<&str>,
+    now_ms: u64,
+) -> Result<String, (&'static str, String)> {
+    match now_iso {
+        None => Ok(format_epoch_ms_iso(now_ms)),
+        Some("") => Err((
+            "invalid_params",
+            "optional field 'nowIso' must not be empty".to_owned(),
+        )),
+        Some(s) => Ok(s.to_owned()),
+    }
+}
+
+pub(crate) fn start_auth_spec_raw<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    parsed: AuthWorkflowSpec,
+    now_iso: Option<&str>,
+    claim_token: Option<&str>,
+) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    if matches!(
+        parsed,
+        AuthWorkflowSpec::DeviceStateRead { .. } | AuthWorkflowSpec::ListDevices { .. }
+    ) {
+        let resolved_now_iso = resolve_opt_now_iso(now_iso, host.now_ms())?;
+        return require_sync(state)?.start_verified_read(
+            host,
+            VerifiedReadRequest::Auth(Box::new(parsed)),
+            resolved_now_iso,
+        );
+    }
+    let req_sess = parsed.requires_session();
+    start_tape_spec_raw(
+        host,
+        state,
+        RemoteTapeSpec::AuthWorkflow(Box::new(parsed)),
+        req_sess,
+        now_iso,
+        claim_token,
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn start_remote_auth_workflow_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
     let parsed = parse_auth_workflow_spec(params)?;
-    if matches!(
-        parsed,
-        AuthWorkflowSpec::DeviceStateRead { .. } | AuthWorkflowSpec::ListDevices { .. }
-    ) {
-        let now_iso = resolve_now_iso(params, host.now_ms())?;
-        return require_sync(state)?.start_verified_read(
-            host,
-            VerifiedReadRequest::Auth(Box::new(parsed)),
-            now_iso,
-        );
-    }
-    let req_sess = parsed.requires_session();
-    start_tape_cmd_raw(
-        host,
-        state,
-        params,
-        RemoteTapeSpec::AuthWorkflow(Box::new(parsed)),
-        req_sess,
-    )
+    let now_iso = opt_str(params, "nowIso")?;
+    let claim_token = opt_claim_token_str(params)?;
+    start_auth_spec_raw(host, state, parsed, now_iso, claim_token)
 }
 
 pub(crate) fn start_remote_org_workflow_raw<H: EngineHostCallbacks>(
@@ -142,16 +171,7 @@ pub(crate) fn start_tape_spec_raw<H: EngineHostCallbacks>(
     claim_token: Option<&str>,
 ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
     let now_ms = host.now_ms();
-    let resolved_now_iso = match now_iso {
-        None => format_epoch_ms_iso(now_ms),
-        Some("") => {
-            return Err((
-                "invalid_params",
-                "optional field 'nowIso' must not be empty".to_owned(),
-            ));
-        }
-        Some(s) => s.to_owned(),
-    };
+    let resolved_now_iso = resolve_opt_now_iso(now_iso, now_ms)?;
     let claim_token_digest = validate_claim_token_for_spec(&spec, claim_token)?;
     require_sync(state)?.start_remote_tape_raw(
         host,
