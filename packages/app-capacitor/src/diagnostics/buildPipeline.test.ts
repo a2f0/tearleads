@@ -61,6 +61,31 @@ test("exported secrets load literally and only selected public values reach the 
   }
 });
 
+test("a failed upload runs once more while its maps still exist, then stops", async () => {
+  for (const { exitCodes, calls, succeeds } of [
+    { exitCodes: [0], calls: 1, succeeds: true },
+    { exitCodes: [1, 0], calls: 2, succeeds: true },
+    { exitCodes: [1, 1, 0], calls: 2, succeeds: false },
+  ]) {
+    const directory = await mkdtemp(join(tmpdir(), "sentry-map-retry-"));
+    try {
+      const map = join(directory, "assets/main.js.map");
+      await Bun.write(map, "synthetic-source");
+      let attempts = 0;
+      const operation = uploadNativeSentryMaps(directory, async () => {
+        expect(await readFile(map, "utf8")).toBe("synthetic-source");
+        return exitCodes[attempts++] ?? 0;
+      });
+      if (succeeds) await operation;
+      else await expect(operation).rejects.toThrow("must not be packaged");
+      expect(attempts).toBe(calls);
+      expect(await Bun.file(map).exists()).toBe(false);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("maps are available to upload but cannot survive success, rejection, or a thrown upload error", async () => {
   for (const outcome of ["success", "reject", "throw"] as const) {
     const directory = await mkdtemp(join(tmpdir(), "sentry-map-cleanup-"));

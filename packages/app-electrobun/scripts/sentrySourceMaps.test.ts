@@ -366,23 +366,24 @@ async function stagePairs(stagingDir: string, extra: string[] = []) {
     await Bun.write(join(stagingDir, stagedDist, path), "content");
 }
 
-test("upload runs once over exactly the staged pairs and always removes the staging directory", async () => {
+test("upload covers exactly the staged pairs, runs once more after a failure, and always removes the staging directory", async () => {
   await withRoot(async (root) => {
     const stagingDir = join(root, "sentry-sourcemaps");
     let calls = 0;
-    const cases: [string[], () => Promise<number>, RegExp | undefined][] = [
-      [[], async () => 0, undefined],
-      [[], async () => 1, /upload failed/],
+    const cases: [() => Promise<number>, number, RegExp | undefined][] = [
+      [async () => 0, 1, undefined],
+      [async () => (calls === 1 ? 1 : 0), 2, undefined],
+      [async () => 1, 2, /upload failed/],
       [
-        [],
         async () => {
           throw new Error("spawn failed");
         },
+        1,
         /spawn failed/,
       ],
     ];
-    for (const [extra, upload, failure] of cases) {
-      await stagePairs(stagingDir, extra);
+    for (const [upload, expectedCalls, failure] of cases) {
+      await stagePairs(stagingDir);
       calls = 0;
       const run = uploadDesktopSourceMaps(
         stagingDir,
@@ -393,12 +394,13 @@ test("upload runs once over exactly the staged pairs and always removes the stag
             stagedDist,
             join(stagingDir, stagedDist),
           ]);
+          expect(existsSync(directory)).toBe(true);
           return upload();
         },
       );
       if (failure) await expect(run).rejects.toThrow(failure);
       else await run;
-      expect(calls).toBe(1);
+      expect(calls).toBe(expectedCalls);
       expect(existsSync(stagingDir)).toBe(false);
     }
     await stagePairs(stagingDir, ["worker.js"]);
@@ -454,8 +456,7 @@ test("upload arguments carry the runtime release and the build target's own dist
     "--no-rewrite",
     "--validate",
     "--strict",
-    "--wait-for",
-    "60",
+    "--wait",
     "build/sentry-sourcemaps",
   ]);
   const renderer = resolveElectrobunSentryConfig({

@@ -60,8 +60,8 @@ if (sentry) {
         "app:///assets",
         "--validate",
         "--strict",
-        "--wait-for",
-        "60",
+        // The CLI's own limit, five minutes; it caps --wait-for there too.
+        "--wait",
         "dist/assets",
       ],
       {

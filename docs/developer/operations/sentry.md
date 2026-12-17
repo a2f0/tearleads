@@ -357,6 +357,9 @@ Mobile events use `tearleads-android@<git-sha>` or `tearleads-ios@<git-sha>` and
 chunk that holds only its runtime helpers, so the Sentry assets plugin gives
 that chunk a map onto its own code and fails the build if any other chunk lacks
 one. Maps are removed from `dist` after the upload attempt, including failures.
+Mobile and desktop uploads wait up to five minutes for Sentry to process the
+bundle and run once more after a failure; a second failure stops the release,
+which must then be rebuilt.
 The pinned CLI
 [associates matching JavaScript and hidden map filenames](https://github.com/getsentry/sentry-cli/blob/3.8.2/src/utils/sourcemaps.rs#L105)
 and adds references to uploaded artifacts; matching release, dist, and canonical
