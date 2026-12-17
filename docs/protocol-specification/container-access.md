@@ -54,8 +54,16 @@ Part of the [protocol specification](../protocol-specification.md)
   account's folder. A listing that did not complete, or that was refused,
   leaves the answer unknown: the client creates nothing and asks again after
   a pause that doubles up to one minute, and no other device's write is
-  needed for the listing to succeed
-  ([model](../../formal/tla/local-trust/SystemSlotVersions.md)).
+  needed for the listing to succeed. Every signed-in Contacts creator —
+  including system bootstrap (the sole UI creator of Contacts) and browser/CLI
+  seeders — **MUST** uphold this current-slot rule without falling back to the
+  earlier slot, and a pre-auth local copy sitting directly under a kept account
+  root **MUST** fold into an account's listed twin on the same `systemSlot`
+  once that twin's creator signature is verified (a copy on a different slot
+  follows the re-slot or contact-migration rule above;
+  [`SystemSlotVersions.tla`](../../formal/tla/local-trust/SystemSlotVersions.md),
+  [`SystemSlotFold.tla`](../../formal/tla/local-trust/SystemSlotFold.md),
+  [`SystemSlotFold.lean`](../../formal/lean/Tearleads/Sync/SystemSlotFold.lean)).
 
 ### Signed Container Mutation Routes (`TLP-03-R03` – `TLP-03-R04`)
 
@@ -250,9 +258,9 @@ statement text):
 | `409 container_descendant_rekeys_inaccessible` | Self-revoker lacks write access on owed carried levels | Terminal; another authorized member must complete the revoke |
 | `409 container_carried_rekey_limit_reached` | Share, move, or multi-link would exceed 256 carry nodes | Terminal structural refusal |
 | `409 container_path_too_deep` | Create or move exceeds `MAX_CONTAINER_PATH_LENGTH` (`100`) | Terminal for that path; abandon queued move or keep create intent until re-parented |
-| `409 container_manifest_already_exists` | Stable-id create retry hit committed container | Proves container committed; **MAY** adopt lost response |
+| `409 container_manifest_already_exists` | Stable-id create retry hit committed container | Proves container committed; **MAY** adopt after verifying epoch-1 birth lineage (`containerManifestHistory` signer, organization, and `systemSlot`), reconciling peer moves/rekeys or queueing an owed move from the verified head parent, deferring on `container_cycle`, crawling parent lanes on `404 container_not_found` until a `deleted` tombstone settles an unedited birth seed or retains dormant offline edits, and terminally parking proven `foreign_container_create` collisions ([`ContainerCreateAdoption.tla`](../../formal/tla/local-trust/ContainerCreateAdoption.md), [`ContainerAdoption.lean`](../../formal/lean/Tearleads/Sync/ContainerAdoption.lean)) |
 | `409 document_manifest_already_exists` | Compound create conflicted on document manifest | **MUST** treat as terminal unless client independently verifies both remote artifacts (conflict can roll back newly created container) |
-| `409` with `systemSlotTaken: true` (uncoded) | Organization already holds requested `systemSlot` | Terminal; **MUST NOT** retry create; fold local copy into listed container |
+| `409` with `systemSlotTaken: true` (uncoded) | Organization already holds requested `systemSlot` | Hold (`slot_taken`) and request a parent listing; **MUST NOT** retry create while held (fold local copy into verified listed twin; retry only if a completed parent listing shows no synced twin) |
 | `409 container_unavailable` | Cited path element's `containers` row was deleted (distinct from `404 container_not_found`, `TLP-03-R11`) | Terminal refusal on mutation |
 
 ### Root-Membership Access Propagation And `idsOnly` Discovery (`TLP-03-R15`)
@@ -333,6 +341,13 @@ extended client sync scheduling notes in
   [`KeyringReachability.tla`](../../formal/tla/container-keying/KeyringReachability.tla),
   [`ManifestHistory.tla`](../../formal/tla/container-keying/ManifestHistory.tla),
   [`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla),
-  and Lean 4 Gate F4
+  [`ContainerCreateAdoption.tla`](../../formal/tla/local-trust/ContainerCreateAdoption.tla),
+  [`SystemSlotFold.tla`](../../formal/tla/local-trust/SystemSlotFold.tla),
+  [`SystemSlotVersions.tla`](../../formal/tla/local-trust/SystemSlotVersions.tla),
+  and Lean 4 proofs — Gate F4
   ([`PathAccess.lean`](../../formal/lean/Tearleads/Access/PathAccess.lean),
-  [`formal/lean/vectors/access.json`](../../formal/lean/vectors/access.json)).
+  [`formal/lean/vectors/access.json`](../../formal/lean/vectors/access.json))
+  and the sync-adoption and system-slot-fold modules
+  ([`ContainerAdoption.lean`](../../formal/lean/Tearleads/Sync/ContainerAdoption.lean),
+  [`SystemSlotFold.lean`](../../formal/lean/Tearleads/Sync/SystemSlotFold.lean),
+  [`formal/lean/vectors/sync_adoption.json`](../../formal/lean/vectors/sync_adoption.json)).

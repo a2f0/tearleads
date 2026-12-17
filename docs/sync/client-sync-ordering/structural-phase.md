@@ -7,20 +7,36 @@ Part of [client sync ordering](../client-sync-ordering.md).
 The `container-contents` lane owns local [container](../../glossary/access.md#container)
 topology and container metadata state. A pass runs in this order:
 
-1. Sync pending local container create intents.
-2. Sync pending local container move intents.
-3. Sync container metadata document state, four containers at a time.
-4. Recover a stale [root](../../glossary/access.md#root-container), replay pending
-   document placement intents, and prime document stores when needed.
+1. Run verified local root and system-slot reconciliation (folding pre-auth
+   roots and local system-folder copies — including copies already sitting
+   directly under a kept account root — into verified server twins).
+2. Sync pending local container create intents (including verified adoption of
+   hydrated or `409 container_manifest_already_exists` creates).
+3. Sync pending local container move intents.
+4. Replay pending document placement intents and promote local-only documents
+   (all four steps execute inside the `LocalIntents` structural lane).
+5. Recover a stale [root](../../glossary/access.md#root-container), prime
+   document stores, and schedule container metadata document sync
+   (`MetadataDocumentSync`, which executes in the subsequent document phase,
+   four containers at a time).
 
 Container creates run before moves so an offline-created destination can exist
-remotely before a later move targets it. Document placements replay in this
-phase because they may target containers created locally in the same session,
-such as Trash. Moves run before document lanes so document creates, document
-[Loro updates](../../glossary/content.md#loro-update), and [blob](../../glossary/content.md#blob)
+remotely before a later move targets it, and child creates, moves, placements,
+document creates, and metadata syncs hold off while a folder's
+`container.create` intent is still unsynced
+(`has_unsynced_container_create_intent`). Moving or abandoning a folder whose
+create is still unsynced (even after remote hydration) retargets that
+`container.create` intent rather than racing it. Recoverable adoption-retry
+cooldowns (`RetryWithBackoff`) use a per-intent delayed wakeup with
+anti-starvation priority: fresh intents always preempt expired retries, and a
+cooling-down structural retry never bars document or attachment lanes. Document
+placements replay in this phase because they may target containers created
+locally in the same session, such as Trash. Moves run before document lanes so
+document creates, document [Loro updates](../../glossary/content.md#loro-update),
+and [blob](../../glossary/content.md#blob)
 [attachment binds](../../glossary/content.md#attachment-binding) derive their
-[writer projections](../../glossary/sync.md#writer-projection) from the latest synced
-[container path](../../glossary/access.md#authorizing-container-path).
+[writer projections](../../glossary/sync.md#writer-projection) from the latest
+synced [container path](../../glossary/access.md#authorizing-container-path).
 
 These intents wait in one durable local outbox, the `local_intents` table. Each
 row belongs to a lane: `container.create`, `container.move`, or

@@ -408,17 +408,17 @@ against the checkpoint the install holds:
   [user-device-pairing.md](user-device-pairing.md) and
   [user-device-descriptors.md](user-device-descriptors.md)).
 
-After the commit the remover stores the new epoch's secret and the new head,
-or, if it removed itself, forgets its keys. The API ends the removed device's
-sessions and refuses its key, for signing in and for what it signs. When an
-install verifies a chain that removed it (such as during a live chain read or
-enrollment check), it erases its held device keys and epoch secrets and writes
-a `removed` marker. When an install was offline during removal, its next
-sign-in fails without falling back to the root key and sets
-`session.deviceSignInRemoved` (it does not wipe local SQLite on an
-unauthenticated 404, preventing a server-driven wipe); regaining access
-requires explicit recovery with the recovery phrase or re-pairing, or the user
-may manually destroy the local identity.
+After the commit the remover stores the new epoch's secret and head, or forgets
+its keys if it removed itself; seedless paired/recovered log out likewise tries
+to self-revoke before wiping local data
+([Logging out](user-device-pairing.md#logging-out)). The API ends the removed
+device's sessions and refuses its key for sign-in and signatures. When an
+install verifies a chain that removed it (live read or enrollment check), it
+erases its device keys and epoch secrets and writes a `removed` marker. An
+offline install's next sign-in fails without falling back to the root key and
+sets `session.deviceSignInRemoved` (never wiping local SQLite on an
+unauthenticated 404); regaining access needs cold recovery or re-pairing; the
+user may instead destroy the local identity.
 
 ## Enrollment
 

@@ -20,7 +20,7 @@ the create must not wait forever when listings never complete.
 | `MayPost` | `select_create_intent` releases an `awaiting_parent_listing` create intent only when the parent lane's `checked_at` is at or after the hold timestamp |
 | `StartPass` / `EndPass` / `seenTaken` | [`select_next_eligible_intent`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_eligible.rs) and [`WasmSyncRuntime.apply_intent_replay_success`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_lanes.rs) advance through eligible local intents one replay at a time and re-enqueue replay while further intents remain eligible |
 | `PassMayPost` / `ParkRefused` / `parked` | a final refusal returns `ContainerCreateReplayOutcome.Parked` or `ContainerCreateReplayOutcome.SlotTaken` from [`replay_container_create_intent`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/create_adoption.rs), and `select_create_intent` skips intents held with `slot_taken` or `path_too_deep` so a later round does not repost them |
-| `Post` / `TypedSlotConflict` / `taken` | the API maps `containers_org_system_slot_idx` to [`containerSystemSlotTaken`](../../../packages/api/src/workflows/containers/mutations/errors.ts), a 409 with `systemSlotTaken`; [`handle_create_replay_error`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/create_adoption.rs) detects `systemSlotTaken`, `CODE_SYSTEM_SLOT_EXISTS`, or `CODE_SYSTEM_SLOT_TAKEN` and records a `slot_taken` hold via [`record_local_intent_hold_cas`](../../../packages/core/crates/tearleads-client/src/repos/intent_ops.rs), after which `select_create_intent` never posts it again and `reconcile_slot_taken_intents_for_parent` parks duplicates as `system_slot_taken` |
+| `Post` / `TypedSlotConflict` / `taken` | the API maps `containers_org_system_slot_idx` to [`containerSystemSlotTaken`](../../../packages/api/src/workflows/containers/mutations/errors.ts), a 409 with `systemSlotTaken`; [`handle_create_replay_error`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/create_adoption.rs) detects `systemSlotTaken`, `CODE_SYSTEM_SLOT_EXISTS`, or `CODE_SYSTEM_SLOT_TAKEN` and records a `slot_taken` hold via [`record_local_intent_hold_cas`](../../../packages/core/crates/tearleads-client/src/repos/intent_ops.rs), after which `select_create_intent` skips it while held and `reconcile_slot_taken_intents_for_parent` parks duplicates as `system_slot_taken` once a synced twin is listed (releasing the hold to replay only if the completed listing shows no synced twin) |
 
 The fold takes a local copy on the account container's slot wherever it
 sits: under a pre-auth root that a root fold has yet to re-home, under a root
@@ -31,15 +31,23 @@ beside the account's container (`startedUnderAccountRoot = TRUE`). Leaving that
 copy out (`FoldUnderAccountRoot = FALSE`) left a refused create with nothing to
 fold it, and both containers in the tree for good.
 
-Listings get no fairness, so `CreateSettles` holds only through the hold's
-bound: a device whose listings never complete still posts once, and then
-either commits the slot or learns it is taken. A taken slot settles when a
-later listing folds the copy, which the model leaves to `ListParent`.
+In the model, listings get no fairness, so `CreateSettles` holds only through
+the `Expire` step and its hold bound: in that specification, a device whose
+listings never complete still posts once, and then either commits the slot or
+learns it is taken. A taken slot settles when a later listing folds the copy,
+which the model leaves to `ListParent`.
 
 The model covers the queued pass, not a system container made while signed
 in. That create is posted at once; if the slot is taken, the queued pass
 posts it once more before it records the refusal, so that rare race posts
-twice.
+twice. Production also differs from the model's `Expire` step in two ways: (1)
+`select_create_intent` lacks a wall-clock timeout fallback and waits until the
+parent lane's `checked_at` reaches the hold timestamp (never posting if
+listings never complete), while `rehome_local_container_intents` clears
+transient holds when re-homing onto a folded server root; and (2) for a
+pre-auth copy sitting directly under a kept account root,
+`promoteLocalSystemContainer` waits on `resolveAccountSystemContainer`
+(retrying failed listings with bounded backoff and no fixed timeout fallback).
 
 The configuration explores an account with and without the slot, and a local
 copy that arrives through `RootFold` as well as one that starts directly under

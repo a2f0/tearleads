@@ -179,14 +179,21 @@ models pending document-create adoption and fingerprint-bound login
 acknowledgments. See the [mapping and boundaries](./local-trust/UnacknowledgedInput.md).
 
 [`local-trust/ContainerCreateAdoption.tla`](./local-trust/ContainerCreateAdoption.tla)
-models adopting a listed pending container create and the move it owes. See
-the [mapping](./local-trust/ContainerCreateAdoption.md).
+models adopting a hydrated or conflicted pending container create through its
+verified epoch-1 lineage across local moves, peer moves, and peer permanent
+deletes (owed-move rebasing, `404` parent-lane crawl, unedited birth metadata
+cleanup vs. dormant retention of extra offline edits, and terminal
+foreign-create parking). See the
+[mapping](./local-trust/ContainerCreateAdoption.md).
 
 [`local-trust/DocumentCreateAdoption.tla`](./local-trust/DocumentCreateAdoption.tla)
 models a retried document create adopting its committed document after honest
 peers moved, deleted or linked it, rekeyed its folder, or moved it out of its
-author's reach: the device's own create settles, and a foreign one is never
-adopted. See the [mapping](./local-trust/DocumentCreateAdoption.md).
+author's reach — or after this device's own user moved the still-unsent
+document (`documents.create_target_container_ids` + peer-link-preserving
+placement replay): the device's own create settles, and a foreign collision
+parks terminally (`foreign_document_create`) so sibling creates keep draining.
+See the [mapping](./local-trust/DocumentCreateAdoption.md).
 
 [`local-trust/SystemSlotFold.tla`](./local-trust/SystemSlotFold.tla) models a
 queued device-first system-container create that sign-in or restore either

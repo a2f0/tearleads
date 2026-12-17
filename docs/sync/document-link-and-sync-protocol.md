@@ -78,7 +78,13 @@ id, so a seeded folder create matches hints for it the same way.
 
 A refused seed falls back once to the plain create, after which the row syncs
 normally. A lost response is adopted through
-`409 document_manifest_already_exists`. Adoption cannot tell whether the seed
+`409 document_manifest_already_exists` once the verified birth manifest matches
+this user, organization, and either the current target or a recorded prior
+create target in `documents.create_target_container_ids` (queueing a
+peer-link-preserving `document.placement` delta if the local folder moved, or
+terminally parking a proven foreign collision as `foreign_document_create`; see
+[TLP-04-R14](../protocol-specification/document-sync.md) and
+[edge case #34](./edge-cases/scenarios.md)). Adoption cannot tell whether the seed
 committed, so the row stays queued and syncs as an ordinary update. That sync
 encrypts the row again, so when the seed did commit, the reused id no longer
 matches the stored ciphertext and the server answers
@@ -286,8 +292,13 @@ missing or unknown code [fails closed](../glossary/access.md#fail-closed) as a t
 conflict.
 
 A stable-id document-create retry adopts the committed remote document only on
-`409 document_manifest_already_exists`. The same code and status are terminal
-for other callers; diagnostic `error` text never selects the adoption path.
+`409 document_manifest_already_exists`, after verifying the birth manifest's
+signer, organization, and birth container against the current or recorded prior
+create targets (`documents.create_target_container_ids`). Own-device moves
+before retry queue a peer-link-preserving `document.placement` delta, while
+foreign collisions park terminally as `foreign_document_create` without stalling
+sibling local writes. The same code and status are terminal for other callers;
+diagnostic `error` text never selects the adoption path.
 
 When an inline `containerRekeys[]` mutation encounters a stale principal-policy
 projection, `document_sync_state_stale` may carry at most 16 advisory
