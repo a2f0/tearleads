@@ -274,6 +274,8 @@ mod tests_sync_transport;
 #[cfg(test)]
 mod tests_sync_workflows;
 #[cfg(test)]
+mod tests_system_slot_fold;
+#[cfg(test)]
 mod tests_wave8b_runtime;
 #[cfg(test)]
 mod tests_workflows;

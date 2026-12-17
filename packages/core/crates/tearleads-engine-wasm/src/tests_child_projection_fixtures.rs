@@ -33,6 +33,7 @@ fn build_fixture_kek_entry(
     parent: Option<(&str, &ContainerFixture)>,
     kek: &[u8; 32],
     actor: &LiveActor,
+    extra_reader: Option<&LiveActor>,
 ) -> Value {
     let parent_keid = parent.map(|(_, p)| p.key_epoch_id.as_str());
     let key_epoch = build_container_key_epoch_json(
@@ -67,6 +68,15 @@ fn build_fixture_kek_entry(
         build_container_user_wrap(rng, key_epoch_id, manifest_hash, &actor.target, kek).unwrap();
     targets_vec.push(ut);
     wraps_vec.push(uw);
+    if let Some(reader) = extra_reader
+        && reader.author.signer_user_id != actor.author.signer_user_id
+    {
+        let (rw, _, rt) =
+            build_container_user_wrap(rng, key_epoch_id, manifest_hash, &reader.target, kek)
+                .unwrap();
+        targets_vec.push(rt);
+        wraps_vec.push(rw);
+    }
     let targets = Value::Array(targets_vec);
     json!({
         "containerId": container_id, "accessManifestHash": manifest_hash,
@@ -80,12 +90,38 @@ fn build_fixture_kek_entry(
     })
 }
 
+fn build_fixture_grants_and_heads(
+    actor: &LiveActor,
+    extra_reader: Option<&LiveActor>,
+) -> (Value, Vec<Value>) {
+    let mut user_heads = vec![actor.target.referenced_user_device_head_json()];
+    let mut direct_grants = vec![json!({
+        "subjectType": "user",
+        "subjectId": actor.author.signer_user_id,
+        "accessLevel": "admin",
+    })];
+    if let Some(reader) = extra_reader
+        && reader.author.signer_user_id != actor.author.signer_user_id
+    {
+        user_heads.push(reader.target.referenced_user_device_head_json());
+        direct_grants.push(json!({
+            "subjectType": "user",
+            "subjectId": reader.author.signer_user_id,
+            "accessLevel": "admin",
+        }));
+    }
+    (Value::Array(direct_grants), user_heads)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_container_fixture_impl(
     rng: &mut HostRng<'_, NativeCallbackHost>,
     org_id: &str,
     container_id: &str,
     parent: Option<(&str, &ContainerFixture)>,
+    system_slot: Option<&str>,
     actor: &LiveActor,
+    extra_reader: Option<&LiveActor>,
 ) -> ContainerFixture {
     let kek = if parent.is_some() {
         [0x6E_u8; 32]
@@ -95,22 +131,17 @@ fn build_container_fixture_impl(
     let pair = derive_container_kek_wrapping_key_pair(container_id, &kek).unwrap();
     let key_pk_b64 = encode_canonical_base64(&pair.public_key);
     let key_epoch_id = compute_container_kek_material_id(container_id, 1, &kek).unwrap();
-    let user_head = actor.target.referenced_user_device_head_json();
-    let direct_grants = json!([{
-        "subjectType": "user",
-        "subjectId": actor.author.signer_user_id,
-        "accessLevel": "admin",
-    }]);
+    let (direct_grants, user_heads) = build_fixture_grants_and_heads(actor, extra_reader);
     let parent_cid = parent.map(|(pid, _)| pid);
     let parent_mh = parent.map(|(_, p)| p.manifest_hash.as_str());
     let meta_doc_id = format!("meta-{container_id}");
     let ctr_body = json!({
         "eventType": "container.create",
         "parentContainerId": parent_cid, "parentManifestHash": parent_mh,
-        "metadataDocumentId": meta_doc_id, "systemSlot": Value::Null,
+        "metadataDocumentId": meta_doc_id, "systemSlot": system_slot,
         "containerKeyEpochId": key_epoch_id, "containerKeyPublicKey": key_pk_b64,
         "directGrants": direct_grants,
-        "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [user_head],
+        "referencedPrincipalHeads": [], "referencedUserDeviceHeads": user_heads,
     });
     let deps: Vec<String> = parent_mh.map(str::to_owned).into_iter().collect();
     let ctr_signed = sign_access_event(
@@ -137,10 +168,10 @@ fn build_container_fixture_impl(
         "version": 1, "containerId": container_id, "organizationId": org_id, "epoch": 1,
         "previousManifestHash": Value::Null, "eventHash": ctr_signed.event_hash,
         "parentContainerId": parent_cid, "parentManifestHash": parent_mh,
-        "metadataDocumentId": meta_doc_id, "systemSlot": Value::Null,
+        "metadataDocumentId": meta_doc_id, "systemSlot": system_slot,
         "containerKeyEpochId": key_epoch_id, "containerKeyPublicKey": key_pk_b64,
         "directGrants": direct_grants,
-        "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [user_head],
+        "referencedPrincipalHeads": [], "referencedUserDeviceHeads": user_heads,
     }))
     .unwrap();
     let ctr_kek = build_fixture_kek_entry(
@@ -152,6 +183,7 @@ fn build_container_fixture_impl(
         parent,
         &kek,
         actor,
+        extra_reader,
     );
     let bundle = json!({
         "event": { "body": ctr_body, "event": ctr_signed.event, "eventHash": ctr_signed.event_hash },
@@ -185,7 +217,61 @@ pub(crate) fn build_container_fixture(
     container_id: &str,
     actor: &LiveActor,
 ) -> ContainerFixture {
-    build_container_fixture_impl(rng, org_id, container_id, None, actor)
+    build_container_fixture_impl(rng, org_id, container_id, None, None, actor, None)
+}
+
+fn wrap_parent_child_projection_batch(
+    org_id: &str,
+    parent: &ContainerFixture,
+    child: &ContainerFixture,
+    child_id: &str,
+) -> Value {
+    let mut bundles_map = serde_json::Map::new();
+    bundles_map.insert(
+        parent.manifest_hash.clone(),
+        to_served_access_manifest_bundle(&parent.bundle).unwrap(),
+    );
+    bundles_map.insert(
+        child.manifest_hash.clone(),
+        to_served_access_manifest_bundle(&child.bundle).unwrap(),
+    );
+    let mut policy_by_org = serde_json::Map::new();
+    policy_by_org.insert(org_id.to_owned(), json!({ "organizationPayloads": [] }));
+    json!({
+        "bundles": bundles_map, "omittedBundles": [], "policyEvidenceByOrganization": policy_by_org,
+        "results": [{ "containerId": child_id, "projection": child.proj_wire }],
+    })
+}
+
+pub(crate) fn build_system_child_projection_batch(
+    host: &NativeCallbackHost,
+    org_id: &str,
+    root_id: &str,
+    child_id: &str,
+    system_slot: &str,
+    root_actor: &LiveActor,
+    child_actor: &LiveActor,
+) -> Value {
+    let mut rng = HostRng::new(host);
+    let root = build_container_fixture_impl(
+        &mut rng,
+        org_id,
+        root_id,
+        None,
+        None,
+        root_actor,
+        Some(child_actor),
+    );
+    let child = build_container_fixture_impl(
+        &mut rng,
+        org_id,
+        child_id,
+        Some((root_id, &root)),
+        Some(system_slot),
+        child_actor,
+        Some(root_actor),
+    );
+    wrap_parent_child_projection_batch(org_id, &root, &child, child_id)
 }
 
 pub(crate) fn build_adopted_child_projection_batch(
@@ -202,23 +288,11 @@ pub(crate) fn build_adopted_child_projection_batch(
         org_id,
         child_id,
         Some((parent_id, &parent)),
+        None,
         actor,
+        None,
     );
-    let mut bundles_map = serde_json::Map::new();
-    bundles_map.insert(
-        parent.manifest_hash.clone(),
-        to_served_access_manifest_bundle(&parent.bundle).unwrap(),
-    );
-    bundles_map.insert(
-        child.manifest_hash.clone(),
-        to_served_access_manifest_bundle(&child.bundle).unwrap(),
-    );
-    let mut policy_by_org = serde_json::Map::new();
-    policy_by_org.insert(org_id.to_owned(), json!({ "organizationPayloads": [] }));
-    let ctr_batch = json!({
-        "bundles": bundles_map, "omittedBundles": [], "policyEvidenceByOrganization": policy_by_org,
-        "results": [{ "containerId": child_id, "projection": child.proj_wire }],
-    });
+    let ctr_batch = wrap_parent_child_projection_batch(org_id, &parent, &child, child_id);
     let doc_batch = build_doc_projection_for_container(
         &mut rng,
         org_id,

@@ -36,4 +36,12 @@ export const SYSTEM_SLOT_FOLD_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "liveness", name: "CreateSettles" },
     why: "A held create must post once its hold expires, or a device whose listings never complete waits forever (no-brick).",
   },
+  {
+    id: "system-slot-fold-skips-kept-root-copy",
+    module: MODULE,
+    config: CONFIG,
+    constants: { FoldUnderAccountRoot: "FALSE" },
+    expect: { kind: "invariant", name: "AccountTwinFoldsOnListing" },
+    why: "A pre-auth system-container copy sitting directly under a kept account root must fold when the account's twin is listed (#3954).",
+  },
 ];
