@@ -117,6 +117,19 @@ pub(crate) fn require_non_empty<'a>(
     Ok(value)
 }
 
+/// Validates that a required optional Protobuf string field is present and non-empty.
+pub(crate) fn require_opt_non_empty<'a>(
+    value: Option<&'a str>,
+    field: &str,
+) -> Result<&'a str, EngineProtoError> {
+    match value {
+        Some(s) if !s.is_empty() => Ok(s),
+        _ => Err(EngineProtoError::invalid_argument(format!(
+            "missing required non-empty string field '{field}'"
+        ))),
+    }
+}
+
 /// Validates an optional positive integer limit, clamping to `max`.
 pub(crate) fn validate_opt_limit(
     value: Option<u32>,

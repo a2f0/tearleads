@@ -5,6 +5,7 @@ import type {
 } from "./engineProtoClients";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import {
+  buildRemoteRootAdminRequest,
   buildSeedLocalContinuityRequest,
   buildSeedLocalSyncRefusalsRequest,
   buildSeedVerifyLocalRequest,
@@ -67,9 +68,8 @@ export function createRemoteProtoMethods(
     },
     remoteRootAdmin(input) {
       return requireProtoSyncStatus(
-        clients.remote.remoteRootAdmin({
-          paramsJson: JSON.stringify(input),
-        }).status,
+        clients.remote.remoteRootAdmin(buildRemoteRootAdminRequest(input))
+          .status,
         "RemoteRootAdmin",
         "EngineRemoteWorkflowService",
       );
@@ -150,9 +150,9 @@ export function createAsyncRemoteProtoMethods(
       );
     },
     async remoteRootAdmin(input) {
-      const res = await clients.remote.remoteRootAdmin({
-        paramsJson: JSON.stringify(input),
-      });
+      const res = await clients.remote.remoteRootAdmin(
+        buildRemoteRootAdminRequest(input),
+      );
       return requireProtoSyncStatus(
         res.status,
         "RemoteRootAdmin",

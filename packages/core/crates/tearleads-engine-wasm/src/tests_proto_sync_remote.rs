@@ -10,8 +10,8 @@ use tearleads_proto::engine::v1::{
     FavoritesSliceParams, GetSliceSnapshotRequest, GetSliceSnapshotResponse, GetSyncStatusRequest,
     GetSyncStatusResponse, InstallBlobKeyRequest, InstallBlobKeyResponse, OrgManagerSliceParams,
     RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse, RemoteContainerMutationRequest,
-    RemoteOrgWorkflowRequest, RemoteRootAdminRequest, RemoteRootAdminResponse, RuntimeSliceParams,
-    SaveDocumentRequest, SaveDocumentResponse, SeedLocalSyncRefusalsRequest,
+    RemoteOrgWorkflowRequest, RemoteRootAdminRequest, RemoteRootAdminResponse, RootAdminOperation,
+    RuntimeSliceParams, SaveDocumentRequest, SaveDocumentResponse, SeedLocalSyncRefusalsRequest,
     SeedLocalSyncRefusalsResponse, SyncAuthorCredentials, SyncDeliverHttpErrorRequest,
     SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse,
     SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse, SyncHttpHeader, SyncInitRequest,
@@ -25,8 +25,8 @@ use tearleads_proto::engine::v1::{
     SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncRequest,
     SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest, SyncRequestCrawlResponse,
     SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse, SyncSetOnlineRequest,
-    SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse, SyncStepRequest,
-    SyncStepResponse, SystemMonitorSliceParams, TakeRemoteWorkflowResultRequest,
+    SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse, SyncStatus,
+    SyncStepRequest, SyncStepResponse, SystemMonitorSliceParams, TakeRemoteWorkflowResultRequest,
     TakeRemoteWorkflowResultResponse, UnwrapContainerKeksRequest, get_slice_snapshot_request,
     get_slice_snapshot_response, host_effect,
 };
@@ -48,7 +48,7 @@ fn remote_rpc(name: &str) -> String {
     format!("tearleads.engine.v1.EngineRemoteWorkflowService/{name}")
 }
 
-fn init_authed_sync(h: &mut ProtoHarness) -> TestRes<()> {
+pub(crate) fn init_authed_sync(h: &mut ProtoHarness) -> TestRes<()> {
     let init: SyncInitResponse = h.call(
         &sync_rpc("SyncInit"),
         &SyncInitRequest {
@@ -393,6 +393,13 @@ fn sync_service_workflow_queries_and_unwrap_validation() -> TestRes<()> {
     Ok(())
 }
 
+pub(crate) fn find_send_http_request_id(status: Option<&SyncStatus>) -> Option<u64> {
+    status?.effects.iter().find_map(|e| match &e.effect {
+        Some(host_effect::Effect::SendHttp(h_eff)) => Some(h_eff.request_id),
+        _ => None,
+    })
+}
+
 #[test]
 fn remote_service_workflows_claim_and_seed_refusals() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
@@ -404,15 +411,7 @@ fn remote_service_workflows_claim_and_seed_refusals() -> TestRes<()> {
             params_json: json!({ "operation": "twoFactorStatus" }).to_string(),
         },
     )?;
-    let http_req = auth
-        .status
-        .as_ref()
-        .and_then(|s| {
-            s.effects.iter().find_map(|e| match &e.effect {
-                Some(host_effect::Effect::SendHttp(h_eff)) => Some(h_eff.request_id),
-                _ => None,
-            })
-        })
+    let http_req = find_send_http_request_id(auth.status.as_ref())
         .ok_or("expected SendHttp effect for twoFactorStatus")?;
     let _: SyncDeliverHttpErrorResponse = h.call(
         &sync_rpc("SyncDeliverHttpError"),
@@ -423,12 +422,10 @@ fn remote_service_workflows_claim_and_seed_refusals() -> TestRes<()> {
         },
     )?;
 
-    let root: RemoteRootAdminResponse = h.call(
-        &remote_rpc("RemoteRootAdmin"),
-        &RemoteRootAdminRequest {
-            params_json: json!({ "operation": "listJobs", "isRoot": true }).to_string(),
-        },
-    )?;
+    let mut root_req = RemoteRootAdminRequest::default();
+    root_req.is_root = true;
+    root_req.operation = RootAdminOperation::ListJobs.into();
+    let root: RemoteRootAdminResponse = h.call(&remote_rpc("RemoteRootAdmin"), &root_req)?;
     assert!(
         root.status
             .as_ref()

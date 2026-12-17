@@ -199,7 +199,11 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
     trustDomain: "api.example",
   });
   expect(recorded?.code).toBe("test_incident");
+  expect(recorded?.evidenceHashes).toEqual({ digest: "sha256:1234" });
   expect(engine.listSecurityIncidents(10)).toHaveLength(1);
+  expect(engine.listSecurityIncidents(10)[0]?.evidenceHashes).toEqual({
+    digest: "sha256:1234",
+  });
   expect(engine.getDeviceEnrollment("api.example", "user-grace")).toBeNull();
 
   const usage = engine.measureOrgDeviceDataUsage("org-qo");

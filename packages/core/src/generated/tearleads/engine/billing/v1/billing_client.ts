@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { ResolveBillingViewResponse } from "./billing_pb";
-import { ResolveBillingViewRequestSchema, ResolveBillingViewResponseSchema } from "./billing_pb";
+import type { RemoteBillingWorkflowResponse, RemoteRootBillingAdminResponse, ResolveBillingViewResponse } from "./billing_pb";
+import { RemoteBillingWorkflowRequestSchema, RemoteBillingWorkflowResponseSchema, RemoteRootBillingAdminRequestSchema, RemoteRootBillingAdminResponseSchema, ResolveBillingViewRequestSchema, ResolveBillingViewResponseSchema } from "./billing_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../../rpc";
 
@@ -17,6 +17,8 @@ import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../
  */
 export interface EngineBillingServiceClient {
   readonly resolveBillingView: (request?: MessageInitShape<typeof ResolveBillingViewRequestSchema>) => ResolveBillingViewResponse;
+  readonly remoteBillingWorkflow: (request?: MessageInitShape<typeof RemoteBillingWorkflowRequestSchema>) => RemoteBillingWorkflowResponse;
+  readonly remoteRootBillingAdmin: (request?: MessageInitShape<typeof RemoteRootBillingAdminRequestSchema>) => RemoteRootBillingAdminResponse;
 }
 
 export function createEngineBillingServiceClient(transport: CoreWasmTransport): EngineBillingServiceClient {
@@ -24,6 +26,21 @@ export function createEngineBillingServiceClient(transport: CoreWasmTransport): 
     resolveBillingView(request) {
       assertWellFormedString("billing.organization id", request?.billing?.organizationId);
       return callCoreRpc(transport, "tearleads.engine.billing.v1.EngineBillingService/ResolveBillingView", ResolveBillingViewRequestSchema, ResolveBillingViewResponseSchema, request);
+    },
+    remoteBillingWorkflow(request) {
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("price id", request?.priceId);
+      assertWellFormedString("return url", request?.returnUrl);
+      assertWellFormedString("now iso", request?.nowIso);
+      assertWellFormedString("claim token", request?.claimToken);
+      return callCoreRpc(transport, "tearleads.engine.billing.v1.EngineBillingService/RemoteBillingWorkflow", RemoteBillingWorkflowRequestSchema, RemoteBillingWorkflowResponseSchema, request);
+    },
+    remoteRootBillingAdmin(request) {
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("cursor", request?.cursor);
+      assertWellFormedString("now iso", request?.nowIso);
+      assertWellFormedString("claim token", request?.claimToken);
+      return callCoreRpc(transport, "tearleads.engine.billing.v1.EngineBillingService/RemoteRootBillingAdmin", RemoteRootBillingAdminRequestSchema, RemoteRootBillingAdminResponseSchema, request);
     },
   };
 }
@@ -37,6 +54,8 @@ export function createEngineBillingServiceClient(transport: CoreWasmTransport): 
  */
 export interface AsyncEngineBillingServiceClient {
   readonly resolveBillingView: (request?: MessageInitShape<typeof ResolveBillingViewRequestSchema>) => Promise<ResolveBillingViewResponse>;
+  readonly remoteBillingWorkflow: (request?: MessageInitShape<typeof RemoteBillingWorkflowRequestSchema>) => Promise<RemoteBillingWorkflowResponse>;
+  readonly remoteRootBillingAdmin: (request?: MessageInitShape<typeof RemoteRootBillingAdminRequestSchema>) => Promise<RemoteRootBillingAdminResponse>;
 }
 
 export function createAsyncEngineBillingServiceClient(transport: CoreAsyncTransport): AsyncEngineBillingServiceClient {
@@ -44,6 +63,21 @@ export function createAsyncEngineBillingServiceClient(transport: CoreAsyncTransp
     async resolveBillingView(request) {
       assertWellFormedString("billing.organization id", request?.billing?.organizationId);
       return callCoreRpcAsync(transport, "tearleads.engine.billing.v1.EngineBillingService/ResolveBillingView", ResolveBillingViewRequestSchema, ResolveBillingViewResponseSchema, request);
+    },
+    async remoteBillingWorkflow(request) {
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("price id", request?.priceId);
+      assertWellFormedString("return url", request?.returnUrl);
+      assertWellFormedString("now iso", request?.nowIso);
+      assertWellFormedString("claim token", request?.claimToken);
+      return callCoreRpcAsync(transport, "tearleads.engine.billing.v1.EngineBillingService/RemoteBillingWorkflow", RemoteBillingWorkflowRequestSchema, RemoteBillingWorkflowResponseSchema, request);
+    },
+    async remoteRootBillingAdmin(request) {
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("cursor", request?.cursor);
+      assertWellFormedString("now iso", request?.nowIso);
+      assertWellFormedString("claim token", request?.claimToken);
+      return callCoreRpcAsync(transport, "tearleads.engine.billing.v1.EngineBillingService/RemoteRootBillingAdmin", RemoteRootBillingAdminRequestSchema, RemoteRootBillingAdminResponseSchema, request);
     },
   };
 }

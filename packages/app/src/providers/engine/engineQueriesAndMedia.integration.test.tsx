@@ -412,7 +412,7 @@ test("pending writes, recovery summary, favorites projection, security incidents
     const incident = mapEngineSecurityIncident({
       code: "signature_mismatch",
       detectedAt: "2026-01-01T00:00:00Z",
-      evidenceHashesJson: JSON.stringify({ hash: "abc" }),
+      evidenceHashes: { hash: "abc" },
       id: "inc-1",
       lastDetectedAt: "2026-01-02T00:00:00Z",
       objectId: "doc-1",

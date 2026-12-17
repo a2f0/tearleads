@@ -380,7 +380,7 @@ export interface EngineWasmSyncMethods {
     input: EngineRemoteAuthWorkflowInput,
   ): EngineWasmSyncStatus;
   /**
-   * Runs a step-driven organization admin/billing/usage/read-model/policy-journal
+   * Runs a step-driven organization admin/usage/read-model/policy-journal
    * workflow over the shared single in-flight HTTP slot (`pendingHttpRequestId`);
    * rejects with `[sync_http_busy]` while occupied so callers retry once idle.
    */

@@ -81,6 +81,50 @@ fn deliver_json(
     )
 }
 
+#[cfg(feature = "billing")]
+fn start_stripe_checkout_proto(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    claim_token: &str,
+) -> u64 {
+    use tearleads_proto::Message as _;
+    use tearleads_proto::engine::billing::v1::{
+        BillingWorkflowAction, RemoteBillingWorkflowRequest, RemoteBillingWorkflowResponse,
+    };
+    use tearleads_proto::engine::v1::host_effect;
+    use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
+
+    let mut req = RemoteBillingWorkflowRequest::default();
+    req.organization_id = "org-b1".to_owned();
+    req.action = BillingWorkflowAction::CreateStripeCheckout.into();
+    req.price_id = Some("price_pro".to_owned());
+    req.claim_token = Some(claim_token.to_owned());
+    let envelope = RpcRequest {
+        method: "tearleads.engine.billing.v1.EngineBillingService/RemoteBillingWorkflow".to_owned(),
+        payload: req.encode_to_vec(),
+    };
+    let resp_bytes = crate::proto_dispatch::dispatch_engine_proto_with_state(
+        host,
+        state,
+        &envelope.encode_to_vec(),
+    );
+    let rpc_resp = RpcResponse::decode(resp_bytes.as_slice()).unwrap();
+    let Some(rpc_response::Result::Payload(ref payload)) = rpc_resp.result else {
+        panic!("expected RemoteBillingWorkflow payload, got {rpc_resp:?}");
+    };
+    let billing_resp = RemoteBillingWorkflowResponse::decode(payload.as_slice()).unwrap();
+    billing_resp
+        .status
+        .unwrap()
+        .effects
+        .iter()
+        .find_map(|e| match &e.effect {
+            Some(host_effect::Effect::SendHttp(h_eff)) => Some(h_eff.request_id),
+            _ => None,
+        })
+        .expect("expected SendHttp effect")
+}
+
 #[test]
 fn stripe_checkout_and_container_kek_redact_secrets_and_flag_logout() {
     let (host, mut state) = setup_authed_sync();
@@ -88,19 +132,7 @@ fn stripe_checkout_and_container_kek_redact_secrets_and_flag_logout() {
     #[cfg(feature = "billing")]
     {
         let checkout_claim = "stripe-claim-token-0123456789abcdef";
-        let co_start = call_ok(
-            &host,
-            &mut state,
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "billing",
-                "action": "createStripeCheckout",
-                "organizationId": "org-b1",
-                "priceId": "price_pro",
-                "claimToken": checkout_claim,
-            }),
-        );
-        let co_id = first_send_http_id(&co_start);
+        let co_id = start_stripe_checkout_proto(&host, &mut state, checkout_claim);
         let co_done = deliver_json(
             &host,
             &mut state,
@@ -179,19 +211,7 @@ fn stash_sensitive_result_for_alice(
 ) -> u64 {
     #[cfg(feature = "billing")]
     {
-        let start = call_ok(
-            host,
-            state,
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "billing",
-                "action": "createStripeCheckout",
-                "organizationId": "org-b1",
-                "priceId": "price_pro",
-                "claimToken": claim_token,
-            }),
-        );
-        let id = first_send_http_id(&start);
+        let id = start_stripe_checkout_proto(host, state, claim_token);
         let _ = deliver_json(
             host,
             state,

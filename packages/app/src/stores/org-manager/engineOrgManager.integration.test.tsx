@@ -22,9 +22,9 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
   dataUsage: {
     blobByteLength: 1024,
     blobCount: 2,
-    categoryBreakdownJson: JSON.stringify([
+    categoryBreakdown: [
       { byteLength: 512, category: "user", documentCount: 3, updateCount: 7 },
-    ]),
+    ],
     documentByteLength: 512,
     documentCount: 3,
     documentUpdateCount: 7,

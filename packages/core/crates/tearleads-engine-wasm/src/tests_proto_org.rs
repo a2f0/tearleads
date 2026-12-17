@@ -215,6 +215,13 @@ fn org_service_incidents_enrollment_and_usage() -> TestRes<()> {
     )?;
     assert_eq!(listed_inc.incidents.len(), 1);
     assert_eq!(listed_inc.incidents[0].occurrence_count, 2);
+    assert_eq!(
+        listed_inc.incidents[0]
+            .evidence_hashes
+            .get("head")
+            .map(String::as_str),
+        Some("sha256:abc")
+    );
 
     h.expect_err(
         &org_rpc("RecordSecurityIncident"),

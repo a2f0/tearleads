@@ -1,4 +1,8 @@
 import type {
+  EngineRemoteBillingWorkflowInput,
+  EngineRemoteRootBillingAdminInput,
+} from "@tearleads/core/engine-billing";
+import type {
   EngineAbandonPolicyJournalInput,
   EngineBackupStreamAbortResult,
   EngineBackupStreamAppendChunkResult,
@@ -150,6 +154,16 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly id: number;
       readonly method: "remoteRootAdmin";
       readonly input: EngineRemoteRootAdminInput;
+    }
+  | {
+      readonly id: number;
+      readonly method: "remoteBillingWorkflow";
+      readonly input: EngineRemoteBillingWorkflowInput;
+    }
+  | {
+      readonly id: number;
+      readonly method: "remoteRootBillingAdmin";
+      readonly input: EngineRemoteRootBillingAdminInput;
     }
   | {
       readonly id: number;

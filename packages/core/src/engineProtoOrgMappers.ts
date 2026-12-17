@@ -12,7 +12,10 @@ import type {
 } from "./engineCommandTypes";
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
 import { encodeWellFormedStringMap } from "./engineProtoDocumentShared";
-import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
+import {
+  decodeCanonicalBase64Bytes,
+  decodeUsageCategory,
+} from "./engineProtoOrgJournalMappers";
 import type {
   EngineIdentityAccountBindingResult,
   EngineLocalOrganizationSummary,
@@ -124,7 +127,12 @@ function mapOrgDataUsage(u: OrgDataUsageSummary): EngineOrgDataUsageSummary {
   return {
     blobByteLength: Number(u.blobByteLength),
     blobCount: Number(u.blobCount),
-    categoryBreakdownJson: u.categoryBreakdownJson,
+    categoryBreakdown: u.categoryBreakdown.map((b) => ({
+      byteLength: Number(b.byteLength),
+      category: decodeUsageCategory(b.category),
+      documentCount: Number(b.documentCount),
+      updateCount: Number(b.updateCount),
+    })),
     documentByteLength: Number(u.documentByteLength),
     documentCount: Number(u.documentCount),
     documentUpdateCount: Number(u.documentUpdateCount),
@@ -270,7 +278,7 @@ export function mapSecurityIncident(
   return {
     code: i.code,
     detectedAt: i.detectedAt,
-    evidenceHashesJson: i.evidenceHashesJson,
+    evidenceHashes: { ...i.evidenceHashes },
     id: i.id,
     lastDetectedAt: i.lastDetectedAt,
     objectId: i.objectId ?? null,

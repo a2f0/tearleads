@@ -28,7 +28,6 @@ import type {
   OrganizationGroupSummary,
   OrganizationUserDetail,
 } from "../../client";
-import { isPlainRecord, readRecordField } from "../engineRemoteWorkflow";
 
 function parseStoredLeaveRequest(
   raw: string | null,
@@ -353,49 +352,24 @@ export function projectEngineUserDetail(
   };
 }
 
-function parseCategoryBreakdownEntry(
-  item: unknown,
-): OrganizationDocumentUsageCategoryBreakdown | null {
-  if (!isPlainRecord(item)) return null;
-  const rawCategory = readRecordField(item, "category");
-  const category = ORGANIZATION_DOCUMENT_USAGE_CATEGORIES.find(
-    (entry) => entry === rawCategory,
-  );
-  if (!category) {
-    return null;
-  }
-  const byteLength = readRecordField(item, "byteLength");
-  const documentCount = readRecordField(item, "documentCount");
-  const updateCount = readRecordField(item, "updateCount");
-  return {
-    byteLength: typeof byteLength === "number" ? byteLength : 0,
-    category,
-    documentCount: typeof documentCount === "number" ? documentCount : 0,
-    updateCount: typeof updateCount === "number" ? updateCount : 0,
-  };
-}
-
-function parseCategoryBreakdown(
+function normalizeCategoryBreakdown(
   summary: EngineOrgDataUsageSummary,
 ): OrganizationDocumentUsageCategoryBreakdown[] {
-  const parsedByCategory = new Map<
+  const byCategory = new Map<
     OrganizationDocumentUsageCategory,
     OrganizationDocumentUsageCategoryBreakdown
   >();
-  try {
-    const raw: unknown = JSON.parse(summary.categoryBreakdownJson);
-    if (Array.isArray(raw)) {
-      for (const item of raw) {
-        const entry = parseCategoryBreakdownEntry(item);
-        if (entry) parsedByCategory.set(entry.category, entry);
-      }
-    }
-  } catch {
-    // Fall back to zeroed categories below.
+  for (const item of summary.categoryBreakdown) {
+    byCategory.set(item.category, {
+      byteLength: item.byteLength,
+      category: item.category,
+      documentCount: item.documentCount,
+      updateCount: item.updateCount,
+    });
   }
   return ORGANIZATION_DOCUMENT_USAGE_CATEGORIES.map(
     (category) =>
-      parsedByCategory.get(category) ?? {
+      byCategory.get(category) ?? {
         byteLength: 0,
         category,
         documentCount: 0,
@@ -415,7 +389,7 @@ export function projectEngineDataUsage(
       byteLength: usage.blobByteLength,
     },
     documents: {
-      breakdown: parseCategoryBreakdown(usage),
+      breakdown: normalizeCategoryBreakdown(usage),
       byteLength: usage.documentByteLength,
       documentCount: usage.documentCount,
       updateCount: usage.documentUpdateCount,

@@ -104,6 +104,12 @@ export function dirtySlicesForRustCommand(
   command: CoLocatedRustEngineCommand,
   payload?: CoLocatedRustEngineResultPayload,
 ): ReadonlyArray<string> {
+  if (command.method === "remoteBillingWorkflow") {
+    return dirtyEngineSlicesForMethod("remoteOrgWorkflow");
+  }
+  if (command.method === "remoteRootBillingAdmin") {
+    return dirtyEngineSlicesForMethod("remoteRootAdmin");
+  }
   return dirtyEngineSlicesForMethod(
     command.method,
     extractDirtySliceHints(command, payload),

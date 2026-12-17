@@ -1,4 +1,4 @@
-import type { EngineRemoteOrgWorkflowInput } from "@tearleads/core/engine-wasm";
+import type { EngineRemoteBillingWorkflowInput } from "@tearleads/core/engine-billing";
 import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import {
   OrganizationBillingHistoryResponseSchema,
@@ -23,7 +23,7 @@ import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
   readRecordField,
-  runEngineRemoteOrgWorkflow,
+  runEngineRemoteBillingWorkflow,
 } from "../engineRemoteWorkflow";
 
 export interface EngineBillingSessionContext {
@@ -35,11 +35,6 @@ type BillingErrorWithCode = Error & {
   readonly code?: string;
   readonly status?: number | null;
 };
-
-type EngineBillingWorkflowInput = Extract<
-  EngineRemoteOrgWorkflowInput,
-  { readonly operation: "billing" }
->;
 
 function rethrowBillingError(error: unknown): never {
   if (error instanceof EngineRemoteWorkflowError) {
@@ -57,7 +52,7 @@ function rethrowBillingError(error: unknown): never {
 
 async function runBillingWorkflow<T>(
   client: EngineClient,
-  input: EngineBillingWorkflowInput,
+  input: EngineRemoteBillingWorkflowInput,
   parse: (data: Readonly<Record<string, unknown>>) => T,
   session?: EngineBillingSessionContext,
 ): Promise<T> {
@@ -69,7 +64,7 @@ async function runBillingWorkflow<T>(
         session.tearleads,
       );
     }
-    return parse(await runEngineRemoteOrgWorkflow(client, input));
+    return parse(await runEngineRemoteBillingWorkflow(client, input));
   } catch (error: unknown) {
     rethrowBillingError(error);
   }
@@ -91,7 +86,7 @@ export function loadEngineBilling(
 ): Promise<OrganizationBilling | null> {
   return runBillingWorkflow(
     client,
-    { action: "getStatus", operation: "billing", organizationId },
+    { action: "getStatus", organizationId },
     parseBillingStatusPayload,
     session,
   );
@@ -104,7 +99,7 @@ export function startEngineTrial(
 ): Promise<OrganizationBilling | null> {
   return runBillingWorkflow(
     client,
-    { action: "startTrial", operation: "billing", organizationId },
+    { action: "startTrial", organizationId },
     parseBillingStatusPayload,
     session,
   );
@@ -116,7 +111,7 @@ export function loadEngineBillingHistory(
 ): Promise<OrganizationBillingHistory | null> {
   return runBillingWorkflow(
     client,
-    { action: "getHistory", operation: "billing", organizationId },
+    { action: "getHistory", organizationId },
     (data) => {
       const parsed = OrganizationBillingHistoryResponseSchema.safeParse(data);
       return parsed.success ? parsed.data : null;
@@ -130,7 +125,7 @@ export function loadEngineBillingManagementUrl(
 ): Promise<OrganizationBillingManagementUrl | null> {
   return runBillingWorkflow(
     client,
-    { action: "getManagementUrl", operation: "billing", organizationId },
+    { action: "getManagementUrl", organizationId },
     (data) => {
       const managementUrl = readRecordField(data, "managementUrl");
       return {
@@ -149,7 +144,6 @@ export function checkEngineNativePurchaseEligibility(
     client,
     {
       action: "checkNativeEligibility",
-      operation: "billing",
       organizationId,
       store,
     },
@@ -177,7 +171,6 @@ export function claimEngineNativeSubscription(
     client,
     {
       action: "claimNativeSubscription",
-      operation: "billing",
       organizationId,
       store,
     },
@@ -191,7 +184,7 @@ export function loadEngineStripeCheckoutOptions(
 ): Promise<StripeCheckoutOptionsResponse | null> {
   return runBillingWorkflow(
     client,
-    { action: "getStripeOptions", operation: "billing", organizationId },
+    { action: "getStripeOptions", organizationId },
     (data) => {
       const parsed = StripeCheckoutOptionsResponseSchema.safeParse(data);
       return parsed.success ? parsed.data : null;
@@ -212,7 +205,6 @@ export function createEngineStripeCheckout(
     {
       action: "createStripeCheckout",
       claimToken: generateEngineClaimToken(),
-      operation: "billing",
       organizationId,
       priceId,
     },
@@ -240,7 +232,6 @@ export function createEngineStripeCheckoutSession(
     client,
     {
       action: "createStripeCheckoutSession",
-      operation: "billing",
       organizationId,
       priceId,
       returnUrl,
@@ -260,7 +251,6 @@ export function cancelEngineStripeSubscription(
     client,
     {
       action: "cancelStripeSubscription",
-      operation: "billing",
       organizationId,
     },
     (data) => {
@@ -282,7 +272,6 @@ export async function changeEngineStripePlan(
       {
         action: "changeStripePlan",
         currentSeatCount,
-        operation: "billing",
         organizationId,
         priceId,
       },

@@ -32,24 +32,6 @@ const OBJECT_KIND_MAP: ReadonlyMap<string, SecurityIncidentObjectKind> =
     ["unknown", "unknown"],
   ]);
 
-function parseEvidenceHashes(json: string): Readonly<Record<string, string>> {
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return {};
-    }
-    const result: Record<string, string> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (typeof value === "string") {
-        result[key] = value;
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
 export function mapEngineSecurityIncident(
   incident: EngineSecurityIncidentSummary,
 ): SecurityIncident {
@@ -59,17 +41,9 @@ export function mapEngineSecurityIncident(
     ? incident.code
     : "unrecognized_verification_code";
   return {
+    ...incident,
     code,
-    detectedAt: incident.detectedAt,
-    evidenceHashes: parseEvidenceHashes(incident.evidenceHashesJson),
-    id: incident.id,
-    lastDetectedAt: incident.lastDetectedAt,
-    objectId: incident.objectId,
     objectKind,
-    occurrenceCount: incident.occurrenceCount,
-    operation: incident.operation,
-    organizationId: incident.organizationId,
-    trustDomain: incident.trustDomain,
   };
 }
 

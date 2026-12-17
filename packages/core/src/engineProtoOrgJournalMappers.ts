@@ -49,7 +49,7 @@ export function decodeCanonicalBase64Bytes(
   return decoded;
 }
 
-function decodeUsageCategory(
+export function decodeUsageCategory(
   category: OrgDeviceDocumentUsageCategory,
 ): EngineOrgDeviceDocumentUsageBreakdown["category"] {
   switch (category) {

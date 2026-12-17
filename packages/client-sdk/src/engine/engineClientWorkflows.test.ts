@@ -9,10 +9,30 @@ import {
   createDirectEngineTransport,
   createEngineClient,
   createRemoteEngineTransport,
+  type EngineClientCommandResult,
   type EngineWasmSyncStatus,
 } from "./index";
 
 const hasNative = isNativeLibraryAvailable();
+
+function findSendHttpRequestId(
+  result: EngineClientCommandResult,
+): number | undefined {
+  return result.kind === "syncStatus"
+    ? result.status.effects.find((e) => e.type === "sendHttp")?.requestId
+    : undefined;
+}
+
+function expectRootAccessDenied(result: EngineClientCommandResult): void {
+  expect(result.kind).toBe("syncStatus");
+  if (result.kind === "syncStatus") {
+    expect(result.status.lastWorkflowResult).toMatchObject({
+      errorCode: "root_access_required",
+      ok: false,
+      status: 403,
+    });
+  }
+}
 
 async function waitFor<T>(
   predicate: () => T | undefined,
@@ -67,7 +87,11 @@ describe.if(hasNative)(
             }
           : url.endsWith("/auth/two-factor/recovery-codes")
             ? { recoveryCodes: ["REC-ALPHA", "REC-BETA"] }
-            : { generatedAt: "2026-04-01T00:00:00.000Z", jobs: [] };
+            : url.endsWith("/billing/management-url")
+              ? { managementUrl: "https://stripe.test/portal" }
+              : url.includes("/root/reports/revenuecat-events")
+                ? { events: [], nextCursor: null }
+                : { generatedAt: "2026-04-01T00:00:00.000Z", jobs: [] };
         return new Response(JSON.stringify(body), {
           headers: { "content-type": "application/json" },
           status: 200,
@@ -209,11 +233,7 @@ describe.if(hasNative)(
           input: { operation: "listSessions" },
           method: "remoteAuthWorkflow",
         });
-        const sessWfId =
-          sessStart.kind === "syncStatus"
-            ? sessStart.status.effects.find((e) => e.type === "sendHttp")
-                ?.requestId
-            : undefined;
+        const sessWfId = findSendHttpRequestId(sessStart);
         const sessionsDone = await waitFor(() =>
           statuses.find((s) => s.lastWorkflowResult?.requestId === sessWfId),
         );
@@ -231,11 +251,7 @@ describe.if(hasNative)(
           },
           method: "remoteAuthWorkflow",
         });
-        const regenWfId =
-          regenStart.kind === "syncStatus"
-            ? regenStart.status.effects.find((e) => e.type === "sendHttp")
-                ?.requestId
-            : undefined;
+        const regenWfId = findSendHttpRequestId(regenStart);
         if (typeof regenWfId !== "number") {
           throw new Error("Expected numeric workflow id for recovery codes");
         }
@@ -275,18 +291,60 @@ describe.if(hasNative)(
           },
         });
 
-        const rootDenied = await srcClient.dispatch({
-          input: { isRoot: false, operation: "listJobs" },
-          method: "remoteRootAdmin",
+        expectRootAccessDenied(
+          await srcClient.dispatch({
+            input: { isRoot: false, operation: "listJobs" },
+            method: "remoteRootAdmin",
+          }),
+        );
+
+        // Drive commercial remoteBillingWorkflow + remoteRootBillingAdmin over DirectEngineTransport.
+        const billWfId = findSendHttpRequestId(
+          await srcClient.dispatch({
+            input: { action: "getManagementUrl", organizationId: "org-wf-1" },
+            method: "remoteBillingWorkflow",
+          }),
+        );
+        const billDone = await waitFor(() =>
+          statuses.find((s) => s.lastWorkflowResult?.requestId === billWfId),
+        );
+        expect(billDone.lastWorkflowResult).toMatchObject({
+          data: { managementUrl: "https://stripe.test/portal" },
+          ok: true,
         });
-        expect(rootDenied.kind).toBe("syncStatus");
-        if (rootDenied.kind === "syncStatus") {
-          expect(rootDenied.status.lastWorkflowResult).toMatchObject({
-            errorCode: "root_access_required",
-            ok: false,
-            status: 403,
-          });
-        }
+        expect(
+          fetchCalls.some((u) =>
+            u.endsWith("/organizations/org-wf-1/billing/management-url"),
+          ),
+        ).toBe(true);
+
+        expectRootAccessDenied(
+          await srcClient.dispatch({
+            input: { isRoot: false, operation: "listRevenuecatEventsReport" },
+            method: "remoteRootBillingAdmin",
+          }),
+        );
+        const rootBillWfId = findSendHttpRequestId(
+          await srcClient.dispatch({
+            input: {
+              disposition: "unmatched",
+              isRoot: true,
+              operation: "listRevenuecatEventsReport",
+            },
+            method: "remoteRootBillingAdmin",
+          }),
+        );
+        const rootBillDone = await waitFor(() =>
+          statuses.find(
+            (s) => s.lastWorkflowResult?.requestId === rootBillWfId,
+          ),
+        );
+        expect(rootBillDone.lastWorkflowResult?.ok).toBe(true);
+        expect(
+          fetchCalls.some((u) =>
+            u.includes("/root/reports/revenuecat-events?disposition=unmatched"),
+          ),
+        ).toBe(true);
       } finally {
         await srcClient.close();
         await dstClient.close();
@@ -354,6 +412,46 @@ describe.if(hasNative)(
           kind: "policyJournalStatus",
           status: { status: "empty" },
         });
+
+        // Drive commercial remoteBillingWorkflow + remoteRootBillingAdmin over RemoteEngineTransport.
+        const nowMs = Date.now();
+        await client.dispatch({
+          config: {
+            apiOrigin: "https://api.example.test",
+            deviceId: "dev-r1",
+            userId: "u-1",
+          },
+          initialCrawl: false,
+          method: "syncStart",
+          session: {
+            issuedAtMs: nowMs,
+            loginWsTicket: { issuedAtMs: nowMs, ticket: "ws-r1" },
+            token: "tok-r1",
+            userId: "u-1",
+          },
+        });
+        expectRootAccessDenied(
+          await client.dispatch({
+            input: { isRoot: false, operation: "listRevenuecatEventsReport" },
+            method: "remoteRootBillingAdmin",
+          }),
+        );
+        const remoteBillStart = await client.dispatch({
+          input: { action: "getManagementUrl", organizationId: "org-r1" },
+          method: "remoteBillingWorkflow",
+        });
+        expect(remoteBillStart.kind).toBe("syncStatus");
+        if (remoteBillStart.kind === "syncStatus") {
+          const http = remoteBillStart.status.effects.find(
+            (e) => e.type === "sendHttp",
+          );
+          expect(http?.type).toBe("sendHttp");
+          if (http?.type === "sendHttp") {
+            expect(http.url).toBe(
+              "https://api.example.test/organizations/org-r1/billing/management-url",
+            );
+          }
+        }
       } finally {
         await client.close();
       }

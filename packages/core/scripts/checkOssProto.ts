@@ -77,6 +77,36 @@ export function findBillingImportViolations(
   return violations;
 }
 
+/**
+ * Scans every non-test, non-generated OSS TypeScript source file outside the
+ * isolated commercial billing entrypoint for commercial billing, Stripe, or
+ * RevenueCat terms.
+ */
+export function findForbiddenOssSourceViolations(
+  srcDir: string,
+  allowedCommercialRelPaths: ReadonlySet<string> = ALLOWED_COMMERCIAL_SOURCE_FILES,
+): Array<{ readonly relPath: string; readonly sample: string }> {
+  const violations: Array<{
+    readonly relPath: string;
+    readonly sample: string;
+  }> = [];
+  for (const relPath of collectRelativeFiles(srcDir)) {
+    if (!isOssCheckedSourceFile(relPath, allowedCommercialRelPaths)) {
+      continue;
+    }
+    const bytes = new Uint8Array(readFileSync(join(srcDir, relPath)));
+    const forbidden = findForbiddenOssTerms(bytes);
+    if (forbidden.length > 0) {
+      const sample = forbidden
+        .slice(0, 3)
+        .map((m) => `offset=${m.offset}: ${m.snippet}`)
+        .join("; ");
+      violations.push({ relPath, sample });
+    }
+  }
+  return violations;
+}
+
 function verifyOssGeneratedFile(
   relPath: string,
   ossGeneratedDir: string,
@@ -241,6 +271,15 @@ function main(): void {
   if (violations.length > 0) {
     throw new Error(
       `Non-commercial source file(s) import commercial billing proto bindings: ${violations.join(", ")}`,
+    );
+  }
+  const sourceTermViolations = findForbiddenOssSourceViolations(srcDir);
+  if (sourceTermViolations.length > 0) {
+    const details = sourceTermViolations
+      .map((v) => `${v.relPath} (${v.sample})`)
+      .join("\n  ");
+    throw new Error(
+      `Non-commercial source file(s) contain forbidden commercial billing/Stripe/RevenueCat terms:\n  ${details}`,
     );
   }
 

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { createEngineBillingProtoMethods } from "./engineProtoBillingClients";
 import {
   diffEngineSliceRevisions,
   dirtyEngineSlicesForMethod,
@@ -328,15 +329,20 @@ describe("@tearleads/core engine streaming backup, projection, and remote workfl
         status: 403,
       });
 
+      const requireSendHttp = (
+        status: ReturnType<typeof engine.syncStatus>,
+      ) => {
+        const eff = status.effects.find((e) => e.type === "sendHttp");
+        if (eff?.type !== "sendHttp") {
+          throw new Error("Expected sendHttp effect");
+        }
+        return eff;
+      };
+
       // Step-driven remoteAuthWorkflow: listSessions.
-      const listStart = engine.remoteAuthWorkflow({
-        operation: "listSessions",
-      });
-      const sendEff = listStart.effects.find((e) => e.type === "sendHttp");
-      expect(sendEff?.type).toBe("sendHttp");
-      if (sendEff?.type !== "sendHttp") {
-        throw new Error("Expected sendHttp effect");
-      }
+      const sendEff = requireSendHttp(
+        engine.remoteAuthWorkflow({ operation: "listSessions" }),
+      );
       expect(sendEff.url.endsWith("/auth/sessions")).toBe(true);
       const sessionId = "a".repeat(64);
       const fp = "b".repeat(64);
@@ -360,19 +366,16 @@ describe("@tearleads/core engine streaming backup, projection, and remote workfl
       });
       expect(listDone.lastWorkflowResult?.ok).toBe(true);
 
-      // Step-driven remoteOrgWorkflow: billing changeStripePlan 503 -> { change: null }.
-      const billStart = engine.remoteOrgWorkflow({
-        action: "changeStripePlan",
-        currentSeatCount: 3,
-        operation: "billing",
-        organizationId: "org-b1",
-        priceId: "price_pro",
-      });
-      const billEff = billStart.effects.find((e) => e.type === "sendHttp");
-      expect(billEff?.type).toBe("sendHttp");
-      if (billEff?.type !== "sendHttp") {
-        throw new Error("Expected sendHttp effect");
-      }
+      // Step-driven EngineBillingService/RemoteBillingWorkflow: changeStripePlan 503 -> { change: null }.
+      const billing = createEngineBillingProtoMethods(engine.protoTransport());
+      const billEff = requireSendHttp(
+        billing.remoteBillingWorkflow({
+          action: "changeStripePlan",
+          currentSeatCount: 3,
+          organizationId: "org-b1",
+          priceId: "price_pro",
+        }),
+      );
       const billDone = engine.syncDeliverHttpResponse(billEff.requestId, {
         body: new TextEncoder().encode(
           JSON.stringify({ error: "stripe_unavailable" }),
@@ -387,20 +390,32 @@ describe("@tearleads/core engine streaming backup, projection, and remote workfl
         operation: "billing",
       });
 
+      // Step-driven EngineBillingService/RemoteRootBillingAdmin fails closed for non-root.
+      const rcDenied = billing.remoteRootBillingAdmin({
+        disposition: "unmatched",
+        isRoot: false,
+        operation: "listRevenuecatEventsReport",
+      });
+      expect(rcDenied.effects).toEqual([]);
+      expect(rcDenied.lastWorkflowResult).toMatchObject({
+        errorCode: "root_access_required",
+        kind: "remoteRootAdmin",
+        ok: false,
+        operation: "listRevenuecatEventsReport",
+        status: 403,
+      });
+
       // Sensitive workflow outputs (recoveryCodes) are stripped from broadcast
       // lastWorkflowResult and claimed once with the initiator's claimToken.
       const claimToken = "core-workflow-claim-token-0123456789";
-      const regenStart = engine.remoteAuthWorkflow({
-        claimToken,
-        code: "123456",
-        method: "totp",
-        operation: "twoFactorRegenerateRecoveryCodes",
-      });
-      const regenEff = regenStart.effects.find((e) => e.type === "sendHttp");
-      expect(regenEff?.type).toBe("sendHttp");
-      if (regenEff?.type !== "sendHttp") {
-        throw new Error("Expected sendHttp effect for recovery codes");
-      }
+      const regenEff = requireSendHttp(
+        engine.remoteAuthWorkflow({
+          claimToken,
+          code: "123456",
+          method: "totp",
+          operation: "twoFactorRegenerateRecoveryCodes",
+        }),
+      );
       const regenDone = engine.syncDeliverHttpResponse(regenEff.requestId, {
         body: new TextEncoder().encode(
           JSON.stringify({ recoveryCodes: ["REC-1111", "REC-2222"] }),

@@ -226,6 +226,11 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
     assert_zeroize_on_drop::<engine_v1::SeedLocalContinuityRequest>();
     assert_zeroize_on_drop::<engine_v1::SeedLocalSyncRefusalsRequest>();
     assert_zeroize_on_drop::<engine_v1::SeedVerifyLocalRequest>();
+    #[cfg(feature = "billing")]
+    {
+        assert_zeroize_on_drop::<super::engine::billing::v1::RemoteBillingWorkflowRequest>();
+        assert_zeroize_on_drop::<super::engine::billing::v1::RemoteRootBillingAdminRequest>();
+    }
 }
 
 #[test]

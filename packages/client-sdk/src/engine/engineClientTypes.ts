@@ -1,3 +1,4 @@
+import type { CoreWasmTransport } from "@tearleads/core";
 import type {
   EngineDomainMethods,
   EngineSliceId,
@@ -49,6 +50,7 @@ export interface DirectEngineHost
   extends EngineDomainMethods,
     EngineSliceMethods,
     EngineWasmSyncMethods {
+  protoTransport?(): CoreWasmTransport;
   close?(): void;
   dispose?(): void;
 }

@@ -1,5 +1,8 @@
 //! Shared Protobuf encoders and decoders for `EngineOrgService`.
 
+use std::collections::HashMap;
+
+use serde_json::Value;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_client::repos::incidents::SecurityIncidentRecord;
 use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentRecord, LocalSyncNoticeRecord};
@@ -13,10 +16,10 @@ use tearleads_proto::engine::v1::{
     AuthoredPrincipalMutation as ProtoAuthoredPrincipalMutation,
     AuthoredPrincipalMutationKind as ProtoMutationKind,
     IdentityPinProvenance as ProtoPinProvenance, LocalIntentSummary, LocalSyncNoticeSummary,
-    OrgContainerGrantSummary, OrgDataUsageSummary, OrgDeviceDocumentUsageCategory,
-    OrgDirectoryUserSummary, OrgGroupMemberSummary, OrgGroupSummary, OrgReadModel, OrgStateSummary,
-    PolicyJournalScope as ProtoPolicyJournalScope, SecurityIncidentSummary,
-    UnreadablePolicyJournalReason,
+    OrgContainerGrantSummary, OrgDataUsageCategoryBreakdown, OrgDataUsageSummary,
+    OrgDeviceDocumentUsageCategory, OrgDirectoryUserSummary, OrgGroupMemberSummary,
+    OrgGroupSummary, OrgReadModel, OrgStateSummary, PolicyJournalScope as ProtoPolicyJournalScope,
+    SecurityIncidentSummary, UnreadablePolicyJournalReason,
 };
 
 use crate::commands_org_read_model::OrgReadModelCore;
@@ -91,6 +94,54 @@ pub(crate) fn encode_local_sync_notice_proto(n: LocalSyncNoticeRecord) -> LocalS
     }
 }
 
+fn parse_evidence_hashes_map(raw_json: &str) -> HashMap<String, String> {
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw_json) else {
+        return HashMap::new();
+    };
+    map.into_iter()
+        .filter_map(|(k, v)| match v {
+            Value::String(s) => Some((k, s)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn parse_usage_category_str(raw: &str) -> Option<i32> {
+    let cat = match raw {
+        "containerMetadata" => OrgDeviceDocumentUsageCategory::ContainerMetadata,
+        "rosterProfiles" => OrgDeviceDocumentUsageCategory::RosterProfiles,
+        "organizationMetadata" => OrgDeviceDocumentUsageCategory::OrganizationMetadata,
+        "user" => OrgDeviceDocumentUsageCategory::User,
+        _ => return None,
+    };
+    Some(cat.into())
+}
+
+fn parse_category_breakdown_list(raw_json: &str) -> Vec<OrgDataUsageCategoryBreakdown> {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw_json) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let category = obj
+                .get("category")
+                .and_then(Value::as_str)
+                .and_then(parse_usage_category_str)?;
+            Some(OrgDataUsageCategoryBreakdown {
+                category,
+                byte_length: obj.get("byteLength").and_then(Value::as_u64).unwrap_or(0),
+                document_count: obj
+                    .get("documentCount")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                update_count: obj.get("updateCount").and_then(Value::as_u64).unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn encode_security_incident_proto(
     i: &SecurityIncidentRecord,
 ) -> SecurityIncidentSummary {
@@ -102,7 +153,7 @@ pub(crate) fn encode_security_incident_proto(
         object_kind: i.object_kind.clone(),
         object_id: i.object_id.clone(),
         organization_id: i.organization_id.clone(),
-        evidence_hashes_json: i.evidence_hashes_json.clone(),
+        evidence_hashes: parse_evidence_hashes_map(&i.evidence_hashes_json),
         detected_at: i.detected_at.clone(),
         last_detected_at: i.last_detected_at.clone(),
         occurrence_count: i.occurrence_count,
@@ -207,7 +258,7 @@ pub(crate) fn encode_org_read_model_proto(rm: OrgReadModelCore) -> OrgReadModel 
         document_count: u.document_count,
         document_update_count: u.document_update_count,
         total_byte_length: u.total_byte_length,
-        category_breakdown_json: u.category_breakdown_json,
+        category_breakdown: parse_category_breakdown_list(&u.category_breakdown_json),
         refreshed_at: u.refreshed_at,
     });
     OrgReadModel {

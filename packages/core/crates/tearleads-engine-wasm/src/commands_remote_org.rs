@@ -1,5 +1,5 @@
 //! Step-driven remote organization workflow executors (`syncDataUsage`,
-//! `listPendingBlobDeletions`, `billing`, `policyJournalRecover`) and compact
+//! `listPendingBlobDeletions`, `policyJournalRecover`) and compact
 //! response encoders.
 
 use serde_json::{Value, json};
@@ -21,10 +21,6 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
-#[cfg(feature = "billing")]
-use crate::commands_remote_org_billing::execute_org_billing;
-#[cfg(feature = "billing")]
-pub(crate) use crate::commands_remote_org_local::OrgBillingOp;
 pub(crate) use crate::commands_remote_org_local::{OrgWorkflowSpec, parse_org_workflow_spec};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
@@ -286,11 +282,6 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
             let _page = list_organization_pending_blob_deletions(client, organization_id, query)?;
             Ok((parse_validated_json_body(last_ok_body)?, Vec::new()))
         }
-        #[cfg(feature = "billing")]
-        OrgWorkflowSpec::Billing {
-            organization_id,
-            action,
-        } => execute_org_billing(client, organization_id, action, now_ms, last_ok_body),
         OrgWorkflowSpec::PolicyJournalRecover {
             scope,
             signing_public_key,

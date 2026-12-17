@@ -7,8 +7,6 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
-#[cfg(feature = "billing")]
-use tearleads_engine::admin::org_billing::NativeSubscriptionStore;
 use tearleads_engine::admin::org_usage::PendingBlobDeletionsQuery;
 use tearleads_engine::admin::policy_journal::{DeviceSignerScope, PrincipalMutationJournalScope};
 use tearleads_engine::admin::policy_mutations::{
@@ -46,35 +44,6 @@ use crate::commands_remote_org_remat::GroupCommitRematSpec;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_tape::{opt_u32, req_b64_bytes};
 
-/// Parsed billing action for `remoteOrgWorkflow` (`operation == "billing"`).
-#[cfg(feature = "billing")]
-#[derive(Debug)]
-pub(crate) enum OrgBillingOp {
-    GetStatus,
-    GetHistory,
-    GetManagementUrl,
-    CheckNativeEligibility {
-        store: NativeSubscriptionStore,
-    },
-    StartTrial,
-    ClaimNativeSubscription {
-        store: NativeSubscriptionStore,
-    },
-    GetStripeOptions,
-    CreateStripeCheckout {
-        price_id: String,
-    },
-    CreateStripeCheckoutSession {
-        price_id: String,
-        return_url: String,
-    },
-    CancelStripeSubscription,
-    ChangeStripePlan {
-        price_id: String,
-        current_seat_count: u64,
-    },
-}
-
 /// Parsed tape-driven organization remote workflow specification.
 pub(crate) enum OrgWorkflowSpec {
     SyncDataUsage {
@@ -84,11 +53,6 @@ pub(crate) enum OrgWorkflowSpec {
     ListPendingBlobDeletions {
         organization_id: String,
         query: PendingBlobDeletionsQuery,
-    },
-    #[cfg(feature = "billing")]
-    Billing {
-        organization_id: String,
-        action: OrgBillingOp,
     },
     PolicyJournalRecover {
         scope: PrincipalMutationJournalScope,
@@ -204,8 +168,6 @@ impl OrgWorkflowSpec {
         match self {
             Self::SyncDataUsage { .. } => "syncDataUsage",
             Self::ListPendingBlobDeletions { .. } => "listPendingBlobDeletions",
-            #[cfg(feature = "billing")]
-            Self::Billing { .. } => "billing",
             Self::PolicyJournalRecover { .. } => "policyJournalRecover",
             Self::CreateOrganization { .. } | Self::FinalizeOrganizationReplacement { .. } => {
                 "createOrganization"
@@ -228,19 +190,6 @@ impl OrgWorkflowSpec {
             Self::FlushPersonalOrgRotation(_) => "flushPersonalOrgRotation",
             Self::UpdateOrganizationMembership { .. } => "updateOrganizationMembership",
         }
-    }
-}
-
-#[cfg(feature = "billing")]
-fn parse_native_store(params: &Value) -> Result<NativeSubscriptionStore, (&'static str, String)> {
-    match req_str(params, "store")? {
-        "app_store" => Ok(NativeSubscriptionStore::AppStore),
-        "play_store" => Ok(NativeSubscriptionStore::PlayStore),
-        "test_store" => Ok(NativeSubscriptionStore::TestStore),
-        other => Err((
-            "invalid_params",
-            format!("unknown native subscription store '{other}'"),
-        )),
     }
 }
 
@@ -308,58 +257,6 @@ pub(crate) fn parse_org_workflow_spec(
                 limit: opt_u32(params, "limit")?,
             },
         }),
-        #[cfg(feature = "billing")]
-        "billing" => {
-            let organization_id = req_str(params, "organizationId")?.to_owned();
-            let action = match req_str(params, "action")? {
-                "getStatus" => OrgBillingOp::GetStatus,
-                "getHistory" => OrgBillingOp::GetHistory,
-                "getManagementUrl" => OrgBillingOp::GetManagementUrl,
-                "checkNativeEligibility" => OrgBillingOp::CheckNativeEligibility {
-                    store: parse_native_store(params)?,
-                },
-                "startTrial" => OrgBillingOp::StartTrial,
-                "claimNativeSubscription" => OrgBillingOp::ClaimNativeSubscription {
-                    store: parse_native_store(params)?,
-                },
-                "getStripeOptions" => OrgBillingOp::GetStripeOptions,
-                "createStripeCheckout" => OrgBillingOp::CreateStripeCheckout {
-                    price_id: req_str(params, "priceId")?.to_owned(),
-                },
-                "createStripeCheckoutSession" => OrgBillingOp::CreateStripeCheckoutSession {
-                    price_id: req_str(params, "priceId")?.to_owned(),
-                    return_url: req_str(params, "returnUrl")?.to_owned(),
-                },
-                "cancelStripeSubscription" => OrgBillingOp::CancelStripeSubscription,
-                "changeStripePlan" => {
-                    let price_id = req_str(params, "priceId")?.to_owned();
-                    let current_seat_count = params
-                        .get("currentSeatCount")
-                        .and_then(Value::as_u64)
-                        .filter(|&n| n >= 1)
-                        .ok_or_else(|| {
-                            (
-                                "invalid_params",
-                                "'currentSeatCount' must be an integer >= 1".to_owned(),
-                            )
-                        })?;
-                    OrgBillingOp::ChangeStripePlan {
-                        price_id,
-                        current_seat_count,
-                    }
-                }
-                other => {
-                    return Err((
-                        "invalid_params",
-                        format!("unknown org billing action '{other}'"),
-                    ));
-                }
-            };
-            Ok(OrgWorkflowSpec::Billing {
-                organization_id,
-                action,
-            })
-        }
         "policyJournalRecover" => Ok(OrgWorkflowSpec::PolicyJournalRecover {
             scope: parse_journal_scope(params)?,
             signing_public_key: req_b64_bytes(params, "signingPublicKeyBase64")?,

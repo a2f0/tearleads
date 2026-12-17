@@ -1,3 +1,4 @@
+import { createAsyncEngineBillingProtoMethods } from "@tearleads/core/engine-billing";
 import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustEngineWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowProtocol";
 import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
@@ -96,6 +97,8 @@ type AsyncRemoteWorkflowCommand = Extract<
       | "remoteAuthWorkflow"
       | "remoteOrgWorkflow"
       | "remoteRootAdmin"
+      | "remoteBillingWorkflow"
+      | "remoteRootBillingAdmin"
       | "takeRemoteWorkflowResult";
   }
 >;
@@ -125,6 +128,20 @@ async function dispatchAsyncRemoteWorkflowCommand(
     }
     case "remoteRootAdmin": {
       const status = await engine.remoteRootAdmin(command.input);
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteBillingWorkflow": {
+      const status = await createAsyncEngineBillingProtoMethods(
+        engine.protoTransport(),
+      ).remoteBillingWorkflow(command.input);
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteRootBillingAdmin": {
+      const status = await createAsyncEngineBillingProtoMethods(
+        engine.protoTransport(),
+      ).remoteRootBillingAdmin(command.input);
       applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
@@ -198,6 +215,8 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "remoteAuthWorkflow":
     case "remoteOrgWorkflow":
     case "remoteRootAdmin":
+    case "remoteBillingWorkflow":
+    case "remoteRootBillingAdmin":
     case "takeRemoteWorkflowResult":
       return dispatchAsyncRemoteWorkflowCommand(engine, command, applyIfOpen);
     case "getPolicyJournalStatus":

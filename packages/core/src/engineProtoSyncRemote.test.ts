@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { EngineDomainMethods } from "./engineCommandTypes";
 import {
+  buildRemoteRootAdminRequest,
   buildSeedLocalContinuityRequest,
   buildSeedLocalSyncRefusalsRequest,
 } from "./engineProtoRemoteMappers";
@@ -301,6 +302,7 @@ describe("EngineSliceService/GetSliceSnapshot, EngineSyncService, and EngineRemo
         signingPrivateKeyBase64: keys.secretKeyBase64,
       });
       expect(seeded.fixtureCount).toBeGreaterThan(0);
+      expect(typeof host.protoTransport().dispatch).toBe("function");
       expect(protoCalls).toBeGreaterThanOrEqual(7);
     } finally {
       native.close();
@@ -363,6 +365,25 @@ describe("EngineSliceService/GetSliceSnapshot, EngineSyncService, and EngineRemo
         expect(err.code).toBe(ErrorCode.INVALID_ARGUMENT);
       }
     }
+
+    expect(() =>
+      buildRemoteRootAdminRequest(
+        JSON.parse(JSON.stringify({ isRoot: true, operation: "bogus" })),
+      ),
+    ).toThrow(TearleadsCoreError);
+
+    expect(() =>
+      buildRemoteRootAdminRequest(
+        JSON.parse(
+          JSON.stringify({
+            isRoot: true,
+            jobId: "j-1",
+            operation: "listJobRuns",
+            status: "bogus",
+          }),
+        ),
+      ),
+    ).toThrow(TearleadsCoreError);
 
     // Runtime `{ useEnrolledDeviceSigner: false, ...explicitKeys }` must not drop explicit keys.
     const explicitWithFalseFlag = JSON.parse(
