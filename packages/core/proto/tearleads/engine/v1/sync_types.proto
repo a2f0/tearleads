@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package tearleads.engine.v1;
 
+import "tearleads/core/v1/rpc.proto";
+
 // Shared Sans-I/O sync runtime status, host effect, and workflow result types
 // reused across `EngineContainerService`, `EngineDocumentService`,
 // `EngineSyncService`, and `EngineAuthService`.
@@ -54,7 +56,7 @@ enum RemoteWorkflowKind {
 
 message SyncHttpHeader {
   string name = 1;
-  string value = 2;
+  string value = 2 [(tearleads.core.v1.zeroize) = true];
 }
 
 message PendingDocumentSync {
@@ -75,17 +77,17 @@ message SendHttpEffect {
   string url = 3;
   repeated SyncHttpHeader headers = 4;
   // Raw HTTP request body bytes (zero base64 encoding).
-  optional bytes body = 5;
+  optional bytes body = 5 [(tearleads.core.v1.zeroize) = true];
 }
 
 message ConnectWebSocketEffect {
-  string url = 1;
+  string url = 1 [(tearleads.core.v1.zeroize) = true];
 }
 
 message SendWebSocketEffect {
   oneof frame {
-    string text = 1;
-    bytes binary = 2;
+    string text = 1 [(tearleads.core.v1.zeroize) = true];
+    bytes binary = 2 [(tearleads.core.v1.zeroize) = true];
   }
 }
 
@@ -193,7 +195,7 @@ message RemoteWorkflowResult {
   string operation = 2;
   optional uint64 request_id = 3;
   bool ok = 4;
-  optional string data_json = 5;
+  optional string data_json = 5 [(tearleads.core.v1.zeroize) = true];
   optional bool sensitive_result_available = 6;
   optional string error = 7;
   optional uint32 status = 8;

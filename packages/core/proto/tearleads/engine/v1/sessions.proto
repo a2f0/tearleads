@@ -44,7 +44,10 @@ enum TextSpliceEncoding {
 
 message OpenDocumentSessionRequest {
   string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
-  string runtime_peer_seed = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 2 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional string user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string app_kind = 4 [(tearleads.core.v1.require_well_formed) = true];
   optional string document_id = 5 [(tearleads.core.v1.require_well_formed) = true];
@@ -54,8 +57,11 @@ message OpenDocumentSessionRequest {
   optional string effective_access_level = 9 [(tearleads.core.v1.require_well_formed) = true];
   bool create_if_missing = 10;
   bool defer_initial_update = 11;
-  optional string initial_text = 12 [(tearleads.core.v1.require_well_formed) = true];
-  map<string, string> initial_fields = 13;
+  optional string initial_text = 12 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  map<string, string> initial_fields = 13 [(tearleads.core.v1.zeroize) = true];
   optional string initial_icon = 14 [(tearleads.core.v1.require_well_formed) = true];
   optional string initial_seed_tag = 15 [(tearleads.core.v1.require_well_formed) = true];
 }
@@ -65,11 +71,11 @@ message DocumentSessionSnapshot {
   optional string document_id = 2;
   optional string container_id = 3;
   string document_kind = 4;
-  string title = 5;
+  string title = 5 [(tearleads.core.v1.zeroize) = true];
   optional string icon = 6;
   optional string seed_tag = 7;
-  string text = 8;
-  map<string, string> structured_fields = 9;
+  string text = 8 [(tearleads.core.v1.zeroize) = true];
+  map<string, string> structured_fields = 9 [(tearleads.core.v1.zeroize) = true];
   repeated DocumentRowData rows = 10;
   repeated DocumentAttachmentInfo attachments = 11;
   repeated DocumentValidationIssue field_validation_issues = 12;
@@ -104,19 +110,19 @@ message DocumentAttachmentEditInput {
 }
 
 message SetTextSessionEdit {
-  string text = 1;
+  string text = 1 [(tearleads.core.v1.zeroize) = true];
 }
 
 message SpliceTextSessionEdit {
   uint64 pos = 1;
   uint64 delete_len = 2;
-  string insert = 3;
+  string insert = 3 [(tearleads.core.v1.zeroize) = true];
   TextSpliceEncoding encoding = 4;
 }
 
 message SetFieldSessionEdit {
   string key = 1;
-  optional string value = 2;
+  optional string value = 2 [(tearleads.core.v1.zeroize) = true];
 }
 
 message PatchFieldsSessionEdit {
@@ -129,7 +135,7 @@ message SetIconSessionEdit {
 
 message UpsertRowSessionEdit {
   string row_id = 1;
-  map<string, string> fields = 2;
+  map<string, string> fields = 2 [(tearleads.core.v1.zeroize) = true];
   bool replace_all_fields = 3;
   optional string user_id = 4;
   optional string at = 5;
@@ -207,7 +213,7 @@ message InspectDocumentHistoryRequest {
   string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional string app_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
   // Optional raw Loro snapshot bytes; empty bytes opens an empty history viewer.
-  optional bytes snapshot_bytes = 3;
+  optional bytes snapshot_bytes = 3 [(tearleads.core.v1.zeroize) = true];
   optional sint64 stop_index = 4;
   bool include_diff = 5;
   bool include_founding_update = 6;
@@ -232,11 +238,11 @@ message DocumentHistoryStop {
 
 message DocumentHistoryView {
   string document_kind = 1;
-  string title = 2;
+  string title = 2 [(tearleads.core.v1.zeroize) = true];
   optional string icon = 3;
   optional string seed_tag = 4;
-  string text = 5;
-  map<string, string> structured_fields = 6;
+  string text = 5 [(tearleads.core.v1.zeroize) = true];
+  map<string, string> structured_fields = 6 [(tearleads.core.v1.zeroize) = true];
   repeated DocumentRowData rows = 7;
   repeated DocumentAttachmentInfo attachments = 8;
   repeated DocumentValidationIssue field_validation_issues = 9;

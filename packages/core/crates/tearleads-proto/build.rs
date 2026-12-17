@@ -2,6 +2,9 @@
 //! handler traits, and RPC dispatchers using `protox` and `prost-build` without
 //! requiring a system `protoc` binary.
 
+mod build_zeroize;
+
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -155,10 +158,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("cargo:rerun-if-changed={}", file.display());
     }
 
-    let file_descriptors = protox::compile(&proto_files, [&proto_root])?;
+    let mut compiler = protox::Compiler::new([&proto_root])?;
+    compiler.include_source_info(true).include_imports(true);
+    compiler.open_files(&proto_files)?;
+    let pool = compiler.descriptor_pool();
+    let file_descriptors = compiler.file_descriptor_set();
+
+    let mut compiled_file_names = BTreeSet::new();
+    for file in &proto_files {
+        let rel = file.strip_prefix(&proto_root)?;
+        compiled_file_names.insert(rel.to_string_lossy().replace('\\', "/"));
+    }
+
     let mut config = prost_build::Config::new();
     config.service_generator(Box::new(TearleadsServiceGenerator));
     config.compile_fds(file_descriptors)?;
+
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR")?);
+    build_zeroize::append_zeroize_impls(&pool, &compiled_file_names, &out_dir)?;
 
     Ok(())
 }

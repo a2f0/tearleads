@@ -34,25 +34,25 @@ enum SeedPhraseStatus {
 // Encodes exactly 32 bytes of entropy, which the host draws from its CSPRNG,
 // as a 24-word phrase.
 message CreateSeedPhraseRequest {
-  bytes entropy = 1;
+  bytes entropy = 1 [(zeroize) = true];
 }
 
 message CreateSeedPhraseResponse {
-  string seed_phrase = 1;
+  string seed_phrase = 1 [(zeroize) = true];
 }
 
 // Lowercases a phrase and joins its words with single spaces. It does not
 // validate: any text normalizes.
 message NormalizeSeedPhraseRequest {
-  string seed_phrase = 1;
+  string seed_phrase = 1 [(zeroize) = true];
 }
 
 message NormalizeSeedPhraseResponse {
-  string seed_phrase = 1;
+  string seed_phrase = 1 [(zeroize) = true];
 }
 
 message ValidateSeedPhraseRequest {
-  string seed_phrase = 1;
+  string seed_phrase = 1 [(zeroize) = true];
 }
 
 message ValidateSeedPhraseResponse {
@@ -62,22 +62,22 @@ message ValidateSeedPhraseResponse {
 // An ML-DSA-87 signing key pair and an ML-KEM-1024 encapsulation key pair.
 message IdentityKeyPairs {
   bytes signing_public_key = 1;
-  bytes signing_secret_key = 2;
+  bytes signing_secret_key = 2 [(zeroize) = true];
   bytes encapsulation_public_key = 3;
-  bytes encapsulation_secret_key = 4;
+  bytes encapsulation_secret_key = 4 [(zeroize) = true];
 }
 
 // Derives both identity key pairs from a seed phrase in one call, so the
 // entropy and the key generation seeds never leave the core.
 message DeriveIdentityKeyPairsRequest {
-  string seed_phrase = 1;
+  string seed_phrase = 1 [(zeroize) = true];
 }
 
 // `seed_phrase` (normalized) and `key_pairs` are set only when `status` is
 // `SEED_PHRASE_STATUS_VALID`.
 message DeriveIdentityKeyPairsResponse {
   SeedPhraseStatus status = 1;
-  string seed_phrase = 2;
+  string seed_phrase = 2 [(zeroize) = true];
   IdentityKeyPairs key_pairs = 3;
 }
 

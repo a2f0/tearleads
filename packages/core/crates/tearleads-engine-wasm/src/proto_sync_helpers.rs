@@ -164,9 +164,9 @@ pub(crate) fn decode_http_response_proto(
     let status = u16::try_from(request.status).unwrap_or(500);
     let headers = std::mem::take(&mut request.headers)
         .into_iter()
-        .map(|h| HttpHeader {
-            name: h.name,
-            value: h.value,
+        .map(|mut h| HttpHeader {
+            name: std::mem::take(&mut h.name),
+            value: std::mem::take(&mut h.value),
         })
         .collect();
     let body = std::mem::take(&mut request.body);

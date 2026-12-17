@@ -1,7 +1,9 @@
 //! Generated Protobuf message types for Tearleads core.
 
 pub use prost::{DecodeError, Message};
-use zeroize::Zeroize as _;
+// Re-export `zeroize` so generated `Zeroize` / `ZeroizeOnDrop` impls and
+// downstream callers share the exact same crate dependency.
+pub use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Protobuf package `tearleads.core.v1`.
 #[allow(
@@ -76,292 +78,23 @@ pub mod engine {
     }
 }
 
-macro_rules! zeroize_on_drop {
-    ($($ty:path => [$($field:ident),+ $(,)?]),+ $(,)?) => {
-        $(
-            impl Drop for $ty {
-                fn drop(&mut self) {
-                    $(self.$field.zeroize();)+
-                }
-            }
-        )+
-    };
-}
-
-zeroize_on_drop! {
-    v1::RpcRequest => [payload],
-    v1::Sha256Request => [data],
-    v1::Sha256StreamUpdateRequest => [state, data],
-    v1::Sha256StreamUpdateResponse => [state],
-    v1::Sha256StreamFinalizeRequest => [state, data],
-    v1::HmacSha256Request => [key, data],
-    v1::HmacSha256Response => [tag],
-    v1::HkdfSha256Request => [ikm, salt],
-    v1::HkdfSha256Response => [okm],
-    v1::MlDsa87KeygenRequest => [seed],
-    v1::MlDsa87KeygenResponse => [secret_key],
-    v1::MlDsa87SignRequest => [secret_key, randomness],
-    v1::MlKem1024KeygenRequest => [seed],
-    v1::MlKem1024KeygenResponse => [secret_key],
-    v1::MlKem1024EncapsulateRequest => [seed],
-    v1::MlKem1024EncapsulateResponse => [shared_secret],
-    v1::MlKem1024DecapsulateRequest => [secret_key],
-    v1::MlKem1024DecapsulateResponse => [shared_secret],
-    v1::AesGcmSealRequest => [key, plaintext],
-    v1::AesGcmOpenRequest => [key],
-    v1::AesGcmOpenResponse => [plaintext],
-    v1::DekRecipient => [encapsulation_seed],
-    v1::WrapDekRequest => [dek],
-    v1::UnwrapDekRequest => [secret_key],
-    v1::UnwrapDekResponse => [dek],
-    v1::WrapContentKeyRequest => [encapsulation_seed, content_key],
-    v1::UnwrapContentKeyRequest => [secret_key],
-    v1::UnwrapContentKeyResponse => [content_key],
-    v1::CreateSeedPhraseRequest => [entropy],
-    v1::CreateSeedPhraseResponse => [seed_phrase],
-    v1::NormalizeSeedPhraseRequest => [seed_phrase],
-    v1::NormalizeSeedPhraseResponse => [seed_phrase],
-    v1::ValidateSeedPhraseRequest => [seed_phrase],
-    v1::DeriveIdentityKeyPairsRequest => [seed_phrase],
-    v1::DeriveIdentityKeyPairsResponse => [seed_phrase],
-    v1::IdentityKeyPairs => [signing_secret_key, encapsulation_secret_key],
-    v1::DevicePairingTokenValue => [pairing_nonce_hex],
-    v1::ParseDevicePairingTokenRequest => [raw],
-    v1::DevicePairingApprovalTagRequest => [pairing_nonce_hex],
-    client::v1::DerivePurgeReplacementIdRequest => [secret],
-    client::v1::DerivePurgeReplacementIdsBatchRequest => [secret],
-    engine::v1::InstallBlobKeyRequest => [blob_key],
-    engine::v1::BlobEncryptionOverride => [blob_key],
-    engine::v1::WriteBlobRequest => [data],
-    engine::v1::ExportBackupRequest => [password],
-    engine::v1::ExportBackupResponse => [archive],
-    engine::v1::InspectBackupRequest => [archive, password],
-    engine::v1::RestoreBackupRequest => [archive, password],
-    engine::v1::BeginBackupExportRequest => [password],
-    engine::v1::ReadBackupExportChunkResponse => [data],
-    engine::v1::BeginBackupRestoreRequest => [password],
-    engine::v1::AppendBackupRestoreChunkRequest => [data],
-    engine::v1::FinishBackupRestoreRequest => [password],
-    engine::v1::VfsReadFileResponse => [data],
-    engine::v1::VfsUpdateNoteRequest => [content_utf8, runtime_peer_seed],
-    engine::v1::BootstrapLocalRootContainerRequest => [runtime_peer_seed],
-    engine::v1::SetContainerPrimaryDocumentRequest => [runtime_peer_seed],
-    engine::v1::CreateChildContainerRequest => [runtime_peer_seed],
-    engine::v1::EnsureSystemContainerRequest => [runtime_peer_seed],
-    engine::v1::RenameContainerRequest => [runtime_peer_seed],
-    engine::v1::SetContainerIconRequest => [runtime_peer_seed],
-    engine::v1::ConnectWebSocketEffect => [url],
-    engine::v1::RemoteWorkflowResult => [data_json],
-    engine::v1::SaveDocumentRequest => [runtime_peer_seed, text],
-    engine::v1::ReadDocumentResponse => [text],
-    engine::v1::NullableStringValue => [value],
-    engine::v1::DocumentHistoryItem => [update_data],
-    engine::v1::DocumentSummary => [title],
-    engine::v1::RestoreDocumentContentRequest => [runtime_peer_seed],
-    engine::v1::TextBlameRange => [text],
-    engine::v1::SetTextSessionEdit => [text],
-    engine::v1::SpliceTextSessionEdit => [insert],
-    engine::v1::SetFieldSessionEdit => [value],
-    engine::v1::InspectDocumentHistoryRequest => [snapshot_bytes],
-    engine::v1::AuthoredPrincipalMutation => [request_json],
-    engine::v1::SearchDocumentsRequest => [query],
-    engine::v1::SearchContainersRequest => [query],
-    engine::v1::ExplorerSliceParams => [search_query],
-    engine::v1::ContainerSearchItem => [title],
-    engine::v1::CalendarItem => [title, location, notes, document_title],
-    engine::v1::CalendarSourceSummary => [title, description, container_name],
-    engine::v1::ContactSummary => [first_name, last_name, nickname, birthday],
-    engine::v1::ContactIdentityCandidate => [first_name, last_name, nickname],
-    engine::v1::PendingQueuedUpdateItem => [title],
-    engine::v1::PendingAttachmentUploadItem => [name, title],
-    engine::v1::PendingContentDownloadItem => [title],
-    engine::v1::PendingAttachmentDownloadItem => [title, file_name],
-    engine::v1::CompletedDocumentDownloadItem => [title],
-    engine::v1::CompletedContainerDownloadItem => [title],
-    engine::v1::CompletedAttachmentDownloadItem => [file_name, title],
-    engine::v1::SyncLoginWsTicket => [ticket],
-    engine::v1::SyncSetSessionRequest => [token],
-    engine::v1::SyncAuthorCredentials => [signer_secret_key],
-    engine::v1::SyncDeliverHttpResponseRequest => [body],
-    engine::v1::SyncOnWsFrameRequest => [text],
-    engine::v1::UnwrapContainerKeksRequest => [projection_json],
-    engine::v1::RemoteContainerMutationRequest => [params_json],
-    engine::v1::RemoteAuthWorkflowRequest => [params_json],
-    engine::v1::RemoteOrgWorkflowRequest => [params_json],
-    engine::v1::RemoteRootAdminRequest => [params_json],
-    engine::v1::TakeRemoteWorkflowResultRequest => [claim_token],
-    engine::v1::TakeRemoteWorkflowResultResponse => [data_json],
-    engine::v1::SeedLocalSyncRefusalsRequest => [signing_private_key],
-}
-
-fn zeroize_string_map<S>(map: &mut std::collections::HashMap<String, String, S>) {
-    for value in map.values_mut() {
-        value.zeroize();
-    }
-}
-
-fn zeroize_bytes_map<S>(map: &mut std::collections::HashMap<String, Vec<u8>, S>) {
-    for value in map.values_mut() {
-        value.zeroize();
-    }
-}
-
-impl Drop for engine::v1::DocumentRawFieldValue {
-    fn drop(&mut self) {
-        if let Some(engine::v1::document_raw_field_value::Value::StringValue(value)) =
-            &mut self.value
-        {
-            value.zeroize();
-        }
-    }
-}
-
-impl Drop for engine::v1::DocumentRowInput {
-    fn drop(&mut self) {
-        zeroize_string_map(&mut self.fields);
-    }
-}
-
-impl Drop for engine::v1::DocumentRowData {
-    fn drop(&mut self) {
-        zeroize_string_map(&mut self.fields);
-    }
-}
-
-impl Drop for engine::v1::RestoreDocumentRowInput {
-    fn drop(&mut self) {
-        zeroize_string_map(&mut self.fields);
-    }
-}
-
-impl Drop for engine::v1::UpsertRowSessionEdit {
-    fn drop(&mut self) {
-        zeroize_string_map(&mut self.fields);
-    }
-}
-
-impl Drop for engine::v1::RestoreDocumentPayload {
-    fn drop(&mut self) {
-        self.text.zeroize();
-        zeroize_string_map(&mut self.structured_fields);
-    }
-}
-
-impl Drop for engine::v1::OpenDocumentSessionRequest {
-    fn drop(&mut self) {
-        self.runtime_peer_seed.zeroize();
-        self.initial_text.zeroize();
-        zeroize_string_map(&mut self.initial_fields);
-    }
-}
-
-impl Drop for engine::v1::DocumentSessionSnapshot {
-    fn drop(&mut self) {
-        self.title.zeroize();
-        self.text.zeroize();
-        zeroize_string_map(&mut self.structured_fields);
-    }
-}
-
-impl Drop for engine::v1::DocumentHistoryView {
-    fn drop(&mut self) {
-        self.title.zeroize();
-        self.text.zeroize();
-        zeroize_string_map(&mut self.structured_fields);
-    }
-}
-
-impl Drop for engine::v1::SyncCallerUnwrapKeys {
-    fn drop(&mut self) {
-        zeroize_bytes_map(&mut self.user_secret_keys_by_fingerprint);
-        zeroize_bytes_map(&mut self.group_secret_keys_by_epoch_id);
-    }
-}
-
-impl Drop for engine::v1::SyncInstallCredentialsRequest {
-    fn drop(&mut self) {
-        self.runtime_peer_seed.zeroize();
-        zeroize_bytes_map(&mut self.known_keks);
-    }
-}
-
-impl Drop for engine::v1::UnwrapContainerKeksResponse {
-    fn drop(&mut self) {
-        zeroize_bytes_map(&mut self.keys_by_epoch_id);
-    }
-}
-
-impl Drop for engine::v1::SeedLocalContinuityRequest {
-    fn drop(&mut self) {
-        self.signing_private_key.zeroize();
-        self.epoch1_user_encryption_secret_key.zeroize();
-        zeroize_bytes_map(&mut self.assets);
-    }
-}
-
-impl Drop for engine::v1::SeedVerifyLocalRequest {
-    fn drop(&mut self) {
-        self.signing_private_key.zeroize();
-        self.epoch1_user_encryption_secret_key.zeroize();
-        zeroize_bytes_map(&mut self.assets);
-    }
-}
-
-impl Drop for v1::RpcResponse {
-    fn drop(&mut self) {
-        if let Some(v1::rpc_response::Result::Payload(payload)) = &mut self.result {
-            payload.zeroize();
-        }
-    }
-}
-
-impl Drop for v1::FormatDevicePairingTokenResponse {
-    fn drop(&mut self) {
-        if let Some(v1::format_device_pairing_token_response::Outcome::Value(token)) =
-            &mut self.outcome
-        {
-            token.zeroize();
-        }
-    }
-}
-
-impl Drop for engine::v1::ReadBlobResponse {
-    fn drop(&mut self) {
-        if let Some(data) = &mut self.data {
-            data.zeroize();
-        }
-    }
-}
-
-impl Drop for engine::v1::SendHttpEffect {
-    fn drop(&mut self) {
-        if let Some(body) = &mut self.body {
-            body.zeroize();
-        }
-        for header in &mut self.headers {
-            header.value.zeroize();
-        }
-    }
-}
-
-impl Drop for engine::v1::SendWebSocketEffect {
-    fn drop(&mut self) {
-        match &mut self.frame {
-            Some(engine::v1::send_web_socket_effect::Frame::Text(text)) => text.zeroize(),
-            Some(engine::v1::send_web_socket_effect::Frame::Binary(bytes)) => bytes.zeroize(),
-            None => {}
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::engine::v1::{
-        EngineSliceServiceHandler, GetSliceSnapshotRequest, GetSliceSnapshotResponse,
-        ListSliceRevisionsRequest, ListSliceRevisionsResponse, SliceRevisionEntry,
-        dispatch_engine_slice_service,
-    };
+    use std::collections::HashMap;
+
     use prost::Message as _;
+    use zeroize::{Zeroize as _, ZeroizeOnDrop};
+
+    use super::client::v1 as client_v1;
+    use super::engine::v1::{
+        self as engine_v1, DocumentRawFieldValue, DocumentSessionSnapshot,
+        EngineSliceServiceHandler, ExportBackupRequest, GetSliceSnapshotRequest,
+        GetSliceSnapshotResponse, ListSliceRevisionsRequest, ListSliceRevisionsResponse,
+        ReadBlobResponse, SendWebSocketEffect, SliceRevisionEntry, SyncCallerUnwrapKeys,
+        SyncHttpHeader, dispatch_engine_slice_service, document_raw_field_value,
+        send_web_socket_effect,
+    };
+    use super::v1::{self as core_v1, CreateSeedPhraseResponse, RpcRequest, RpcResponse};
 
     struct CountingSliceHandler {
         calls: u64,
@@ -442,5 +175,263 @@ mod tests {
         );
         assert!(matches!(decode_err, Some(Err(_))));
         Ok(())
+    }
+
+    fn assert_zeroize_on_drop<T: zeroize::Zeroize + ZeroizeOnDrop>() {}
+
+    #[test]
+    fn proto_zeroize_option_generates_zeroize_on_drop_for_core_and_client_messages() {
+        assert_zeroize_on_drop::<core_v1::RpcRequest>();
+        assert_zeroize_on_drop::<core_v1::RpcResponse>();
+        assert_zeroize_on_drop::<core_v1::Sha256Request>();
+        assert_zeroize_on_drop::<core_v1::Sha256StreamUpdateRequest>();
+        assert_zeroize_on_drop::<core_v1::Sha256StreamUpdateResponse>();
+        assert_zeroize_on_drop::<core_v1::Sha256StreamFinalizeRequest>();
+        assert_zeroize_on_drop::<core_v1::HmacSha256Request>();
+        assert_zeroize_on_drop::<core_v1::HmacSha256Response>();
+        assert_zeroize_on_drop::<core_v1::HkdfSha256Request>();
+        assert_zeroize_on_drop::<core_v1::HkdfSha256Response>();
+        assert_zeroize_on_drop::<core_v1::MlDsa87KeygenRequest>();
+        assert_zeroize_on_drop::<core_v1::MlDsa87KeygenResponse>();
+        assert_zeroize_on_drop::<core_v1::MlDsa87SignRequest>();
+        assert_zeroize_on_drop::<core_v1::MlKem1024KeygenRequest>();
+        assert_zeroize_on_drop::<core_v1::MlKem1024KeygenResponse>();
+        assert_zeroize_on_drop::<core_v1::MlKem1024EncapsulateRequest>();
+        assert_zeroize_on_drop::<core_v1::MlKem1024EncapsulateResponse>();
+        assert_zeroize_on_drop::<core_v1::MlKem1024DecapsulateRequest>();
+        assert_zeroize_on_drop::<core_v1::MlKem1024DecapsulateResponse>();
+        assert_zeroize_on_drop::<core_v1::AesGcmSealRequest>();
+        assert_zeroize_on_drop::<core_v1::AesGcmOpenRequest>();
+        assert_zeroize_on_drop::<core_v1::AesGcmOpenResponse>();
+        assert_zeroize_on_drop::<core_v1::DekRecipient>();
+        assert_zeroize_on_drop::<core_v1::WrapDekRequest>();
+        assert_zeroize_on_drop::<core_v1::UnwrapDekRequest>();
+        assert_zeroize_on_drop::<core_v1::UnwrapDekResponse>();
+        assert_zeroize_on_drop::<core_v1::WrapContentKeyRequest>();
+        assert_zeroize_on_drop::<core_v1::UnwrapContentKeyRequest>();
+        assert_zeroize_on_drop::<core_v1::UnwrapContentKeyResponse>();
+        assert_zeroize_on_drop::<core_v1::CreateSeedPhraseRequest>();
+        assert_zeroize_on_drop::<core_v1::CreateSeedPhraseResponse>();
+        assert_zeroize_on_drop::<core_v1::NormalizeSeedPhraseRequest>();
+        assert_zeroize_on_drop::<core_v1::NormalizeSeedPhraseResponse>();
+        assert_zeroize_on_drop::<core_v1::ValidateSeedPhraseRequest>();
+        assert_zeroize_on_drop::<core_v1::DeriveIdentityKeyPairsRequest>();
+        assert_zeroize_on_drop::<core_v1::DeriveIdentityKeyPairsResponse>();
+        assert_zeroize_on_drop::<core_v1::IdentityKeyPairs>();
+        assert_zeroize_on_drop::<core_v1::DevicePairingTokenValue>();
+        assert_zeroize_on_drop::<core_v1::ParseDevicePairingTokenRequest>();
+        assert_zeroize_on_drop::<core_v1::FormatDevicePairingTokenResponse>();
+        assert_zeroize_on_drop::<core_v1::DevicePairingApprovalTagRequest>();
+
+        assert_zeroize_on_drop::<client_v1::DerivePurgeReplacementIdRequest>();
+        assert_zeroize_on_drop::<client_v1::DerivePurgeReplacementIdsBatchRequest>();
+    }
+
+    #[test]
+    fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
+        assert_zeroize_on_drop::<engine_v1::InstallBlobKeyRequest>();
+        assert_zeroize_on_drop::<engine_v1::BlobEncryptionOverride>();
+        assert_zeroize_on_drop::<engine_v1::WriteBlobRequest>();
+        assert_zeroize_on_drop::<engine_v1::ReadBlobResponse>();
+        assert_zeroize_on_drop::<engine_v1::ExportBackupRequest>();
+        assert_zeroize_on_drop::<engine_v1::ExportBackupResponse>();
+        assert_zeroize_on_drop::<engine_v1::InspectBackupRequest>();
+        assert_zeroize_on_drop::<engine_v1::RestoreBackupRequest>();
+        assert_zeroize_on_drop::<engine_v1::BeginBackupExportRequest>();
+        assert_zeroize_on_drop::<engine_v1::ReadBackupExportChunkResponse>();
+        assert_zeroize_on_drop::<engine_v1::BeginBackupRestoreRequest>();
+        assert_zeroize_on_drop::<engine_v1::AppendBackupRestoreChunkRequest>();
+        assert_zeroize_on_drop::<engine_v1::FinishBackupRestoreRequest>();
+        assert_zeroize_on_drop::<engine_v1::VfsReadFileResponse>();
+        assert_zeroize_on_drop::<engine_v1::VfsUpdateNoteRequest>();
+        assert_zeroize_on_drop::<engine_v1::BootstrapLocalRootContainerRequest>();
+        assert_zeroize_on_drop::<engine_v1::SetContainerPrimaryDocumentRequest>();
+        assert_zeroize_on_drop::<engine_v1::CreateChildContainerRequest>();
+        assert_zeroize_on_drop::<engine_v1::EnsureSystemContainerRequest>();
+        assert_zeroize_on_drop::<engine_v1::RenameContainerRequest>();
+        assert_zeroize_on_drop::<engine_v1::SetContainerIconRequest>();
+        assert_zeroize_on_drop::<engine_v1::SyncHttpHeader>();
+        assert_zeroize_on_drop::<engine_v1::SendHttpEffect>();
+        assert_zeroize_on_drop::<engine_v1::ConnectWebSocketEffect>();
+        assert_zeroize_on_drop::<engine_v1::SendWebSocketEffect>();
+        assert_zeroize_on_drop::<engine_v1::RemoteWorkflowResult>();
+        assert_zeroize_on_drop::<engine_v1::SaveDocumentRequest>();
+        assert_zeroize_on_drop::<engine_v1::ReadDocumentResponse>();
+        assert_zeroize_on_drop::<engine_v1::NullableStringValue>();
+        assert_zeroize_on_drop::<engine_v1::DocumentRawFieldValue>();
+        assert_zeroize_on_drop::<engine_v1::DocumentRowInput>();
+        assert_zeroize_on_drop::<engine_v1::DocumentRowData>();
+        assert_zeroize_on_drop::<engine_v1::DocumentHistoryItem>();
+        assert_zeroize_on_drop::<engine_v1::DocumentSummary>();
+        assert_zeroize_on_drop::<engine_v1::RestoreDocumentRowInput>();
+        assert_zeroize_on_drop::<engine_v1::RestoreDocumentPayload>();
+        assert_zeroize_on_drop::<engine_v1::RestoreDocumentContentRequest>();
+        assert_zeroize_on_drop::<engine_v1::TextBlameRange>();
+        assert_zeroize_on_drop::<engine_v1::OpenDocumentSessionRequest>();
+        assert_zeroize_on_drop::<engine_v1::DocumentSessionSnapshot>();
+        assert_zeroize_on_drop::<engine_v1::DocumentHistoryView>();
+        assert_zeroize_on_drop::<engine_v1::SetTextSessionEdit>();
+        assert_zeroize_on_drop::<engine_v1::SpliceTextSessionEdit>();
+        assert_zeroize_on_drop::<engine_v1::SetFieldSessionEdit>();
+        assert_zeroize_on_drop::<engine_v1::UpsertRowSessionEdit>();
+        assert_zeroize_on_drop::<engine_v1::InspectDocumentHistoryRequest>();
+        assert_zeroize_on_drop::<engine_v1::AuthoredPrincipalMutation>();
+        assert_zeroize_on_drop::<engine_v1::SearchDocumentsRequest>();
+        assert_zeroize_on_drop::<engine_v1::SearchContainersRequest>();
+        assert_zeroize_on_drop::<engine_v1::ExplorerSliceParams>();
+        assert_zeroize_on_drop::<engine_v1::ContainerSearchItem>();
+        assert_zeroize_on_drop::<engine_v1::CalendarItem>();
+        assert_zeroize_on_drop::<engine_v1::CalendarSourceSummary>();
+        assert_zeroize_on_drop::<engine_v1::ContactSummary>();
+        assert_zeroize_on_drop::<engine_v1::ContactIdentityCandidate>();
+        assert_zeroize_on_drop::<engine_v1::PendingQueuedUpdateItem>();
+        assert_zeroize_on_drop::<engine_v1::PendingAttachmentUploadItem>();
+        assert_zeroize_on_drop::<engine_v1::PendingContentDownloadItem>();
+        assert_zeroize_on_drop::<engine_v1::PendingAttachmentDownloadItem>();
+        assert_zeroize_on_drop::<engine_v1::CompletedDocumentDownloadItem>();
+        assert_zeroize_on_drop::<engine_v1::CompletedContainerDownloadItem>();
+        assert_zeroize_on_drop::<engine_v1::CompletedAttachmentDownloadItem>();
+        assert_zeroize_on_drop::<engine_v1::SyncLoginWsTicket>();
+        assert_zeroize_on_drop::<engine_v1::SyncSetSessionRequest>();
+        assert_zeroize_on_drop::<engine_v1::SyncAuthorCredentials>();
+        assert_zeroize_on_drop::<engine_v1::SyncCallerUnwrapKeys>();
+        assert_zeroize_on_drop::<engine_v1::SyncInstallCredentialsRequest>();
+        assert_zeroize_on_drop::<engine_v1::SyncDeliverHttpResponseRequest>();
+        assert_zeroize_on_drop::<engine_v1::SyncOnWsFrameRequest>();
+        assert_zeroize_on_drop::<engine_v1::UnwrapContainerKeksRequest>();
+        assert_zeroize_on_drop::<engine_v1::UnwrapContainerKeksResponse>();
+        assert_zeroize_on_drop::<engine_v1::RemoteContainerMutationRequest>();
+        assert_zeroize_on_drop::<engine_v1::RemoteAuthWorkflowRequest>();
+        assert_zeroize_on_drop::<engine_v1::RemoteOrgWorkflowRequest>();
+        assert_zeroize_on_drop::<engine_v1::RemoteRootAdminRequest>();
+        assert_zeroize_on_drop::<engine_v1::TakeRemoteWorkflowResultRequest>();
+        assert_zeroize_on_drop::<engine_v1::TakeRemoteWorkflowResultResponse>();
+        assert_zeroize_on_drop::<engine_v1::SeedLocalContinuityRequest>();
+        assert_zeroize_on_drop::<engine_v1::SeedLocalSyncRefusalsRequest>();
+        assert_zeroize_on_drop::<engine_v1::SeedVerifyLocalRequest>();
+    }
+
+    #[test]
+    fn generated_zeroize_clears_scalars_optionals_and_maps() {
+        let mut rpc_req = RpcRequest {
+            method: "tearleads.core.v1.HashService/Sha256".to_owned(),
+            payload: vec![1, 2, 3, 4],
+        };
+        rpc_req.zeroize();
+        assert_eq!(rpc_req.method, "tearleads.core.v1.HashService/Sha256");
+        assert_eq!(rpc_req.payload, Vec::<u8>::new());
+
+        let mut seed_resp = CreateSeedPhraseResponse {
+            seed_phrase: "abandon ability able".to_owned(),
+        };
+        seed_resp.zeroize();
+        assert_eq!(seed_resp.seed_phrase, "");
+
+        let mut read_blob = ReadBlobResponse {
+            storage_key: "blob/1".to_owned(),
+            data: Some(vec![9, 8, 7]),
+        };
+        read_blob.zeroize();
+        assert_eq!(read_blob.storage_key, "blob/1");
+        assert_eq!(read_blob.data.as_deref(), Some(&[][..]));
+
+        let mut export_req = ExportBackupRequest::default();
+        export_req.password = Some("correct-horse".to_owned());
+        export_req.zeroize();
+        assert_eq!(export_req.password.as_deref(), Some(""));
+
+        let mut snapshot = DocumentSessionSnapshot::default();
+        snapshot.local_id = "doc-1".to_owned();
+        snapshot.title = "Secret Title".to_owned();
+        snapshot.text = "Secret Body".to_owned();
+        snapshot.structured_fields = HashMap::from([("pin".to_owned(), "9999".to_owned())]);
+        snapshot.zeroize();
+        assert_eq!(snapshot.local_id, "doc-1");
+        assert_eq!(snapshot.title, "");
+        assert_eq!(snapshot.text, "");
+        assert_eq!(
+            snapshot.structured_fields.get("pin").map(String::as_str),
+            Some("")
+        );
+
+        let mut unwrap_keys = SyncCallerUnwrapKeys {
+            user_secret_keys_by_fingerprint: HashMap::from([("fp1".to_owned(), vec![0xaa; 32])]),
+            group_secret_keys_by_epoch_id: HashMap::from([("ep1".to_owned(), vec![0xbb; 32])]),
+        };
+        unwrap_keys.zeroize();
+        assert_eq!(
+            unwrap_keys
+                .user_secret_keys_by_fingerprint
+                .get("fp1")
+                .map(Vec::as_slice),
+            Some(&[][..])
+        );
+        assert_eq!(
+            unwrap_keys
+                .group_secret_keys_by_epoch_id
+                .get("ep1")
+                .map(Vec::as_slice),
+            Some(&[][..])
+        );
+    }
+
+    #[test]
+    fn generated_zeroize_clears_oneofs_and_headers() {
+        let mut rpc_resp = RpcResponse {
+            result: Some(core_v1::rpc_response::Result::Payload(vec![0xde, 0xad])),
+        };
+        rpc_resp.zeroize();
+        assert_eq!(
+            rpc_resp.result,
+            Some(core_v1::rpc_response::Result::Payload(Vec::new()))
+        );
+
+        let mut ws_text = SendWebSocketEffect {
+            frame: Some(send_web_socket_effect::Frame::Text(
+                "secret-frame".to_owned(),
+            )),
+        };
+        ws_text.zeroize();
+        assert_eq!(
+            ws_text.frame,
+            Some(send_web_socket_effect::Frame::Text(String::new()))
+        );
+
+        let mut ws_bin = SendWebSocketEffect {
+            frame: Some(send_web_socket_effect::Frame::Binary(vec![0xfe, 0xed])),
+        };
+        ws_bin.zeroize();
+        assert_eq!(
+            ws_bin.frame,
+            Some(send_web_socket_effect::Frame::Binary(Vec::new()))
+        );
+
+        let mut raw_str = DocumentRawFieldValue {
+            value: Some(document_raw_field_value::Value::StringValue(
+                "private".to_owned(),
+            )),
+        };
+        raw_str.zeroize();
+        assert_eq!(
+            raw_str.value,
+            Some(document_raw_field_value::Value::StringValue(String::new()))
+        );
+
+        let mut raw_int = DocumentRawFieldValue {
+            value: Some(document_raw_field_value::Value::IntValue(42)),
+        };
+        raw_int.zeroize();
+        assert_eq!(
+            raw_int.value,
+            Some(document_raw_field_value::Value::IntValue(42))
+        );
+
+        let mut header = SyncHttpHeader {
+            name: "Authorization".to_owned(),
+            value: "Bearer top-secret".to_owned(),
+        };
+        header.zeroize();
+        assert_eq!(header.name, "Authorization");
+        assert_eq!(header.value, "");
     }
 }

@@ -365,7 +365,10 @@ message PolicyJournalScope {
 message AuthoredPrincipalMutation {
   AuthoredPrincipalMutationKind kind = 1;
   string group_id = 2 [(tearleads.core.v1.require_well_formed) = true];
-  string request_json = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string request_json = 3 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
 }
 
 message PolicyJournalEmpty {}
