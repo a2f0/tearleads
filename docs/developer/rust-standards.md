@@ -104,7 +104,7 @@ restate the table locally with `unsafe_code = "deny"`:
   - [buildEngineWasm.sh](../../packages/core/scripts/buildEngineWasm.sh) builds
     `tearleads-engine-wasm` (`wasm32-wasip1`) for the opt-in co-located browser
     Dedicated Worker and enforces `TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES`
-    (default `2000000` bytes, covering Loro CRDT, 26 projectors, `.tbu` v19
+    (default `2460000` bytes, covering Loro CRDT, 26 projectors, `.tbu` v19
     streaming backups, PQC `fips203`/`fips204` + `tearleads-core::keying`,
     live step-driven `DocumentSync` & `AttachmentSync` verification, and
     container/auth/org/root remote workflows) after `wasm-opt -Oz --converge`.
@@ -156,14 +156,19 @@ restate the table locally with `unsafe_code = "deny"`:
   mise-pinned Rust and `binaryen` toolchain (or a prebuilt
   `packages/core/pkg` with `TEARLEADS_CORE_USE_PREBUILT_WASM=1`).
 - **Secret isolation and zeroization across FFI**: secret-bearing Protobuf
-  messages zeroize their buffers on drop in Rust, `tearleads-wasm` zeroizes
-  both owned request buffers and `tearleads_wasm_free` response buffers in WASM
-  linear memory, and [rpc.ts](../../packages/core/src/rpc.ts) decodes responses
-  with `readUnknownFields: false` and copies every decoded `Uint8Array` on
+  fields are annotated with `[(tearleads.core.v1.zeroize) = true]` in `.proto`;
+  [`build_zeroize.rs`](../../packages/core/crates/tearleads-proto/build_zeroize.rs)
+  generates `Zeroize`, `ZeroizeOnDrop`, and `Drop` automatically for Rust,
+  `tearleads-wasm` zeroizes both owned request buffers and `tearleads_wasm_free`
+  response buffers in WASM linear memory, and
+  [rpc.ts](../../packages/core/src/rpc.ts) decodes responses with
+  `readUnknownFields: false` and copies every decoded `Uint8Array` on
   `bytes`-bearing schemas (`schemaMayContainBytes` in
   [rpcWire.ts](../../packages/core/src/rpcWire.ts)) onto an isolated
   `ArrayBuffer` before zeroizing request and response wire buffers so public
-  and secret keys never share a backing buffer.
+  and secret keys never share a backing buffer. See
+  [Core host runtime & binary ABI contract](core-host-runtime-contract.md) for
+  the full cross-language ABI, option, OSS-isolation, and `HostEffect` rules.
 - **Generated service boundaries**: define unary Protobuf `service` RPCs in
   [proto](../../packages/core/proto/), one file per service beside the shared
   RPC envelope in
@@ -208,13 +213,19 @@ restate the table locally with `unsafe_code = "deny"`:
   [generateNativeAbi.ts](../../packages/core/scripts/generateNativeAbi.ts)
   (enforced in CI via `lint:native-abi:fresh`). See
   [Rust core architecture](rust-architecture.md) for the full 15-crate map.
-- **Schema governance**: `buf lint` enforces Protobuf style;
+- **Schema governance & OSS isolation**: `buf lint` enforces Protobuf style;
   [checkProtoGenerated.sh](../../packages/core/scripts/checkProtoGenerated.sh)
   and
   [checkNativeAbiGenerated.sh](../../packages/core/scripts/checkNativeAbiGenerated.sh)
   verify committed TypeScript bindings match
   [proto](../../packages/core/proto/) and
   [native-abi.json](../../packages/core/native-abi.json).
+  [checkOssBilling.ts](../../packages/core/scripts/checkOssBilling.ts)
+  (`check:oss-billing`) and
+  [checkOssProto.ts](../../packages/core/scripts/checkOssProto.ts)
+  (`check:oss-proto`) verify `--no-default-features` Rust/WASM/native binaries
+  and the OSS TypeScript generation profile contain zero commercial billing,
+  Stripe, or RevenueCat symbols.
 
 ## 5. Build profiles and profiling
 

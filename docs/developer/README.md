@@ -12,6 +12,10 @@ For protocol specifications and security guarantees, see the
   four WASM/native host topologies, and TS-to-Rust bridge singletons.
 - [Rust, WASM, and Protobuf standards](rust-standards.md): lint baseline,
   `unsafe_code` policy, WASM size budgets, and C ABI governance.
+- [Core host runtime & binary ABI contract](core-host-runtime-contract.md):
+  C ABI v6 & WASM boundaries, `RpcRequest`/`RpcResponse` framing, schema-driven
+  `zeroize`/`require_well_formed` options, OSS billing isolation, and the 7
+  `HostEffect` sync driver rules.
 - [Client SDK](client-sdk.md): public API, setup, hosting, storage, seams, and
   runtime behavior for `@tearleads/client-sdk`.
 - [User device state](user-device-state.md): the signed per-user device chain

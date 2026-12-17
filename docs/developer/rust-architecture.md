@@ -5,7 +5,9 @@
 cryptography, keying verifiers, client state machines, ViewModels, native
 SQLite/storage bindings, co-located browser engine worker, deterministic
 simulator, and standalone native CLI. For lint, safety, and binary-hygiene
-rules, see [Rust standards](rust-standards.md).
+rules, see [Rust standards](rust-standards.md); for the binary ABI, schema
+options, and 7-effect host runtime specification, see
+[Core host runtime & binary ABI contract](core-host-runtime-contract.md).
 
 ![Three-tier map of the 15 Rust workspace crates under packages/core across pure Sans-I/O crates, runtime engines and verification crates, and four delivery topologies: tearleads-wasm, tearleads-engine-wasm, tearleads-native, and tearleads-host plus tearleads-cli.](../diagrams/rust-core-and-hosts.svg)
 
@@ -21,7 +23,7 @@ rules, see [Rust standards](rust-standards.md).
 | Runtime engines | [`tearleads-sqlite`](../../packages/core/crates/tearleads-sqlite/) | `deny` | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 207.1, ChaCha20) driver and POSIX VFS (`0600` mode, symlink and temp-file refusal) |
 | Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Shared Protobuf RPC router (`dispatch_bytes`, used by both `tearleads-wasm` and `tearleads-native`) plus non-`wasm32` `NativeHostRuntime` and hardware-accelerated `NativeBulkCrypto` |
 | Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC module (`0` host imports, ≤ 600 KB gzip) |
-| Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 6 `tearleads_engine_*` exports (`tearleads_engine_proto_call`) + 5 synchronous `tearleads_host` imports serving stateful Protobuf domain/sync RPCs and all 10 live SQLite-backed ViewModel slices (≤ 2,445,000 B gzip) |
+| Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 6 `tearleads_engine_*` exports (`tearleads_engine_proto_call`) + 5 synchronous `tearleads_host` imports serving stateful Protobuf domain/sync RPCs and all 10 live SQLite-backed ViewModel slices (≤ 2,460,000 B gzip) |
 | Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v6 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, and unified Rust engine handles for Electrobun and optional Capacitor iOS/Android builds |
 | Delivery boundaries | [`tearleads-host`](../../packages/core/crates/tearleads-host/) | `forbid` | Reusable native host runtime (`ureq` TLS HTTP, `tungstenite` WS, `StoreLock`, OS keychain, `NativeAccountStore`, mountable VFS) |
 | Delivery boundaries | [`tearleads-cli`](../../packages/core/crates/tearleads-cli/README.md) | `forbid` | Standalone zero-Bun native Rust `tearleads` CLI binary over `tearleads-host` and `tearleads-engine` |
