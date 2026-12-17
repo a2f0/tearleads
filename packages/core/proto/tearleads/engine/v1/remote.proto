@@ -32,12 +32,155 @@ message RemoteContainerMutationResponse {
   SyncStatus status = 1;
 }
 
-message RemoteAuthWorkflowRequest {
-  // Compact JSON-encoded authentication workflow input (zeroized on drop).
-  string params_json = 1 [
+enum RemoteAuthWorkflowOperation {
+  REMOTE_AUTH_WORKFLOW_OPERATION_UNSPECIFIED = 0;
+  REMOTE_AUTH_WORKFLOW_OPERATION_LOGIN = 1;
+  REMOTE_AUTH_WORKFLOW_OPERATION_LOGOUT = 2;
+  REMOTE_AUTH_WORKFLOW_OPERATION_START_DEVICE_PAIRING = 3;
+  REMOTE_AUTH_WORKFLOW_OPERATION_POLL_DEVICE_PAIRING_STATUS = 4;
+  REMOTE_AUTH_WORKFLOW_OPERATION_CANCEL_DEVICE_PAIRING = 5;
+  REMOTE_AUTH_WORKFLOW_OPERATION_EXPORT_PAIRING_SESSION = 6;
+  REMOTE_AUTH_WORKFLOW_OPERATION_FINISH_DEVICE_PAIRING = 7;
+  REMOTE_AUTH_WORKFLOW_OPERATION_INSPECT_DEVICE_PAIRING = 8;
+  REMOTE_AUTH_WORKFLOW_OPERATION_APPROVE_DEVICE_PAIRING = 9;
+  REMOTE_AUTH_WORKFLOW_OPERATION_RECOVER_WITH_SEED_PHRASE = 10;
+  REMOTE_AUTH_WORKFLOW_OPERATION_REGISTER = 11;
+  REMOTE_AUTH_WORKFLOW_OPERATION_DEVICE_STATE_READ = 12;
+  REMOTE_AUTH_WORKFLOW_OPERATION_ENROLL_DEVICE = 13;
+  REMOTE_AUTH_WORKFLOW_OPERATION_LIST_DEVICES = 14;
+  REMOTE_AUTH_WORKFLOW_OPERATION_RENAME_DEVICE = 15;
+  REMOTE_AUTH_WORKFLOW_OPERATION_UPDATE_DEVICE_DESCRIPTOR = 16;
+  REMOTE_AUTH_WORKFLOW_OPERATION_REMOVE_DEVICE = 17;
+  REMOTE_AUTH_WORKFLOW_OPERATION_ROTATE_DEVICE_KEY_EPOCH = 18;
+  REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_STATUS = 19;
+  REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_SETUP = 20;
+  REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_ENABLE = 21;
+  REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_DISABLE = 22;
+  REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_REGENERATE_RECOVERY_CODES = 23;
+  REMOTE_AUTH_WORKFLOW_OPERATION_LIST_SESSIONS = 24;
+  REMOTE_AUTH_WORKFLOW_OPERATION_REVOKE_SESSION = 25;
+}
+
+enum RemoteTwoFactorMethod {
+  REMOTE_TWO_FACTOR_METHOD_UNSPECIFIED = 0;
+  REMOTE_TWO_FACTOR_METHOD_TOTP = 1;
+  REMOTE_TWO_FACTOR_METHOD_RECOVERY_CODE = 2;
+}
+
+enum RemoteDevicePlatform {
+  REMOTE_DEVICE_PLATFORM_UNSPECIFIED = 0;
+  REMOTE_DEVICE_PLATFORM_ANDROID = 1;
+  REMOTE_DEVICE_PLATFORM_CLI = 2;
+  REMOTE_DEVICE_PLATFORM_DESKTOP = 3;
+  REMOTE_DEVICE_PLATFORM_IOS = 4;
+  REMOTE_DEVICE_PLATFORM_WEB = 5;
+}
+
+enum RemoteDeviceActorKind {
+  REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED = 0;
+  REMOTE_DEVICE_ACTOR_KIND_ROOT = 1;
+  REMOTE_DEVICE_ACTOR_KIND_DEVICE = 2;
+  REMOTE_DEVICE_ACTOR_KIND_ENROLLED_DEVICE = 3;
+}
+
+message RemoteRootKeys {
+  bytes signing_public_key = 1;
+  bytes signing_secret_key = 2 [(tearleads.core.v1.zeroize) = true];
+  bytes recovery_public_key = 3;
+  bytes recovery_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
+}
+
+message RemoteDeviceDescriptor {
+  RemoteDevicePlatform platform = 1;
+  optional string os = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteDeviceActor {
+  RemoteDeviceActorKind kind = 1;
+  optional RemoteRootKeys root_keys = 2;
+  optional string device_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional bytes signing_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
+  optional bytes encapsulation_secret_key = 5 [(tearleads.core.v1.zeroize) = true];
+}
+
+message RemoteTwoFactorInput {
+  string code = 1 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
+  RemoteTwoFactorMethod method = 2;
+  bool remember_device = 3;
+  bool single_use_device_token = 4;
+}
+
+message RemoteProvisionedSystemContainer {
+  string slot_namespace = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string name = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string icon = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteAuthWorkflowRequest {
+  reserved 1;
+  reserved "params_json";
+  RemoteAuthWorkflowOperation operation = 2;
+  optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string claim_token = 4 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional string user_id = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string root_signing_key_fingerprint = 6 [(tearleads.core.v1.require_well_formed) = true];
+  bool use_enrolled_device_key = 7;
+  optional bytes signing_public_key = 8;
+  optional bytes signing_secret_key = 9 [(tearleads.core.v1.zeroize) = true];
+  optional bytes recovery_public_key = 10;
+  optional bytes unwrap_secret_key = 11 [(tearleads.core.v1.zeroize) = true];
+  optional string challenge_hex = 12 [(tearleads.core.v1.require_well_formed) = true];
+  optional RemoteTwoFactorInput two_factor = 13;
+  optional string two_factor_device_token = 14 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional bool install_session = 15;
+  optional string pairing_id = 16 [(tearleads.core.v1.require_well_formed) = true];
+  optional string pairing_token = 17 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  // Opaque approved pairing handoff JSON exported by ExportPairingSession and
+  // re-verified by commitment and HMAC approval tag on import (zeroized on drop).
+  optional string pairing_session_handoff_json = 18 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional RemoteRootKeys root_keys = 19;
+  optional RemoteDeviceDescriptor descriptor = 20;
+  bool clear_descriptor = 21;
+  optional RemoteDeviceActor actor = 22;
+  optional string label = 23 [(tearleads.core.v1.require_well_formed) = true];
+  optional string seed_phrase = 24 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  bool remove_other_devices = 25;
+  optional string expected_root_fingerprint = 26 [(tearleads.core.v1.require_well_formed) = true];
+  optional string accepted_legal_terms_version = 27 [(tearleads.core.v1.require_well_formed) = true];
+  optional string root_container_id = 28 [(tearleads.core.v1.require_well_formed) = true];
+  optional string organization_profile_name = 29 [(tearleads.core.v1.require_well_formed) = true];
+  optional string roster_profile_nickname = 30 [(tearleads.core.v1.require_well_formed) = true];
+  repeated RemoteProvisionedSystemContainer system_containers = 31;
+  bool self_pin_root = 32;
+  bool use_cached_enrollment = 33;
+  optional string current_device_id = 34 [(tearleads.core.v1.require_well_formed) = true];
+  optional string target_device_id = 35 [(tearleads.core.v1.require_well_formed) = true];
+  optional string setup_challenge = 36 [(tearleads.core.v1.require_well_formed) = true];
+  optional string two_factor_code = 37 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  bool remember_device = 38;
+  RemoteTwoFactorMethod two_factor_method = 39;
+  optional string session_id = 40 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteAuthWorkflowResponse {

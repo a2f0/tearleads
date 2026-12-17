@@ -18,7 +18,9 @@ use crate::commands_remote_auth_devices::{
 };
 use crate::commands_remote_auth_login::{AuthRuntimeScratch, execute_login_logout_recovery};
 use crate::commands_remote_auth_pairing::execute_device_pairing;
-pub(crate) use crate::commands_remote_auth_parse::{AuthWorkflowSpec, parse_auth_workflow_spec};
+pub(crate) use crate::commands_remote_auth_parse::AuthWorkflowSpec;
+#[cfg(test)]
+pub(crate) use crate::commands_remote_auth_parse::parse_auth_workflow_spec;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
 

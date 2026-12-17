@@ -10,6 +10,7 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use zeroize::Zeroizing;
 
 use crate::commands::{opt_str, req_str};
+#[cfg(test)]
 use crate::commands_remote_auth::parse_auth_workflow_spec;
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_containers::parse_container_mutation_spec;
@@ -70,6 +71,7 @@ pub(crate) fn start_remote_container_mutation_raw<H: EngineHostCallbacks>(
     start_tape_cmd_raw(host, state, params, spec, true)
 }
 
+#[cfg(test)]
 pub(crate) fn start_remote_auth_workflow_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,

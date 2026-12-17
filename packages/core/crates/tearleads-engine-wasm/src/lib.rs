@@ -42,6 +42,8 @@ mod commands_remote_auth_login;
 mod commands_remote_auth_pairing;
 mod commands_remote_auth_pairing_handoff;
 mod commands_remote_auth_parse;
+#[cfg(test)]
+mod commands_remote_auth_parse_json;
 mod commands_remote_auth_scratch;
 mod commands_remote_containers;
 mod commands_remote_containers_parse;
@@ -99,6 +101,8 @@ mod proto_org_encode;
 mod proto_queries;
 mod proto_queries_encode;
 mod proto_remote;
+mod proto_remote_auth;
+mod proto_remote_auth_shared;
 mod proto_remote_root;
 mod proto_sessions;
 mod proto_slices;

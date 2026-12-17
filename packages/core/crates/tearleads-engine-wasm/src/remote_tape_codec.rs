@@ -179,6 +179,7 @@ pub(crate) fn opt_u32(params: &Value, field: &str) -> Result<Option<u32>, (&'sta
 }
 
 /// Decodes an optional `bool` parameter (`Option<bool>`).
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn opt_bool_tri(
     params: &Value,

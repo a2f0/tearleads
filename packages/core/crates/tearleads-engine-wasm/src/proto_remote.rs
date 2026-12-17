@@ -16,8 +16,8 @@ use tearleads_proto::engine::v1::{
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_remote::{
-    RemoteTapeRawOutput, start_remote_auth_workflow_raw, start_remote_container_mutation_raw,
-    start_remote_org_workflow_raw, start_tape_spec_raw,
+    RemoteTapeRawOutput, start_remote_container_mutation_raw, start_remote_org_workflow_raw,
+    start_tape_spec_raw,
 };
 use crate::commands_seed::{
     SeedLocalCommonCore, build_memory_assets_raw, require_local_seeding_enabled,
@@ -29,6 +29,7 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 use crate::proto_documents_encode::extract_blob_override;
+use crate::proto_remote_auth::decode_remote_auth_workflow_request;
 use crate::proto_remote_root::decode_remote_root_admin_request;
 use crate::proto_sync::finalize_sync_workflow_slices;
 use crate::proto_sync_status::encode_sync_status_proto;
@@ -64,11 +65,19 @@ fn encode_remote_kind_proto(kind: &str) -> Result<i32, EngineProtoError> {
 pub(crate) fn start_and_finish_remote_tape<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     spec: RemoteTapeSpec,
+    requires_session: bool,
     now_iso: Option<&str>,
     claim_token: Option<&str>,
 ) -> Result<Option<SyncStatus>, EngineProtoError> {
-    let raw = start_tape_spec_raw(ctx.host, ctx.state, spec, true, now_iso, claim_token)
-        .map_err(EngineProtoError::from_cmd_err)?;
+    let raw = start_tape_spec_raw(
+        ctx.host,
+        ctx.state,
+        spec,
+        requires_session,
+        now_iso,
+        claim_token,
+    )
+    .map_err(EngineProtoError::from_cmd_err)?;
     finish_remote_workflow_proto(ctx, raw)
 }
 
@@ -103,10 +112,16 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         &mut self,
         request: RemoteAuthWorkflowRequest,
     ) -> Result<RemoteAuthWorkflowResponse, Self::Error> {
-        let params = parse_params_json_object(&request.params_json)?;
-        let raw = start_remote_auth_workflow_raw(self.host, self.state, &params)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let status = finish_remote_workflow_proto(self, raw)?;
+        let parsed = decode_remote_auth_workflow_request(&request)?;
+        let req_sess = parsed.requires_session();
+        let spec = RemoteTapeSpec::AuthWorkflow(Box::new(parsed));
+        let status = start_and_finish_remote_tape(
+            self,
+            spec,
+            req_sess,
+            request.now_iso.as_deref(),
+            request.claim_token.as_deref(),
+        )?;
         Ok(RemoteAuthWorkflowResponse { status })
     }
 
@@ -129,6 +144,7 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         let status = start_and_finish_remote_tape(
             self,
             spec,
+            true,
             request.now_iso.as_deref(),
             request.claim_token.as_deref(),
         )?;

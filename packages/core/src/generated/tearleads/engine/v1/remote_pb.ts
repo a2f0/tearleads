@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/engine/v1/remote.proto.
  */
 export const file_tearleads_engine_v1_remote: GenFile = /*@__PURE__*/
-  fileDesc("CiB0ZWFybGVhZHMvZW5naW5lL3YxL3JlbW90ZS5wcm90bxITdGVhcmxlYWRzLmVuZ2luZS52MSI/Ch5SZW1vdGVDb250YWluZXJNdXRhdGlvblJlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIlIKH1JlbW90ZUNvbnRhaW5lck11dGF0aW9uUmVzcG9uc2USLwoGc3RhdHVzGAEgASgLMh8udGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jU3RhdHVzIjoKGVJlbW90ZUF1dGhXb3JrZmxvd1JlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIk0KGlJlbW90ZUF1dGhXb3JrZmxvd1Jlc3BvbnNlEi8KBnN0YXR1cxgBIAEoCzIfLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY1N0YXR1cyI5ChhSZW1vdGVPcmdXb3JrZmxvd1JlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIkwKGVJlbW90ZU9yZ1dvcmtmbG93UmVzcG9uc2USLwoGc3RhdHVzGAEgASgLMh8udGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jU3RhdHVzIqsFChZSZW1vdGVSb290QWRtaW5SZXF1ZXN0Eg8KB2lzX3Jvb3QYAiABKAgSOgoJb3BlcmF0aW9uGAMgASgOMicudGVhcmxlYWRzLmVuZ2luZS52MS5Sb290QWRtaW5PcGVyYXRpb24SGgoHdXNlcl9pZBgEIAEoCUIEiLUYAUgAiAEBEiIKD29yZ2FuaXphdGlvbl9pZBgFIAEoCUIEiLUYAUgBiAEBEhkKBmN1cnNvchgGIAEoCUIEiLUYAUgCiAEBEhIKBWxpbWl0GAcgASgNSAOIAQESGQoGc2VhcmNoGAggASgJQgSItRgBSASIAQESHgoLZmluZ2VycHJpbnQYCSABKAlCBIi1GAFIBYgBARIWCglyb290X29ubHkYCiABKAhIBogBARIZCgZqb2JfaWQYCyABKAlCBIi1GAFIB4gBARIZCgZydW5faWQYDCABKAlCBIi1GAFICIgBARI7CgZzdGF0dXMYDSABKA4yKy50ZWFybGVhZHMuZW5naW5lLnYxLlJvb3RKb2JSdW5TdGF0dXNGaWx0ZXISHQoKc3ViamVjdF9pZBgOIAEoCUIEiLUYAUgJiAEBEhoKB25vd19pc28YDyABKAlCBIi1GAFICogBARIiCgtjbGFpbV90b2tlbhgQIAEoCUIIiLUYAZC1GAFIC4gBAUIKCghfdXNlcl9pZEISChBfb3JnYW5pemF0aW9uX2lkQgkKB19jdXJzb3JCCAoGX2xpbWl0QgkKB19zZWFyY2hCDgoMX2ZpbmdlcnByaW50QgwKCl9yb290X29ubHlCCQoHX2pvYl9pZEIJCgdfcnVuX2lkQg0KC19zdWJqZWN0X2lkQgoKCF9ub3dfaXNvQg4KDF9jbGFpbV90b2tlbkoECAEQAlILcGFyYW1zX2pzb24iSgoXUmVtb3RlUm9vdEFkbWluUmVzcG9uc2USLwoGc3RhdHVzGAEgASgLMh8udGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jU3RhdHVzIlUKH1Rha2VSZW1vdGVXb3JrZmxvd1Jlc3VsdFJlcXVlc3QSEwoLd29ya2Zsb3dfaWQYASABKAQSHQoLY2xhaW1fdG9rZW4YAiABKAlCCIi1GAGQtRgBIt0BCiBUYWtlUmVtb3RlV29ya2Zsb3dSZXN1bHRSZXNwb25zZRINCgVmb3VuZBgBIAEoCBITCgt3b3JrZmxvd19pZBgCIAEoBBI6CgRraW5kGAMgASgOMicudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVXb3JrZmxvd0tpbmRIAIgBARIWCglvcGVyYXRpb24YBCABKAlIAYgBARIcCglkYXRhX2pzb24YBSABKAlCBJC1GAFIAogBAUIHCgVfa2luZEIMCgpfb3BlcmF0aW9uQgwKCl9kYXRhX2pzb24i4AQKGlNlZWRMb2NhbENvbnRpbnVpdHlSZXF1ZXN0Eh0KD29yZ2FuaXphdGlvbl9pZBgBIAEoCUIEiLUYARIVCgdyb290X2lkGAIgASgJQgSItRgBEhwKDndyaXRlcl91c2VyX2lkGAMgASgJQgSItRgBEiEKE3NpZ25pbmdfcHJpdmF0ZV9rZXkYBCABKAxCBJC1GAESNAohZXBvY2gxX3VzZXJfZW5jcnlwdGlvbl9zZWNyZXRfa2V5GAUgASgMQgSQtRgBSACIAQESKAoVaWRlbnRpdHlfdHJ1c3RfZG9tYWluGAYgASgJQgSItRgBSAGIAQESIQoOcmVmZXJlbmNlX2RhdGUYByABKAlCBIi1GAFIAogBARIeChZhcHBseV9tZW1iZXJfYWRkaXRpb25zGAggASgIElEKBmFzc2V0cxgJIAMoCzI7LnRlYXJsZWFkcy5lbmdpbmUudjEuU2VlZExvY2FsQ29udGludWl0eVJlcXVlc3QuQXNzZXRzRW50cnlCBJC1GAESRAoKZW5jcnlwdGlvbhgKIAEoCzIrLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYkVuY3J5cHRpb25PdmVycmlkZUgDiAEBGi0KC0Fzc2V0c0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoDDoCOAFCJAoiX2Vwb2NoMV91c2VyX2VuY3J5cHRpb25fc2VjcmV0X2tleUIYChZfaWRlbnRpdHlfdHJ1c3RfZG9tYWluQhEKD19yZWZlcmVuY2VfZGF0ZUINCgtfZW5jcnlwdGlvbiLbAgobU2VlZExvY2FsQ29udGludWl0eVJlc3BvbnNlEhYKDmRhdGFzZXRfc2hhMjU2GAEgASgJEh0KFWNvbnRhY3RzX2NvbnRhaW5lcl9pZBgCIAEoCRIZChFkb2N1bWVudHNfY3JlYXRlZBgDIAEoBBIiChpkb2N1bWVudHNfc2tpcHBlZF9leGlzdGluZxgEIAEoBBIgChhkb2N1bWVudHNfc2tpcHBlZF9wdXJnZWQYBSABKAQSFwoPZm9sZGVyc19jcmVhdGVkGAYgASgEEhgKEGZvbGRlcnNfZXhpc3RpbmcYByABKAQSFAoMZm9sZGVyc19sZWZ0GAggASgEEhsKE2F0dGFjaG1lbnRzX3dyaXR0ZW4YCSABKAQSHgoWbm90ZV9hZGRpdGlvbnNfYXBwbGllZBgKIAEoBBIeChZmaWxlX2FkZGl0aW9uc19hcHBsaWVkGAsgASgEIvcBChxTZWVkTG9jYWxTeW5jUmVmdXNhbHNSZXF1ZXN0Eh0KD29yZ2FuaXphdGlvbl9pZBgBIAEoCUIEiLUYARIVCgdyb290X2lkGAIgASgJQgSItRgBEiMKEHRhcmdldF9mb2xkZXJfaWQYAyABKAlCBIi1GAFIAIgBARIhChNzaWduaW5nX3ByaXZhdGVfa2V5GAQgASgMQgSQtRgBEiYKGWluY2x1ZGVfbG9jYWxfc3luY19ub3RpY2UYBSABKAhIAYgBAUITChFfdGFyZ2V0X2ZvbGRlcl9pZEIcChpfaW5jbHVkZV9sb2NhbF9zeW5jX25vdGljZSJKChlCbG9ja2VkQ29udGFpbmVyQ3JlYXRlSWRzEhYKDmZvcmVpZ25fcGFyZW50GAEgASgJEhUKDXBhdGhfdG9vX2RlZXAYAiABKAki0AIKG1NlZWRSZWZ1c2FsRG9jdW1lbnRMb2NhbElkcxIVCg1hY3RpdmVfb3JwaGFuGAEgASgJEhcKD2RldGFjaGVkX29ycGhhbhgCIAEoCRIcChRpbmNvbWluZ19xdWFyYW50aW5lZBgDIAEoCRIaChJtb3ZlX2FjY2Vzc19kZW5pZWQYBCABKAkSIAoYbW92ZV9kZXN0aW5hdGlvbl9kZWxldGVkGAUgASgJEh4KFm1vdmVfcGFydGlhbGx5X2FwcGxpZWQYBiABKAkSFwoPcmVrZXlfZXhoYXVzdGVkGAcgASgJEhcKD3JlbW90ZWx5X3B1cmdlZBgIIAEoCRIZChFyZXF1ZXN0X3Rvb19sYXJnZRgJIAEoCRIbChN0d29fZmFjdG9yX3JlcXVpcmVkGAogASgJEhsKE3dyaXRlX2FjY2Vzc19kZW5pZWQYCyABKAki8AIKHVNlZWRMb2NhbFN5bmNSZWZ1c2Fsc1Jlc3BvbnNlElQKHGJsb2NrZWRfY29udGFpbmVyX2NyZWF0ZV9pZHMYASABKAsyLi50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2NrZWRDb250YWluZXJDcmVhdGVJZHMSIAoYZGV0YWNoZWRfb3JnYW5pemF0aW9uX2lkGAIgASgJEicKH2RldGFjaGVkX3BlbmRpbmdfZm9sZGVyX21vdmVfaWQYAyABKAkSIwobZGV0YWNoZWRfcmV0YWluZWRfZm9sZGVyX2lkGAQgASgJEkwKEmRvY3VtZW50X2xvY2FsX2lkcxgFIAEoCzIwLnRlYXJsZWFkcy5lbmdpbmUudjEuU2VlZFJlZnVzYWxEb2N1bWVudExvY2FsSWRzEhUKDWZpeHR1cmVfY291bnQYBiABKAQSFgoJbm90aWNlX2lkGAcgASgJSACIAQFCDAoKX25vdGljZV9pZCLYBAoWU2VlZFZlcmlmeUxvY2FsUmVxdWVzdBIVCgdyb290X2lkGAEgASgJQgSItRgBEhwKDndyaXRlcl91c2VyX2lkGAIgASgJQgSItRgBEiEKE3NpZ25pbmdfcHJpdmF0ZV9rZXkYAyABKAxCBJC1GAESNAohZXBvY2gxX3VzZXJfZW5jcnlwdGlvbl9zZWNyZXRfa2V5GAQgASgMQgSQtRgBSACIAQESKAoVaWRlbnRpdHlfdHJ1c3RfZG9tYWluGAUgASgJQgSItRgBSAGIAQESMAoddmVyaWZ5X2ZvbGRlcnNfcmVmZXJlbmNlX2RhdGUYBiABKAlCBIi1GAFIAogBARIfChdleHBlY3RfbWVtYmVyX2FkZGl0aW9ucxgHIAEoCBJNCgZhc3NldHMYCCADKAsyNy50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRWZXJpZnlMb2NhbFJlcXVlc3QuQXNzZXRzRW50cnlCBJC1GAESRAoKZW5jcnlwdGlvbhgJIAEoCzIrLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYkVuY3J5cHRpb25PdmVycmlkZUgDiAEBGi0KC0Fzc2V0c0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoDDoCOAFCJAoiX2Vwb2NoMV91c2VyX2VuY3J5cHRpb25fc2VjcmV0X2tleUIYChZfaWRlbnRpdHlfdHJ1c3RfZG9tYWluQiAKHl92ZXJpZnlfZm9sZGVyc19yZWZlcmVuY2VfZGF0ZUINCgtfZW5jcnlwdGlvbiKhAQoXU2VlZFZlcmlmeUxvY2FsUmVzcG9uc2USEAoIdmVyaWZpZWQYASABKAgSGgoSZG9jdW1lbnRzX3ZlcmlmaWVkGAIgASgEEhgKEGZvbGRlcnNfdmVyaWZpZWQYAyABKAQSHAoUYXR0YWNobWVudHNfdmVyaWZpZWQYBCABKAQSIAoYcGxhaW50ZXh0X2J5dGVzX3ZlcmlmaWVkGAUgASgEKpkGChJSb290QWRtaW5PcGVyYXRpb24SJAogUk9PVF9BRE1JTl9PUEVSQVRJT05fVU5TUEVDSUZJRUQQABIoCiRST09UX0FETUlOX09QRVJBVElPTl9MSVNUX0lERU5USVRJRVMQARIlCiFST09UX0FETUlOX09QRVJBVElPTl9HRVRfSURFTlRJVFkQAhI0CjBST09UX0FETUlOX09QRVJBVElPTl9MSVNUX0lERU5USVRZX09SR0FOSVpBVElPTlMQAxIrCidST09UX0FETUlOX09QRVJBVElPTl9MSVNUX09SR0FOSVpBVElPTlMQBBIpCiVST09UX0FETUlOX09QRVJBVElPTl9HRVRfT1JHQU5JWkFUSU9OEAUSNQoxUk9PVF9BRE1JTl9PUEVSQVRJT05fTElTVF9PUkdBTklaQVRJT05fSURFTlRJVElFUxAGEjQKMFJPT1RfQURNSU5fT1BFUkFUSU9OX0dFVF9PUkdBTklaQVRJT05fREFUQV9VU0FHRRAHEi8KK1JPT1RfQURNSU5fT1BFUkFUSU9OX0xJU1RfREFUQV9VU0FHRV9SRVBPUlQQCBI0CjBST09UX0FETUlOX09QRVJBVElPTl9MSVNUX1BFTkRJTkdfQkxPQl9ERUxFVElPTlMQCRIuCipST09UX0FETUlOX09QRVJBVElPTl9HRVRfT1BTX0hFQUxUSF9SRVBPUlQQChIiCh5ST09UX0FETUlOX09QRVJBVElPTl9MSVNUX0pPQlMQCxImCiJST09UX0FETUlOX09QRVJBVElPTl9MSVNUX0pPQl9SVU5TEAwSJAogUk9PVF9BRE1JTl9PUEVSQVRJT05fR0VUX0pPQl9SVU4QDRIqCiZST09UX0FETUlOX09QRVJBVElPTl9MSVNUX0FVRElUX0VWRU5UUxAOEikKJVJPT1RfQURNSU5fT1BFUkFUSU9OX1NVU1BFTkRfSURFTlRJVFkQDxIxCi1ST09UX0FETUlOX09QRVJBVElPTl9MSUZUX0lERU5USVRZX1NVU1BFTlNJT04QECq9AQoWUm9vdEpvYlJ1blN0YXR1c0ZpbHRlchIqCiZST09UX0pPQl9SVU5fU1RBVFVTX0ZJTFRFUl9VTlNQRUNJRklFRBAAEiYKIlJPT1RfSk9CX1JVTl9TVEFUVVNfRklMVEVSX1JVTk5JTkcQARIoCiRST09UX0pPQl9SVU5fU1RBVFVTX0ZJTFRFUl9TVUNDRUVERUQQAhIlCiFST09UX0pPQl9SVU5fU1RBVFVTX0ZJTFRFUl9GQUlMRUQQAzLvBwobRW5naW5lUmVtb3RlV29ya2Zsb3dTZXJ2aWNlEoQBChdSZW1vdGVDb250YWluZXJNdXRhdGlvbhIzLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlQ29udGFpbmVyTXV0YXRpb25SZXF1ZXN0GjQudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVDb250YWluZXJNdXRhdGlvblJlc3BvbnNlEnUKElJlbW90ZUF1dGhXb3JrZmxvdxIuLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlQXV0aFdvcmtmbG93UmVxdWVzdBovLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlQXV0aFdvcmtmbG93UmVzcG9uc2UScgoRUmVtb3RlT3JnV29ya2Zsb3cSLS50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZU9yZ1dvcmtmbG93UmVxdWVzdBouLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlT3JnV29ya2Zsb3dSZXNwb25zZRJsCg9SZW1vdGVSb290QWRtaW4SKy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVJvb3RBZG1pblJlcXVlc3QaLC50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVJvb3RBZG1pblJlc3BvbnNlEocBChhUYWtlUmVtb3RlV29ya2Zsb3dSZXN1bHQSNC50ZWFybGVhZHMuZW5naW5lLnYxLlRha2VSZW1vdGVXb3JrZmxvd1Jlc3VsdFJlcXVlc3QaNS50ZWFybGVhZHMuZW5naW5lLnYxLlRha2VSZW1vdGVXb3JrZmxvd1Jlc3VsdFJlc3BvbnNlEngKE1NlZWRMb2NhbENvbnRpbnVpdHkSLy50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRMb2NhbENvbnRpbnVpdHlSZXF1ZXN0GjAudGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkTG9jYWxDb250aW51aXR5UmVzcG9uc2USfgoVU2VlZExvY2FsU3luY1JlZnVzYWxzEjEudGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkTG9jYWxTeW5jUmVmdXNhbHNSZXF1ZXN0GjIudGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkTG9jYWxTeW5jUmVmdXNhbHNSZXNwb25zZRJsCg9TZWVkVmVyaWZ5TG9jYWwSKy50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRWZXJpZnlMb2NhbFJlcXVlc3QaLC50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRWZXJpZnlMb2NhbFJlc3BvbnNlYgZwcm90bzM", [file_tearleads_core_v1_rpc, file_tearleads_engine_v1_blobs, file_tearleads_engine_v1_sync_types]);
+  fileDesc("CiB0ZWFybGVhZHMvZW5naW5lL3YxL3JlbW90ZS5wcm90bxITdGVhcmxlYWRzLmVuZ2luZS52MSI/Ch5SZW1vdGVDb250YWluZXJNdXRhdGlvblJlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIlIKH1JlbW90ZUNvbnRhaW5lck11dGF0aW9uUmVzcG9uc2USLwoGc3RhdHVzGAEgASgLMh8udGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jU3RhdHVzIo4BCg5SZW1vdGVSb290S2V5cxIaChJzaWduaW5nX3B1YmxpY19rZXkYASABKAwSIAoSc2lnbmluZ19zZWNyZXRfa2V5GAIgASgMQgSQtRgBEhsKE3JlY292ZXJ5X3B1YmxpY19rZXkYAyABKAwSIQoTcmVjb3Zlcnlfc2VjcmV0X2tleRgEIAEoDEIEkLUYASJzChZSZW1vdGVEZXZpY2VEZXNjcmlwdG9yEjsKCHBsYXRmb3JtGAEgASgOMikudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVEZXZpY2VQbGF0Zm9ybRIVCgJvcxgCIAEoCUIEiLUYAUgAiAEBQgUKA19vcyLMAgoRUmVtb3RlRGV2aWNlQWN0b3ISOAoEa2luZBgBIAEoDjIqLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlRGV2aWNlQWN0b3JLaW5kEjsKCXJvb3Rfa2V5cxgCIAEoCzIjLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlUm9vdEtleXNIAIgBARIcCglkZXZpY2VfaWQYAyABKAlCBIi1GAFIAYgBARIlChJzaWduaW5nX3NlY3JldF9rZXkYBCABKAxCBJC1GAFIAogBARIrChhlbmNhcHN1bGF0aW9uX3NlY3JldF9rZXkYBSABKAxCBJC1GAFIA4gBAUIMCgpfcm9vdF9rZXlzQgwKCl9kZXZpY2VfaWRCFQoTX3NpZ25pbmdfc2VjcmV0X2tleUIbChlfZW5jYXBzdWxhdGlvbl9zZWNyZXRfa2V5IqQBChRSZW1vdGVUd29GYWN0b3JJbnB1dBIWCgRjb2RlGAEgASgJQgiItRgBkLUYARI6CgZtZXRob2QYAiABKA4yKi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVR3b0ZhY3Rvck1ldGhvZBIXCg9yZW1lbWJlcl9kZXZpY2UYAyABKAgSHwoXc2luZ2xlX3VzZV9kZXZpY2VfdG9rZW4YBCABKAgidgogUmVtb3RlUHJvdmlzaW9uZWRTeXN0ZW1Db250YWluZXISHAoOc2xvdF9uYW1lc3BhY2UYASABKAlCBIi1GAESEgoEbmFtZRgCIAEoCUIEiLUYARIXCgRpY29uGAMgASgJQgSItRgBSACIAQFCBwoFX2ljb24i+xEKGVJlbW90ZUF1dGhXb3JrZmxvd1JlcXVlc3QSQwoJb3BlcmF0aW9uGAIgASgOMjAudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVBdXRoV29ya2Zsb3dPcGVyYXRpb24SGgoHbm93X2lzbxgDIAEoCUIEiLUYAUgAiAEBEiIKC2NsYWltX3Rva2VuGAQgASgJQgiItRgBkLUYAUgBiAEBEhoKB3VzZXJfaWQYBSABKAlCBIi1GAFIAogBARIvChxyb290X3NpZ25pbmdfa2V5X2ZpbmdlcnByaW50GAYgASgJQgSItRgBSAOIAQESHwoXdXNlX2Vucm9sbGVkX2RldmljZV9rZXkYByABKAgSHwoSc2lnbmluZ19wdWJsaWNfa2V5GAggASgMSASIAQESJQoSc2lnbmluZ19zZWNyZXRfa2V5GAkgASgMQgSQtRgBSAWIAQESIAoTcmVjb3ZlcnlfcHVibGljX2tleRgKIAEoDEgGiAEBEiQKEXVud3JhcF9zZWNyZXRfa2V5GAsgASgMQgSQtRgBSAeIAQESIAoNY2hhbGxlbmdlX2hleBgMIAEoCUIEiLUYAUgIiAEBEkIKCnR3b19mYWN0b3IYDSABKAsyKS50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVR3b0ZhY3RvcklucHV0SAmIAQESLgoXdHdvX2ZhY3Rvcl9kZXZpY2VfdG9rZW4YDiABKAlCCIi1GAGQtRgBSAqIAQESHAoPaW5zdGFsbF9zZXNzaW9uGA8gASgISAuIAQESHQoKcGFpcmluZ19pZBgQIAEoCUIEiLUYAUgMiAEBEiQKDXBhaXJpbmdfdG9rZW4YESABKAlCCIi1GAGQtRgBSA2IAQESMwoccGFpcmluZ19zZXNzaW9uX2hhbmRvZmZfanNvbhgSIAEoCUIIiLUYAZC1GAFIDogBARI7Cglyb290X2tleXMYEyABKAsyIy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVJvb3RLZXlzSA+IAQESRAoKZGVzY3JpcHRvchgUIAEoCzIrLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlRGV2aWNlRGVzY3JpcHRvckgQiAEBEhgKEGNsZWFyX2Rlc2NyaXB0b3IYFSABKAgSOgoFYWN0b3IYFiABKAsyJi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZURldmljZUFjdG9ySBGIAQESGAoFbGFiZWwYFyABKAlCBIi1GAFIEogBARIiCgtzZWVkX3BocmFzZRgYIAEoCUIIiLUYAZC1GAFIE4gBARIcChRyZW1vdmVfb3RoZXJfZGV2aWNlcxgZIAEoCBIsChlleHBlY3RlZF9yb290X2ZpbmdlcnByaW50GBogASgJQgSItRgBSBSIAQESLwocYWNjZXB0ZWRfbGVnYWxfdGVybXNfdmVyc2lvbhgbIAEoCUIEiLUYAUgViAEBEiQKEXJvb3RfY29udGFpbmVyX2lkGBwgASgJQgSItRgBSBaIAQESLAoZb3JnYW5pemF0aW9uX3Byb2ZpbGVfbmFtZRgdIAEoCUIEiLUYAUgXiAEBEioKF3Jvc3Rlcl9wcm9maWxlX25pY2tuYW1lGB4gASgJQgSItRgBSBiIAQESUAoRc3lzdGVtX2NvbnRhaW5lcnMYHyADKAsyNS50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVByb3Zpc2lvbmVkU3lzdGVtQ29udGFpbmVyEhUKDXNlbGZfcGluX3Jvb3QYICABKAgSHQoVdXNlX2NhY2hlZF9lbnJvbGxtZW50GCEgASgIEiQKEWN1cnJlbnRfZGV2aWNlX2lkGCIgASgJQgSItRgBSBmIAQESIwoQdGFyZ2V0X2RldmljZV9pZBgjIAEoCUIEiLUYAUgaiAEBEiIKD3NldHVwX2NoYWxsZW5nZRgkIAEoCUIEiLUYAUgbiAEBEiYKD3R3b19mYWN0b3JfY29kZRglIAEoCUIIiLUYAZC1GAFIHIgBARIXCg9yZW1lbWJlcl9kZXZpY2UYJiABKAgSRQoRdHdvX2ZhY3Rvcl9tZXRob2QYJyABKA4yKi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVR3b0ZhY3Rvck1ldGhvZBIdCgpzZXNzaW9uX2lkGCggASgJQgSItRgBSB2IAQFCCgoIX25vd19pc29CDgoMX2NsYWltX3Rva2VuQgoKCF91c2VyX2lkQh8KHV9yb290X3NpZ25pbmdfa2V5X2ZpbmdlcnByaW50QhUKE19zaWduaW5nX3B1YmxpY19rZXlCFQoTX3NpZ25pbmdfc2VjcmV0X2tleUIWChRfcmVjb3ZlcnlfcHVibGljX2tleUIUChJfdW53cmFwX3NlY3JldF9rZXlCEAoOX2NoYWxsZW5nZV9oZXhCDQoLX3R3b19mYWN0b3JCGgoYX3R3b19mYWN0b3JfZGV2aWNlX3Rva2VuQhIKEF9pbnN0YWxsX3Nlc3Npb25CDQoLX3BhaXJpbmdfaWRCEAoOX3BhaXJpbmdfdG9rZW5CHwodX3BhaXJpbmdfc2Vzc2lvbl9oYW5kb2ZmX2pzb25CDAoKX3Jvb3Rfa2V5c0INCgtfZGVzY3JpcHRvckIICgZfYWN0b3JCCAoGX2xhYmVsQg4KDF9zZWVkX3BocmFzZUIcChpfZXhwZWN0ZWRfcm9vdF9maW5nZXJwcmludEIfCh1fYWNjZXB0ZWRfbGVnYWxfdGVybXNfdmVyc2lvbkIUChJfcm9vdF9jb250YWluZXJfaWRCHAoaX29yZ2FuaXphdGlvbl9wcm9maWxlX25hbWVCGgoYX3Jvc3Rlcl9wcm9maWxlX25pY2tuYW1lQhQKEl9jdXJyZW50X2RldmljZV9pZEITChFfdGFyZ2V0X2RldmljZV9pZEISChBfc2V0dXBfY2hhbGxlbmdlQhIKEF90d29fZmFjdG9yX2NvZGVCDQoLX3Nlc3Npb25faWRKBAgBEAJSC3BhcmFtc19qc29uIk0KGlJlbW90ZUF1dGhXb3JrZmxvd1Jlc3BvbnNlEi8KBnN0YXR1cxgBIAEoCzIfLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY1N0YXR1cyI5ChhSZW1vdGVPcmdXb3JrZmxvd1JlcXVlc3QSHQoLcGFyYW1zX2pzb24YASABKAlCCIi1GAGQtRgBIkwKGVJlbW90ZU9yZ1dvcmtmbG93UmVzcG9uc2USLwoGc3RhdHVzGAEgASgLMh8udGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jU3RhdHVzIqsFChZSZW1vdGVSb290QWRtaW5SZXF1ZXN0Eg8KB2lzX3Jvb3QYAiABKAgSOgoJb3BlcmF0aW9uGAMgASgOMicudGVhcmxlYWRzLmVuZ2luZS52MS5Sb290QWRtaW5PcGVyYXRpb24SGgoHdXNlcl9pZBgEIAEoCUIEiLUYAUgAiAEBEiIKD29yZ2FuaXphdGlvbl9pZBgFIAEoCUIEiLUYAUgBiAEBEhkKBmN1cnNvchgGIAEoCUIEiLUYAUgCiAEBEhIKBWxpbWl0GAcgASgNSAOIAQESGQoGc2VhcmNoGAggASgJQgSItRgBSASIAQESHgoLZmluZ2VycHJpbnQYCSABKAlCBIi1GAFIBYgBARIWCglyb290X29ubHkYCiABKAhIBogBARIZCgZqb2JfaWQYCyABKAlCBIi1GAFIB4gBARIZCgZydW5faWQYDCABKAlCBIi1GAFICIgBARI7CgZzdGF0dXMYDSABKA4yKy50ZWFybGVhZHMuZW5naW5lLnYxLlJvb3RKb2JSdW5TdGF0dXNGaWx0ZXISHQoKc3ViamVjdF9pZBgOIAEoCUIEiLUYAUgJiAEBEhoKB25vd19pc28YDyABKAlCBIi1GAFICogBARIiCgtjbGFpbV90b2tlbhgQIAEoCUIIiLUYAZC1GAFIC4gBAUIKCghfdXNlcl9pZEISChBfb3JnYW5pemF0aW9uX2lkQgkKB19jdXJzb3JCCAoGX2xpbWl0QgkKB19zZWFyY2hCDgoMX2ZpbmdlcnByaW50QgwKCl9yb290X29ubHlCCQoHX2pvYl9pZEIJCgdfcnVuX2lkQg0KC19zdWJqZWN0X2lkQgoKCF9ub3dfaXNvQg4KDF9jbGFpbV90b2tlbkoECAEQAlILcGFyYW1zX2pzb24iSgoXUmVtb3RlUm9vdEFkbWluUmVzcG9uc2USLwoGc3RhdHVzGAEgASgLMh8udGVhcmxlYWRzLmVuZ2luZS52MS5TeW5jU3RhdHVzIlUKH1Rha2VSZW1vdGVXb3JrZmxvd1Jlc3VsdFJlcXVlc3QSEwoLd29ya2Zsb3dfaWQYASABKAQSHQoLY2xhaW1fdG9rZW4YAiABKAlCCIi1GAGQtRgBIt0BCiBUYWtlUmVtb3RlV29ya2Zsb3dSZXN1bHRSZXNwb25zZRINCgVmb3VuZBgBIAEoCBITCgt3b3JrZmxvd19pZBgCIAEoBBI6CgRraW5kGAMgASgOMicudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVXb3JrZmxvd0tpbmRIAIgBARIWCglvcGVyYXRpb24YBCABKAlIAYgBARIcCglkYXRhX2pzb24YBSABKAlCBJC1GAFIAogBAUIHCgVfa2luZEIMCgpfb3BlcmF0aW9uQgwKCl9kYXRhX2pzb24i4AQKGlNlZWRMb2NhbENvbnRpbnVpdHlSZXF1ZXN0Eh0KD29yZ2FuaXphdGlvbl9pZBgBIAEoCUIEiLUYARIVCgdyb290X2lkGAIgASgJQgSItRgBEhwKDndyaXRlcl91c2VyX2lkGAMgASgJQgSItRgBEiEKE3NpZ25pbmdfcHJpdmF0ZV9rZXkYBCABKAxCBJC1GAESNAohZXBvY2gxX3VzZXJfZW5jcnlwdGlvbl9zZWNyZXRfa2V5GAUgASgMQgSQtRgBSACIAQESKAoVaWRlbnRpdHlfdHJ1c3RfZG9tYWluGAYgASgJQgSItRgBSAGIAQESIQoOcmVmZXJlbmNlX2RhdGUYByABKAlCBIi1GAFIAogBARIeChZhcHBseV9tZW1iZXJfYWRkaXRpb25zGAggASgIElEKBmFzc2V0cxgJIAMoCzI7LnRlYXJsZWFkcy5lbmdpbmUudjEuU2VlZExvY2FsQ29udGludWl0eVJlcXVlc3QuQXNzZXRzRW50cnlCBJC1GAESRAoKZW5jcnlwdGlvbhgKIAEoCzIrLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYkVuY3J5cHRpb25PdmVycmlkZUgDiAEBGi0KC0Fzc2V0c0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoDDoCOAFCJAoiX2Vwb2NoMV91c2VyX2VuY3J5cHRpb25fc2VjcmV0X2tleUIYChZfaWRlbnRpdHlfdHJ1c3RfZG9tYWluQhEKD19yZWZlcmVuY2VfZGF0ZUINCgtfZW5jcnlwdGlvbiLbAgobU2VlZExvY2FsQ29udGludWl0eVJlc3BvbnNlEhYKDmRhdGFzZXRfc2hhMjU2GAEgASgJEh0KFWNvbnRhY3RzX2NvbnRhaW5lcl9pZBgCIAEoCRIZChFkb2N1bWVudHNfY3JlYXRlZBgDIAEoBBIiChpkb2N1bWVudHNfc2tpcHBlZF9leGlzdGluZxgEIAEoBBIgChhkb2N1bWVudHNfc2tpcHBlZF9wdXJnZWQYBSABKAQSFwoPZm9sZGVyc19jcmVhdGVkGAYgASgEEhgKEGZvbGRlcnNfZXhpc3RpbmcYByABKAQSFAoMZm9sZGVyc19sZWZ0GAggASgEEhsKE2F0dGFjaG1lbnRzX3dyaXR0ZW4YCSABKAQSHgoWbm90ZV9hZGRpdGlvbnNfYXBwbGllZBgKIAEoBBIeChZmaWxlX2FkZGl0aW9uc19hcHBsaWVkGAsgASgEIvcBChxTZWVkTG9jYWxTeW5jUmVmdXNhbHNSZXF1ZXN0Eh0KD29yZ2FuaXphdGlvbl9pZBgBIAEoCUIEiLUYARIVCgdyb290X2lkGAIgASgJQgSItRgBEiMKEHRhcmdldF9mb2xkZXJfaWQYAyABKAlCBIi1GAFIAIgBARIhChNzaWduaW5nX3ByaXZhdGVfa2V5GAQgASgMQgSQtRgBEiYKGWluY2x1ZGVfbG9jYWxfc3luY19ub3RpY2UYBSABKAhIAYgBAUITChFfdGFyZ2V0X2ZvbGRlcl9pZEIcChpfaW5jbHVkZV9sb2NhbF9zeW5jX25vdGljZSJKChlCbG9ja2VkQ29udGFpbmVyQ3JlYXRlSWRzEhYKDmZvcmVpZ25fcGFyZW50GAEgASgJEhUKDXBhdGhfdG9vX2RlZXAYAiABKAki0AIKG1NlZWRSZWZ1c2FsRG9jdW1lbnRMb2NhbElkcxIVCg1hY3RpdmVfb3JwaGFuGAEgASgJEhcKD2RldGFjaGVkX29ycGhhbhgCIAEoCRIcChRpbmNvbWluZ19xdWFyYW50aW5lZBgDIAEoCRIaChJtb3ZlX2FjY2Vzc19kZW5pZWQYBCABKAkSIAoYbW92ZV9kZXN0aW5hdGlvbl9kZWxldGVkGAUgASgJEh4KFm1vdmVfcGFydGlhbGx5X2FwcGxpZWQYBiABKAkSFwoPcmVrZXlfZXhoYXVzdGVkGAcgASgJEhcKD3JlbW90ZWx5X3B1cmdlZBgIIAEoCRIZChFyZXF1ZXN0X3Rvb19sYXJnZRgJIAEoCRIbChN0d29fZmFjdG9yX3JlcXVpcmVkGAogASgJEhsKE3dyaXRlX2FjY2Vzc19kZW5pZWQYCyABKAki8AIKHVNlZWRMb2NhbFN5bmNSZWZ1c2Fsc1Jlc3BvbnNlElQKHGJsb2NrZWRfY29udGFpbmVyX2NyZWF0ZV9pZHMYASABKAsyLi50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2NrZWRDb250YWluZXJDcmVhdGVJZHMSIAoYZGV0YWNoZWRfb3JnYW5pemF0aW9uX2lkGAIgASgJEicKH2RldGFjaGVkX3BlbmRpbmdfZm9sZGVyX21vdmVfaWQYAyABKAkSIwobZGV0YWNoZWRfcmV0YWluZWRfZm9sZGVyX2lkGAQgASgJEkwKEmRvY3VtZW50X2xvY2FsX2lkcxgFIAEoCzIwLnRlYXJsZWFkcy5lbmdpbmUudjEuU2VlZFJlZnVzYWxEb2N1bWVudExvY2FsSWRzEhUKDWZpeHR1cmVfY291bnQYBiABKAQSFgoJbm90aWNlX2lkGAcgASgJSACIAQFCDAoKX25vdGljZV9pZCLYBAoWU2VlZFZlcmlmeUxvY2FsUmVxdWVzdBIVCgdyb290X2lkGAEgASgJQgSItRgBEhwKDndyaXRlcl91c2VyX2lkGAIgASgJQgSItRgBEiEKE3NpZ25pbmdfcHJpdmF0ZV9rZXkYAyABKAxCBJC1GAESNAohZXBvY2gxX3VzZXJfZW5jcnlwdGlvbl9zZWNyZXRfa2V5GAQgASgMQgSQtRgBSACIAQESKAoVaWRlbnRpdHlfdHJ1c3RfZG9tYWluGAUgASgJQgSItRgBSAGIAQESMAoddmVyaWZ5X2ZvbGRlcnNfcmVmZXJlbmNlX2RhdGUYBiABKAlCBIi1GAFIAogBARIfChdleHBlY3RfbWVtYmVyX2FkZGl0aW9ucxgHIAEoCBJNCgZhc3NldHMYCCADKAsyNy50ZWFybGVhZHMuZW5naW5lLnYxLlNlZWRWZXJpZnlMb2NhbFJlcXVlc3QuQXNzZXRzRW50cnlCBJC1GAESRAoKZW5jcnlwdGlvbhgJIAEoCzIrLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYkVuY3J5cHRpb25PdmVycmlkZUgDiAEBGi0KC0Fzc2V0c0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoDDoCOAFCJAoiX2Vwb2NoMV91c2VyX2VuY3J5cHRpb25fc2VjcmV0X2tleUIYChZfaWRlbnRpdHlfdHJ1c3RfZG9tYWluQiAKHl92ZXJpZnlfZm9sZGVyc19yZWZlcmVuY2VfZGF0ZUINCgtfZW5jcnlwdGlvbiKhAQoXU2VlZFZlcmlmeUxvY2FsUmVzcG9uc2USEAoIdmVyaWZpZWQYASABKAgSGgoSZG9jdW1lbnRzX3ZlcmlmaWVkGAIgASgEEhgKEGZvbGRlcnNfdmVyaWZpZWQYAyABKAQSHAoUYXR0YWNobWVudHNfdmVyaWZpZWQYBCABKAQSIAoYcGxhaW50ZXh0X2J5dGVzX3ZlcmlmaWVkGAUgASgEKqULChtSZW1vdGVBdXRoV29ya2Zsb3dPcGVyYXRpb24SLgoqUkVNT1RFX0FVVEhfV09SS0ZMT1dfT1BFUkFUSU9OX1VOU1BFQ0lGSUVEEAASKAokUkVNT1RFX0FVVEhfV09SS0ZMT1dfT1BFUkFUSU9OX0xPR0lOEAESKQolUkVNT1RFX0FVVEhfV09SS0ZMT1dfT1BFUkFUSU9OX0xPR09VVBACEjcKM1JFTU9URV9BVVRIX1dPUktGTE9XX09QRVJBVElPTl9TVEFSVF9ERVZJQ0VfUEFJUklORxADEj0KOVJFTU9URV9BVVRIX1dPUktGTE9XX09QRVJBVElPTl9QT0xMX0RFVklDRV9QQUlSSU5HX1NUQVRVUxAEEjgKNFJFTU9URV9BVVRIX1dPUktGTE9XX09QRVJBVElPTl9DQU5DRUxfREVWSUNFX1BBSVJJTkcQBRI5CjVSRU1PVEVfQVVUSF9XT1JLRkxPV19PUEVSQVRJT05fRVhQT1JUX1BBSVJJTkdfU0VTU0lPThAGEjgKNFJFTU9URV9BVVRIX1dPUktGTE9XX09QRVJBVElPTl9GSU5JU0hfREVWSUNFX1BBSVJJTkcQBxI5CjVSRU1PVEVfQVVUSF9XT1JLRkxPV19PUEVSQVRJT05fSU5TUEVDVF9ERVZJQ0VfUEFJUklORxAIEjkKNVJFTU9URV9BVVRIX1dPUktGTE9XX09QRVJBVElPTl9BUFBST1ZFX0RFVklDRV9QQUlSSU5HEAkSOwo3UkVNT1RFX0FVVEhfV09SS0ZMT1dfT1BFUkFUSU9OX1JFQ09WRVJfV0lUSF9TRUVEX1BIUkFTRRAKEisKJ1JFTU9URV9BVVRIX1dPUktGTE9XX09QRVJBVElPTl9SRUdJU1RFUhALEjQKMFJFTU9URV9BVVRIX1dPUktGTE9XX09QRVJBVElPTl9ERVZJQ0VfU1RBVEVfUkVBRBAMEjAKLFJFTU9URV9BVVRIX1dPUktGTE9XX09QRVJBVElPTl9FTlJPTExfREVWSUNFEA0SLworUkVNT1RFX0FVVEhfV09SS0ZMT1dfT1BFUkFUSU9OX0xJU1RfREVWSUNFUxAOEjAKLFJFTU9URV9BVVRIX1dPUktGTE9XX09QRVJBVElPTl9SRU5BTUVfREVWSUNFEA8SOwo3UkVNT1RFX0FVVEhfV09SS0ZMT1dfT1BFUkFUSU9OX1VQREFURV9ERVZJQ0VfREVTQ1JJUFRPUhAQEjAKLFJFTU9URV9BVVRIX1dPUktGTE9XX09QRVJBVElPTl9SRU1PVkVfREVWSUNFEBESOgo2UkVNT1RFX0FVVEhfV09SS0ZMT1dfT1BFUkFUSU9OX1JPVEFURV9ERVZJQ0VfS0VZX0VQT0NIEBISNAowUkVNT1RFX0FVVEhfV09SS0ZMT1dfT1BFUkFUSU9OX1RXT19GQUNUT1JfU1RBVFVTEBMSMwovUkVNT1RFX0FVVEhfV09SS0ZMT1dfT1BFUkFUSU9OX1RXT19GQUNUT1JfU0VUVVAQFBI0CjBSRU1PVEVfQVVUSF9XT1JLRkxPV19PUEVSQVRJT05fVFdPX0ZBQ1RPUl9FTkFCTEUQFRI1CjFSRU1PVEVfQVVUSF9XT1JLRkxPV19PUEVSQVRJT05fVFdPX0ZBQ1RPUl9ESVNBQkxFEBYSRwpDUkVNT1RFX0FVVEhfV09SS0ZMT1dfT1BFUkFUSU9OX1RXT19GQUNUT1JfUkVHRU5FUkFURV9SRUNPVkVSWV9DT0RFUxAXEjAKLFJFTU9URV9BVVRIX1dPUktGTE9XX09QRVJBVElPTl9MSVNUX1NFU1NJT05TEBgSMQotUkVNT1RFX0FVVEhfV09SS0ZMT1dfT1BFUkFUSU9OX1JFVk9LRV9TRVNTSU9OEBkqkAEKFVJlbW90ZVR3b0ZhY3Rvck1ldGhvZBIoCiRSRU1PVEVfVFdPX0ZBQ1RPUl9NRVRIT0RfVU5TUEVDSUZJRUQQABIhCh1SRU1PVEVfVFdPX0ZBQ1RPUl9NRVRIT0RfVE9UUBABEioKJlJFTU9URV9UV09fRkFDVE9SX01FVEhPRF9SRUNPVkVSWV9DT0RFEAIq5gEKFFJlbW90ZURldmljZVBsYXRmb3JtEiYKIlJFTU9URV9ERVZJQ0VfUExBVEZPUk1fVU5TUEVDSUZJRUQQABIiCh5SRU1PVEVfREVWSUNFX1BMQVRGT1JNX0FORFJPSUQQARIeChpSRU1PVEVfREVWSUNFX1BMQVRGT1JNX0NMSRACEiIKHlJFTU9URV9ERVZJQ0VfUExBVEZPUk1fREVTS1RPUBADEh4KGlJFTU9URV9ERVZJQ0VfUExBVEZPUk1fSU9TEAQSHgoaUkVNT1RFX0RFVklDRV9QTEFURk9STV9XRUIQBSq3AQoVUmVtb3RlRGV2aWNlQWN0b3JLaW5kEigKJFJFTU9URV9ERVZJQ0VfQUNUT1JfS0lORF9VTlNQRUNJRklFRBAAEiEKHVJFTU9URV9ERVZJQ0VfQUNUT1JfS0lORF9ST09UEAESIwofUkVNT1RFX0RFVklDRV9BQ1RPUl9LSU5EX0RFVklDRRACEiwKKFJFTU9URV9ERVZJQ0VfQUNUT1JfS0lORF9FTlJPTExFRF9ERVZJQ0UQAyqZBgoSUm9vdEFkbWluT3BlcmF0aW9uEiQKIFJPT1RfQURNSU5fT1BFUkFUSU9OX1VOU1BFQ0lGSUVEEAASKAokUk9PVF9BRE1JTl9PUEVSQVRJT05fTElTVF9JREVOVElUSUVTEAESJQohUk9PVF9BRE1JTl9PUEVSQVRJT05fR0VUX0lERU5USVRZEAISNAowUk9PVF9BRE1JTl9PUEVSQVRJT05fTElTVF9JREVOVElUWV9PUkdBTklaQVRJT05TEAMSKwonUk9PVF9BRE1JTl9PUEVSQVRJT05fTElTVF9PUkdBTklaQVRJT05TEAQSKQolUk9PVF9BRE1JTl9PUEVSQVRJT05fR0VUX09SR0FOSVpBVElPThAFEjUKMVJPT1RfQURNSU5fT1BFUkFUSU9OX0xJU1RfT1JHQU5JWkFUSU9OX0lERU5USVRJRVMQBhI0CjBST09UX0FETUlOX09QRVJBVElPTl9HRVRfT1JHQU5JWkFUSU9OX0RBVEFfVVNBR0UQBxIvCitST09UX0FETUlOX09QRVJBVElPTl9MSVNUX0RBVEFfVVNBR0VfUkVQT1JUEAgSNAowUk9PVF9BRE1JTl9PUEVSQVRJT05fTElTVF9QRU5ESU5HX0JMT0JfREVMRVRJT05TEAkSLgoqUk9PVF9BRE1JTl9PUEVSQVRJT05fR0VUX09QU19IRUFMVEhfUkVQT1JUEAoSIgoeUk9PVF9BRE1JTl9PUEVSQVRJT05fTElTVF9KT0JTEAsSJgoiUk9PVF9BRE1JTl9PUEVSQVRJT05fTElTVF9KT0JfUlVOUxAMEiQKIFJPT1RfQURNSU5fT1BFUkFUSU9OX0dFVF9KT0JfUlVOEA0SKgomUk9PVF9BRE1JTl9PUEVSQVRJT05fTElTVF9BVURJVF9FVkVOVFMQDhIpCiVST09UX0FETUlOX09QRVJBVElPTl9TVVNQRU5EX0lERU5USVRZEA8SMQotUk9PVF9BRE1JTl9PUEVSQVRJT05fTElGVF9JREVOVElUWV9TVVNQRU5TSU9OEBAqvQEKFlJvb3RKb2JSdW5TdGF0dXNGaWx0ZXISKgomUk9PVF9KT0JfUlVOX1NUQVRVU19GSUxURVJfVU5TUEVDSUZJRUQQABImCiJST09UX0pPQl9SVU5fU1RBVFVTX0ZJTFRFUl9SVU5OSU5HEAESKAokUk9PVF9KT0JfUlVOX1NUQVRVU19GSUxURVJfU1VDQ0VFREVEEAISJQohUk9PVF9KT0JfUlVOX1NUQVRVU19GSUxURVJfRkFJTEVEEAMy7wcKG0VuZ2luZVJlbW90ZVdvcmtmbG93U2VydmljZRKEAQoXUmVtb3RlQ29udGFpbmVyTXV0YXRpb24SMy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZUNvbnRhaW5lck11dGF0aW9uUmVxdWVzdBo0LnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlQ29udGFpbmVyTXV0YXRpb25SZXNwb25zZRJ1ChJSZW1vdGVBdXRoV29ya2Zsb3cSLi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZUF1dGhXb3JrZmxvd1JlcXVlc3QaLy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZUF1dGhXb3JrZmxvd1Jlc3BvbnNlEnIKEVJlbW90ZU9yZ1dvcmtmbG93Ei0udGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVPcmdXb3JrZmxvd1JlcXVlc3QaLi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZU9yZ1dvcmtmbG93UmVzcG9uc2USbAoPUmVtb3RlUm9vdEFkbWluEisudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVSb290QWRtaW5SZXF1ZXN0GiwudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVSb290QWRtaW5SZXNwb25zZRKHAQoYVGFrZVJlbW90ZVdvcmtmbG93UmVzdWx0EjQudGVhcmxlYWRzLmVuZ2luZS52MS5UYWtlUmVtb3RlV29ya2Zsb3dSZXN1bHRSZXF1ZXN0GjUudGVhcmxlYWRzLmVuZ2luZS52MS5UYWtlUmVtb3RlV29ya2Zsb3dSZXN1bHRSZXNwb25zZRJ4ChNTZWVkTG9jYWxDb250aW51aXR5Ei8udGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkTG9jYWxDb250aW51aXR5UmVxdWVzdBowLnRlYXJsZWFkcy5lbmdpbmUudjEuU2VlZExvY2FsQ29udGludWl0eVJlc3BvbnNlEn4KFVNlZWRMb2NhbFN5bmNSZWZ1c2FscxIxLnRlYXJsZWFkcy5lbmdpbmUudjEuU2VlZExvY2FsU3luY1JlZnVzYWxzUmVxdWVzdBoyLnRlYXJsZWFkcy5lbmdpbmUudjEuU2VlZExvY2FsU3luY1JlZnVzYWxzUmVzcG9uc2USbAoPU2VlZFZlcmlmeUxvY2FsEisudGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkVmVyaWZ5TG9jYWxSZXF1ZXN0GiwudGVhcmxlYWRzLmVuZ2luZS52MS5TZWVkVmVyaWZ5TG9jYWxSZXNwb25zZWIGcHJvdG8z", [file_tearleads_core_v1_rpc, file_tearleads_engine_v1_blobs, file_tearleads_engine_v1_sync_types]);
 
 /**
  * @generated from message tearleads.engine.v1.RemoteContainerMutationRequest
@@ -54,15 +54,356 @@ export const RemoteContainerMutationResponseSchema: GenMessage<RemoteContainerMu
   messageDesc(file_tearleads_engine_v1_remote, 1);
 
 /**
+ * @generated from message tearleads.engine.v1.RemoteRootKeys
+ */
+export type RemoteRootKeys = Message<"tearleads.engine.v1.RemoteRootKeys"> & {
+  /**
+   * @generated from field: bytes signing_public_key = 1;
+   */
+  signingPublicKey: Uint8Array;
+
+  /**
+   * @generated from field: bytes signing_secret_key = 2;
+   */
+  signingSecretKey: Uint8Array;
+
+  /**
+   * @generated from field: bytes recovery_public_key = 3;
+   */
+  recoveryPublicKey: Uint8Array;
+
+  /**
+   * @generated from field: bytes recovery_secret_key = 4;
+   */
+  recoverySecretKey: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.RemoteRootKeys.
+ * Use `create(RemoteRootKeysSchema)` to create a new message.
+ */
+export const RemoteRootKeysSchema: GenMessage<RemoteRootKeys> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_remote, 2);
+
+/**
+ * @generated from message tearleads.engine.v1.RemoteDeviceDescriptor
+ */
+export type RemoteDeviceDescriptor = Message<"tearleads.engine.v1.RemoteDeviceDescriptor"> & {
+  /**
+   * @generated from field: tearleads.engine.v1.RemoteDevicePlatform platform = 1;
+   */
+  platform: RemoteDevicePlatform;
+
+  /**
+   * @generated from field: optional string os = 2;
+   */
+  os?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.RemoteDeviceDescriptor.
+ * Use `create(RemoteDeviceDescriptorSchema)` to create a new message.
+ */
+export const RemoteDeviceDescriptorSchema: GenMessage<RemoteDeviceDescriptor> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_remote, 3);
+
+/**
+ * @generated from message tearleads.engine.v1.RemoteDeviceActor
+ */
+export type RemoteDeviceActor = Message<"tearleads.engine.v1.RemoteDeviceActor"> & {
+  /**
+   * @generated from field: tearleads.engine.v1.RemoteDeviceActorKind kind = 1;
+   */
+  kind: RemoteDeviceActorKind;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.RemoteRootKeys root_keys = 2;
+   */
+  rootKeys?: RemoteRootKeys | undefined;
+
+  /**
+   * @generated from field: optional string device_id = 3;
+   */
+  deviceId?: string | undefined;
+
+  /**
+   * @generated from field: optional bytes signing_secret_key = 4;
+   */
+  signingSecretKey?: Uint8Array | undefined;
+
+  /**
+   * @generated from field: optional bytes encapsulation_secret_key = 5;
+   */
+  encapsulationSecretKey?: Uint8Array | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.RemoteDeviceActor.
+ * Use `create(RemoteDeviceActorSchema)` to create a new message.
+ */
+export const RemoteDeviceActorSchema: GenMessage<RemoteDeviceActor> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_remote, 4);
+
+/**
+ * @generated from message tearleads.engine.v1.RemoteTwoFactorInput
+ */
+export type RemoteTwoFactorInput = Message<"tearleads.engine.v1.RemoteTwoFactorInput"> & {
+  /**
+   * @generated from field: string code = 1;
+   */
+  code: string;
+
+  /**
+   * @generated from field: tearleads.engine.v1.RemoteTwoFactorMethod method = 2;
+   */
+  method: RemoteTwoFactorMethod;
+
+  /**
+   * @generated from field: bool remember_device = 3;
+   */
+  rememberDevice: boolean;
+
+  /**
+   * @generated from field: bool single_use_device_token = 4;
+   */
+  singleUseDeviceToken: boolean;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.RemoteTwoFactorInput.
+ * Use `create(RemoteTwoFactorInputSchema)` to create a new message.
+ */
+export const RemoteTwoFactorInputSchema: GenMessage<RemoteTwoFactorInput> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_remote, 5);
+
+/**
+ * @generated from message tearleads.engine.v1.RemoteProvisionedSystemContainer
+ */
+export type RemoteProvisionedSystemContainer = Message<"tearleads.engine.v1.RemoteProvisionedSystemContainer"> & {
+  /**
+   * @generated from field: string slot_namespace = 1;
+   */
+  slotNamespace: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: optional string icon = 3;
+   */
+  icon?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.RemoteProvisionedSystemContainer.
+ * Use `create(RemoteProvisionedSystemContainerSchema)` to create a new message.
+ */
+export const RemoteProvisionedSystemContainerSchema: GenMessage<RemoteProvisionedSystemContainer> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_remote, 6);
+
+/**
  * @generated from message tearleads.engine.v1.RemoteAuthWorkflowRequest
  */
 export type RemoteAuthWorkflowRequest = Message<"tearleads.engine.v1.RemoteAuthWorkflowRequest"> & {
   /**
-   * Compact JSON-encoded authentication workflow input (zeroized on drop).
-   *
-   * @generated from field: string params_json = 1;
+   * @generated from field: tearleads.engine.v1.RemoteAuthWorkflowOperation operation = 2;
    */
-  paramsJson: string;
+  operation: RemoteAuthWorkflowOperation;
+
+  /**
+   * @generated from field: optional string now_iso = 3;
+   */
+  nowIso?: string | undefined;
+
+  /**
+   * @generated from field: optional string claim_token = 4;
+   */
+  claimToken?: string | undefined;
+
+  /**
+   * @generated from field: optional string user_id = 5;
+   */
+  userId?: string | undefined;
+
+  /**
+   * @generated from field: optional string root_signing_key_fingerprint = 6;
+   */
+  rootSigningKeyFingerprint?: string | undefined;
+
+  /**
+   * @generated from field: bool use_enrolled_device_key = 7;
+   */
+  useEnrolledDeviceKey: boolean;
+
+  /**
+   * @generated from field: optional bytes signing_public_key = 8;
+   */
+  signingPublicKey?: Uint8Array | undefined;
+
+  /**
+   * @generated from field: optional bytes signing_secret_key = 9;
+   */
+  signingSecretKey?: Uint8Array | undefined;
+
+  /**
+   * @generated from field: optional bytes recovery_public_key = 10;
+   */
+  recoveryPublicKey?: Uint8Array | undefined;
+
+  /**
+   * @generated from field: optional bytes unwrap_secret_key = 11;
+   */
+  unwrapSecretKey?: Uint8Array | undefined;
+
+  /**
+   * @generated from field: optional string challenge_hex = 12;
+   */
+  challengeHex?: string | undefined;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.RemoteTwoFactorInput two_factor = 13;
+   */
+  twoFactor?: RemoteTwoFactorInput | undefined;
+
+  /**
+   * @generated from field: optional string two_factor_device_token = 14;
+   */
+  twoFactorDeviceToken?: string | undefined;
+
+  /**
+   * @generated from field: optional bool install_session = 15;
+   */
+  installSession?: boolean | undefined;
+
+  /**
+   * @generated from field: optional string pairing_id = 16;
+   */
+  pairingId?: string | undefined;
+
+  /**
+   * @generated from field: optional string pairing_token = 17;
+   */
+  pairingToken?: string | undefined;
+
+  /**
+   * Opaque approved pairing handoff JSON exported by ExportPairingSession and
+   * re-verified by commitment and HMAC approval tag on import (zeroized on drop).
+   *
+   * @generated from field: optional string pairing_session_handoff_json = 18;
+   */
+  pairingSessionHandoffJson?: string | undefined;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.RemoteRootKeys root_keys = 19;
+   */
+  rootKeys?: RemoteRootKeys | undefined;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.RemoteDeviceDescriptor descriptor = 20;
+   */
+  descriptor?: RemoteDeviceDescriptor | undefined;
+
+  /**
+   * @generated from field: bool clear_descriptor = 21;
+   */
+  clearDescriptor: boolean;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.RemoteDeviceActor actor = 22;
+   */
+  actor?: RemoteDeviceActor | undefined;
+
+  /**
+   * @generated from field: optional string label = 23;
+   */
+  label?: string | undefined;
+
+  /**
+   * @generated from field: optional string seed_phrase = 24;
+   */
+  seedPhrase?: string | undefined;
+
+  /**
+   * @generated from field: bool remove_other_devices = 25;
+   */
+  removeOtherDevices: boolean;
+
+  /**
+   * @generated from field: optional string expected_root_fingerprint = 26;
+   */
+  expectedRootFingerprint?: string | undefined;
+
+  /**
+   * @generated from field: optional string accepted_legal_terms_version = 27;
+   */
+  acceptedLegalTermsVersion?: string | undefined;
+
+  /**
+   * @generated from field: optional string root_container_id = 28;
+   */
+  rootContainerId?: string | undefined;
+
+  /**
+   * @generated from field: optional string organization_profile_name = 29;
+   */
+  organizationProfileName?: string | undefined;
+
+  /**
+   * @generated from field: optional string roster_profile_nickname = 30;
+   */
+  rosterProfileNickname?: string | undefined;
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.RemoteProvisionedSystemContainer system_containers = 31;
+   */
+  systemContainers: RemoteProvisionedSystemContainer[];
+
+  /**
+   * @generated from field: bool self_pin_root = 32;
+   */
+  selfPinRoot: boolean;
+
+  /**
+   * @generated from field: bool use_cached_enrollment = 33;
+   */
+  useCachedEnrollment: boolean;
+
+  /**
+   * @generated from field: optional string current_device_id = 34;
+   */
+  currentDeviceId?: string | undefined;
+
+  /**
+   * @generated from field: optional string target_device_id = 35;
+   */
+  targetDeviceId?: string | undefined;
+
+  /**
+   * @generated from field: optional string setup_challenge = 36;
+   */
+  setupChallenge?: string | undefined;
+
+  /**
+   * @generated from field: optional string two_factor_code = 37;
+   */
+  twoFactorCode?: string | undefined;
+
+  /**
+   * @generated from field: bool remember_device = 38;
+   */
+  rememberDevice: boolean;
+
+  /**
+   * @generated from field: tearleads.engine.v1.RemoteTwoFactorMethod two_factor_method = 39;
+   */
+  twoFactorMethod: RemoteTwoFactorMethod;
+
+  /**
+   * @generated from field: optional string session_id = 40;
+   */
+  sessionId?: string | undefined;
 };
 
 /**
@@ -70,7 +411,7 @@ export type RemoteAuthWorkflowRequest = Message<"tearleads.engine.v1.RemoteAuthW
  * Use `create(RemoteAuthWorkflowRequestSchema)` to create a new message.
  */
 export const RemoteAuthWorkflowRequestSchema: GenMessage<RemoteAuthWorkflowRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 2);
+  messageDesc(file_tearleads_engine_v1_remote, 7);
 
 /**
  * @generated from message tearleads.engine.v1.RemoteAuthWorkflowResponse
@@ -87,7 +428,7 @@ export type RemoteAuthWorkflowResponse = Message<"tearleads.engine.v1.RemoteAuth
  * Use `create(RemoteAuthWorkflowResponseSchema)` to create a new message.
  */
 export const RemoteAuthWorkflowResponseSchema: GenMessage<RemoteAuthWorkflowResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 3);
+  messageDesc(file_tearleads_engine_v1_remote, 8);
 
 /**
  * @generated from message tearleads.engine.v1.RemoteOrgWorkflowRequest
@@ -106,7 +447,7 @@ export type RemoteOrgWorkflowRequest = Message<"tearleads.engine.v1.RemoteOrgWor
  * Use `create(RemoteOrgWorkflowRequestSchema)` to create a new message.
  */
 export const RemoteOrgWorkflowRequestSchema: GenMessage<RemoteOrgWorkflowRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 4);
+  messageDesc(file_tearleads_engine_v1_remote, 9);
 
 /**
  * @generated from message tearleads.engine.v1.RemoteOrgWorkflowResponse
@@ -123,7 +464,7 @@ export type RemoteOrgWorkflowResponse = Message<"tearleads.engine.v1.RemoteOrgWo
  * Use `create(RemoteOrgWorkflowResponseSchema)` to create a new message.
  */
 export const RemoteOrgWorkflowResponseSchema: GenMessage<RemoteOrgWorkflowResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 5);
+  messageDesc(file_tearleads_engine_v1_remote, 10);
 
 /**
  * @generated from message tearleads.engine.v1.RemoteRootAdminRequest
@@ -210,7 +551,7 @@ export type RemoteRootAdminRequest = Message<"tearleads.engine.v1.RemoteRootAdmi
  * Use `create(RemoteRootAdminRequestSchema)` to create a new message.
  */
 export const RemoteRootAdminRequestSchema: GenMessage<RemoteRootAdminRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 6);
+  messageDesc(file_tearleads_engine_v1_remote, 11);
 
 /**
  * @generated from message tearleads.engine.v1.RemoteRootAdminResponse
@@ -227,7 +568,7 @@ export type RemoteRootAdminResponse = Message<"tearleads.engine.v1.RemoteRootAdm
  * Use `create(RemoteRootAdminResponseSchema)` to create a new message.
  */
 export const RemoteRootAdminResponseSchema: GenMessage<RemoteRootAdminResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 7);
+  messageDesc(file_tearleads_engine_v1_remote, 12);
 
 /**
  * @generated from message tearleads.engine.v1.TakeRemoteWorkflowResultRequest
@@ -249,7 +590,7 @@ export type TakeRemoteWorkflowResultRequest = Message<"tearleads.engine.v1.TakeR
  * Use `create(TakeRemoteWorkflowResultRequestSchema)` to create a new message.
  */
 export const TakeRemoteWorkflowResultRequestSchema: GenMessage<TakeRemoteWorkflowResultRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 8);
+  messageDesc(file_tearleads_engine_v1_remote, 13);
 
 /**
  * @generated from message tearleads.engine.v1.TakeRemoteWorkflowResultResponse
@@ -288,7 +629,7 @@ export type TakeRemoteWorkflowResultResponse = Message<"tearleads.engine.v1.Take
  * Use `create(TakeRemoteWorkflowResultResponseSchema)` to create a new message.
  */
 export const TakeRemoteWorkflowResultResponseSchema: GenMessage<TakeRemoteWorkflowResultResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 9);
+  messageDesc(file_tearleads_engine_v1_remote, 14);
 
 /**
  * @generated from message tearleads.engine.v1.SeedLocalContinuityRequest
@@ -352,7 +693,7 @@ export type SeedLocalContinuityRequest = Message<"tearleads.engine.v1.SeedLocalC
  * Use `create(SeedLocalContinuityRequestSchema)` to create a new message.
  */
 export const SeedLocalContinuityRequestSchema: GenMessage<SeedLocalContinuityRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 10);
+  messageDesc(file_tearleads_engine_v1_remote, 15);
 
 /**
  * @generated from message tearleads.engine.v1.SeedLocalContinuityResponse
@@ -419,7 +760,7 @@ export type SeedLocalContinuityResponse = Message<"tearleads.engine.v1.SeedLocal
  * Use `create(SeedLocalContinuityResponseSchema)` to create a new message.
  */
 export const SeedLocalContinuityResponseSchema: GenMessage<SeedLocalContinuityResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 11);
+  messageDesc(file_tearleads_engine_v1_remote, 16);
 
 /**
  * @generated from message tearleads.engine.v1.SeedLocalSyncRefusalsRequest
@@ -456,7 +797,7 @@ export type SeedLocalSyncRefusalsRequest = Message<"tearleads.engine.v1.SeedLoca
  * Use `create(SeedLocalSyncRefusalsRequestSchema)` to create a new message.
  */
 export const SeedLocalSyncRefusalsRequestSchema: GenMessage<SeedLocalSyncRefusalsRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 12);
+  messageDesc(file_tearleads_engine_v1_remote, 17);
 
 /**
  * @generated from message tearleads.engine.v1.BlockedContainerCreateIds
@@ -478,7 +819,7 @@ export type BlockedContainerCreateIds = Message<"tearleads.engine.v1.BlockedCont
  * Use `create(BlockedContainerCreateIdsSchema)` to create a new message.
  */
 export const BlockedContainerCreateIdsSchema: GenMessage<BlockedContainerCreateIds> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 13);
+  messageDesc(file_tearleads_engine_v1_remote, 18);
 
 /**
  * @generated from message tearleads.engine.v1.SeedRefusalDocumentLocalIds
@@ -545,7 +886,7 @@ export type SeedRefusalDocumentLocalIds = Message<"tearleads.engine.v1.SeedRefus
  * Use `create(SeedRefusalDocumentLocalIdsSchema)` to create a new message.
  */
 export const SeedRefusalDocumentLocalIdsSchema: GenMessage<SeedRefusalDocumentLocalIds> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 14);
+  messageDesc(file_tearleads_engine_v1_remote, 19);
 
 /**
  * @generated from message tearleads.engine.v1.SeedLocalSyncRefusalsResponse
@@ -592,7 +933,7 @@ export type SeedLocalSyncRefusalsResponse = Message<"tearleads.engine.v1.SeedLoc
  * Use `create(SeedLocalSyncRefusalsResponseSchema)` to create a new message.
  */
 export const SeedLocalSyncRefusalsResponseSchema: GenMessage<SeedLocalSyncRefusalsResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 15);
+  messageDesc(file_tearleads_engine_v1_remote, 20);
 
 /**
  * @generated from message tearleads.engine.v1.SeedVerifyLocalRequest
@@ -651,7 +992,7 @@ export type SeedVerifyLocalRequest = Message<"tearleads.engine.v1.SeedVerifyLoca
  * Use `create(SeedVerifyLocalRequestSchema)` to create a new message.
  */
 export const SeedVerifyLocalRequestSchema: GenMessage<SeedVerifyLocalRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 16);
+  messageDesc(file_tearleads_engine_v1_remote, 21);
 
 /**
  * @generated from message tearleads.engine.v1.SeedVerifyLocalResponse
@@ -688,7 +1029,246 @@ export type SeedVerifyLocalResponse = Message<"tearleads.engine.v1.SeedVerifyLoc
  * Use `create(SeedVerifyLocalResponseSchema)` to create a new message.
  */
 export const SeedVerifyLocalResponseSchema: GenMessage<SeedVerifyLocalResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote, 17);
+  messageDesc(file_tearleads_engine_v1_remote, 22);
+
+/**
+ * @generated from enum tearleads.engine.v1.RemoteAuthWorkflowOperation
+ */
+export enum RemoteAuthWorkflowOperation {
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_LOGIN = 1;
+   */
+  LOGIN = 1,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_LOGOUT = 2;
+   */
+  LOGOUT = 2,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_START_DEVICE_PAIRING = 3;
+   */
+  START_DEVICE_PAIRING = 3,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_POLL_DEVICE_PAIRING_STATUS = 4;
+   */
+  POLL_DEVICE_PAIRING_STATUS = 4,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_CANCEL_DEVICE_PAIRING = 5;
+   */
+  CANCEL_DEVICE_PAIRING = 5,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_EXPORT_PAIRING_SESSION = 6;
+   */
+  EXPORT_PAIRING_SESSION = 6,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_FINISH_DEVICE_PAIRING = 7;
+   */
+  FINISH_DEVICE_PAIRING = 7,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_INSPECT_DEVICE_PAIRING = 8;
+   */
+  INSPECT_DEVICE_PAIRING = 8,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_APPROVE_DEVICE_PAIRING = 9;
+   */
+  APPROVE_DEVICE_PAIRING = 9,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_RECOVER_WITH_SEED_PHRASE = 10;
+   */
+  RECOVER_WITH_SEED_PHRASE = 10,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_REGISTER = 11;
+   */
+  REGISTER = 11,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_DEVICE_STATE_READ = 12;
+   */
+  DEVICE_STATE_READ = 12,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_ENROLL_DEVICE = 13;
+   */
+  ENROLL_DEVICE = 13,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_LIST_DEVICES = 14;
+   */
+  LIST_DEVICES = 14,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_RENAME_DEVICE = 15;
+   */
+  RENAME_DEVICE = 15,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_UPDATE_DEVICE_DESCRIPTOR = 16;
+   */
+  UPDATE_DEVICE_DESCRIPTOR = 16,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_REMOVE_DEVICE = 17;
+   */
+  REMOVE_DEVICE = 17,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_ROTATE_DEVICE_KEY_EPOCH = 18;
+   */
+  ROTATE_DEVICE_KEY_EPOCH = 18,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_STATUS = 19;
+   */
+  TWO_FACTOR_STATUS = 19,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_SETUP = 20;
+   */
+  TWO_FACTOR_SETUP = 20,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_ENABLE = 21;
+   */
+  TWO_FACTOR_ENABLE = 21,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_DISABLE = 22;
+   */
+  TWO_FACTOR_DISABLE = 22,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_REGENERATE_RECOVERY_CODES = 23;
+   */
+  TWO_FACTOR_REGENERATE_RECOVERY_CODES = 23,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_LIST_SESSIONS = 24;
+   */
+  LIST_SESSIONS = 24,
+
+  /**
+   * @generated from enum value: REMOTE_AUTH_WORKFLOW_OPERATION_REVOKE_SESSION = 25;
+   */
+  REVOKE_SESSION = 25,
+}
+
+/**
+ * Describes the enum tearleads.engine.v1.RemoteAuthWorkflowOperation.
+ */
+export const RemoteAuthWorkflowOperationSchema: GenEnum<RemoteAuthWorkflowOperation> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_v1_remote, 0);
+
+/**
+ * @generated from enum tearleads.engine.v1.RemoteTwoFactorMethod
+ */
+export enum RemoteTwoFactorMethod {
+  /**
+   * @generated from enum value: REMOTE_TWO_FACTOR_METHOD_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: REMOTE_TWO_FACTOR_METHOD_TOTP = 1;
+   */
+  TOTP = 1,
+
+  /**
+   * @generated from enum value: REMOTE_TWO_FACTOR_METHOD_RECOVERY_CODE = 2;
+   */
+  RECOVERY_CODE = 2,
+}
+
+/**
+ * Describes the enum tearleads.engine.v1.RemoteTwoFactorMethod.
+ */
+export const RemoteTwoFactorMethodSchema: GenEnum<RemoteTwoFactorMethod> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_v1_remote, 1);
+
+/**
+ * @generated from enum tearleads.engine.v1.RemoteDevicePlatform
+ */
+export enum RemoteDevicePlatform {
+  /**
+   * @generated from enum value: REMOTE_DEVICE_PLATFORM_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: REMOTE_DEVICE_PLATFORM_ANDROID = 1;
+   */
+  ANDROID = 1,
+
+  /**
+   * @generated from enum value: REMOTE_DEVICE_PLATFORM_CLI = 2;
+   */
+  CLI = 2,
+
+  /**
+   * @generated from enum value: REMOTE_DEVICE_PLATFORM_DESKTOP = 3;
+   */
+  DESKTOP = 3,
+
+  /**
+   * @generated from enum value: REMOTE_DEVICE_PLATFORM_IOS = 4;
+   */
+  IOS = 4,
+
+  /**
+   * @generated from enum value: REMOTE_DEVICE_PLATFORM_WEB = 5;
+   */
+  WEB = 5,
+}
+
+/**
+ * Describes the enum tearleads.engine.v1.RemoteDevicePlatform.
+ */
+export const RemoteDevicePlatformSchema: GenEnum<RemoteDevicePlatform> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_v1_remote, 2);
+
+/**
+ * @generated from enum tearleads.engine.v1.RemoteDeviceActorKind
+ */
+export enum RemoteDeviceActorKind {
+  /**
+   * @generated from enum value: REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: REMOTE_DEVICE_ACTOR_KIND_ROOT = 1;
+   */
+  ROOT = 1,
+
+  /**
+   * @generated from enum value: REMOTE_DEVICE_ACTOR_KIND_DEVICE = 2;
+   */
+  DEVICE = 2,
+
+  /**
+   * @generated from enum value: REMOTE_DEVICE_ACTOR_KIND_ENROLLED_DEVICE = 3;
+   */
+  ENROLLED_DEVICE = 3,
+}
+
+/**
+ * Describes the enum tearleads.engine.v1.RemoteDeviceActorKind.
+ */
+export const RemoteDeviceActorKindSchema: GenEnum<RemoteDeviceActorKind> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_v1_remote, 3);
 
 /**
  * @generated from enum tearleads.engine.v1.RootAdminOperation
@@ -784,7 +1364,7 @@ export enum RootAdminOperation {
  * Describes the enum tearleads.engine.v1.RootAdminOperation.
  */
 export const RootAdminOperationSchema: GenEnum<RootAdminOperation> = /*@__PURE__*/
-  enumDesc(file_tearleads_engine_v1_remote, 0);
+  enumDesc(file_tearleads_engine_v1_remote, 4);
 
 /**
  * @generated from enum tearleads.engine.v1.RootJobRunStatusFilter
@@ -815,7 +1395,7 @@ export enum RootJobRunStatusFilter {
  * Describes the enum tearleads.engine.v1.RootJobRunStatusFilter.
  */
 export const RootJobRunStatusFilterSchema: GenEnum<RootJobRunStatusFilter> = /*@__PURE__*/
-  enumDesc(file_tearleads_engine_v1_remote, 1);
+  enumDesc(file_tearleads_engine_v1_remote, 5);
 
 /**
  * Step-driven remote workflows, one-shot sensitive workflow result claims,

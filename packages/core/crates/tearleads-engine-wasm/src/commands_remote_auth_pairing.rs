@@ -18,23 +18,28 @@ use tearleads_engine::auth::device_pairing::{
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::{SyncError, hex_lower};
+#[cfg(test)]
 use zeroize::Zeroizing;
 
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
 use crate::commands_remote_auth::AuthExecCtx;
+#[cfg(test)]
+use crate::commands_remote_auth_login::parse_optional_two_factor;
 use crate::commands_remote_auth_login::{
     AuthRuntimeScratch, AuthSessionTransition, build_auth_options, insert_bounded,
-    parse_optional_two_factor,
 };
-use crate::commands_remote_auth_pairing_handoff::{
-    encode_approved_pairing_handoff, parse_optional_pairing_handoff,
-};
-use crate::commands_remote_auth_parse::{
-    AuthWorkflowSpec, OwnedDeviceActor, parse_descriptor, parse_device_actor,
-};
+use crate::commands_remote_auth_pairing_handoff::encode_approved_pairing_handoff;
+#[cfg(test)]
+use crate::commands_remote_auth_pairing_handoff::parse_optional_pairing_handoff;
+use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor};
+#[cfg(test)]
+use crate::commands_remote_auth_parse::{parse_descriptor, parse_device_actor};
 use crate::host_bridge::EngineHostCallbacks;
+#[cfg(test)]
 use crate::remote_tape::{opt_bool_tri, req_b64_bytes};
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_pairing_spec(
     op: &str,
