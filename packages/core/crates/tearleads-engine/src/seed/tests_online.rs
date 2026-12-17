@@ -29,43 +29,12 @@ use super::roster::{GroupMetadataKey, RosterProvisioningContext, decrypt_group_m
 use super::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online,
 };
-use super::spec::MemoryAssetSource;
 use super::tests_idempotency::{child_projection_from_create, updated_projection_from_mutation};
 use super::tests_metadata_recovery::{FakeRegistrar, make_policy_snapshot};
 use super::tests_online_resume::{
-    doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack, pack_online_source,
+    doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack,
 };
-
-fn build_multi_member_multi_grant_source() -> MemoryAssetSource {
-    let seed_json = json!({
-        "schemaVersion": 8,
-        "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-        "contacts": [
-            { "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Diaz" } },
-            { "id": "sam", "fields": { "firstName": "Sam", "lastName": "Chen" } }
-        ],
-        "notes": [{ "text": "Welcome Note" }],
-        "files": [{
-            "kind": "pdf",
-            "fields": { "title": "Receipt" },
-            "attachments": [{ "file": "receipt.pdf", "mimeType": "application/pdf" }]
-        }],
-        "groups": [
-            { "name": "Family", "members": ["rosa", "sam"] },
-            { "name": "Medical", "members": ["rosa"] }
-        ],
-        "folders": [{
-            "name": "SharedDocs",
-            "grants": [
-                { "group": "Family", "access": "write" },
-                { "group": "Medical", "access": "read" }
-            ],
-            "notes": [{ "text": "Shared folder note" }]
-        }]
-    })
-    .to_string();
-    pack_online_source(seed_json)
-}
+use super::tests_roster_profiles::{build_multi_member_multi_grant_source, roster_entry_response};
 
 pub(super) fn make_roster_ctx<'a>(
     rng: &mut TestRng,
@@ -152,7 +121,7 @@ pub(super) fn make_roster_ctx<'a>(
         directory_users: Vec::new(),
         group_members: Vec::new(),
         known_member_targets: BTreeMap::new(),
-        profile_document_ids: BTreeMap::new(),
+        roster_profile_container_id: "ctr-roster",
         group_metadata_key: Some(group_metadata_key),
         signed_at: "2026-04-01T00:00:00.000Z",
     }
@@ -181,6 +150,7 @@ fn assert_online_roster_and_manifest_invariants(
     assert_eq!(roster_rep.groups_created, 1);
     assert_eq!(roster_rep.member_group_additions, 2);
     assert_eq!(roster_rep.custom_group_additions, 2);
+    assert_eq!(roster_rep.roster_profiles_bound, 2);
     assert_eq!(registrar_calls, 2);
     let grp_create = &admin_policies["https://api.tearleads.test/organizations/org-1/groups"][0];
     let grp_pol = &grp_create["initialGroupPolicy"];
@@ -324,9 +294,13 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
         group_meta_key,
     );
 
-    let initial_projs = BTreeMap::from([("ctr-root".to_owned(), root.writer_projection.clone())]);
+    let roster = make_root_plan(&mut rng, "org-1", "ctr-roster", &alice);
+    let initial_projs = BTreeMap::from([
+        ("ctr-root".to_owned(), root.writer_projection.clone()),
+        ("ctr-roster".to_owned(), roster.writer_projection),
+    ]);
     let srv = RefCell::new(StrictOnlineServer {
-        projections: initial_projs,
+        projections: initial_projs.clone(),
         share_count: 0,
         shared_doc_cites_latest_manifest: false,
     });
@@ -363,7 +337,7 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
             signing_private_key: &owner_key,
             epoch1_user_encryption_secret_key: &alice.kem_sk,
             mutation_ctx,
-            container_projections: BTreeMap::new(),
+            container_projections: initial_projs,
             known_keks: StringMap::new(),
             existing_grants: Vec::new(),
             reference_date: Some("2026-04-01"),
@@ -387,6 +361,9 @@ fn handle_admin_policy_http(
     srv: &RefCell<StrictOnlineServer>,
     admin_policies: &RefCell<BTreeMap<String, Vec<Value>>>,
 ) -> HttpResponse {
+    if let Some(resp) = roster_entry_response(req) {
+        return resp;
+    }
     let body: Value = serde_json::from_slice(&req.body).unwrap();
     let mut acks: Vec<Value> = Vec::new();
     if let Some(muts) = body

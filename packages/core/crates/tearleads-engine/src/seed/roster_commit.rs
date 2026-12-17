@@ -100,7 +100,6 @@ pub fn admit_member_to_roster_online<S, HS, H, K, C, R>(
     container_projections: &mut BTreeMap<String, Value>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     member: &RegisteredSeedMember,
-    contact_id: &str,
     ctx: &mut RosterProvisioningContext<'_>,
 ) -> Result<bool, SeedError>
 where
@@ -127,7 +126,6 @@ where
         crypto,
         rng,
         member,
-        contact_id,
         ctx,
         &mut report,
     )?;

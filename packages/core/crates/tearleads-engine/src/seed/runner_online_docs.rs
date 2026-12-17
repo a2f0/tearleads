@@ -19,7 +19,7 @@ use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
-use super::deterministic::{derive_stable_document_id, seed_local_id};
+use super::deterministic::derive_stable_document_id;
 use super::document_builder::{
     BuiltSeedDocument, SeedDocumentBuildInput, build_seeded_document_create_plan,
     build_seeded_loro_document,
@@ -37,6 +37,8 @@ use super::runner_online_attachments::{
 use super::runner_online_purge::verify_and_pin_purged_online_document;
 use super::spec::{LoadedContinuityAssets, SeedAssetSource};
 
+/// Creates the document `local_id` names unless this device, or the API, already
+/// has it, uploading its attachments. A permanently deleted one stays deleted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn seed_one_document_online<S, B, H, C, R, K, A>(
     storage: &mut S,
@@ -47,6 +49,7 @@ pub(super) fn seed_one_document_online<S, B, H, C, R, K, A>(
     asset_source: &mut A,
     held_citations: &mut HeldProjectionCitations,
     assets: &LoadedContinuityAssets,
+    local_id: &str,
     doc_spec: &SeedDocument,
     container_id: &str,
     input: &mut SeedContinuityOnlineInput<'_>,
@@ -62,13 +65,7 @@ where
     K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
-    let local_id = seed_local_id(
-        input.signing_private_key,
-        input.root_id,
-        &assets.dataset_sha256,
-        &doc_spec.key,
-    )?;
-    if let Some(existing) = get_document(storage, "documents", &local_id)? {
+    if let Some(existing) = get_document(storage, "documents", local_id)? {
         if matches!(
             existing.sync_failure,
             DocumentSyncFailure::RemotelyPurged { .. }
@@ -94,7 +91,7 @@ where
                 doc_spec,
                 &existing,
                 existing_doc_id,
-                &local_id,
+                local_id,
                 container_id,
                 input,
                 timestamp_iso,
@@ -103,21 +100,17 @@ where
         }
     }
 
-    let document_id = derive_stable_document_id(&local_id);
+    let document_id = derive_stable_document_id(local_id);
     if get_document_purge_checkpoint(storage, &document_id)?.is_some() {
         report.documents_skipped_purged += 1;
         return Ok(());
     }
-    let prepared = prepare_continuity_attachments(
-        &local_id,
-        doc_spec,
-        &assets.manifest_entries,
-        asset_source,
-    )?;
+    let prepared =
+        prepare_continuity_attachments(local_id, doc_spec, &assets.manifest_entries, asset_source)?;
     let doc_with_avatar = with_continuity_avatar(doc_spec, &prepared);
     let seed_tag = continuity_seed_tag(&doc_with_avatar, &prepared);
     let built = build_seeded_loro_document(&SeedDocumentBuildInput {
-        local_id: &local_id,
+        local_id,
         document: &doc_with_avatar,
         attachments: &prepared,
         seed_tag: Some(&seed_tag),
@@ -149,7 +142,7 @@ where
         crypto,
         rng,
         held_citations,
-        &local_id,
+        local_id,
         container_id,
         &container_proj,
         &doc_with_avatar,
