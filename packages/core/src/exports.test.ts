@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import * as engineWasmExports from "./engineWasm";
 import * as coreRootExports from "./index";
+import * as nativeExports from "./native";
 
 describe("@tearleads/core root export surface", () => {
   test("exposes hardened wrappers instead of raw CSPRNG/invariant service factories", () => {
@@ -76,6 +78,32 @@ describe("@tearleads/core root export surface", () => {
     }
     for (const factory of statefulEngineFactories) {
       expect(exportedNames.has(factory)).toBe(false);
+    }
+  });
+
+  test("keeps commercial billing out of OSS root, engine-wasm, and native export surfaces", () => {
+    const forbidden = /billing|stripe|revenuecat/i;
+    const fakeTransport = {
+      coreVersion: () => "0.1.0",
+      dispatch: () => new Uint8Array(),
+    };
+    const fakeAsyncTransport = {
+      dispatch: async () => new Uint8Array(),
+    };
+    const clients = engineWasmExports.createEngineProtoClients(fakeTransport);
+    const asyncClients =
+      engineWasmExports.createAsyncEngineProtoClients(fakeAsyncTransport);
+    const ossSurfaces = [
+      coreRootExports,
+      engineWasmExports,
+      nativeExports,
+      clients,
+      asyncClients,
+    ];
+    for (const surface of ossSurfaces) {
+      expect(
+        Object.keys(surface).filter((name) => forbidden.test(name)),
+      ).toEqual([]);
     }
   });
 });

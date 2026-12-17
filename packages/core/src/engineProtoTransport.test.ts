@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
 import {
+  createEngineBillingServiceClient,
+  OrganizationBillingPhaseKind,
+} from "./engineProtoBillingClients";
+import { activeStripeBillingRequest } from "./engineProtoBillingClients.testUtils";
+import {
   BlobThumbnailStatus,
   createEngineProtoClients,
   type EngineProtoClients,
   EngineWasmTrappedError,
-  OrganizationBillingPhaseKind,
-  OrganizationBillingStatus,
-  OrganizationBillingSubscriptionSource,
 } from "./engineWasm";
 import {
   captureCoreErrorCode,
@@ -104,20 +106,9 @@ function assertProtoRoundTrip(
   expect(slices.revisions.length).toBeGreaterThanOrEqual(8);
   expect(slices.revisions.map((entry) => entry.slice)).toContain("explorer");
 
-  const billing = clients.billing.resolveBillingView({
-    billing: {
-      activeMemberCount: 1n,
-      assignedSeatCount: 1n,
-      assignedUserIds: ["u-1"],
-      canCancelDirectly: true,
-      currentUserHasSyncSeat: true,
-      organizationId: "org-proto-1",
-      seatCount: 5n,
-      status: OrganizationBillingStatus.ACTIVE,
-      subscriptionSource: OrganizationBillingSubscriptionSource.STRIPE,
-    },
-    nowMs: 1_775_520_000_000n,
-  });
+  const billing = createEngineBillingServiceClient(
+    transport,
+  ).resolveBillingView(activeStripeBillingRequest("org-proto-1"));
   expect(billing.isActive).toBe(true);
   expect(billing.canSync).toBe(true);
   expect(billing.phase).toBe(OrganizationBillingPhaseKind.ACTIVE);

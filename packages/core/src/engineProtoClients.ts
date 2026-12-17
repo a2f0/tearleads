@@ -1,8 +1,4 @@
 import {
-  createAsyncEngineBillingServiceClient,
-  createEngineBillingServiceClient,
-} from "./generated/tearleads/engine/billing/v1/billing_client";
-import {
   createAsyncEngineBackupServiceClient,
   createEngineBackupServiceClient,
 } from "./generated/tearleads/engine/v1/backup_client";
@@ -57,11 +53,6 @@ import {
 import type { CoreAsyncTransport, CoreWasmTransport } from "./transport";
 
 export {
-  OrganizationBillingPhaseKind,
-  OrganizationBillingStatus,
-  OrganizationBillingSubscriptionSource,
-} from "./generated/tearleads/engine/billing/v1/billing_pb";
-export {
   BlobInfoAttachmentKind,
   BlobInfoSortDirection,
   BlobInfoSortKey,
@@ -108,7 +99,6 @@ export { VfsEntryKind } from "./generated/tearleads/engine/v1/vfs_pb";
 export function createEngineProtoClients(transport: CoreWasmTransport) {
   return Object.freeze({
     backup: createEngineBackupServiceClient(transport),
-    billing: createEngineBillingServiceClient(transport),
     blobs: createEngineBlobServiceClient(transport),
     containers: createEngineContainerServiceClient(transport),
     documents: createEngineDocumentServiceClient(transport),
@@ -139,7 +129,6 @@ export type EngineProtoClients = ReturnType<typeof createEngineProtoClients>;
 export function createAsyncEngineProtoClients(transport: CoreAsyncTransport) {
   return Object.freeze({
     backup: createAsyncEngineBackupServiceClient(transport),
-    billing: createAsyncEngineBillingServiceClient(transport),
     blobs: createAsyncEngineBlobServiceClient(transport),
     containers: createAsyncEngineContainerServiceClient(transport),
     documents: createAsyncEngineDocumentServiceClient(transport),
