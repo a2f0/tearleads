@@ -15,12 +15,8 @@ use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_containers::parse_container_mutation_spec;
 use crate::commands_remote_dispatch::TapeStepInput;
 use crate::commands_remote_org::parse_org_workflow_spec;
-#[cfg(test)]
-use crate::commands_remote_root::parse_root_admin_spec;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, format_epoch_ms_iso};
-use crate::remote_secrets::{
-    RemoteResultMeta, parse_claim_token_for_spec, validate_claim_token_for_spec,
-};
+use crate::remote_secrets::{RemoteResultMeta, opt_claim_token_str, validate_claim_token_for_spec};
 use crate::remote_tape::{
     RemoteStepOutcome, RemoteTapeSpec, RemoteWorkflowOpState, TapeWorkflowOpState,
     encode_diverged_result, http_request_digest, is_mutating_http_request,
@@ -113,16 +109,6 @@ pub(crate) fn start_remote_org_workflow_raw<H: EngineHostCallbacks>(
     start_tape_cmd_raw(host, state, params, spec, req_sess)
 }
 
-#[cfg(test)]
-pub(crate) fn start_remote_root_admin_raw<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
-    let spec = RemoteTapeSpec::RootAdmin(Box::new(parse_root_admin_spec(params)?));
-    start_tape_cmd_raw(host, state, params, spec, true)
-}
-
 pub(crate) fn start_tape_spec_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -160,17 +146,9 @@ fn start_tape_cmd_raw<H: EngineHostCallbacks>(
     spec: RemoteTapeSpec,
     requires_session: bool,
 ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
-    let now_ms = host.now_ms();
-    let now_iso = resolve_now_iso(params, now_ms)?;
-    let claim_token_digest = parse_claim_token_for_spec(&spec, params)?;
-    require_sync(state)?.start_remote_tape_raw(
-        host,
-        spec,
-        requires_session,
-        now_ms,
-        now_iso,
-        claim_token_digest,
-    )
+    let now_iso = opt_str(params, "nowIso")?;
+    let claim_token = opt_claim_token_str(params)?;
+    start_tape_spec_raw(host, state, spec, requires_session, now_iso, claim_token)
 }
 
 #[cfg(test)]
@@ -214,16 +192,6 @@ pub(crate) fn cmd_remote_org_workflow<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let raw = start_remote_org_workflow_raw(host, state, params)?;
-    encode_raw_status(state, raw)
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_remote_root_admin<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let raw = start_remote_root_admin_raw(host, state, params)?;
     encode_raw_status(state, raw)
 }
 

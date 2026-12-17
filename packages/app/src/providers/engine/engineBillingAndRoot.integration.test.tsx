@@ -233,6 +233,12 @@ test("billing and organization query workflows route through remoteBillingWorkfl
     expect(
       await changeEngineStripePlan(harness.client, "org-1", "price-2", 5),
     ).toBe("upgraded");
+    expect(
+      harness.commands.some((cmd) => cmd.method === "remoteBillingWorkflow"),
+    ).toBe(true);
+    expect(
+      harness.commands.some((cmd) => cmd.method === "remoteOrgWorkflow"),
+    ).toBe(true);
   } finally {
     await harness.client.close();
     tearleads.dispose();

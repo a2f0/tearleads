@@ -239,6 +239,17 @@ fn proto_billing_service_unimplemented_in_oss_build() -> Result<(), Box<dyn std:
         h.expect_err(method, &GetVersionRequest {}, ErrorCode::Unimplemented)?;
     }
 
+    // OSS `RemoteRootAdmin` only carries OSS operations (1..=16); out-of-range
+    // operation ordinals are rejected as `InvalidArgument`.
+    let mut bad_root = tearleads_proto::engine::v1::RemoteRootAdminRequest::default();
+    bad_root.is_root = true;
+    bad_root.operation = 17;
+    h.expect_err(
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteRootAdmin",
+        &bad_root,
+        ErrorCode::InvalidArgument,
+    )?;
+
     for (method, params) in [
         (
             "remoteOrgWorkflow",
@@ -246,13 +257,6 @@ fn proto_billing_service_unimplemented_in_oss_build() -> Result<(), Box<dyn std:
                 "operation": "billing",
                 "organizationId": "org-b1",
                 "action": "getStatus",
-            }),
-        ),
-        (
-            "remoteRootAdmin",
-            json!({
-                "isRoot": true,
-                "operation": "listRevenuecatEventsReport",
             }),
         ),
         (

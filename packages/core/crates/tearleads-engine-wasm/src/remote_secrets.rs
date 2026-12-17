@@ -49,12 +49,8 @@ pub(crate) fn validate_claim_token_str(token: &str) -> Result<[u8; 32], (&'stati
     Ok(sha256_bytes(token.as_bytes()))
 }
 
-/// Validates and hashes an optional caller-supplied `claimToken` nonce
-/// (16..=256 characters) used to bind sensitive workflow outputs strictly to
-/// the caller that initiated the workflow.
-pub(crate) fn parse_optional_claim_token_digest(
-    params: &Value,
-) -> Result<Option<[u8; 32]>, (&'static str, String)> {
+/// Extracts an optional `claimToken` string from a legacy JSON command payload.
+pub(crate) fn opt_claim_token_str(params: &Value) -> Result<Option<&str>, (&'static str, String)> {
     let Some(raw) = params.get("claimToken").filter(|v| !v.is_null()) else {
         return Ok(None);
     };
@@ -66,7 +62,7 @@ pub(crate) fn parse_optional_claim_token_digest(
             ),
         ));
     };
-    validate_claim_token_str(token).map(Some)
+    Ok(Some(token))
 }
 
 /// Returns `true` for every remote workflow operation whose output can carry
@@ -116,27 +112,6 @@ pub(crate) fn validate_claim_token_for_spec(
         None => None,
         Some(token) => Some(validate_claim_token_str(token)?),
     };
-    if spec_requires_claim_token(spec) && digest.is_none() {
-        return Err((
-            "invalid_params",
-            format!(
-                "{} '{}' requires a 'claimToken' nonce ({MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} characters)",
-                spec.workflow_kind(),
-                spec.operation_name()
-            ),
-        ));
-    }
-    Ok(digest)
-}
-
-/// Validates `claimToken` before any HTTP request is emitted, refusing missing
-/// tokens on secret-returning operations so committed server secrets can never
-/// be silently dropped.
-pub(crate) fn parse_claim_token_for_spec(
-    spec: &RemoteTapeSpec,
-    params: &Value,
-) -> Result<Option<[u8; 32]>, (&'static str, String)> {
-    let digest = parse_optional_claim_token_digest(params)?;
     if spec_requires_claim_token(spec) && digest.is_none() {
         return Err((
             "invalid_params",

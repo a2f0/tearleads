@@ -318,7 +318,7 @@ function dispatchOrgSliceExtra(
 
 export type ExtraEngineHost = EngineDomainMethods &
   EngineSliceMethods &
-  EngineWasmSyncMethods & { protoTransport(): CoreWasmTransport };
+  EngineWasmSyncMethods & { protoTransport?(): CoreWasmTransport };
 
 export function dispatchExtraEngineCommand(
   engine: ExtraEngineHost,

@@ -50,7 +50,7 @@ export interface DirectEngineHost
   extends EngineDomainMethods,
     EngineSliceMethods,
     EngineWasmSyncMethods {
-  protoTransport(): CoreWasmTransport;
+  protoTransport?(): CoreWasmTransport;
   close?(): void;
   dispose?(): void;
 }

@@ -55,7 +55,6 @@ use crate::{
     commands_queries::{cmd_list_all_documents, cmd_load_document_summary, cmd_search_documents},
     commands_remote::{
         cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
-        cmd_remote_root_admin,
     },
     commands_remote_org_local::{
         cmd_abandon_policy_journal, cmd_discard_unreadable_policy_journal,
@@ -311,7 +310,6 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         }
         "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
         "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
-        "remoteRootAdmin" => cmd_remote_root_admin(host, state, params),
         "takeRemoteWorkflowResult" => cmd_take_remote_workflow_result(state, params),
         "syncStep" => cmd_sync_step(host, state),
         "syncDeliverHttpResponse" => cmd_sync_http_response(host, state, params),

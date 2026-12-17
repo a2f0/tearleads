@@ -84,21 +84,23 @@ enum RootJobRunStatusFilter {
 }
 
 message RemoteRootAdminRequest {
-  bool is_root = 1;
-  RootAdminOperation operation = 2;
-  optional string user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
-  optional string organization_id = 4 [(tearleads.core.v1.require_well_formed) = true];
-  optional string cursor = 5 [(tearleads.core.v1.require_well_formed) = true];
-  optional uint32 limit = 6;
-  optional string search = 7 [(tearleads.core.v1.require_well_formed) = true];
-  optional string fingerprint = 8 [(tearleads.core.v1.require_well_formed) = true];
-  optional bool root_only = 9;
-  optional string job_id = 10 [(tearleads.core.v1.require_well_formed) = true];
-  optional string run_id = 11 [(tearleads.core.v1.require_well_formed) = true];
-  RootJobRunStatusFilter status = 12;
-  optional string subject_id = 13 [(tearleads.core.v1.require_well_formed) = true];
-  optional string now_iso = 14 [(tearleads.core.v1.require_well_formed) = true];
-  optional string claim_token = 15 [
+  reserved 1;
+  reserved "params_json";
+  bool is_root = 2;
+  RootAdminOperation operation = 3;
+  optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string organization_id = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string cursor = 6 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 limit = 7;
+  optional string search = 8 [(tearleads.core.v1.require_well_formed) = true];
+  optional string fingerprint = 9 [(tearleads.core.v1.require_well_formed) = true];
+  optional bool root_only = 10;
+  optional string job_id = 11 [(tearleads.core.v1.require_well_formed) = true];
+  optional string run_id = 12 [(tearleads.core.v1.require_well_formed) = true];
+  RootJobRunStatusFilter status = 13;
+  optional string subject_id = 14 [(tearleads.core.v1.require_well_formed) = true];
+  optional string now_iso = 15 [(tearleads.core.v1.require_well_formed) = true];
+  optional string claim_token = 16 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];

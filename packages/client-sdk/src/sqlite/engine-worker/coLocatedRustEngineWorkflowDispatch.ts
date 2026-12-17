@@ -102,8 +102,20 @@ function pickPrimaryDocParams(
 
 type WorkflowEngineHost = EngineDomainMethods &
   EngineWasmSyncMethods & {
-    protoTransport(): CoreWasmTransport;
+    protoTransport?(): CoreWasmTransport;
   };
+
+function requireBillingProtoTransport(
+  engine: WorkflowEngineHost,
+  method: "remoteBillingWorkflow" | "remoteRootBillingAdmin",
+): CoreWasmTransport {
+  if (typeof engine.protoTransport !== "function") {
+    throw new Error(
+      `DirectEngineHost must provide protoTransport() to execute '${method}'`,
+    );
+  }
+  return engine.protoTransport();
+}
 
 type RemoteWorkflowCommand = Extract<
   ProjectionAndRemoteCommand,
@@ -147,14 +159,14 @@ function dispatchRemoteWorkflowCommand(
     }
     case "remoteBillingWorkflow": {
       const status = createEngineBillingProtoMethods(
-        engine.protoTransport(),
+        requireBillingProtoTransport(engine, request.method),
       ).remoteBillingWorkflow(request.input);
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };
     }
     case "remoteRootBillingAdmin": {
       const status = createEngineBillingProtoMethods(
-        engine.protoTransport(),
+        requireBillingProtoTransport(engine, request.method),
       ).remoteRootBillingAdmin(request.input);
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };

@@ -1,13 +1,15 @@
 //! Tests for typed `org.proto` (`category_breakdown`) and typed OSS
 //! `RemoteRootAdminRequest` Protobuf handlers.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::repos::org_ops::{
     OrganizationDataUsageSnapshot, save_org_data_usage_snapshot,
 };
 use tearleads_proto::engine::v1::{
     GetOrgReadModelRequest, GetOrgReadModelResponse, OrgDeviceDocumentUsageCategory,
-    RemoteRootAdminRequest, RootAdminOperation,
+    RemoteRootAdminRequest, RemoteRootAdminResponse, RemoteWorkflowKind, RootAdminOperation,
+    SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse, SyncHttpHeader,
+    SyncHttpMethod, host_effect, sync_workflow_result,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -96,5 +98,74 @@ fn remote_root_admin_validates_typed_operation_and_required_fields() -> TestRes<
     bad_status.job_id = Some("job-1".to_owned());
     bad_status.status = 99;
     h.expect_err(rpc, &bad_status, ErrorCode::InvalidArgument)?;
+    Ok(())
+}
+
+#[test]
+fn remote_root_admin_fails_closed_for_non_root_and_dispatches_for_root() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    init_authed_sync(&mut h)?;
+
+    let rpc = "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteRootAdmin";
+    let mut denied_req = RemoteRootAdminRequest::default();
+    denied_req.is_root = false;
+    denied_req.operation = RootAdminOperation::ListJobs.into();
+    let denied: RemoteRootAdminResponse = h.call(rpc, &denied_req)?;
+    let denied_status = denied.status.ok_or("expected denied status")?;
+    assert!(
+        denied_status.effects.is_empty(),
+        "non-root call must emit zero HTTP effects"
+    );
+    let Some(sync_workflow_result::Result::RemoteWorkflow(root_wf)) =
+        denied_status.last_workflow_result.and_then(|w| w.result)
+    else {
+        return Err("expected denied RemoteWorkflow result".into());
+    };
+    assert_eq!(root_wf.kind, i32::from(RemoteWorkflowKind::RemoteRootAdmin));
+    assert!(!root_wf.ok);
+    assert_eq!(root_wf.status, Some(403));
+    assert_eq!(root_wf.error_code.as_deref(), Some("root_access_required"));
+
+    let mut allow_req = RemoteRootAdminRequest::default();
+    allow_req.is_root = true;
+    allow_req.operation = RootAdminOperation::ListJobs.into();
+    let started: RemoteRootAdminResponse = h.call(rpc, &allow_req)?;
+    let send_http = started
+        .status
+        .as_ref()
+        .and_then(|s| {
+            s.effects.iter().find_map(|e| match &e.effect {
+                Some(host_effect::Effect::SendHttp(http)) => Some(http),
+                _ => None,
+            })
+        })
+        .ok_or("expected SendHttp effect for listJobs")?;
+    assert_eq!(send_http.method, i32::from(SyncHttpMethod::Get));
+    assert!(send_http.url.ends_with("/root/jobs"));
+
+    let deliver = SyncDeliverHttpResponseRequest {
+        request_id: send_http.request_id,
+        status: 200,
+        headers: vec![SyncHttpHeader {
+            name: "content-type".to_owned(),
+            value: "application/json".to_owned(),
+        }],
+        body: br#"{"generatedAt":"2026-04-01T00:00:00.000Z","jobs":[]}"#.to_vec(),
+    };
+    let done: SyncDeliverHttpResponseResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
+        &deliver,
+    )?;
+    let Some(sync_workflow_result::Result::RemoteWorkflow(jobs_wf)) = done
+        .status
+        .and_then(|s| s.last_workflow_result)
+        .and_then(|w| w.result)
+    else {
+        return Err("expected listJobs RemoteWorkflow result".into());
+    };
+    assert!(jobs_wf.ok);
+    assert_eq!(jobs_wf.operation, "listJobs");
+    let parsed: Value = serde_json::from_str(jobs_wf.data_json.as_deref().ok_or("missing data")?)?;
+    assert_eq!(parsed["jobs"], json!([]));
     Ok(())
 }

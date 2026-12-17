@@ -3,20 +3,14 @@
 
 use serde_json::Value;
 use tearleads_engine::admin::http::AdminHttpClient;
-#[cfg(test)]
-use tearleads_engine::admin::root::RootJobRunFilter;
 use tearleads_engine::admin::root::{
     self, RootAdminContext, RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunsQuery,
     RootOrganizationsQuery, RootPendingBlobDeletionsQuery,
 };
 use tearleads_engine::sync::SyncError;
 
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
 use crate::commands_remote_org::parse_validated_json_body;
 use crate::host_bridge::FixedClock;
-#[cfg(test)]
-use crate::remote_tape::{opt_bool_tri, opt_u32};
 use crate::sync_effects::StepHttpPort;
 
 /// Parsed `/root/*` operation dispatch parameters.
@@ -90,119 +84,6 @@ impl RootAdminSpec {
             RootAdminOp::LiftIdentitySuspension { .. } => "liftIdentitySuspension",
         }
     }
-}
-
-#[cfg(test)]
-#[inline(never)]
-fn parse_orgs_query(params: &Value) -> Result<RootOrganizationsQuery, (&'static str, String)> {
-    Ok(RootOrganizationsQuery {
-        cursor: opt_str(params, "cursor")?.map(str::to_owned),
-        limit: opt_u32(params, "limit")?,
-        search: opt_str(params, "search")?.map(str::to_owned),
-    })
-}
-
-#[cfg(test)]
-#[inline(never)]
-fn parse_root_ops_and_audit_op(
-    operation: &str,
-    params: &Value,
-) -> Result<RootAdminOp, (&'static str, String)> {
-    match operation {
-        "getOpsHealthReport" => Ok(RootAdminOp::GetOpsHealthReport),
-        "listJobs" => Ok(RootAdminOp::ListJobs),
-        "listJobRuns" => {
-            let status = match opt_str(params, "status")? {
-                None => None,
-                Some("running") => Some(RootJobRunFilter::Running),
-                Some("succeeded") => Some(RootJobRunFilter::Succeeded),
-                Some("failed") => Some(RootJobRunFilter::Failed),
-                Some(other) => {
-                    return Err((
-                        "invalid_params",
-                        format!("unknown root job run status '{other}'"),
-                    ));
-                }
-            };
-            Ok(RootAdminOp::ListJobRuns {
-                job_id: req_str(params, "jobId")?.to_owned(),
-                query: RootJobRunsQuery {
-                    cursor: opt_str(params, "cursor")?.map(str::to_owned),
-                    limit: opt_u32(params, "limit")?,
-                    status,
-                },
-            })
-        }
-        "getJobRun" => Ok(RootAdminOp::GetJobRun {
-            job_id: req_str(params, "jobId")?.to_owned(),
-            run_id: req_str(params, "runId")?.to_owned(),
-        }),
-        "listAuditEvents" => Ok(RootAdminOp::ListAuditEvents(RootAuditEventsQuery {
-            cursor: opt_str(params, "cursor")?.map(str::to_owned),
-            limit: opt_u32(params, "limit")?,
-            subject_id: opt_str(params, "subjectId")?.map(str::to_owned),
-        })),
-        "suspendIdentity" => Ok(RootAdminOp::SuspendIdentity {
-            user_id: req_str(params, "userId")?.to_owned(),
-        }),
-        "liftIdentitySuspension" => Ok(RootAdminOp::LiftIdentitySuspension {
-            user_id: req_str(params, "userId")?.to_owned(),
-        }),
-        other => Err((
-            "invalid_params",
-            format!("unknown remoteRootAdmin operation '{other}'"),
-        )),
-    }
-}
-
-/// Parses and validates legacy JSON `remoteRootAdmin` command parameters in tests.
-#[cfg(test)]
-pub(crate) fn parse_root_admin_spec(
-    params: &Value,
-) -> Result<RootAdminSpec, (&'static str, String)> {
-    let is_root = params
-        .get("isRoot")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| {
-            crate::cmd_errors::err_msg("invalid_params", "'isRoot' must be a boolean")
-        })?;
-    let op = match req_str(params, "operation")? {
-        "listIdentities" => RootAdminOp::ListIdentities(RootIdentitiesQuery {
-            cursor: opt_str(params, "cursor")?.map(str::to_owned),
-            fingerprint: opt_str(params, "fingerprint")?.map(str::to_owned),
-            limit: opt_u32(params, "limit")?,
-            root_only: opt_bool_tri(params, "rootOnly")?,
-            user_id: opt_str(params, "userId")?.map(str::to_owned),
-        }),
-        "getIdentity" => RootAdminOp::GetIdentity {
-            user_id: req_str(params, "userId")?.to_owned(),
-        },
-        "listIdentityOrganizations" => RootAdminOp::ListIdentityOrganizations {
-            user_id: req_str(params, "userId")?.to_owned(),
-        },
-        "listOrganizations" => RootAdminOp::ListOrganizations(parse_orgs_query(params)?),
-        "getOrganization" => RootAdminOp::GetOrganization {
-            organization_id: req_str(params, "organizationId")?.to_owned(),
-        },
-        "listOrganizationIdentities" => RootAdminOp::ListOrganizationIdentities {
-            organization_id: req_str(params, "organizationId")?.to_owned(),
-            cursor: opt_str(params, "cursor")?.map(str::to_owned),
-            limit: opt_u32(params, "limit")?,
-        },
-        "getOrganizationDataUsage" => RootAdminOp::GetOrganizationDataUsage {
-            organization_id: req_str(params, "organizationId")?.to_owned(),
-        },
-        "listDataUsageReport" => RootAdminOp::ListDataUsageReport(parse_orgs_query(params)?),
-        "listPendingBlobDeletions" => {
-            RootAdminOp::ListPendingBlobDeletions(RootPendingBlobDeletionsQuery {
-                cursor: opt_str(params, "cursor")?.map(str::to_owned),
-                limit: opt_u32(params, "limit")?,
-                organization_id: opt_str(params, "organizationId")?.map(str::to_owned),
-            })
-        }
-        other => parse_root_ops_and_audit_op(other, params)?,
-    };
-    Ok(RootAdminSpec { is_root, op })
 }
 
 /// Executes a root admin endpoint against dynamic port trait objects, running
