@@ -6,6 +6,7 @@ import type {
   EngineRemoteRootKeysInput,
 } from "./engineRemoteWorkflowTypes";
 import { encodeBase64 } from "./engineWasmCodec";
+import { createUserDeviceStateServiceClient } from "./generated/tearleads/core/v1/keying_user_device_client";
 import { createPqcClient } from "./index";
 import {
   createNativeCoreTransport,
@@ -20,8 +21,76 @@ const TARGET_DEVICE_ID = "33333333-3333-4333-8333-333333333333";
 const CLAIM = "auth-proto-roundtrip-claim-token-0123";
 
 const pqc = createPqcClient(createNativeCoreTransport());
+const deviceKeying = createUserDeviceStateServiceClient(
+  createNativeCoreTransport(),
+);
 const dsa = pqc.mlDsa87Keygen({ seed: new Uint8Array(32).fill(1) });
 const kem = pqc.mlKem1024Keygen({ seed: new Uint8Array(64).fill(2) });
+const devDsa = pqc.mlDsa87Keygen({ seed: new Uint8Array(32).fill(3) });
+const devKem = pqc.mlKem1024Keygen({ seed: new Uint8Array(64).fill(4) });
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function buildValidPairingSessionHandoff(
+  pairingId: string,
+): Readonly<Record<string, unknown>> {
+  const devSigPubB64 = encodeBase64(devDsa.publicKey);
+  const devKemPubB64 = encodeBase64(devKem.publicKey);
+  const pairingNonceHex = "ab".repeat(16);
+  const headStateHash = "cd".repeat(32);
+  const commRes = deviceKeying.devicePairingCommitment({
+    pairing: {
+      json: JSON.stringify({
+        deviceId: DEVICE_ID,
+        encapsulationPublicKey: devKemPubB64,
+        pairingId,
+        signingPublicKey: devSigPubB64,
+      }),
+    },
+  });
+  if (commRes.outcome.case !== "digest") {
+    throw new Error("Expected pairing commitment digest");
+  }
+  const tagRes = deviceKeying.devicePairingApprovalTag({
+    approval: {
+      json: JSON.stringify({
+        headStateHash,
+        pairingId,
+        rootRecoveryPublicKey: KEM_PUB_B64,
+        rootSigningPublicKey: SIG_PUB_B64,
+        userId: USER_ID,
+      }),
+    },
+    pairingNonceHex,
+  });
+  if (tagRes.outcome.case !== "tag") {
+    throw new Error("Expected pairing approval tag");
+  }
+  return {
+    approved: {
+      approvalTag: bytesToHex(tagRes.outcome.value),
+      expiresAt: "2030-01-01T00:00:00.000Z",
+      headStateHash,
+      rootRecoveryPublicKeyBase64: KEM_PUB_B64,
+      rootSigningPublicKeyBase64: SIG_PUB_B64,
+      userId: USER_ID,
+    },
+    commitmentHex: bytesToHex(commRes.outcome.value),
+    deviceId: DEVICE_ID,
+    encapsulationPublicKeyBase64: devKemPubB64,
+    encapsulationSecretKeyBase64: encodeBase64(devKem.secretKey),
+    expiresAt: "2030-01-01T00:00:00.000Z",
+    pairingId,
+    pairingNonceHex,
+    pairingToken: "tlpair_roundtrip_test",
+    sasCode: "1234-5678",
+    signingPublicKeyBase64: devSigPubB64,
+    signingSecretKeyBase64: encodeBase64(devDsa.secretKey),
+    statusToken: "ef".repeat(16),
+  };
+}
 const SIG_PUB_B64 = encodeBase64(dsa.publicKey);
 const SIG_SEC_B64 = encodeBase64(dsa.secretKey);
 const KEM_PUB_B64 = encodeBase64(kem.publicKey);
@@ -62,6 +131,24 @@ function openAuthedAuthHost(): NativeEngineHost {
     userId: USER_ID,
   });
   return host;
+}
+
+function expectSendHttp(
+  status: ReturnType<NativeEngineHost["remoteAuthWorkflow"]>,
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+): number {
+  const eff = status.effects.find((e) => e.type === "sendHttp");
+  if (eff?.type !== "sendHttp") {
+    throw new Error(
+      `Expected sendHttp ${method} ${path}, got ${JSON.stringify(status.lastWorkflowResult)}`,
+    );
+  }
+  expect({ method: eff.method, url: eff.url }).toEqual({
+    method,
+    url: `${API_ORIGIN}${path}`,
+  });
+  return eff.requestId;
 }
 
 describe("Typed Protobuf round-trip coverage for all 25 RemoteAuthWorkflow operations", () => {
@@ -178,23 +265,12 @@ describe("Typed Protobuf round-trip coverage for all 25 RemoteAuthWorkflow opera
       ];
 
       for (const [input, method, path] of httpCases) {
-        const status = host.remoteAuthWorkflow(input);
-        const eff = status.effects.find((e) => e.type === "sendHttp");
-        if (eff?.type !== "sendHttp") {
-          throw new Error(
-            `Expected sendHttp for ${input.operation}, got ${JSON.stringify(status.lastWorkflowResult)}`,
-          );
-        }
-        host.syncDeliverHttpError(eff.requestId, "auth_rt_abort", false);
-        expect({
-          method: eff.method,
-          op: input.operation,
-          url: eff.url,
-        }).toEqual({
+        const requestId = expectSendHttp(
+          host.remoteAuthWorkflow(input),
           method,
-          op: input.operation,
-          url: `${API_ORIGIN}${path}`,
-        });
+          path,
+        );
+        host.syncDeliverHttpError(requestId, "auth_rt_abort", false);
       }
 
       // Operations that validate local preconditions before emitting HTTP still
@@ -295,13 +371,33 @@ describe("Typed Protobuf round-trip coverage for all 25 RemoteAuthWorkflow opera
       ).toThrow(/claimToken/);
 
       // Logout runs last because it transitions the engine to logged out.
-      const logoutStatus = host.remoteAuthWorkflow({ operation: "logout" });
-      const logoutEff = logoutStatus.effects.find((e) => e.type === "sendHttp");
-      expect(logoutEff?.type).toBe("sendHttp");
-      if (logoutEff?.type === "sendHttp") {
-        expect(logoutEff.method).toBe("POST");
-        expect(logoutEff.url).toBe(`${API_ORIGIN}/auth/logout`);
-      }
+      expectSendHttp(
+        host.remoteAuthWorkflow({ operation: "logout" }),
+        "POST",
+        "/auth/logout",
+      );
+    } finally {
+      host.close();
+    }
+  });
+
+  test("finishDevicePairing round-trips a verified pairingSessionHandoff over typed Protobuf", () => {
+    const pairingId = "0123456789abcdef0123456789abcdef";
+    const handoff = buildValidPairingSessionHandoff(pairingId);
+    const host = openAuthedAuthHost();
+    try {
+      expectSendHttp(
+        host.remoteAuthWorkflow({
+          claimToken: CLAIM,
+          installSession: false,
+          operation: "finishDevicePairing",
+          pairingId,
+          pairingSessionHandoff: handoff,
+          twoFactor: { code: "123456", method: "totp", rememberDevice: true },
+        }),
+        "POST",
+        "/auth/challenge",
+      );
     } finally {
       host.close();
     }

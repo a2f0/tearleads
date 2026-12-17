@@ -242,7 +242,6 @@ impl<H: EngineHostCallbacks> EngineBillingServiceHandler for EngineDispatchCtx<'
         let status = start_and_finish_remote_tape(
             self,
             spec,
-            true,
             request.now_iso.as_deref(),
             request.claim_token.as_deref(),
         )?;
@@ -293,7 +292,6 @@ impl<H: EngineHostCallbacks> EngineBillingServiceHandler for EngineDispatchCtx<'
         let status = start_and_finish_remote_tape(
             self,
             spec,
-            true,
             request.now_iso.as_deref(),
             request.claim_token.as_deref(),
         )?;

@@ -14,7 +14,7 @@ use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_auth_devices::field_update_json;
 use crate::proto_remote_auth::decode_remote_auth_workflow_request;
 
-fn req_with(
+pub(crate) fn req_with(
     op: RemoteAuthWorkflowOperation,
     build: impl FnOnce(&mut RemoteAuthWorkflowRequest),
 ) -> RemoteAuthWorkflowRequest {
@@ -24,7 +24,7 @@ fn req_with(
     r
 }
 
-fn actor_with(
+pub(crate) fn actor_with(
     kind: RemoteDeviceActorKind,
     build: impl FnOnce(&mut RemoteDeviceActor),
 ) -> RemoteDeviceActor {
@@ -173,7 +173,7 @@ fn a_device_field_update_answers_with_the_field_it_wrote() {
     );
 }
 
-fn sample_root_keys() -> RemoteRootKeys {
+pub(crate) fn sample_root_keys() -> RemoteRootKeys {
     RemoteRootKeys {
         signing_public_key: vec![1; 4],
         signing_secret_key: vec![2; 4],

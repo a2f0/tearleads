@@ -27,6 +27,10 @@ type AuthReqInit = Exclude<
   { readonly $typeName: "tearleads.engine.v1.RemoteAuthWorkflowRequest" }
 >;
 
+function assertUnreachableAuthOp(value: never): never {
+  throw new Error(`Unsupported remoteAuthWorkflow operation: ${String(value)}`);
+}
+
 const AUTH_OPERATION_TABLE: Readonly<
   Record<
     EngineRemoteAuthWorkflowInput["operation"],
@@ -127,11 +131,10 @@ function applyLoginFields(
     return;
   }
   req.useEnrolledDeviceKey = false;
-  req.signingPublicKey = decodeCanonicalBase64Bytes(
+  applySigningKeypair(
+    req,
     input.signingPublicKeyBase64,
     "signingPublicKeyBase64",
-  );
-  req.signingSecretKey = decodeSecretBytes(
     input.signingSecretKeyBase64,
     "signingSecretKeyBase64",
     secrets,
@@ -229,6 +232,8 @@ function applyPairingFields(
       req.pairingId = input.pairingId;
       if (input.label !== undefined) req.label = input.label;
       return;
+    default:
+      assertUnreachableAuthOp(input);
   }
 }
 
@@ -304,7 +309,28 @@ function applyDeviceMgmtFields(
     case "rotateDeviceKeyEpoch":
       applyDeviceTargetCommon(req, input, secrets);
       return;
+    default:
+      assertUnreachableAuthOp(input);
   }
+}
+
+function applySigningKeypair(
+  req: AuthReqInit,
+  publicKeyBase64: string,
+  publicKeyField: string,
+  secretKeyBase64: string,
+  secretKeyField: string,
+  secrets: Uint8Array[],
+): void {
+  req.signingPublicKey = decodeCanonicalBase64Bytes(
+    publicKeyBase64,
+    publicKeyField,
+  );
+  req.signingSecretKey = decodeSecretBytes(
+    secretKeyBase64,
+    secretKeyField,
+    secrets,
+  );
 }
 
 function applyRootSigningKeypair(
@@ -315,11 +341,10 @@ function applyRootSigningKeypair(
   },
   secrets: Uint8Array[],
 ): void {
-  req.signingPublicKey = decodeCanonicalBase64Bytes(
+  applySigningKeypair(
+    req,
     input.rootSigningPublicKeyBase64,
     "rootSigningPublicKeyBase64",
-  );
-  req.signingSecretKey = decodeSecretBytes(
     input.rootSigningSecretKeyBase64,
     "rootSigningSecretKeyBase64",
     secrets,
@@ -368,6 +393,8 @@ function applyTwoFactorOrSessionFields(
     case "revokeSession":
       req.sessionId = input.sessionId;
       return;
+    default:
+      assertUnreachableAuthOp(input);
   }
 }
 
@@ -415,6 +442,8 @@ function applyAuthOpFields(
     case "revokeSession":
       applyTwoFactorOrSessionFields(req, input, secrets);
       return;
+    default:
+      assertUnreachableAuthOp(input);
   }
 }
 

@@ -65,19 +65,11 @@ fn encode_remote_kind_proto(kind: &str) -> Result<i32, EngineProtoError> {
 pub(crate) fn start_and_finish_remote_tape<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     spec: RemoteTapeSpec,
-    requires_session: bool,
     now_iso: Option<&str>,
     claim_token: Option<&str>,
 ) -> Result<Option<SyncStatus>, EngineProtoError> {
-    let raw = start_tape_spec_raw(
-        ctx.host,
-        ctx.state,
-        spec,
-        requires_session,
-        now_iso,
-        claim_token,
-    )
-    .map_err(EngineProtoError::from_cmd_err)?;
+    let raw = start_tape_spec_raw(ctx.host, ctx.state, spec, true, now_iso, claim_token)
+        .map_err(EngineProtoError::from_cmd_err)?;
     finish_remote_workflow_proto(ctx, raw)
 }
 
@@ -144,7 +136,6 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         let status = start_and_finish_remote_tape(
             self,
             spec,
-            true,
             request.now_iso.as_deref(),
             request.claim_token.as_deref(),
         )?;

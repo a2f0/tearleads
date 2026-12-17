@@ -242,6 +242,8 @@ mod tests_remote_auth_ops;
 #[cfg(test)]
 mod tests_remote_auth_parse;
 #[cfg(test)]
+mod tests_remote_auth_proto_decode;
+#[cfg(test)]
 mod tests_remote_claims;
 #[cfg(test)]
 mod tests_remote_divergence;

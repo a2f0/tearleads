@@ -1,5 +1,12 @@
 //! Test-only legacy JSON parser for `remoteAuthWorkflow` commands invoked by
-//! internal JSON-harness executor tests (`tests_remote_auth_*.rs`).
+//! internal JSON-harness executor tests (`tests_remote_auth_*.rs`,
+//! `tests_remote_pairing_recovery.rs`, `tests_remote_claims.rs`,
+//! `tests_session_renewal.rs`).
+//!
+//! Removal condition: delete this module and the `#[cfg(test)]` JSON helpers in
+//! `commands_remote_auth_parse.rs` once those executor harnesses call
+//! `EngineRemoteWorkflowService/RemoteAuthWorkflow` with typed
+//! `RemoteAuthWorkflowRequest` messages directly.
 
 use serde_json::Value;
 use tearleads_engine::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
