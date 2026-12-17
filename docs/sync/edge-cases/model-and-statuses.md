@@ -38,9 +38,8 @@ org-access-restored signal, which is gated on recorded failure evidence. An app
 restart re-attempts everything retriable. Bounded timers also run alongside
 those triggers, including the `1,000ms` cooldown on failed lane re-arms and busy
 SQLite refusals, a `60,000ms` watermarked HTTP catch-up poll while online and
-authenticated without an acknowledged WebSocket, the 2-minute hold expiry on a
-re-homed system-slot create (row 24), accepted-move settlement retries,
-dormant-metadata restoration sweep backoff, and attachment-byte reclaim
+authenticated without an acknowledged WebSocket, accepted-move settlement
+retries, dormant-metadata restoration sweep backoff, and attachment-byte reclaim
 deferral.
 
 ## Queue statuses
@@ -66,8 +65,10 @@ with different replay rules:
   replays and startup sync work until a tombstone cascade retargets it or the
   user re-enqueues the move (row 7).
 - **Container create holds (`hold_kind`)**: `awaiting_parent_listing` waits for
-  a parent listing or the 2-minute hold expiry (row 24); `slot_taken` (row 24)
-  and `path_too_deep` (row 28) are parked and do not re-post on routine passes.
+  a parent listing whose `checked_at` reaches the hold timestamp (row 24);
+  `slot_taken` (row 24, cleared only if a completed parent listing shows no
+  synced twin) and `path_too_deep` (row 28) are parked and do not re-post on
+  routine passes.
 
 `error` (item-level rollup) — some operation has a recorded `lastError` or
 durable document failure row. `blocked` outranks `error` in the rollup.

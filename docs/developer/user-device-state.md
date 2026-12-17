@@ -417,8 +417,8 @@ install verifies a chain that removed it (live read or enrollment check), it
 erases its device keys and epoch secrets and writes a `removed` marker. An
 offline install's next sign-in fails without falling back to the root key and
 sets `session.deviceSignInRemoved` (never wiping local SQLite on an
-unauthenticated 404); regaining access requires cold recovery or re-pairing, or
-manually destroying the local identity.
+unauthenticated 404); regaining access needs cold recovery or re-pairing; the
+user may instead destroy the local identity.
 
 ## Enrollment
 

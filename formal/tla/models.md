@@ -181,8 +181,8 @@ acknowledgments. See the [mapping and boundaries](./local-trust/UnacknowledgedIn
 [`local-trust/ContainerCreateAdoption.tla`](./local-trust/ContainerCreateAdoption.tla)
 models adopting a hydrated or conflicted pending container create through its
 verified epoch-1 lineage across local moves, peer moves, and peer permanent
-deletes (owed-move rebasing, `404` parent-lane crawl widening, unedited birth
-metadata cleanup vs. dormant retention of extra offline edits, and terminal
+deletes (owed-move rebasing, `404` parent-lane crawl, unedited birth metadata
+cleanup vs. dormant retention of extra offline edits, and terminal
 foreign-create parking). See the
 [mapping](./local-trust/ContainerCreateAdoption.md).
 
