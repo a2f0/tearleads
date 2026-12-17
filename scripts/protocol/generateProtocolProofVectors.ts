@@ -2,8 +2,8 @@
  * Builds the Lean proof package in formal/lean, re-checks its compiled
  * artifacts with the standalone paranoid kernel checker
  * (`leanchecker-paranoid`), and regenerates the Lean vector fixtures
- * (`formal/lean/vectors/transparency.json` and
- * `formal/lean/vectors/access.json`) from their vector exporters. `--check`
+ * (`formal/lean/vectors/transparency.json`, `access.json`,
+ * `backup_anchors.json`, and `sync_adoption.json`) from their vector exporters. `--check`
  * verifies every committed fixture matches instead of writing it. The replay
  * suites drive these fixtures through the Rust core and `@tearleads/crypto`
  * production verifiers.
@@ -36,6 +36,10 @@ const VECTOR_TARGETS: readonly VectorTarget[] = [
   {
     executable: "backup-anchor-vectors",
     fixturePath: `${LEAN_PROJECT}/vectors/backup_anchors.json`,
+  },
+  {
+    executable: "sync-adoption-vectors",
+    fixturePath: `${LEAN_PROJECT}/vectors/sync_adoption.json`,
   },
 ];
 

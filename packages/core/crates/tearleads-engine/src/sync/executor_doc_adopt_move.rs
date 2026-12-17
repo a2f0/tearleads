@@ -26,101 +26,12 @@ use crate::editing::document_relink_intent::{
     DocumentPlacementIntentWrite, is_replayable_placement_intent, write_document_placement_intent,
 };
 
+use super::adopt_decisions::plan_adopted_document_link_delta;
+pub(super) use super::adopt_decisions::{BirthManifestMatch, classify_birth_manifest_match};
 use super::containers_wire::SyncWatermarkWire;
 use super::executor_doc_adopt::update_local_document_projection_and_links;
 use super::executor_doc_promote::PreparedPromoteAttempt;
 use super::projections_citations::complete_served_access_manifest_bundle;
-
-/// Ownership classification of a conflicted server document's birth manifest
-/// relative to this device's current and previously attempted create targets.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum BirthManifestMatch {
-    /// Foreign create (different signer, organization, or unrequested birth container).
-    Foreign,
-    /// Signed by this user into the current create target container.
-    CurrentTarget { birth_linked_ids: Vec<String> },
-    /// Signed by this user into a previously attempted create target recorded
-    /// before this device moved the unsynced document locally.
-    PriorAttemptedTarget { birth_linked_ids: Vec<String> },
-}
-
-fn is_birth_manifest(entry: &serde_json::Value) -> bool {
-    let is_create_event = entry
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .and_then(|ev| ev.get("eventType"))
-        .and_then(serde_json::Value::as_str)
-        == Some("document.create");
-    let is_epoch_1 = entry
-        .get("state")
-        .and_then(|s| s.get("epoch"))
-        .and_then(serde_json::Value::as_i64)
-        .or_else(|| entry.get("epoch").and_then(serde_json::Value::as_i64))
-        == Some(1);
-    is_create_event || is_epoch_1
-}
-
-/// Classifies whether a verified document projection's birth manifest belongs
-/// to this device's pending create (either for `container_id` or for one of
-/// `prior_targets` recorded before a local move).
-#[inline(never)]
-pub(super) fn classify_birth_manifest_match(
-    doc_proj: &serde_json::Value,
-    expected_org_id: &str,
-    container_id: &str,
-    prior_targets: &[String],
-    author_user_id: &str,
-) -> BirthManifestMatch {
-    let current = doc_proj.get("documentManifest");
-    let current_org = current
-        .and_then(|m| m.get("state"))
-        .and_then(|s| s.get("organizationId"))
-        .and_then(serde_json::Value::as_str);
-    if current_org != Some(expected_org_id) {
-        return BirthManifestMatch::Foreign;
-    }
-    let birth = doc_proj
-        .get("documentManifestHistory")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|hist| hist.iter().find(|entry| is_birth_manifest(entry)))
-        .or_else(|| current.filter(|m| is_birth_manifest(m)));
-    let Some(birth) = birth else {
-        return BirthManifestMatch::Foreign;
-    };
-    let birth_state = birth.get("state");
-    let birth_org = birth_state
-        .and_then(|s| s.get("organizationId"))
-        .and_then(serde_json::Value::as_str);
-    let birth_signer = birth
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .and_then(|ev| ev.get("signerUserId"))
-        .and_then(serde_json::Value::as_str);
-    if birth_org != Some(expected_org_id) || birth_signer.is_some_and(|uid| uid != author_user_id) {
-        return BirthManifestMatch::Foreign;
-    }
-    let Some(linked) = birth_state
-        .and_then(|s| s.get("linkedContainerIds"))
-        .and_then(serde_json::Value::as_array)
-    else {
-        return BirthManifestMatch::Foreign;
-    };
-    let birth_linked_ids: Vec<String> = linked
-        .iter()
-        .filter_map(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .collect();
-    if birth_linked_ids.iter().any(|cid| cid == container_id) {
-        return BirthManifestMatch::CurrentTarget { birth_linked_ids };
-    }
-    if birth_linked_ids
-        .iter()
-        .any(|cid| prior_targets.iter().any(|prior| prior == cid))
-    {
-        return BirthManifestMatch::PriorAttemptedTarget { birth_linked_ids };
-    }
-    BirthManifestMatch::Foreign
-}
 
 /// Resolves whether the local projection moved away from the committed create's
 /// birth container(s) (either before retry or while the create HTTP request was
@@ -173,83 +84,65 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
     if let Some(desired) = spec.local_move_target
         && let Some(target_ctr) = get_container(tx, desired)?
         && target_ctr.organization_id == spec.org_id
+        && let Some(delta) =
+            plan_adopted_document_link_delta(spec.birth_linked, spec.server_linked, desired)
     {
-        let already_linked = spec.server_linked.iter().any(|cid| cid == desired);
-        let mut unlink_cids: Vec<String> = Vec::new();
-        for cid in spec.birth_linked {
-            if cid != desired
-                && spec.server_linked.iter().any(|linked| linked == cid)
-                && !unlink_cids.iter().any(|u| u == cid)
-            {
-                unlink_cids.push(cid.clone());
-            }
+        let local_links: Vec<&str> = delta.local_links.iter().map(String::as_str).collect();
+        update_local_document_projection_and_links(
+            tx,
+            spec.local_id,
+            spec.document_id,
+            Some(spec.org_id),
+            &local_links,
+            spec.now_iso,
+        )?;
+        let existing_intent =
+            get_local_intent(tx, LocalIntentLane::DocumentPlacement, spec.document_id)?;
+        let old_intent_id = existing_intent
+            .as_ref()
+            .map_or_else(|| spec.move_intent_id.to_owned(), |prev| prev.id.clone());
+        let mut targets: Vec<(IntentLinkOperation, String)> =
+            Vec::with_capacity(delta.unlink_container_ids.len() + 1);
+        // Always include `desired` (`Link` when absent, `Keep` when already linked)
+        // so replay ensures `desired` is linked before executing any `Unlink`.
+        targets.push((
+            if delta.desired_already_linked {
+                IntentLinkOperation::Keep
+            } else {
+                IntentLinkOperation::Link
+            },
+            desired.to_owned(),
+        ));
+        for cid in &delta.unlink_container_ids {
+            targets.push((IntentLinkOperation::Unlink, cid.clone()));
         }
-        if !already_linked || !unlink_cids.is_empty() {
-            let mut local_links: Vec<&str> = vec![desired];
-            for cid in spec.server_linked {
-                if cid != desired
-                    && !unlink_cids.iter().any(|u| u == cid)
-                    && !local_links.contains(&cid.as_str())
-                {
-                    local_links.push(cid.as_str());
-                }
-            }
-            update_local_document_projection_and_links(
-                tx,
-                spec.local_id,
-                spec.document_id,
-                Some(spec.org_id),
-                &local_links,
-                spec.now_iso,
-            )?;
-            let existing_intent =
-                get_local_intent(tx, LocalIntentLane::DocumentPlacement, spec.document_id)?;
-            let old_intent_id = existing_intent
-                .as_ref()
-                .map_or_else(|| spec.move_intent_id.to_owned(), |prev| prev.id.clone());
-            let mut targets: Vec<(IntentLinkOperation, String)> =
-                Vec::with_capacity(unlink_cids.len() + 1);
-            // Always include `desired` (`Link` when absent, `Keep` when already linked)
-            // so replay ensures `desired` is linked before executing any `Unlink`.
-            targets.push((
-                if already_linked {
-                    IntentLinkOperation::Keep
+        tearleads_core::canonical::sort_stable_by(&mut targets, |a, b| {
+            compare_canonical_strings(&a.1, &b.1)
+        });
+        let source_cid = delta.unlink_container_ids.first().cloned();
+        write_document_placement_intent(
+            tx,
+            DocumentPlacementIntentWrite {
+                intent_id: spec.move_intent_id,
+                old_intent_id: &old_intent_id,
+                intent_type: if source_cid.is_some() {
+                    "document.move"
                 } else {
-                    IntentLinkOperation::Link
+                    "document.link"
                 },
-                desired.to_owned(),
-            ));
-            for cid in &unlink_cids {
-                targets.push((IntentLinkOperation::Unlink, cid.clone()));
-            }
-            tearleads_core::canonical::sort_stable_by(&mut targets, |a, b| {
-                compare_canonical_strings(&a.1, &b.1)
-            });
-            let source_cid = unlink_cids.first().cloned();
-            write_document_placement_intent(
-                tx,
-                DocumentPlacementIntentWrite {
-                    intent_id: spec.move_intent_id,
-                    old_intent_id: &old_intent_id,
-                    intent_type: if source_cid.is_some() {
-                        "document.move"
-                    } else {
-                        "document.link"
-                    },
-                    server_doc_id: spec.document_id,
-                    local_id: spec.local_id,
-                    target_container_id: desired,
-                    source_container_id: source_cid,
-                    replace_linked_containers: false,
-                    blocked_by_local_target: target_ctr.server_created_at.is_none(),
-                    created_at: existing_intent
-                        .map_or_else(|| spec.now_iso.to_owned(), |prev| prev.created_at),
-                    now_iso: spec.now_iso,
-                    targets: &targets,
-                },
-            )?;
-            return Ok(());
-        }
+                server_doc_id: spec.document_id,
+                local_id: spec.local_id,
+                target_container_id: desired,
+                source_container_id: source_cid,
+                replace_linked_containers: false,
+                blocked_by_local_target: target_ctr.server_created_at.is_none(),
+                created_at: existing_intent
+                    .map_or_else(|| spec.now_iso.to_owned(), |prev| prev.created_at),
+                now_iso: spec.now_iso,
+                targets: &targets,
+            },
+        )?;
+        return Ok(());
     }
     let link_refs: Vec<&str> = spec.server_linked.iter().map(String::as_str).collect();
     update_local_document_projection_and_links(

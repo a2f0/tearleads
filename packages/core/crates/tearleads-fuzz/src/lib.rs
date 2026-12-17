@@ -45,6 +45,8 @@ mod keying;
 #[cfg(test)]
 mod lean_backup_vectors;
 #[cfg(test)]
+mod lean_sync_vectors;
+#[cfg(test)]
 mod repos;
 #[cfg(test)]
 mod rpc_dispatch;

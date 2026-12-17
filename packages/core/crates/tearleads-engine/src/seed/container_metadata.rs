@@ -308,7 +308,12 @@ where
     }
 }
 
-pub(super) fn validate_online_epoch1_contacts_key(
+/// Validates that online Continuity seeding supplies the enrolled epoch-1
+/// ML-KEM-1024 user encryption secret key for deriving the v2 Contacts slot.
+///
+/// # Errors
+/// Returns [`SeedError::InvalidSpec`] when the key byte length is wrong.
+pub fn validate_online_epoch1_contacts_key(
     epoch1_user_encryption_secret_key: &[u8],
 ) -> Result<(), SeedError> {
     if epoch1_user_encryption_secret_key.len() != ML_KEM1024_SECRET_KEY_BYTES {

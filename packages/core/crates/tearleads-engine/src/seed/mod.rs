@@ -87,6 +87,8 @@ mod tests_spec;
 #[cfg(test)]
 mod tests_verify_local;
 
+pub use self::container_metadata::validate_online_epoch1_contacts_key;
+
 use tearleads_client::repos::RepoError;
 use thiserror::Error;
 
