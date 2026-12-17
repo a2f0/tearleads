@@ -85,7 +85,7 @@ Lean 4 proofs use a separate ~2.8 GB toolchain pinned in
 [`.mise.toml`](../.mise.toml) and [`lean/lean-toolchain`](./lean/lean-toolchain),
 so CI runs them in the conditional `Lean proofs` job whenever
 [`lean/`](./lean/README.md) or its tooling changes (while TypeScript replays
-the transparency and access vector suites in `Lint`, and Rust replays all four
+the transparency and access vector suites in `Lint`, and Rust replays all five
 committed vector suites in `Rust and WASM core` whenever
 [`packages/core/`](../packages/core/) or
 [`formal/lean/vectors/`](./lean/vectors/) change):

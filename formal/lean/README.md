@@ -153,7 +153,7 @@ clock reading:
 | `background_blocked_while_exclusive_draining` | No background pass starts while a drain lease holds |
 | `exclusive_drain_deadline_bounded_and_expires` | A lease never holds work back for longer than one lease length, ends at its deadline, and then lets background work start |
 | `refused_exclusive_renews_lease`, `exclusive_starts_once_drained` | Each refusal by work in flight renews the lease for one lease length, and the exclusive workflow starts once that work has drained |
-| `renewal_holds_authenticated_work` | No authenticated operation but a sign-out starts while the session waits for its renewal |
+| `renewal_holds_authenticated_work` | While the session waits for its renewal, no authenticated operation starts but the renewal itself and a sign-out |
 | `logout_overrides_renewal_and_slots` | A sign-out always starts, and leaves nothing else in flight and no lease held |
 
 That waiting work does get its turn is a liveness claim, which

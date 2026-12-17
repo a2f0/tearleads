@@ -144,6 +144,7 @@ pub struct HttpSlotContext {
 
 impl HttpSlotOccupancy {
     /// Counts `active` for a candidate that reconciles `organization`.
+    #[must_use]
     pub fn count<'a>(
         active: impl IntoIterator<Item = HttpSlotUse<'a>>,
         organization: Option<&str>,

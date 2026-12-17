@@ -81,8 +81,10 @@ pub fn prove_http_slot_admission(inputs: &AdmissionInputs) {
     }
     match class {
         HttpSlotClass::Logout => {}
-        HttpSlotClass::ForegroundExclusive | HttpSlotClass::SessionRenewal => {
+        HttpSlotClass::ForegroundExclusive => assert_eq!(inputs.counts, [0; 5]),
+        HttpSlotClass::SessionRenewal => {
             assert_eq!(inputs.counts, [0; 5]);
+            assert_eq!(context.session, SessionGate::RenewalPending);
         }
         HttpSlotClass::Background(pass) => {
             assert_eq!(context.session, SessionGate::Usable);
@@ -148,6 +150,11 @@ pub fn prove_exclusive_drain_lease(inputs: &AdmissionInputs, later_ms: u64) {
     } else if next != ExclusiveDrainState::Inactive {
         assert_eq!(next, context.drain);
         assert!(next.holds(context.now_ms));
+    }
+    if class == HttpSlotClass::Logout
+        || (class == HttpSlotClass::ForegroundExclusive && admission.is_ok())
+    {
+        assert_eq!(next, ExclusiveDrainState::Inactive);
     }
 
     if next.holds(later_ms) {

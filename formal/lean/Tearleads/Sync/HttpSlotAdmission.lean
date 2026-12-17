@@ -362,8 +362,8 @@ theorem exclusive_starts_once_drained
     drainAfter lease ctx ⟨.foregroundExclusive, none⟩ none = none := by
   simp [slotRefusal, sessionAllows, SlotUse.isExclusive, drainAfter, hSession, hIdle]
 
-/-- No authenticated operation but a sign-out starts while the session waits
-for its renewal. -/
+/-- While the session waits for its renewal, no authenticated operation starts
+but the renewal itself and a sign-out. -/
 theorem renewal_holds_authenticated_work
     (cap lease : Nat) (ctx : SlotContext) (use : SlotUse)
     (hGate : ctx.gate = .renewalPending)
