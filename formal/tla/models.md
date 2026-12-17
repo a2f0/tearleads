@@ -189,9 +189,11 @@ author's reach: the device's own create settles, and a foreign one is never
 adopted. See the [mapping](./local-trust/DocumentCreateAdoption.md).
 
 [`local-trust/SystemSlotFold.tla`](./local-trust/SystemSlotFold.tla) models a
-queued device-first system-container create that a sign-in or restore re-homes
-onto an account root that may already hold its slot: it waits for that root's
-listing or a bound, a taken slot is never posted twice, and the create settles.
+queued device-first system-container create that sign-in or restore either
+re-homes onto an account root (`RootFold`) or starts directly under a kept
+account root (#3954) that may already hold its slot: it waits for that root's
+listing or a bound, a listed twin folds any matching local copy (including one
+under a kept root), a taken slot is never posted twice, and the create settles.
 See the [mapping](./local-trust/SystemSlotFold.md).
 
 [`local-trust/SystemSlotVersions.tla`](./local-trust/SystemSlotVersions.tla)
