@@ -291,6 +291,16 @@ theorem foldable_never_subfolder
   have hNe : (localRow.parentId == some remoteRootId) = false := beq_false_of_ne hSub
   simp [hOrg, hNe]
 
+/-- A local container on another or absent system slot is never folded. -/
+theorem foldable_never_wrong_slot
+    (localRow : LocalContainerRow)
+    (remoteSysId remoteRootId remoteOrgId expectedSlot : Nat)
+    (hSlot : localRow.systemSlot ≠ some expectedSlot) :
+    isFoldableLocalSystemCopy localRow remoteSysId remoteRootId remoteOrgId expectedSlot = false := by
+  unfold isFoldableLocalSystemCopy
+  have hNe : (localRow.systemSlot == some expectedSlot) = false := beq_false_of_ne hSlot
+  simp [hNe]
+
 /-! ### Contacts system-slot seed key gate & existing-container selection -/
 
 /-- Exact ML-KEM-1024 secret key length required by online Contacts seeding (`#3976`). -/
@@ -394,6 +404,10 @@ theorem selectContactsExisting_selects_v2
 /-- info: 'Tearleads.Sync.foldable_never_subfolder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms foldable_never_subfolder
+
+/-- info: 'Tearleads.Sync.foldable_never_wrong_slot' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms foldable_never_wrong_slot
 
 /-- info: 'Tearleads.Sync.validateOnlineContactsKeyLen_iff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

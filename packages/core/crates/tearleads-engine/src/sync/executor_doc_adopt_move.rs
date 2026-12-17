@@ -1,6 +1,8 @@
-//! Birth-manifest ownership matching against recorded `POST /documents` targets
-//! and post-adoption `document.placement` move enqueueing when an unsynced
-//! document was moved locally before create settlement or conflict adoption.
+//! Post-adoption `document.placement` move queueing, discovery adoption
+//! candidate lookup, and primed-projection helpers when an unsynced document
+//! was moved locally before create settlement or conflict adoption
+//! (pure birth-manifest classification and link-delta planning live in
+//! [`super::adopt_decisions`]).
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};

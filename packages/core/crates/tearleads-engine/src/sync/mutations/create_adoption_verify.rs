@@ -14,7 +14,7 @@ use tearleads_client::repos::intents::{
 
 use super::super::SyncError;
 use super::super::adopt_decisions::{
-    needs_owed_container_move, verify_adoptable_container_identity,
+    REFUSAL_REVALIDATION, needs_owed_container_move, verify_adoptable_container_identity,
 };
 use super::super::document_write::random_uuid_v4;
 use super::super::executor::DefaultSyncLaneExecutor;
@@ -40,8 +40,6 @@ pub(super) struct VerifiedAdoptableContainerCreate {
     pub(super) birth_parent_id: String,
     pub(super) head_parent_id: String,
 }
-
-const REFUSAL_REVALIDATION: &str = "revalidation_refused";
 
 fn build_verified_adoptable_create(
     projection: &Value,

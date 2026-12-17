@@ -121,16 +121,16 @@ replays directly through the production Rust crates under `cargo test`.
 [`Tearleads/Sync/DocumentLinkDelta.lean`](Tearleads/Sync/DocumentLinkDelta.lean),
 [`Tearleads/Sync/ContainerAdoption.lean`](Tearleads/Sync/ContainerAdoption.lean),
 and [`Tearleads/Sync/SystemSlotFold.lean`](Tearleads/Sync/SystemSlotFold.lean)
-prove 40 theorems over arbitrary manifest histories, link sets, and container
+prove 41 theorems over arbitrary manifest histories, link sets, and container
 rows (covering the `#3959` create-retry and system-slot convergence rules):
 
 | Theorem group | Statement | Module |
 | --- | --- | --- |
-| `classifyDocBirth_*` | Document birth-manifest classification refuses head/birth org mismatches, foreign signers, and unrequested containers, stays invariant under arbitrary post-birth peer updates/moves/rekeys, prefers the current target over prior targets, and adopts own-device moves recorded in `priorTargets` | [`DocumentBirth.lean`](Tearleads/Sync/DocumentBirth.lean) |
+| `classifyDocBirth_*` | Document birth-manifest classification refuses head/birth org mismatches, foreign signers (when `signerUserId` is present; an omitted `signerUserId` on an already cryptographically verified document projection is accepted, pinned in `sync_adoption.json`), and unrequested containers, stays invariant under arbitrary post-birth peer updates/moves/rekeys, prefers the current target over prior targets, and adopts own-device moves recorded in `priorTargets` | [`DocumentBirth.lean`](Tearleads/Sync/DocumentBirth.lean) |
 | `planAdoptedLinkDelta_*` | Post-adoption placement deltas always include `desired`, preserve every peer-added link outside `birthLinked`, only unlink links in `birthLinked ∩ serverLinked \ {desired}`, emit `none` iff already converged, and replay to the exact local link set | [`DocumentLinkDelta.lean`](Tearleads/Sync/DocumentLinkDelta.lean) |
 | `traceContainerBirth_*`, `verifyContainerAdoptable_*`, `needsOwedContainerMove_*` | Cyclic or truncated container lineage fails closed with `revalidation_refused`; foreign signer, org, slot, root, or pinned-slot parent mismatches fail with `foreign_container_create`; non-system folders tolerate arbitrary peer moves/rekeys; returning to birth never overrides a peer move while moving to a third folder emits an owed move | [`ContainerAdoption.lean`](Tearleads/Sync/ContainerAdoption.lean) |
 | `verifyRootTarget_*`, `verifySystemTarget_*` | Root and system reconciliation reject non-root/slotted roots, foreign root or leaf creators, and mismatched slots while accepting honest 2-level paths | [`SystemSlotFold.lean`](Tearleads/Sync/SystemSlotFold.lean) |
-| `foldable_*` | Pre-auth local copies (`orgId = none`, including copies directly under a kept account root `#3954`) and same-org copies directly under the account root fold; self-ids, synced rows, other-org rows, and same-org subfolders never fold | [`SystemSlotFold.lean`](Tearleads/Sync/SystemSlotFold.lean) |
+| `foldable_*` | Pre-auth local copies (`orgId = none`, including copies directly under a kept account root `#3954`) and same-org copies directly under the account root fold; self-ids, synced rows, wrong/missing slots, other-org rows, and same-org subfolders never fold | [`SystemSlotFold.lean`](Tearleads/Sync/SystemSlotFold.lean) |
 | `validateOnlineContactsKeyLen_*`, `selectContactsExisting_*` | Online Contacts seeding accepts only an exact 3168-byte ML-KEM-1024 epoch-1 key (never silently falling back to v1 on empty keys); existing-container lookup preserves v1-before-v2 priority | [`SystemSlotFold.lean`](Tearleads/Sync/SystemSlotFold.lean) |
 
 Every theorem pins its axiom footprint with `#guard_msgs` on `#print axioms`,
@@ -232,13 +232,13 @@ cases across five sections: 4 `accessCheckpoints`, 6 `identityPins`, 4
   `test:protocol-conformance`.
 
 `lake exe sync-adoption-vectors` prints
-[`vectors/sync_adoption.json`](vectors/sync_adoption.json), containing 54 cases
-across eight sections: 10 `docBirthMatch`, 6 `docAdoptedLinkDelta`, 11
-`containerAdoption`, 4 `containerOwedMove`, 9 `reconciliationTargets`, 8
+[`vectors/sync_adoption.json`](vectors/sync_adoption.json), containing 61 cases
+across eight sections: 11 `docBirthMatch`, 6 `docAdoptedLinkDelta`, 14
+`containerAdoption`, 4 `containerOwedMove`, 9 `reconciliationTargets`, 11
 `systemSlotFoldable`, 3 `onlineContactsKey`, and 3 `contactsSlotSelection`:
 
 - [`lean_sync_vectors.rs`](../../packages/core/crates/tearleads-fuzz/src/lean_sync_vectors.rs)
-  replays all 54 cases directly against `tearleads-engine`'s pure adoption,
+  replays all 61 cases directly against `tearleads-engine`'s pure adoption,
   link-delta, reconciliation-target, system-slot fold, and Contacts slot
   functions under `cargo test` (`bun run --cwd packages/core test:fuzz` /
   `test:rust`). This fixture is replayed in Rust only and is not part of
@@ -349,6 +349,6 @@ and
   through 16 leaves for transparency (Rust and TypeScript), 11 path-access, 11
   checkpoint, and 7 KEK lineage cases for Gate F4 access algebra (Rust and
   TypeScript), 24 canonical-ordering and `.tbu` v19 backup security-anchor
-  cases (Rust only), and 54 sync create-adoption, reconciliation-target, and
+  cases (Rust only), and 61 sync create-adoption, reconciliation-target, and
   system-slot fold cases (Rust only). A production divergence that shows only
   outside those bounds is not caught by the replay.

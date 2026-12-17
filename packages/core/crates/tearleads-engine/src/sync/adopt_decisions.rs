@@ -218,7 +218,7 @@ pub fn select_contacts_existing_container(
 }
 
 const REFUSAL_FOREIGN: &str = "foreign_container_create";
-const REFUSAL_REVALIDATION: &str = "revalidation_refused";
+pub(crate) const REFUSAL_REVALIDATION: &str = "revalidation_refused";
 
 fn check_state_scope<'a>(
     state: &'a Value,

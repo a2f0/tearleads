@@ -95,6 +95,9 @@ def docBirthCases : List DocBirthCase := [
     expectedOrg := 1, currentTarget := 100, priorTargets := [], authorUser := 10 },
   { label := "missing-linked-containers-foreign",
     head := docBirthEntry 1 1 true (some 10) none,
+    history := [], expectedOrg := 1, currentTarget := 100, priorTargets := [], authorUser := 10 },
+  { label := "missing-signer-adopts-on-verified-projection",
+    head := docBirthEntry 1 1 true none (some [100]),
     history := [], expectedOrg := 1, currentTarget := 100, priorTargets := [], authorUser := 10 }
 ]
 
@@ -199,6 +202,19 @@ def containerAdoptCases : List ContainerAdoptCase := [
     expectedSigner := 10, expectedSlot := none },
   { label := "non-epoch1-root-bundle-revalidation-refused",
     head := mkBundle 12 50 1 (some 5) none 2 none true (some 10),
+    history := [], expectedContainerId := 50, expectedOrg := 1, expectedParent := 5,
+    expectedSigner := 10, expectedSlot := none },
+  { label := "head-container-id-mismatch-revalidation-refused",
+    head := mkBundle 10 51 1 (some 5) none 1 none true (some 10),
+    history := [], expectedContainerId := 50, expectedOrg := 1, expectedParent := 5,
+    expectedSigner := 10, expectedSlot := none },
+  { label := "pred-container-id-mismatch-revalidation-refused",
+    head := mkBundle 12 50 1 (some 5) none 2 (some 11) false (some 10),
+    history := [mkBundle 11 51 1 (some 5) none 1 none true (some 10)],
+    expectedContainerId := 50, expectedOrg := 1, expectedParent := 5,
+    expectedSigner := 10, expectedSlot := none },
+  { label := "missing-birth-signer-revalidation-refused",
+    head := mkBundle 10 50 1 (some 5) none 1 none true none,
     history := [], expectedContainerId := 50, expectedOrg := 1, expectedParent := 5,
     expectedSigner := 10, expectedSlot := none }
 ]
