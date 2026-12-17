@@ -44,6 +44,22 @@ fn seed_local_doc(
     );
 }
 
+pub(crate) fn install_credentials_with_extra_signer(
+    host: &NativeCallbackHost,
+    state: &mut crate::session_state::WasmEngineState,
+    actor: &LiveActor,
+    extra: &LiveActor,
+) {
+    let mut creds = actor.credentials_json(RUNTIME_SEED);
+    creds["signerPublicKeys"] = json!([{
+        "userId": extra.author.signer_user_id,
+        "deviceId": extra.author.signer_device_id,
+        "keyFingerprint": extra.signer_fp,
+        "publicKeyBase64": encode_canonical_base64(&extra.author.signer_public_key),
+    }]);
+    let _ = call_ok(host, state, "syncInstallCredentials", &creds);
+}
+
 fn setup_foreign_collision_engine() -> (
     NativeCallbackHost,
     crate::session_state::WasmEngineState,
@@ -52,14 +68,7 @@ fn setup_foreign_collision_engine() -> (
 ) {
     let (host, mut state, actor) = setup_authed_engine(false);
     let foreign = LiveActor::new(77, ORG_ID, "foreign-doc-user", "foreign-doc-dev");
-    let mut creds = actor.credentials_json(RUNTIME_SEED);
-    creds["signerPublicKeys"] = json!([{
-        "userId": foreign.author.signer_user_id,
-        "deviceId": foreign.author.signer_device_id,
-        "keyFingerprint": foreign.signer_fp,
-        "publicKeyBase64": encode_canonical_base64(&foreign.author.signer_public_key),
-    }]);
-    let _ = call_ok(&host, &mut state, "syncInstallCredentials", &creds);
+    install_credentials_with_extra_signer(&host, &mut state, &actor, &foreign);
     upsert_root(&host, &mut state);
     (host, state, actor, foreign)
 }

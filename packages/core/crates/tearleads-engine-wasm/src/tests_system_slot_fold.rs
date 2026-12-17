@@ -10,18 +10,23 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
 use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
 use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
-};
-use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_engine::seed::deterministic::derive_organization_system_slot;
+use tearleads_engine::sync::local_root_reconcile::verify_system_reconciliation_target;
+use tearleads_engine::sync::mutations::verify_container_writer_projection;
+use tearleads_engine::sync::projections_wire::{
+    DecodedContainerProjectionItem, HeldProjectionCitations,
+    decode_container_writer_projections_batch,
+};
 
 use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
 use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
 use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::sync_intent_reconcile::tests::seed_create_intent_only;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::build_system_child_projection_batch;
+use crate::tests_foreign_doc_create::install_credentials_with_extra_signer;
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{LiveActor, call_ok, deliver_http_json, find_http_effect};
 use crate::tests_mutations::ROOT_ID;
@@ -119,31 +124,14 @@ fn seed_local_copy_with_doc(
             ),
         )
         .unwrap();
-        upsert_local_intent(
+        let _ = seed_create_intent_only(
             &mut storage,
-            &LocalIntentRecord {
-                id: format!("intent-{LOCAL_CONTACTS_ID}"),
-                lane: LocalIntentLane::ContainerCreate,
-                intent_type: "container.create".to_owned(),
-                subject_id: LOCAL_CONTACTS_ID.to_owned(),
-                local_id: None,
-                target_container_id: parent_id.to_owned(),
-                source_container_id: None,
-                replace_linked_containers: false,
-                remote_container_id: None,
-                remote_metadata_document_id: None,
-                remote_metadata_access_state_hash: None,
-                sync_status: intent_status,
-                failure_code: (intent_status == LocalIntentSyncStatus::Blocked)
-                    .then(|| "system_slot_taken".to_owned()),
-                last_error: None,
-                last_attempted_at: None,
-                hold: LocalIntentHold::None,
-                created_at: NOW.to_owned(),
-                updated_at: NOW.to_owned(),
-            },
-        )
-        .unwrap();
+            LOCAL_CONTACTS_ID,
+            parent_id,
+            intent_status,
+            (intent_status == LocalIntentSyncStatus::Blocked).then_some("system_slot_taken"),
+            NOW,
+        );
     }
     let saved_sync = state.sync.take();
     let doc_org = (!local_org.is_empty()).then_some(local_org);
@@ -292,19 +280,53 @@ fn kept_root_sharing_session_id_folds_pre_auth_system_container() {
     }
 }
 
+fn assert_foreign_projection_fails_only_creator_check(
+    state: &WasmEngineState,
+    foreign_batch: &serde_json::Value,
+    slot: &str,
+    session_user_id: &str,
+) {
+    let decoded = decode_container_writer_projections_batch(
+        foreign_batch,
+        &[REMOTE_CONTACTS_ID.to_owned()],
+        &HeldProjectionCitations::default(),
+    )
+    .expect("two-actor projection batch must decode cleanly");
+    let DecodedContainerProjectionItem::Projection { ref projection, .. } = decoded.results[0]
+    else {
+        panic!("expected decoded projection item");
+    };
+    let exec = state.sync.as_ref().unwrap().executor.as_ref().unwrap();
+    verify_container_writer_projection(
+        projection,
+        &[],
+        exec.signer_public_keys(),
+        &tearleads_core::canonical::StringMap::new(),
+    )
+    .expect("two-actor projection must pass cryptographic verification");
+    let target_err = verify_system_reconciliation_target(
+        projection,
+        REMOTE_CONTACTS_ID,
+        ROOT_ID,
+        ORG_ID,
+        slot,
+        session_user_id,
+    )
+    .expect_err("foreign leaf creator must fail reconciliation target verification");
+    assert!(
+        target_err
+            .to_string()
+            .contains("refusing to fold local system container"),
+        "expected creator refusal message, got: {target_err}"
+    );
+}
+
 #[test]
 fn kept_root_refuses_foreign_system_container_and_preserves_local_copy() {
     let slot = derive_organization_system_slot("contacts", ORG_ID);
     let (host, mut state, actor) = setup_authed_engine(false);
     let foreign_actor = LiveActor::new(91, ORG_ID, "user-foreign", "device-foreign");
-    let mut creds = actor.credentials_json(RUNTIME_SEED);
-    creds["signerPublicKeys"] = json!([{
-        "userId": foreign_actor.author.signer_user_id,
-        "deviceId": foreign_actor.author.signer_device_id,
-        "keyFingerprint": foreign_actor.signer_fp,
-        "publicKeyBase64": encode_canonical_base64(&foreign_actor.author.signer_public_key),
-    }]);
-    let _ = call_ok(&host, &mut state, "syncInstallCredentials", &creds);
+    install_credentials_with_extra_signer(&host, &mut state, &actor, &foreign_actor);
     seed_kept_root_and_remote_twin(&host, &mut state, &actor, &slot);
     seed_local_copy_with_doc(
         &host,
@@ -317,7 +339,8 @@ fn kept_root_refuses_foreign_system_container_and_preserves_local_copy() {
     );
 
     // Root is signed by the session user, but the remote Contacts leaf was
-    // created by a foreign user: cryptographic verification must refuse folding.
+    // created by a foreign user: first prove the two-actor signed projection
+    // passes cryptographic verification and fails specifically on creator check.
     let foreign_batch = build_system_child_projection_batch(
         &host,
         ORG_ID,
@@ -326,6 +349,12 @@ fn kept_root_refuses_foreign_system_container_and_preserves_local_copy() {
         &slot,
         &actor,
         &foreign_actor,
+    );
+    assert_foreign_projection_fails_only_creator_check(
+        &state,
+        &foreign_batch,
+        &slot,
+        &actor.author.signer_user_id,
     );
     drive_reconcile_projection_fetch(&host, &mut state, &foreign_batch, "foreign-guard");
 
@@ -359,43 +388,39 @@ fn kept_root_refuses_foreign_system_container_and_preserves_local_copy() {
 #[test]
 fn kept_root_does_not_fold_other_org_or_subfolder_system_copies() {
     let slot = derive_organization_system_slot("contacts", ORG_ID);
-    let (host, mut state, actor) = setup_authed_engine(true);
-    seed_kept_root_and_remote_twin(&host, &mut state, &actor, &slot);
-    {
-        let mut storage = HostStoragePort::new(&host);
-        upsert_container(
-            &mut storage,
-            &ctr_row("subfolder-1", Some(ROOT_ID), ORG_ID, None, true),
-        )
-        .unwrap();
-        // Same-org copy nested under a non-root subfolder: must not fold.
-        upsert_container(
-            &mut storage,
-            &ctr_row(
-                "local-sub-contacts",
-                Some("subfolder-1"),
-                ORG_ID,
-                Some(&slot),
-                false,
-            ),
-        )
-        .unwrap();
-        // Copy belonging to a different organization: must not fold.
-        upsert_container(
-            &mut storage,
-            &ctr_row(
-                "local-other-org-contacts",
-                Some(ROOT_ID),
-                "org-other",
-                Some(&slot),
-                false,
-            ),
-        )
-        .unwrap();
+    for (label, copy_id, parent_id, copy_org) in [
+        (
+            "same-org-subfolder",
+            "local-sub-contacts",
+            "subfolder-1",
+            ORG_ID,
+        ),
+        (
+            "other-organization",
+            "local-other-org-contacts",
+            ROOT_ID,
+            "org-other",
+        ),
+    ] {
+        let (host, mut state, actor) = setup_authed_engine(true);
+        seed_kept_root_and_remote_twin(&host, &mut state, &actor, &slot);
+        {
+            let mut storage = HostStoragePort::new(&host);
+            upsert_container(
+                &mut storage,
+                &ctr_row("subfolder-1", Some(ROOT_ID), ORG_ID, None, true),
+            )
+            .unwrap();
+            upsert_container(
+                &mut storage,
+                &ctr_row(copy_id, Some(parent_id), copy_org, Some(&slot), false),
+            )
+            .unwrap();
+        }
+        let selected = select_next_eligible_intent(state.sync.as_ref().unwrap(), &host).unwrap();
+        assert!(
+            matches!(selected, SelectedIntent::None),
+            "case {label}: ineligible system copy must not be selected for folding"
+        );
     }
-    let selected = select_next_eligible_intent(state.sync.as_ref().unwrap(), &host).unwrap();
-    assert!(
-        matches!(selected, SelectedIntent::None),
-        "other-org and subfolder system copies must not be selected for folding"
-    );
 }
