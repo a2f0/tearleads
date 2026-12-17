@@ -25,6 +25,7 @@ class SessionLifetime {
   readonly authentication = new SessionAuthentication();
   private hasSignedIn = false;
   onBoundary?: () => void;
+  /** The snapshot that brought the current token, if a renewal did. */
   lastRenewal: SessionSnapshot | null = null;
   private stores = new WeakMap<BlobStore, BlobStore>();
   private executors = new WeakMap<ExecSql, ExecSql>();

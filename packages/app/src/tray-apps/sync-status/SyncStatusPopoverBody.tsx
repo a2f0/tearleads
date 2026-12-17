@@ -90,7 +90,10 @@ export function SyncStatusPopoverBody({
       }).map(
         (id): SyncStatusPopoverAction => ({
           id,
-          label: SYNC_STATUS_ACTION_LABELS[id],
+          label:
+            id === "sync-now" && sync.status === "reconnecting"
+              ? "Retry now"
+              : SYNC_STATUS_ACTION_LABELS[id],
           onSelect: () => {
             if (id === "sync-now") onSyncNow();
             else onOpenView(VIEW_DESTINATIONS[id]);
@@ -105,6 +108,7 @@ export function SyncStatusPopoverBody({
       onSyncNow,
       recoveryTotalCount,
       sync.billingBlock,
+      sync.status,
       sync.twoFactorRequiredCount,
       sync.unavailableReason,
     ],
@@ -127,6 +131,7 @@ export function SyncStatusPopoverBody({
     lanes: sync.lanes,
     pausedOrganizationCount: sync.pausedOrganizationCount,
     pendingWriteCount: sync.pendingWriteCount,
+    reconnecting: sync.reconnecting,
     recoveryItemCount: sync.recoveryItemCount,
     recoveryNoticeCount: sync.recoveryNoticeCount,
     twoFactorRequiredCount: sync.twoFactorRequiredCount,

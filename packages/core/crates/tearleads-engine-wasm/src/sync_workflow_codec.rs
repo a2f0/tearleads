@@ -12,6 +12,8 @@ use tearleads_engine::sync::projections_wire::DecodedContainerProjectionItem;
 #[cfg(test)]
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 
+#[cfg(test)]
+use crate::session_renewal::SessionStanding;
 use crate::sync_effects::PendingHttpOp;
 #[cfg(test)]
 use crate::sync_effects::encode_host_effects;
@@ -240,6 +242,12 @@ impl WasmSyncRuntime {
             "pendingHttpRequestId": self.driver.pending_http_request_id(),
             "primaryAttention": self.engine.primary_attention_code().map(SyncRefusalCode::as_str),
             "lastLaneErrors": Value::Object(last_lane_errors),
+            "renewedSessionWorkflowId": self.session_renewal.renewed_workflow_id(),
+            "sessionStanding": match self.session_renewal.standing() {
+                SessionStanding::Usable { .. } => "usable",
+                SessionStanding::Due { .. } | SessionStanding::Renewing { .. } => "renewing",
+                SessionStanding::HostSignInRequired => "sign_in_required",
+            },
             "pendingDocumentSyncs": pending_docs,
             "pendingAttachmentSyncs": pending_atts,
             "lastWorkflowResult": workflow_result,

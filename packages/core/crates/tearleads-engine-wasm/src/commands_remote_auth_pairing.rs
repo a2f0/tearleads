@@ -338,7 +338,7 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
     }
     if install_session.unwrap_or(true) {
         scratch.session_transition =
-            AuthSessionTransition::Install(Box::new(finished.authenticated.session.clone()));
+            AuthSessionTransition::install(&finished.authenticated, two_factor_device_token);
     }
     let ws_ticket = finished
         .authenticated

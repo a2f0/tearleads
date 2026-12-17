@@ -11,7 +11,9 @@ use tearleads_client::ports::{
 
 use super::SyncError;
 pub use super::error::find_header;
-use super::error::{classify_http_error, parse_json_body, parse_retry_after_ms};
+use super::error::{
+    classify_http_error, parse_json_body, parse_json_response_body, parse_retry_after_ms,
+};
 pub use super::http_session::{LoginWsTicket, SessionContext};
 pub use super::origin::canonical_auth_origin;
 
@@ -392,7 +394,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             self.record_api_version(&resp);
 
             if resp.status == 202 {
-                let parsed = parse_json_body(&resp.body)?;
+                let parsed = parse_json_response_body(&resp)?;
                 if is_prep_pending(&parsed) {
                     let attempt = prep_state.attempt();
                     let progress_token = parsed
@@ -427,7 +429,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
                 return if resp.body.is_empty() {
                     Ok(Value::Null)
                 } else {
-                    parse_json_body(&resp.body)
+                    parse_json_response_body(&resp)
                 };
             }
 

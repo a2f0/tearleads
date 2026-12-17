@@ -187,3 +187,22 @@ test("pending downloads distinguish online-unavailable from offline in the popov
   });
   expect(offline.view.getByText("Downloads waiting (offline)")).toBeTruthy();
 });
+
+test("reconnecting shows Retry now and Sync tasks: retrying, and clicking triggers syncNow", () => {
+  const { onClose, onSyncNow, view } = renderBody({
+    sync: {
+      ...SYNCED,
+      pendingWriteCount: 2,
+      reconnecting: true,
+      status: "reconnecting",
+      title: "Trouble syncing — 2 changes waiting",
+    },
+  });
+
+  expect(view.getByText("Trouble syncing — 2 changes waiting")).toBeTruthy();
+  expect(view.getByText("Sync tasks: retrying")).toBeTruthy();
+  expect(view.queryByRole("button", { name: "Sync now" })).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "Retry now" }));
+  expect(onSyncNow).toHaveBeenCalledTimes(1);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

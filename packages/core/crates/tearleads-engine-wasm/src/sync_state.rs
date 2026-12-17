@@ -1,5 +1,5 @@
 //! Explicit closed state machine governing `WasmSyncRuntime`'s in-flight HTTP
-//! slot, reconciled wakeup timer, and WebSocket reauth gate.
+//! slot, reconciled wakeup timer, and WebSocket state.
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::WebSocketState;
@@ -18,9 +18,7 @@ pub(crate) enum WakeupTimerState {
 
 /// Typed events transitioning [`WasmSyncDriverState`].
 pub(crate) enum DriverEvent {
-    SessionUpdated,
     WsStateChanged(WebSocketState),
-    WsReauthRequired,
     StartHttp(PendingHttpOp),
     ReconcileTimer {
         now_ms: u64,
@@ -45,7 +43,6 @@ pub(crate) struct WasmSyncDriverState {
     http_ops: Vec<PendingHttpOp>,
     timer: WakeupTimerState,
     ws_state: WebSocketState,
-    ws_reauth_required: bool,
     next_request_id: u64,
     next_timer_id: u64,
 }
@@ -57,7 +54,6 @@ impl WasmSyncDriverState {
             http_ops: Vec::new(),
             timer: WakeupTimerState::Idle,
             ws_state: WebSocketState::Closed,
-            ws_reauth_required: false,
             next_request_id: 1,
             next_timer_id: 1,
         }
@@ -133,9 +129,10 @@ impl WasmSyncDriverState {
         self.ws_state
     }
 
+    /// ID the next allocated request will use.
     #[must_use]
-    pub(crate) const fn ws_reauth_required(&self) -> bool {
-        self.ws_reauth_required
+    pub(crate) const fn next_request_id(&self) -> u64 {
+        self.next_request_id
     }
 
     pub(crate) fn alloc_request_id(&mut self) -> u64 {
@@ -147,14 +144,8 @@ impl WasmSyncDriverState {
     /// Pure state transition producing any timer host effects.
     pub(crate) fn transition(&mut self, event: DriverEvent, effects: &mut Vec<HostEffect>) {
         match event {
-            DriverEvent::SessionUpdated => {
-                self.ws_reauth_required = false;
-            }
             DriverEvent::WsStateChanged(state) => {
                 self.ws_state = state;
-            }
-            DriverEvent::WsReauthRequired => {
-                self.ws_reauth_required = true;
             }
             DriverEvent::StartHttp(op) => {
                 self.http_ops.push(op);
@@ -163,13 +154,8 @@ impl WasmSyncDriverState {
                 now_ms,
                 desired_at_ms,
             } => self.reconcile_timer(now_ms, desired_at_ms, effects),
-            DriverEvent::SuspendOffline => {
+            DriverEvent::SuspendOffline | DriverEvent::ResetForLogout => {
                 self.http_ops.clear();
-                self.reconcile_timer(0, None, effects);
-            }
-            DriverEvent::ResetForLogout => {
-                self.http_ops.clear();
-                self.ws_reauth_required = false;
                 self.reconcile_timer(0, None, effects);
             }
         }
@@ -178,6 +164,13 @@ impl WasmSyncDriverState {
     /// Takes all currently in-flight HTTP operations (used on offline/logout).
     pub(crate) fn take_all_http(&mut self) -> Vec<PendingHttpOp> {
         std::mem::take(&mut self.http_ops)
+    }
+
+    /// Drops an in-flight remote workflow so its late response is ignored.
+    pub(crate) fn drop_remote_workflow(&mut self, workflow_id: u64) {
+        self.http_ops.retain(|op| {
+            !matches!(op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
+        });
     }
 
     /// Consumes the matching in-flight HTTP operation.

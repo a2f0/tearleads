@@ -113,7 +113,9 @@ pub(crate) fn cmd_sync_request_crawl<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let parent_id = opt_str(params, "parentId")?.map(str::to_owned);
     let container_id = opt_str(params, "containerId")?.map(str::to_owned);
-    let rt = crate::proto_sync::request_crawl_core(host, state, parent_id, container_id)?;
+    let reset_backoff = opt_bool(params, "resetBackoff", false)?;
+    let rt =
+        crate::proto_sync::request_crawl_core(host, state, parent_id, container_id, reset_backoff)?;
     Ok(rt.status_json(&[]))
 }
 
@@ -210,21 +212,16 @@ pub(crate) fn cmd_sync_ws_close<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let code = match params.get("code") {
-        None | Some(Value::Null) => None,
-        Some(raw) => Some(
-            raw.as_u64()
-                .and_then(|v| u16::try_from(v).ok())
-                .ok_or_else(|| {
-                    (
-                        "invalid_params",
-                        "'code' must be a 16-bit integer".to_owned(),
-                    )
-                })?,
-        ),
-    };
+    if params.get("code").is_some_and(|raw| {
+        !raw.is_null() && raw.as_u64().and_then(|v| u16::try_from(v).ok()).is_none()
+    }) {
+        return Err((
+            "invalid_params",
+            "'code' must be a 16-bit integer".to_owned(),
+        ));
+    }
     let runtime = require_sync(state)?;
-    let effects = runtime.on_ws_close(host, code);
+    let effects = runtime.on_ws_close(host);
     Ok(runtime.status_json(&effects))
 }
 

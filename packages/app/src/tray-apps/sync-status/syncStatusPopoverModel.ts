@@ -5,6 +5,7 @@ import type {
 import {
   type BillingBlockScope,
   describeSyncHold,
+  SYNC_STATUS_OFFLINE_SYNCED_LABEL,
   type SyncStatus,
   type SyncUnavailableReason,
 } from "./syncStatusModel";
@@ -27,6 +28,7 @@ const DETAIL_LABELS = {
   file: ["file", "files"],
   syncTasks: "Sync tasks:",
   syncTasksIdle: "Sync tasks: idle",
+  syncTasksRetrying: "Sync tasks: retrying",
   syncTasksRunningSuffix: "running",
   syncPausedFor: "Sync paused for",
   organization: ["organization", "organizations"],
@@ -108,6 +110,28 @@ function describeUploadsTitle(
   return `${POPOVER_TITLE_LABELS.uploadsWaiting}${holdSuffix}`;
 }
 
+function describeOfflinePopoverTitle(
+  input: SyncStatusPopoverTitleInput,
+): string {
+  if (input.downloads.status === "unreadable") {
+    return POPOVER_TITLE_LABELS.unableToCheckDownloads;
+  }
+  if (input.title !== SYNC_STATUS_OFFLINE_SYNCED_LABEL) {
+    return input.title;
+  }
+  const holdSuffix = describeSyncHold({
+    online: false,
+    syncPaused: input.pausedOrganizationCount > 0,
+  });
+  if (input.downloads.status === "read" && input.downloads.pending > 0) {
+    return describePendingDownloadsTitle(input, input.downloads, holdSuffix);
+  }
+  if (input.uploadingFileCount > 0) {
+    return describeUploadsTitle(input, holdSuffix);
+  }
+  return input.title;
+}
+
 /**
  * The popover header line. The always-visible tray glyph does not query the
  * download queue, so `sync.title` can read "All changes synced" while incoming
@@ -117,10 +141,9 @@ function describeUploadsTitle(
 export function describeSyncStatusPopoverTitle(
   input: SyncStatusPopoverTitleInput,
 ): string {
-  if (
-    input.unavailableReason !== null ||
-    (input.status !== "synced" && input.status !== "syncing")
-  ) {
+  if (input.unavailableReason !== null) return input.title;
+  if (input.status === "offline") return describeOfflinePopoverTitle(input);
+  if (input.status !== "synced" && input.status !== "syncing") {
     return input.title;
   }
   if (input.downloads.status === "unreadable") {
@@ -157,6 +180,8 @@ interface SyncStatusDetailsInput {
   readonly uploadingFileCount: number;
   /** Organizations whose sync is paused on this device. */
   readonly pausedOrganizationCount: number;
+  /** Quiet transient retries persisted past the reconnect grace window. */
+  readonly reconnecting?: boolean | undefined;
 }
 
 function describeDownloadsSummary(downloads: DownloadQueueSummary): string {
@@ -179,7 +204,11 @@ function describeDownloadFailure(
   return downloads.firstError ? `${failed} — ${downloads.firstError}` : failed;
 }
 
-function describeSyncTasksSummary(lanes: SyncLaneSummary): string {
+function describeSyncTasksSummary(
+  lanes: SyncLaneSummary,
+  reconnecting: boolean,
+): string {
+  if (reconnecting) return DETAIL_LABELS.syncTasksRetrying;
   if (lanes.running === 0) return DETAIL_LABELS.syncTasksIdle;
   return `${DETAIL_LABELS.syncTasks} ${lanes.running} ${DETAIL_LABELS.syncTasksRunningSuffix}`;
 }
@@ -241,7 +270,7 @@ export function describeSyncStatusDetails(
         : String(input.pendingWriteCount)
     }`,
     describeDownloadsSummary(input.downloads),
-    describeSyncTasksSummary(input.lanes),
+    describeSyncTasksSummary(input.lanes, input.reconnecting ?? false),
     ...describeWriteAndRecoveryAttention(input),
   ];
   const downloadFailure = describeDownloadFailure(input.downloads);

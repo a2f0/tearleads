@@ -19,6 +19,7 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_secrets::SensitiveWorkflowStash;
+use crate::session_renewal::SessionRenewal;
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
@@ -79,6 +80,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) memberships: OrganizationMembershipsState,
     /// Session-scoped bounded history of completed content and attachment downloads.
     pub(crate) download_history: CompletedDownloadHistory,
+    /// Standing of the installed session and its automatic replacement.
+    pub(crate) session_renewal: SessionRenewal,
 }
 
 impl WasmSyncRuntime {
@@ -108,6 +111,7 @@ impl WasmSyncRuntime {
             pending_ack_discovery_recovery: false,
             memberships: OrganizationMembershipsState::default(),
             download_history: CompletedDownloadHistory::default(),
+            session_renewal: SessionRenewal::default(),
         }
     }
 
@@ -115,6 +119,18 @@ impl WasmSyncRuntime {
         &mut self,
         session: SessionContext,
     ) -> Result<(), (&'static str, String)> {
+        if self
+            .sensitive_workflow_results
+            .handover_replaced(&session.token)
+        {
+            // A host that has not collected the renewed session yet must not
+            // put back the token the server refused.
+            return Ok(());
+        }
+        let same_token = self
+            .engine
+            .session()
+            .is_some_and(|prev| prev.token == session.token);
         let prev_user = self.engine.session().map(|prev| prev.user_id.clone());
         let session_actor_changed = prev_user.as_deref() != Some(session.user_id.as_str());
         let switched_authenticated_user = prev_user
@@ -162,89 +178,10 @@ impl WasmSyncRuntime {
                 self.primed_bootstrap = None;
             }
         }
-        let mut ignored = Vec::new();
-        self.driver
-            .transition(DriverEvent::SessionUpdated, &mut ignored);
+        if !same_token {
+            self.on_session_token_replaced();
+        }
         Ok(())
-    }
-
-    pub(crate) fn clear_adoption_retry_backoff(&mut self) {
-        self.adoption_retry_state.clear();
-    }
-
-    pub(crate) fn adoption_retry_until_ms(&self, subject_id: &str) -> Option<u64> {
-        self.adoption_retry_state
-            .get(subject_id)
-            .map(|r| r.retry_at_ms)
-    }
-
-    pub(crate) fn record_adoption_retry_backoff(&mut self, subject_id: &str, now_ms: u64) -> u64 {
-        let prev = self
-            .adoption_retry_state
-            .get(subject_id)
-            .map_or(0_u8, |r| r.attempts);
-        let delay = (2_000_u64 << u32::from(prev.min(5))).min(60_000);
-        let retry_at_ms = now_ms.saturating_add(delay);
-        self.adoption_retry_state.insert(
-            subject_id.to_owned(),
-            AdoptionRetry {
-                attempts: prev.saturating_add(1).min(5),
-                retry_at_ms,
-            },
-        );
-        retry_at_ms
-    }
-
-    pub(crate) fn defer_adoption_retry_until(&mut self, subject_id: &str, min_retry_at_ms: u64) {
-        if let Some(entry) = self.adoption_retry_state.get_mut(subject_id) {
-            entry.retry_at_ms = entry.retry_at_ms.max(min_retry_at_ms);
-        }
-    }
-
-    pub(crate) fn earliest_adoption_retry_after(&self) -> Option<u64> {
-        self.adoption_retry_state
-            .values()
-            .map(|r| r.retry_at_ms)
-            .min()
-    }
-
-    pub(crate) fn clear_adoption_retry_for(&mut self, subject_id: &str) {
-        self.adoption_retry_state.remove(subject_id);
-    }
-
-    pub(crate) fn defer_or_schedule_refused_adoption(
-        &mut self,
-        next: Option<&crate::sync_intent_lanes::ReplayWorkItem>,
-        now_ms: u64,
-    ) -> bool {
-        let min_retry = now_ms.saturating_add(2_000);
-        if let Some(work) = next {
-            let Some(next_id) = self.adoption_retry_subject_id(work) else {
-                return false;
-            };
-            self.defer_adoption_retry_until(&next_id, min_retry);
-        }
-        let wakeup = self
-            .earliest_adoption_retry_after()
-            .unwrap_or(min_retry)
-            .max(min_retry);
-        self.engine.request_local_intents_replay_after(wakeup);
-        true
-    }
-
-    pub(crate) fn adoption_retry_subject_id(
-        &self,
-        work: &crate::sync_intent_lanes::ReplayWorkItem,
-    ) -> Option<String> {
-        match work {
-            crate::sync_intent_lanes::ReplayWorkItem::Intent(i)
-                if i.lane == tearleads_client::repos::intents::LocalIntentLane::ContainerCreate
-                    && self.adoption_retry_state.contains_key(&i.subject_id) =>
-            {
-                Some(i.subject_id.clone())
-            }
-            _ => None,
-        }
     }
 
     pub(crate) fn request_container_crawl(&mut self, parent_id: Option<String>) {
@@ -339,7 +276,15 @@ impl WasmSyncRuntime {
             return (Vec::new(), None);
         };
         let mut effects = Vec::new();
-        let workflow_result = match op {
+        let session_refused = self.note_session_refusal(request_id, &response, host.now_ms());
+        let renews_session = matches!(&op, PendingHttpOp::RemoteWorkflow(wf)
+            if self.session_renewal.in_flight_workflow_id() == Some(wf.workflow_id()));
+        let op = if session_refused && !renews_session && !op.is_cancelled() {
+            self.requeue_interrupted_op(host, op, &mut effects)
+        } else {
+            Some(op)
+        };
+        let workflow_result = op.and_then(|op| match op {
             PendingHttpOp::MintWsTicket { .. } => {
                 self.finish_mint_ws_ticket(host, response, &mut effects);
                 None
@@ -382,6 +327,10 @@ impl WasmSyncRuntime {
             PendingHttpOp::DocumentAttachmentsList(op) => {
                 Some(self.finish_document_attachments_list(host, &op, response))
             }
+            PendingHttpOp::RemoteWorkflow(op) if renews_session => {
+                self.deliver_session_renewal(host, blob_encryption, *op, response, &mut effects);
+                None
+            }
             PendingHttpOp::RemoteWorkflow(op) => {
                 self.deliver_remote_workflow(host, blob_encryption, *op, response, &mut effects)
             }
@@ -397,7 +346,7 @@ impl WasmSyncRuntime {
                 None
             }
             PendingHttpOp::Logout { .. } => None,
-        };
+        });
         if self.engine.lifecycle() == SyncEngineLifecycle::Active {
             self.pump_effects(host, blob_encryption, &mut effects);
         }
@@ -418,6 +367,13 @@ impl WasmSyncRuntime {
             self.reconcile_wakeup_timer(now_ms, effects);
             return;
         }
+        if !self.session_renewal.allows_sync() {
+            if !self.driver.is_http_in_flight() {
+                self.try_start_session_renewal(host, now_ms, effects);
+            }
+            self.reconcile_wakeup_timer(now_ms, effects);
+            return;
+        }
         if matches!(
             self.engine.pause_read_state(),
             OrganizationSyncPauseRead::Unread
@@ -426,9 +382,7 @@ impl WasmSyncRuntime {
             load_org_pauses_from_storage(&mut storage, &mut self.engine);
         }
         if !self.driver.is_http_in_flight() {
-            if !self.driver.ws_reauth_required() {
-                self.try_start_realtime_connect(now_ms, effects);
-            }
+            self.try_start_realtime_connect(now_ms, effects);
             if !self.driver.is_http_in_flight() {
                 if self
                     .engine

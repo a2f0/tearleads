@@ -88,6 +88,8 @@ export class SessionArea {
     token: string | null,
     options?: {
       boundary?: SessionBoundary | undefined;
+      /** The caller verified that `token` continues the current sign-in. */
+      renewed?: boolean | undefined;
       verifiedTicket?: string | undefined;
     },
   ): void {
@@ -98,7 +100,7 @@ export class SessionArea {
         : undefined);
     if (boundary)
       this.webSocketTickets.retainVerifiedTicket(options?.verifiedTicket);
-    if (this.context.runtime.setAuthToken(token, boundary)) {
+    if (this.context.runtime.setAuthToken(token, boundary, options?.renewed)) {
       this.context.clearAuthScopedCaches();
     }
   }

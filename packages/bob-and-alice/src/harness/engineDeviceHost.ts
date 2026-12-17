@@ -18,18 +18,9 @@ import {
   readEnrolledDeviceCryptoFromDb,
 } from "./engineDeviceDb";
 import {
-  isSessionRefreshRequiredResponse,
-  refreshAuthSessionToken,
-} from "./engineDeviceSessionRefresh";
-import {
-  bindEngineRenewalShell,
   flushEngineSyncControl,
-  foregroundLoginCountByClient,
-  installedSyncStateByClient,
-  renewalPromiseByClient,
-  renewalShellByClient,
-  runWithEngineForegroundLogin,
   setEngineSyncOnline,
+  shellByClient,
   syncLiveEngineCredentials,
   waitForDiscoveryQuiet,
   waitForEngineIdle,
@@ -55,10 +46,9 @@ export {
 } from "./engineDeviceDb";
 export type { EngineDeviceStorage } from "./engineDeviceTypes";
 export {
-  bindEngineRenewalShell,
   flushEngineSyncControl,
-  runWithEngineForegroundLogin,
   setEngineSyncOnline,
+  shellByClient,
   syncLiveEngineCredentials,
   waitForDiscoveryQuiet,
   waitForEngineIdle,
@@ -215,29 +205,6 @@ function rewriteOriginUrl(
   return rewritten;
 }
 
-function hasBearerAuthorization(
-  input: string | URL | Request,
-  init?: RequestInit,
-): boolean {
-  const headers = new Headers(
-    init?.headers ?? (input instanceof Request ? input.headers : undefined),
-  );
-  const auth = headers.get("authorization");
-  return typeof auth === "string" && auth.startsWith("Bearer ");
-}
-
-function withBearerToken(
-  input: string | URL | Request,
-  init: RequestInit | undefined,
-  token: string,
-): { readonly input: string | URL | Request; readonly init: RequestInit } {
-  const headers = new Headers(
-    init?.headers ?? (input instanceof Request ? input.headers : undefined),
-  );
-  headers.set("authorization", `Bearer ${token}`);
-  return { input, init: { ...init, headers } };
-}
-
 function resolveRawUrl(input: string | URL | Request): string {
   if (typeof input === "string") return input;
   if (input instanceof URL) return input.href;
@@ -336,32 +303,8 @@ function createDeviceSyncFetch(
   proxyOrigin: string,
   getClient: () => EngineClient,
 ): (input: string | URL | Request, init?: RequestInit) => Promise<Response> {
-  let renewalInFlight: Promise<string | null> | null = null;
-  const renewToken = (client: EngineClient, shell: Tearleads) => {
-    if (!renewalInFlight) {
-      renewalInFlight = refreshAuthSessionToken({
-        canonicalOrigin,
-        client,
-        isForegroundLoginActive: () =>
-          (foregroundLoginCountByClient.get(client) ?? 0) > 0,
-        onSessionTokenUpdated: (nextToken) => {
-          const installed = installedSyncStateByClient.get(client);
-          if (installed) installed.sessionToken = nextToken;
-        },
-        proxyOrigin,
-        shell,
-        storage,
-      }).finally(() => {
-        renewalInFlight = null;
-        renewalPromiseByClient.delete(client);
-      });
-      renewalPromiseByClient.set(client, renewalInFlight);
-    }
-    return renewalInFlight;
-  };
   return async (input, init) => {
-    const client = getClient();
-    const shell = renewalShellByClient.get(client);
+    const shell = shellByClient.get(getClient());
     const rawUrl = resolveRawUrl(input);
     const target = rewriteOriginUrl(input, canonicalOrigin, proxyOrigin);
     const effectiveInit = await applyForgeryIfConfigured({
@@ -371,18 +314,7 @@ function createDeviceSyncFetch(
       shell,
       storage,
     });
-    let response = await globalThis.fetch(target, effectiveInit);
-    if (
-      shell &&
-      hasBearerAuthorization(input, effectiveInit) &&
-      (await isSessionRefreshRequiredResponse(response))
-    ) {
-      const nextToken = await renewToken(client, shell);
-      if (nextToken) {
-        const retried = withBearerToken(target, effectiveInit, nextToken);
-        response = await globalThis.fetch(retried.input, retried.init);
-      }
-    }
+    const response = await globalThis.fetch(target, effectiveInit);
     await recordForgeryResponseIfNeeded(storage, rawUrl, response);
     return response;
   };

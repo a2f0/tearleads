@@ -243,9 +243,7 @@ impl WasmSyncRuntime {
                         .get("error")
                         .and_then(Value::as_str)
                         .unwrap_or("local intent replay failed");
-                    let err = replay_err
-                        .filter(SyncError::is_transport_failure)
-                        .unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));
+                    let err = replay_err.unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));
                     self.fail_live_lane(&op.admitted_key, op.admitted_token, host.now_ms(), &err);
                 }
                 LaneStartOutcome::Settled

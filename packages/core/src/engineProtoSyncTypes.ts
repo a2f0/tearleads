@@ -6,6 +6,7 @@ import type {
   EngineWasmProjectionFailure,
   EngineWasmRealtimeState,
   EngineWasmRemoteWorkflowKind,
+  EngineWasmSessionStanding,
   EngineWasmSyncLifecycle,
   EngineWasmSyncStatus,
   EngineWasmSyncWorkflowResult,
@@ -18,6 +19,7 @@ import {
   RealtimeState,
   RemoteWorkflowKind,
   type RemoteWorkflowResult,
+  SessionStanding,
   SyncHttpMethod,
   SyncLifecycle,
   type SyncStatus,
@@ -63,6 +65,20 @@ export function mapRealtimeState(
     default:
       throw new Error(`Invalid proto realtime state: ${String(value)}`);
   }
+}
+
+const SESSION_STANDINGS = new Map<SessionStanding, EngineWasmSessionStanding>([
+  [SessionStanding.USABLE, "usable"],
+  [SessionStanding.RENEWING, "renewing"],
+  [SessionStanding.SIGN_IN_REQUIRED, "sign_in_required"],
+]);
+
+function mapSessionStanding(value: SessionStanding): EngineWasmSessionStanding {
+  const standing = SESSION_STANDINGS.get(value);
+  if (!standing) {
+    throw new Error(`Invalid proto session standing: ${String(value)}`);
+  }
+  return standing;
 }
 
 function mapSyncHttpMethod(
@@ -385,12 +401,17 @@ export function mapProtoSyncStatus(status: SyncStatus): EngineWasmSyncStatus {
         : null,
     primaryAttention: status.primaryAttention ?? null,
     realtimeState: mapRealtimeState(status.realtimeState),
+    renewedSessionWorkflowId:
+      status.renewedSessionWorkflowId !== undefined
+        ? Number(status.renewedSessionWorkflowId)
+        : null,
     rootListingConfirmed: status.rootListingConfirmed,
     rootListingConfirmedAt: status.rootListingConfirmedAt ?? null,
     rootListingConfirmedGeneration: Number(
       status.rootListingConfirmedGeneration,
     ),
     rootRefreshInProgress: status.rootRefreshInProgress,
+    sessionStanding: mapSessionStanding(status.sessionStanding),
     treeReady: status.treeReady,
   };
 }

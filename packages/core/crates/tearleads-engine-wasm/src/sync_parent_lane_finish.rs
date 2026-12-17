@@ -149,7 +149,26 @@ impl WasmSyncRuntime {
         }
     }
 
-    pub(crate) fn release_parent_lane_page_for_offline<H: EngineHostCallbacks>(
+    fn requeue_parent_lane(&mut self, lane: ParentLaneAdmittedEntry) {
+        if let ParentLaneSlotKind::Admitted {
+            admitted_key,
+            admitted_token,
+            root_crawl_id,
+        } = lane.kind
+        {
+            if let Some(crawl_id) = root_crawl_id {
+                self.engine
+                    .realtime_mut()
+                    .record_reconnect_crawl_interrupted(crawl_id);
+            }
+            self.engine
+                .scheduler_mut()
+                .settle_interrupted(&admitted_key, admitted_token);
+            self.engine.request_container_crawl(lane.entry.parent_id);
+        }
+    }
+
+    pub(crate) fn requeue_parent_lane_page<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         page: ParentLanePageState,
@@ -165,17 +184,7 @@ impl WasmSyncRuntime {
                 &empty_parents,
                 effects,
             );
-            if let ParentLaneSlotKind::Admitted {
-                admitted_key,
-                admitted_token,
-                ..
-            } = lane.kind
-            {
-                self.engine
-                    .scheduler_mut()
-                    .settle_interrupted(&admitted_key, admitted_token);
-                self.engine.request_container_crawl(lane.entry.parent_id);
-            }
+            self.requeue_parent_lane(lane);
         }
         if let Some(rm) = page.root_membership {
             any_committed |= Self::outcome_committed_pages(&rm.accumulated_outcome);
@@ -193,18 +202,7 @@ impl WasmSyncRuntime {
                     &empty_parents,
                     effects,
                 );
-                if let ParentLaneSlotKind::Admitted {
-                    admitted_key,
-                    admitted_token,
-                    ..
-                } = root_lane.kind
-                {
-                    self.engine
-                        .scheduler_mut()
-                        .settle_interrupted(&admitted_key, admitted_token);
-                    self.engine
-                        .request_container_crawl(root_lane.entry.parent_id);
-                }
+                self.requeue_parent_lane(*root_lane);
             }
         }
         if any_committed {

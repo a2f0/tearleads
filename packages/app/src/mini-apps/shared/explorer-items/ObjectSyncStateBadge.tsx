@@ -1,13 +1,13 @@
 import type {
   ContainerDocumentObjectSyncState,
   ContainerDocumentObjectSyncStatus,
-  SyncRefusalCode,
 } from "@tearleads/client-sdk";
 import { classNames } from "../../../components/shared/classNames";
 import {
   SyncGlyph,
   type SyncGlyphTone,
 } from "../../../components/shared/SyncGlyph";
+import { formatSyncRefusalCode } from "../../../components/shared/syncRefusalLabels";
 import { formatByteLength } from "../../../utils/formatByteLength";
 import "../../../components/mini-app/item-view/MiniAppItemView.css";
 
@@ -51,32 +51,6 @@ function getObjectSyncStateLabel(
   return "Pending";
 }
 
-const REFUSAL_TOOLTIP_LABELS: Readonly<
-  Partial<Record<SyncRefusalCode, string>>
-> = {
-  awaiting_parent_listing: "Waiting for parent folder listing",
-  billing_paused: "Sync paused for billing",
-  destination_deleted: "Move destination unavailable",
-  foreign_container_create: "Cannot create folder in shared space",
-  foreign_document_create: "Document identity belongs elsewhere",
-  incoming_update_quarantined: "Incoming update quarantined",
-  move_access_denied: "Move access denied",
-  move_partially_applied: "Move needs attention",
-  parent_not_synced: "Waiting for parent folder to sync",
-  path_too_deep: "Folder path is too deep",
-  container_cycle: "Moving this folder would create a cycle",
-  rekey_attempts_exhausted: "Key rotation limit reached",
-  remotely_purged: "Permanently deleted remotely",
-  request_too_large: "Change exceeds maximum sync size",
-  slot_taken: "System folder already exists",
-  two_factor_required: "Two-factor authentication required",
-  write_access_denied: "Write access revoked",
-};
-
-function formatRefusalTooltip(code: SyncRefusalCode): string {
-  return REFUSAL_TOOLTIP_LABELS[code] ?? code.replaceAll("_", " ");
-}
-
 function getObjectSyncStateTitle(
   syncState: ContainerDocumentObjectSyncState,
   online: boolean,
@@ -108,7 +82,7 @@ function getObjectSyncStateTitle(
   if (syncState.lastError) {
     details.push(syncState.lastError);
   } else if (syncState.refusalCode) {
-    details.push(formatRefusalTooltip(syncState.refusalCode));
+    details.push(formatSyncRefusalCode(syncState.refusalCode));
   }
 
   const label = getObjectSyncStateLabel(syncState);

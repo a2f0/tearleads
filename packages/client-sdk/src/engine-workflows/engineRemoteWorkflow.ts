@@ -281,7 +281,7 @@ export async function dispatchAndAwaitWorkflowResult<
       });
     } catch (error: unknown) {
       if (isEngineSyncHttpBusyError(error) && Date.now() < deadline) {
-        await waitForHttpSlotFree(client, signal);
+        await waitForHttpSlotFree(client, signal, error);
         continue;
       }
       throw error;

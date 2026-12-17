@@ -5,7 +5,6 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
-use tearleads_engine::sync::coordinator_lanes::SyncLaneKind;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SessionContext;
 use tearleads_proto::engine::v1::{
@@ -53,10 +52,17 @@ pub(crate) fn init_sync_runtime_core(
         .as_ref()
         .and_then(|prev| prev.primed_bootstrap.clone())
         .filter(|(uid, _)| uid == &user_id);
+    let trusted_device = state
+        .sync
+        .as_ref()
+        .and_then(|prev| prev.session_renewal.trusted_device_for(&user_id));
     let mut runtime = WasmSyncRuntime::new(cfg);
     runtime.session_root_binding = carried_root_binding;
     runtime.pending_login_ws_ticket = carried_ws_ticket;
     runtime.primed_bootstrap = carried_primed;
+    runtime
+        .session_renewal
+        .trust_device(&user_id, trusted_device);
     state.sync.insert(runtime)
 }
 
@@ -66,21 +72,19 @@ pub(crate) fn set_sync_session_core<'a, H: EngineHostCallbacks>(
     mut session: SessionContext,
 ) -> Result<&'a WasmSyncRuntime, (&'static str, String)> {
     let runtime = state.require_sync_mut()?;
-    if session.login_ws_ticket.is_none() {
-        let matches = runtime
+    if session.login_ws_ticket.is_none()
+        && runtime
             .pending_login_ws_ticket
             .as_ref()
-            .is_some_and(|(uid, tok, _)| uid == &session.user_id && tok == &session.token);
-        if matches {
-            session.login_ws_ticket = runtime
-                .pending_login_ws_ticket
-                .take()
-                .map(|(_, _, ticket)| ticket);
-        }
+            .is_some_and(|(uid, tok, _)| uid == &session.user_id && tok == &session.token)
+    {
+        session.login_ws_ticket = runtime
+            .pending_login_ws_ticket
+            .take()
+            .map(|(_, _, ticket)| ticket);
     }
     runtime.set_session(session)?;
-    runtime.wake_two_factor_denied_and_clear_retry(host, false)?;
-    runtime.engine.scheduler_mut().clear_all_backoff();
+    runtime.reset_retry_state_after_session_or_retry(host, false)?;
     Ok(runtime)
 }
 
@@ -89,6 +93,7 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
     state: &'a mut WasmEngineState,
     parent_id: Option<String>,
     container_id: Option<String>,
+    reset_backoff: bool,
 ) -> Result<&'a WasmSyncRuntime, (&'static str, String)> {
     if parent_id.is_some() && container_id.is_some() {
         return Err(crate::cmd_errors::err_msg(
@@ -100,18 +105,15 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
     if let Some(cid) = container_id {
         runtime.request_container_document_crawl_recovery(host, cid);
     } else {
-        if parent_id.is_none() {
-            runtime.wake_two_factor_denied_and_clear_retry(host, true)?;
-            runtime
-                .engine
-                .scheduler_mut()
-                .clear_backoff(&SyncLaneKind::LocalIntents.key());
+        if reset_backoff && parent_id.is_none() {
+            runtime.reset_retry_state_after_session_or_retry(host, true)?;
+        } else {
+            let key = match parent_id.as_deref() {
+                None => "struct:parent:root".to_owned(),
+                Some(pid) => format!("struct:parent:{pid}"),
+            };
+            runtime.engine.scheduler_mut().clear_backoff(&key);
         }
-        let key = match parent_id.as_deref() {
-            None => "struct:parent:root".to_owned(),
-            Some(pid) => format!("struct:parent:{pid}"),
-        };
-        runtime.engine.scheduler_mut().clear_backoff(&key);
         runtime.request_container_crawl(parent_id);
     }
     Ok(runtime)

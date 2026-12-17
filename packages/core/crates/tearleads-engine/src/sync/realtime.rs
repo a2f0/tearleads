@@ -398,23 +398,21 @@ impl RealtimeController {
         Ok(effects)
     }
 
-    /// Handles socket closure (`1008` session revoked, `1013` session unverified,
-    /// or transient disconnect) and arms exponential reconnect backoff (`1s..60s`).
-    pub fn on_socket_close(&mut self, code: Option<u16>, now_ms: u64) -> RealtimeEffects {
-        let mut effects = RealtimeEffects::default();
+    /// Handles socket closure and arms exponential reconnect backoff (`1s..60s`).
+    ///
+    /// The close code never decides whether the session is still good: `1013`
+    /// also means an overloaded hub, and after `1008` the reconnect's
+    /// `POST /auth/ws-ticket` answers `401 session_refresh_required`.
+    pub fn on_socket_close(&mut self, now_ms: u64) {
         if matches!(self.state, RealtimeConnectionState::Closed) {
-            return effects;
+            return;
         }
         let prev_attempts = state_pending_attempts(&self.state);
-        if matches!(code, Some(1008 | 1013)) {
-            effects.outcome = RealtimeOutcomeKind::NeedsSessionReauth;
-        }
         self.declared_containers.clear();
         self.pending_acks.clear();
         self.reconnect.on_socket_close();
         self.declared_organization_id = None;
         self.schedule_reconnect_backoff(now_ms, prev_attempts);
-        effects
     }
 
     /// Advances `ReconnectRefreshState::Backoff` -> `Pending` once the backoff
@@ -447,6 +445,11 @@ impl RealtimeController {
         self.reconnect.start_crawl()
     }
 
+    /// Releases a root reconnect crawl that was cut short, not refused.
+    pub fn record_reconnect_crawl_interrupted(&mut self, crawl_id: u64) {
+        self.reconnect.interrupt_crawl(crawl_id);
+    }
+
     /// Closes the socket and transitions permanently to `Closed`.
     pub fn stop<W: WebSocketPort + ?Sized>(&mut self, ws: &mut W) {
         ws.close(Some(1000), Some("client stopped"));
@@ -459,9 +462,13 @@ impl RealtimeController {
         self.reconnect.on_stop();
     }
 
-    /// Suspends realtime connectivity for offline mode without transitioning to
-    /// terminal `Closed`: closes any open socket and resets to `Disconnected`
-    /// with zero backoff so going back online reconnects immediately.
+    /// Clears reconnect backoff while `Disconnected` so the next tick retries immediately.
+    pub const fn clear_reconnect_backoff(&mut self) {
+        self.state.clear_reconnect_backoff();
+    }
+
+    /// Suspends realtime for offline mode (closes socket, resets `Disconnected`
+    /// with zero backoff) without transitioning to terminal `Closed`.
     pub fn suspend_for_offline<W: WebSocketPort + ?Sized>(&mut self, ws: &mut W) {
         if matches!(self.state, RealtimeConnectionState::Closed) {
             return;

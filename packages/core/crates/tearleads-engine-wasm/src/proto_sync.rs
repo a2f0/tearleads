@@ -112,8 +112,14 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             validate_opt_non_empty(request.parent_id.as_deref(), "parentId")?.map(str::to_owned);
         let container_id = validate_opt_non_empty(request.container_id.as_deref(), "containerId")?
             .map(str::to_owned);
-        let rt = request_crawl_core(self.host, self.state, parent_id, container_id)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let rt = request_crawl_core(
+            self.host,
+            self.state,
+            parent_id,
+            container_id,
+            request.reset_backoff,
+        )
+        .map_err(EngineProtoError::from_cmd_err)?;
         let status = Some(encode_sync_status_proto(rt, &[], None));
         self.state.bump_slices(SYNC_LIFECYCLE_SLICES);
         Ok(SyncRequestCrawlResponse { status })
@@ -372,14 +378,13 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         &mut self,
         request: SyncOnWsCloseRequest,
     ) -> Result<SyncOnWsCloseResponse, Self::Error> {
-        let code = match request.code {
-            None => None,
-            Some(c) => Some(u16::try_from(c).map_err(|_| {
-                EngineProtoError::invalid_argument("'code' must be a 16-bit integer")
-            })?),
-        };
+        if request.code.is_some_and(|c| u16::try_from(c).is_err()) {
+            return Err(EngineProtoError::invalid_argument(
+                "'code' must be a 16-bit integer",
+            ));
+        }
         let prev_fp = self.state.sync_status_proto_fingerprint();
-        let effects = require_sync(self.state)?.on_ws_close(self.host, code);
+        let effects = require_sync(self.state)?.on_ws_close(self.host);
         let status = encode_current_status(self.state, &effects, None)?;
         finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, false);
         Ok(SyncOnWsCloseResponse { status })

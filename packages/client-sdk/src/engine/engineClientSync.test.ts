@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { openNativeMemoryEngine } from "@tearleads/core/native";
+import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
 import type { CoLocatedSyncWebSocketLike } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import {
   createDirectEngineTransport,
@@ -323,5 +324,29 @@ describe("EngineClient cache eviction, error recovery, and direct sync runner", 
       process.off("unhandledRejection", onUnhandled);
       await client.close();
     }
+  });
+
+  test("syncNow protocol validator accepts optional boolean resetBackoff and rejects non-booleans", () => {
+    expect(
+      isCoLocatedRustEngineRequest({
+        id: 1,
+        method: "syncNow",
+        resetBackoff: true,
+      }),
+    ).toBe(true);
+    expect(
+      isCoLocatedRustEngineRequest({
+        id: 2,
+        method: "syncNow",
+        resetBackoff: false,
+      }),
+    ).toBe(true);
+    expect(
+      isCoLocatedRustEngineRequest({
+        id: 3,
+        method: "syncNow",
+        resetBackoff: "yes",
+      }),
+    ).toBe(false);
   });
 });

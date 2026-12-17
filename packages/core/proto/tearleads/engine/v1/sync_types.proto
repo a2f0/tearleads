@@ -22,6 +22,18 @@ enum RealtimeState {
   REALTIME_STATE_CLOSED = 6;
 }
 
+// Whether the API still accepts the engine's session.
+enum SessionStanding {
+  SESSION_STANDING_UNSPECIFIED = 0;
+  SESSION_STANDING_USABLE = 1;
+  // The API refused the session and the engine is replacing it, or waiting to
+  // retry. A host must not sign in meanwhile.
+  SESSION_STANDING_RENEWING = 2;
+  // The API refused the session and the engine cannot replace it alone; the
+  // host must sign in.
+  SESSION_STANDING_SIGN_IN_REQUIRED = 3;
+}
+
 enum SyncHttpMethod {
   SYNC_HTTP_METHOD_UNSPECIFIED = 0;
   SYNC_HTTP_METHOD_GET = 1;
@@ -219,4 +231,9 @@ message SyncStatus {
   repeated PendingDocumentSync pending_attachment_syncs = 17;
   optional SyncWorkflowResult last_workflow_result = 18;
   repeated HostEffect effects = 19;
+  // Set after the engine replaced a refused session by itself. A host collects
+  // the new session with `TakeRemoteWorkflowResult`, passing the token it still
+  // holds as the claim token.
+  optional uint64 renewed_session_workflow_id = 20;
+  SessionStanding session_standing = 21;
 }

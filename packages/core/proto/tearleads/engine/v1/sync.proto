@@ -125,6 +125,10 @@ message SyncInstallCredentialsResponse {
 message SyncRequestCrawlRequest {
   optional string parent_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional string container_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  // When true on a global crawl (both parent_id and container_id unset), clears
+  // all lane, WebSocket, and due session-renewal backoffs for an explicit user
+  // retry. Ignored when parent_id or container_id is set.
+  bool reset_backoff = 3;
 }
 
 message SyncRequestCrawlResponse {

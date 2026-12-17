@@ -121,7 +121,9 @@ export function ExplorerSyncLanesPanel(params: {
     [documentQueries, loadDocumentSummary, onOpenDocument],
   );
   const handleRefresh = useCallback(() => {
-    void engineClient?.dispatch({ method: "syncNow" }).catch(() => undefined);
+    void engineClient
+      ?.dispatch({ method: "syncNow", resetBackoff: true })
+      .catch(() => undefined);
   }, [engineClient]);
   const hasCompletedLanes = useMemo(
     () => visibleSnapshot.lanes.some((lane) => lane.status === "complete"),

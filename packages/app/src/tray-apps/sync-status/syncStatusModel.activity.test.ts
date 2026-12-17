@@ -270,7 +270,7 @@ test("a write being flushed reads differently from one that is waiting", () => {
       writesPaused: true,
     }),
   ).toBe("3 changes not yet synced (sync is paused for an organization)");
-  // Sync running does not hide unflushed data: the glyph stays red.
+  // Sync running does not hide unflushed data: the glyph stays pending.
   expect(
     resolveSyncStatus({ ...SETTLED, pendingWriteCount: 3, syncActive: true }),
   ).toBe("pending");

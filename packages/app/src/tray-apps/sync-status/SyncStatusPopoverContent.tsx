@@ -31,7 +31,9 @@ export function SyncStatusPopoverContent({
     domainScope,
   });
   const syncNow = useCallback(() => {
-    void engineClient?.dispatch({ method: "syncNow" }).catch(() => undefined);
+    void engineClient
+      ?.dispatch({ method: "syncNow", resetBackoff: true })
+      .catch(() => undefined);
   }, [engineClient]);
   return (
     <SyncStatusPopoverBody

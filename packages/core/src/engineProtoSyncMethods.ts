@@ -23,6 +23,22 @@ import {
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import type { AsyncifyMethods } from "./transport";
 
+function buildSyncCrawlRequest(
+  options?: Parameters<EngineWasmSyncMethods["syncRequestCrawl"]>[0],
+) {
+  const req: {
+    containerId?: string;
+    parentId?: string;
+    resetBackoff?: boolean;
+  } = {};
+  if (options?.containerId !== undefined) req.containerId = options.containerId;
+  if (options?.parentId !== undefined) req.parentId = options.parentId;
+  if (options?.resetBackoff !== undefined) {
+    req.resetBackoff = options.resetBackoff;
+  }
+  return req;
+}
+
 type SyncSessionMethodKey =
   | "syncInit"
   | "syncSetSession"
@@ -148,14 +164,7 @@ function createSyncSessionMethods(
     },
     syncRequestCrawl(options) {
       return requireProtoSyncStatus(
-        clients.sync.syncRequestCrawl({
-          ...(options?.containerId !== undefined
-            ? { containerId: options.containerId }
-            : {}),
-          ...(options?.parentId !== undefined
-            ? { parentId: options.parentId }
-            : {}),
-        }).status,
+        clients.sync.syncRequestCrawl(buildSyncCrawlRequest(options)).status,
         "SyncRequestCrawl",
       );
     },
@@ -363,14 +372,9 @@ function createAsyncSyncSessionMethods(
       return requireProtoSyncStatus(res.status, "SyncRequestAttachmentSync");
     },
     async syncRequestCrawl(options) {
-      const res = await clients.sync.syncRequestCrawl({
-        ...(options?.containerId !== undefined
-          ? { containerId: options.containerId }
-          : {}),
-        ...(options?.parentId !== undefined
-          ? { parentId: options.parentId }
-          : {}),
-      });
+      const res = await clients.sync.syncRequestCrawl(
+        buildSyncCrawlRequest(options),
+      );
       return requireProtoSyncStatus(res.status, "SyncRequestCrawl");
     },
     async syncRequestDocumentSync(localId, documentId, ifNeeded) {

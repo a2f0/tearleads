@@ -370,15 +370,22 @@ fn rehydration_clears_dormant_metadata_for_revoked_create() {
         "admin",
     );
 
-    crawl_parent_page_once(
-        &mut db,
-        &clock,
-        "root-1",
-        &json!([]),
-        &json!([{ "containerId": "revoked-f", "parentId": "root-1", "reason": "access_revoked", "updatedAt": T1 }]),
-        "r1",
-        T1,
-    );
+    let crawl_tomb = |db: &mut tearleads_sqlite::NativeSqliteConnection,
+                      id: &str,
+                      reason: &str,
+                      rev: &str,
+                      ts: &str| {
+        crawl_parent_page_once(
+            db,
+            &clock,
+            "root-1",
+            &json!([]),
+            &json!([{ "containerId": id, "parentId": "root-1", "reason": reason, "updatedAt": ts }]),
+            rev,
+            ts,
+        );
+    };
+    crawl_tomb(&mut db, "revoked-f", "access_revoked", "r1", T1);
     assert_eq!(
         list_dormant_container_metadata_by_org(&mut db, "org-1")
             .unwrap()
@@ -415,30 +422,14 @@ fn rehydration_clears_dormant_metadata_for_revoked_create() {
         "meta-rtd",
         "admin",
     );
-    crawl_parent_page_once(
-        &mut db,
-        &clock,
-        "root-1",
-        &json!([]),
-        &json!([{ "containerId": "rev-then-del", "parentId": "root-1", "reason": "access_revoked", "updatedAt": T1 }]),
-        "r3",
-        T1,
-    );
+    crawl_tomb(&mut db, "rev-then-del", "access_revoked", "r3", T1);
     assert_eq!(
         list_dormant_container_metadata_by_org(&mut db, "org-1")
             .unwrap()
             .len(),
         1
     );
-    crawl_parent_page_once(
-        &mut db,
-        &clock,
-        "root-1",
-        &json!([]),
-        &json!([{ "containerId": "rev-then-del", "parentId": "root-1", "reason": "deleted", "updatedAt": T2 }]),
-        "r4",
-        T2,
-    );
+    crawl_tomb(&mut db, "rev-then-del", "deleted", "r4", T2);
     assert_eq!(
         list_dormant_container_metadata_by_org(&mut db, "org-1").unwrap(),
         Vec::new()

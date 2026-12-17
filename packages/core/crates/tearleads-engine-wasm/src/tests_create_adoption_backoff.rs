@@ -284,7 +284,7 @@ fn hydrated_adoption_malformed_200_backs_off_drains_sibling_and_recovers() {
     let (ctr_batch, doc_batch) =
         build_adopted_child_projection_batch(&host, ORG_ID, ROOT_ID, &folder_f, &actor);
 
-    // 1. Return a malformed HTML 200 body -> SyncError::Protocol -> Pending + RetryWithBackoff.
+    // 1. Return a malformed JSON 200 body -> SyncError::Protocol -> Pending + RetryWithBackoff.
     let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (req1, _, url1, _) = find_http_effect(&s1).expect("folder_f container query");
     assert!(
@@ -298,8 +298,8 @@ fn hydrated_adoption_malformed_200_backs_off_drains_sibling_and_recovers() {
         &json!({
             "requestId": req1,
             "status": 200,
-            "headers": [{ "name": "content-type", "value": "text/html" }],
-            "bodyBase64": encode_canonical_base64(b"<html>gateway hiccup</html>"),
+            "headers": [{ "name": "content-type", "value": "application/json" }],
+            "bodyBase64": encode_canonical_base64(b"{truncated json"),
         }),
     );
     assert_eq!(
@@ -314,9 +314,9 @@ fn hydrated_adoption_malformed_200_backs_off_drains_sibling_and_recovers() {
     );
     assert_sibling_drains_denied(&host, &mut state, &after_html, &folder_f, &sibling_id);
 
-    // 2. Manual Retry (`syncRequestCrawl` with no id / `syncNow`) clears the adoption cooldown
-    //    immediately (no 2.5s sleep) so folder_f retries and adopts cleanly on a valid projection.
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    // 2. Manual Retry (`syncNow` with resetBackoff) clears adoption cooldown immediately.
+    let reset = json!({ "resetBackoff": true });
+    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &reset);
     // Drain the enqueued root crawl first, or step until folder_f's projection query is emitted.
     let s_retry = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (first_retry_id, _, first_retry_url, _) =
@@ -483,8 +483,9 @@ fn unhydrated_create_denied_for_2fa_wakes_on_session_install_and_retry() {
         LocalIntentSyncStatus::Pending
     );
     deny_2fa(&host, &mut state);
-    // Manual Retry (`syncNow`) also wakes two_factor_required intents to Pending.
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    // Manual Retry (`syncNow` with resetBackoff) also wakes two_factor_required intents to Pending.
+    let reset = json!({ "resetBackoff": true });
+    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &reset);
     assert_eq!(
         read_create(&host, &cid).sync_status,
         LocalIntentSyncStatus::Pending

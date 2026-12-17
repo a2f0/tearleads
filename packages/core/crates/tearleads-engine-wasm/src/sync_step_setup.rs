@@ -101,7 +101,7 @@ impl WasmSyncRuntime {
         self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, cold_start);
         if self.online
             && !self.engine.realtime().is_acknowledged()
-            && !self.driver.ws_reauth_required()
+            && self.session_renewal.allows_sync()
         {
             self.pending_ack_discovery_recovery = true;
         } else {

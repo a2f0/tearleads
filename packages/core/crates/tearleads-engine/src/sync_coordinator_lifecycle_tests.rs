@@ -345,11 +345,11 @@ fn coordinator_step_surfaces_realtime_connect_error_and_clears_on_recovery() {
         .unwrap();
 
     let mut http = ScriptedHttp::new(vec![
-        json_resp(500, &json!({ "error": "ws ticket service unavailable" })),
+        json_resp(400, &json!({ "error": "ws ticket request malformed" })),
         json_resp(200, &json!({ "ticket": "ws-tkt-recovered" })),
     ]);
 
-    // Tick 1 at 100_000: POST /auth/ws-ticket fails (500) -> surfaced in report + primary_attention!
+    // Tick 1 at 100_000: POST /auth/ws-ticket fails (400) -> surfaced in report + primary_attention!
     let clock1 = FixedClock(100_000);
     let mut deps1 = SyncEngineDeps {
         storage: &mut db,
@@ -447,4 +447,27 @@ fn reconnect_retries_failed_lanes_first_and_keeps_interrupted_failure_counts() {
     sched.settle_failure(&again.key, again.token, 1_003, true);
     assert!(sched.admit_next(1_003 + 3_999).is_none());
     assert_eq!(sched.admit_next(1_003 + 4_000).unwrap().key, "doc:failed");
+}
+
+#[test]
+fn clear_reconnect_backoff_allows_immediate_reconnect_attempt() {
+    use crate::sync::realtime::{RealtimeConnectionState, RealtimeController};
+
+    let mut rt = RealtimeController::new();
+    rt.record_connect_failure(10_000);
+    assert_eq!(
+        rt.connection_state(),
+        &RealtimeConnectionState::Disconnected {
+            next_reconnect_at_ms: 11_000,
+            attempts: 1,
+        }
+    );
+    rt.clear_reconnect_backoff();
+    assert_eq!(
+        rt.connection_state(),
+        &RealtimeConnectionState::Disconnected {
+            next_reconnect_at_ms: 0,
+            attempts: 0,
+        }
+    );
 }

@@ -1,4 +1,5 @@
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import { bindEngineSessionRenewal } from "@tearleads/client-sdk/engine-workflows";
 import {
   createEngineDevicesFacade,
   createEngineRuntimeFacade,
@@ -104,7 +105,10 @@ export function assembleEngineSdk(input: {
     }
   });
 
+  const unbindRenewal = bindEngineSessionRenewal(engine, shell);
+
   const dispose = () => {
+    unbindRenewal();
     unsubNetwork();
     unsubEvents();
     data.disposeOpenHandles();

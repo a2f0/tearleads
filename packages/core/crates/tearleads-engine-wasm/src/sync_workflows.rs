@@ -47,6 +47,7 @@ impl WasmSyncRuntime {
                 "another sync HTTP operation is already in flight".to_owned(),
             ));
         }
+        self.ensure_no_pending_renewal()?;
         if matches!(
             self.engine.pause_read_state(),
             OrganizationSyncPauseRead::Unread

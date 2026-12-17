@@ -324,10 +324,10 @@ impl WasmSyncRuntime {
         }
     }
 
-    pub(crate) fn wake_two_factor_denied_and_clear_retry<H: EngineHostCallbacks>(
+    pub(crate) fn reset_retry_state_after_session_or_retry<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        force_replay: bool,
+        manual_retry: bool,
     ) -> Result<(), (&'static str, String)> {
         let now_iso = crate::host_bridge::format_epoch_ms_iso(host.now_ms());
         let mut storage = crate::host_bridge::HostStoragePort::new(host);
@@ -337,9 +337,91 @@ impl WasmSyncRuntime {
         )
         .map_err(crate::cmd_errors::repo_err)?;
         self.clear_adoption_retry_backoff();
-        if force_replay || woken > 0 {
+        self.engine.scheduler_mut().retry_failed_lanes_first();
+        self.engine.realtime_mut().clear_reconnect_backoff();
+        if manual_retry {
+            self.session_renewal
+                .apply(crate::session_renewal::SessionEvent::RetryNow);
+        }
+        if manual_retry || woken > 0 {
             self.engine.request_local_intents_replay();
         }
         Ok(())
+    }
+
+    pub(crate) fn clear_adoption_retry_backoff(&mut self) {
+        self.adoption_retry_state.clear();
+    }
+
+    pub(crate) fn adoption_retry_until_ms(&self, subject_id: &str) -> Option<u64> {
+        self.adoption_retry_state
+            .get(subject_id)
+            .map(|r| r.retry_at_ms)
+    }
+
+    pub(crate) fn record_adoption_retry_backoff(&mut self, subject_id: &str, now_ms: u64) -> u64 {
+        let prev = self
+            .adoption_retry_state
+            .get(subject_id)
+            .map_or(0_u8, |r| r.attempts);
+        let delay = (2_000_u64 << u32::from(prev.min(5))).min(60_000);
+        let retry_at_ms = now_ms.saturating_add(delay);
+        self.adoption_retry_state.insert(
+            subject_id.to_owned(),
+            crate::sync_runtime::AdoptionRetry {
+                attempts: prev.saturating_add(1).min(5),
+                retry_at_ms,
+            },
+        );
+        retry_at_ms
+    }
+
+    pub(crate) fn defer_adoption_retry_until(&mut self, subject_id: &str, min_retry_at_ms: u64) {
+        if let Some(entry) = self.adoption_retry_state.get_mut(subject_id) {
+            entry.retry_at_ms = entry.retry_at_ms.max(min_retry_at_ms);
+        }
+    }
+
+    pub(crate) fn earliest_adoption_retry_after(&self) -> Option<u64> {
+        self.adoption_retry_state
+            .values()
+            .map(|r| r.retry_at_ms)
+            .min()
+    }
+
+    pub(crate) fn clear_adoption_retry_for(&mut self, subject_id: &str) {
+        self.adoption_retry_state.remove(subject_id);
+    }
+
+    pub(crate) fn defer_or_schedule_refused_adoption(
+        &mut self,
+        next: Option<&ReplayWorkItem>,
+        now_ms: u64,
+    ) -> bool {
+        let min_retry = now_ms.saturating_add(2_000);
+        if let Some(work) = next {
+            let Some(next_id) = self.adoption_retry_subject_id(work) else {
+                return false;
+            };
+            self.defer_adoption_retry_until(&next_id, min_retry);
+        }
+        let wakeup = self
+            .earliest_adoption_retry_after()
+            .unwrap_or(min_retry)
+            .max(min_retry);
+        self.engine.request_local_intents_replay_after(wakeup);
+        true
+    }
+
+    pub(crate) fn adoption_retry_subject_id(&self, work: &ReplayWorkItem) -> Option<String> {
+        match work {
+            ReplayWorkItem::Intent(i)
+                if i.lane == LocalIntentLane::ContainerCreate
+                    && self.adoption_retry_state.contains_key(&i.subject_id) =>
+            {
+                Some(i.subject_id.clone())
+            }
+            _ => None,
+        }
     }
 }

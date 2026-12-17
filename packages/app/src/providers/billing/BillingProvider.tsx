@@ -363,7 +363,9 @@ export function BillingProvider({ children }: PropsWithChildren) {
     if (!syncBillingBlockAppliesToOrganization(gate, billing.organizationId)) {
       return;
     }
-    void engineClient?.dispatch({ method: "syncNow" }).catch(() => undefined);
+    void engineClient
+      ?.dispatch({ method: "syncNow", resetBackoff: true })
+      .catch(() => undefined);
     gate.clearBlock(billing.organizationId);
   }, [billing, engineClient, tearleads]);
 
