@@ -121,6 +121,7 @@ mod sync_durable_recovery;
 mod sync_effects;
 mod sync_intent_eligible;
 mod sync_intent_lanes;
+mod sync_intent_reconcile;
 mod sync_intent_select;
 mod sync_lanes;
 mod sync_memberships;
@@ -147,7 +148,11 @@ mod tests;
 #[cfg(test)]
 mod tests_backup_stream;
 #[cfg(test)]
+mod tests_child_projection_fixtures;
+#[cfg(test)]
 mod tests_container_cleanup;
+#[cfg(test)]
+mod tests_create_adoption_recovery;
 #[cfg(test)]
 mod tests_delete_cleanup;
 #[cfg(test)]

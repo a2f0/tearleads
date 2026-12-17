@@ -350,3 +350,88 @@ fn pending_replace_placement_preserves_server_links_across_trash_keep_and_chains
     assert_doc_lvl(&mut db, "documents", "loc-keep", "write");
     assert_doc_lvl(&mut db, "documents", "loc-multi", "write");
 }
+
+#[test]
+fn rehydration_clears_dormant_metadata_for_revoked_create() {
+    use tearleads_client::repos::container_reconcile::list_dormant_container_metadata_by_org;
+
+    use super::super::mutations::create_adoption::tests::{
+        crawl_parent_page_once, seed_local_pending_create,
+    };
+
+    let (_dir, mut db, clock) = open_test_db("rehydrate-clears-dormant", 0x60);
+    seed_ctr(&mut db, "root-1", None, "admin", true, None);
+    seed_local_pending_create(&mut db, "revoked-f", "root-1", "ic-rev", T0);
+    seed_doc(
+        &mut db,
+        "container-metadata",
+        "revoked-f",
+        "meta-rev",
+        "admin",
+    );
+
+    let crawl_tomb = |db: &mut tearleads_sqlite::NativeSqliteConnection,
+                      id: &str,
+                      reason: &str,
+                      rev: &str,
+                      ts: &str| {
+        crawl_parent_page_once(
+            db,
+            &clock,
+            "root-1",
+            &json!([]),
+            &json!([{ "containerId": id, "parentId": "root-1", "reason": reason, "updatedAt": ts }]),
+            rev,
+            ts,
+        );
+    };
+    crawl_tomb(&mut db, "revoked-f", "access_revoked", "r1", T1);
+    assert_eq!(
+        list_dormant_container_metadata_by_org(&mut db, "org-1")
+            .unwrap()
+            .into_iter()
+            .map(|r| r.container_id)
+            .collect::<Vec<_>>(),
+        vec!["revoked-f"]
+    );
+
+    let mut live = full_item("revoked-f", "admin", None);
+    live["parentId"] = json!("root-1");
+    live["updatedAt"] = json!(T2);
+    live["restorationId"] = json!("a".repeat(64));
+    crawl_parent_page_once(
+        &mut db,
+        &clock,
+        "root-1",
+        &json!([live]),
+        &json!([]),
+        "r2",
+        T2,
+    );
+    assert_eq!(
+        list_dormant_container_metadata_by_org(&mut db, "org-1").unwrap(),
+        Vec::new()
+    );
+
+    // Access-revoked then deleted on an unedited seed must also clear the dormant marker.
+    seed_local_pending_create(&mut db, "rev-then-del", "root-1", "ic-rtd", T0);
+    seed_doc(
+        &mut db,
+        "container-metadata",
+        "rev-then-del",
+        "meta-rtd",
+        "admin",
+    );
+    crawl_tomb(&mut db, "rev-then-del", "access_revoked", "r3", T1);
+    assert_eq!(
+        list_dormant_container_metadata_by_org(&mut db, "org-1")
+            .unwrap()
+            .len(),
+        1
+    );
+    crawl_tomb(&mut db, "rev-then-del", "deleted", "r4", T2);
+    assert_eq!(
+        list_dormant_container_metadata_by_org(&mut db, "org-1").unwrap(),
+        Vec::new()
+    );
+}

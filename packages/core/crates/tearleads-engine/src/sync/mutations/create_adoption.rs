@@ -3,12 +3,16 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::{ContainerRecord, get_container};
-use tearleads_client::repos::intent_ops::{
-    SettleContainerCreateInput, delete_local_intent_cas, record_local_intent_hold_cas,
-    settle_container_create_intent_cas,
+use tearleads_client::repos::containers::{
+    ContainerRecord, TombstoneReason, get_container, get_container_tombstone,
 };
-use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentLane, LocalIntentRecord};
+use tearleads_client::repos::intent_ops::{
+    SettleContainerCreateInput, record_local_intent_hold_cas, settle_container_create_intent_cas,
+    settle_quarantined_container_create_cas,
+};
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+};
 
 use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
@@ -17,11 +21,11 @@ use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 #[cfg(test)]
 use super::create_adoption_verify::verify_adoptable_self_authored_create;
-use super::create_adoption_verify::{
-    park_missing_parent_create, park_or_propagate_create_error, park_path_too_deep_create,
-    try_adopt_existing_container_create,
+use super::create_adoption_verify::{park_create_intent_cas, try_adopt_existing_container_create};
+use super::wire_types::{
+    CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP,
+    park_or_propagate_intent_http_error,
 };
-use super::wire_types::{CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP};
 use super::workflows::{CreatedContainerResult, create_container};
 
 const CODE_CONTAINER_ALREADY_EXISTS: &str = "container_already_exists";
@@ -45,12 +49,27 @@ pub enum ContainerCreateReplayOutcome {
         /// Parent container id whose child listing should reconcile.
         parent_container_id: String,
     },
+    /// Conflicted create returned `404 container_not_found` during adoption;
+    /// intent is parked as unavailable and parent-lane discovery should crawl
+    /// target, source, and cached synced org parents to observe a tombstone or
+    /// live re-hydration.
+    ParentCrawlNeeded {
+        /// Parent container ids whose child listings should crawl.
+        parent_container_ids: Vec<String>,
+    },
+    /// Recoverable read/policy refusal during adoption (e.g. 403/2FA, uncoded
+    /// 404, 409 projection error); diagnostic refusal code is recorded while
+    /// keeping `sync_status = Pending`, and the lane backs off cleanly.
+    RetryWithBackoff,
     /// Permanent 4xx / foreign-create refusal parked in `local_intents`.
     Parked,
 }
 
 enum CreateReplayPrep {
     Outcome(ContainerCreateReplayOutcome),
+    AdoptHydrated {
+        container: Box<ContainerRecord>,
+    },
     Ready {
         container: Box<ContainerRecord>,
         parent_org_id: String,
@@ -77,38 +96,35 @@ struct CreateAttemptPorts<
 fn prepare_create_replay<S: StoragePort + ?Sized>(
     storage: &mut S,
     intent: &LocalIntentRecord,
+    adopt_hydrated: bool,
     now_iso: &str,
 ) -> Result<CreateReplayPrep, SyncError> {
     let Some(container) = get_container(storage, &intent.subject_id)? else {
-        let _ = delete_local_intent_cas(
-            storage,
-            LocalIntentLane::ContainerCreate,
-            &intent.subject_id,
-            &intent.id,
-            &intent.updated_at,
-        )?;
+        let active_access_revoked = get_container_tombstone(storage, &intent.subject_id)?
+            .is_some_and(|t| !t.cleared && t.reason == TombstoneReason::AccessRevoked);
+        if !active_access_revoked {
+            let retain_birth_seed =
+                intent.failure_code.as_deref() == Some("foreign_container_create");
+            if !settle_quarantined_container_create_cas(
+                storage,
+                intent,
+                None,
+                retain_birth_seed,
+                now_iso,
+            )? {
+                return Ok(CreateReplayPrep::Outcome(park_missing_parent_create(
+                    storage, intent, now_iso,
+                )?));
+            }
+        }
         return Ok(CreateReplayPrep::Outcome(
             ContainerCreateReplayOutcome::Deferred,
         ));
     };
-    if let Some(meta_id) = container
-        .server_created_at
-        .as_ref()
-        .and(container.metadata_document_id.clone())
-    {
-        let _ = delete_local_intent_cas(
-            storage,
-            LocalIntentLane::ContainerCreate,
-            &intent.subject_id,
-            &intent.id,
-            &intent.updated_at,
-        )?;
-        return Ok(CreateReplayPrep::Outcome(
-            ContainerCreateReplayOutcome::Settled {
-                container_id: container.id,
-                metadata_document_id: meta_id,
-            },
-        ));
+    if adopt_hydrated {
+        return Ok(CreateReplayPrep::AdoptHydrated {
+            container: Box::new(container),
+        });
     }
     let Some(parent) = get_container(storage, &intent.target_container_id)? else {
         return Ok(CreateReplayPrep::Outcome(park_missing_parent_create(
@@ -211,6 +227,7 @@ fn settle_created_container<S: StoragePort + ?Sized>(
             remote_metadata_access_state_hash: &created.ack.metadata_document.manifest_hash,
             server_timestamp: &created.ack.container.created_at,
             now_iso,
+            adoption_placement: None,
         },
     )?;
     if settled {
@@ -225,6 +242,10 @@ fn settle_created_container<S: StoragePort + ?Sized>(
 
 /// Replays one pending `container.create` local intent against the API.
 ///
+/// `adopt_hydrated` must be captured once before starting a tape-replayed pass
+/// (`container.server_created_at.is_some()` at lane start) so concurrent
+/// parent-lane hydration mid-pass never flips the tape's initial HTTP branch.
+///
 /// # Errors
 /// Returns [`SyncError`] only on transient network/5xx/storage failures.
 #[allow(clippy::too_many_arguments)]
@@ -236,6 +257,7 @@ pub fn replay_container_create_intent<S, H, K, C, R>(
     rng: &mut R,
     held: &mut HeldProjectionCitations,
     intent: &LocalIntentRecord,
+    adopt_hydrated: bool,
     now_iso: &str,
 ) -> Result<ContainerCreateReplayOutcome, SyncError>
 where
@@ -245,13 +267,19 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (container, parent_org_id) = match prepare_create_replay(storage, intent, now_iso)? {
-        CreateReplayPrep::Outcome(outcome) => return Ok(outcome),
-        CreateReplayPrep::Ready {
-            container,
-            parent_org_id,
-        } => (*container, parent_org_id),
-    };
+    let (container, parent_org_id) =
+        match prepare_create_replay(storage, intent, adopt_hydrated, now_iso)? {
+            CreateReplayPrep::Outcome(outcome) => return Ok(outcome),
+            CreateReplayPrep::AdoptHydrated { container } => {
+                return try_adopt_existing_container_create(
+                    exec, storage, client, rng, held, &container, intent, now_iso,
+                );
+            }
+            CreateReplayPrep::Ready {
+                container,
+                parent_org_id,
+            } => (*container, parent_org_id),
+        };
     let mut ports = CreateAttemptPorts {
         exec,
         storage,
@@ -307,6 +335,7 @@ where
             ports.exec,
             ports.storage,
             ports.client,
+            ports.rng,
             ports.held,
             &container,
             intent,
@@ -317,10 +346,11 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn handle_create_replay_error<S, H, K>(
+fn handle_create_replay_error<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
     held: &mut HeldProjectionCitations,
     container: &ContainerRecord,
     intent: &LocalIntentRecord,
@@ -331,6 +361,7 @@ where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
 {
     match err {
         SyncError::HttpStatus {
@@ -378,14 +409,69 @@ where
             || code == CODE_CONTAINER_ALREADY_EXISTS =>
         {
             try_adopt_existing_container_create(
-                exec, storage, client, held, container, intent, now_iso,
+                exec, storage, client, rng, held, container, intent, now_iso,
             )
         }
         other => park_or_propagate_create_error(storage, intent, other, now_iso),
     }
 }
 
+pub(super) fn park_missing_parent_create<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    now_iso: &str,
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
+    park_create_intent_cas(
+        storage,
+        intent,
+        LocalIntentSyncStatus::Unavailable,
+        "missing_local_container",
+        "Parent container is missing locally",
+        None,
+        now_iso,
+    )?;
+    Ok(ContainerCreateReplayOutcome::Parked)
+}
+
+fn park_path_too_deep_create<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    now_iso: &str,
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
+    let depth_hold = LocalIntentHold::Held {
+        kind: "path_too_deep".to_owned(),
+        since: now_iso.to_owned(),
+    };
+    park_create_intent_cas(
+        storage,
+        intent,
+        LocalIntentSyncStatus::Blocked,
+        "path_too_deep",
+        "Folder depth exceeds maximum server path length",
+        Some(&depth_hold),
+        now_iso,
+    )?;
+    Ok(ContainerCreateReplayOutcome::Parked)
+}
+
+fn park_or_propagate_create_error<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent: &LocalIntentRecord,
+    err: SyncError,
+    now_iso: &str,
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
+    let _ = park_or_propagate_intent_http_error(
+        storage,
+        LocalIntentLane::ContainerCreate,
+        intent,
+        err,
+        "write_access_denied",
+        now_iso,
+    )?;
+    Ok(ContainerCreateReplayOutcome::Parked)
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 #[path = "create_adoption_tests.rs"]
-mod tests;
+pub(crate) mod tests;

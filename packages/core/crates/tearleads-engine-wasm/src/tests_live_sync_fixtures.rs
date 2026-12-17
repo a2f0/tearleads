@@ -12,19 +12,12 @@ use tearleads_engine::sync::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
     sign_document_content_key_bundle, wrap_document_dek_for_container,
 };
-use tearleads_engine::sync::crypto_kek::{
-    compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
-};
-use tearleads_engine::sync::crypto_kek_wrap::{
-    compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
-};
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
     AccessEventSignInput, ContainerMutationAuthor, UserEncryptionTarget,
-    build_container_key_epoch_json, build_container_user_wrap,
-    derive_container_manifest_from_state, derive_document_link_set_manifest_from_state,
-    sign_access_event, verify_document_writer_projection,
+    derive_document_link_set_manifest_from_state, sign_access_event,
+    verify_document_writer_projection,
 };
 use tearleads_engine::sync::projections_wire::{
     DecodedDocumentProjectionItem, HeldProjectionCitations,
@@ -116,100 +109,7 @@ pub(crate) struct ContainerFixture {
     pub(crate) proj_wire: Value,
 }
 
-pub(crate) fn build_container_fixture(
-    rng: &mut HostRng<'_, NativeCallbackHost>,
-    org_id: &str,
-    container_id: &str,
-    actor: &LiveActor,
-) -> ContainerFixture {
-    let root_kek = [0x4D_u8; 32];
-    let pair = derive_container_kek_wrapping_key_pair(container_id, &root_kek).unwrap();
-    let key_pk_b64 = encode_canonical_base64(&pair.public_key);
-    let key_epoch_id = compute_container_kek_material_id(container_id, 1, &root_kek).unwrap();
-    let user_head = actor.target.referenced_user_device_head_json();
-    let direct_grants = json!([{
-        "subjectType": "user",
-        "subjectId": actor.author.signer_user_id,
-        "accessLevel": "admin",
-    }]);
-    let ctr_body = json!({
-        "eventType": "container.create",
-        "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
-        "metadataDocumentId": format!("meta-{container_id}"), "systemSlot": Value::Null,
-        "containerKeyEpochId": key_epoch_id, "containerKeyPublicKey": key_pk_b64,
-        "directGrants": direct_grants,
-        "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [user_head],
-    });
-    let ctr_signed = sign_access_event(
-        rng,
-        &AccessEventSignInput {
-            object_kind: "container",
-            object_id: container_id,
-            organization_id: org_id,
-            event_type: "container.create",
-            previous_manifest_hash: None,
-            dependency_manifest_hashes: &[],
-            body: &ctr_body,
-            event_id: "00000000-0000-4000-8000-000000000011",
-            signed_at: "2026-04-07T00:00:00.000Z",
-        },
-        &actor.author,
-    )
-    .unwrap();
-    let ctr_derived = derive_container_manifest_from_state(&json!({
-        "version": 1, "containerId": container_id, "organizationId": org_id, "epoch": 1,
-        "previousManifestHash": Value::Null, "eventHash": ctr_signed.event_hash,
-        "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
-        "metadataDocumentId": format!("meta-{container_id}"), "systemSlot": Value::Null,
-        "containerKeyEpochId": key_epoch_id, "containerKeyPublicKey": key_pk_b64,
-        "directGrants": direct_grants,
-        "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [user_head],
-    }))
-    .unwrap();
-    let key_epoch = build_container_key_epoch_json(
-        container_id,
-        &key_epoch_id,
-        1,
-        &ctr_derived.manifest_hash,
-        &ctr_signed.event_hash,
-        None,
-    );
-    let (wrap, _, target) = build_container_user_wrap(
-        rng,
-        &key_epoch_id,
-        &ctr_derived.manifest_hash,
-        &actor.target,
-        &root_kek,
-    )
-    .unwrap();
-    let bundle = json!({
-        "event": { "body": ctr_body, "event": ctr_signed.event, "eventHash": ctr_signed.event_hash },
-        "manifest": ctr_derived.manifest,
-        "manifestHash": ctr_derived.manifest_hash,
-        "state": ctr_derived.state,
-    });
-    let ctr_kek = json!({
-        "containerId": container_id, "accessManifestHash": ctr_derived.manifest_hash,
-        "containerKeyEpoch": 1, "containerKeyEpochId": key_epoch_id,
-        "containerManifestHistory": [], "keyEpoch": key_epoch,
-        "keyEpochHash": compute_container_key_epoch_hash(&key_epoch).unwrap(),
-        "keyring": Value::Null,
-        "keyTargetHash": compute_container_kek_recipient_target_hash(&json!([target])).unwrap(),
-        "parentContainerKeyEpochId": Value::Null, "recipientTargets": [target], "wraps": [wrap],
-    });
-    let proj_wire = json!({
-        "containerId": container_id, "organizationId": org_id,
-        "parentContainerId": Value::Null, "metadataDocumentId": format!("meta-{container_id}"),
-        "path": [ctr_derived.manifest_hash], "containerKeks": [ctr_kek],
-    });
-    ContainerFixture {
-        manifest_hash: ctr_derived.manifest_hash,
-        key_epoch_id,
-        key_pk_b64,
-        bundle,
-        proj_wire,
-    }
-}
+pub(crate) use crate::tests_child_projection_fixtures::build_container_fixture;
 
 fn verify_doc_projection_fixture(document_id: &str, actor: &LiveActor, projection: &Value) {
     let batch = decode_document_writer_projections_batch(
@@ -255,12 +155,25 @@ struct DocProjectionParts {
     dek_wrap_json: Value,
 }
 
-fn assemble_doc_projection_json(ctr: &ContainerFixture, doc: &DocProjectionParts) -> Value {
+fn assemble_doc_projection_json(
+    ctr: &ContainerFixture,
+    parent: Option<&ContainerFixture>,
+    doc: &DocProjectionParts,
+) -> Value {
     let mut bundles_map = serde_json::Map::new();
+    let mut path_hashes = Vec::new();
+    if let Some(p) = parent {
+        bundles_map.insert(
+            p.manifest_hash.clone(),
+            to_served_access_manifest_bundle(&p.bundle).unwrap(),
+        );
+        path_hashes.push(p.manifest_hash.clone());
+    }
     bundles_map.insert(
         ctr.manifest_hash.clone(),
         to_served_access_manifest_bundle(&ctr.bundle).unwrap(),
     );
+    path_hashes.push(ctr.manifest_hash.clone());
     bundles_map.insert(
         doc.doc_manifest_hash.clone(),
         to_served_access_manifest_bundle(&doc.doc_bundle).unwrap(),
@@ -275,7 +188,7 @@ fn assemble_doc_projection_json(ctr: &ContainerFixture, doc: &DocProjectionParts
                 "documentId": doc.document_id, "organizationId": doc.org_id,
                 "documentManifest": doc.doc_manifest_hash,
                 "documentManifestHistory": [], "documentContainerManifestHistory": [],
-                "documentManifestContainerPaths": [[ctr.manifest_hash]],
+                "documentManifestContainerPaths": [path_hashes],
                 "authorizingContainerPaths": [ctr.proj_wire],
                 "linkedContainerPublicPaths": [],
                 "documentKekTargets": {
@@ -307,11 +220,30 @@ pub(crate) fn build_doc_projection_fixture(
 ) -> DocProjectionFixture {
     let mut rng = HostRng::new(host);
     let ctr = build_container_fixture(&mut rng, org_id, container_id, actor);
+    build_doc_projection_for_container(
+        &mut rng,
+        org_id,
+        container_id,
+        &ctr,
+        None,
+        document_id,
+        actor,
+    )
+}
 
+pub(crate) fn build_doc_projection_for_container(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    org_id: &str,
+    container_id: &str,
+    ctr: &ContainerFixture,
+    parent: Option<&ContainerFixture>,
+    document_id: &str,
+    actor: &LiveActor,
+) -> DocProjectionFixture {
     let document_dek = [0x9A_u8; 32];
     let commitment = derive_document_content_key_commitment(document_id, 1, &document_dek).unwrap();
     let dek_wrap = wrap_document_dek_for_container(
-        &mut rng,
+        rng,
         &DocumentDekWrapTarget {
             document_id,
             content_key_epoch: 1,
@@ -330,15 +262,21 @@ pub(crate) fn build_doc_projection_fixture(
         "blobRewraps": [], "eventType": "document.link",
         "containerId": container_id, "containerManifestHash": ctr.manifest_hash,
     });
+    let mut deps = Vec::new();
+    if let Some(p) = parent {
+        deps.push(p.manifest_hash.clone());
+    }
+    deps.push(ctr.manifest_hash.clone());
+    deps.sort();
     let doc_signed = sign_access_event(
-        &mut rng,
+        rng,
         &AccessEventSignInput {
             object_kind: "document",
             object_id: document_id,
             organization_id: org_id,
             event_type: "document.link",
             previous_manifest_hash: None,
-            dependency_manifest_hashes: std::slice::from_ref(&ctr.manifest_hash),
+            dependency_manifest_hashes: &deps,
             body: &doc_body,
             event_id: "00000000-0000-4000-8000-000000000022",
             signed_at: "2026-04-07T00:00:00.000Z",
@@ -353,12 +291,12 @@ pub(crate) fn build_doc_projection_fixture(
     }))
     .unwrap();
     let signed_bundle = sign_document_content_key_bundle(
-        &mut rng,
+        rng,
         &json!({
             "version": 1, "documentId": document_id, "organizationId": org_id,
             "linkSetManifestHash": doc_derived.manifest_hash,
             "openingContainerManifestHashes": [ctr.manifest_hash],
-            "authorizingManifestHashes": [ctr.manifest_hash],
+            "authorizingManifestHashes": deps,
             "contentKeyEpoch": 1, "contentKeyCommitment": commitment,
             "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
             "signerUserId": actor.author.signer_user_id,
@@ -384,13 +322,13 @@ pub(crate) fn build_doc_projection_fixture(
         dek_target_ref: dek_wrap.target_ref_json(),
         dek_wrap_json: dek_wrap.to_json(),
     };
-    let projection = assemble_doc_projection_json(&ctr, &parts);
+    let projection = assemble_doc_projection_json(ctr, parent, &parts);
     verify_doc_projection_fixture(document_id, actor, &projection);
     DocProjectionFixture {
         projection,
         document_dek,
         doc_manifest_hash: doc_derived.manifest_hash,
-        ctr_manifest_hash: ctr.manifest_hash,
+        ctr_manifest_hash: ctr.manifest_hash.clone(),
         target_hash,
     }
 }
@@ -432,6 +370,23 @@ pub(crate) fn find_http_effect(result: &Value) -> Option<(u64, String, String, V
         eff["url"].as_str().unwrap().to_owned(),
         body,
     ))
+}
+
+pub(crate) fn install_credentials_with_foreign_signer(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    actor: &LiveActor,
+    foreign: &LiveActor,
+    runtime_seed: &str,
+) {
+    let mut creds = actor.credentials_json(runtime_seed);
+    creds["signerPublicKeys"] = json!([{
+        "userId": foreign.author.signer_user_id,
+        "deviceId": foreign.author.signer_device_id,
+        "keyFingerprint": foreign.signer_fp,
+        "publicKeyBase64": encode_canonical_base64(&foreign.author.signer_public_key),
+    }]);
+    let _ = call_ok(host, state, "syncInstallCredentials", &creds);
 }
 
 pub(crate) fn deliver_http_json(

@@ -280,3 +280,215 @@ fn stale_inflight_root_crawl_ignored_by_refresh_epoch() {
         assert_eq!(cur["rootRefreshInProgress"], false);
     }
 }
+
+fn step_and_refuse_create(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    child_id: &str,
+    status: u16,
+    code: &str,
+    expected: &str,
+) -> Value {
+    use crate::sync_intent_reconcile::tests_backoff::read_create;
+    use tearleads_client::repos::intents::LocalIntentSyncStatus;
+    let step = call_ok(host, state, "syncStep", &json!({}));
+    let (req, _, url, _) = find_http_effect(&step).expect("child projection query");
+    assert!(
+        url.contains("/containers/writer-projections/query")
+            && first_http_body_utf8(&step).contains(child_id)
+    );
+    // Simulate a slow >1s round trip so cooldown must be measured from completion time.
+    host.advance_ms(1_500);
+    let delivered = deliver_http_json(
+        host,
+        state,
+        req,
+        status,
+        &json!({ "code": code, "error": code }),
+    );
+    let intent = read_create(host, child_id);
+    assert_eq!(intent.sync_status, LocalIntentSyncStatus::Pending);
+    assert_eq!(intent.failure_code.as_deref(), Some(expected));
+    delivered
+}
+
+pub(crate) fn hydrated_child(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    name: &str,
+) -> String {
+    let cid = crate::tests_create_adoption_recovery::create_child_id(host, state, ROOT_ID, name);
+    upsert_synced_ctr(host, state, &cid, Some(ROOT_ID), name, None);
+    cid
+}
+
+pub(crate) const OTHER_ROOT: &str = "20000000-0000-4000-8000-000000000088";
+
+pub(crate) fn upsert_other_org_root(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    let _ = call_ok(
+        host,
+        state,
+        "upsertContainer",
+        &json!({ "id": OTHER_ROOT, "organizationId": "org-other", "parentId": null, "displayName": "OtherRoot", "effectiveAccessLevel": "admin", "serverCreatedAt": "2026-04-07T00:00:00.000Z" }),
+    );
+}
+
+pub(crate) fn assert_other_org_runs_and_parks(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    step: &Value,
+    child_id: &str,
+) {
+    let (req, _, url, _) = find_http_effect(step)
+        .expect("sibling create must not be blocked by cooling-down adoption");
+    let body = first_http_body_utf8(step);
+    assert!(
+        url.contains("/containers/writer-projections/query")
+            && body.contains(OTHER_ROOT)
+            && !body.contains(child_id),
+        "got {body}"
+    );
+    let parked = deliver_http_json(
+        host,
+        state,
+        req,
+        403,
+        &json!({ "code": "container_write_forbidden", "error": "forbidden" }),
+    );
+    assert!(parked["pendingHttpRequestId"].is_null());
+}
+
+#[test]
+fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backoff() {
+    use crate::sync_intent_reconcile::tests_backoff::read_create;
+    use tearleads_client::repos::intents::LocalIntentSyncStatus;
+
+    let (host, mut state, _actor) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    upsert_other_org_root(&host, &mut state);
+    let child_id = hydrated_child(&host, &mut state, "Hydrated2faRecover");
+    host.advance_ms(10);
+    let sibling_id = call_ok(
+        &host,
+        &mut state,
+        "createChildContainer",
+        &json!({ "parentId": OTHER_ROOT, "organizationId": "org-other", "name": "SiblingOrgFolder", "runtimePeerSeed": "peer-sibling" }),
+    )["container"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 1. Slow 1.5s 403 2FA enters completion-time cooldown; sibling_id runs immediately.
+    let after_403 = step_and_refuse_create(
+        &host,
+        &mut state,
+        &child_id,
+        403,
+        "organization_two_factor_required",
+        "two_factor_required",
+    );
+    assert_other_org_runs_and_parks(&host, &mut state, &after_403, &child_id);
+    assert_eq!(
+        read_create(&host, &sibling_id).sync_status,
+        LocalIntentSyncStatus::Denied
+    );
+
+    // 2. Slow 1.5s 409 uses delayed wakeup (not BackingOff), so a fresh write DURING cooldown drains at t+0ms!
+    host.advance_ms(60_000);
+    let after_409 = step_and_refuse_create(
+        &host,
+        &mut state,
+        &child_id,
+        409,
+        "container_projection_state_invalid",
+        "server_rejected",
+    );
+    assert!(after_409["pendingHttpRequestId"].is_null());
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "createChildContainer",
+        &json!({ "parentId": OTHER_ROOT, "organizationId": "org-other", "name": "FreshDuringCooldown", "runtimePeerSeed": "peer-fresh" }),
+    );
+    let fresh_step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    assert_other_org_runs_and_parks(&host, &mut state, &fresh_step, &child_id);
+
+    // 3. Fresh child_b preempts expired child_id; once both are in retry state, a slow
+    //    refusal that outlasts the other's cooldown still backs off instead of spinning.
+    let child_b = hydrated_child(&host, &mut state, "Hydrated2faSecond");
+    host.advance_ms(60_000);
+    let after_b1 = step_and_refuse_create(
+        &host,
+        &mut state,
+        &child_b,
+        403,
+        "organization_two_factor_required",
+        "two_factor_required",
+    );
+    assert!(
+        after_b1["pendingHttpRequestId"].is_null(),
+        "expired retry child_id must be paced after child_b refuses"
+    );
+    host.advance_ms(2_500);
+    let step_a = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (req_a, _, url_a, _) = find_http_effect(&step_a).expect("child_id runs after cooldown");
+    assert!(
+        url_a.contains("/containers/writer-projections/query")
+            && first_http_body_utf8(&step_a).contains(&child_id)
+    );
+    // Outlast child_b's 2s cooldown during child_id's request; lane still backs off.
+    host.advance_ms(10_000);
+    let after_a = deliver_http_json(
+        &host,
+        &mut state,
+        req_a,
+        403,
+        &json!({ "code": "organization_two_factor_required", "error": "2fa" }),
+    );
+    assert!(
+        after_a["pendingHttpRequestId"].is_null(),
+        "two slow refused creates must back off"
+    );
+
+    host.advance_ms(60_000);
+    let s3 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (_, _, url3, _) = find_http_effect(&s3).expect("projection query 3 after recovery");
+    assert!(url3.contains("/containers/writer-projections/query"));
+}
+
+#[test]
+fn hydrated_create_targeting_parked_local_parent_adopts_and_allows_discard() {
+    use crate::host_bridge::HostStoragePort;
+    use crate::sync_intent_reconcile::tests_backoff::{drive_two_step_adoption, read_create};
+    use crate::tests_child_projection_fixtures::build_adopted_child_projection_batch;
+    use tearleads_client::repos::intents::{LocalIntentSyncStatus, upsert_local_intent};
+
+    let (host, mut state, actor) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let g = crate::tests_create_adoption_recovery::create_child_id(&host, &mut state, ROOT_ID, "G");
+    let f = hydrated_child(&host, &mut state, "F");
+    {
+        let mut storage = HostStoragePort::new(&host);
+        let (mut g_int, mut f_int) = (read_create(&host, &g), read_create(&host, &f));
+        g_int.sync_status = LocalIntentSyncStatus::Blocked;
+        g_int.failure_code = Some("foreign_container_create".to_owned());
+        f_int.target_container_id.clone_from(&g);
+        upsert_local_intent(&mut storage, &g_int).unwrap();
+        upsert_local_intent(&mut storage, &f_int).unwrap();
+    }
+    upsert_synced_ctr(&host, &mut state, &f, Some(&g), "F", None);
+
+    let (ctr_b, doc_b) = build_adopted_child_projection_batch(&host, ORG_ID, ROOT_ID, &f, &actor);
+    let _ = drive_two_step_adoption(&host, &mut state, &f, &ctr_b, &doc_b);
+    assert_eq!(
+        read_create(&host, &f).sync_status,
+        LocalIntentSyncStatus::Synced
+    );
+    let mv = json!({ "containerId": f, "targetParentId": ROOT_ID });
+    let _ = call_ok(&host, &mut state, "moveContainer", &mv);
+    let disc = json!({ "containerId": g });
+    assert_eq!(
+        call_ok(&host, &mut state, "discardBlockedContainerCreate", &disc)["discarded"],
+        true
+    );
+}

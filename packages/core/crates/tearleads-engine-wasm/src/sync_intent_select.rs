@@ -3,15 +3,8 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::list_all_containers;
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_client::repos::intent_ops::{
-    RecordIntentErrorCas, record_local_intent_error_cas, record_local_intent_hold_cas,
-};
-use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    list_local_intents_by_lane_status_bounded,
-};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::document_link_set::replay_document_placement_intent;
@@ -26,8 +19,18 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
+use crate::host_bridge::EngineHostCallbacks;
+use crate::sync_effects::IntentReplayOpState;
 pub(crate) use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
 use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::sync_runtime::WasmSyncRuntime;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReplayFollowup {
+    Normal,
+    AwaitDocCrawl,
+    AdoptionRefused,
+}
 
 pub(crate) const MAX_INTENT_SCAN: usize = 4_096;
 
@@ -109,7 +112,11 @@ where
         })
     }
 
-    fn replay_local_intent(&mut self, intent: &LocalIntentRecord) -> Result<Value, SyncError> {
+    fn replay_local_intent(
+        &mut self,
+        intent: &LocalIntentRecord,
+        adopt_hydrated: bool,
+    ) -> Result<Value, SyncError> {
         match intent.lane {
             LocalIntentLane::ContainerCreate => {
                 let out = replay_container_create_intent(
@@ -120,28 +127,25 @@ where
                     self.rng,
                     self.held,
                     intent,
+                    adopt_hydrated,
                     self.now_iso,
                 )?;
                 Ok(match out {
                     ContainerCreateReplayOutcome::Settled {
                         container_id,
                         metadata_document_id,
-                    } => {
-                        let needs_sync = list_queued_history_updates(
-                            self.tx,
-                            tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
-                            &container_id,
-                        )
-                        .map_or(true, |q| !q.is_empty());
-                        if needs_sync {
-                            json!({
-                                "outcome": "settled",
-                                "metadataContainerId": container_id,
-                                "metadataDocumentId": metadata_document_id,
-                            })
-                        } else {
-                            json!({ "outcome": "settled" })
-                        }
+                    } if list_queued_history_updates(
+                        self.tx,
+                        tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
+                        &container_id,
+                    )
+                    .map_or(true, |q| !q.is_empty()) =>
+                    {
+                        json!({
+                            "outcome": "settled",
+                            "metadataContainerId": container_id,
+                            "metadataDocumentId": metadata_document_id,
+                        })
                     }
                     ContainerCreateReplayOutcome::SlotTaken {
                         parent_container_id,
@@ -149,8 +153,23 @@ where
                         "outcome": "slot_taken",
                         "slotTakenParentId": parent_container_id,
                     }),
-                    ContainerCreateReplayOutcome::Deferred => json!({ "outcome": "deferred" }),
-                    ContainerCreateReplayOutcome::Parked => json!({ "outcome": "parked" }),
+                    ContainerCreateReplayOutcome::ParentCrawlNeeded {
+                        parent_container_ids,
+                    } => json!({
+                        "outcome": "parked",
+                        "crawlParentContainerIds": parent_container_ids,
+                    }),
+                    other => {
+                        let tag = match other {
+                            ContainerCreateReplayOutcome::Settled { .. } => "settled",
+                            ContainerCreateReplayOutcome::RetryWithBackoff => "retry_backoff",
+                            ContainerCreateReplayOutcome::Deferred => "deferred",
+                            ContainerCreateReplayOutcome::Parked
+                            | ContainerCreateReplayOutcome::SlotTaken { .. }
+                            | ContainerCreateReplayOutcome::ParentCrawlNeeded { .. } => "parked",
+                        };
+                        json!({ "outcome": tag })
+                    }
                 })
             }
             LocalIntentLane::ContainerMove => {
@@ -198,6 +217,7 @@ pub(crate) fn dispatch_intent_replay_lane<S, H, K, R>(
     held: &mut HeldProjectionCitations,
     app_kind: &str,
     work: &ReplayWorkItem,
+    adopt_hydrated: bool,
     now_iso: &str,
 ) -> Result<Value, SyncError>
 where
@@ -261,7 +281,7 @@ where
             })),
             Err(err) => Err(err),
         },
-        ReplayWorkItem::Intent(intent) => ctx.replay_local_intent(intent),
+        ReplayWorkItem::Intent(intent) => ctx.replay_local_intent(intent, adopt_hydrated),
         ReplayWorkItem::CreateLocalDocument {
             local_id,
             container_id,
@@ -270,186 +290,138 @@ where
     }
 }
 
-/// Reconciles `container.create` intents held with `slot_taken` under `parent_id`
-/// after `parent_id`'s remote child listing finishes:
-/// - If a synced sibling now owns the same `system_slot`, transitions the local
-///   duplicate intent to `Blocked` (`system_slot_taken`) so it is visible and
-///   discardable instead of silently stuck `Pending`.
-/// - Otherwise clears the `slot_taken` hold so replay can retry cleanly,
-///   returning `true` when at least one intent became retry-eligible.
-#[inline(never)]
-pub(crate) fn reconcile_slot_taken_intents_for_parent<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    parent_id: &str,
-    now_iso: &str,
-) -> bool {
-    let Ok(intents) = list_local_intents_by_lane_status_bounded(
-        storage,
-        LocalIntentLane::ContainerCreate,
-        LocalIntentSyncStatus::Pending,
-        MAX_INTENT_SCAN,
-    ) else {
-        return false;
-    };
-    let held_for_parent: Vec<LocalIntentRecord> = intents
-        .into_iter()
-        .filter(|i| {
-            i.target_container_id == parent_id
-                && matches!(
-                    i.hold,
-                    LocalIntentHold::Held { ref kind, .. } if kind == "slot_taken"
-                )
-        })
-        .collect();
-    if held_for_parent.is_empty() {
-        return false;
-    }
-    let Ok(all) = list_all_containers(storage) else {
-        return false;
-    };
-    let mut should_replay = false;
-    for intent in held_for_parent {
-        let slot = all
-            .iter()
-            .find(|c| c.id == intent.subject_id)
-            .and_then(|c| c.system_slot.as_deref());
-        let remote_owns_slot = slot.is_some_and(|want| {
-            all.iter().any(|c| {
-                c.id != intent.subject_id
-                    && c.parent_id.as_deref() == Some(parent_id)
-                    && c.server_created_at.is_some()
-                    && c.system_slot.as_deref() == Some(want)
-            })
-        });
-        if remote_owns_slot {
-            let _ = record_local_intent_error_cas(
-                storage,
-                &RecordIntentErrorCas {
-                    lane: LocalIntentLane::ContainerCreate,
-                    subject_id: &intent.subject_id,
-                    expected_id: &intent.id,
-                    expected_updated_at: &intent.updated_at,
-                    sync_status: LocalIntentSyncStatus::Blocked,
-                    failure_code: Some("system_slot_taken"),
-                    last_error: "A synced folder already owns this system slot under the parent.",
-                    hold: Some(&LocalIntentHold::None),
-                    now_iso,
-                },
-            );
-        } else if record_local_intent_hold_cas(
-            storage,
-            LocalIntentLane::ContainerCreate,
-            &intent.subject_id,
-            &intent.id,
-            &intent.updated_at,
-            &LocalIntentHold::None,
-            now_iso,
-        )
-        .unwrap_or(false)
-        {
-            should_replay = true;
-        }
-    }
-    should_replay
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-    use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
-    use tearleads_client::repos::intents::{list_all_local_intents, upsert_local_intent};
-
-    use crate::host_bridge::HostStoragePort;
-    use crate::test_host::NativeCallbackHost;
-
-    fn make_ctr(id: &str, parent_id: &str, slot: &str, synced: bool, now: &str) -> ContainerRecord {
-        ContainerRecord {
-            id: id.to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: Some(parent_id.to_owned()),
-            metadata_document_id: Some(format!("meta-{id}")),
-            system_slot: Some(slot.to_owned()),
-            display_name: Some("Contacts".to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: false,
-            local_created_at: now.to_owned(),
-            local_updated_at: now.to_owned(),
-            server_created_at: synced.then(|| now.to_owned()),
-            server_updated_at: synced.then(|| now.to_owned()),
-        }
-    }
-
-    fn seed_slot_intent(
-        storage: &mut HostStoragePort<'_, NativeCallbackHost>,
-        id: &str,
-        parent_id: &str,
-        slot: &str,
+impl WasmSyncRuntime {
+    #[inline(never)]
+    pub(crate) fn finish_intent_replay_lane<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        op: &IntentReplayOpState,
+        followup: ReplayFollowup,
     ) {
-        let now = "2026-04-07T00:00:00.000Z";
-        upsert_container(storage, &make_ctr(id, parent_id, slot, false, now)).unwrap();
-        upsert_local_intent(
-            storage,
-            &LocalIntentRecord {
-                id: format!("intent-{id}"),
-                lane: LocalIntentLane::ContainerCreate,
-                intent_type: "container.create".to_owned(),
-                subject_id: id.to_owned(),
-                local_id: None,
-                target_container_id: parent_id.to_owned(),
-                source_container_id: None,
-                replace_linked_containers: false,
-                remote_container_id: None,
-                remote_metadata_document_id: None,
-                remote_metadata_access_state_hash: None,
-                sync_status: LocalIntentSyncStatus::Pending,
-                hold: LocalIntentHold::Held {
-                    kind: "slot_taken".to_owned(),
-                    since: now.to_owned(),
+        self.engine.settle_lane(&op.admitted_key, op.admitted_token);
+        let now_ms = host.now_ms();
+        match select_next_eligible_intent(self, host) {
+            Ok(SelectedIntent::Run(next)) if followup != ReplayFollowup::AwaitDocCrawl => {
+                if !(followup == ReplayFollowup::AdoptionRefused
+                    && self.defer_or_schedule_refused_adoption(Some(&next), now_ms))
+                {
+                    self.engine.request_local_intents_replay();
+                }
+            }
+            Ok(
+                SelectedIntent::RetryCooldown { retry_at_ms }
+                | SelectedIntent::WaitParentListing {
+                    cooldown_retry_at: Some(retry_at_ms),
+                    ..
                 },
-                failure_code: None,
-                last_error: None,
-                last_attempted_at: None,
-                created_at: now.to_owned(),
-                updated_at: now.to_owned(),
-            },
-        )
-        .unwrap();
+            ) => {
+                self.engine.request_local_intents_replay_after(retry_at_ms);
+            }
+            _ if followup == ReplayFollowup::AdoptionRefused => {
+                let _ = self.defer_or_schedule_refused_adoption(None, now_ms);
+            }
+            _ => {}
+        }
     }
 
-    #[test]
-    fn reconcile_slot_taken_blocks_duplicate_or_releases_transient_hold() {
-        let (host, _state) = crate::tests_mutations::setup_local_root();
-        let mut storage = HostStoragePort::new(&host);
-        let parent = "root-1";
-        let now = "2026-04-07T00:01:00.000Z";
-        seed_slot_intent(&mut storage, "local-free", parent, "contacts");
-        assert!(reconcile_slot_taken_intents_for_parent(
+    pub(crate) fn reset_retry_state_after_session_or_retry<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        manual_retry: bool,
+    ) -> Result<(), (&'static str, String)> {
+        let now_iso = crate::host_bridge::format_epoch_ms_iso(host.now_ms());
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        let woken = tearleads_client::repos::intent_ops::wake_two_factor_denied_intents(
             &mut storage,
-            parent,
-            now
-        ));
-        let all = list_all_local_intents(&mut storage, 64).unwrap();
-        let released = all.iter().find(|i| i.subject_id == "local-free").unwrap();
-        assert_eq!(released.sync_status, LocalIntentSyncStatus::Pending);
-        assert_eq!(released.hold, LocalIntentHold::None);
-
-        seed_slot_intent(&mut storage, "local-dup", parent, "contacts");
-        upsert_container(
-            &mut storage,
-            &make_ctr("remote-contacts", parent, "contacts", true, now),
+            &now_iso,
         )
-        .unwrap();
-        assert!(!reconcile_slot_taken_intents_for_parent(
-            &mut storage,
-            parent,
-            now
-        ));
-        let all2 = list_all_local_intents(&mut storage, 64).unwrap();
-        let blocked = all2.iter().find(|i| i.subject_id == "local-dup").unwrap();
-        assert_eq!(blocked.sync_status, LocalIntentSyncStatus::Blocked);
-        assert_eq!(blocked.failure_code.as_deref(), Some("system_slot_taken"));
-        assert_eq!(blocked.hold, LocalIntentHold::None);
+        .map_err(crate::cmd_errors::repo_err)?;
+        self.clear_adoption_retry_backoff();
+        self.engine.scheduler_mut().retry_failed_lanes_first();
+        self.engine.realtime_mut().clear_reconnect_backoff();
+        if manual_retry {
+            self.session_renewal
+                .apply(crate::session_renewal::SessionEvent::RetryNow);
+        }
+        if manual_retry || woken > 0 {
+            self.engine.request_local_intents_replay();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn clear_adoption_retry_backoff(&mut self) {
+        self.adoption_retry_state.clear();
+    }
+
+    pub(crate) fn adoption_retry_until_ms(&self, subject_id: &str) -> Option<u64> {
+        self.adoption_retry_state
+            .get(subject_id)
+            .map(|r| r.retry_at_ms)
+    }
+
+    pub(crate) fn record_adoption_retry_backoff(&mut self, subject_id: &str, now_ms: u64) -> u64 {
+        let prev = self
+            .adoption_retry_state
+            .get(subject_id)
+            .map_or(0_u8, |r| r.attempts);
+        let delay = (2_000_u64 << u32::from(prev.min(5))).min(60_000);
+        let retry_at_ms = now_ms.saturating_add(delay);
+        self.adoption_retry_state.insert(
+            subject_id.to_owned(),
+            crate::sync_runtime::AdoptionRetry {
+                attempts: prev.saturating_add(1).min(5),
+                retry_at_ms,
+            },
+        );
+        retry_at_ms
+    }
+
+    pub(crate) fn defer_adoption_retry_until(&mut self, subject_id: &str, min_retry_at_ms: u64) {
+        if let Some(entry) = self.adoption_retry_state.get_mut(subject_id) {
+            entry.retry_at_ms = entry.retry_at_ms.max(min_retry_at_ms);
+        }
+    }
+
+    pub(crate) fn earliest_adoption_retry_after(&self) -> Option<u64> {
+        self.adoption_retry_state
+            .values()
+            .map(|r| r.retry_at_ms)
+            .min()
+    }
+
+    pub(crate) fn clear_adoption_retry_for(&mut self, subject_id: &str) {
+        self.adoption_retry_state.remove(subject_id);
+    }
+
+    pub(crate) fn defer_or_schedule_refused_adoption(
+        &mut self,
+        next: Option<&ReplayWorkItem>,
+        now_ms: u64,
+    ) -> bool {
+        let min_retry = now_ms.saturating_add(2_000);
+        if let Some(work) = next {
+            let Some(next_id) = self.adoption_retry_subject_id(work) else {
+                return false;
+            };
+            self.defer_adoption_retry_until(&next_id, min_retry);
+        }
+        let wakeup = self
+            .earliest_adoption_retry_after()
+            .unwrap_or(min_retry)
+            .max(min_retry);
+        self.engine.request_local_intents_replay_after(wakeup);
+        true
+    }
+
+    pub(crate) fn adoption_retry_subject_id(&self, work: &ReplayWorkItem) -> Option<String> {
+        match work {
+            ReplayWorkItem::Intent(i)
+                if i.lane == LocalIntentLane::ContainerCreate
+                    && self.adoption_retry_state.contains_key(&i.subject_id) =>
+            {
+                Some(i.subject_id.clone())
+            }
+            _ => None,
+        }
     }
 }

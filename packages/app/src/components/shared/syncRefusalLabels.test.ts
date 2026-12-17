@@ -11,6 +11,7 @@ const ALL_REFUSAL_CODES: Readonly<Record<SyncRefusalCode, true>> = {
   awaiting_parent_listing: true,
   billing_paused: true,
   carried_rekey_limit_reached: true,
+  container_cycle: true,
   destination_deleted: true,
   foreign_container_create: true,
   foreign_document_create: true,

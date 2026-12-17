@@ -66,26 +66,25 @@ pub(crate) fn init_sync_runtime_core(
     state.sync.insert(runtime)
 }
 
-pub(crate) fn set_sync_session_core(
-    state: &mut WasmEngineState,
+pub(crate) fn set_sync_session_core<'a, H: EngineHostCallbacks>(
+    host: &H,
+    state: &'a mut WasmEngineState,
     mut session: SessionContext,
-) -> Result<&WasmSyncRuntime, (&'static str, String)> {
+) -> Result<&'a WasmSyncRuntime, (&'static str, String)> {
     let runtime = state.require_sync_mut()?;
-    if session.login_ws_ticket.is_none() {
-        let matches = runtime
+    if session.login_ws_ticket.is_none()
+        && runtime
             .pending_login_ws_ticket
             .as_ref()
-            .is_some_and(|(uid, tok, _)| uid == &session.user_id && tok == &session.token);
-        if matches {
-            session.login_ws_ticket = runtime
-                .pending_login_ws_ticket
-                .take()
-                .map(|(_, _, ticket)| ticket);
-        }
+            .is_some_and(|(uid, tok, _)| uid == &session.user_id && tok == &session.token)
+    {
+        session.login_ws_ticket = runtime
+            .pending_login_ws_ticket
+            .take()
+            .map(|(_, _, ticket)| ticket);
     }
     runtime.set_session(session)?;
-    runtime.engine.scheduler_mut().retry_failed_lanes_first();
-    runtime.engine.realtime_mut().clear_reconnect_backoff();
+    runtime.reset_retry_state_after_session_or_retry(host, false)?;
     Ok(runtime)
 }
 
@@ -107,11 +106,7 @@ pub(crate) fn request_crawl_core<'a, H: EngineHostCallbacks>(
         runtime.request_container_document_crawl_recovery(host, cid);
     } else {
         if reset_backoff && parent_id.is_none() {
-            runtime.engine.scheduler_mut().retry_failed_lanes_first();
-            runtime.engine.realtime_mut().clear_reconnect_backoff();
-            runtime
-                .session_renewal
-                .apply(crate::session_renewal::SessionEvent::RetryNow);
+            runtime.reset_retry_state_after_session_or_retry(host, true)?;
         } else {
             let key = match parent_id.as_deref() {
                 None => "struct:parent:root".to_owned(),

@@ -22,7 +22,7 @@ pub use super::local_root_reconcile_fold::{
 
 const MAX_CREATE_LINEAGE_STEPS: usize = 2048;
 
-fn collect_projection_bundles_by_hash(
+pub(crate) fn collect_projection_bundles_by_hash(
     projection: &Value,
 ) -> tearleads_core::canonical::StringMap<&Value> {
     let mut by_hash = tearleads_core::canonical::StringMap::new();
@@ -50,11 +50,11 @@ fn collect_projection_bundles_by_hash(
     by_hash
 }
 
-fn trace_create_manifest_signer(
-    head: &Value,
-    bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
+pub(crate) fn trace_create_manifest_bundle<'a>(
+    head: &'a Value,
+    bundles_by_hash: &tearleads_core::canonical::StringMap<&'a Value>,
     expected_container_id: &str,
-) -> Result<String, SyncError> {
+) -> Result<&'a Value, SyncError> {
     let mut current = head;
     let mut visited: BTreeSet<String> = BTreeSet::new();
     for _ in 0..MAX_CREATE_LINEAGE_STEPS {
@@ -92,9 +92,12 @@ fn trace_create_manifest_signer(
                         .to_owned(),
                 ));
             }
-            return signer_user.map(str::to_owned).ok_or_else(|| {
-                SyncError::crypto("container.create manifest missing signerUserId")
-            });
+            if signer_user.is_none() {
+                return Err(SyncError::crypto(
+                    "container.create manifest missing signerUserId",
+                ));
+            }
+            return Ok(current);
         };
         current = bundles_by_hash.get(prev_hash).copied().ok_or_else(|| {
             SyncError::Crypto(format!(
@@ -105,6 +108,44 @@ fn trace_create_manifest_signer(
     Err(SyncError::crypto(
         "container manifest lineage exceeded maximum steps",
     ))
+}
+
+fn trace_create_manifest_signer(
+    head: &Value,
+    bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
+    expected_container_id: &str,
+) -> Result<String, SyncError> {
+    let birth = trace_create_manifest_bundle(head, bundles_by_hash, expected_container_id)?;
+    birth
+        .get("event")
+        .and_then(|e| e.get("event").or(Some(e)))
+        .and_then(|ev| ev.get("signerUserId"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| SyncError::crypto("container.create manifest missing signerUserId"))
+}
+
+fn validate_root_bundle_state(
+    root_bundle: &Value,
+    expected_root_id: &str,
+    expected_org_id: &str,
+    err_msg: &'static str,
+) -> Result<(), SyncError> {
+    let state = root_bundle
+        .get("state")
+        .ok_or_else(|| SyncError::crypto("root projection bundle missing state"))?;
+    if state.get("containerId").and_then(Value::as_str) != Some(expected_root_id)
+        || state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id)
+        || state
+            .get("parentContainerId")
+            .and_then(Value::as_str)
+            .is_some()
+        || state.get("systemSlot").and_then(Value::as_str).is_some()
+    {
+        return Err(SyncError::crypto(err_msg));
+    }
+    Ok(())
 }
 
 /// Validates that an already-verified `ContainerWriterProjection` describes the
@@ -129,21 +170,12 @@ pub fn verify_root_reconciliation_target(
             "root reconciliation target must have path length 1",
         ));
     };
-    let state = root_bundle
-        .get("state")
-        .ok_or_else(|| SyncError::crypto("root projection bundle missing state"))?;
-    if state.get("containerId").and_then(Value::as_str) != Some(expected_root_id)
-        || state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id)
-        || state
-            .get("parentContainerId")
-            .and_then(Value::as_str)
-            .is_some()
-        || state.get("systemSlot").and_then(Value::as_str).is_some()
-    {
-        return Err(SyncError::crypto(
-            "root reconciliation target identity or topology mismatch",
-        ));
-    }
+    validate_root_bundle_state(
+        root_bundle,
+        expected_root_id,
+        expected_org_id,
+        "root reconciliation target identity or topology mismatch",
+    )?;
     let bundles_by_hash = collect_projection_bundles_by_hash(projection);
     let create_signer =
         trace_create_manifest_signer(root_bundle, &bundles_by_hash, expected_root_id)?;
@@ -186,27 +218,15 @@ pub fn verify_system_reconciliation_target(
             "system reconciliation target must have path length 2",
         ));
     };
-    let root_state = root_bundle
-        .get("state")
-        .ok_or_else(|| SyncError::crypto("system root bundle missing state"))?;
+    validate_root_bundle_state(
+        root_bundle,
+        expected_root_id,
+        expected_org_id,
+        "system reconciliation ancestor root identity or topology mismatch",
+    )?;
     let leaf_state = leaf_bundle
         .get("state")
         .ok_or_else(|| SyncError::crypto("system leaf bundle missing state"))?;
-    if root_state.get("containerId").and_then(Value::as_str) != Some(expected_root_id)
-        || root_state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id)
-        || root_state
-            .get("parentContainerId")
-            .and_then(Value::as_str)
-            .is_some()
-        || root_state
-            .get("systemSlot")
-            .and_then(Value::as_str)
-            .is_some()
-    {
-        return Err(SyncError::crypto(
-            "system reconciliation ancestor root identity or topology mismatch",
-        ));
-    }
     if leaf_state.get("containerId").and_then(Value::as_str) != Some(expected_container_id)
         || leaf_state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id)
         || leaf_state.get("parentContainerId").and_then(Value::as_str) != Some(expected_root_id)

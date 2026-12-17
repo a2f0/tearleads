@@ -78,7 +78,8 @@ pub(crate) fn cmd_sync_init(
     Ok(rt.status_json(&[]))
 }
 
-pub(crate) fn cmd_sync_set_session(
+pub(crate) fn cmd_sync_set_session<H: EngineHostCallbacks>(
+    host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
@@ -93,6 +94,7 @@ pub(crate) fn cmd_sync_set_session(
         }),
     };
     let rt = crate::proto_sync::set_sync_session_core(
+        host,
         state,
         SessionContext {
             user_id,

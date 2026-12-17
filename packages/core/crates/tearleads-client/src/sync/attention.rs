@@ -41,7 +41,7 @@ impl SyncAttentionCategory {
     }
 }
 
-/// Closed 25-code sync refusal taxonomy shared across SDK, persistence, and UI.
+/// Closed 26-code sync refusal taxonomy shared across SDK, persistence, and UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SyncRefusalCode {
     /// Waiting for parent container listing.
@@ -69,6 +69,8 @@ pub enum SyncRefusalCode {
     RequestTooLarge,
     /// Container nesting path exceeded depth limit.
     PathTooDeep,
+    /// Folder move would create a container hierarchy cycle.
+    ContainerCycle,
     /// Carried container rekey limit reached.
     CarriedRekeyLimitReached,
     /// Target container deleted.
@@ -115,6 +117,7 @@ impl SyncRefusalCode {
             "remotely_purged" => Some(Self::RemotelyPurged),
             "request_too_large" => Some(Self::RequestTooLarge),
             "path_too_deep" => Some(Self::PathTooDeep),
+            "container_cycle" => Some(Self::ContainerCycle),
             "carried_rekey_limit_reached" => Some(Self::CarriedRekeyLimitReached),
             "destination_deleted" => Some(Self::DestinationDeleted),
             "key_epoch_limit" => Some(Self::KeyEpochLimit),
@@ -149,6 +152,7 @@ impl SyncRefusalCode {
             Self::RemotelyPurged => "remotely_purged",
             Self::RequestTooLarge => "request_too_large",
             Self::PathTooDeep => "path_too_deep",
+            Self::ContainerCycle => "container_cycle",
             Self::CarriedRekeyLimitReached => "carried_rekey_limit_reached",
             Self::DestinationDeleted => "destination_deleted",
             Self::KeyEpochLimit => "key_epoch_limit",
@@ -182,6 +186,7 @@ impl SyncRefusalCode {
             | Self::RemotelyPurged => SyncAttentionCategory::AccessLost,
             Self::RequestTooLarge
             | Self::PathTooDeep
+            | Self::ContainerCycle
             | Self::CarriedRekeyLimitReached
             | Self::DestinationDeleted
             | Self::KeyEpochLimit => SyncAttentionCategory::LimitExceeded,
@@ -247,6 +252,7 @@ pub fn classify_sync_submit_refusal(
     match code {
         Some("document_sync_request_too_large") => return SyncRefusalCode::RequestTooLarge,
         Some("container_path_too_deep") => return SyncRefusalCode::PathTooDeep,
+        Some("container_cycle") => return SyncRefusalCode::ContainerCycle,
         Some("container_carried_rekey_limit_reached") => {
             return SyncRefusalCode::CarriedRekeyLimitReached;
         }
@@ -321,6 +327,14 @@ mod tests {
         assert_eq!(
             classify_sync_submit_refusal(Some(400), None, "hit MAX_CONTAINER_KEY_EPOCH bound"),
             SyncRefusalCode::KeyEpochLimit
+        );
+        assert_eq!(
+            SyncRefusalCode::parse("container_cycle"),
+            Some(SyncRefusalCode::ContainerCycle)
+        );
+        assert_eq!(
+            classify_sync_submit_refusal(Some(409), Some("container_cycle"), ""),
+            SyncRefusalCode::ContainerCycle
         );
         assert_eq!(
             SyncRefusalCode::parse("foreign_document_create"),

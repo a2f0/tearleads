@@ -291,13 +291,8 @@ impl SyncLaneScheduler {
         }
     }
 
-    /// Evaluates `select_coordinator_lane` and admits at most one runnable lane
-    /// respecting `StructuralBarrier`, `BoundedWorkers` (`<= 4`), `ExclusiveLane`,
-    /// and fairness ordering.
-    pub fn admit_next(&mut self, now_ms: u64) -> Option<AdmittedLane> {
-        self.expire_timers(now_ms);
-        let inputs: Vec<CoordinatorLaneInput> = self
-            .lanes
+    fn lane_inputs(&self) -> Vec<CoordinatorLaneInput> {
+        self.lanes
             .iter()
             .map(|(key, lane)| CoordinatorLaneInput {
                 key: key.clone(),
@@ -310,7 +305,15 @@ impl SyncLaneScheduler {
                 registration_index: lane.registration_index,
                 is_active_worker: lane.is_running(),
             })
-            .collect();
+            .collect()
+    }
+
+    /// Evaluates `select_coordinator_lane` and admits at most one runnable lane
+    /// respecting `StructuralBarrier`, `BoundedWorkers` (`<= 4`), `ExclusiveLane`,
+    /// and fairness ordering.
+    pub fn admit_next(&mut self, now_ms: u64) -> Option<AdmittedLane> {
+        self.expire_timers(now_ms);
+        let inputs = self.lane_inputs();
         #[allow(clippy::cast_precision_loss)]
         let sel = select_coordinator_lane(&inputs, now_ms as f64, self.disposed);
         let admitted_key = sel.admitted_lane_key?;
@@ -414,21 +417,7 @@ impl SyncLaneScheduler {
     /// Returns `true` when at least one lane is runnable at `now_ms`.
     #[must_use]
     pub fn has_runnable_work(&self, now_ms: u64) -> bool {
-        let inputs: Vec<CoordinatorLaneInput> = self
-            .lanes
-            .iter()
-            .map(|(key, lane)| CoordinatorLaneInput {
-                key: key.clone(),
-                phase: lane.kind.phase(),
-                pump_driven: true,
-                run: lane.run,
-                request: lane.request,
-                priority: lane.priority,
-                last_run_order: lane.last_run_order,
-                registration_index: lane.registration_index,
-                is_active_worker: lane.is_running(),
-            })
-            .collect();
+        let inputs = self.lane_inputs();
         #[allow(clippy::cast_precision_loss)]
         select_coordinator_lane(&inputs, now_ms as f64, self.disposed).has_runnable_work
     }
@@ -438,7 +427,20 @@ impl SyncLaneScheduler {
     pub fn next_wakeup_ms(&self) -> Option<u64> {
         self.lanes
             .values()
-            .filter_map(|lane| lane.backoff_until_ms)
+            .filter_map(|lane| {
+                let delayed = match lane.request {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    SyncLaneRequest::Delayed { not_before_at_ms } if not_before_at_ms >= 0.0 => {
+                        Some(not_before_at_ms as u64)
+                    }
+                    _ => None,
+                };
+                match (lane.backoff_until_ms, delayed) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) | (None, Some(a)) => Some(a),
+                    (None, None) => None,
+                }
+            })
             .min()
     }
 

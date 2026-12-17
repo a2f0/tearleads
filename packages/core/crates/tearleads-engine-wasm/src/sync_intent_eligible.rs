@@ -4,9 +4,12 @@
 use serde_json::Value;
 use tearleads_client::backup::table::parse_iso_timestamp_ms;
 use tearleads_client::ports::{HttpMethod, HttpRequest, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::containers::{get_container, list_all_containers};
+use tearleads_client::repos::containers::{
+    TombstoneReason, get_container, get_container_tombstone, list_all_containers,
+};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::record_document_create_target;
+use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status_bounded,
@@ -22,26 +25,59 @@ use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) enum SelectedIntent {
     Run(Box<ReplayWorkItem>),
-    WaitParentListing { parent_id: String },
+    WaitParentListing {
+        parent_id: String,
+        cooldown_retry_at: Option<u64>,
+    },
+    RetryCooldown {
+        retry_at_ms: u64,
+    },
     None,
 }
 
-fn select_create_intent<S: StoragePort + ?Sized>(
-    engine: &SyncEngine,
+/// Returns `true` when `container_id` still owns an unsynced `container.create`
+/// intent (`sync_status <> 'synced'`), so child creates, moves, placements,
+/// document creates, and metadata syncs hold off until adoption verifies the
+/// folder (`ContainerCreateAdoption.tla::NoWriteIntoUnadoptedFolder`).
+pub(crate) fn has_unsynced_container_create_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
+    container_id: &str,
+) -> Result<bool, SyncError> {
+    Ok(
+        get_local_intent(storage, LocalIntentLane::ContainerCreate, container_id)?
+            .is_some_and(|i| !matches!(i.sync_status, LocalIntentSyncStatus::Synced)),
+    )
+}
+
+fn select_create_intent<S: StoragePort + ?Sized>(
+    runtime: &WasmSyncRuntime,
+    storage: &mut S,
+    now_ms: u64,
     waiting_parent: &mut Option<String>,
+    cooldown_retry_at: &mut Option<u64>,
+    expired_retry: &mut Option<LocalIntentRecord>,
 ) -> Result<Option<LocalIntentRecord>, SyncError> {
+    let engine = &runtime.engine;
     for intent in list_local_intents_by_lane_status_bounded(
         storage,
         LocalIntentLane::ContainerCreate,
         LocalIntentSyncStatus::Pending,
         MAX_INTENT_SCAN,
     )? {
-        if let Some(ctr) = get_container(storage, &intent.subject_id)?
-            && engine.is_organization_sync_blocked(&ctr.organization_id)
+        let subject_hydrated = if let Some(ctr) = get_container(storage, &intent.subject_id)? {
+            if engine.is_organization_sync_blocked(&ctr.organization_id) {
+                continue;
+            }
+            ctr.server_created_at.is_some()
+        } else if get_container_tombstone(storage, &intent.subject_id)?
+            .is_some_and(|t| !t.cleared && t.reason == TombstoneReason::AccessRevoked)
         {
+            // LocalWorkSurvives: preserve pending creates quarantined under an
+            // AccessRevoked fence (e.g. ancestor revocation) without spinning.
             continue;
-        }
+        } else {
+            false
+        };
         match &intent.hold {
             LocalIntentHold::Held { kind, .. }
                 if kind == "slot_taken" || kind == "path_too_deep" =>
@@ -78,9 +114,20 @@ fn select_create_intent<S: StoragePort + ?Sized>(
             }
             _ => {}
         }
-        if get_container(storage, &intent.target_container_id)?
-            .is_some_and(|p| p.server_created_at.is_none())
+        if !subject_hydrated
+            && (get_container(storage, &intent.target_container_id)?
+                .is_some_and(|p| p.server_created_at.is_none())
+                || has_unsynced_container_create_intent(storage, &intent.target_container_id)?)
         {
+            continue;
+        }
+        if let Some(retry_after_ms) = runtime.adoption_retry_until_ms(&intent.subject_id) {
+            if now_ms < retry_after_ms {
+                *cooldown_retry_at =
+                    Some(cooldown_retry_at.map_or(retry_after_ms, |prev| prev.min(retry_after_ms)));
+            } else if expired_retry.is_none() {
+                *expired_retry = Some(intent);
+            }
             continue;
         }
         return Ok(Some(intent));
@@ -213,13 +260,20 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
 ) -> Result<SelectedIntent, SyncError> {
     let engine = &runtime.engine;
     let mut storage = HostStoragePort::new(host);
-    let mut waiting_parent: Option<String> = None;
+    let (mut waiting_parent, mut cooldown_retry_at, mut expired_create_retry) = (None, None, None);
 
     if let Some(reconcile) = select_local_container_reconciliation(runtime, &mut storage)? {
         return Ok(SelectedIntent::Run(Box::new(reconcile)));
     }
 
-    if let Some(intent) = select_create_intent(engine, &mut storage, &mut waiting_parent)? {
+    if let Some(intent) = select_create_intent(
+        runtime,
+        &mut storage,
+        host.now_ms(),
+        &mut waiting_parent,
+        &mut cooldown_retry_at,
+        &mut expired_create_retry,
+    )? {
         return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
             Box::new(intent),
         ))));
@@ -233,6 +287,11 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         if let Some(ctr) = get_container(&mut storage, &intent.subject_id)?
             && (engine.is_organization_sync_blocked(&ctr.organization_id)
                 || ctr.server_created_at.is_none())
+        {
+            continue;
+        }
+        if has_unsynced_container_create_intent(&mut storage, &intent.subject_id)?
+            || has_unsynced_container_create_intent(&mut storage, &intent.target_container_id)?
         {
             continue;
         }
@@ -257,6 +316,9 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         {
             continue;
         }
+        if has_unsynced_container_create_intent(&mut storage, &intent.target_container_id)? {
+            continue;
+        }
         let targets = list_intent_link_targets(&mut storage, std::slice::from_ref(&intent.id))?
             .remove(&intent.id)
             .unwrap_or_default();
@@ -265,8 +327,9 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
             if matches!(
                 t.operation,
                 IntentLinkOperation::Link | IntentLinkOperation::Keep
-            ) && get_container(&mut storage, &t.container_id)?
+            ) && (get_container(&mut storage, &t.container_id)?
                 .is_some_and(|c| c.server_created_at.is_none())
+                || has_unsynced_container_create_intent(&mut storage, &t.container_id)?)
             {
                 blocked_local = true;
                 break;
@@ -281,9 +344,21 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     if let Some(work) = select_local_document_create(engine, &mut storage)? {
         return Ok(SelectedIntent::Run(Box::new(work)));
     }
-    Ok(waiting_parent.map_or(SelectedIntent::None, |parent_id| {
-        SelectedIntent::WaitParentListing { parent_id }
-    }))
+    if let Some(retry_intent) = expired_create_retry {
+        return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
+            Box::new(retry_intent),
+        ))));
+    }
+    if let Some(parent_id) = waiting_parent {
+        return Ok(SelectedIntent::WaitParentListing {
+            parent_id,
+            cooldown_retry_at,
+        });
+    }
+    if let Some(retry_at_ms) = cooldown_retry_at {
+        return Ok(SelectedIntent::RetryCooldown { retry_at_ms });
+    }
+    Ok(SelectedIntent::None)
 }
 
 pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
@@ -324,6 +399,7 @@ pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
         };
         if ctr.server_created_at.is_none()
             || engine.is_organization_sync_blocked(&ctr.organization_id)
+            || has_unsynced_container_create_intent(storage, container_id)?
         {
             continue;
         }

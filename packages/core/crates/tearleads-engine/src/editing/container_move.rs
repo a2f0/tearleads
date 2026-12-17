@@ -10,6 +10,7 @@ use tearleads_client::repos::containers::{ContainerRecord, get_container, list_a
 use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas,
     delete_local_intent_by_lane_subject, discard_blocked_local_container_create, get_local_intent,
+    new_container_move_intent, retarget_unsynced_container_create_in_tx,
 };
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
@@ -94,6 +95,7 @@ pub(super) fn build_create_intent(
 struct PersistMoveSpec<'a> {
     container_id: &'a str,
     old_parent_id: &'a str,
+    old_parent_is_remote: bool,
     target_parent_id: &'a str,
     is_local_only: bool,
     target_is_local_only: bool,
@@ -119,6 +121,11 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
             if let Some(mut create_intent) =
                 get_local_intent(tx, LocalIntentLane::ContainerCreate, spec.container_id)?
             {
+                if spec.old_parent_is_remote {
+                    let _ = create_intent
+                        .source_container_id
+                        .get_or_insert_with(|| spec.old_parent_id.to_owned());
+                }
                 create_intent.id = spec.next_intent_id;
                 spec.target_parent_id
                     .clone_into(&mut create_intent.target_container_id);
@@ -138,6 +145,12 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
             .as_ref()
             .and_then(|m| m.source_container_id.clone())
             .unwrap_or_else(|| spec.old_parent_id.to_owned());
+        retarget_unsynced_container_create_in_tx(
+            tx,
+            spec.container_id,
+            spec.target_parent_id,
+            spec.now_iso,
+        )?;
         if original_source == spec.target_parent_id {
             let _ = delete_local_intent_by_lane_subject(
                 tx,
@@ -146,30 +159,15 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
             )?;
             return Ok(false);
         }
-        let move_intent = LocalIntentRecord {
-            id: spec.next_intent_id,
-            lane: LocalIntentLane::ContainerMove,
-            intent_type: "container.move".to_owned(),
-            subject_id: spec.container_id.to_owned(),
-            local_id: None,
-            target_container_id: spec.target_parent_id.to_owned(),
-            source_container_id: Some(original_source),
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
-            sync_status: if spec.target_is_local_only {
-                LocalIntentSyncStatus::Blocked
-            } else {
-                LocalIntentSyncStatus::Pending
-            },
-            hold: LocalIntentHold::None,
-            failure_code: None,
-            last_error: None,
-            last_attempted_at: None,
-            created_at: existing_move.map_or_else(|| spec.now_iso.to_owned(), |m| m.created_at),
-            updated_at: spec.now_iso.to_owned(),
-        };
+        let move_intent = new_container_move_intent(
+            spec.next_intent_id,
+            spec.container_id,
+            spec.target_parent_id,
+            original_source,
+            spec.target_is_local_only,
+            existing_move.map_or_else(|| spec.now_iso.to_owned(), |m| m.created_at),
+            spec.now_iso,
+        );
         upsert_local_intent(tx, &move_intent)?;
         Ok(true)
     })?)
@@ -242,11 +240,15 @@ pub fn move_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         )));
     }
 
+    let old_parent_is_remote = by_id
+        .get(old_parent_id)
+        .is_some_and(|parent| parent.server_created_at.is_some());
     let intent_enqueued = persist_container_move_savepoint(
         storage,
         PersistMoveSpec {
             container_id,
             old_parent_id,
+            old_parent_is_remote,
             target_parent_id,
             is_local_only: container.server_created_at.is_none(),
             target_is_local_only: target_parent.server_created_at.is_none(),

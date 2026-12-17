@@ -435,6 +435,7 @@ impl WasmSyncRuntime {
                 }
             }
         }
+        self.clear_adoption_retry_for(&cid);
         self.request_document_lane_crawl(cid);
         self.engine.scheduler_mut().clear_backoff(
             &tearleads_engine::sync::coordinator_lanes::SyncLaneKind::LocalIntents.key(),

@@ -22,7 +22,8 @@ use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, call_cmd, call_ok, deliver_http_json, find_http_effect,
+    LiveActor, build_doc_projection_fixture, call_cmd, call_ok, deliver_http_json,
+    find_http_effect, install_credentials_with_foreign_signer,
 };
 use crate::tests_mutations::{ROOT_ID, upsert_root};
 
@@ -215,14 +216,7 @@ pub(crate) fn wrap_container_projection_batch(fixture: &Value, cid: &str) -> Val
 fn container_create_adoption_refuses_foreign_signer() {
     let (host, mut state, actor) = setup_authed_engine(false);
     let foreign = LiveActor::new(99, ORG_ID, "foreign-user-1", "foreign-dev-1");
-    let mut creds = actor.credentials_json(RUNTIME_SEED);
-    creds["signerPublicKeys"] = json!([{
-        "userId": foreign.author.signer_user_id,
-        "deviceId": foreign.author.signer_device_id,
-        "keyFingerprint": foreign.signer_fp,
-        "publicKeyBase64": encode_canonical_base64(&foreign.author.signer_public_key),
-    }]);
-    let _ = call_ok(&host, &mut state, "syncInstallCredentials", &creds);
+    install_credentials_with_foreign_signer(&host, &mut state, &actor, &foreign, RUNTIME_SEED);
     upsert_root(&host, &mut state);
     let root_proj_fixture = build_doc_projection_fixture(
         &host,

@@ -114,6 +114,7 @@ pub(crate) struct IntentReplayOpState {
     pub(crate) initial_held_citations: Box<HeldProjectionCitations>,
     pub(crate) initial_doc_projection_cache: Option<(String, Option<Value>)>,
     pub(crate) initial_cache_eviction_epoch: u64,
+    pub(crate) initial_create_adopt_hydrated: bool,
 }
 
 /// Closed state of the single in-flight async HTTP operation driven by JS `fetch`.

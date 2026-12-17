@@ -84,6 +84,20 @@ impl WasmSyncRuntime {
         {
             self.engine.request_attachment_sync(local_id, document_id);
         }
+        if cold_start {
+            let now_iso = crate::host_bridge::format_epoch_ms_iso(host.now_ms());
+            if let Err(err) =
+                tearleads_client::repos::intent_ops::wake_hydrated_parked_container_creates_on_startup(
+                    &mut storage,
+                    &now_iso,
+                )
+            {
+                self.engine.record_lane_failure(
+                    "local_intents:startup_wake",
+                    &tearleads_engine::sync::SyncError::from(err),
+                );
+            }
+        }
         self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, cold_start);
         if self.online
             && !self.engine.realtime().is_acknowledged()
@@ -115,6 +129,15 @@ impl WasmSyncRuntime {
         {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
+            self.engine.settle_lane(&admitted.key, admitted.token);
+            return Ok(LaneStartOutcome::Settled);
+        }
+        if crate::sync_intent_eligible::has_unsynced_container_create_intent(
+            &mut storage,
+            container_id,
+        )
+        .map_err(crate::cmd_errors::sync_err)?
+        {
             self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }

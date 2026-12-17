@@ -38,6 +38,7 @@ const REFUSAL_REASON_LABELS: Record<SyncRefusalCode, string | null> = {
   billing_paused: EXPLORER_LABELS.writeQueueRefusalBillingPaused,
   carried_rekey_limit_reached:
     EXPLORER_LABELS.writeQueueRefusalCarriedRekeyLimitReached,
+  container_cycle: EXPLORER_LABELS.writeQueueEntryReasonContainerCycle,
   destination_deleted: EXPLORER_LABELS.writeQueueRefusalDestinationDeleted,
   foreign_container_create:
     EXPLORER_LABELS.writeQueueRefusalForeignContainerCreate,
@@ -367,6 +368,7 @@ export interface WriteQueueEntryCapabilities {
 }
 
 const NON_RETRYABLE_REFUSALS: ReadonlySet<SyncRefusalCode> = new Set([
+  "foreign_container_create",
   "foreign_document_create",
   "remotely_purged",
 ]);
@@ -438,7 +440,9 @@ export function resolveWriteQueueEntryCapabilities(params: {
     canCancelDocumentMove:
       isDocument && hasTerminalOrRefusedMoveOperation(item),
     canDiscardBlockedContainerCreate:
-      isContainer && item.remoteId === null && hasTerminalCreateFailure(item),
+      isContainer &&
+      (item.remoteId === null || codes.has("foreign_container_create")) &&
+      hasTerminalCreateFailure(item),
     canDiscardLocalCopy:
       isDocument &&
       (item.containerId === null ||
@@ -452,9 +456,17 @@ export function resolveWriteQueueEntryCapabilities(params: {
       item.operations.some((op) => op.kind !== "revalidation"),
     canEnableTwoFactor: codes.has("two_factor_required"),
     canOpenBilling: billingBlocked || codes.has("billing_paused"),
-    canRetry: !Array.from(codes).some((code) =>
-      NON_RETRYABLE_REFUSALS.has(code),
-    ),
+    canRetry:
+      !Array.from(codes).some((code) => NON_RETRYABLE_REFUSALS.has(code)) &&
+      !(
+        isContainer &&
+        item.operations.some(
+          (op) =>
+            op.kind === "create" &&
+            op.status === "blocked" &&
+            op.refusalCode === "revalidation_refused",
+        )
+      ),
     canSaveCopy: isRecoveryDocument,
   };
 }

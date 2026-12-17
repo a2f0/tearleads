@@ -240,12 +240,34 @@ pub(crate) fn classify_parkable_intent_http_error<'a>(
     denied_code: &'a str,
 ) -> Option<(LocalIntentSyncStatus, &'a str)> {
     match err {
-        SyncError::HttpStatus { status: 403, .. } | SyncError::TwoFactorRequired { .. } => {
+        SyncError::TwoFactorRequired { .. } => {
+            Some((LocalIntentSyncStatus::Denied, "two_factor_required"))
+        }
+        SyncError::HttpStatus {
+            status: 403,
+            code: Some(code),
+            ..
+        } if code == "organization_two_factor_required" => {
+            Some((LocalIntentSyncStatus::Denied, "two_factor_required"))
+        }
+        SyncError::HttpStatus { status: 403, .. } => {
             Some((LocalIntentSyncStatus::Denied, denied_code))
         }
-        SyncError::HttpStatus { status: 404, .. } => {
-            Some((LocalIntentSyncStatus::Unavailable, "container_not_found"))
+        SyncError::HttpStatus {
+            status: 404,
+            code: Some(code),
+            ..
+        } if matches!(
+            code.as_str(),
+            "container_not_found" | "container_unavailable"
+        ) =>
+        {
+            Some((LocalIntentSyncStatus::Unavailable, "destination_deleted"))
         }
+        SyncError::HttpStatus { status: 404, .. } => Some((
+            LocalIntentSyncStatus::Unavailable,
+            "remote_not_found_uncoded",
+        )),
         SyncError::HttpStatus {
             status: 400 | 409 | 422,
             ..

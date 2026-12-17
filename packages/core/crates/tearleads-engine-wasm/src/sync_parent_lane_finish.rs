@@ -35,6 +35,9 @@ impl WasmSyncRuntime {
         if !outcome.hydrated_container_ids.is_empty() {
             self.engine.replay_parked_lanes();
         }
+        if outcome.woken_create_intents {
+            self.engine.request_local_intents_replay();
+        }
         let remaining_child_crawls: Vec<String> = outcome
             .child_crawl_container_ids
             .iter()
@@ -68,6 +71,9 @@ impl WasmSyncRuntime {
             let mut slice_keys = vec!["containers".to_owned(), "explorer".to_owned()];
             if has_doc_updates {
                 slice_keys.push("documents".to_owned());
+            }
+            if !outcome.tombstoned_container_ids.is_empty() || outcome.woken_create_intents {
+                slice_keys.push("sync-queues".to_owned());
             }
             effects.push(HostEffect::InvalidateSlices { slice_keys });
         }
@@ -433,6 +439,11 @@ impl WasmSyncRuntime {
         let mut slice_keys = vec!["containers".to_owned(), "explorer".to_owned()];
         if lane.entry.outcome.access_changed || lane.entry.outcome.updated_document_count > 0 {
             slice_keys.push("documents".to_owned());
+        }
+        if !lane.entry.outcome.tombstoned_container_ids.is_empty()
+            || lane.entry.outcome.woken_create_intents
+        {
+            slice_keys.push("sync-queues".to_owned());
         }
         effects.push(HostEffect::InvalidateSlices { slice_keys });
         self.on_parent_lane_completed(host, lane, now_ms);

@@ -236,8 +236,8 @@ pub fn is_request_due(request: SyncLaneRequest, now_ms: f64) -> bool {
     }
 }
 
-const fn is_requested_lane_available(lane: &CoordinatorLaneInput) -> bool {
-    lane.pump_driven && has_pending_request(lane.request) && !owns_live_run(lane.run)
+fn is_requested_lane_available(lane: &CoordinatorLaneInput, now_ms: f64) -> bool {
+    lane.pump_driven && is_request_due(lane.request, now_ms) && !owns_live_run(lane.run)
 }
 
 fn can_start_requested_lane(lane: &CoordinatorLaneInput, now_ms: f64) -> bool {
@@ -272,9 +272,9 @@ pub fn select_coordinator_lane(
     now_ms: f64,
     disposed: bool,
 ) -> CoordinatorSelection {
-    let structural_available = lanes
-        .iter()
-        .any(|lane| lane.phase == SyncLanePhase::Structural && is_requested_lane_available(lane));
+    let structural_available = lanes.iter().any(|lane| {
+        lane.phase == SyncLanePhase::Structural && is_requested_lane_available(lane, now_ms)
+    });
 
     let has_runnable_work = !disposed
         && lanes.iter().any(|lane| {
@@ -285,7 +285,7 @@ pub fn select_coordinator_lane(
     let structural_pending = lanes.iter().any(|lane| {
         lane.phase == SyncLanePhase::Structural
             && ((lane.pump_driven && matches!(lane.run, SyncLaneRun::Running { .. }))
-                || is_requested_lane_available(lane))
+                || is_requested_lane_available(lane, now_ms))
     });
 
     if disposed {
@@ -462,5 +462,27 @@ mod tests {
         p_huge.priority = 1e10;
         let sel4 = select_coordinator_lane(&[p_half, p_zero, p_huge], 100.0, false);
         assert_eq!(sel4.admitted_lane_key.as_deref(), Some("p-zero"));
+    }
+
+    #[test]
+    fn delayed_structural_lane_does_not_block_document_lanes_until_due() {
+        let mut structural = lane("struct:local_intents", SyncLanePhase::Structural, 0);
+        structural.request = SyncLaneRequest::Delayed {
+            not_before_at_ms: 500.0,
+        };
+        let doc = lane("doc:d1", SyncLanePhase::Document, 1);
+
+        let before = select_coordinator_lane(&[structural.clone(), doc.clone()], 200.0, false);
+        assert!(!before.structural_pending);
+        assert!(before.has_runnable_work);
+        assert_eq!(before.admitted_lane_key.as_deref(), Some("doc:d1"));
+
+        let at_due = select_coordinator_lane(&[structural, doc], 500.0, false);
+        assert!(at_due.structural_pending);
+        assert!(at_due.has_runnable_work);
+        assert_eq!(
+            at_due.admitted_lane_key.as_deref(),
+            Some("struct:local_intents")
+        );
     }
 }

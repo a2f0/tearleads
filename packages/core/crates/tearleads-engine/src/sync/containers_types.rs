@@ -282,6 +282,10 @@ pub struct ParentLaneCrawlOutcome {
     pub fenced_container_ids: Vec<String>,
     /// Containers tombstoned and cascaded locally.
     pub tombstoned_container_ids: Vec<String>,
+    /// Whether any non-terminal parked `container.create` intent (`Unavailable`,
+    /// `Blocked`, or `Denied`) was atomically reset back to `pending` when its
+    /// container hydrated live.
+    pub woken_create_intents: bool,
     /// Whether any container effective access level or root-lane membership changed.
     pub access_changed: bool,
     /// Number of `documents` rows whose `effective_access_level` changed locally.

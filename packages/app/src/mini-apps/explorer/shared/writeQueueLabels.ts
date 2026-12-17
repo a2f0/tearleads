@@ -56,6 +56,8 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueEntryReasonHeading: "Why this isn't syncing yet",
   writeQueueEntryReasonPathTooDeep:
     "Folder path exceeds the maximum depth; move it higher to sync.",
+  writeQueueEntryReasonContainerCycle:
+    "Moving this folder here would create a folder cycle.",
   writeQueueEntryReasonPumpIdle:
     "Sync is idle — no run is currently in progress.",
   writeQueueEntryReasonQueued: "Waiting for its turn in the sync queue.",
@@ -126,7 +128,7 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueRefusalRequestTooLarge:
     "Pending edits exceed the single-request sync size limit.",
   writeQueueRefusalRevalidationRefused:
-    "Remote refresh for this item was refused.",
+    "Remote verification for this item was refused. Restart the app to re-verify.",
   writeQueueRefusalTwoFactorRequired:
     "This organization requires two-factor authentication before syncing.",
   writeQueueRefusalWriteAccessDenied:

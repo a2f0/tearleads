@@ -4,7 +4,8 @@
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::repos::intents::LocalIntentRecord;
+use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::AdmittedLane;
@@ -26,7 +27,7 @@ use crate::sync_intent_eligible::{
     record_intent_keying_incident, snapshot_placement_doc_projection,
 };
 use crate::sync_intent_select::{
-    SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
+    ReplayFollowup, SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
 };
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
@@ -93,11 +94,22 @@ impl WasmSyncRuntime {
             select_next_eligible_intent(self, host).map_err(crate::cmd_errors::repo_err)?;
         let work = match selected {
             SelectedIntent::Run(work) => *work,
-            SelectedIntent::WaitParentListing { parent_id } => {
+            SelectedIntent::WaitParentListing {
+                parent_id,
+                cooldown_retry_at,
+            } => {
                 self.intent_replay_wait =
                     crate::sync_state::IntentReplayWaitState::WaitingParentListing;
                 self.engine.request_container_crawl(Some(parent_id));
                 self.engine.settle_lane(&admitted.key, admitted.token);
+                if let Some(retry_at_ms) = cooldown_retry_at {
+                    self.engine.request_local_intents_replay_after(retry_at_ms);
+                }
+                return Ok(LaneStartOutcome::Settled);
+            }
+            SelectedIntent::RetryCooldown { retry_at_ms } => {
+                self.engine.settle_lane(&admitted.key, admitted.token);
+                self.engine.request_local_intents_replay_after(retry_at_ms);
                 return Ok(LaneStartOutcome::Settled);
             }
             SelectedIntent::None => {
@@ -107,6 +119,14 @@ impl WasmSyncRuntime {
         };
 
         let mut storage = HostStoragePort::new(host);
+        let initial_create_adopt_hydrated = match &work {
+            ReplayWorkItem::Intent(intent) if intent.lane == LocalIntentLane::ContainerCreate => {
+                get_container(&mut storage, &intent.subject_id)
+                    .map_err(crate::cmd_errors::repo_err)?
+                    .is_some_and(|ctr| ctr.server_created_at.is_some())
+            }
+            _ => false,
+        };
         let initial_doc_projection_cache =
             snapshot_placement_doc_projection(self.executor.as_mut(), &mut storage, &work);
         let initial_cache_eviction_epoch = self.executor.as_ref().map_or(
@@ -127,6 +147,7 @@ impl WasmSyncRuntime {
             initial_held_citations: Box::new(self.engine.held_citations_mut().clone()),
             initial_doc_projection_cache,
             initial_cache_eviction_epoch,
+            initial_create_adopt_hydrated,
         };
         Ok(self.advance_intent_replay(host, op, effects))
     }
@@ -167,6 +188,7 @@ impl WasmSyncRuntime {
             &op.initial_held_citations,
             op.initial_doc_projection_cache.as_ref(),
             op.initial_cache_eviction_epoch,
+            op.initial_create_adopt_hydrated,
             completed_before,
             &mut op.completed,
             &mut op.rng_tape,
@@ -256,6 +278,18 @@ impl WasmSyncRuntime {
                 slice_keys: invalidate_slices.iter().map(|&s| s.to_owned()).collect(),
             });
         }
+        if payload.get("outcome").and_then(Value::as_str) == Some("retry_backoff") {
+            if let ReplayWorkItem::Intent(ref intent) = op.work {
+                let _ = self.record_adoption_retry_backoff(&intent.subject_id, host.now_ms());
+            }
+            self.finish_intent_replay_lane(host, op, ReplayFollowup::AdoptionRefused);
+            return;
+        }
+        if let ReplayWorkItem::Intent(ref intent) = op.work
+            && intent.lane == tearleads_client::repos::intents::LocalIntentLane::ContainerCreate
+        {
+            self.clear_adoption_retry_for(&intent.subject_id);
+        }
         if let (Some(cid), Some(meta_id)) = (
             payload.get("metadataContainerId").and_then(Value::as_str),
             payload.get("metadataDocumentId").and_then(Value::as_str),
@@ -303,12 +337,27 @@ impl WasmSyncRuntime {
             self.engine
                 .request_container_crawl(Some(slot_parent.to_owned()));
         }
-        self.engine.settle_lane(&op.admitted_key, op.admitted_token);
-        if payload.get("crawlDocumentContainerId").is_none()
-            && let Ok(SelectedIntent::Run(_)) = select_next_eligible_intent(self, host)
+        if let Some(crawl_parents) = payload
+            .get("crawlParentContainerIds")
+            .and_then(Value::as_array)
         {
-            self.engine.request_local_intents_replay();
+            if !crawl_parents.is_empty()
+                && let ReplayWorkItem::Intent(ref intent) = op.work
+                && intent.lane == LocalIntentLane::ContainerCreate
+            {
+                self.pending_deleted_create_widening
+                    .insert(intent.subject_id.clone());
+            }
+            for pid in crawl_parents.iter().filter_map(Value::as_str) {
+                self.engine.request_container_crawl(Some(pid.to_owned()));
+            }
         }
+        let followup = if payload.get("crawlDocumentContainerId").is_some() {
+            ReplayFollowup::AwaitDocCrawl
+        } else {
+            ReplayFollowup::Normal
+        };
+        self.finish_intent_replay_lane(host, op, followup);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -321,6 +370,7 @@ impl WasmSyncRuntime {
         initial_held: &HeldProjectionCitations,
         initial_doc_projection_cache: Option<&(String, Option<Value>)>,
         initial_cache_eviction_epoch: u64,
+        initial_create_adopt_hydrated: bool,
         completed_in: Vec<RecordedHttpStep>,
         completed_out: &mut Vec<RecordedHttpStep>,
         rng_tape: &mut Zeroizing<Vec<u8>>,
@@ -377,6 +427,7 @@ impl WasmSyncRuntime {
                 &mut scratch_held,
                 &app_kind,
                 work,
+                initial_create_adopt_hydrated,
                 now_iso,
             );
             drop(client);

@@ -39,6 +39,7 @@ pub fn merge_parent_lane_crawl_outcome(
     target
         .tombstoned_container_ids
         .extend(source.tombstoned_container_ids);
+    target.woken_create_intents |= source.woken_create_intents;
     target.access_changed |= source.access_changed;
     target.updated_document_count = target
         .updated_document_count

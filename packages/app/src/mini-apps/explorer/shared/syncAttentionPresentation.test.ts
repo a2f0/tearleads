@@ -287,45 +287,48 @@ describe("resolveWriteQueueEntryCapabilities", () => {
   });
 
   test("distinguishes transient container create holds from terminal container create refusals", () => {
-    const transient = resolveWriteQueueEntryCapabilities({
-      billingBlocked: false,
-      item: item({
-        containerId: null,
-        objectKind: "container",
-        operations: [
-          operation({
-            category: "waiting",
-            kind: "create",
-            refusalCode: "awaiting_parent_listing",
-            status: "blocked",
-          }),
-        ],
-        primaryRefusalCode: "awaiting_parent_listing",
-        remoteId: null,
-        status: "blocked",
-      }),
-    });
-    expect(transient.canDiscardBlockedContainerCreate).toBe(false);
-
-    const terminal = resolveWriteQueueEntryCapabilities({
-      billingBlocked: false,
-      item: item({
-        containerId: null,
-        objectKind: "container",
-        operations: [
-          operation({
-            category: "access-lost",
-            kind: "create",
-            refusalCode: "foreign_container_create",
-            status: "blocked",
-          }),
-        ],
-        primaryRefusalCode: "foreign_container_create",
-        remoteId: null,
-        status: "error",
-      }),
-    });
-    expect(terminal.canDiscardBlockedContainerCreate).toBe(true);
+    const cases = [
+      [null, "awaiting_parent_listing", "waiting", "blocked", false, true],
+      [null, "foreign_container_create", "sync-problem", "error", true, false],
+      [
+        "c-hydrated",
+        "foreign_container_create",
+        "sync-problem",
+        "error",
+        true,
+        false,
+      ],
+      [
+        "c-hydrated",
+        "revalidation_refused",
+        "sync-problem",
+        "error",
+        false,
+        false,
+      ],
+    ] as const;
+    for (const [remoteId, code, cat, st, discard, retry] of cases) {
+      const caps = resolveWriteQueueEntryCapabilities({
+        billingBlocked: false,
+        item: item({
+          containerId: null,
+          objectKind: "container",
+          operations: [
+            operation({
+              category: cat,
+              kind: "create",
+              refusalCode: code,
+              status: "blocked",
+            }),
+          ],
+          primaryRefusalCode: code,
+          remoteId,
+          status: st,
+        }),
+      });
+      expect(caps.canDiscardBlockedContainerCreate).toBe(discard);
+      expect(caps.canRetry).toBe(retry);
+    }
   });
 
   test("enables cancel move, 2FA, and billing actions from typed fields", () => {

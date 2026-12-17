@@ -49,6 +49,7 @@ mod history_types;
 pub mod identity_pins;
 /// Security incidents repository with canonical `incident_v1_<sha256>` IDs.
 pub mod incidents;
+mod intent_create_ops;
 /// CAS settlement, error/hold updates, move abandonment, and blocked-create discard for `local_intents`.
 pub mod intent_ops;
 /// Local outbox intents and local sync notices repositories.
