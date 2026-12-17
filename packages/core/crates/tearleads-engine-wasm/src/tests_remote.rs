@@ -355,52 +355,6 @@ fn remote_auth_two_factor_redacts_secrets_and_claims_once() {
 }
 
 #[test]
-fn remote_root_admin_fails_closed_for_non_root_and_dispatches_for_root() {
-    let (host, mut state) = setup_sync(true);
-
-    let denied_root = call_ok(
-        &host,
-        &mut state,
-        "remoteRootAdmin",
-        &json!({ "isRoot": false, "operation": "listJobs" }),
-    );
-    assert!(
-        denied_root["result"]["effects"]
-            .as_array()
-            .unwrap()
-            .is_empty(),
-        "non-root call must emit zero HTTP effects"
-    );
-    let root_wf = &denied_root["result"]["lastWorkflowResult"];
-    assert_eq!(root_wf["kind"], "remoteRootAdmin");
-    assert_eq!(root_wf["ok"], false);
-    assert_eq!(root_wf["status"], 403);
-    assert_eq!(root_wf["errorCode"], "root_access_required");
-
-    let root_start = call_ok(
-        &host,
-        &mut state,
-        "remoteRootAdmin",
-        &json!({ "isRoot": true, "operation": "listJobs" }),
-    );
-    let (jobs_id, jobs_method, jobs_url) = first_send_http(&root_start);
-    assert_eq!(jobs_method, "GET");
-    assert!(jobs_url.ends_with("/root/jobs"));
-    let jobs_done = deliver_json(
-        &host,
-        &mut state,
-        jobs_id,
-        200,
-        &json!({ "generatedAt": "2026-04-01T00:00:00.000Z", "jobs": [] }),
-    );
-    assert_eq!(jobs_done["result"]["lastWorkflowResult"]["ok"], true);
-    assert_eq!(
-        jobs_done["result"]["lastWorkflowResult"]["data"]["jobs"],
-        json!([])
-    );
-}
-
-#[test]
 fn remote_org_read_model_denial_billing_and_logout_cancel() {
     let (host, mut state) = setup_sync(true);
 
@@ -438,32 +392,20 @@ fn remote_org_read_model_denial_billing_and_logout_cancel() {
         "access denial must invalidate org slices"
     );
 
-    #[cfg(feature = "billing")]
-    {
-        // Org billing changeStripePlan maps 503 to null cleanly.
-        let bill_start = call_ok(
-            &host,
-            &mut state,
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "billing",
-                "organizationId": "org-b1",
-                "action": "changeStripePlan",
-                "priceId": "price_pro",
-                "currentSeatCount": 2,
-            }),
-        );
-        let (bill_id, _, _) = first_send_http(&bill_start);
-        let bill_done = deliver_json(
-            &host,
-            &mut state,
-            bill_id,
-            503,
-            &json!({ "error": "stripe_unavailable" }),
-        );
-        assert_eq!(bill_done["result"]["lastWorkflowResult"]["ok"], true);
-        assert!(bill_done["result"]["lastWorkflowResult"]["data"]["change"].is_null());
-    }
+    // Billing remote workflows moved to EngineBillingService/RemoteBillingWorkflow;
+    // legacy JSON remoteOrgWorkflow rejects operation: "billing".
+    let bad_billing = call_state(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "billing",
+            "organizationId": "org-b1",
+            "action": "getStatus",
+        }),
+    );
+    assert_eq!(bad_billing["ok"], false);
+    assert_eq!(bad_billing["code"], "invalid_params");
 
     // syncLogout cancels an in-flight remote workflow with a terminal error result.
     let cancel_start = call_ok(

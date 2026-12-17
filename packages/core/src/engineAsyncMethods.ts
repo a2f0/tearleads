@@ -21,7 +21,9 @@ export interface AsyncEngineSliceMethods {
 
 export type AsyncEngineHost = AsyncifyMethods<EngineDomainMethods> &
   AsyncEngineSliceMethods &
-  AsyncifyMethods<EngineWasmSyncMethods>;
+  AsyncifyMethods<EngineWasmSyncMethods> & {
+    protoTransport(): CoreAsyncTransport;
+  };
 
 /**
  * Creates a full async stateful engine host over a binary Protobuf
@@ -36,5 +38,8 @@ export function createAsyncEngineHost(
     runtimePeerSeed && runtimePeerSeed.length > 0
       ? runtimePeerSeed
       : crypto.randomUUID();
-  return createAsyncEngineProtoMethods(protoTransport, peerSeed);
+  return {
+    ...createAsyncEngineProtoMethods(protoTransport, peerSeed),
+    protoTransport: () => protoTransport,
+  };
 }

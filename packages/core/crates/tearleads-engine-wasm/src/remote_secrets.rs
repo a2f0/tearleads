@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_containers::ContainerMutationOp;
 #[cfg(feature = "billing")]
-use crate::commands_remote_org::{OrgBillingOp, OrgWorkflowSpec};
+use crate::commands_remote_org_billing::OrgBillingOp;
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteTapeSpec, encode_remote_workflow_result,
     encode_remote_workflow_result_flagged,
@@ -49,12 +49,8 @@ pub(crate) fn validate_claim_token_str(token: &str) -> Result<[u8; 32], (&'stati
     Ok(sha256_bytes(token.as_bytes()))
 }
 
-/// Validates and hashes an optional caller-supplied `claimToken` nonce
-/// (16..=256 characters) used to bind sensitive workflow outputs strictly to
-/// the caller that initiated the workflow.
-pub(crate) fn parse_optional_claim_token_digest(
-    params: &Value,
-) -> Result<Option<[u8; 32]>, (&'static str, String)> {
+/// Extracts an optional `claimToken` string from a legacy JSON command payload.
+pub(crate) fn opt_claim_token_str(params: &Value) -> Result<Option<&str>, (&'static str, String)> {
     let Some(raw) = params.get("claimToken").filter(|v| !v.is_null()) else {
         return Ok(None);
     };
@@ -66,7 +62,7 @@ pub(crate) fn parse_optional_claim_token_digest(
             ),
         ));
     };
-    validate_claim_token_str(token).map(Some)
+    Ok(Some(token))
 }
 
 /// Returns `true` for every remote workflow operation whose output can carry
@@ -94,27 +90,28 @@ pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
                 | AuthWorkflowSpec::TwoFactorRegenerateRecoveryCodes { .. }
         ),
         #[cfg(feature = "billing")]
-        RemoteTapeSpec::OrgWorkflow(s) => matches!(
-            **s,
-            OrgWorkflowSpec::Billing {
-                action: OrgBillingOp::CreateStripeCheckout { .. },
-                ..
-            }
-        ),
-        #[cfg(not(feature = "billing"))]
-        RemoteTapeSpec::OrgWorkflow(_) => false,
-        RemoteTapeSpec::RootAdmin(_) | RemoteTapeSpec::ContainerDeletePurge(_) => false,
+        RemoteTapeSpec::BillingWorkflow(s) => {
+            matches!(s.action, OrgBillingOp::CreateStripeCheckout { .. })
+        }
+        #[cfg(feature = "billing")]
+        RemoteTapeSpec::RootBillingAdmin(_) => false,
+        RemoteTapeSpec::OrgWorkflow(_)
+        | RemoteTapeSpec::RootAdmin(_)
+        | RemoteTapeSpec::ContainerDeletePurge(_) => false,
     }
 }
 
-/// Validates `claimToken` before any HTTP request is emitted, refusing missing
-/// tokens on secret-returning operations so committed server secrets can never
-/// be silently dropped.
-pub(crate) fn parse_claim_token_for_spec(
+/// Validates an optional caller-supplied `claimToken` string against `spec`,
+/// refusing missing tokens on secret-returning operations before any HTTP
+/// request is emitted.
+pub(crate) fn validate_claim_token_for_spec(
     spec: &RemoteTapeSpec,
-    params: &Value,
+    claim_token: Option<&str>,
 ) -> Result<Option<[u8; 32]>, (&'static str, String)> {
-    let digest = parse_optional_claim_token_digest(params)?;
+    let digest = match claim_token {
+        None => None,
+        Some(token) => Some(validate_claim_token_str(token)?),
+    };
     if spec_requires_claim_token(spec) && digest.is_none() {
         return Err((
             "invalid_params",

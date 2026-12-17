@@ -12,6 +12,8 @@ use crate::commands_remote_auth::execute_auth_workflow;
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_containers::execute_container_mutation;
 use crate::commands_remote_org::execute_org_workflow;
+#[cfg(feature = "billing")]
+use crate::commands_remote_org_billing::{execute_org_billing, execute_root_billing_admin};
 use crate::commands_remote_root::execute_root_admin;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::RemoteTapeSpec;
@@ -86,6 +88,22 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
         RemoteTapeSpec::RootAdmin(s) => {
             let mut admin = AdminHttpClient::from_sync_client(sync_client);
             execute_root_admin(&mut admin, s, last_ok_body)
+        }
+        #[cfg(feature = "billing")]
+        RemoteTapeSpec::BillingWorkflow(s) => {
+            let mut admin = AdminHttpClient::from_sync_client(sync_client);
+            execute_org_billing(
+                &mut admin,
+                &s.organization_id,
+                &s.action,
+                input.now_ms,
+                last_ok_body,
+            )
+        }
+        #[cfg(feature = "billing")]
+        RemoteTapeSpec::RootBillingAdmin(s) => {
+            let mut admin = AdminHttpClient::from_sync_client(sync_client);
+            execute_root_billing_admin(&mut admin, s, last_ok_body)
         }
     }
 }

@@ -5,13 +5,15 @@
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_tearleads_core_v1_rpc } from "../../../core/v1/rpc_pb";
+import type { SyncStatus } from "../../v1/sync_types_pb";
+import { file_tearleads_engine_v1_sync_types } from "../../v1/sync_types_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file tearleads/engine/billing/v1/billing.proto.
  */
 export const file_tearleads_engine_billing_v1_billing: GenFile = /*@__PURE__*/
-  fileDesc("Cil0ZWFybGVhZHMvZW5naW5lL2JpbGxpbmcvdjEvYmlsbGluZy5wcm90bxIbdGVhcmxlYWRzLmVuZ2luZS5iaWxsaW5nLnYxIvEFChtPcmdhbml6YXRpb25CaWxsaW5nU25hcHNob3QSHQoPb3JnYW5pemF0aW9uX2lkGAEgASgJQgSItRgBEhsKE2FjdGl2ZV9tZW1iZXJfY291bnQYAiABKAQSGwoTYXNzaWduZWRfc2VhdF9jb3VudBgDIAEoBBIZChFhc3NpZ25lZF91c2VyX2lkcxgEIAMoCRIiChpjdXJyZW50X3VzZXJfaGFzX3N5bmNfc2VhdBgFIAEoCBJGCgZzdGF0dXMYBiABKA4yNi50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuT3JnYW5pemF0aW9uQmlsbGluZ1N0YXR1cxIaCg10cmlhbF9lbmRzX2F0GAcgASgJSACIAQESFQoIcHJvdmlkZXIYCCABKAlIAYgBARIbChNjYW5fY2FuY2VsX2RpcmVjdGx5GAkgASgIEl8KE3N1YnNjcmlwdGlvbl9zb3VyY2UYCiABKA4yQi50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuT3JnYW5pemF0aW9uQmlsbGluZ1N1YnNjcmlwdGlvblNvdXJjZRIlChhjdXJyZW50X3BlcmlvZF9zdGFydHNfYXQYCyABKAlIAogBARIjChZjdXJyZW50X3BlcmlvZF9lbmRzX2F0GAwgASgJSAOIAQESEgoKc2VhdF9jb3VudBgNIAEoBBIfChJwZW5kaW5nX3NlYXRfY291bnQYDiABKARIBIgBARIYCgtkaXNhYmxlZF9hdBgPIAEoCUgFiAEBEhgKC3B1cmdlX2FmdGVyGBAgASgJSAaIAQFCEAoOX3RyaWFsX2VuZHNfYXRCCwoJX3Byb3ZpZGVyQhsKGV9jdXJyZW50X3BlcmlvZF9zdGFydHNfYXRCGQoXX2N1cnJlbnRfcGVyaW9kX2VuZHNfYXRCFQoTX3BlbmRpbmdfc2VhdF9jb3VudEIOCgxfZGlzYWJsZWRfYXRCDgoMX3B1cmdlX2FmdGVyIoYBChlSZXNvbHZlQmlsbGluZ1ZpZXdSZXF1ZXN0EkkKB2JpbGxpbmcYASABKAsyOC50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuT3JnYW5pemF0aW9uQmlsbGluZ1NuYXBzaG90EhMKBm5vd19tcxgCIAEoA0gAiAEBQgkKB19ub3dfbXMivQYKGlJlc29sdmVCaWxsaW5nVmlld1Jlc3BvbnNlEkYKBnN0YXR1cxgBIAEoDjI2LnRlYXJsZWFkcy5lbmdpbmUuYmlsbGluZy52MS5Pcmdhbml6YXRpb25CaWxsaW5nU3RhdHVzEkgKBXBoYXNlGAIgASgOMjkudGVhcmxlYWRzLmVuZ2luZS5iaWxsaW5nLnYxLk9yZ2FuaXphdGlvbkJpbGxpbmdQaGFzZUtpbmQSEAoIaXNfbG9jYWwYAyABKAgSEwoLaXNfdHJpYWxpbmcYBCABKAgSEQoJaXNfYWN0aXZlGAUgASgIEhAKCGNhbl9zeW5jGAYgASgIEh0KFXN5bmNfc2VhdF91bmF2YWlsYWJsZRgHIAEoCBIXCg9uZWVkc19hdHRlbnRpb24YCCABKAgSIQoUdHJpYWxfZGF5c19yZW1haW5pbmcYCSABKARIAIgBARIdChB0cmlhbF9lbmRzX2F0X21zGAogASgDSAGIAQESKAobY3VycmVudF9wZXJpb2Rfc3RhcnRzX2F0X21zGAsgASgDSAKIAQESJgoZY3VycmVudF9wZXJpb2RfZW5kc19hdF9tcxgMIAEoA0gDiAEBEhIKCnNlYXRfY291bnQYDSABKAQSGwoTYXNzaWduZWRfc2VhdF9jb3VudBgOIAEoBBIiChpjdXJyZW50X3VzZXJfaGFzX3N5bmNfc2VhdBgPIAEoCBIfChJwZW5kaW5nX3NlYXRfY291bnQYECABKARIBIgBARIbChNjYW5fY2FuY2VsX2RpcmVjdGx5GBEgASgIEl8KE3N1YnNjcmlwdGlvbl9zb3VyY2UYEiABKA4yQi50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuT3JnYW5pemF0aW9uQmlsbGluZ1N1YnNjcmlwdGlvblNvdXJjZUIXChVfdHJpYWxfZGF5c19yZW1haW5pbmdCEwoRX3RyaWFsX2VuZHNfYXRfbXNCHgocX2N1cnJlbnRfcGVyaW9kX3N0YXJ0c19hdF9tc0IcChpfY3VycmVudF9wZXJpb2RfZW5kc19hdF9tc0IVChNfcGVuZGluZ19zZWF0X2NvdW50Kr0CChlPcmdhbml6YXRpb25CaWxsaW5nU3RhdHVzEisKJ09SR0FOSVpBVElPTl9CSUxMSU5HX1NUQVRVU19VTlNQRUNJRklFRBAAEiUKIU9SR0FOSVpBVElPTl9CSUxMSU5HX1NUQVRVU19MT0NBTBABEigKJE9SR0FOSVpBVElPTl9CSUxMSU5HX1NUQVRVU19UUklBTElORxACEiYKIk9SR0FOSVpBVElPTl9CSUxMSU5HX1NUQVRVU19BQ1RJVkUQAxIoCiRPUkdBTklaQVRJT05fQklMTElOR19TVEFUVVNfRElTQUJMRUQQBBIoCiRPUkdBTklaQVRJT05fQklMTElOR19TVEFUVVNfREVMRVRJTkcQBRImCiJPUkdBTklaQVRJT05fQklMTElOR19TVEFUVVNfUFVSR0VEEAYqywEKJU9yZ2FuaXphdGlvbkJpbGxpbmdTdWJzY3JpcHRpb25Tb3VyY2USOAo0T1JHQU5JWkFUSU9OX0JJTExJTkdfU1VCU0NSSVBUSU9OX1NPVVJDRV9VTlNQRUNJRklFRBAAEjMKL09SR0FOSVpBVElPTl9CSUxMSU5HX1NVQlNDUklQVElPTl9TT1VSQ0VfTkFUSVZFEAESMwovT1JHQU5JWkFUSU9OX0JJTExJTkdfU1VCU0NSSVBUSU9OX1NPVVJDRV9TVFJJUEUQAiqCAgocT3JnYW5pemF0aW9uQmlsbGluZ1BoYXNlS2luZBIvCitPUkdBTklaQVRJT05fQklMTElOR19QSEFTRV9LSU5EX1VOU1BFQ0lGSUVEEAASKQolT1JHQU5JWkFUSU9OX0JJTExJTkdfUEhBU0VfS0lORF9MT0NBTBABEioKJk9SR0FOSVpBVElPTl9CSUxMSU5HX1BIQVNFX0tJTkRfQUNUSVZFEAISLAooT1JHQU5JWkFUSU9OX0JJTExJTkdfUEhBU0VfS0lORF9UUklBTElORxADEiwKKE9SR0FOSVpBVElPTl9CSUxMSU5HX1BIQVNFX0tJTkRfSU5BQ1RJVkUQBDKeAQoURW5naW5lQmlsbGluZ1NlcnZpY2UShQEKElJlc29sdmVCaWxsaW5nVmlldxI2LnRlYXJsZWFkcy5lbmdpbmUuYmlsbGluZy52MS5SZXNvbHZlQmlsbGluZ1ZpZXdSZXF1ZXN0GjcudGVhcmxlYWRzLmVuZ2luZS5iaWxsaW5nLnYxLlJlc29sdmVCaWxsaW5nVmlld1Jlc3BvbnNlYgZwcm90bzM", [file_tearleads_core_v1_rpc]);
+  fileDesc("Cil0ZWFybGVhZHMvZW5naW5lL2JpbGxpbmcvdjEvYmlsbGluZy5wcm90bxIbdGVhcmxlYWRzLmVuZ2luZS5iaWxsaW5nLnYxIvEFChtPcmdhbml6YXRpb25CaWxsaW5nU25hcHNob3QSHQoPb3JnYW5pemF0aW9uX2lkGAEgASgJQgSItRgBEhsKE2FjdGl2ZV9tZW1iZXJfY291bnQYAiABKAQSGwoTYXNzaWduZWRfc2VhdF9jb3VudBgDIAEoBBIZChFhc3NpZ25lZF91c2VyX2lkcxgEIAMoCRIiChpjdXJyZW50X3VzZXJfaGFzX3N5bmNfc2VhdBgFIAEoCBJGCgZzdGF0dXMYBiABKA4yNi50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuT3JnYW5pemF0aW9uQmlsbGluZ1N0YXR1cxIaCg10cmlhbF9lbmRzX2F0GAcgASgJSACIAQESFQoIcHJvdmlkZXIYCCABKAlIAYgBARIbChNjYW5fY2FuY2VsX2RpcmVjdGx5GAkgASgIEl8KE3N1YnNjcmlwdGlvbl9zb3VyY2UYCiABKA4yQi50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuT3JnYW5pemF0aW9uQmlsbGluZ1N1YnNjcmlwdGlvblNvdXJjZRIlChhjdXJyZW50X3BlcmlvZF9zdGFydHNfYXQYCyABKAlIAogBARIjChZjdXJyZW50X3BlcmlvZF9lbmRzX2F0GAwgASgJSAOIAQESEgoKc2VhdF9jb3VudBgNIAEoBBIfChJwZW5kaW5nX3NlYXRfY291bnQYDiABKARIBIgBARIYCgtkaXNhYmxlZF9hdBgPIAEoCUgFiAEBEhgKC3B1cmdlX2FmdGVyGBAgASgJSAaIAQFCEAoOX3RyaWFsX2VuZHNfYXRCCwoJX3Byb3ZpZGVyQhsKGV9jdXJyZW50X3BlcmlvZF9zdGFydHNfYXRCGQoXX2N1cnJlbnRfcGVyaW9kX2VuZHNfYXRCFQoTX3BlbmRpbmdfc2VhdF9jb3VudEIOCgxfZGlzYWJsZWRfYXRCDgoMX3B1cmdlX2FmdGVyIoYBChlSZXNvbHZlQmlsbGluZ1ZpZXdSZXF1ZXN0EkkKB2JpbGxpbmcYASABKAsyOC50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuT3JnYW5pemF0aW9uQmlsbGluZ1NuYXBzaG90EhMKBm5vd19tcxgCIAEoA0gAiAEBQgkKB19ub3dfbXMivQYKGlJlc29sdmVCaWxsaW5nVmlld1Jlc3BvbnNlEkYKBnN0YXR1cxgBIAEoDjI2LnRlYXJsZWFkcy5lbmdpbmUuYmlsbGluZy52MS5Pcmdhbml6YXRpb25CaWxsaW5nU3RhdHVzEkgKBXBoYXNlGAIgASgOMjkudGVhcmxlYWRzLmVuZ2luZS5iaWxsaW5nLnYxLk9yZ2FuaXphdGlvbkJpbGxpbmdQaGFzZUtpbmQSEAoIaXNfbG9jYWwYAyABKAgSEwoLaXNfdHJpYWxpbmcYBCABKAgSEQoJaXNfYWN0aXZlGAUgASgIEhAKCGNhbl9zeW5jGAYgASgIEh0KFXN5bmNfc2VhdF91bmF2YWlsYWJsZRgHIAEoCBIXCg9uZWVkc19hdHRlbnRpb24YCCABKAgSIQoUdHJpYWxfZGF5c19yZW1haW5pbmcYCSABKARIAIgBARIdChB0cmlhbF9lbmRzX2F0X21zGAogASgDSAGIAQESKAobY3VycmVudF9wZXJpb2Rfc3RhcnRzX2F0X21zGAsgASgDSAKIAQESJgoZY3VycmVudF9wZXJpb2RfZW5kc19hdF9tcxgMIAEoA0gDiAEBEhIKCnNlYXRfY291bnQYDSABKAQSGwoTYXNzaWduZWRfc2VhdF9jb3VudBgOIAEoBBIiChpjdXJyZW50X3VzZXJfaGFzX3N5bmNfc2VhdBgPIAEoCBIfChJwZW5kaW5nX3NlYXRfY291bnQYECABKARIBIgBARIbChNjYW5fY2FuY2VsX2RpcmVjdGx5GBEgASgIEl8KE3N1YnNjcmlwdGlvbl9zb3VyY2UYEiABKA4yQi50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuT3JnYW5pemF0aW9uQmlsbGluZ1N1YnNjcmlwdGlvblNvdXJjZUIXChVfdHJpYWxfZGF5c19yZW1haW5pbmdCEwoRX3RyaWFsX2VuZHNfYXRfbXNCHgocX2N1cnJlbnRfcGVyaW9kX3N0YXJ0c19hdF9tc0IcChpfY3VycmVudF9wZXJpb2RfZW5kc19hdF9tc0IVChNfcGVuZGluZ19zZWF0X2NvdW50IrYDChxSZW1vdGVCaWxsaW5nV29ya2Zsb3dSZXF1ZXN0Eh0KD29yZ2FuaXphdGlvbl9pZBgBIAEoCUIEiLUYARJCCgZhY3Rpb24YAiABKA4yMi50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuQmlsbGluZ1dvcmtmbG93QWN0aW9uEkcKBXN0b3JlGAMgASgOMjgudGVhcmxlYWRzLmVuZ2luZS5iaWxsaW5nLnYxLk5hdGl2ZVN1YnNjcmlwdGlvblN0b3JlS2luZBIbCghwcmljZV9pZBgEIAEoCUIEiLUYAUgAiAEBEh0KCnJldHVybl91cmwYBSABKAlCBIi1GAFIAYgBARIfChJjdXJyZW50X3NlYXRfY291bnQYBiABKARIAogBARIaCgdub3dfaXNvGAcgASgJQgSItRgBSAOIAQESIgoLY2xhaW1fdG9rZW4YCCABKAlCCIi1GAGQtRgBSASIAQFCCwoJX3ByaWNlX2lkQg0KC19yZXR1cm5fdXJsQhUKE19jdXJyZW50X3NlYXRfY291bnRCCgoIX25vd19pc29CDgoMX2NsYWltX3Rva2VuIlAKHVJlbW90ZUJpbGxpbmdXb3JrZmxvd1Jlc3BvbnNlEi8KBnN0YXR1cxgBIAEoCzIfLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY1N0YXR1cyKmAwodUmVtb3RlUm9vdEJpbGxpbmdBZG1pblJlcXVlc3QSDwoHaXNfcm9vdBgBIAEoCBJJCglvcGVyYXRpb24YAiABKA4yNi50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuUm9vdEJpbGxpbmdBZG1pbk9wZXJhdGlvbhIiCg9vcmdhbml6YXRpb25faWQYAyABKAlCBIi1GAFIAIgBARIZCgZjdXJzb3IYBCABKAlCBIi1GAFIAYgBARISCgVsaW1pdBgFIAEoDUgCiAEBElEKC2Rpc3Bvc2l0aW9uGAYgASgOMjwudGVhcmxlYWRzLmVuZ2luZS5iaWxsaW5nLnYxLlJvb3RSZXZlbnVlY2F0RGlzcG9zaXRpb25GaWx0ZXISGgoHbm93X2lzbxgHIAEoCUIEiLUYAUgDiAEBEiIKC2NsYWltX3Rva2VuGAggASgJQgiItRgBkLUYAUgEiAEBQhIKEF9vcmdhbml6YXRpb25faWRCCQoHX2N1cnNvckIICgZfbGltaXRCCgoIX25vd19pc29CDgoMX2NsYWltX3Rva2VuIlEKHlJlbW90ZVJvb3RCaWxsaW5nQWRtaW5SZXNwb25zZRIvCgZzdGF0dXMYASABKAsyHy50ZWFybGVhZHMuZW5naW5lLnYxLlN5bmNTdGF0dXMqvQIKGU9yZ2FuaXphdGlvbkJpbGxpbmdTdGF0dXMSKwonT1JHQU5JWkFUSU9OX0JJTExJTkdfU1RBVFVTX1VOU1BFQ0lGSUVEEAASJQohT1JHQU5JWkFUSU9OX0JJTExJTkdfU1RBVFVTX0xPQ0FMEAESKAokT1JHQU5JWkFUSU9OX0JJTExJTkdfU1RBVFVTX1RSSUFMSU5HEAISJgoiT1JHQU5JWkFUSU9OX0JJTExJTkdfU1RBVFVTX0FDVElWRRADEigKJE9SR0FOSVpBVElPTl9CSUxMSU5HX1NUQVRVU19ESVNBQkxFRBAEEigKJE9SR0FOSVpBVElPTl9CSUxMSU5HX1NUQVRVU19ERUxFVElORxAFEiYKIk9SR0FOSVpBVElPTl9CSUxMSU5HX1NUQVRVU19QVVJHRUQQBirLAQolT3JnYW5pemF0aW9uQmlsbGluZ1N1YnNjcmlwdGlvblNvdXJjZRI4CjRPUkdBTklaQVRJT05fQklMTElOR19TVUJTQ1JJUFRJT05fU09VUkNFX1VOU1BFQ0lGSUVEEAASMwovT1JHQU5JWkFUSU9OX0JJTExJTkdfU1VCU0NSSVBUSU9OX1NPVVJDRV9OQVRJVkUQARIzCi9PUkdBTklaQVRJT05fQklMTElOR19TVUJTQ1JJUFRJT05fU09VUkNFX1NUUklQRRACKoICChxPcmdhbml6YXRpb25CaWxsaW5nUGhhc2VLaW5kEi8KK09SR0FOSVpBVElPTl9CSUxMSU5HX1BIQVNFX0tJTkRfVU5TUEVDSUZJRUQQABIpCiVPUkdBTklaQVRJT05fQklMTElOR19QSEFTRV9LSU5EX0xPQ0FMEAESKgomT1JHQU5JWkFUSU9OX0JJTExJTkdfUEhBU0VfS0lORF9BQ1RJVkUQAhIsCihPUkdBTklaQVRJT05fQklMTElOR19QSEFTRV9LSU5EX1RSSUFMSU5HEAMSLAooT1JHQU5JWkFUSU9OX0JJTExJTkdfUEhBU0VfS0lORF9JTkFDVElWRRAEKt8EChVCaWxsaW5nV29ya2Zsb3dBY3Rpb24SJwojQklMTElOR19XT1JLRkxPV19BQ1RJT05fVU5TUEVDSUZJRUQQABImCiJCSUxMSU5HX1dPUktGTE9XX0FDVElPTl9HRVRfU1RBVFVTEAESJwojQklMTElOR19XT1JLRkxPV19BQ1RJT05fR0VUX0hJU1RPUlkQAhIuCipCSUxMSU5HX1dPUktGTE9XX0FDVElPTl9HRVRfTUFOQUdFTUVOVF9VUkwQAxI0CjBCSUxMSU5HX1dPUktGTE9XX0FDVElPTl9DSEVDS19OQVRJVkVfRUxJR0lCSUxJVFkQBBInCiNCSUxMSU5HX1dPUktGTE9XX0FDVElPTl9TVEFSVF9UUklBTBAFEjUKMUJJTExJTkdfV09SS0ZMT1dfQUNUSU9OX0NMQUlNX05BVElWRV9TVUJTQ1JJUFRJT04QBhIuCipCSUxMSU5HX1dPUktGTE9XX0FDVElPTl9HRVRfU1RSSVBFX09QVElPTlMQBxIyCi5CSUxMSU5HX1dPUktGTE9XX0FDVElPTl9DUkVBVEVfU1RSSVBFX0NIRUNLT1VUEAgSOgo2QklMTElOR19XT1JLRkxPV19BQ1RJT05fQ1JFQVRFX1NUUklQRV9DSEVDS09VVF9TRVNTSU9OEAkSNgoyQklMTElOR19XT1JLRkxPV19BQ1RJT05fQ0FOQ0VMX1NUUklQRV9TVUJTQ1JJUFRJT04QChIuCipCSUxMSU5HX1dPUktGTE9XX0FDVElPTl9DSEFOR0VfU1RSSVBFX1BMQU4QCyrZAQobTmF0aXZlU3Vic2NyaXB0aW9uU3RvcmVLaW5kEi4KKk5BVElWRV9TVUJTQ1JJUFRJT05fU1RPUkVfS0lORF9VTlNQRUNJRklFRBAAEiwKKE5BVElWRV9TVUJTQ1JJUFRJT05fU1RPUkVfS0lORF9BUFBfU1RPUkUQARItCilOQVRJVkVfU1VCU0NSSVBUSU9OX1NUT1JFX0tJTkRfUExBWV9TVE9SRRACEi0KKU5BVElWRV9TVUJTQ1JJUFRJT05fU1RPUkVfS0lORF9URVNUX1NUT1JFEAMqzwEKGVJvb3RCaWxsaW5nQWRtaW5PcGVyYXRpb24SLAooUk9PVF9CSUxMSU5HX0FETUlOX09QRVJBVElPTl9VTlNQRUNJRklFRBAAEkQKQFJPT1RfQklMTElOR19BRE1JTl9PUEVSQVRJT05fTElTVF9PUkdBTklaQVRJT05fUkVWRU5VRUNBVF9FVkVOVFMQARI+CjpST09UX0JJTExJTkdfQURNSU5fT1BFUkFUSU9OX0xJU1RfUkVWRU5VRUNBVF9FVkVOVFNfUkVQT1JUEAIq5AEKH1Jvb3RSZXZlbnVlY2F0RGlzcG9zaXRpb25GaWx0ZXISMgouUk9PVF9SRVZFTlVFQ0FUX0RJU1BPU0lUSU9OX0ZJTFRFUl9VTlNQRUNJRklFRBAAEjAKLFJPT1RfUkVWRU5VRUNBVF9ESVNQT1NJVElPTl9GSUxURVJfVU5NQVRDSEVEEAESLgoqUk9PVF9SRVZFTlVFQ0FUX0RJU1BPU0lUSU9OX0ZJTFRFUl9JR05PUkVEEAISKwonUk9PVF9SRVZFTlVFQ0FUX0RJU1BPU0lUSU9OX0ZJTFRFUl9CT1RIEAMywwMKFEVuZ2luZUJpbGxpbmdTZXJ2aWNlEoUBChJSZXNvbHZlQmlsbGluZ1ZpZXcSNi50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuUmVzb2x2ZUJpbGxpbmdWaWV3UmVxdWVzdBo3LnRlYXJsZWFkcy5lbmdpbmUuYmlsbGluZy52MS5SZXNvbHZlQmlsbGluZ1ZpZXdSZXNwb25zZRKOAQoVUmVtb3RlQmlsbGluZ1dvcmtmbG93EjkudGVhcmxlYWRzLmVuZ2luZS5iaWxsaW5nLnYxLlJlbW90ZUJpbGxpbmdXb3JrZmxvd1JlcXVlc3QaOi50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuUmVtb3RlQmlsbGluZ1dvcmtmbG93UmVzcG9uc2USkQEKFlJlbW90ZVJvb3RCaWxsaW5nQWRtaW4SOi50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuUmVtb3RlUm9vdEJpbGxpbmdBZG1pblJlcXVlc3QaOy50ZWFybGVhZHMuZW5naW5lLmJpbGxpbmcudjEuUmVtb3RlUm9vdEJpbGxpbmdBZG1pblJlc3BvbnNlYgZwcm90bzM", [file_tearleads_core_v1_rpc, file_tearleads_engine_v1_sync_types]);
 
 /**
  * @generated from message tearleads.engine.billing.v1.OrganizationBillingSnapshot
@@ -233,6 +235,144 @@ export const ResolveBillingViewResponseSchema: GenMessage<ResolveBillingViewResp
   messageDesc(file_tearleads_engine_billing_v1_billing, 2);
 
 /**
+ * @generated from message tearleads.engine.billing.v1.RemoteBillingWorkflowRequest
+ */
+export type RemoteBillingWorkflowRequest = Message<"tearleads.engine.billing.v1.RemoteBillingWorkflowRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: tearleads.engine.billing.v1.BillingWorkflowAction action = 2;
+   */
+  action: BillingWorkflowAction;
+
+  /**
+   * @generated from field: tearleads.engine.billing.v1.NativeSubscriptionStoreKind store = 3;
+   */
+  store: NativeSubscriptionStoreKind;
+
+  /**
+   * @generated from field: optional string price_id = 4;
+   */
+  priceId?: string | undefined;
+
+  /**
+   * @generated from field: optional string return_url = 5;
+   */
+  returnUrl?: string | undefined;
+
+  /**
+   * @generated from field: optional uint64 current_seat_count = 6;
+   */
+  currentSeatCount?: bigint | undefined;
+
+  /**
+   * @generated from field: optional string now_iso = 7;
+   */
+  nowIso?: string | undefined;
+
+  /**
+   * @generated from field: optional string claim_token = 8;
+   */
+  claimToken?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.billing.v1.RemoteBillingWorkflowRequest.
+ * Use `create(RemoteBillingWorkflowRequestSchema)` to create a new message.
+ */
+export const RemoteBillingWorkflowRequestSchema: GenMessage<RemoteBillingWorkflowRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_billing_v1_billing, 3);
+
+/**
+ * @generated from message tearleads.engine.billing.v1.RemoteBillingWorkflowResponse
+ */
+export type RemoteBillingWorkflowResponse = Message<"tearleads.engine.billing.v1.RemoteBillingWorkflowResponse"> & {
+  /**
+   * @generated from field: tearleads.engine.v1.SyncStatus status = 1;
+   */
+  status?: SyncStatus | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.billing.v1.RemoteBillingWorkflowResponse.
+ * Use `create(RemoteBillingWorkflowResponseSchema)` to create a new message.
+ */
+export const RemoteBillingWorkflowResponseSchema: GenMessage<RemoteBillingWorkflowResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_billing_v1_billing, 4);
+
+/**
+ * @generated from message tearleads.engine.billing.v1.RemoteRootBillingAdminRequest
+ */
+export type RemoteRootBillingAdminRequest = Message<"tearleads.engine.billing.v1.RemoteRootBillingAdminRequest"> & {
+  /**
+   * @generated from field: bool is_root = 1;
+   */
+  isRoot: boolean;
+
+  /**
+   * @generated from field: tearleads.engine.billing.v1.RootBillingAdminOperation operation = 2;
+   */
+  operation: RootBillingAdminOperation;
+
+  /**
+   * @generated from field: optional string organization_id = 3;
+   */
+  organizationId?: string | undefined;
+
+  /**
+   * @generated from field: optional string cursor = 4;
+   */
+  cursor?: string | undefined;
+
+  /**
+   * @generated from field: optional uint32 limit = 5;
+   */
+  limit?: number | undefined;
+
+  /**
+   * @generated from field: tearleads.engine.billing.v1.RootRevenuecatDispositionFilter disposition = 6;
+   */
+  disposition: RootRevenuecatDispositionFilter;
+
+  /**
+   * @generated from field: optional string now_iso = 7;
+   */
+  nowIso?: string | undefined;
+
+  /**
+   * @generated from field: optional string claim_token = 8;
+   */
+  claimToken?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.billing.v1.RemoteRootBillingAdminRequest.
+ * Use `create(RemoteRootBillingAdminRequestSchema)` to create a new message.
+ */
+export const RemoteRootBillingAdminRequestSchema: GenMessage<RemoteRootBillingAdminRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_billing_v1_billing, 5);
+
+/**
+ * @generated from message tearleads.engine.billing.v1.RemoteRootBillingAdminResponse
+ */
+export type RemoteRootBillingAdminResponse = Message<"tearleads.engine.billing.v1.RemoteRootBillingAdminResponse"> & {
+  /**
+   * @generated from field: tearleads.engine.v1.SyncStatus status = 1;
+   */
+  status?: SyncStatus | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.billing.v1.RemoteRootBillingAdminResponse.
+ * Use `create(RemoteRootBillingAdminResponseSchema)` to create a new message.
+ */
+export const RemoteRootBillingAdminResponseSchema: GenMessage<RemoteRootBillingAdminResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_billing_v1_billing, 6);
+
+/**
  * @generated from enum tearleads.engine.billing.v1.OrganizationBillingStatus
  */
 export enum OrganizationBillingStatus {
@@ -341,6 +481,165 @@ export const OrganizationBillingPhaseKindSchema: GenEnum<OrganizationBillingPhas
   enumDesc(file_tearleads_engine_billing_v1_billing, 2);
 
 /**
+ * @generated from enum tearleads.engine.billing.v1.BillingWorkflowAction
+ */
+export enum BillingWorkflowAction {
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_GET_STATUS = 1;
+   */
+  GET_STATUS = 1,
+
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_GET_HISTORY = 2;
+   */
+  GET_HISTORY = 2,
+
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_GET_MANAGEMENT_URL = 3;
+   */
+  GET_MANAGEMENT_URL = 3,
+
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_CHECK_NATIVE_ELIGIBILITY = 4;
+   */
+  CHECK_NATIVE_ELIGIBILITY = 4,
+
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_START_TRIAL = 5;
+   */
+  START_TRIAL = 5,
+
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_CLAIM_NATIVE_SUBSCRIPTION = 6;
+   */
+  CLAIM_NATIVE_SUBSCRIPTION = 6,
+
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_GET_STRIPE_OPTIONS = 7;
+   */
+  GET_STRIPE_OPTIONS = 7,
+
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_CREATE_STRIPE_CHECKOUT = 8;
+   */
+  CREATE_STRIPE_CHECKOUT = 8,
+
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_CREATE_STRIPE_CHECKOUT_SESSION = 9;
+   */
+  CREATE_STRIPE_CHECKOUT_SESSION = 9,
+
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_CANCEL_STRIPE_SUBSCRIPTION = 10;
+   */
+  CANCEL_STRIPE_SUBSCRIPTION = 10,
+
+  /**
+   * @generated from enum value: BILLING_WORKFLOW_ACTION_CHANGE_STRIPE_PLAN = 11;
+   */
+  CHANGE_STRIPE_PLAN = 11,
+}
+
+/**
+ * Describes the enum tearleads.engine.billing.v1.BillingWorkflowAction.
+ */
+export const BillingWorkflowActionSchema: GenEnum<BillingWorkflowAction> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_billing_v1_billing, 3);
+
+/**
+ * @generated from enum tearleads.engine.billing.v1.NativeSubscriptionStoreKind
+ */
+export enum NativeSubscriptionStoreKind {
+  /**
+   * @generated from enum value: NATIVE_SUBSCRIPTION_STORE_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: NATIVE_SUBSCRIPTION_STORE_KIND_APP_STORE = 1;
+   */
+  APP_STORE = 1,
+
+  /**
+   * @generated from enum value: NATIVE_SUBSCRIPTION_STORE_KIND_PLAY_STORE = 2;
+   */
+  PLAY_STORE = 2,
+
+  /**
+   * @generated from enum value: NATIVE_SUBSCRIPTION_STORE_KIND_TEST_STORE = 3;
+   */
+  TEST_STORE = 3,
+}
+
+/**
+ * Describes the enum tearleads.engine.billing.v1.NativeSubscriptionStoreKind.
+ */
+export const NativeSubscriptionStoreKindSchema: GenEnum<NativeSubscriptionStoreKind> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_billing_v1_billing, 4);
+
+/**
+ * @generated from enum tearleads.engine.billing.v1.RootBillingAdminOperation
+ */
+export enum RootBillingAdminOperation {
+  /**
+   * @generated from enum value: ROOT_BILLING_ADMIN_OPERATION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: ROOT_BILLING_ADMIN_OPERATION_LIST_ORGANIZATION_REVENUECAT_EVENTS = 1;
+   */
+  LIST_ORGANIZATION_REVENUECAT_EVENTS = 1,
+
+  /**
+   * @generated from enum value: ROOT_BILLING_ADMIN_OPERATION_LIST_REVENUECAT_EVENTS_REPORT = 2;
+   */
+  LIST_REVENUECAT_EVENTS_REPORT = 2,
+}
+
+/**
+ * Describes the enum tearleads.engine.billing.v1.RootBillingAdminOperation.
+ */
+export const RootBillingAdminOperationSchema: GenEnum<RootBillingAdminOperation> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_billing_v1_billing, 5);
+
+/**
+ * @generated from enum tearleads.engine.billing.v1.RootRevenuecatDispositionFilter
+ */
+export enum RootRevenuecatDispositionFilter {
+  /**
+   * @generated from enum value: ROOT_REVENUECAT_DISPOSITION_FILTER_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: ROOT_REVENUECAT_DISPOSITION_FILTER_UNMATCHED = 1;
+   */
+  UNMATCHED = 1,
+
+  /**
+   * @generated from enum value: ROOT_REVENUECAT_DISPOSITION_FILTER_IGNORED = 2;
+   */
+  IGNORED = 2,
+
+  /**
+   * @generated from enum value: ROOT_REVENUECAT_DISPOSITION_FILTER_BOTH = 3;
+   */
+  BOTH = 3,
+}
+
+/**
+ * Describes the enum tearleads.engine.billing.v1.RootRevenuecatDispositionFilter.
+ */
+export const RootRevenuecatDispositionFilterSchema: GenEnum<RootRevenuecatDispositionFilter> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_billing_v1_billing, 6);
+
+/**
  * Optional commercial billing service for hosted builds, gated behind the
  * Cargo `billing` feature so open-source builds compile and ship with zero
  * billing, Stripe, or RevenueCat code or symbols.
@@ -358,6 +657,28 @@ export const EngineBillingService: GenService<{
     methodKind: "unary";
     input: typeof ResolveBillingViewRequestSchema;
     output: typeof ResolveBillingViewResponseSchema;
+  },
+  /**
+   * Starts a step-driven remote organization billing workflow over the sync
+   * runtime's single in-flight HTTP slot.
+   *
+   * @generated from rpc tearleads.engine.billing.v1.EngineBillingService.RemoteBillingWorkflow
+   */
+  remoteBillingWorkflow: {
+    methodKind: "unary";
+    input: typeof RemoteBillingWorkflowRequestSchema;
+    output: typeof RemoteBillingWorkflowResponseSchema;
+  },
+  /**
+   * Starts a step-driven fail-closed `/root/*` RevenueCat admin query over the
+   * sync runtime's single in-flight HTTP slot.
+   *
+   * @generated from rpc tearleads.engine.billing.v1.EngineBillingService.RemoteRootBillingAdmin
+   */
+  remoteRootBillingAdmin: {
+    methodKind: "unary";
+    input: typeof RemoteRootBillingAdminRequestSchema;
+    output: typeof RemoteRootBillingAdminResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_engine_billing_v1_billing, 0);

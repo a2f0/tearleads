@@ -395,8 +395,6 @@ export interface EngineRemoteRootAdminInput {
     | "listJobs"
     | "listJobRuns"
     | "getJobRun"
-    | "listOrganizationRevenuecatEvents"
-    | "listRevenuecatEventsReport"
     | "listAuditEvents"
     | "suspendIdentity"
     | "liftIdentitySuspension";
@@ -410,7 +408,6 @@ export interface EngineRemoteRootAdminInput {
   readonly jobId?: string;
   readonly runId?: string;
   readonly status?: "running" | "succeeded" | "failed";
-  readonly disposition?: "unmatched" | "ignored" | "both";
   readonly subjectId?: string;
   readonly nowIso?: string;
 }

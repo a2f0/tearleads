@@ -399,7 +399,7 @@ export interface EngineWasmSyncMethods {
   /**
    * Runs an organization workflow alone. `syncReadModel`, `importVerifiedUser`,
    * `loadPolicyHistory`, `listUserOrganizations`, `syncDataUsage`,
-   * `listPendingBlobDeletions`, and billing lookups are reads.
+   * and `listPendingBlobDeletions` are reads.
    */
   remoteOrgWorkflow(input: EngineRemoteOrgWorkflowInput): EngineWasmSyncStatus;
   /**

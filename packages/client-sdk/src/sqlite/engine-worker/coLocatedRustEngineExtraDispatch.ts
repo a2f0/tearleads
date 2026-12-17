@@ -1,3 +1,4 @@
+import type { CoreWasmTransport } from "@tearleads/core";
 import {
   dispatchEngineSliceSnapshot,
   type EngineDomainMethods,
@@ -315,8 +316,12 @@ function dispatchOrgSliceExtra(
   }
 }
 
+export type ExtraEngineHost = EngineDomainMethods &
+  EngineSliceMethods &
+  EngineWasmSyncMethods & { protoTransport?(): CoreWasmTransport };
+
 export function dispatchExtraEngineCommand(
-  engine: EngineDomainMethods & EngineSliceMethods & EngineWasmSyncMethods,
+  engine: ExtraEngineHost,
   request: CoLocatedRustEngineExtraCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): ExtraDispatchResult {
@@ -365,6 +370,8 @@ export function dispatchExtraEngineCommand(
     case "remoteAuthWorkflow":
     case "remoteOrgWorkflow":
     case "remoteRootAdmin":
+    case "remoteBillingWorkflow":
+    case "remoteRootBillingAdmin":
     case "takeRemoteWorkflowResult":
     case "unwrapContainerKeks":
       return dispatchWorkflowEngineCommand(engine, request, syncRunner);

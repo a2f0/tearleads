@@ -3,17 +3,30 @@
 //! feature is enabled.
 
 use tearleads_engine::admin::org_billing::{
-    OrganizationBilling, OrganizationBillingPhase, OrganizationBillingStatus as EngineStatus,
+    NativeSubscriptionStore, OrganizationBilling, OrganizationBillingPhase,
+    OrganizationBillingStatus as EngineStatus,
     OrganizationBillingSubscriptionSource as EngineSource, resolve_organization_billing_view,
 };
+use tearleads_engine::admin::root::RootRevenuecatDisposition;
 use tearleads_proto::engine::billing::v1::{
-    EngineBillingServiceHandler, OrganizationBillingPhaseKind,
-    OrganizationBillingStatus as ProtoStatus, OrganizationBillingSubscriptionSource as ProtoSource,
-    ResolveBillingViewRequest, ResolveBillingViewResponse,
+    BillingWorkflowAction, EngineBillingServiceHandler, NativeSubscriptionStoreKind,
+    OrganizationBillingPhaseKind, OrganizationBillingStatus as ProtoStatus,
+    OrganizationBillingSubscriptionSource as ProtoSource, RemoteBillingWorkflowRequest,
+    RemoteBillingWorkflowResponse, RemoteRootBillingAdminRequest, RemoteRootBillingAdminResponse,
+    ResolveBillingViewRequest, ResolveBillingViewResponse, RootBillingAdminOperation,
+    RootRevenuecatDispositionFilter,
 };
 
+use crate::commands_remote_org_billing::{
+    OrgBillingOp, OrgBillingSpec, RootBillingAdminOp, RootBillingAdminSpec,
+};
 use crate::host_bridge::EngineHostCallbacks;
-use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError, require_non_empty};
+use crate::proto_dispatch::{
+    EngineDispatchCtx, EngineProtoError, require_non_empty, require_opt_non_empty,
+    validate_opt_non_empty,
+};
+use crate::proto_remote::start_and_finish_remote_tape;
+use crate::remote_tape::RemoteTapeSpec;
 
 fn map_proto_status(raw: i32) -> Result<EngineStatus, EngineProtoError> {
     match ProtoStatus::try_from(raw).ok() {
@@ -56,6 +69,96 @@ fn map_engine_source(source: Option<EngineSource>) -> ProtoSource {
         None => ProtoSource::Unspecified,
         Some(EngineSource::Native) => ProtoSource::Native,
         Some(EngineSource::Stripe) => ProtoSource::Stripe,
+    }
+}
+
+fn map_native_store(raw: i32) -> Result<NativeSubscriptionStore, EngineProtoError> {
+    match NativeSubscriptionStoreKind::try_from(raw) {
+        Ok(NativeSubscriptionStoreKind::AppStore) => Ok(NativeSubscriptionStore::AppStore),
+        Ok(NativeSubscriptionStoreKind::PlayStore) => Ok(NativeSubscriptionStore::PlayStore),
+        Ok(NativeSubscriptionStoreKind::TestStore) => Ok(NativeSubscriptionStore::TestStore),
+        Ok(NativeSubscriptionStoreKind::Unspecified) | Err(_) => {
+            Err(EngineProtoError::invalid_argument(format!(
+                "unsupported native subscription store '{raw}'"
+            )))
+        }
+    }
+}
+
+fn map_revenuecat_disposition(
+    raw: i32,
+) -> Result<Option<RootRevenuecatDisposition>, EngineProtoError> {
+    match RootRevenuecatDispositionFilter::try_from(raw) {
+        Ok(RootRevenuecatDispositionFilter::Unspecified) => Ok(None),
+        Ok(RootRevenuecatDispositionFilter::Unmatched) => {
+            Ok(Some(RootRevenuecatDisposition::Unmatched))
+        }
+        Ok(RootRevenuecatDispositionFilter::Ignored) => {
+            Ok(Some(RootRevenuecatDisposition::Ignored))
+        }
+        Ok(RootRevenuecatDispositionFilter::Both) => Ok(Some(RootRevenuecatDisposition::Both)),
+        Err(_) => Err(EngineProtoError::invalid_argument(format!(
+            "unsupported revenuecat disposition '{raw}'"
+        ))),
+    }
+}
+
+fn decode_billing_action(
+    request: &RemoteBillingWorkflowRequest,
+) -> Result<OrgBillingOp, EngineProtoError> {
+    let action = BillingWorkflowAction::try_from(request.action).map_err(|_| {
+        EngineProtoError::invalid_argument(format!(
+            "unknown org billing action '{}'",
+            request.action
+        ))
+    })?;
+    match action {
+        BillingWorkflowAction::Unspecified => Err(EngineProtoError::invalid_argument(
+            "missing required 'action' on RemoteBillingWorkflowRequest",
+        )),
+        BillingWorkflowAction::GetStatus => Ok(OrgBillingOp::GetStatus),
+        BillingWorkflowAction::GetHistory => Ok(OrgBillingOp::GetHistory),
+        BillingWorkflowAction::GetManagementUrl => Ok(OrgBillingOp::GetManagementUrl),
+        BillingWorkflowAction::CheckNativeEligibility => Ok(OrgBillingOp::CheckNativeEligibility {
+            store: map_native_store(request.store)?,
+        }),
+        BillingWorkflowAction::StartTrial => Ok(OrgBillingOp::StartTrial),
+        BillingWorkflowAction::ClaimNativeSubscription => {
+            Ok(OrgBillingOp::ClaimNativeSubscription {
+                store: map_native_store(request.store)?,
+            })
+        }
+        BillingWorkflowAction::GetStripeOptions => Ok(OrgBillingOp::GetStripeOptions),
+        BillingWorkflowAction::CreateStripeCheckout => Ok(OrgBillingOp::CreateStripeCheckout {
+            price_id: require_opt_non_empty(request.price_id.as_deref(), "priceId")?.to_owned(),
+        }),
+        BillingWorkflowAction::CreateStripeCheckoutSession => {
+            Ok(OrgBillingOp::CreateStripeCheckoutSession {
+                price_id: require_opt_non_empty(request.price_id.as_deref(), "priceId")?.to_owned(),
+                return_url: require_opt_non_empty(request.return_url.as_deref(), "returnUrl")?
+                    .to_owned(),
+            })
+        }
+        BillingWorkflowAction::CancelStripeSubscription => {
+            Ok(OrgBillingOp::CancelStripeSubscription)
+        }
+        BillingWorkflowAction::ChangeStripePlan => {
+            let price_id =
+                require_opt_non_empty(request.price_id.as_deref(), "priceId")?.to_owned();
+            let current_seat_count =
+                request
+                    .current_seat_count
+                    .filter(|&n| n >= 1)
+                    .ok_or_else(|| {
+                        EngineProtoError::invalid_argument(
+                            "'currentSeatCount' must be an integer >= 1",
+                        )
+                    })?;
+            Ok(OrgBillingOp::ChangeStripePlan {
+                price_id,
+                current_seat_count,
+            })
+        }
     }
 }
 
@@ -123,5 +226,75 @@ impl<H: EngineHostCallbacks> EngineBillingServiceHandler for EngineDispatchCtx<'
             can_cancel_directly: view.can_cancel_directly,
             subscription_source: map_engine_source(view.subscription_source).into(),
         })
+    }
+
+    fn remote_billing_workflow(
+        &mut self,
+        request: RemoteBillingWorkflowRequest,
+    ) -> Result<RemoteBillingWorkflowResponse, Self::Error> {
+        let organization_id =
+            require_non_empty(&request.organization_id, "organizationId")?.to_owned();
+        let action = decode_billing_action(&request)?;
+        let spec = RemoteTapeSpec::BillingWorkflow(Box::new(OrgBillingSpec {
+            organization_id,
+            action,
+        }));
+        let status = start_and_finish_remote_tape(
+            self,
+            spec,
+            request.now_iso.as_deref(),
+            request.claim_token.as_deref(),
+        )?;
+        Ok(RemoteBillingWorkflowResponse { status })
+    }
+
+    fn remote_root_billing_admin(
+        &mut self,
+        request: RemoteRootBillingAdminRequest,
+    ) -> Result<RemoteRootBillingAdminResponse, Self::Error> {
+        let operation = RootBillingAdminOperation::try_from(request.operation).map_err(|_| {
+            EngineProtoError::invalid_argument(format!(
+                "unknown RemoteRootBillingAdminRequest operation '{}'",
+                request.operation
+            ))
+        })?;
+        let cursor =
+            validate_opt_non_empty(request.cursor.as_deref(), "cursor")?.map(str::to_owned);
+        let op = match operation {
+            RootBillingAdminOperation::Unspecified => {
+                return Err(EngineProtoError::invalid_argument(
+                    "missing required 'operation' on RemoteRootBillingAdminRequest",
+                ));
+            }
+            RootBillingAdminOperation::ListOrganizationRevenuecatEvents => {
+                RootBillingAdminOp::ListOrganizationRevenuecatEvents {
+                    organization_id: require_opt_non_empty(
+                        request.organization_id.as_deref(),
+                        "organizationId",
+                    )?
+                    .to_owned(),
+                    cursor,
+                    limit: request.limit,
+                }
+            }
+            RootBillingAdminOperation::ListRevenuecatEventsReport => {
+                RootBillingAdminOp::ListRevenuecatEventsReport {
+                    cursor,
+                    limit: request.limit,
+                    disposition: map_revenuecat_disposition(request.disposition)?,
+                }
+            }
+        };
+        let spec = RemoteTapeSpec::RootBillingAdmin(Box::new(RootBillingAdminSpec {
+            is_root: request.is_root,
+            op,
+        }));
+        let status = start_and_finish_remote_tape(
+            self,
+            spec,
+            request.now_iso.as_deref(),
+            request.claim_token.as_deref(),
+        )?;
+        Ok(RemoteRootBillingAdminResponse { status })
     }
 }

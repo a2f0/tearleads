@@ -1,12 +1,12 @@
 import { ErrorCode, TearleadsCoreError } from "@tearleads/core";
 import type {
-  EngineDomainMethods,
-  EngineSliceMethods,
   EngineWasmBlobStore,
   EngineWasmSqliteDatabase,
-  EngineWasmSyncMethods,
 } from "@tearleads/core/engine-wasm";
-import { dispatchExtraEngineCommand } from "./coLocatedRustEngineExtraDispatch";
+import {
+  dispatchExtraEngineCommand,
+  type ExtraEngineHost,
+} from "./coLocatedRustEngineExtraDispatch";
 import type {
   ClearableEngineBlobStore,
   ClosableEngineBlobStore,
@@ -412,7 +412,7 @@ export async function purgeExternalBlobStore(params: {
 }
 
 export function dispatchRustEngineCommand(
-  engine: EngineDomainMethods & EngineSliceMethods & EngineWasmSyncMethods,
+  engine: ExtraEngineHost,
   request: CoLocatedRustEngineCommandRequest,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): CoLocatedRustEngineResultPayload {

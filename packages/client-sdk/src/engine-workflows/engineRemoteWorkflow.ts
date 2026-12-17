@@ -1,4 +1,8 @@
 import type {
+  EngineRemoteBillingWorkflowInput,
+  EngineRemoteRootBillingAdminInput,
+} from "@tearleads/core/engine-billing";
+import type {
   EngineRemoteAuthWorkflowInput,
   EngineRemoteOrgWorkflowInput,
   EngineRemoteRootAdminInput,
@@ -378,6 +382,36 @@ export function runEngineRemoteRootAdmin(
     client,
     "remoteRootAdmin",
     { input, method: "remoteRootAdmin" },
+    input.operation,
+    input.claimToken,
+    options,
+  );
+}
+
+export function runEngineRemoteBillingWorkflow(
+  client: EngineClient,
+  input: EngineRemoteBillingWorkflowInput,
+  options?: EngineRemoteWorkflowOptions,
+): Promise<Readonly<Record<string, unknown>>> {
+  return runTypedRemoteWorkflow(
+    client,
+    "remoteOrgWorkflow",
+    { input, method: "remoteBillingWorkflow" },
+    "billing",
+    input.claimToken,
+    options,
+  );
+}
+
+export function runEngineRemoteRootBillingAdmin(
+  client: EngineClient,
+  input: EngineRemoteRootBillingAdminInput,
+  options?: EngineRemoteWorkflowOptions,
+): Promise<Readonly<Record<string, unknown>>> {
+  return runTypedRemoteWorkflow(
+    client,
+    "remoteRootAdmin",
+    { input, method: "remoteRootBillingAdmin" },
     input.operation,
     input.claimToken,
     options,

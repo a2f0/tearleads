@@ -3,6 +3,7 @@ syntax = "proto3";
 package tearleads.engine.billing.v1;
 
 import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/sync_types.proto";
 
 // Optional commercial billing service for hosted builds, gated behind the
 // Cargo `billing` feature so open-source builds compile and ship with zero
@@ -11,6 +12,12 @@ service EngineBillingService {
   // Projects an organization billing snapshot into its presentation/gating
   // view at `now_ms` UTC Unix milliseconds.
   rpc ResolveBillingView(ResolveBillingViewRequest) returns (ResolveBillingViewResponse);
+  // Starts a step-driven remote organization billing workflow over the sync
+  // runtime's single in-flight HTTP slot.
+  rpc RemoteBillingWorkflow(RemoteBillingWorkflowRequest) returns (RemoteBillingWorkflowResponse);
+  // Starts a step-driven fail-closed `/root/*` RevenueCat admin query over the
+  // sync runtime's single in-flight HTTP slot.
+  rpc RemoteRootBillingAdmin(RemoteRootBillingAdminRequest) returns (RemoteRootBillingAdminResponse);
 }
 
 enum OrganizationBillingStatus {
@@ -82,4 +89,75 @@ message ResolveBillingViewResponse {
   optional uint64 pending_seat_count = 16;
   bool can_cancel_directly = 17;
   OrganizationBillingSubscriptionSource subscription_source = 18;
+}
+
+enum BillingWorkflowAction {
+  BILLING_WORKFLOW_ACTION_UNSPECIFIED = 0;
+  BILLING_WORKFLOW_ACTION_GET_STATUS = 1;
+  BILLING_WORKFLOW_ACTION_GET_HISTORY = 2;
+  BILLING_WORKFLOW_ACTION_GET_MANAGEMENT_URL = 3;
+  BILLING_WORKFLOW_ACTION_CHECK_NATIVE_ELIGIBILITY = 4;
+  BILLING_WORKFLOW_ACTION_START_TRIAL = 5;
+  BILLING_WORKFLOW_ACTION_CLAIM_NATIVE_SUBSCRIPTION = 6;
+  BILLING_WORKFLOW_ACTION_GET_STRIPE_OPTIONS = 7;
+  BILLING_WORKFLOW_ACTION_CREATE_STRIPE_CHECKOUT = 8;
+  BILLING_WORKFLOW_ACTION_CREATE_STRIPE_CHECKOUT_SESSION = 9;
+  BILLING_WORKFLOW_ACTION_CANCEL_STRIPE_SUBSCRIPTION = 10;
+  BILLING_WORKFLOW_ACTION_CHANGE_STRIPE_PLAN = 11;
+}
+
+enum NativeSubscriptionStoreKind {
+  NATIVE_SUBSCRIPTION_STORE_KIND_UNSPECIFIED = 0;
+  NATIVE_SUBSCRIPTION_STORE_KIND_APP_STORE = 1;
+  NATIVE_SUBSCRIPTION_STORE_KIND_PLAY_STORE = 2;
+  NATIVE_SUBSCRIPTION_STORE_KIND_TEST_STORE = 3;
+}
+
+message RemoteBillingWorkflowRequest {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  BillingWorkflowAction action = 2;
+  NativeSubscriptionStoreKind store = 3;
+  optional string price_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string return_url = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint64 current_seat_count = 6;
+  optional string now_iso = 7 [(tearleads.core.v1.require_well_formed) = true];
+  optional string claim_token = 8 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+}
+
+message RemoteBillingWorkflowResponse {
+  tearleads.engine.v1.SyncStatus status = 1;
+}
+
+enum RootBillingAdminOperation {
+  ROOT_BILLING_ADMIN_OPERATION_UNSPECIFIED = 0;
+  ROOT_BILLING_ADMIN_OPERATION_LIST_ORGANIZATION_REVENUECAT_EVENTS = 1;
+  ROOT_BILLING_ADMIN_OPERATION_LIST_REVENUECAT_EVENTS_REPORT = 2;
+}
+
+enum RootRevenuecatDispositionFilter {
+  ROOT_REVENUECAT_DISPOSITION_FILTER_UNSPECIFIED = 0;
+  ROOT_REVENUECAT_DISPOSITION_FILTER_UNMATCHED = 1;
+  ROOT_REVENUECAT_DISPOSITION_FILTER_IGNORED = 2;
+  ROOT_REVENUECAT_DISPOSITION_FILTER_BOTH = 3;
+}
+
+message RemoteRootBillingAdminRequest {
+  bool is_root = 1;
+  RootBillingAdminOperation operation = 2;
+  optional string organization_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string cursor = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 limit = 5;
+  RootRevenuecatDispositionFilter disposition = 6;
+  optional string now_iso = 7 [(tearleads.core.v1.require_well_formed) = true];
+  optional string claim_token = 8 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+}
+
+message RemoteRootBillingAdminResponse {
+  tearleads.engine.v1.SyncStatus status = 1;
 }

@@ -169,7 +169,16 @@ message OrgContainerGrantSummary {
   string updated_at = 9;
 }
 
+message OrgDataUsageCategoryBreakdown {
+  OrgDeviceDocumentUsageCategory category = 1;
+  uint64 byte_length = 2;
+  uint64 document_count = 3;
+  uint64 update_count = 4;
+}
+
 message OrgDataUsageSummary {
+  reserved 8;
+  reserved "category_breakdown_json";
   int64 projection_version = 1;
   int64 blob_count = 2;
   int64 blob_byte_length = 3;
@@ -177,8 +186,8 @@ message OrgDataUsageSummary {
   int64 document_count = 5;
   int64 document_update_count = 6;
   int64 total_byte_length = 7;
-  string category_breakdown_json = 8;
   string refreshed_at = 9;
+  repeated OrgDataUsageCategoryBreakdown category_breakdown = 10;
 }
 
 message OrgReadModel {
@@ -260,6 +269,8 @@ message ListLocalSyncNoticesResponse {
 }
 
 message SecurityIncidentSummary {
+  reserved 8;
+  reserved "evidence_hashes_json";
   string id = 1;
   optional string trust_domain = 2;
   string code = 3;
@@ -267,10 +278,10 @@ message SecurityIncidentSummary {
   string object_kind = 5;
   optional string object_id = 6;
   optional string organization_id = 7;
-  string evidence_hashes_json = 8;
   string detected_at = 9;
   string last_detected_at = 10;
   int64 occurrence_count = 11;
+  map<string, string> evidence_hashes = 12;
 }
 
 message ListSecurityIncidentsRequest {
@@ -365,6 +376,9 @@ message PolicyJournalScope {
 message AuthoredPrincipalMutation {
   AuthoredPrincipalMutationKind kind = 1;
   string group_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  // Verbatim signed HTTP JSON request body persisted in `principal_mutation_journal`.
+  // Kept as an opaque JSON wire artifact so recovery and abandon checks compare
+  // exact signed bytes without lossy re-serialization.
   string request_json = 3 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true

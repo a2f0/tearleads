@@ -19,6 +19,8 @@ use crate::commands_container_delete_purge::ContainerDeletePurgeSpec;
 use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_containers::ContainerMutationSpec;
 use crate::commands_remote_org::OrgWorkflowSpec;
+#[cfg(feature = "billing")]
+use crate::commands_remote_org_billing::{OrgBillingSpec, RootBillingAdminSpec};
 use crate::commands_remote_recover_attachments::RecoverDetachedAttachmentsOpState;
 use crate::commands_remote_root::RootAdminSpec;
 use crate::commands_remote_verify_history::VerifyDocumentHistoryOpState;
@@ -136,6 +138,10 @@ pub(crate) enum RemoteTapeSpec {
     AuthWorkflow(Box<AuthWorkflowSpec>),
     OrgWorkflow(Box<OrgWorkflowSpec>),
     RootAdmin(Box<RootAdminSpec>),
+    #[cfg(feature = "billing")]
+    BillingWorkflow(Box<OrgBillingSpec>),
+    #[cfg(feature = "billing")]
+    RootBillingAdmin(Box<RootBillingAdminSpec>),
 }
 
 impl RemoteTapeSpec {
@@ -146,6 +152,10 @@ impl RemoteTapeSpec {
             Self::AuthWorkflow(_) => "remoteAuthWorkflow",
             Self::OrgWorkflow(_) => "remoteOrgWorkflow",
             Self::RootAdmin(_) => "remoteRootAdmin",
+            #[cfg(feature = "billing")]
+            Self::BillingWorkflow(_) => "remoteOrgWorkflow",
+            #[cfg(feature = "billing")]
+            Self::RootBillingAdmin(_) => "remoteRootAdmin",
         }
     }
 
@@ -156,6 +166,10 @@ impl RemoteTapeSpec {
             Self::AuthWorkflow(s) => s.operation_name(),
             Self::OrgWorkflow(s) => s.operation_name(),
             Self::RootAdmin(s) => s.operation_name(),
+            #[cfg(feature = "billing")]
+            Self::BillingWorkflow(_) => "billing",
+            #[cfg(feature = "billing")]
+            Self::RootBillingAdmin(s) => s.operation_name(),
         }
     }
 }

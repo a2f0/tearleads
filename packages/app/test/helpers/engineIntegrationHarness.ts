@@ -371,6 +371,18 @@ export function createWorkflowTransportHarness(options: {
           },
         };
       }
+      if (command.method === "remoteBillingWorkflow") {
+        return handleRemoteWorkflow("remoteOrgWorkflow", {
+          ...(command.input as unknown as Readonly<Record<string, unknown>>),
+          operation: "billing",
+        });
+      }
+      if (command.method === "remoteRootBillingAdmin") {
+        return handleRemoteWorkflow(
+          "remoteRootAdmin",
+          command.input as unknown as Readonly<Record<string, unknown>>,
+        );
+      }
       if (
         command.method === "remoteAuthWorkflow" ||
         command.method === "remoteOrgWorkflow" ||

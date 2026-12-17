@@ -9,9 +9,9 @@ use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
-#[cfg(feature = "billing")]
-use crate::commands_remote_org::OrgBillingOp;
 use crate::commands_remote_org::OrgWorkflowSpec;
+#[cfg(feature = "billing")]
+use crate::commands_remote_org_billing::OrgBillingOp;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState};
 use crate::session_renewal::SessionStanding;
@@ -38,21 +38,23 @@ impl RemoteTapeSpec {
                     AuthWorkflowSpec::ListSessions | AuthWorkflowSpec::TwoFactorStatus
                 )
             }
-            Self::OrgWorkflow(spec) => match **spec {
+            Self::OrgWorkflow(spec) => matches!(
+                **spec,
                 OrgWorkflowSpec::SyncDataUsage { .. }
-                | OrgWorkflowSpec::ListPendingBlobDeletions { .. }
-                | OrgWorkflowSpec::ListUserOrganizations => true,
-                #[cfg(feature = "billing")]
-                OrgWorkflowSpec::Billing { ref action, .. } => matches!(
-                    action,
-                    OrgBillingOp::GetStatus
-                        | OrgBillingOp::GetHistory
-                        | OrgBillingOp::GetManagementUrl
-                        | OrgBillingOp::CheckNativeEligibility { .. }
-                        | OrgBillingOp::GetStripeOptions
-                ),
-                _ => false,
-            },
+                    | OrgWorkflowSpec::ListPendingBlobDeletions { .. }
+                    | OrgWorkflowSpec::ListUserOrganizations
+            ),
+            #[cfg(feature = "billing")]
+            Self::BillingWorkflow(spec) => matches!(
+                spec.action,
+                OrgBillingOp::GetStatus
+                    | OrgBillingOp::GetHistory
+                    | OrgBillingOp::GetManagementUrl
+                    | OrgBillingOp::CheckNativeEligibility { .. }
+                    | OrgBillingOp::GetStripeOptions
+            ),
+            #[cfg(feature = "billing")]
+            Self::RootBillingAdmin(_) => false,
             Self::ContainerMutation(_) | Self::ContainerDeletePurge(_) | Self::RootAdmin(_) => {
                 false
             }

@@ -6,16 +6,20 @@ import type {
   EngineSeedVerifyLocalInput,
   EngineSeedVerifyLocalResult,
 } from "./engineMutationTypes";
+import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
 import { zeroizeBuffers } from "./engineProtoSyncMappers";
 import { mapRemoteWorkflowKind, parseJsonRecord } from "./engineProtoSyncTypes";
+import type { EngineRemoteRootAdminInput } from "./engineRemoteWorkflowTypes";
 import type { EngineRemoteWorkflowClaimResult } from "./engineWorkflowTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
-import type {
-  SeedLocalContinuityResponse,
-  SeedLocalSyncRefusalsResponse,
-  SeedVerifyLocalResponse,
-  TakeRemoteWorkflowResultResponse,
+import {
+  RootAdminOperation,
+  RootJobRunStatusFilter,
+  type SeedLocalContinuityResponse,
+  type SeedLocalSyncRefusalsResponse,
+  type SeedVerifyLocalResponse,
+  type TakeRemoteWorkflowResultResponse,
 } from "./generated/tearleads/engine/v1/remote_pb";
 import { assertWellFormedString, TearleadsCoreError } from "./rpc";
 
@@ -261,5 +265,116 @@ export function mapTakeRemoteWorkflowResultResponse(
     kind: mapRemoteWorkflowKind(res.kind),
     operation: res.operation,
     workflowId,
+  };
+}
+
+export function encodeRequiredEnum<T>(
+  value: string,
+  map: ReadonlyMap<string, T>,
+  label: string,
+): T {
+  const mapped = map.get(value);
+  if (mapped === undefined) {
+    throw new TearleadsCoreError(
+      ErrorCode.INVALID_ARGUMENT,
+      `unknown ${label} '${String(value)}'`,
+    );
+  }
+  return mapped;
+}
+
+export function encodeOptionalEnum<T>(
+  value: string | undefined,
+  map: ReadonlyMap<string, T>,
+  unspecified: T,
+  label: string,
+): T {
+  if (value === undefined) return unspecified;
+  return encodeRequiredEnum(value, map, label);
+}
+
+const ROOT_ADMIN_OPERATION_MAP: ReadonlyMap<string, RootAdminOperation> =
+  new Map([
+    ["listIdentities", RootAdminOperation.LIST_IDENTITIES],
+    ["getIdentity", RootAdminOperation.GET_IDENTITY],
+    [
+      "listIdentityOrganizations",
+      RootAdminOperation.LIST_IDENTITY_ORGANIZATIONS,
+    ],
+    ["listOrganizations", RootAdminOperation.LIST_ORGANIZATIONS],
+    ["getOrganization", RootAdminOperation.GET_ORGANIZATION],
+    [
+      "listOrganizationIdentities",
+      RootAdminOperation.LIST_ORGANIZATION_IDENTITIES,
+    ],
+    [
+      "getOrganizationDataUsage",
+      RootAdminOperation.GET_ORGANIZATION_DATA_USAGE,
+    ],
+    ["listDataUsageReport", RootAdminOperation.LIST_DATA_USAGE_REPORT],
+    [
+      "listPendingBlobDeletions",
+      RootAdminOperation.LIST_PENDING_BLOB_DELETIONS,
+    ],
+    ["getOpsHealthReport", RootAdminOperation.GET_OPS_HEALTH_REPORT],
+    ["listJobs", RootAdminOperation.LIST_JOBS],
+    ["listJobRuns", RootAdminOperation.LIST_JOB_RUNS],
+    ["getJobRun", RootAdminOperation.GET_JOB_RUN],
+    ["listAuditEvents", RootAdminOperation.LIST_AUDIT_EVENTS],
+    ["suspendIdentity", RootAdminOperation.SUSPEND_IDENTITY],
+    ["liftIdentitySuspension", RootAdminOperation.LIFT_IDENTITY_SUSPENSION],
+  ]);
+
+const ROOT_JOB_RUN_STATUS_MAP: ReadonlyMap<string, RootJobRunStatusFilter> =
+  new Map([
+    ["running", RootJobRunStatusFilter.RUNNING],
+    ["succeeded", RootJobRunStatusFilter.SUCCEEDED],
+    ["failed", RootJobRunStatusFilter.FAILED],
+  ]);
+
+export function buildCommonRootQueryFields(input: {
+  readonly claimToken?: string | undefined;
+  readonly cursor?: string | undefined;
+  readonly limit?: number | undefined;
+  readonly nowIso?: string | undefined;
+  readonly organizationId?: string | undefined;
+}) {
+  return {
+    ...(input.claimToken !== undefined ? { claimToken: input.claimToken } : {}),
+    ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+    ...(input.limit !== undefined
+      ? { limit: toOptionalUint32(input.limit, "limit") }
+      : {}),
+    ...(input.nowIso !== undefined ? { nowIso: input.nowIso } : {}),
+    ...(input.organizationId !== undefined
+      ? { organizationId: input.organizationId }
+      : {}),
+  };
+}
+
+export function buildRemoteRootAdminRequest(input: EngineRemoteRootAdminInput) {
+  return {
+    ...buildCommonRootQueryFields(input),
+    ...(input.fingerprint !== undefined
+      ? { fingerprint: input.fingerprint }
+      : {}),
+    isRoot: input.isRoot,
+    ...(input.jobId !== undefined ? { jobId: input.jobId } : {}),
+    operation: encodeRequiredEnum(
+      input.operation,
+      ROOT_ADMIN_OPERATION_MAP,
+      "remoteRootAdmin operation",
+    ),
+    ...(input.rootOnly !== undefined ? { rootOnly: input.rootOnly } : {}),
+    ...(input.runId !== undefined ? { runId: input.runId } : {}),
+    ...(input.search !== undefined ? { search: input.search } : {}),
+    status: encodeOptionalEnum(
+      input.status,
+      ROOT_JOB_RUN_STATUS_MAP,
+      RootJobRunStatusFilter.UNSPECIFIED,
+      "root job run status",
+    ),
+    ...(input.subjectId !== undefined ? { subjectId: input.subjectId } : {}),
+    ...(input.userId !== undefined ? { userId: input.userId } : {}),
   };
 }

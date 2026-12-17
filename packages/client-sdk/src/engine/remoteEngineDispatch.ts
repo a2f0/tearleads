@@ -372,6 +372,8 @@ function dispatchExtraCommand(
     case "remoteAuthWorkflow":
     case "remoteOrgWorkflow":
     case "remoteRootAdmin":
+    case "remoteBillingWorkflow":
+    case "remoteRootBillingAdmin":
     case "takeRemoteWorkflowResult":
     case "unwrapContainerKeks":
       return dispatchAsyncWorkflowCommand(

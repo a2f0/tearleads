@@ -23,7 +23,7 @@ import {
 } from "../../../test/helpers/engineIntegrationHarness";
 import { createEngineRootAdmin } from "./engineRootAdmin";
 
-test("billing and organization query workflows route through remoteOrgWorkflow", async () => {
+test("billing and organization query workflows route through remoteBillingWorkflow and remoteOrgWorkflow", async () => {
   const tearleads = await createTestTearleads({
     authenticated: true,
     organizationId: "org-1",
@@ -233,6 +233,12 @@ test("billing and organization query workflows route through remoteOrgWorkflow",
     expect(
       await changeEngineStripePlan(harness.client, "org-1", "price-2", 5),
     ).toBe("upgraded");
+    expect(
+      harness.commands.some((cmd) => cmd.method === "remoteBillingWorkflow"),
+    ).toBe(true);
+    expect(
+      harness.commands.some((cmd) => cmd.method === "remoteOrgWorkflow"),
+    ).toBe(true);
   } finally {
     await harness.client.close();
     tearleads.dispose();
@@ -293,6 +299,18 @@ test("createEngineRootAdmin enforces fail-closed root & session-change guards an
       if (operation === "listJobs") {
         return { data: { jobs: [] }, ok: true };
       }
+      if (
+        operation === "listOrganizationRevenuecatEvents" ||
+        operation === "listRevenuecatEventsReport"
+      ) {
+        return {
+          data: {
+            events: [],
+            nextCursor: null,
+          },
+          ok: true,
+        };
+      }
       return { data: {}, ok: true };
     },
   });
@@ -317,6 +335,15 @@ test("createEngineRootAdmin enforces fail-closed root & session-change guards an
     if (suspended.ok) {
       expect(suspended.data.userId).toBe("u-9");
     }
+    const rcOrg = await root.listOrganizationRevenuecatEvents("org-9");
+    expect(rcOrg.ok).toBe(true);
+    const rcReport = await root.listRevenuecatEventsReport({
+      disposition: "unmatched",
+    });
+    expect(rcReport.ok).toBe(true);
+    expect(
+      harness.commands.some((cmd) => cmd.method === "remoteRootBillingAdmin"),
+    ).toBe(true);
 
     // Mutate session mid-flight -> SESSION_CHANGED fail-closed.
     const inFlight = root.liftIdentitySuspension("u-9");
