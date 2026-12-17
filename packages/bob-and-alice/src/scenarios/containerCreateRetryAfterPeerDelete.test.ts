@@ -441,7 +441,17 @@ test("a hydrated folder create whose adoption gets 403 then 409 stays pending an
   );
   restarted.setOnline(true);
   await until(() => failuresLeft === 0, "adoption to observe 403 and 409");
-  (await restarted.tree()).requestSync();
+  await until(
+    async () =>
+      (
+        await pendingWriteSummariesFor(
+          restarted,
+          ctx.lost.folderId,
+          "container",
+        )
+      ).length === 0,
+    "hydrated create to settle after 403 and 409 adoption backoff",
+  );
   await restarted.idle();
   await assertContainerSettled(
     restarted,
