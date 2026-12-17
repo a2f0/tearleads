@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { create, createFileRegistry } from "@bufbuild/protobuf";
+import { create, createFileRegistry, getOption } from "@bufbuild/protobuf";
 import {
   EnumDescriptorProtoSchema,
   EnumValueDescriptorProtoSchema,
@@ -15,6 +15,10 @@ import {
   validateZeroizeAnnotations,
 } from "../scripts/protocGenTearleadsGuards";
 import { runProtocGenTearleads } from "./engineWasm.testUtils";
+import { file_tearleads_core_v1_envelope } from "./generated/tearleads/core/v1/envelope_pb";
+import { file_tearleads_core_v1_hash } from "./generated/tearleads/core/v1/hash_pb";
+import { file_tearleads_core_v1_identity } from "./generated/tearleads/core/v1/identity_pb";
+import { file_tearleads_core_v1_pqc } from "./generated/tearleads/core/v1/pqc_pb";
 import { file_tearleads_core_v1_rpc } from "./generated/tearleads/core/v1/rpc_pb";
 import { file_tearleads_engine_v1_documents } from "./generated/tearleads/engine/v1/documents_pb";
 import { file_tearleads_engine_v1_sync } from "./generated/tearleads/engine/v1/sync_pb";
@@ -88,17 +92,50 @@ describe("protocGenTearleads zeroize option validation", () => {
   test("accepts real repository schemas with zeroize annotations", () => {
     const ext = findZeroizeExtension([file_tearleads_core_v1_rpc]);
     expect(ext?.typeName).toBe("tearleads.core.v1.zeroize");
-    expect(() =>
-      validateZeroizeAnnotations(
-        [
-          file_tearleads_core_v1_rpc,
-          file_tearleads_engine_v1_documents,
-          file_tearleads_engine_v1_sync,
-          file_tearleads_engine_v1_sync_types,
-        ],
-        ext,
-      ),
-    ).not.toThrow();
+    const realFiles = [
+      file_tearleads_core_v1_rpc,
+      file_tearleads_core_v1_hash,
+      file_tearleads_core_v1_pqc,
+      file_tearleads_core_v1_envelope,
+      file_tearleads_core_v1_identity,
+      file_tearleads_engine_v1_documents,
+      file_tearleads_engine_v1_sync,
+      file_tearleads_engine_v1_sync_types,
+    ];
+    expect(() => validateZeroizeAnnotations(realFiles, ext)).not.toThrow();
+
+    // Pin representative multi-field secret annotations so dropping a single
+    // secret field on a multi-field message cannot pass silently.
+    const annotatedFields = new Set<string>();
+    for (const file of realFiles) {
+      for (const message of file.messages) {
+        for (const field of message.fields) {
+          if (ext && getOption(field, ext) === true) {
+            annotatedFields.add(`${message.typeName}.${field.name}`);
+          }
+        }
+      }
+    }
+    for (const expected of [
+      "tearleads.core.v1.RpcRequest.payload",
+      "tearleads.core.v1.RpcResponse.payload",
+      "tearleads.core.v1.HmacSha256Request.key",
+      "tearleads.core.v1.HmacSha256Request.data",
+      "tearleads.core.v1.MlDsa87SignRequest.secret_key",
+      "tearleads.core.v1.MlDsa87SignRequest.randomness",
+      "tearleads.core.v1.AesGcmSealRequest.key",
+      "tearleads.core.v1.AesGcmSealRequest.plaintext",
+      "tearleads.core.v1.IdentityKeyPairs.signing_secret_key",
+      "tearleads.core.v1.IdentityKeyPairs.encapsulation_secret_key",
+      "tearleads.engine.v1.SyncHttpHeader.value",
+      "tearleads.engine.v1.SendHttpEffect.body",
+      "tearleads.engine.v1.SendWebSocketEffect.text",
+      "tearleads.engine.v1.SendWebSocketEffect.binary",
+      "tearleads.engine.v1.SyncCallerUnwrapKeys.user_secret_keys_by_fingerprint",
+      "tearleads.engine.v1.SyncCallerUnwrapKeys.group_secret_keys_by_epoch_id",
+    ]) {
+      expect(annotatedFields.has(expected)).toBe(true);
+    }
   });
 
   test("accepts scalar, optional, repeated, oneof, and map string/bytes fields", () => {

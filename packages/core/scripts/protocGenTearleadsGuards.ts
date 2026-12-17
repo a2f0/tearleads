@@ -51,6 +51,8 @@ function isZeroizableScalar(scalar: ScalarType): boolean {
   return scalar === ScalarType.STRING || scalar === ScalarType.BYTES;
 }
 
+// Keep supported field kinds and error wording in sync with
+// `packages/core/crates/tearleads-proto/build_zeroize.rs`.
 function isSupportedZeroizeField(field: DescField): boolean {
   if (field.fieldKind === "scalar") {
     return isZeroizableScalar(field.scalar);

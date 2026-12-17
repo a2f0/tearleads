@@ -1,5 +1,8 @@
 //! Generates `zeroize::Zeroize`, `zeroize::ZeroizeOnDrop`, and `Drop`
 //! implementations for Protobuf messages carrying `[(tearleads.core.v1.zeroize) = true]`.
+//!
+//! Keep supported field kinds and error wording in sync with
+//! `packages/core/scripts/protocGenTearleadsGuards.ts` (`validateZeroizeAnnotations`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -29,6 +32,15 @@ pub(crate) fn append_zeroize_impls(
         .get_extension_by_name(ZEROIZE_OPTION_NAME)
         .ok_or_else(|| format!("missing Protobuf field option {ZEROIZE_OPTION_NAME}"))?;
 
+    let mut zeroizable_messages = BTreeSet::new();
+    for file in pool.files() {
+        if compiled_file_names.contains(file.name()) {
+            for message in file.messages() {
+                collect_zeroizable_message_names(&message, &zeroize_ext, &mut zeroizable_messages);
+            }
+        }
+    }
+
     let mut per_package: BTreeMap<String, String> = BTreeMap::new();
     for file in pool.files() {
         if !compiled_file_names.contains(file.name()) {
@@ -37,10 +49,13 @@ pub(crate) fn append_zeroize_impls(
         let package = file.package_name();
         let buf = per_package.entry(package.to_owned()).or_default();
         for message in file.messages() {
-            collect_message_zeroize(&message, &zeroize_ext, &[], buf)?;
+            collect_message_zeroize(&message, &zeroize_ext, &zeroizable_messages, &[], buf)?;
         }
     }
 
+    // Safe to append because `prost_build::Config::compile_fds` rewrites each
+    // `OUT_DIR/<package>.rs` file whenever its prost-generated content differs
+    // from what is on disk (including after our previous append).
     for (package, generated) in per_package {
         if generated.is_empty() {
             continue;
@@ -61,7 +76,50 @@ fn is_zeroizable_scalar(kind: &Kind) -> bool {
     matches!(kind, Kind::String | Kind::Bytes)
 }
 
-fn collect_field_zeroize(
+fn collect_zeroizable_message_names(
+    message: &MessageDescriptor,
+    ext: &ExtensionDescriptor,
+    out: &mut BTreeSet<String>,
+) {
+    if message.is_map_entry() {
+        return;
+    }
+    if message
+        .fields()
+        .any(|field| has_zeroize_option(&field, ext))
+    {
+        out.insert(message.full_name().to_owned());
+    }
+    for child in message.child_messages() {
+        collect_zeroizable_message_names(&child, ext, out);
+    }
+}
+
+fn record_oneof_zeroize_arm(
+    message: &MessageDescriptor,
+    field: &FieldDescriptor,
+    oneof_name: &str,
+    total_arms: usize,
+    message_mod_path: &str,
+    oneof_arms: &mut BTreeMap<usize, OneofZeroizeGroup>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let oneof_index = message
+        .oneofs()
+        .position(|candidate| candidate.name() == oneof_name)
+        .ok_or_else(|| format!("missing oneof {oneof_name} on {}", message.full_name()))?;
+    let entry = oneof_arms
+        .entry(oneof_index)
+        .or_insert_with(|| OneofZeroizeGroup {
+            field_ident: to_snake(oneof_name),
+            enum_path: format!("{message_mod_path}::{}", to_upper_camel(oneof_name)),
+            total_arms,
+            variants: Vec::new(),
+        });
+    entry.variants.push(to_upper_camel(field.name()));
+    Ok(())
+}
+
+fn collect_annotated_field_zeroize(
     message: &MessageDescriptor,
     field: &FieldDescriptor,
     message_mod_path: &str,
@@ -101,20 +159,14 @@ fn collect_field_zeroize(
             )
             .into());
         }
-        let oneof_index = message
-            .oneofs()
-            .position(|candidate| candidate.name() == oneof.name())
-            .ok_or_else(|| format!("missing oneof {} on {}", oneof.name(), message.full_name()))?;
-        let entry = oneof_arms
-            .entry(oneof_index)
-            .or_insert_with(|| OneofZeroizeGroup {
-                field_ident: to_snake(oneof.name()),
-                enum_path: format!("{message_mod_path}::{}", to_upper_camel(oneof.name())),
-                total_arms: oneof.fields().len(),
-                variants: Vec::new(),
-            });
-        entry.variants.push(to_upper_camel(field.name()));
-        return Ok(());
+        return record_oneof_zeroize_arm(
+            message,
+            field,
+            oneof.name(),
+            oneof.fields().len(),
+            message_mod_path,
+            oneof_arms,
+        );
     }
 
     if !is_zeroizable_scalar(&field.kind()) {
@@ -137,6 +189,69 @@ fn collect_field_zeroize(
     } else {
         stmts.push(format!(
             "        ::zeroize::Zeroize::zeroize(&mut self.{ident});"
+        ));
+    }
+    Ok(())
+}
+
+/// Cascades explicit `.zeroize()` into message-typed fields whose target type
+/// also implements `Zeroize`, so calling `msg.zeroize()` on a live message does
+/// not leave nested secrets intact (e.g., `SendHttpEffect.headers`,
+/// `DeriveIdentityKeyPairsResponse.key_pairs`, `WrapDekRequest.recipients`).
+fn collect_nested_message_zeroize(
+    message: &MessageDescriptor,
+    field: &FieldDescriptor,
+    zeroizable_messages: &BTreeSet<String>,
+    message_mod_path: &str,
+    stmts: &mut Vec<String>,
+    oneof_arms: &mut BTreeMap<usize, OneofZeroizeGroup>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if field.is_map() {
+        let Some(entry_msg) = field.kind().as_message().cloned() else {
+            return Ok(());
+        };
+        let val_kind = entry_msg.map_entry_value_field().kind();
+        if let Some(val_msg) = val_kind.as_message()
+            && zeroizable_messages.contains(val_msg.full_name())
+        {
+            let ident = to_snake(field.name());
+            stmts.push(format!(
+                "        for value in self.{ident}.values_mut() {{\n            ::zeroize::Zeroize::zeroize(value);\n        }}"
+            ));
+        }
+        return Ok(());
+    }
+
+    let field_kind = field.kind();
+    let Some(target_msg) = field_kind.as_message() else {
+        return Ok(());
+    };
+    if !zeroizable_messages.contains(target_msg.full_name()) {
+        return Ok(());
+    }
+
+    if let Some(oneof) = field.containing_oneof()
+        && !oneof.is_synthetic()
+    {
+        return record_oneof_zeroize_arm(
+            message,
+            field,
+            oneof.name(),
+            oneof.fields().len(),
+            message_mod_path,
+            oneof_arms,
+        );
+    }
+
+    let ident = to_snake(field.name());
+    if field.is_list() {
+        stmts.push(format!(
+            "        for value in &mut self.{ident} {{\n            ::zeroize::Zeroize::zeroize(value);\n        }}"
+        ));
+    } else {
+        // Prost always wraps singular message fields in `Option<T>`.
+        stmts.push(format!(
+            "        if let ::core::option::Option::Some(value) = &mut self.{ident} {{\n            ::zeroize::Zeroize::zeroize(value);\n        }}"
         ));
     }
     Ok(())
@@ -192,6 +307,7 @@ fn emit_zeroize_impl(type_path: &str, stmts: &[String], buf: &mut String) {
 fn collect_message_zeroize(
     message: &MessageDescriptor,
     ext: &ExtensionDescriptor,
+    zeroizable_messages: &BTreeSet<String>,
     parent_mods: &[String],
     buf: &mut String,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -210,28 +326,39 @@ fn collect_message_zeroize(
     child_mods.push(to_snake(message.name()));
     let message_mod_path = child_mods.join("::");
 
-    let mut stmts = Vec::new();
-    let mut oneof_arms = BTreeMap::new();
+    if zeroizable_messages.contains(message.full_name()) {
+        let mut stmts = Vec::new();
+        let mut oneof_arms = BTreeMap::new();
 
-    for field in message.fields() {
-        if has_zeroize_option(&field, ext) {
-            collect_field_zeroize(
-                message,
-                &field,
-                &message_mod_path,
-                &mut stmts,
-                &mut oneof_arms,
-            )?;
+        for field in message.fields() {
+            if has_zeroize_option(&field, ext) {
+                collect_annotated_field_zeroize(
+                    message,
+                    &field,
+                    &message_mod_path,
+                    &mut stmts,
+                    &mut oneof_arms,
+                )?;
+            } else {
+                collect_nested_message_zeroize(
+                    message,
+                    &field,
+                    zeroizable_messages,
+                    &message_mod_path,
+                    &mut stmts,
+                    &mut oneof_arms,
+                )?;
+            }
+        }
+
+        append_oneof_zeroize_blocks(oneof_arms, &mut stmts);
+        if !stmts.is_empty() {
+            emit_zeroize_impl(&type_path, &stmts, buf);
         }
     }
 
-    append_oneof_zeroize_blocks(oneof_arms, &mut stmts);
-    if !stmts.is_empty() {
-        emit_zeroize_impl(&type_path, &stmts, buf);
-    }
-
     for child in message.child_messages() {
-        collect_message_zeroize(&child, ext, &child_mods, buf)?;
+        collect_message_zeroize(&child, ext, zeroizable_messages, &child_mods, buf)?;
     }
 
     Ok(())

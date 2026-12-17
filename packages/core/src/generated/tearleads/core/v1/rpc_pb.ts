@@ -152,9 +152,11 @@ export const require_well_formed: GenExtension<FieldOptions, boolean> = /*@__PUR
   extDesc(file_tearleads_core_v1_rpc, 0);
 
 /**
- * Marks a field as carrying secret or user-plaintext material that generated
- * bindings must zeroize when the containing message is dropped or disposed
- * (where the host runtime supports deterministic buffer zeroization).
+ * Marks a field as carrying secret or user-plaintext material for schema-driven
+ * zeroization. Rust (`tearleads-proto/build_zeroize.rs`) generates `Zeroize`,
+ * `ZeroizeOnDrop`, and `Drop` from this option; TypeScript validates field
+ * kinds and zeroes raw RPC wire buffers in `rpc.ts`; future language bindings
+ * read this option from the compiled `FileDescriptorSet`.
  * Supported on `bytes`, `string`, `optional`/`repeated` `bytes`/`string`,
  * `bytes`/`string` oneof arms, and `map<K, string|bytes>` (zeroizing values).
  *

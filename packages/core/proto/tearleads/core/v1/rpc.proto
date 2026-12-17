@@ -10,9 +10,11 @@ extend google.protobuf.FieldOptions {
   // U+FFFD and collapse distinct inputs into the same commitment.
   bool require_well_formed = 50001;
 
-  // Marks a field as carrying secret or user-plaintext material that generated
-  // bindings must zeroize when the containing message is dropped or disposed
-  // (where the host runtime supports deterministic buffer zeroization).
+  // Marks a field as carrying secret or user-plaintext material for schema-driven
+  // zeroization. Rust (`tearleads-proto/build_zeroize.rs`) generates `Zeroize`,
+  // `ZeroizeOnDrop`, and `Drop` from this option; TypeScript validates field
+  // kinds and zeroes raw RPC wire buffers in `rpc.ts`; future language bindings
+  // read this option from the compiled `FileDescriptorSet`.
   // Supported on `bytes`, `string`, `optional`/`repeated` `bytes`/`string`,
   // `bytes`/`string` oneof arms, and `map<K, string|bytes>` (zeroizing values).
   bool zeroize = 50002;
