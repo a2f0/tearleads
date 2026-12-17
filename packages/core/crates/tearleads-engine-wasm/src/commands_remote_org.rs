@@ -5,7 +5,6 @@
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
-use tearleads_client::sync::http_slots::{HttpSlotClass, HttpSlotUse};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, OrgReadModelReconciler, OrgReadModelSnapshot, OrgReadModelStep,
@@ -31,27 +30,22 @@ use crate::remote_tape::{
     OrgReadModelSyncOpState, RemoteWorkflowOpState, encode_remote_workflow_result,
     encode_sync_error_payload, push_invalidation_effect,
 };
-use crate::sync_effects::StepHttpPort;
+use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 
 impl WasmSyncRuntime {
     pub(crate) fn start_org_read_model_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        organization_id: String,
+        organization_id: &str,
         requester_user_id: &str,
         now_iso: String,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
-        self.take_remote_read_slot(
-            HttpSlotUse {
-                class: HttpSlotClass::ForegroundConcurrent,
-                read_model_organization: Some(&organization_id),
-            },
-            host.now_ms(),
-        )?;
+        self.ensure_remote_session(true)?;
+        let now_ms = host.now_ms();
         let mut storage = HostStoragePort::new(host);
         let reconciler =
-            OrgReadModelReconciler::start(&mut storage, &organization_id, requester_user_id)
+            OrgReadModelReconciler::start(&mut storage, organization_id, requester_user_id)
                 .map_err(|e| ("org_error", e.to_string()))?;
         let path_and_query = reconciler.next_request_path();
         let request = self
@@ -60,12 +54,11 @@ impl WasmSyncRuntime {
         let workflow_id = self.driver.alloc_request_id();
         let session_user_id = self.engine.session().map(|s| s.user_id.clone());
         let mut effects = Vec::new();
-        self.sync_declared_organization(Some(&organization_id), &mut effects);
         let op = RemoteWorkflowOpState::OrgReadModel(Box::new(OrgReadModelSyncOpState {
             workflow_id,
             request_id: workflow_id,
             session_user_id,
-            organization_id,
+            organization_id: organization_id.to_owned(),
             requester_user_id: requester_user_id.to_owned(),
             now_iso,
             path_and_query,
@@ -73,7 +66,13 @@ impl WasmSyncRuntime {
             sent_at_epoch: Some(self.trust_epoch()),
             background: false,
         }));
-        self.schedule_remote_http(op, request, &mut effects);
+        self.start_foreground_http(
+            PendingHttpOp::RemoteWorkflow(Box::new(op)),
+            request,
+            now_ms,
+            &mut effects,
+        )?;
+        self.sync_declared_organization(Some(organization_id), &mut effects);
         Ok(effects)
     }
 

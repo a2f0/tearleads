@@ -67,7 +67,7 @@ pub(crate) fn start_and_finish_remote_tape<H: EngineHostCallbacks>(
     now_iso: Option<&str>,
     claim_token: Option<&str>,
 ) -> Result<Option<SyncStatus>, EngineProtoError> {
-    let raw = start_tape_spec_raw(ctx.host, ctx.state, spec, true, now_iso, claim_token)
+    let raw = start_tape_spec_raw(ctx.host, ctx.state, spec, now_iso, claim_token)
         .map_err(EngineProtoError::from_cmd_err)?;
     finish_remote_workflow_proto(ctx, raw)
 }

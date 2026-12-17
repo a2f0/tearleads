@@ -33,6 +33,7 @@ tests fit together.
 | [`Tearleads/Sync/SystemSlotFold.lean`](Tearleads/Sync/SystemSlotFold.lean) | Root/system reconciliation target checks, `#3954` kept-root fold selection, and `#3976` Contacts slot selection in [`local_root_reconcile.rs`](../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile.rs), [`adopt_decisions.rs`](../../packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs), and [`container_metadata.rs`](../../packages/core/crates/tearleads-engine/src/seed/container_metadata.rs) |
 | [`Tearleads/Sync/VectorsAdoption.lean`](Tearleads/Sync/VectorsAdoption.lean) and [`Tearleads/Sync/Vectors.lean`](Tearleads/Sync/Vectors.lean) | The cases in [`vectors/sync_adoption.json`](vectors/sync_adoption.json) |
 | [`Tearleads/Sync/HttpSlotAdmission.lean`](Tearleads/Sync/HttpSlotAdmission.lean) | HTTP slot admission and the exclusive drain lease (`admit_http_slot`, `drain_after_request`) in [`http_slots.rs`](../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) |
+| [`Tearleads/Sync/WorkflowPolicy.lean`](Tearleads/Sync/WorkflowPolicy.lean) | How each kind of remote workflow uses the slots (`admit_workflow`) in [`workflow_policy.rs`](../../packages/core/crates/tearleads-client/src/sync/workflow_policy.rs) |
 | [`Tearleads/Sync/VectorsHttpSlots.lean`](Tearleads/Sync/VectorsHttpSlots.lean) | The cases in [`vectors/sync_http_slots.json`](vectors/sync_http_slots.json) |
 
 Every recursive definition takes explicit fuel and recurses structurally on it.
@@ -156,6 +157,16 @@ clock reading:
 | `renewal_holds_authenticated_work` | While the session waits for its renewal, no authenticated operation starts but the renewal itself and a sign-out |
 | `logout_overrides_renewal_and_slots` | A sign-out always starts, and leaves nothing else in flight and no lease held |
 
+[`Tearleads/Sync/WorkflowPolicy.lean`](Tearleads/Sync/WorkflowPolicy.lean)
+builds on those rules for the policy that every remote workflow declares:
+
+| Theorem | Claim |
+| --- | --- |
+| `local_only_ignores_slots`, `preempt_all_ignores_slots` | A workflow that sends nothing, and a sign-out, go on whatever is in flight |
+| `local_answer_needs_no_slot`, `read_request_follows_slot_rules` | A read waits only once it has a request, and then by the slot rules |
+| `exclusive_workflow_runs_alone` | A workflow that replays its requests goes on, even for its first step, only while nothing else is in flight |
+| `signed_out_workflow_never_waits_for_session` | Work that sends no session never waits for one to be renewed |
+
 That waiting work does get its turn is a liveness claim, which
 [`SyncHttpSlotConcurrency.tla`](../tla/document-sync/SyncHttpSlotConcurrency.md)
 checks on a bounded instance.
@@ -266,14 +277,15 @@ across eight sections: 11 `docBirthMatch`, 6 `docAdoptedLinkDelta`, 14
   TypeScript's `test:protocol-conformance`.
 
 `lake exe sync-http-slot-vectors` prints
-[`vectors/sync_http_slots.json`](vectors/sync_http_slots.json), whose 456 cases
-try 12 candidates against 38 combinations of active operations, session
-standing, and drain lease:
+[`vectors/sync_http_slots.json`](vectors/sync_http_slots.json), whose 988 cases
+try 12 operations, and 7 workflow policies with and without a request, against
+38 combinations of active operations, session standing, and drain lease:
 
 - [`lean_http_slot_vectors.rs`](../../packages/core/crates/tearleads-fuzz/src/lean_http_slot_vectors.rs)
   replays every case directly against `tearleads-client`'s `sync::http_slots`
-  under `cargo test`, and checks that the fixture uses the production pool size
-  and lease length. This fixture is also replayed in Rust only.
+  and `sync::workflow_policy` under `cargo test`, and checks that the fixture
+  uses the production pool size and lease length. This fixture is also replayed
+  in Rust only.
 
 ## Running
 
@@ -382,6 +394,6 @@ and
   checkpoint, and 7 KEK lineage cases for Gate F4 access algebra (Rust and
   TypeScript), 24 canonical-ordering and `.tbu` v19 backup security-anchor
   cases (Rust only), 61 sync create-adoption, reconciliation-target, and
-  system-slot fold cases (Rust only), and 456 HTTP slot admission cases (Rust
-  only). A production divergence that shows only
-  outside those bounds is not caught by the replay.
+  system-slot fold cases (Rust only), and 988 HTTP slot and workflow admission
+  cases (Rust only). A production divergence that shows only outside those
+  bounds is not caught by the replay.

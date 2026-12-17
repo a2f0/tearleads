@@ -12,6 +12,7 @@ use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
     TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
+use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::admin::policy_history::PolicyHistoryReadStep;
 use tearleads_engine::auth::{DeviceChainReadStep, DeviceListReadStep};
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -37,8 +38,7 @@ use crate::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
     encode_sync_error_payload, push_invalidation_effect, run_in_commit_savepoint,
 };
-use crate::sync_effects::StepHttpPort;
-use crate::sync_http_slots::FOREGROUND_READ;
+use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// Result data and the slices it changes.
@@ -83,6 +83,7 @@ pub(crate) struct VerifiedReadOpState {
     pub(crate) request_id: u64,
     pub(crate) session_user_id: Option<String>,
     pub(crate) names: ReadNames,
+    pub(crate) policy: WorkflowExecutionPolicy,
     now_iso: String,
     /// Path of the request in flight, once there is one.
     path: Option<String>,
@@ -107,6 +108,13 @@ impl fmt::Debug for VerifiedReadOpState {
 }
 
 impl VerifiedReadRequest {
+    const fn policy(&self) -> WorkflowExecutionPolicy {
+        match self {
+            Self::Org(spec) => spec.operation().policy(),
+            Self::Auth(spec) => spec.operation().policy(),
+        }
+    }
+
     const fn names(&self) -> ReadNames {
         match self {
             Self::Org(spec) => ReadNames {
@@ -147,9 +155,8 @@ impl WasmSyncRuntime {
         now_iso: String,
     ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
         self.ensure_remote_session(true)?;
-        self.ensure_no_pending_renewal()?;
         let now_ms = host.now_ms();
-        let names = request.names();
+        let (names, policy) = (request.names(), request.policy());
         let mut effects = Vec::new();
         let mut finish_now = |result| {
             let result = names.finished(None, result, &mut effects);
@@ -159,8 +166,7 @@ impl WasmSyncRuntime {
             Ok(PreparedRead::Local(output)) => return finish_now(Ok(output)),
             Err(err) => return finish_now(Err(err)),
             Ok(PreparedRead::RaisePin { pin, fetch }) => {
-                self.take_foreground_slot(FOREGROUND_READ, true, now_ms)?;
-                if !self.driver.has_intent_replay() {
+                if !self.driver.has_open_replay() {
                     let raised =
                         upsert_trusted_user_identity_pin(&mut HostStoragePort::new(host), &pin);
                     return finish_now(
@@ -171,24 +177,40 @@ impl WasmSyncRuntime {
                 }
                 VerifiedRead::UserIdentity(fetch)
             }
-            Ok(PreparedRead::Remote(read)) => {
-                self.take_foreground_slot(FOREGROUND_READ, true, now_ms)?;
-                read
-            }
+            Ok(PreparedRead::Remote(read)) => read,
         };
-        let workflow_id = self.driver.alloc_request_id();
-        let st = VerifiedReadOpState {
-            workflow_id,
-            request_id: workflow_id,
-            session_user_id: self.engine.session().map(|s| s.user_id.clone()),
+        let mut st = VerifiedReadOpState {
+            workflow_id: 0,
+            request_id: 0,
+            session_user_id: self.session_user_id(),
             names,
+            policy,
             now_iso,
             path: None,
             preparation_attempts: 1,
             read,
         };
-        let result = self.advance_verified_read(host, st, None, &mut effects);
-        Ok((effects, result))
+        let path = match self.step_verified_read(host, &mut st, None) {
+            Ok(VerifiedReadProgress::Get(path)) => path,
+            Ok(VerifiedReadProgress::Done(output)) => return finish_now(Ok(output)),
+            Err(err) => return finish_now(Err(err)),
+        };
+        let request = match self.capture_admin_get(now_ms, &path) {
+            Ok(request) => request,
+            Err(err) => return finish_now(Err(err)),
+        };
+        st.workflow_id = self.driver.alloc_request_id();
+        st.request_id = st.workflow_id;
+        st.path = Some(path);
+        let op = RemoteWorkflowOpState::VerifiedRead(Box::new(st));
+        let mut effects = Vec::new();
+        self.start_foreground_http(
+            PendingHttpOp::RemoteWorkflow(Box::new(op)),
+            request,
+            now_ms,
+            &mut effects,
+        )?;
+        Ok((effects, None))
     }
 
     fn prepare_verified_read<H: EngineHostCallbacks>(
@@ -244,7 +266,14 @@ impl WasmSyncRuntime {
             return self.request_verified_read(host, st, path, effects);
         }
         st.preparation_attempts = 1;
-        self.advance_verified_read(host, st, Some(body), effects)
+        let result = match self.step_verified_read(host, &mut st, Some(body)) {
+            Ok(VerifiedReadProgress::Get(path)) => {
+                return self.request_verified_read(host, st, path, effects);
+            }
+            Ok(VerifiedReadProgress::Done(output)) => Ok(output),
+            Err(err) => Err(err),
+        };
+        Some(st.names.finished(Some(st.workflow_id), result, effects))
     }
 
     fn request_verified_read<H: EngineHostCallbacks>(
@@ -256,10 +285,8 @@ impl WasmSyncRuntime {
     ) -> Option<Value> {
         match self.capture_admin_get(host.now_ms(), &path) {
             Ok(request) => {
-                // The first request keeps the ID the caller waits for.
-                if st.path.replace(path).is_some() {
-                    st.request_id = self.driver.alloc_request_id();
-                }
+                st.path = Some(path);
+                st.request_id = self.driver.alloc_request_id();
                 self.schedule_remote_http(
                     RemoteWorkflowOpState::VerifiedRead(Box::new(st)),
                     request,
@@ -271,13 +298,13 @@ impl WasmSyncRuntime {
         }
     }
 
-    fn advance_verified_read<H: EngineHostCallbacks>(
+    /// Runs one step, and settles the read if it was the last.
+    fn step_verified_read<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        mut st: VerifiedReadOpState,
+        st: &mut VerifiedReadOpState,
         body: Option<Result<Value, SyncError>>,
-        effects: &mut Vec<HostEffect>,
-    ) -> Option<Value> {
+    ) -> Result<VerifiedReadProgress<ReadOutput>, SyncError> {
         let api_origin = self.engine.config().api_origin.clone();
         let mut storage = HostStoragePort::new(host);
         let answered = body.is_some();
@@ -288,22 +315,19 @@ impl WasmSyncRuntime {
             // Even a step that asks for more may have checked a device chain.
             self.note_trust_commit();
         }
-        let result = match progress {
-            Ok(VerifiedReadProgress::Get(path)) => {
-                return self.request_verified_read(host, st, path, effects);
-            }
+        match progress {
+            Ok(VerifiedReadProgress::Get(path)) => Ok(VerifiedReadProgress::Get(path)),
             Ok(VerifiedReadProgress::Done(output)) => {
                 self.on_verified_read_committed(host, &st.read, &output);
-                Ok(output.encode())
+                Ok(VerifiedReadProgress::Done(output.encode()))
             }
             Err(err) => {
                 if matches!(err, SyncError::Keying(_)) {
-                    record_read_incident(&mut storage, &api_origin, &st, &err);
+                    record_read_incident(&mut storage, &api_origin, st, &err);
                 }
                 Err(err)
             }
-        };
-        Some(st.names.finished(Some(st.workflow_id), result, effects))
+        }
     }
 
     /// Counter that moves whenever an operation may have moved a trust checkpoint.
@@ -315,7 +339,7 @@ impl WasmSyncRuntime {
         self.verified_read_commits + sync_commits
     }
 
-    fn note_trust_commit(&mut self) {
+    pub(crate) fn note_trust_commit(&mut self) {
         self.verified_read_commits += 1;
         if let Some(executor) = self.executor.as_mut() {
             executor.note_trust_commit();

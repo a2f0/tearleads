@@ -8,6 +8,7 @@ use tearleads_engine::admin::policy_mutations::{
     PrincipalProjectionEntry, PrincipalSigner, build_initial_group_policy,
     build_initial_organization_policy, compute_authored_policy_head,
 };
+use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::hex_lower;
 
 use crate::host_bridge::HostRng;
@@ -16,17 +17,18 @@ use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
 
-const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
+pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
 const GROUP_PRE_ID: &str = "33333333-3333-4333-8333-333333333333";
 const ADMIN_GRP: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-const MEMBER_GRP: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+pub(crate) const MEMBER_GRP: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const USER_ID: &str = "u-1";
 const BOB_ID: &str = "44444444-4444-4444-8444-444444444444";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
 
-struct GroupFixture {
-    alice: TestKeys,
+pub(crate) struct GroupFixture {
+    pub(crate) members: SignedPrincipalPolicyOutput,
+    pub(crate) alice: TestKeys,
     bob: TestKeys,
     org_policy: Value,
     org_receipt: Value,
@@ -34,7 +36,7 @@ struct GroupFixture {
     alice_tgt: MemberEncryptionTarget,
 }
 
-fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
+pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
     let alice = gen_keys(0x81);
     let bob = gen_keys(0x91);
     let mut rng = HostRng::new(host);
@@ -80,7 +82,7 @@ fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
             organization_id: ORG_ID,
             admin_group_id: ADMIN_GRP,
             member_group_id: MEMBER_GRP,
-            group_heads: &[adm.head, mem.head],
+            group_heads: &[adm.head, mem.head.clone()],
             founder_projection: &alice_proj,
             founder_target: &alice_tgt,
             signed_at: NOW_ISO,
@@ -93,6 +95,7 @@ fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
         "containerMutations": [],
     });
     GroupFixture {
+        members: mem,
         alice,
         bob,
         org_policy: org.request_json,

@@ -18,13 +18,13 @@ use tearleads_engine::sync::step_http::{
 
 use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
+use crate::remote_operations::ContainerOperation;
 use crate::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
     encode_sync_error_payload, push_invalidation_effect,
 };
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_effects::MAX_SYNC_HTTP_BLOB_BODY_BYTES;
-use crate::sync_http_slots::EXCLUSIVE_WORKFLOW;
 use crate::sync_runtime::WasmSyncRuntime;
 
 const MAX_RECOVER_TARGETS_PER_CALL: usize = 256;
@@ -137,7 +137,9 @@ impl WasmSyncRuntime {
         let local_id = req_str(params, "localId")?.to_owned();
         let document_id = req_str(params, "documentId")?.to_owned();
         let targets = parse_recover_targets(params)?;
-        self.take_foreground_slot(EXCLUSIVE_WORKFLOW, true, host.now_ms())?;
+        // Its first step may already store files that are still on this device.
+        let policy = ContainerOperation::RecoverDetachedAttachments.policy();
+        self.admit_foreground(policy, None, false, host.now_ms())?;
         let workflow_id = self.driver.alloc_request_id();
         let session_user_id = self.engine.session().map(|s| s.user_id.clone());
         let max_unranged = u64::try_from(MAX_SYNC_HTTP_BLOB_BODY_BYTES).unwrap_or(u64::MAX);

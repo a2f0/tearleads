@@ -65,24 +65,7 @@ pub(crate) struct RootAdminSpec {
 
 impl RootAdminSpec {
     pub(crate) const fn operation_name(&self) -> &'static str {
-        match &self.op {
-            RootAdminOp::ListIdentities(_) => "listIdentities",
-            RootAdminOp::GetIdentity { .. } => "getIdentity",
-            RootAdminOp::ListIdentityOrganizations { .. } => "listIdentityOrganizations",
-            RootAdminOp::ListOrganizations(_) => "listOrganizations",
-            RootAdminOp::GetOrganization { .. } => "getOrganization",
-            RootAdminOp::ListOrganizationIdentities { .. } => "listOrganizationIdentities",
-            RootAdminOp::GetOrganizationDataUsage { .. } => "getOrganizationDataUsage",
-            RootAdminOp::ListDataUsageReport(_) => "listDataUsageReport",
-            RootAdminOp::ListPendingBlobDeletions(_) => "listPendingBlobDeletions",
-            RootAdminOp::GetOpsHealthReport => "getOpsHealthReport",
-            RootAdminOp::ListJobs => "listJobs",
-            RootAdminOp::ListJobRuns { .. } => "listJobRuns",
-            RootAdminOp::GetJobRun { .. } => "getJobRun",
-            RootAdminOp::ListAuditEvents(_) => "listAuditEvents",
-            RootAdminOp::SuspendIdentity { .. } => "suspendIdentity",
-            RootAdminOp::LiftIdentitySuspension { .. } => "liftIdentitySuspension",
-        }
+        self.operation().wire_name()
     }
 }
 

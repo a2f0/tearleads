@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::auth::device_enrollment::decode_enrollment_keys;
@@ -23,8 +24,7 @@ use zeroize::Zeroizing;
 use crate::commands::{opt_str, req_str};
 use crate::commands_remote_auth::AuthExecCtx;
 use crate::commands_remote_auth_login::{
-    AuthRuntimeScratch, AuthSessionTransition, build_auth_options, insert_bounded,
-    parse_optional_two_factor,
+    AuthRuntimeScratch, AuthSessionTransition, build_auth_options, parse_optional_two_factor,
 };
 use crate::commands_remote_auth_pairing_handoff::{
     encode_approved_pairing_handoff, parse_optional_pairing_handoff,
@@ -92,6 +92,21 @@ pub(crate) fn parse_pairing_spec(
             "invalid_params",
             format!("unknown device pairing operation '{other}'"),
         )),
+    }
+}
+
+impl AuthWorkflowSpec {
+    /// Gives a workflow that finishes a pairing its own copy of it. An export is
+    /// local and never waits, so it may take the live one away between two steps.
+    pub(crate) fn keep_pairing(&mut self, live: &StringMap<InitiatorPairingSession>) {
+        if let Self::FinishDevicePairing {
+            pairing_id,
+            handoff: handoff @ None,
+            ..
+        } = self
+        {
+            *handoff = live.get(pairing_id).cloned().map(Box::new);
+        }
     }
 }
 
@@ -179,12 +194,9 @@ fn exec_start_pairing<H: EngineHostCallbacks>(
         "sasCode": session.sas_code,
         "expiresAt": session.expires_at,
     });
-    insert_bounded(
-        &mut scratch.initiator_pairings,
-        session.pairing_id.clone(),
-        session,
-    );
-    scratch.mutated_pairings = true;
+    scratch
+        .initiator_pairings
+        .insert(session.pairing_id.clone(), session);
     Ok((resp, Vec::new()))
 }
 
@@ -204,7 +216,6 @@ fn exec_poll_pairing<H: EngineHostCallbacks>(
             ))
         })?;
     let outcome = poll_device_pairing(api_origin, ctx.client.http_mut(), session)?;
-    scratch.mutated_pairings = true;
     let data = match outcome {
         DevicePairingPollOutcome::Pending { expires_at } => json!({
             "status": "pending",
@@ -247,7 +258,6 @@ fn exec_cancel_pairing<H: EngineHostCallbacks>(
         })?;
     let cancelled = cancel_device_pairing(api_origin, ctx.client.http_mut(), session)?;
     scratch.initiator_pairings.remove(pairing_id);
-    scratch.mutated_pairings = true;
     Ok((
         json!({ "pairingId": pairing_id, "cancelled": cancelled }),
         Vec::new(),
@@ -266,7 +276,6 @@ fn exec_export_pairing(
     })?;
     let handoff = encode_approved_pairing_handoff(session)?;
     scratch.initiator_pairings.remove(pairing_id);
-    scratch.mutated_pairings = true;
     Ok((
         json!({
             "pairingId": pairing_id,
@@ -286,15 +295,12 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
     two_factor_device_token: Option<&str>,
     install_session: Option<bool>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    if !scratch.initiator_pairings.contains_key(pairing_id)
+    if scratch.initiator_pairings.get(pairing_id).is_none()
         && let Some(imported) = handoff
     {
-        insert_bounded(
-            &mut scratch.initiator_pairings,
-            pairing_id.to_owned(),
-            imported.clone(),
-        );
-        scratch.mutated_pairings = true;
+        scratch
+            .initiator_pairings
+            .insert(pairing_id.to_owned(), imported.clone());
     }
     let session = scratch
         .initiator_pairings
@@ -325,7 +331,6 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
         ctx.now_iso,
     )?;
     scratch.initiator_pairings.remove(pairing_id);
-    scratch.mutated_pairings = true;
     if let (Some(org_id), Some(root_id)) = (
         finished.authenticated.organization_id.as_ref(),
         finished.authenticated.root_container_id.as_ref(),
@@ -391,12 +396,9 @@ fn exec_inspect_pairing<H: EngineHostCallbacks>(
         "descriptor": descriptor,
         "expiresAt": candidate.expires_at,
     });
-    insert_bounded(
-        &mut scratch.inspected_pairings,
-        candidate.pairing_id.clone(),
-        candidate,
-    );
-    scratch.mutated_pairings = true;
+    scratch
+        .inspected_pairings
+        .insert(candidate.pairing_id.clone(), candidate);
     Ok((resp, Vec::new()))
 }
 
@@ -469,7 +471,6 @@ fn exec_approve_pairing<H: EngineHostCallbacks>(
         ctx.now_iso,
     )?;
     scratch.inspected_pairings.remove(pairing_id);
-    scratch.mutated_pairings = true;
     Ok((
         json!({
             "pairingId": outcome.pairing_id,

@@ -18,3 +18,5 @@ pub mod purge_ids;
 pub mod reconciliation;
 /// Outgoing update settlement and re-arm decision guard.
 pub mod settlement;
+/// How each foreground workflow shares the sync HTTP slots.
+pub mod workflow_policy;

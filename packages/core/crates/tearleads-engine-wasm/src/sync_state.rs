@@ -8,6 +8,7 @@ use tearleads_client::sync::http_slots::{
     HttpSlotOccupancy, HttpSlotRefusal, HttpSlotUse, SessionGate, admit_http_slot,
     drain_after_request, transition_exclusive_drain,
 };
+use tearleads_client::sync::workflow_policy::{WorkflowExecutionPolicy, admit_workflow};
 
 use crate::sync_effects::PendingHttpOp;
 pub(crate) use crate::sync_root_refresh::{
@@ -120,18 +121,26 @@ impl WasmSyncDriverState {
         )
     }
 
-    /// Asks for a slot on behalf of a caller, which may start or end a drain.
-    pub(crate) fn request_slot(
+    /// Asks whether a caller's workflow may go on, which may start or end a drain.
+    pub(crate) fn request_workflow(
         &mut self,
-        slot: HttpSlotUse<'_>,
-        authenticated: bool,
+        policy: WorkflowExecutionPolicy,
+        read_model_organization: Option<&str>,
+        sends_request: bool,
         session: SessionGate,
         now_ms: u64,
     ) -> Result<(), HttpSlotRefusal> {
+        let Some(class) = policy.slot_class() else {
+            return Ok(());
+        };
         self.last_now_ms = now_ms;
+        let slot = HttpSlotUse {
+            class,
+            read_model_organization,
+        };
         let context = self.slot_context(slot, session, now_ms);
-        let admission = admit_http_slot(&context, slot.class, authenticated);
-        self.drain = drain_after_request(&context, slot.class, admission);
+        let admission = admit_workflow(&context, policy, sends_request);
+        self.drain = drain_after_request(&context, class, admission);
         admission
     }
 
@@ -145,6 +154,19 @@ impl WasmSyncDriverState {
             .holds(now_ms)
             .then(|| self.drain.deadline_ms())
             .flatten()
+    }
+
+    /// Whether a workflow in flight replays its steps against local rows.
+    pub(crate) fn has_open_replay(&self) -> bool {
+        self.has_intent_replay()
+            || self.ops().any(|op| {
+                matches!(
+                    op.slot_use().class,
+                    HttpSlotClass::ForegroundExclusive
+                        | HttpSlotClass::SessionRenewal
+                        | HttpSlotClass::Logout
+                )
+            })
     }
 
     pub(crate) fn has_intent_replay(&self) -> bool {

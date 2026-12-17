@@ -5,13 +5,15 @@ CONSTANTS MaxForeground, MaxRefusals,
           SeparateForegroundSlot, ReadModelPerOrganization,
           ExclusiveExcludesBackground, ExclusiveExcludesForeground,
           DrainForExclusive, RetryRenewsLease, ExpireLease,
-          HoldWorkForRenewal, CancelEveryWaiter
+          HoldWorkForRenewal, CancelEveryWaiter,
+          LocalNeedsNoSlot, SignOutPreempts
 ASSUME MaxForeground \in Nat \ {0}
 ASSUME MaxRefusals \in Nat
 ASSUME {SeparateForegroundSlot, ReadModelPerOrganization,
         ExclusiveExcludesBackground, ExclusiveExcludesForeground,
         DrainForExclusive, RetryRenewsLease, ExpireLease,
-        HoldWorkForRenewal, CancelEveryWaiter} \subseteq BOOLEAN
+        HoldWorkForRenewal, CancelEveryWaiter,
+        LocalNeedsNoSlot, SignOutPreempts} \subseteq BOOLEAN
 
 (* "readModel" is a background read-model pass for the one organization that
    the "org" reader also reconciles; "lane" is any other background pass. *)
@@ -20,9 +22,12 @@ Readers == {"org", "a", "b"}
 Phases == {"waiting", "active", "settled", "abandoned", "stranded"}
 
 VARIABLES background, hinted, reader, exclusive, draining,
-          session, refusals, online, offlineUsed, loggedOut
+          session, refusals, online, offlineUsed, loggedOut,
+          local, signOutAsked
 vars == <<background, hinted, reader, exclusive, draining,
-          session, refusals, online, offlineUsed, loggedOut>>
+          session, refusals, online, offlineUsed, loggedOut,
+          local, signOutAsked>>
+caller == <<local, signOutAsked>>
 
 ActiveReaders == {r \in Readers : reader[r] = "active"}
 Idle == background = {} /\ ActiveReaders = {} /\ exclusive # "active"
@@ -39,6 +44,8 @@ Init ==
   /\ online = TRUE
   /\ offlineUsed = FALSE
   /\ loggedOut = FALSE
+  /\ local = "waiting"
+  /\ signOutAsked = FALSE
 
 ------------------------------------------------------------------------
 (* Background demand never ends: every pass but the hinted read-model pass can
@@ -60,13 +67,13 @@ StartBackground(kind) ==
   /\ background' = background \cup {kind}
   /\ hinted' = (hinted /\ kind # "readModel")
   /\ UNCHANGED <<reader, exclusive, draining, session, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 
 SettleBackground(kind) ==
   /\ kind \in background
   /\ background' = background \ {kind}
   /\ UNCHANGED <<hinted, reader, exclusive, draining, session, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 
 ------------------------------------------------------------------------
 (* A refused caller tries again, so a waiting caller is always at its next
@@ -86,13 +93,13 @@ StartReader(r) ==
   /\ CanStartReader(r)
   /\ reader' = [reader EXCEPT ![r] = "active"]
   /\ UNCHANGED <<background, hinted, exclusive, draining, session, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 
 SettleReader(r) ==
   /\ reader[r] = "active"
   /\ reader' = [reader EXCEPT ![r] = "settled"]
   /\ UNCHANGED <<background, hinted, exclusive, draining, session, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 
 ExclusiveBlockedByWork ==
   \/ ExclusiveExcludesBackground /\ background # {}
@@ -110,19 +117,19 @@ AttemptExclusive ==
        ELSE /\ exclusive' = "active"
             /\ draining' = FALSE
   /\ UNCHANGED <<background, hinted, reader, session, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 
 SettleExclusive ==
   /\ exclusive = "active"
   /\ exclusive' = "settled"
   /\ UNCHANGED <<background, hinted, reader, draining, session, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 
 AbandonExclusive ==
   /\ exclusive = "waiting"
   /\ exclusive' = "abandoned"
   /\ UNCHANGED <<background, hinted, reader, draining, session, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 
 (* Callers try again many times per lease, so a lease that every refusal renews
    runs out only once no caller is being refused by work in flight. *)
@@ -133,7 +140,7 @@ LeaseExpires ==
      \/ session # "usable"
   /\ draining' = FALSE
   /\ UNCHANGED <<background, hinted, reader, exclusive, session, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 
 ------------------------------------------------------------------------
 (* Any operation in flight can come back refused, including several sent under
@@ -146,39 +153,39 @@ Refused ==
   /\ refusals' = refusals + 1
   /\ session # "renewing"
   /\ session' = NextStanding
-  /\ UNCHANGED <<draining, online, offlineUsed, loggedOut>>
+  /\ UNCHANGED <<draining, online, offlineUsed, loggedOut, caller>>
 
 RefuseBackground(kind) ==
   /\ kind \in background
   /\ Refused
   /\ background' = background \ {kind}
   /\ hinted' = (hinted \/ kind = "readModel")
-  /\ UNCHANGED <<reader, exclusive>>
+  /\ UNCHANGED <<reader, exclusive, caller>>
 
 RefuseReader(r) ==
   /\ reader[r] = "active"
   /\ Refused
   /\ reader' = [reader EXCEPT ![r] = "settled"]
-  /\ UNCHANGED <<background, hinted, exclusive>>
+  /\ UNCHANGED <<background, hinted, exclusive, caller>>
 
 RefuseExclusive ==
   /\ exclusive = "active"
   /\ Refused
   /\ exclusive' = "settled"
-  /\ UNCHANGED <<background, hinted, reader>>
+  /\ UNCHANGED <<background, hinted, reader, caller>>
 
 StartRenewal ==
   /\ session = "due" /\ online /\ ~loggedOut
   /\ Idle
   /\ session' = "renewing"
   /\ UNCHANGED <<background, hinted, reader, exclusive, draining, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 
 SettleRenewal ==
   /\ session = "renewing"
   /\ session' = "usable"
   /\ UNCHANGED <<background, hinted, reader, exclusive, draining, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 
 ------------------------------------------------------------------------
 (* Going offline and logging out drop every operation in flight at once. Each
@@ -203,32 +210,48 @@ GoOffline ==
   /\ online' = FALSE
   /\ offlineUsed' = TRUE
   /\ session' = IF session = "renewing" THEN "due" ELSE session
-  /\ UNCHANGED <<refusals, loggedOut>>
+  /\ UNCHANGED <<refusals, loggedOut, caller>>
 
 GoOnline ==
   /\ ~online /\ ~loggedOut
   /\ online' = TRUE
   /\ UNCHANGED <<background, hinted, reader, exclusive, draining, session,
-                  refusals, offlineUsed, loggedOut>>
+                  refusals, offlineUsed, loggedOut, caller>>
+
+AskSignOut ==
+  /\ ~signOutAsked
+  /\ signOutAsked' = TRUE
+  /\ UNCHANGED <<background, hinted, reader, exclusive, draining, session,
+                  refusals, online, offlineUsed, loggedOut, local>>
 
 Logout ==
-  /\ ~loggedOut
+  /\ signOutAsked /\ ~loggedOut
+  /\ SignOutPreempts \/ (Idle /\ session # "renewing")
   /\ CancelInFlight
   /\ loggedOut' = TRUE
   /\ session' = "usable"
-  /\ UNCHANGED <<refusals, online, offlineUsed>>
+  /\ UNCHANGED <<refusals, online, offlineUsed, caller>>
+
+(* A workflow that sends no request, or a read that answers itself from local
+   state. Without a rule of its own it would wait for a free slot like the rest. *)
+RunLocal ==
+  /\ local = "waiting"
+  /\ LocalNeedsNoSlot \/ (Idle /\ session # "renewing" /\ ~draining)
+  /\ local' = "settled"
+  /\ UNCHANGED <<background, hinted, reader, exclusive, draining, session,
+                  refusals, online, offlineUsed, loggedOut, signOutAsked>>
 
 (* An attempt after logout fails for good instead of waiting. *)
 RejectReader(r) ==
   /\ loggedOut /\ reader[r] = "waiting"
   /\ reader' = [reader EXCEPT ![r] = "settled"]
   /\ UNCHANGED <<background, hinted, exclusive, draining, session, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 RejectExclusive ==
   /\ loggedOut /\ exclusive = "waiting"
   /\ exclusive' = "settled"
   /\ UNCHANGED <<background, hinted, reader, draining, session, refusals,
-                  online, offlineUsed, loggedOut>>
+                  online, offlineUsed, loggedOut, caller>>
 
 ------------------------------------------------------------------------
 Next ==
@@ -240,7 +263,7 @@ Next ==
   \/ AttemptExclusive \/ SettleExclusive \/ AbandonExclusive
   \/ RefuseExclusive \/ RejectExclusive
   \/ LeaseExpires \/ StartRenewal \/ SettleRenewal
-  \/ GoOffline \/ GoOnline \/ Logout
+  \/ GoOffline \/ GoOnline \/ AskSignOut \/ Logout \/ RunLocal
   \/ UNCHANGED vars
 
 Spec ==
@@ -254,6 +277,7 @@ Spec ==
   /\ WF_vars(AttemptExclusive) /\ WF_vars(SettleExclusive)
   /\ WF_vars(RejectExclusive) /\ WF_vars(LeaseExpires)
   /\ WF_vars(StartRenewal) /\ WF_vars(SettleRenewal) /\ WF_vars(GoOnline)
+  /\ WF_vars(Logout) /\ WF_vars(RunLocal)
 
 ------------------------------------------------------------------------
 TypeOK ==
@@ -262,7 +286,9 @@ TypeOK ==
   /\ exclusive \in Phases
   /\ session \in {"usable", "due", "renewing"}
   /\ refusals \in 0..MaxRefusals
-  /\ {hinted, draining, online, offlineUsed, loggedOut} \subseteq BOOLEAN
+  /\ local \in {"waiting", "settled"}
+  /\ {hinted, draining, online, offlineUsed, loggedOut, signOutAsked}
+       \subseteq BOOLEAN
 
 BoundedHttpSlots ==
   /\ Cardinality(ActiveReaders) <= MaxForeground
@@ -289,6 +315,8 @@ ForegroundExclusiveNoStarvation ==
   exclusive = "waiting" ~> exclusive \in {"settled", "abandoned"}
 BackgroundResumesAfterAbandon ==
   exclusive = "abandoned" ~> (background # {} \/ loggedOut)
+LocalWorkNeverWaits == local = "waiting" => ENABLED RunLocal
+SignOutNeverStalls == signOutAsked ~> loggedOut
 SessionRenewalDrainsAndResumes ==
   session = "due" ~> session = "usable"
 ======================================================================

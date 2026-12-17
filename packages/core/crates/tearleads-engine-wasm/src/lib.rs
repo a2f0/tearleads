@@ -13,6 +13,7 @@ mod backup_stream_store;
 mod cmd_errors;
 /// Coarse domain command dispatcher (`#[cfg(test)]` legacy JSON harness + shared schema helper).
 mod commands;
+mod commands_answered_workflow;
 mod commands_backup;
 #[cfg(test)]
 mod commands_backup_stream;
@@ -110,6 +111,7 @@ mod proto_sync_helpers;
 mod proto_sync_status;
 mod proto_system;
 mod proto_vfs;
+mod remote_operations;
 mod remote_secrets;
 mod remote_tape;
 mod remote_tape_codec;
@@ -118,6 +120,7 @@ mod session_renewal;
 pub mod session_state;
 mod slice_dirty;
 mod sql_codec;
+mod step_http_port;
 mod sync_background;
 mod sync_cancelled_workflows;
 mod sync_doc_lane;
@@ -151,6 +154,8 @@ mod wasm_abi;
 mod test_host;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_answered_workflows;
 #[cfg(test)]
 mod tests_backup_stream;
 #[cfg(test)]
@@ -246,6 +251,8 @@ mod tests_remote_mutations;
 #[cfg(test)]
 mod tests_remote_mutations_fixtures;
 #[cfg(test)]
+mod tests_remote_operations;
+#[cfg(test)]
 mod tests_remote_org_groups;
 #[cfg(test)]
 mod tests_remote_org_mutations;
@@ -263,6 +270,8 @@ mod tests_remote_purge_fixtures;
 mod tests_remote_reset;
 #[cfg(test)]
 mod tests_remote_roster_rotation;
+#[cfg(test)]
+mod tests_replay_guards;
 #[cfg(test)]
 mod tests_root_membership;
 #[cfg(test)]

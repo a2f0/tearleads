@@ -127,6 +127,8 @@ mod executor_types;
 mod executor_workflows;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
+/// When a preparation-pending answer is asked for again.
+pub mod http_preparation;
 mod http_session;
 /// Cryptographically verified local-only root and system container reconciliation.
 pub mod local_root_reconcile;

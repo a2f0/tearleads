@@ -22,6 +22,18 @@ struct PairingApprovalSpec<'a> {
     actor: Value,
 }
 
+/// Exports a pairing that is being finished. An export never waits, so it may take
+/// the live pairing away between two steps of the other workflow.
+fn take_pairing_away(host: &NativeCallbackHost, state: &mut WasmEngineState, pairing_id: &str) {
+    let exported = call_ok(
+        host,
+        state,
+        "remoteAuthWorkflow",
+        &json!({ "operation": "exportPairingSession", "pairingId": pairing_id, "claimToken": CLAIM_TOKEN }),
+    );
+    assert_eq!(exported["lastWorkflowResult"]["ok"], true, "{exported}");
+}
+
 fn pair_new_device(
     approver_host: &NativeCallbackHost,
     approver_state: &mut WasmEngineState,
@@ -106,6 +118,7 @@ fn pair_new_device(
         "remoteAuthWorkflow",
         &json!({ "operation": "finishDevicePairing", "pairingId": pair_id, "claimToken": CLAIM_TOKEN }),
     );
+    take_pairing_away(&init_host, &mut init_state, &pair_id);
     let finished = drive_workflow(&init_host, &mut init_state, server, fin_raw);
     let fwf = &finished["lastWorkflowResult"];
     assert_eq!(fwf["ok"], true, "{fwf}");

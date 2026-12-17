@@ -164,19 +164,23 @@ pub(crate) fn exec_verify_roster_recipient<H: EngineHostCallbacks>(
         Ok(RosterRecipientAdmission::Unvouched) => {
             Ok((json!({ "status": "unvouched" }), Vec::new()))
         }
-        // Return `Ok` with `status: "refused"` on cryptographic/keying refusal
-        // so `run_in_remote_savepoint` commits the recorded `security_incidents`
-        // row while zero identity pins were written.
-        Err(err) if matches!(err, SyncError::Keying(_) | SyncError::Crypto(_)) => Ok((
+        Err(err) => Err(err),
+    }
+}
+
+/// Reports a recipient whose vouching failed verification. The check succeeds
+/// with that answer, so the security incident it recorded is kept.
+pub(crate) fn encode_roster_refusal(err: &SyncError) -> Option<(Value, Vec<&'static str>)> {
+    matches!(err, SyncError::Keying(_) | SyncError::Crypto(_)).then(|| {
+        (
             json!({
                 "status": "refused",
-                "code": keying_refusal_code(&err),
+                "code": keying_refusal_code(err),
                 "error": err.to_string(),
             }),
             vec!["system-monitor"],
-        )),
-        Err(err) => Err(err),
-    }
+        )
+    })
 }
 
 struct ResolvedRotationSigner {

@@ -7,10 +7,8 @@ use serde_json::Value;
 use serde_json::json;
 use tearleads_client::execution::HostEffect;
 #[cfg(test)]
-use tearleads_client::ports::{HttpHeader, HttpMethod};
-use tearleads_client::ports::{
-    HttpPort, HttpRequest, HttpResponse, PortError, WebSocketFrame, WebSocketPort, WebSocketState,
-};
+use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
+use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
 #[cfg(test)]
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::containers::DocumentLaneBatchEntry;
@@ -20,7 +18,8 @@ use tearleads_engine::sync::step_attach::AttachmentSyncStepMachine;
 use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 use zeroize::Zeroizing;
 
-use crate::remote_tape::{RecordedHttpStep, RemoteWorkflowOpState, http_request_digest};
+use crate::remote_tape::{RecordedHttpStep, RemoteWorkflowOpState};
+pub(crate) use crate::step_http_port::{StepHttpPort, TapePhase};
 use crate::sync_intent_lanes::ReplayWorkItem;
 use crate::sync_root_membership::ParentLanePageState;
 
@@ -174,111 +173,6 @@ pub(crate) const MAX_SYNC_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// Hard upper bound on raw binary attachment-sync HTTP response bodies (`64 MiB`).
 pub(crate) const MAX_SYNC_HTTP_BLOB_BODY_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const STEP_HTTP_YIELD_MARKER: &str = "__tearleads_step_http_yield__";
-
-/// Explicit phase state machine for [`StepHttpPort::Tape`].
-#[derive(Debug)]
-pub(crate) enum TapePhase {
-    Replaying { cursor: usize },
-    Captured(HttpRequest),
-    Diverged,
-}
-
-/// Step-driven [`HttpPort`] supporting single-shot capture/replay and
-/// multi-step tape replay so `tearleads-engine`'s exact `SyncHttpClient` and
-/// `AdminHttpClient` share ONE concrete `HttpPort` monomorphization.
-#[derive(Debug)]
-pub(crate) enum StepHttpPort {
-    Capture {
-        captured: Option<HttpRequest>,
-    },
-    Replay {
-        response: Option<Result<HttpResponse, PortError>>,
-    },
-    Tape {
-        completed: Vec<RecordedHttpStep>,
-        phase: TapePhase,
-    },
-}
-
-impl StepHttpPort {
-    pub(crate) const fn capture() -> Self {
-        Self::Capture { captured: None }
-    }
-
-    pub(crate) const fn replay(response: Result<HttpResponse, PortError>) -> Self {
-        Self::Replay {
-            response: Some(response),
-        }
-    }
-
-    pub(crate) const fn tape(completed: Vec<RecordedHttpStep>) -> Self {
-        Self::Tape {
-            completed,
-            phase: TapePhase::Replaying { cursor: 0 },
-        }
-    }
-
-    pub(crate) fn take_captured(self) -> Option<HttpRequest> {
-        match self {
-            Self::Capture { captured } => captured,
-            Self::Tape {
-                phase: TapePhase::Captured(req),
-                ..
-            } => Some(req),
-            Self::Tape { .. } | Self::Replay { .. } => None,
-        }
-    }
-
-    pub(crate) fn into_tape_parts(self) -> (Vec<RecordedHttpStep>, TapePhase) {
-        match self {
-            Self::Tape { completed, phase } => (completed, phase),
-            Self::Capture { captured } => (
-                Vec::new(),
-                captured.map_or(TapePhase::Replaying { cursor: 0 }, TapePhase::Captured),
-            ),
-            Self::Replay { .. } => (Vec::new(), TapePhase::Replaying { cursor: 0 }),
-        }
-    }
-}
-
-impl HttpPort for StepHttpPort {
-    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
-        match self {
-            Self::Capture { captured } => {
-                if captured.is_none() {
-                    *captured = Some(request.clone());
-                }
-                Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned()))
-            }
-            Self::Replay { response } => response.take().unwrap_or_else(|| {
-                Err(PortError::Io(
-                    "step-driven HTTP replay received unexpected second request".to_owned(),
-                ))
-            }),
-            Self::Tape { completed, phase } => match phase {
-                TapePhase::Diverged => Err(PortError::InvalidInput(
-                    "remote workflow replay diverged after local state change".to_owned(),
-                )),
-                TapePhase::Captured(_) => Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned())),
-                TapePhase::Replaying { cursor } => {
-                    if let Some(entry) = completed.get(*cursor) {
-                        if http_request_digest(request) != entry.request_digest {
-                            *phase = TapePhase::Diverged;
-                            return Err(PortError::InvalidInput(
-                                "remote workflow replay diverged: request mismatch after local state change"
-                                    .to_owned(),
-                            ));
-                        }
-                        *cursor += 1;
-                        return entry.response.clone();
-                    }
-                    *phase = TapePhase::Captured(request.clone());
-                    Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned()))
-                }
-            },
-        }
-    }
-}
 
 /// Non-blocking [`WebSocketPort`] recording [`HostEffect`] actions for the JS
 /// Dedicated Worker to execute on its real `WebSocket` instance.

@@ -322,12 +322,17 @@ export interface EngineWasmSyncLogoutOptions {
  * Network workflows are refused with `[sync_http_busy]` when they cannot start
  * yet, and callers try again.
  *
+ * - A **local** workflow sends nothing and runs at once, whatever is in flight.
  * - A **read** runs beside background sync and other reads, up to four at once.
- *   It waits for a workflow that runs alone, for a session renewal, and for
- *   another read of the same organization's read model.
+ *   It waits for a workflow that runs alone, for a session renewal if it sends
+ *   the session, and for another read of the same organization's read model. A
+ *   read that can answer from verified local state does not wait at all.
  * - Every other workflow runs **alone**. A refusal holds new work back for two
  *   seconds, so a caller that keeps trying gets the next turn.
  * - Signing out waits for nothing and cancels the rest.
+ *
+ * `workflow-policies.json` in the `tearleads-engine-wasm` crate lists the policy
+ * of every operation.
  */
 export interface EngineWasmSyncMethods {
   syncInit(config: EngineWasmSyncConfig): EngineWasmSyncStatus;
@@ -371,10 +376,7 @@ export interface EngineWasmSyncMethods {
     documentId: string,
     checkpointManifestHash?: string,
   ): EngineWasmSyncStatus;
-  /**
-   * Reads container writer projections. Containers that are all verified and
-   * cached are answered at once, even while a workflow runs alone.
-   */
+  /** Reads container writer projections. */
   syncQueryContainerProjections(
     containerIds: ReadonlyArray<string>,
     includeMetadataDocument?: boolean,
@@ -383,28 +385,19 @@ export interface EngineWasmSyncMethods {
   /** Reads the server's list of a document's attachments. */
   syncListDocumentAttachments(documentId: string): EngineWasmSyncStatus;
   /**
-   * Runs a container mutation (`create`/`share`/`move`/`rekey`/`revoke`) alone.
-   * `verifyDocumentHistory` is a read.
+   * Runs a container mutation (`create`/`share`/`move`/`rekey`/`revoke`), checks
+   * a document's history, or recovers its detached attachments.
    */
   remoteContainerMutation(
     input: EngineRemoteContainerMutationInput,
   ): EngineWasmSyncStatus;
-  /**
-   * Runs an auth, device, 2FA, or sessions workflow alone. `deviceStateRead`,
-   * `listDevices`, `listSessions`, and `twoFactorStatus` are reads.
-   */
+  /** Runs an auth, device, pairing, 2FA, or sessions workflow. */
   remoteAuthWorkflow(
     input: EngineRemoteAuthWorkflowInput,
   ): EngineWasmSyncStatus;
-  /**
-   * Runs an organization workflow alone. `syncReadModel`, `importVerifiedUser`,
-   * `loadPolicyHistory`, `listUserOrganizations`, `syncDataUsage`,
-   * and `listPendingBlobDeletions` are reads.
-   */
+  /** Runs an organization workflow. */
   remoteOrgWorkflow(input: EngineRemoteOrgWorkflowInput): EngineWasmSyncStatus;
-  /**
-   * Runs a fail-closed `/root/*` operator endpoint alone.
-   */
+  /** Runs a fail-closed `/root/*` operator endpoint. */
   remoteRootAdmin(input: EngineRemoteRootAdminInput): EngineWasmSyncStatus;
   syncStep(): EngineWasmSyncStatus;
   syncDeliverHttpResponse(

@@ -19,7 +19,7 @@ use crate::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
     encode_sync_error_payload,
 };
-use crate::sync_http_slots::FOREGROUND_READ;
+use crate::sync_effects::PendingHttpOp;
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// Per-page state for step-driven `verifyDocumentHistory` (zero SQLite mutation).
@@ -37,7 +37,7 @@ impl WasmSyncRuntime {
         host: &H,
         params: &Value,
     ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
-        self.take_remote_read_slot(FOREGROUND_READ, host.now_ms())?;
+        self.ensure_remote_session(true)?;
         if self.executor.is_none() {
             return Err(crate::cmd_errors::err_msg(
                 "sync_error",
@@ -61,11 +61,14 @@ impl WasmSyncRuntime {
         match self.step_verify_history(host, now_ms, &mut st.machine, None) {
             Ok(SyncStepProgress::NeedHttp(request)) => {
                 let mut effects = Vec::new();
-                self.schedule_remote_http(
-                    RemoteWorkflowOpState::VerifyDocumentHistory(Box::new(st)),
+                self.start_foreground_http(
+                    PendingHttpOp::RemoteWorkflow(Box::new(
+                        RemoteWorkflowOpState::VerifyDocumentHistory(Box::new(st)),
+                    )),
                     request,
+                    now_ms,
                     &mut effects,
-                );
+                )?;
                 Ok((effects, None))
             }
             Ok(SyncStepProgress::Done(payload)) => {

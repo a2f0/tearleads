@@ -83,12 +83,7 @@ pub(crate) struct RootBillingAdminSpec {
 
 impl RootBillingAdminSpec {
     pub(crate) const fn operation_name(&self) -> &'static str {
-        match &self.op {
-            RootBillingAdminOp::ListOrganizationRevenuecatEvents { .. } => {
-                "listOrganizationRevenuecatEvents"
-            }
-            RootBillingAdminOp::ListRevenuecatEventsReport { .. } => "listRevenuecatEventsReport",
-        }
+        self.operation().wire_name()
     }
 }
 
