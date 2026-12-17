@@ -3,6 +3,7 @@ syntax = "proto3";
 package tearleads.core.v1;
 
 import "tearleads/core/v1/keying.proto";
+import "tearleads/core/v1/rpc.proto";
 
 // Verification of a user's signed device state: the device chain, its key
 // epochs and keyrings, and device pairing.
@@ -377,13 +378,13 @@ message NormalizeUserDeviceStateBundleResponse {
 // never holds, so a message with a token is wiped when it is dropped.
 message DevicePairingTokenValue {
   string pairing_id = 1;
-  string pairing_nonce_hex = 2;
+  string pairing_nonce_hex = 2 [(zeroize) = true];
   string commitment_hex = 3;
 }
 
 // `raw` is a scanned or pasted text.
 message ParseDevicePairingTokenRequest {
-  string raw = 1;
+  string raw = 1 [(zeroize) = true];
 }
 
 // `token` is absent for a text that spells no token.
@@ -398,7 +399,7 @@ message FormatDevicePairingTokenRequest {
 
 message FormatDevicePairingTokenResponse {
   oneof outcome {
-    string value = 1;
+    string value = 1 [(zeroize) = true];
     KeyingRefusal refusal = 2;
   }
 }
@@ -437,7 +438,7 @@ message VerifyDevicePairingRequestResponse {
 // is verified; without it the tag is computed.
 message DevicePairingApprovalTagRequest {
   ArtifactJson approval = 1;
-  string pairing_nonce_hex = 2;
+  string pairing_nonce_hex = 2 [(zeroize) = true];
   optional string approval_tag = 3;
 }
 

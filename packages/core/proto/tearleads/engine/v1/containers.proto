@@ -97,7 +97,10 @@ message OrganizationIdFilter {
 message BootstrapLocalRootContainerRequest {
   optional string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional string organization_id = 2 [(tearleads.core.v1.require_well_formed) = true];
-  optional string runtime_peer_seed = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string runtime_peer_seed = 3 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
 }
 
@@ -161,7 +164,10 @@ message DeleteContainersResponse {
 }
 
 message SearchContainersRequest {
-  string query = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string query = 1 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional uint32 limit = 2;
 }
 
@@ -186,7 +192,10 @@ message RecordContainerTombstoneResponse {
 message SetContainerPrimaryDocumentRequest {
   string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional string document_id = 2 [(tearleads.core.v1.require_well_formed) = true];
-  string runtime_peer_seed = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 3 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
 }
 
@@ -226,7 +235,10 @@ message CreateChildContainerRequest {
   optional string container_id = 6 [(tearleads.core.v1.require_well_formed) = true];
   bool defer_remote_sync = 7;
   bool await_parent_listing = 8;
-  string runtime_peer_seed = 9 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 9 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional string user_id = 10 [(tearleads.core.v1.require_well_formed) = true];
 }
 
@@ -245,7 +257,10 @@ message EnsureSystemContainerRequest {
   bool defer_remote_sync = 6;
   bool promote_local_only = 7;
   bool await_parent_listing = 8;
-  string runtime_peer_seed = 9 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 9 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional string user_id = 10 [(tearleads.core.v1.require_well_formed) = true];
 }
 
@@ -260,7 +275,10 @@ message EnsureSystemContainerResponse {
 message RenameContainerRequest {
   string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   string name = 2 [(tearleads.core.v1.require_well_formed) = true];
-  string runtime_peer_seed = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 3 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
 }
 
@@ -271,7 +289,10 @@ message RenameContainerResponse {
 message SetContainerIconRequest {
   string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional string icon = 2 [(tearleads.core.v1.require_well_formed) = true];
-  string runtime_peer_seed = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 3 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
 }
 

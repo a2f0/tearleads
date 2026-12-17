@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package tearleads.core.v1;
 
+import "tearleads/core/v1/rpc.proto";
+
 // SHA-256 (FIPS 180-4), HMAC-SHA256 (RFC 2104), and HKDF-SHA256 (RFC 5869).
 service HashService {
   rpc Sha256(Sha256Request) returns (Sha256Response);
@@ -13,7 +15,7 @@ service HashService {
 
 // One-shot SHA-256 over `data`.
 message Sha256Request {
-  bytes data = 1;
+  bytes data = 1 [(zeroize) = true];
 }
 
 message Sha256Response {
@@ -28,19 +30,19 @@ message Sha256Response {
 // the next request. An empty `state` starts a new stream. A state is opaque,
 // valid only for the core build that produced it, and never persisted.
 message Sha256StreamUpdateRequest {
-  bytes state = 1;
-  bytes data = 2;
+  bytes state = 1 [(zeroize) = true];
+  bytes data = 2 [(zeroize) = true];
 }
 
 message Sha256StreamUpdateResponse {
-  bytes state = 1;
+  bytes state = 1 [(zeroize) = true];
 }
 
 // Absorbs the final `data` (which may be empty) and returns the digest of
 // everything the stream absorbed.
 message Sha256StreamFinalizeRequest {
-  bytes state = 1;
-  bytes data = 2;
+  bytes state = 1 [(zeroize) = true];
+  bytes data = 2 [(zeroize) = true];
 }
 
 message Sha256StreamFinalizeResponse {
@@ -49,23 +51,23 @@ message Sha256StreamFinalizeResponse {
 
 // HMAC-SHA256 over `data` with a `key` of any length.
 message HmacSha256Request {
-  bytes key = 1;
-  bytes data = 2;
+  bytes key = 1 [(zeroize) = true];
+  bytes data = 2 [(zeroize) = true];
 }
 
 message HmacSha256Response {
-  bytes tag = 1;
+  bytes tag = 1 [(zeroize) = true];
 }
 
 // HKDF-SHA256 extract-then-expand. An empty `salt` is the RFC 5869 default of
 // 32 zero bytes. `length` is the output size in bytes, at most 8,160.
 message HkdfSha256Request {
-  bytes ikm = 1;
-  bytes salt = 2;
+  bytes ikm = 1 [(zeroize) = true];
+  bytes salt = 2 [(zeroize) = true];
   bytes info = 3;
   uint32 length = 4;
 }
 
 message HkdfSha256Response {
-  bytes okm = 1;
+  bytes okm = 1 [(zeroize) = true];
 }

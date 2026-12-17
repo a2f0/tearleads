@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package tearleads.engine.v1;
 
+import "tearleads/core/v1/rpc.proto";
 import "tearleads/engine/v1/containers.proto";
 import "tearleads/engine/v1/documents.proto";
 import "tearleads/engine/v1/org.proto";
@@ -31,7 +32,7 @@ message RuntimeSliceParams {}
 message ExplorerSliceParams {
   optional string organization_id = 1;
   optional string container_id = 2;
-  optional string search_query = 3;
+  optional string search_query = 3 [(tearleads.core.v1.zeroize) = true];
   optional uint32 limit = 4;
 }
 

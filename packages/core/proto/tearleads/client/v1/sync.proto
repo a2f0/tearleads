@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package tearleads.client.v1;
 
+import "tearleads/core/v1/rpc.proto";
+
 // Sans-I/O sync coordination, pause/resume, attention classification,
 // reconciliation state machines, and deterministic purge replacement IDs.
 service ClientSyncService {
@@ -379,7 +381,7 @@ message DerivePurgeReplacementIdRequest {
   PurgeReplacementDomain domain = 1;
   string organization_id = 2;
   string previous_id = 3;
-  bytes secret = 4;
+  bytes secret = 4 [(tearleads.core.v1.zeroize) = true];
 }
 
 message DerivePurgeReplacementIdResponse {
@@ -393,7 +395,7 @@ message PurgeReplacementBatchItem {
 
 message DerivePurgeReplacementIdsBatchRequest {
   string organization_id = 1;
-  bytes secret = 2;
+  bytes secret = 2 [(tearleads.core.v1.zeroize) = true];
   repeated PurgeReplacementBatchItem items = 3;
 }
 

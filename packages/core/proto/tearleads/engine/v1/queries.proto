@@ -121,7 +121,10 @@ message LoadDocumentSummaryResponse {
 }
 
 message SearchDocumentsRequest {
-  string query = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string query = 1 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional uint32 limit = 2;
   optional uint64 offset = 3;
   bool allow_empty_query = 4;
@@ -135,7 +138,7 @@ message ContainerSearchItem {
   string id = 1;
   optional string parent_id = 2;
   string organization_id = 3;
-  string title = 4;
+  string title = 4 [(tearleads.core.v1.zeroize) = true];
   optional string icon = 5;
   string updated_at = 6;
 }
@@ -158,18 +161,18 @@ message CalendarItem {
   string local_id = 1;
   string item_key = 2;
   string category = 3;
-  string title = 4;
+  string title = 4 [(tearleads.core.v1.zeroize) = true];
   bool all_day = 5;
   string start_date = 6;
   optional string start_time = 7;
   string end_date = 8;
   optional string end_time = 9;
-  string location = 10;
+  string location = 10 [(tearleads.core.v1.zeroize) = true];
   optional string container_id = 11;
   optional string document_id = 12;
   optional string row_id = 13;
   bool can_write = 14;
-  string notes = 15;
+  string notes = 15 [(tearleads.core.v1.zeroize) = true];
   optional string time_zone = 16;
   string repeat = 17;
   optional string repeat_rule = 18;
@@ -178,7 +181,7 @@ message CalendarItem {
   repeated string exdates = 21;
   optional string calendar_color = 22;
   optional string document_kind = 23;
-  optional string document_title = 24;
+  optional string document_title = 24 [(tearleads.core.v1.zeroize) = true];
   optional string updated_at = 25;
 }
 
@@ -186,11 +189,11 @@ message CalendarSourceSummary {
   string local_id = 1;
   optional string document_id = 2;
   optional string container_id = 3;
-  string container_name = 4;
+  string container_name = 4 [(tearleads.core.v1.zeroize) = true];
   string organization_id = 5;
-  string title = 6;
+  string title = 6 [(tearleads.core.v1.zeroize) = true];
   optional string color = 7;
-  optional string description = 8;
+  optional string description = 8 [(tearleads.core.v1.zeroize) = true];
   optional string time_zone = 9;
   bool can_write = 10;
   uint64 linked_container_count = 11;
@@ -232,10 +235,10 @@ message ContactSummary {
   string local_id = 1;
   optional string document_id = 2;
   optional string container_id = 3;
-  string first_name = 4;
-  string last_name = 5;
-  string nickname = 6;
-  string birthday = 7;
+  string first_name = 4 [(tearleads.core.v1.zeroize) = true];
+  string last_name = 5 [(tearleads.core.v1.zeroize) = true];
+  string nickname = 6 [(tearleads.core.v1.zeroize) = true];
+  string birthday = 7 [(tearleads.core.v1.zeroize) = true];
   optional string user_id = 8;
   optional string encapsulation_public_key = 9;
   bool is_self = 10;
@@ -260,9 +263,9 @@ message ContactIdentityCandidate {
   optional string container_id = 3;
   optional string recovery_document_id = 4;
   optional string user_id = 5;
-  optional string first_name = 6;
-  optional string last_name = 7;
-  optional string nickname = 8;
+  optional string first_name = 6 [(tearleads.core.v1.zeroize) = true];
+  optional string last_name = 7 [(tearleads.core.v1.zeroize) = true];
+  optional string nickname = 8 [(tearleads.core.v1.zeroize) = true];
   optional string encapsulation_public_key = 9;
   bool is_self = 10;
   optional string updated_at = 11;
@@ -282,7 +285,7 @@ message PendingQueuedUpdateItem {
   optional string document_id = 3;
   optional string container_id = 4;
   optional string document_kind = 5;
-  optional string title = 6;
+  optional string title = 6 [(tearleads.core.v1.zeroize) = true];
   uint64 update_count = 7;
   optional string oldest_created_at = 8;
   optional string newest_created_at = 9;
@@ -293,14 +296,14 @@ message PendingQueuedUpdateItem {
 message PendingAttachmentUploadItem {
   string local_id = 1;
   string slot_id = 2;
-  string name = 3;
+  string name = 3 [(tearleads.core.v1.zeroize) = true];
   optional string mime_type = 4;
   uint64 byte_length = 5;
   string created_at = 6;
   bool requeued = 7;
   optional string document_id = 8;
   optional string container_id = 9;
-  optional string title = 10;
+  optional string title = 10 [(tearleads.core.v1.zeroize) = true];
 }
 
 message ListPendingWritesResponse {
@@ -320,7 +323,7 @@ message PendingContentDownloadItem {
   string local_id = 1;
   string document_id = 2;
   PendingDownloadObjectKind object_kind = 3;
-  optional string title = 4;
+  optional string title = 4 [(tearleads.core.v1.zeroize) = true];
   PendingDownloadReason reason = 5;
   optional string last_error = 6;
 }
@@ -328,10 +331,10 @@ message PendingContentDownloadItem {
 message PendingAttachmentDownloadItem {
   string local_id = 1;
   string document_id = 2;
-  optional string title = 3;
+  optional string title = 3 [(tearleads.core.v1.zeroize) = true];
   optional string last_error = 4;
   string slot_id = 5;
-  string file_name = 6;
+  string file_name = 6 [(tearleads.core.v1.zeroize) = true];
 }
 
 message PendingDownloadItem {
@@ -350,22 +353,22 @@ message ListDownloadHistoryRequest {}
 message CompletedDocumentDownloadItem {
   string local_id = 1;
   string document_id = 2;
-  optional string title = 3;
+  optional string title = 3 [(tearleads.core.v1.zeroize) = true];
   optional string container_id = 4;
 }
 
 message CompletedContainerDownloadItem {
   string local_id = 1;
   string document_id = 2;
-  optional string title = 3;
+  optional string title = 3 [(tearleads.core.v1.zeroize) = true];
 }
 
 message CompletedAttachmentDownloadItem {
   string local_id = 1;
   string document_id = 2;
   string slot_id = 3;
-  string file_name = 4;
-  string title = 5;
+  string file_name = 4 [(tearleads.core.v1.zeroize) = true];
+  string title = 5 [(tearleads.core.v1.zeroize) = true];
   optional string container_id = 6;
   string storage_key = 7;
   optional string blob_id = 8;

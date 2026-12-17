@@ -8,6 +8,7 @@ import {
 } from "@bufbuild/protobuf";
 
 const REQUIRE_WELL_FORMED_OPTION = "tearleads.core.v1.require_well_formed";
+const ZEROIZE_OPTION = "tearleads.core.v1.zeroize";
 
 export interface GuardPathSegment {
   readonly fieldLocalName: string;
@@ -19,18 +20,88 @@ export interface WellFormedGuard {
   readonly label: string;
 }
 
-export function findWellFormedExtension(
+function findExtension(
   files: readonly DescFile[],
+  typeName: string,
 ): DescExtension | undefined {
   for (const file of files) {
     const extension = file.extensions.find(
-      (candidate) => candidate.typeName === REQUIRE_WELL_FORMED_OPTION,
+      (candidate) => candidate.typeName === typeName,
     );
     if (extension !== undefined) {
       return extension;
     }
   }
   return undefined;
+}
+
+export function findWellFormedExtension(
+  files: readonly DescFile[],
+): DescExtension | undefined {
+  return findExtension(files, REQUIRE_WELL_FORMED_OPTION);
+}
+
+export function findZeroizeExtension(
+  files: readonly DescFile[],
+): DescExtension | undefined {
+  return findExtension(files, ZEROIZE_OPTION);
+}
+
+function isZeroizableScalar(scalar: ScalarType): boolean {
+  return scalar === ScalarType.STRING || scalar === ScalarType.BYTES;
+}
+
+// Keep supported field kinds and error wording in sync with
+// `packages/core/crates/tearleads-proto/build_zeroize.rs`.
+function isSupportedZeroizeField(field: DescField): boolean {
+  if (field.fieldKind === "scalar") {
+    return isZeroizableScalar(field.scalar);
+  }
+  if (field.fieldKind === "list" && field.listKind === "scalar") {
+    return isZeroizableScalar(field.scalar);
+  }
+  if (field.fieldKind === "map" && field.mapKind === "scalar") {
+    return isZeroizableScalar(field.scalar);
+  }
+  return false;
+}
+
+function validateMessageZeroizeAnnotations(
+  message: DescMessage,
+  option: DescExtension,
+): void {
+  for (const field of message.fields) {
+    if (getOption(field, option) !== true) {
+      continue;
+    }
+    if (!isSupportedZeroizeField(field)) {
+      throw new Error(
+        `Option ${ZEROIZE_OPTION} is only supported on string, bytes, or map<K, string|bytes> fields (${message.typeName}.${field.name})`,
+      );
+    }
+  }
+  for (const nested of message.nestedMessages) {
+    validateMessageZeroizeAnnotations(nested, option);
+  }
+}
+
+/**
+ * Validates every `[(zeroize) = true]` annotation across `files` (including
+ * nested messages) so a secret-zeroization annotation can never silently no-op
+ * on unsupported field types.
+ */
+export function validateZeroizeAnnotations(
+  files: readonly DescFile[],
+  option: DescExtension | undefined,
+): void {
+  if (option === undefined) {
+    return;
+  }
+  for (const file of files) {
+    for (const message of file.messages) {
+      validateMessageZeroizeAnnotations(message, option);
+    }
+  }
 }
 
 function toWellFormedLeafSegment(

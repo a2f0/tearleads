@@ -16,14 +16,14 @@ service EngineBlobService {
 // installed via EngineSystemService/InstallBlobKey.
 message BlobEncryptionOverride {
   // Raw 32-byte AES-256-GCM blob encryption key.
-  bytes blob_key = 1;
+  bytes blob_key = 1 [(tearleads.core.v1.zeroize) = true];
   // Non-empty storage namespace bound into per-blob AAD.
   string blob_namespace = 2 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message WriteBlobRequest {
   string storage_key = 1 [(tearleads.core.v1.require_well_formed) = true];
-  bytes data = 2;
+  bytes data = 2 [(tearleads.core.v1.zeroize) = true];
   optional BlobEncryptionOverride encryption = 3;
 }
 
@@ -39,7 +39,7 @@ message ReadBlobRequest {
 
 message ReadBlobResponse {
   string storage_key = 1;
-  optional bytes data = 2;
+  optional bytes data = 2 [(tearleads.core.v1.zeroize) = true];
 }
 
 message DeleteBlobRequest {

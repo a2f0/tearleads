@@ -22,7 +22,10 @@ service EngineRemoteWorkflowService {
 
 message RemoteContainerMutationRequest {
   // Compact JSON-encoded container mutation workflow input (zeroized on drop).
-  string params_json = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string params_json = 1 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
 }
 
 message RemoteContainerMutationResponse {
@@ -31,7 +34,10 @@ message RemoteContainerMutationResponse {
 
 message RemoteAuthWorkflowRequest {
   // Compact JSON-encoded authentication workflow input (zeroized on drop).
-  string params_json = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string params_json = 1 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
 }
 
 message RemoteAuthWorkflowResponse {
@@ -40,7 +46,10 @@ message RemoteAuthWorkflowResponse {
 
 message RemoteOrgWorkflowRequest {
   // Compact JSON-encoded organization workflow input (zeroized on drop).
-  string params_json = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string params_json = 1 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
 }
 
 message RemoteOrgWorkflowResponse {
@@ -49,7 +58,10 @@ message RemoteOrgWorkflowResponse {
 
 message RemoteRootAdminRequest {
   // Compact JSON-encoded root admin workflow input (zeroized on drop).
-  string params_json = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string params_json = 1 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
 }
 
 message RemoteRootAdminResponse {
@@ -58,7 +70,10 @@ message RemoteRootAdminResponse {
 
 message TakeRemoteWorkflowResultRequest {
   uint64 workflow_id = 1;
-  string claim_token = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string claim_token = 2 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
 }
 
 message TakeRemoteWorkflowResultResponse {
@@ -67,20 +82,20 @@ message TakeRemoteWorkflowResultResponse {
   optional RemoteWorkflowKind kind = 3;
   optional string operation = 4;
   // Compact JSON-encoded unredacted sensitive workflow result payload (zeroized on drop).
-  optional string data_json = 5;
+  optional string data_json = 5 [(tearleads.core.v1.zeroize) = true];
 }
 
 message SeedLocalContinuityRequest {
   string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   string root_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   string writer_user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
-  bytes signing_private_key = 4;
-  optional bytes epoch1_user_encryption_secret_key = 5;
+  bytes signing_private_key = 4 [(tearleads.core.v1.zeroize) = true];
+  optional bytes epoch1_user_encryption_secret_key = 5 [(tearleads.core.v1.zeroize) = true];
   optional string identity_trust_domain = 6 [(tearleads.core.v1.require_well_formed) = true];
   optional string reference_date = 7 [(tearleads.core.v1.require_well_formed) = true];
   bool apply_member_additions = 8;
   // Relative genesis asset path -> raw asset bytes (zero base64 encoding).
-  map<string, bytes> assets = 9;
+  map<string, bytes> assets = 9 [(tearleads.core.v1.zeroize) = true];
   optional BlobEncryptionOverride encryption = 10;
 }
 
@@ -102,7 +117,7 @@ message SeedLocalSyncRefusalsRequest {
   string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   string root_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   optional string target_folder_id = 3 [(tearleads.core.v1.require_well_formed) = true];
-  bytes signing_private_key = 4;
+  bytes signing_private_key = 4 [(tearleads.core.v1.zeroize) = true];
   optional bool include_local_sync_notice = 5;
 }
 
@@ -138,13 +153,13 @@ message SeedLocalSyncRefusalsResponse {
 message SeedVerifyLocalRequest {
   string root_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   string writer_user_id = 2 [(tearleads.core.v1.require_well_formed) = true];
-  bytes signing_private_key = 3;
-  optional bytes epoch1_user_encryption_secret_key = 4;
+  bytes signing_private_key = 3 [(tearleads.core.v1.zeroize) = true];
+  optional bytes epoch1_user_encryption_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
   optional string identity_trust_domain = 5 [(tearleads.core.v1.require_well_formed) = true];
   optional string verify_folders_reference_date = 6 [(tearleads.core.v1.require_well_formed) = true];
   bool expect_member_additions = 7;
   // Relative genesis asset path -> raw asset bytes (zero base64 encoding).
-  map<string, bytes> assets = 8;
+  map<string, bytes> assets = 8 [(tearleads.core.v1.zeroize) = true];
   optional BlobEncryptionOverride encryption = 9;
 }
 

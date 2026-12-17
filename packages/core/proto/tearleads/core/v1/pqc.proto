@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package tearleads.core.v1;
 
+import "tearleads/core/v1/rpc.proto";
+
 // Post-quantum cryptography primitives (FIPS 204 ML-DSA-87 and FIPS 203 ML-KEM-1024).
 service PqcService {
   rpc MlDsa87Keygen(MlDsa87KeygenRequest) returns (MlDsa87KeygenResponse);
@@ -16,12 +18,12 @@ service PqcService {
 
 // FIPS 204 ML-DSA-87 key generation from an explicit 32-byte seed.
 message MlDsa87KeygenRequest {
-  bytes seed = 1;
+  bytes seed = 1 [(zeroize) = true];
 }
 
 message MlDsa87KeygenResponse {
   bytes public_key = 1;
-  bytes secret_key = 2;
+  bytes secret_key = 2 [(zeroize) = true];
 }
 
 // FIPS 204 ML-DSA-87 signing.
@@ -30,8 +32,8 @@ message MlDsa87KeygenResponse {
 // `context` is optional (empty by default, max 255 bytes per FIPS 204).
 message MlDsa87SignRequest {
   bytes message = 1;
-  bytes secret_key = 2;
-  bytes randomness = 3;
+  bytes secret_key = 2 [(zeroize) = true];
+  bytes randomness = 3 [(zeroize) = true];
   bytes context = 4;
   bool deterministic = 5;
 }
@@ -64,33 +66,33 @@ message MlDsa87VerifyBatchResponse {
 
 // FIPS 203 ML-KEM-1024 key generation from an explicit 64-byte seed (d || z).
 message MlKem1024KeygenRequest {
-  bytes seed = 1;
+  bytes seed = 1 [(zeroize) = true];
 }
 
 message MlKem1024KeygenResponse {
   bytes public_key = 1;
-  bytes secret_key = 2;
+  bytes secret_key = 2 [(zeroize) = true];
 }
 
 // FIPS 203 ML-KEM-1024 encapsulation using an explicit 32-byte randomness seed.
 message MlKem1024EncapsulateRequest {
   bytes public_key = 1;
-  bytes seed = 2;
+  bytes seed = 2 [(zeroize) = true];
 }
 
 message MlKem1024EncapsulateResponse {
   bytes ciphertext = 1;
-  bytes shared_secret = 2;
+  bytes shared_secret = 2 [(zeroize) = true];
 }
 
 // FIPS 203 ML-KEM-1024 decapsulation.
 message MlKem1024DecapsulateRequest {
   bytes ciphertext = 1;
-  bytes secret_key = 2;
+  bytes secret_key = 2 [(zeroize) = true];
 }
 
 message MlKem1024DecapsulateResponse {
-  bytes shared_secret = 1;
+  bytes shared_secret = 1 [(zeroize) = true];
 }
 
 // FIPS 203 section 7.2 encapsulation-key validation.

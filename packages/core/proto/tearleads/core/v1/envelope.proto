@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package tearleads.core.v1;
 
+import "tearleads/core/v1/rpc.proto";
+
 // AES-256-GCM and the ML-KEM-1024 key wraps built on it.
 //
 // The core draws no randomness: the host supplies every nonce and every
@@ -17,9 +19,9 @@ service EnvelopeService {
 
 // AES-256-GCM encryption under a 32-byte key and a 12-byte IV.
 message AesGcmSealRequest {
-  bytes key = 1;
+  bytes key = 1 [(zeroize) = true];
   bytes iv = 2;
-  bytes plaintext = 3;
+  bytes plaintext = 3 [(zeroize) = true];
   bytes additional_data = 4;
 }
 
@@ -30,7 +32,7 @@ message AesGcmSealResponse {
 
 // AES-256-GCM decryption of a ciphertext that ends with its 16-byte tag.
 message AesGcmOpenRequest {
-  bytes key = 1;
+  bytes key = 1 [(zeroize) = true];
   bytes iv = 2;
   bytes ciphertext = 3;
   bytes additional_data = 4;
@@ -39,14 +41,14 @@ message AesGcmOpenRequest {
 // `plaintext` is set only when `authenticated` is true.
 message AesGcmOpenResponse {
   bool authenticated = 1;
-  bytes plaintext = 2;
+  bytes plaintext = 2 [(zeroize) = true];
 }
 
 // One recipient of a wrapped key: its ML-KEM-1024 public key and the 32-byte
 // seed for its encapsulation.
 message DekRecipient {
   bytes public_key = 1;
-  bytes encapsulation_seed = 2;
+  bytes encapsulation_seed = 2 [(zeroize) = true];
 }
 
 // A key wrapped for one recipient. `key_fingerprint` is the lowercase hex
@@ -62,7 +64,7 @@ message WrappedDek {
 // fingerprint, and AES-256-GCM under the shared secret, which never leaves
 // the core.
 message WrapDekRequest {
-  bytes dek = 1;
+  bytes dek = 1 [(zeroize) = true];
   repeated DekRecipient recipients = 2;
 }
 
@@ -87,7 +89,7 @@ message WrapDekResponse {
 // `secret_key`.
 message UnwrapDekRequest {
   repeated WrappedDek recipients = 1;
-  bytes secret_key = 2;
+  bytes secret_key = 2 [(zeroize) = true];
 }
 
 enum UnwrapDekRefusal {
@@ -101,7 +103,7 @@ enum UnwrapDekRefusal {
 
 // `dek` is set only when `refusal` is unspecified.
 message UnwrapDekResponse {
-  bytes dek = 1;
+  bytes dek = 1 [(zeroize) = true];
   UnwrapDekRefusal refusal = 2;
 }
 
@@ -112,8 +114,8 @@ message UnwrapDekResponse {
 // `associated_data` is authenticated. The shared secret never leaves the core.
 message WrapContentKeyRequest {
   bytes public_key = 1;
-  bytes encapsulation_seed = 2;
-  bytes content_key = 3;
+  bytes encapsulation_seed = 2 [(zeroize) = true];
+  bytes content_key = 3 [(zeroize) = true];
   bytes associated_data = 4;
 }
 
@@ -124,7 +126,7 @@ message WrapContentKeyResponse {
 
 // Opens a content-key wrap with the ML-KEM-1024 secret key it was sealed to.
 message UnwrapContentKeyRequest {
-  bytes secret_key = 1;
+  bytes secret_key = 1 [(zeroize) = true];
   bytes kem_ciphertext = 2;
   bytes wrapped_key = 3;
   bytes associated_data = 4;
@@ -133,5 +135,5 @@ message UnwrapContentKeyRequest {
 // `content_key` is set only when `authenticated` is true.
 message UnwrapContentKeyResponse {
   bool authenticated = 1;
-  bytes content_key = 2;
+  bytes content_key = 2 [(zeroize) = true];
 }

@@ -56,9 +56,12 @@ already: see [porting a keying verifier](#porting-a-keying-verifier).
    [`handlers/mod.rs`](crates/tearleads-core/src/handlers/mod.rs) add
    `mod <name>;` and one `route_services!` line:
    `dispatch_<name>_service => <name>::<Name>Handler,`.
-5. **Zeroization**: register every message that carries a secret in the
-   `zeroize_on_drop!` list (or add a custom `Drop` impl for `oneof`/`Option`
-   fields) in [`tearleads-proto`](crates/tearleads-proto/src/lib.rs).
+5. **Zeroization**: annotate every secret or user-plaintext field (`string`,
+   `bytes`, `optional`/`repeated` `string`/`bytes`, `string`/`bytes` `oneof`
+   arms, or `map<K, string|bytes>`) with `[(tearleads.core.v1.zeroize) = true]`
+   in `.proto`. [`build_zeroize.rs`](crates/tearleads-proto/build_zeroize.rs)
+   generates `Zeroize`, `ZeroizeOnDrop`, and `Drop` automatically for Rust, and
+   both generators reject unsupported field types.
 6. **TypeScript**: run `generate:proto`, commit `src/generated`, and export
    `create<Name>ServiceClient` and its client type from
    [`src/index.ts`](src/index.ts) (when a service needs a hardened host wrapper
@@ -68,9 +71,15 @@ already: see [porting a keying verifier](#porting-a-keying-verifier).
    `dispatch_engine_proto_with_state` and stay off `src/index.ts` so callers
    cannot wire them to the stateless `tearleads-wasm` transport. Commercial
    billing contracts live under `tearleads.engine.billing.v1` behind the Cargo
-   `billing` feature (`default = ["billing"]`); set `TEARLEADS_CORE_OSS=1` for
-   `--no-default-features` builds and run `bun run --cwd packages/core check:oss-billing`
-   to verify OSS artifacts contain zero Stripe, RevenueCat, or billing symbols.
+   `billing` feature (`default = ["billing"]`) and the isolated
+   `@tearleads/core/engine-billing` TypeScript entrypoint
+   ([`engineProtoBillingClients.ts`](src/engineProtoBillingClients.ts)); set
+   `TEARLEADS_CORE_OSS=1` for `--no-default-features` builds, run
+   `bun run --cwd packages/core check:oss-billing` to verify Rust/WASM/native
+   OSS artifacts contain zero Stripe, RevenueCat, or billing symbols, and run
+   `bun run --cwd packages/core check:oss-proto` to verify the OSS TypeScript
+   generation profile (`generate:proto:oss`) emits zero billing terms and
+   typechecks cleanly without `src/generated/tearleads/engine/billing/`.
    Annotate security-sensitive string fields with `[(require_well_formed) = true]`
    in Protobuf so generated clients reject lone UTF-16 surrogates automatically.
 7. **Benchmark**: give the slice's
