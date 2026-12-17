@@ -10,6 +10,14 @@ names the production seams, bounds, and negative controls.
 checks worker bounds, structural ordering, exclusivity, trailing requests, and
 backoff. See the [mapping](./SyncLaneConcurrency.md).
 
+## HTTP Slot Concurrency
+
+[`SyncHttpSlotConcurrency.tla`](./SyncHttpSlotConcurrency.tla)
+checks which sync HTTP operations may be in flight together: foreground reads
+run beside background sync, exclusive workflows and session renewals run alone,
+and neither is starved by background demand that never ends. See the
+[mapping and negative controls](./SyncHttpSlotConcurrency.md).
+
 ## Document Keyring Reachability And Cross-Boundary Wrapping
 
 [`DocumentKeyringReachability.tla`](./DocumentKeyringReachability.tla) specifies

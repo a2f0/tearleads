@@ -48,9 +48,9 @@
   <rect x="16" y="162" width="708" height="136" rx="4" class="box"/>
   <text x="28" y="184" class="name">2 · Unbounded algebraic proofs — Lean 4 + leanchecker-paranoid (formal/lean/)</text>
   <text x="28" y="203" class="meta">Zero-dep proofs: F3 Merkle transparency, F4 path-access, checkpoints &amp; KEK lineage,</text>
-  <text x="28" y="219" class="meta">UTF-16 order, .tbu v19 backup anchors, and sync create-adoption / system-slot fold</text>
+  <text x="28" y="219" class="meta">UTF-16 order, .tbu v19 backup anchors, sync create-adoption / slot fold, HTTP slots</text>
   <text x="28" y="239" class="mono">Vectors: transparency.json + access.json -&gt; Rust + TS</text>
-  <text x="28" y="255" class="mono">Vectors: backup_anchors.json (24) + sync_adoption.json (61) -&gt; Rust only</text>
+  <text x="28" y="255" class="mono">Vectors: backup_anchors.json, sync_adoption.json, sync_http_slots.json -&gt; Rust only</text>
   <text x="28" y="277" class="klabel">CI: Lean proofs (on formal/lean/); vectors in Lint (TS) &amp; Rust and WASM core (path-filtered)</text>
 
   <path d="M370 298 V314" class="edge" marker-end="url(#formal-verification-stack-arrow)"/>

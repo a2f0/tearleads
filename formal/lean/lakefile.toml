@@ -1,6 +1,6 @@
 name = "tearleads-proofs"
 version = "0.1.0"
-defaultTargets = ["Tearleads", "transparency-vectors", "access-vectors", "backup-anchor-vectors", "sync-adoption-vectors"]
+defaultTargets = ["Tearleads", "transparency-vectors", "access-vectors", "backup-anchor-vectors", "sync-adoption-vectors", "sync-http-slot-vectors"]
 
 [leanOptions]
 autoImplicit = false
@@ -24,3 +24,7 @@ root = "BackupVectors"
 [[lean_exe]]
 name = "sync-adoption-vectors"
 root = "SyncVectors"
+
+[[lean_exe]]
+name = "sync-http-slot-vectors"
+root = "SyncHttpSlotVectors"

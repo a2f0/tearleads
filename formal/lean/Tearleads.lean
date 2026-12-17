@@ -16,5 +16,7 @@ import Tearleads.Sync.DocumentBirth
 import Tearleads.Sync.DocumentLinkDelta
 import Tearleads.Sync.ContainerAdoption
 import Tearleads.Sync.SystemSlotFold
+import Tearleads.Sync.HttpSlotAdmission
 import Tearleads.Sync.VectorsAdoption
+import Tearleads.Sync.VectorsHttpSlots
 import Tearleads.Sync.Vectors

@@ -224,6 +224,7 @@
         "formal/lean/vectors/access.json",
         "formal/lean/vectors/backup_anchors.json",
         "formal/lean/vectors/sync_adoption.json",
+        "formal/lean/vectors/sync_http_slots.json",
         "formal/lean/vectors/transparency.json"
       ],
       "formatter": { "enabled": false },

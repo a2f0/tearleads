@@ -46,6 +46,7 @@ formal/tla/document-sync/RestartProbeConvergence.tla|formal/tla/document-sync/Re
 formal/tla/document-sync/RootAccessPropagation.tla|formal/tla/document-sync/RootAccessPropagation.cfg
 formal/tla/document-sync/SharedCopyReclaim.tla|formal/tla/document-sync/SharedCopyReclaim.cfg
 formal/tla/document-sync/SharedDatabaseListing.tla|formal/tla/document-sync/SharedDatabaseListing.cfg
+formal/tla/document-sync/SyncHttpSlotConcurrency.tla|formal/tla/document-sync/SyncHttpSlotConcurrency.cfg
 formal/tla/document-sync/SyncLaneConcurrency.tla|formal/tla/document-sync/SyncLaneConcurrency.cfg
 formal/tla/document-sync/VoidUpdateProgress.tla|formal/tla/document-sync/VoidUpdateProgress.cfg
 formal/tla/document-sync/VoidUpdateProgress.tla|formal/tla/document-sync/VoidUpdateProgressKills.cfg

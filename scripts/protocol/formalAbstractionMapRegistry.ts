@@ -42,6 +42,7 @@ export const EXPECTED_ABSTRACTION_MAP_TABLES: Readonly<Record<string, number>> =
     "formal/tla/document-sync/RootAccessPropagation.md": 1,
     "formal/tla/document-sync/SharedCopyReclaim.md": 1,
     "formal/tla/document-sync/SharedDatabaseListing.md": 1,
+    "formal/tla/document-sync/SyncHttpSlotConcurrency.md": 1,
     "formal/tla/document-sync/SyncLaneConcurrency.md": 1,
     "formal/tla/document-sync/VoidUpdateProgress.md": 1,
     "formal/tla/local-trust/CanonicalMeSelection.md": 1,

@@ -32,6 +32,8 @@ tests fit together.
 | [`Tearleads/Sync/ContainerAdoption.lean`](Tearleads/Sync/ContainerAdoption.lean) | Container birth-manifest lineage trace, adoptability, and owed-move rules (`trace_create_manifest_bundle`, `verify_adoptable_container_identity`, `needs_owed_container_move`) in [`local_root_reconcile.rs`](../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile.rs) and [`adopt_decisions.rs`](../../packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs) |
 | [`Tearleads/Sync/SystemSlotFold.lean`](Tearleads/Sync/SystemSlotFold.lean) | Root/system reconciliation target checks, `#3954` kept-root fold selection, and `#3976` Contacts slot selection in [`local_root_reconcile.rs`](../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile.rs), [`adopt_decisions.rs`](../../packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs), and [`container_metadata.rs`](../../packages/core/crates/tearleads-engine/src/seed/container_metadata.rs) |
 | [`Tearleads/Sync/VectorsAdoption.lean`](Tearleads/Sync/VectorsAdoption.lean) and [`Tearleads/Sync/Vectors.lean`](Tearleads/Sync/Vectors.lean) | The cases in [`vectors/sync_adoption.json`](vectors/sync_adoption.json) |
+| [`Tearleads/Sync/HttpSlotAdmission.lean`](Tearleads/Sync/HttpSlotAdmission.lean) | HTTP slot admission and the exclusive drain lease (`admit_http_slot`, `drain_after_request`) in [`http_slots.rs`](../../packages/core/crates/tearleads-client/src/sync/http_slots.rs) |
+| [`Tearleads/Sync/VectorsHttpSlots.lean`](Tearleads/Sync/VectorsHttpSlots.lean) | The cases in [`vectors/sync_http_slots.json`](vectors/sync_http_slots.json) |
 
 Every recursive definition takes explicit fuel and recurses structurally on it.
 The public wrappers pass the tree size, which always bounds the depth, and
@@ -139,6 +141,25 @@ passes `leanchecker-paranoid`, and exports
 [`lean_sync_vectors.rs`](../../packages/core/crates/tearleads-fuzz/src/lean_sync_vectors.rs)
 replays directly through `tearleads-engine` under `cargo test`.
 
+[`Tearleads/Sync/HttpSlotAdmission.lean`](Tearleads/Sync/HttpSlotAdmission.lean)
+proves which sync HTTP operations may be in flight together, for any pool size,
+lease length, list of active operations, organizations, session standing, and
+clock reading:
+
+| Theorem | Statement |
+| --- | --- |
+| `admit_preserves_slot_invariants`, `settle_preserves_slot_invariants` | Starting an admitted operation, or settling one, keeps the foreground pool within its size, at most one background pass (or one replay beside one crawl), exclusive work alone, and one read-model pass per organization |
+| `foreground_concurrent_independent_of_background` | A foreground read that nothing exclusive, draining, or over the same organization blocks starts whatever background passes are active |
+| `background_blocked_while_exclusive_draining` | No background pass starts while a drain lease holds |
+| `exclusive_drain_deadline_bounded_and_expires` | A lease never holds work back for longer than one lease length, ends at its deadline, and then lets background work start |
+| `refused_exclusive_renews_lease`, `exclusive_starts_once_drained` | Each refusal by work in flight renews the lease for one lease length, and the exclusive workflow starts once that work has drained |
+| `renewal_holds_authenticated_work` | No authenticated operation but a sign-out starts while the session waits for its renewal |
+| `logout_overrides_renewal_and_slots` | A sign-out always starts, and leaves nothing else in flight and no lease held |
+
+That waiting work does get its turn is a liveness claim, which
+[`SyncHttpSlotConcurrency.tla`](../tla/document-sync/SyncHttpSlotConcurrency.md)
+checks on a bounded instance.
+
 ## How the proofs go
 
 The inclusion generator and verifier recurse on the same splits, so both
@@ -244,6 +265,16 @@ across eight sections: 11 `docBirthMatch`, 6 `docAdoptedLinkDelta`, 14
   `test:rust`). This fixture is replayed in Rust only and is not part of
   TypeScript's `test:protocol-conformance`.
 
+`lake exe sync-http-slot-vectors` prints
+[`vectors/sync_http_slots.json`](vectors/sync_http_slots.json), whose 418 cases
+try 11 candidates against 38 combinations of active operations, session
+standing, and drain lease:
+
+- [`lean_http_slot_vectors.rs`](../../packages/core/crates/tearleads-fuzz/src/lean_http_slot_vectors.rs)
+  replays every case directly against `tearleads-client`'s `sync::http_slots`
+  under `cargo test`, and checks that the fixture uses the production pool size
+  and lease length. This fixture is also replayed in Rust only.
+
 ## Running
 
 The toolchain is pinned in [`.mise.toml`](../../.mise.toml) and
@@ -299,11 +330,12 @@ and
   over protobuf/JS evidence.
 - **Decision**: Retain the zero-dependency Lean 4 model + `leanchecker-paranoid`
   kernel re-check + Rust/TypeScript vector replay architecture for unbounded
-  algebraic theorems, and complement it with 19 Kani proof harnesses
+  algebraic theorems, and complement it with 22 Kani proof harnesses
   (`#[cfg(kani)] #[kani::proof]`) across
   [`kani_proofs.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs),
   [`kani_proofs_checkpoints.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoints.rs),
   [`kani_proofs_checkpoint_decisions.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoint_decisions.rs),
+  [`kani_proofs_http_slots.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_http_slots.rs),
   [`kani_proofs_sync.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync.rs),
   and
   [`kani_proofs_sync_lanes.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync_lanes.rs)
@@ -316,7 +348,7 @@ and
   library target depends only on the pure Sans-I/O crates (`tearleads-core`,
   `tearleads-client`, and `tearleads-viewmodels`), so
   [`runKani.sh`](../../packages/core/scripts/runKani.sh) (`bun run --cwd
-  packages/core check:kani`) verifies all 19 bounded harnesses directly under
+  packages/core check:kani`) verifies all 22 bounded harnesses directly under
   CBMC (with full assertion-reachability checks enabled; for CBMC tractability,
   `unix_days_to_ymd` checks both `i64` clamping tails plus a 10,900+ year civil
   span while Bolero samples arbitrary `i64`) in CI via
@@ -349,6 +381,7 @@ and
   through 16 leaves for transparency (Rust and TypeScript), 11 path-access, 11
   checkpoint, and 7 KEK lineage cases for Gate F4 access algebra (Rust and
   TypeScript), 24 canonical-ordering and `.tbu` v19 backup security-anchor
-  cases (Rust only), and 61 sync create-adoption, reconciliation-target, and
-  system-slot fold cases (Rust only). A production divergence that shows only
+  cases (Rust only), 61 sync create-adoption, reconciliation-target, and
+  system-slot fold cases (Rust only), and 418 HTTP slot admission cases (Rust
+  only). A production divergence that shows only
   outside those bounds is not caught by the replay.
