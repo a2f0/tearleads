@@ -1,26 +1,20 @@
 import { afterAll } from "bun:test";
 
-function shouldCloseApiAdapters(): boolean {
-  const testTargets = Bun.argv.slice(2).filter((arg) => !arg.startsWith("-"));
-
-  if (testTargets.length === 0) {
-    return true;
-  }
-
-  return testTargets.some(
-    (target) =>
-      target === "packages/api" ||
-      target.startsWith("packages/api/") ||
-      target.startsWith("./packages/api/"),
+// Read from the modules loaded, not the command line: under `bun test`,
+// `Bun.argv` names the current test file but none of the requested targets.
+function loadedApiCode(): boolean {
+  return Object.keys(require.cache).some((path) =>
+    /[\\/]packages[\\/]api(?:-shared)?[\\/]/u.test(path),
   );
 }
 
-if (shouldCloseApiAdapters()) {
-  afterAll(async () => {
-    const { closeApiTestAdapters } = await import(
-      "../packages/api/test/cleanup"
-    );
+// Importing the cleanup loads the API, which can outlast the hook's timeout on
+// a slow machine, so a run that never loaded it must not.
+afterAll(async () => {
+  if (!loadedApiCode()) {
+    return;
+  }
+  const { closeApiTestAdapters } = await import("../packages/api/test/cleanup");
 
-    await closeApiTestAdapters();
-  });
-}
+  await closeApiTestAdapters();
+});
