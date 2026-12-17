@@ -60,6 +60,7 @@ and discovered-row reconciliation lives in
 | `OpenExisting`, `FinishOpen` | [`ensureEngineRosterProfileDocument`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts) and [`ensureEngineOrganizationProfileDocument`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts) reopening through `getOrCreateEngineDocumentStore` and `ensureInitialized`, without applying creation seeds to an existing row |
 | `ExplicitPointerNeverCreates` | [`RosterProfileEditor`](../../../packages/app/src/mini-apps/org-manager/directory/RosterProfileEditor.tsx) and [`OrganizationProfileEditor`](../../../packages/app/src/mini-apps/org-manager/organization/OrganizationProfileEditor.tsx) use [`useProfileDocumentBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts); [`resolveBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts) accepts only an existing identity before mounting [`DocumentsProvider`](../../../packages/app/src/stores/documents/DocumentsProvider.tsx) |
 | `AttemptBirth` | [`resolveExistingProfileOwner`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts), [`DocumentSessionManager.open_session`](../../../packages/core/crates/tearleads-engine/src/editing/session_manager.rs), and [`create_and_persist_session`](../../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs) refusing duplicate remote-alias births under [`run_in_savepoint`](../../../packages/core/crates/tearleads-client/src/repos/mod.rs); concurrent same-local winner restoration is outside this bound |
+| `BeginLookup`, `OpenExisting`, `AttemptBirth` (CLI seeder) | [`seed_roster_profiles_online`](../../../packages/core/crates/tearleads-engine/src/seed/roster_profiles.rs) finds a held profile with [`find_document_by_server_id`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs) and passes its actual local ID to [`seed_one_document_online`](../../../packages/core/crates/tearleads-engine/src/seed/runner_online_docs.rs), which leaves an existing row alone and otherwise creates the profile at the preferred local ID |
 | `Discover` | [`resolve_discovered_doc_record`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs), [`adopt_local_only_document_on_discovery`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs), and [`apply_document_lane_page`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs) retaining the existing local row or adopting a matching pending birth |
 | `ExpireScope`, `AbortStale` | caller generation or runtime expiry observed through `stillCurrent`; [`transitionProfileDocumentRequest`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentRequestMachine.ts) rejects obsolete completions and `useProfileDocumentBinding` masks obsolete results during render |
 | Runtime capture (boundary assumption) | `Documents.workflowRuntime` and the `workflowRuntime` option on `Documents.open` pin the database used throughout the request |
@@ -72,6 +73,19 @@ binding are collapsed into one successful fresh-profile outcome.
 The model has no competing birth at the preferred local ID. It therefore does
 not cover the SDK's `null` same-local winner result or restoration of that
 winner's durable history; implementation tests must cover that path separately.
+
+The command-line seeder (`tearleads seed --roster`) creates roster profiles the
+same way, for members whose roster entry has no profile yet, so it never meets
+the pointer scenarios. It has no changing scope, and it runs no discovery
+between its lookup and its birth, so the racing scenario does not arise. Its
+birth write does not check for a remote alias, so `ReuseDiscovered` alone keeps
+`NoDuplicateStreamBirths` true there. The lookup reads current remote bindings
+only, so it does not find a recovery-only alias.
+
+Binding the opened profile to the roster entry, in the app and in the seeder,
+comes after `FinishOpen` and is outside the model. Tests cover the seeder's
+reuse and binding in
+[`tests_roster_profiles.rs`](../../../packages/core/crates/tearleads-engine/src/seed/tests_roster_profiles.rs).
 
 Besides these seams, only the provisioning persist (registration or
 organization creation) writes the organization profile at its preferred local

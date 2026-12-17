@@ -18,6 +18,7 @@ use tearleads_engine::admin::policy_types::{
 };
 use tearleads_engine::auth::derive_organization_system_slot;
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::seed::deterministic::derive_organization_roster_profile_system_slot;
 use tearleads_engine::seed::roster::{
     GroupMetadataKey, RosterProvisioningContext, decrypt_group_metadata,
 };
@@ -47,6 +48,7 @@ pub(crate) struct PreparedRosterState {
     pub(crate) group_members: Vec<OrgGroupMemberRow>,
     pub(crate) existing_grants: Vec<OrgContainerGrantRow>,
     pub(crate) known_member_targets: BTreeMap<String, MemberEncryptionTarget>,
+    pub(crate) roster_profile_container_id: String,
     pub(crate) group_meta_container_id: String,
     pub(crate) group_meta_epoch_id: String,
     pub(crate) group_meta_kek: Zeroizing<[u8; 32]>,
@@ -88,7 +90,7 @@ impl PreparedRosterState {
             directory_users: self.directory_users.clone(),
             group_members: self.group_members.clone(),
             known_member_targets: self.known_member_targets.clone(),
-            profile_document_ids: BTreeMap::new(),
+            roster_profile_container_id: &self.roster_profile_container_id,
             group_metadata_key: Some(GroupMetadataKey {
                 organization_id,
                 container_id: &self.group_meta_container_id,
@@ -219,10 +221,37 @@ where
         group_members,
         existing_grants,
         known_member_targets,
+        roster_profile_container_id: find_roster_profile_container(account, &organization_id)?,
         group_meta_container_id,
         group_meta_epoch_id,
         group_meta_kek,
     })
+}
+
+fn find_roster_profile_container(
+    account: &PersonalAccountContext,
+    organization_id: &str,
+) -> Result<String, CliError> {
+    find_organization_system_container(
+        account,
+        organization_id,
+        &derive_organization_roster_profile_system_slot(organization_id),
+        "Roster Profiles",
+    )
+}
+
+fn find_organization_system_container(
+    account: &PersonalAccountContext,
+    organization_id: &str,
+    slot: &str,
+    name: &str,
+) -> Result<String, CliError> {
+    account
+        .containers
+        .iter()
+        .find(|c| c.organization_id == organization_id && c.system_slot.as_deref() == Some(slot))
+        .map(|c| c.id.clone())
+        .ok_or_else(|| CliError::Runtime(format!("Missing {name} system container.")))
 }
 
 fn resolve_org_metadata_kek<H, K>(
@@ -237,14 +266,12 @@ where
     K: ClockPort + ?Sized,
 {
     let slot = derive_organization_system_slot(ORG_METADATA_SLOT_NAMESPACE, organization_id)?;
-    let meta_ctr_id = account
-        .containers
-        .iter()
-        .find(|c| c.organization_id == organization_id && c.system_slot.as_deref() == Some(&slot))
-        .map(|c| c.id.clone())
-        .ok_or_else(|| {
-            CliError::Runtime("Missing Organization Metadata system container.".to_owned())
-        })?;
+    let meta_ctr_id = find_organization_system_container(
+        account,
+        organization_id,
+        &slot,
+        "Organization Metadata",
+    )?;
     let proj = account
         .container_projections
         .get(&meta_ctr_id)

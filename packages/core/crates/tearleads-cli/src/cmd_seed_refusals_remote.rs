@@ -301,7 +301,6 @@ where
             &mut collab_projs,
             &mut known_keks,
             owner_member,
-            "refusal-inspector",
             &mut roster_ctx,
         )
         .map_err(CliError::from)

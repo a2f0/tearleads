@@ -20,11 +20,13 @@ use super::calendar_resolve::format_utc_iso_date;
 use super::container_metadata::{
     ensure_contacts_container_online, validate_online_epoch1_contacts_key,
 };
+use super::deterministic::seed_local_id;
 use super::documents::{continuity_documents, continuity_folders, continuity_groups};
 use super::roster::{
     MemberRegistrar, RosterProvisioningContext, RosterSeedReport,
     provision_roster_groups_with_remat,
 };
+use super::roster_profiles::seed_roster_profiles_online;
 use super::roster_rematerialize::RosterRematContext;
 use super::runner_online_docs::seed_one_document_online;
 use super::runner_online_folders::seed_folders_online;
@@ -159,24 +161,21 @@ where
     let mut group_policies_by_name: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef> =
         tearleads_core::canonical::StringMap::new();
     let roster_report = if let Some((admin_client, registrar, roster_ctx)) = roster_opt.as_mut() {
-        let groups = continuity_groups(&assets.spec)?;
-        on_progress(&format!("seed roster: {} group(s)", groups.len()));
-        let mut remat = RosterRematContext {
+        let r = seed_roster_online(
             storage,
+            blob_store,
             sync_client,
-            held: held_citations,
-            mutation_ctx: &input.mutation_ctx,
-            container_projections: &mut input.container_projections,
-            known_keks: &mut input.known_keks,
-        };
-        let r = provision_roster_groups_with_remat(
             admin_client,
-            Some(&mut remat),
             crypto,
             rng,
+            asset_source,
+            held_citations,
             *registrar,
-            &groups,
+            &assets,
             roster_ctx,
+            &mut input,
+            &timestamp_iso,
+            on_progress,
         )?;
         group_policies_by_name = r.group_policies_by_name.clone();
         Some(r)
@@ -246,6 +245,75 @@ where
     Ok(report)
 }
 
+/// Gives each group member an account, a roster entry, and a name on it, and
+/// creates the groups.
+#[allow(clippy::too_many_arguments)]
+fn seed_roster_online<S, B, H, HA, C, R, K, A, M>(
+    storage: &mut S,
+    blob_store: &mut B,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    admin_client: &mut AdminHttpClient<'_, HA, K>,
+    crypto: &C,
+    rng: &mut R,
+    asset_source: &mut A,
+    held_citations: &mut HeldProjectionCitations,
+    registrar: &mut M,
+    assets: &super::spec::LoadedContinuityAssets,
+    roster_ctx: &mut RosterProvisioningContext<'_>,
+    input: &mut SeedContinuityOnlineInput<'_>,
+    timestamp_iso: &str,
+    on_progress: &mut dyn FnMut(&str),
+) -> Result<RosterSeedReport, SeedError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    H: HttpPort + ?Sized,
+    HA: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+    K: ClockPort + ?Sized,
+    A: SeedAssetSource + ?Sized,
+    M: MemberRegistrar + ?Sized,
+{
+    let groups = continuity_groups(&assets.spec)?;
+    on_progress(&format!("seed roster: {} group(s)", groups.len()));
+    let mut remat = RosterRematContext {
+        storage,
+        sync_client,
+        held: held_citations,
+        mutation_ctx: &input.mutation_ctx,
+        container_projections: &mut input.container_projections,
+        known_keks: &mut input.known_keks,
+    };
+    let mut report = provision_roster_groups_with_remat(
+        admin_client,
+        Some(&mut remat),
+        crypto,
+        rng,
+        registrar,
+        &groups,
+        roster_ctx,
+    )?;
+    seed_roster_profiles_online(
+        storage,
+        blob_store,
+        sync_client,
+        admin_client,
+        crypto,
+        rng,
+        asset_source,
+        held_citations,
+        assets,
+        &groups,
+        roster_ctx,
+        input,
+        timestamp_iso,
+        &mut report,
+        on_progress,
+    )?;
+    Ok(report)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn seed_root_documents_online<S, B, H, C, R, K, A>(
     storage: &mut S,
@@ -284,6 +352,12 @@ where
         } else {
             input.root_id
         };
+        let local_id = seed_local_id(
+            input.signing_private_key,
+            input.root_id,
+            &assets.dataset_sha256,
+            &doc_spec.key,
+        )?;
         seed_one_document_online(
             storage,
             blob_store,
@@ -293,6 +367,7 @@ where
             asset_source,
             held_citations,
             assets,
+            &local_id,
             doc_spec,
             container_id,
             input,

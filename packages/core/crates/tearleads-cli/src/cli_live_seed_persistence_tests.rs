@@ -2,6 +2,7 @@
 //! moved-folder handling:
 //! - Rerunning `seed --roster` on a persistent store refreshes collaborative
 //!   documents through the owner's session and performs zero member sign-ins.
+//! - `seed --roster` names each member on the roster, once.
 //! - Running plain `seed`, moving a seeded folder out of root, and then
 //!   running `seed --roster` leaves the moved folder untouched without failing
 //!   on member additions.
@@ -20,12 +21,16 @@ use std::fs;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tearleads_client::ports::ClockPort;
+use tearleads_client::repos::documents::get_document_projection;
+use tearleads_client::repos::org_read_model::{
+    load_org_directory_users, load_org_profile_document_ids,
+};
 use tearleads_core::canonical::device_signer_name;
 use tearleads_engine::auth::device_enrollment::{
     DeviceEnrollmentOutcome, RootKeyMaterial, decode_enrollment_keys, enroll_user_device,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::seed::deterministic::seed_folder_id;
+use tearleads_engine::seed::deterministic::{derive_stable_document_id, seed_folder_id};
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
     ContainerMutationAuthor, ContainerMutationContext, create_container, move_container,
@@ -78,6 +83,37 @@ fn write_collab_seed_dataset(dir: &std::path::Path, seed_phrase: &str) {
         serde_json::to_vec_pretty(&manifest).expect("serialize manifest.json"),
     )
     .expect("write manifest.json");
+}
+
+/// The name each roster member's bound profile gives them, from the store's last
+/// read of the API's roster. A member with no profile bound has no name.
+fn roster_member_names(data_dir: &std::path::Path, seed_phrase: &str) -> Vec<Option<String>> {
+    let derived = derive_identity_from_phrase(seed_phrase).expect("derive owner");
+    let mut store = NativeAccountStore::open_persistent(
+        data_dir,
+        TargetName::Production,
+        &derived.signing_fingerprint,
+        &derived.keys.signing_secret_key,
+        i64::try_from(NativeClock.now_ms()).unwrap_or(i64::MAX),
+    )
+    .expect("open persistent store");
+    let db = store.db_mut();
+    let organizations = load_org_profile_document_ids(db).expect("load organizations");
+    let (organization_id, _) = organizations.first_key_value().expect("personal org");
+    let users = load_org_directory_users(db, organization_id).expect("load roster");
+    let names = users
+        .iter()
+        .filter(|user| !user.is_personal_organization_owner)
+        .map(|user| {
+            let local_id = format!("org-profile:{organization_id}:{}", user.user_id);
+            let profile_id = user.profile_document_id.as_deref()?;
+            assert_eq!(profile_id, derive_stable_document_id(&local_id));
+            let profile = get_document_projection(db, &local_id).expect("load roster profile");
+            Some(profile.expect("roster profile is stored").title)
+        })
+        .collect();
+    store.close_now();
+    names
 }
 
 #[test]
@@ -160,6 +196,18 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
         "expected 0 member-addition sign-ins on persistent rerun (2 total: owner + roster lookup):\n{}",
         run2.stderr.join("\n")
     );
+    // The rerun read the roster back from the API before it seeded anything.
+    assert_eq!(
+        roster_member_names(env.data_dir.as_deref().expect("data dir"), &phrase1),
+        [Some("Bob Builder".to_owned())]
+    );
+    let profiles_seeded = |io: &MockIo| {
+        io.stderr
+            .iter()
+            .filter(|l| l.contains("seed roster profile:"))
+            .count()
+    };
+    assert_eq!((profiles_seeded(&run1), profiles_seeded(&run2)), (1, 0));
 
     // 2. Plain `seed` -> move seeded `Family` folder into `Archive` -> `seed --roster`
     //    must leave the moved folder alone without failing on member additions.

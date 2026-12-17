@@ -43,6 +43,7 @@ mod refusals_remote;
 mod refusals_remote_helpers;
 mod roster_commit;
 mod roster_grants;
+mod roster_profiles;
 mod roster_rematerialize;
 mod runner_local_additions;
 mod runner_online;
@@ -82,6 +83,8 @@ mod tests_online_races;
 mod tests_online_resume;
 #[cfg(test)]
 mod tests_refusals;
+#[cfg(test)]
+mod tests_roster_profiles;
 #[cfg(test)]
 mod tests_spec;
 #[cfg(test)]

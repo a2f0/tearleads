@@ -16,7 +16,7 @@ use super::container_metadata::{
     NamedContainerOutcome, create_or_fetch_named_container, ensure_container_metadata_committed,
     unique_child_folder_name,
 };
-use super::deterministic::seed_folder_id;
+use super::deterministic::{seed_folder_id, seed_local_id};
 use super::documents::ContinuityFolder;
 use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::roster::RosterProvisioningContext;
@@ -117,6 +117,12 @@ where
                 idx + 1,
                 doc_spec.key
             ));
+            let local_id = seed_local_id(
+                input.signing_private_key,
+                input.root_id,
+                &assets.dataset_sha256,
+                &doc_spec.key,
+            )?;
             seed_one_document_online(
                 storage,
                 blob_store,
@@ -126,6 +132,7 @@ where
                 asset_source,
                 held_citations,
                 assets,
+                &local_id,
                 doc_spec,
                 &folder_id,
                 input,

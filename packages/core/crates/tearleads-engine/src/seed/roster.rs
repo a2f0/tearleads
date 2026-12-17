@@ -12,7 +12,6 @@ use tearleads_client::repos::org_read_model::{
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 
 use crate::admin::http::AdminHttpClient;
-use crate::admin::org_grants::update_organization_roster_profile;
 use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
 };
@@ -217,8 +216,8 @@ pub struct RosterProvisioningContext<'a> {
     pub group_members: Vec<OrgGroupMemberRow>,
     /// Existing member encryption targets indexed by `user_id` (used when updating policies).
     pub known_member_targets: BTreeMap<String, MemberEncryptionTarget>,
-    /// Optional pre-created roster profile document IDs keyed by `contact_id`.
-    pub profile_document_ids: BTreeMap<String, String>,
+    /// Roster Profiles system container, which holds each member's name.
+    pub roster_profile_container_id: &'a str,
     /// Optional container KEK material (`group-metadata-v1`) required to encrypt
     /// custom group display names whenever a new custom group is created.
     pub group_metadata_key: Option<GroupMetadataKey<'a>>,
@@ -261,8 +260,8 @@ pub struct RosterSeedReport {
 }
 
 /// Provisions derived member accounts, admits them onto the organization roster
-/// (via the reserved Members group), optionally binds roster profiles, and
-/// creates/populates each Continuity group idempotently via `admin::policy_mutations_ops`.
+/// (via the reserved Members group), and creates/populates each Continuity group
+/// idempotently via `admin::policy_mutations_ops`.
 ///
 /// # Errors
 /// Returns [`SeedError`] on invalid IDs, registration failure, policy authoring
@@ -329,7 +328,6 @@ where
                     crypto,
                     rng,
                     &reg,
-                    &member.contact_id,
                     ctx,
                     &mut report,
                 )?;
@@ -368,7 +366,6 @@ pub(super) fn admit_member_to_roster<S, HS, H, K, C, R>(
     crypto: &C,
     rng: &mut R,
     member: &RegisteredSeedMember,
-    contact_id: &str,
     ctx: &mut RosterProvisioningContext<'_>,
     report: &mut RosterSeedReport,
 ) -> Result<(), SeedError>
@@ -451,23 +448,6 @@ where
             role: OrgGroupMemberRole::Member,
         });
         report.member_group_additions += 1;
-    }
-
-    if let Some(profile_doc_id) = ctx.profile_document_ids.get(contact_id) {
-        let already_bound = ctx
-            .directory_users
-            .iter()
-            .find(|u| u.user_id == member.user_id)
-            .is_some_and(|u| u.profile_document_id.as_deref() == Some(profile_doc_id.as_str()));
-        if !already_bound {
-            let _ = update_organization_roster_profile(
-                client,
-                ctx.organization_id,
-                &member.user_id,
-                Some(profile_doc_id),
-            )?;
-            report.roster_profiles_bound += 1;
-        }
     }
     Ok(())
 }
