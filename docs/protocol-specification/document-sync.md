@@ -62,33 +62,51 @@ names the [containers](../glossary/access.md#container) linked to the document.
   settling on matching content or re-keying onto a fresh update id (idempotent
   CRDT import).
 - **`TLP-04-R14` (Adoption scope):** A create retry **MUST** adopt the
-  committed document only when its create, the link-set manifest with no
-  predecessor that the served [head](../glossary/sync.md#head) descends from,
-  was signed by the retrying user in the intended organization, and either
-  that create linked the document into the container the retry targets or the
-  head links it into exactly that container. The client **MUST** make this
-  comparison on the served projection before verification pins any checkpoint
-  for the document, and again on the verified manifests. It **MUST NOT**
-  require the head's link set to equal the retry's target: another honest
-  device may have moved the document, deleted it (a move to Trash), or linked
-  or unlinked it since the create committed, and a device's writes must never
-  wait on what another honest device did. The adopted record takes the head
-  as served: its link set, and its content-key bundle even when a container
-  rekey left that bundle stale, which the record's next write heals. The
-  adoption does not place the local record: container discovery does. A
-  listing that names a document whose create is still pending locally
-  **MUST NOT** bind the record to it and **MUST** stay owed, because the
-  lane's cursor passes the document and a create whose seed already committed
-  publishes nothing that would list it again. That listing becomes due when
-  the record takes its remote id, and then places the record where the head
-  links the document. A read of the committed document that the
-  server refuses (`403`) **MUST** be recorded on the queued create as lost
-  access (`write_access_denied`), not retried unseen; any other failed read
-  leaves the create queued for a later retry. Any other document under the
-  id (another signer, another organization, or a container the document was
-  neither created in nor moved to) is a foreign collision and **MUST NOT** be
-  adopted
-  ([`adopt_conflicted_document_manifest`](../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs)).
+  committed document only when its birth manifest — the link-set manifest with
+  no predecessor from which the served [head](../glossary/sync.md#head)
+  descends — was signed by the retrying user in the intended organization and
+  linked the document into either the container the retry currently targets or a
+  prior create target recorded durably in
+  `documents.create_target_container_ids` before a prior `POST /documents`
+  attempt. The client **MUST** verify the served projection and its full
+  manifest history before advancing checkpoints
+  ([`classify_birth_manifest_match`](../../packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs),
+  proved in
+  [`DocumentBirth.lean`](../../formal/lean/Tearleads/Sync/DocumentBirth.lean)).
+  It **MUST NOT** require the head's link set to equal the retry's target:
+  another honest device may have moved the document, deleted it (a move to
+  Trash), or linked or unlinked it since the create committed, and a device's
+  writes must never wait on what another honest device did. The adopted record
+  takes the head as served — including a content-key bundle a container rekey
+  left stale, which the record's next write heals — and clears
+  `create_target_container_ids`. When adoption recognizes a prior create target
+  (or an in-flight own-device move) whose desired local container differs from
+  the birth container, the client **MUST** preserve peer-added links alongside
+  `desired` and queue a non-replace `document.placement` intent linking or
+  keeping `desired` while unlinking only still-linked birth containers
+  ([`plan_adopted_document_link_delta`](../../packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs),
+  proved in
+  [`DocumentLinkDelta.lean`](../../formal/lean/Tearleads/Sync/DocumentLinkDelta.lean));
+  if that placement move is later refused while the document remains readable,
+  parking **MUST** reconcile local links from the verified head. Discovery
+  **MAY** adopt unambiguous single-target local creates and **MUST** defer
+  ambiguous multi-target creates to the verified `409` retry path; a listing
+  naming a document whose create stays pending **MUST NOT** bind the record to
+  it and **MUST** remain staged/owed (and lane watermarks **MUST** hold when a
+  replayable placement intent skips items or tombstones), because a create whose
+  seed already committed publishes nothing that would list it again. A read of
+  the committed document that the server refuses (`403`) **MUST** be recorded on
+  the queued create as lost access (`write_access_denied`), not retried unseen;
+  any other transient read failure leaves the create queued for a later retry.
+  Any other document under the id (another signer, another organization, or a
+  birth container outside the current and recorded prior create targets) is a
+  foreign collision: the client **MUST NOT** adopt it and **MUST** park the
+  local create terminally as `foreign_document_create`, clearing
+  `create_target_container_ids`, settling `LocalIntents` so sibling writes keep
+  draining, and keeping the refusal across crawl recovery and discovery until
+  the user moves the local copy to another folder or discards it
+  ([`adopt_conflicted_document_manifest`](../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt.rs),
+  [`DocumentCreateAdoption.tla`](../../formal/tla/local-trust/DocumentCreateAdoption.md)).
 
 ## Atomic Link-Set Blob Rewraps
 
@@ -233,7 +251,7 @@ missing or unknown codes **MUST** fail closed as terminal errors (`TLP-04-R13`):
   bridges/keyrings; `GET /documents/{documentId}/dek-log` (`WrapBackstop`)
   preserves recovery for retained members and repairs on the next honest
   rotation (`DocumentKeyringReachability.tla`).
-- **Formal models:** Covered by
+- **Formal models & proofs:** Covered by
   [`ContentKeyCommitment.tla`](../../formal/tla/document-sync/ContentKeyCommitment.tla),
   [`ContentWriteAuthority.tla`](../../formal/tla/document-sync/ContentWriteAuthority.tla),
   [`DocumentKeyringReachability.tla`](../../formal/tla/document-sync/DocumentKeyringReachability.tla),
@@ -242,6 +260,9 @@ missing or unknown codes **MUST** fail closed as terminal errors (`TLP-04-R13`):
   [`VoidUpdateProgress.tla`](../../formal/tla/document-sync/VoidUpdateProgress.tla),
   [`DeferredTailSettlement.tla`](../../formal/tla/document-sync/DeferredTailSettlement.tla),
   and, for lost-response adoption,
-  [`QueuedDocumentCreate.tla`](../../formal/tla/local-trust/QueuedDocumentCreate.tla)
-  and
-  [`DocumentCreateAdoption.tla`](../../formal/tla/local-trust/DocumentCreateAdoption.tla).
+  [`QueuedDocumentCreate.tla`](../../formal/tla/local-trust/QueuedDocumentCreate.tla),
+  [`DocumentCreateAdoption.tla`](../../formal/tla/local-trust/DocumentCreateAdoption.tla),
+  and Lean 4 Gate F4
+  ([`DocumentBirth.lean`](../../formal/lean/Tearleads/Sync/DocumentBirth.lean),
+  [`DocumentLinkDelta.lean`](../../formal/lean/Tearleads/Sync/DocumentLinkDelta.lean),
+  [`formal/lean/vectors/sync_adoption.json`](../../formal/lean/vectors/sync_adoption.json)).

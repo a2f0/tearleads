@@ -26,7 +26,7 @@ rules, see [Rust standards](rust-standards.md).
 | Delivery boundaries | [`tearleads-host`](../../packages/core/crates/tearleads-host/) | `forbid` | Reusable native host runtime (`ureq` TLS HTTP, `tungstenite` WS, `StoreLock`, OS keychain, `NativeAccountStore`, mountable VFS) |
 | Delivery boundaries | [`tearleads-cli`](../../packages/core/crates/tearleads-cli/README.md) | `forbid` | Standalone zero-Bun native Rust `tearleads` CLI binary over `tearleads-host` and `tearleads-engine` |
 | Verification & perf | [`tearleads-sim`](../../packages/core/crates/tearleads-sim/) | `forbid` | Seeded deterministic multi-device and dishonest-API sync simulator asserting TLA+ safety invariants |
-| Verification & perf | [`tearleads-fuzz`](../../packages/core/crates/tearleads-fuzz/) | `forbid` | Bolero property/fuzz harnesses, Lean 4 backup-anchor vector replay, and optional local Kani proof harnesses |
+| Verification & perf | [`tearleads-fuzz`](../../packages/core/crates/tearleads-fuzz/) | `forbid` | Bolero property/fuzz harnesses, Lean 4 backup-anchor/UTF-16 and sync-adoption/fold vector replays, and optional local Kani proof harnesses |
 | Verification & perf | [`tearleads-bench`](../../packages/core/crates/tearleads-bench/) | `deny` | Native microbenchmarks and counting-allocator heap/peak-memory profiler |
 
 ## Four host topologies
