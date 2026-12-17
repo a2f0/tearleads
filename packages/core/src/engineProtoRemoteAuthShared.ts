@@ -51,14 +51,18 @@ export function decodeSigningKeyPair(
   readonly signingPublicKey: Uint8Array;
   readonly signingSecretKey: Uint8Array;
 } {
+  const stem =
+    prefix === "" || prefix.endsWith(".")
+      ? `${prefix}signing`
+      : `${prefix}Signing`;
   return {
     signingPublicKey: decodeCanonicalBase64Bytes(
       signingPublicKeyBase64,
-      `${prefix}signingPublicKeyBase64`,
+      `${stem}PublicKeyBase64`,
     ),
     signingSecretKey: decodeSecretBytes(
       signingSecretKeyBase64,
-      `${prefix}signingSecretKeyBase64`,
+      `${stem}SecretKeyBase64`,
       secrets,
     ),
   };

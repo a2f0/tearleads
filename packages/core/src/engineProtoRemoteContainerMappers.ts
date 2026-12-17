@@ -1,9 +1,10 @@
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import { decodeSecretBytes } from "./engineProtoRemoteAuthShared";
 import {
+  assertNeverOperation,
   copyOptStringFields,
-  createRemoteWorkflowBuilder,
   type ProtoInit,
+  runRemoteWorkflowBuilder,
 } from "./engineProtoRemoteMappers";
 import { encodeCredentialBundleFields } from "./engineProtoSyncMappers";
 import type { EngineRemoteContainerMutationInput } from "./engineRemoteWorkflowTypes";
@@ -17,25 +18,59 @@ type ContainerMutationReqInit = ProtoInit<
   typeof RemoteContainerMutationRequestSchema
 >;
 
-function applyCreds(
+export function buildRemoteContainerMutationRequest(
+  input: EngineRemoteContainerMutationInput,
+) {
+  return runRemoteWorkflowBuilder<
+    ContainerMutationReqInit,
+    EngineRemoteContainerMutationInput
+  >(input, {}, (target, payload, secrets) => {
+    if (payload.operation === "verifyDocumentHistory") {
+      target.operation =
+        RemoteContainerMutationOperation.VERIFY_DOCUMENT_HISTORY;
+      target.documentId = payload.documentId;
+      target.localId = payload.localId;
+      if (payload.appKind != null) target.appKind = payload.appKind;
+      return;
+    }
+    if (payload.operation === "recoverDetachedAttachments") {
+      target.operation =
+        RemoteContainerMutationOperation.RECOVER_DETACHED_ATTACHMENTS;
+      target.attachments = payload.attachments.map((att) => ({
+        byteLength: toRequiredBigInt(
+          att.byteLength,
+          "attachments.byteLength",
+          true,
+        ),
+        contentSha256: att.contentSha256,
+        ...(att.mimeType != null ? { mimeType: att.mimeType } : {}),
+        name: att.name,
+        slotId: att.slotId,
+      }));
+      target.documentId = payload.documentId;
+      target.localId = payload.localId;
+      return;
+    }
+    applyContainerCredOps(target, payload, secrets);
+  });
+}
+
+function applyContainerCredOps(
   req: ContainerMutationReqInit,
-  input: Parameters<typeof encodeCredentialBundleFields>[0],
+  input: Exclude<
+    EngineRemoteContainerMutationInput,
+    {
+      readonly operation:
+        | "verifyDocumentHistory"
+        | "recoverDetachedAttachments";
+    }
+  >,
   secrets: Uint8Array[],
 ): void {
   Object.assign(req, encodeCredentialBundleFields(input, secrets));
-}
-
-export const buildRemoteContainerMutationRequest = createRemoteWorkflowBuilder<
-  RemoteContainerMutationOperation,
-  ContainerMutationReqInit,
-  EngineRemoteContainerMutationInput
->(
-  RemoteContainerMutationOperation,
-  "remoteContainerMutation operation",
-  (base): ContainerMutationReqInit => base,
-  {
-    create(req, input, secrets) {
-      applyCreds(req, input, secrets);
+  switch (input.operation) {
+    case "create":
+      req.operation = RemoteContainerMutationOperation.CREATE;
       req.parentProjectionJson = JSON.stringify(input.parentProjection);
       copyOptStringFields(req, input, [
         "containerId",
@@ -48,9 +83,9 @@ export const buildRemoteContainerMutationRequest = createRemoteWorkflowBuilder<
           principalId: g.principalId,
         }));
       }
-    },
-    move(req, input, secrets) {
-      applyCreds(req, input, secrets);
+      return;
+    case "move":
+      req.operation = RemoteContainerMutationOperation.MOVE;
       req.adoptAppliedMove = input.adoptAppliedMove ?? false;
       if (input.sourceProjection != null) {
         req.sourceProjectionJson = JSON.stringify(input.sourceProjection);
@@ -59,24 +94,9 @@ export const buildRemoteContainerMutationRequest = createRemoteWorkflowBuilder<
         req.destProjectionJson = JSON.stringify(input.destProjection);
       }
       copyOptStringFields(req, input, ["containerId", "destinationParentId"]);
-    },
-    recoverDetachedAttachments(req, input) {
-      req.attachments = input.attachments.map((att) => ({
-        byteLength: toRequiredBigInt(
-          att.byteLength,
-          "attachments.byteLength",
-          true,
-        ),
-        contentSha256: att.contentSha256,
-        ...(att.mimeType != null ? { mimeType: att.mimeType } : {}),
-        name: att.name,
-        slotId: att.slotId,
-      }));
-      req.documentId = input.documentId;
-      req.localId = input.localId;
-    },
-    rekey(req, input, secrets) {
-      applyCreds(req, input, secrets);
+      return;
+    case "rekey":
+      req.operation = RemoteContainerMutationOperation.REKEY;
       req.projectionJson = JSON.stringify(input.projection);
       if (input.keyringEntriesOverride == null) return;
       req.hasKeyringEntriesOverride = true;
@@ -90,15 +110,15 @@ export const buildRemoteContainerMutationRequest = createRemoteWorkflowBuilder<
           ),
         }),
       );
-    },
-    revoke(req, input, secrets) {
-      applyCreds(req, input, secrets);
+      return;
+    case "revoke":
+      req.operation = RemoteContainerMutationOperation.REVOKE;
       req.projectionJson = JSON.stringify(input.projection);
       req.subjectId = input.subjectId;
       req.subjectType = input.subjectType;
-    },
-    share(req, input, secrets) {
-      applyCreds(req, input, secrets);
+      return;
+    case "share":
+      req.operation = RemoteContainerMutationOperation.SHARE;
       req.containerId = input.containerId;
       req.projectionJson = JSON.stringify(input.projection);
       req.recipient =
@@ -116,11 +136,8 @@ export const buildRemoteContainerMutationRequest = createRemoteWorkflowBuilder<
       if (input.readModelCursor != null) {
         req.readModelCursor = input.readModelCursor;
       }
-    },
-    verifyDocumentHistory(req, input) {
-      req.documentId = input.documentId;
-      req.localId = input.localId;
-      if (input.appKind != null) req.appKind = input.appKind;
-    },
-  },
-);
+      return;
+    default:
+      assertNeverOperation("remoteContainerMutation operation", input);
+  }
+}

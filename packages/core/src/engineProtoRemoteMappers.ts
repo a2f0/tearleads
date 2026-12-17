@@ -312,86 +312,37 @@ export type ProtoInit<T extends DescMessage> = Exclude<
   { readonly $typeName: string }
 >;
 
-export type RemoteWorkflowHandlers<
-  TReq,
-  TIn extends { readonly operation: string },
-> = {
-  readonly [K in TIn["operation"]]: (
-    req: TReq,
-    input: Extract<TIn, { readonly operation: K }>,
-    secrets: Uint8Array[],
-  ) => void;
-};
-
-function camelToScreamingSnake(name: string): string {
-  return name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase();
+export function assertNeverOperation(label: string, value: never): never {
+  throw new TearleadsCoreError(
+    ErrorCode.INVALID_ARGUMENT,
+    `unknown ${label} '${String(value)}'`,
+  );
 }
 
-export function createRemoteWorkflowBuilder<
-  TOp extends number,
+export function runRemoteWorkflowBuilder<
   TReq extends {
     claimToken?: string | undefined;
     nowIso?: string | undefined;
-    operation?: TOp | undefined;
   },
   TIn extends {
     readonly claimToken?: string | undefined;
     readonly nowIso?: string | undefined;
-    readonly operation: string;
   },
 >(
-  enumObj: Readonly<Record<string, TOp | string>>,
-  opLabel: string,
-  createInit: (base: {
-    claimToken?: string;
-    nowIso?: string;
-    operation: TOp;
-  }) => TReq,
-  handlers: RemoteWorkflowHandlers<TReq, TIn>,
-): (input: TIn) => { readonly request: TReq; readonly secrets: Uint8Array[] } {
-  const opEnums = new Map<string, TOp>();
-  const opHandlers = new Map<
-    string,
-    (req: TReq, input: TIn, secrets: Uint8Array[]) => void
-  >();
-  for (const op of Object.keys(handlers) as Array<TIn["operation"]>) {
-    const member = enumObj[camelToScreamingSnake(op)];
-    if (typeof member !== "number" || member === 0) {
-      throw new Error(`Missing protobuf enum member for ${opLabel} '${op}'`);
-    }
-    opEnums.set(op, member);
-    const fn = handlers[op];
-    opHandlers.set(op, (req, input, secrets) => {
-      fn(
-        req,
-        input as Extract<TIn, { readonly operation: typeof op }>,
-        secrets,
-      );
-    });
+  input: TIn,
+  request: TReq,
+  applyFields: (req: TReq, input: TIn, secrets: Uint8Array[]) => void,
+): { readonly request: TReq; readonly secrets: Uint8Array[] } {
+  const secrets: Uint8Array[] = [];
+  try {
+    if (input.claimToken != null) request.claimToken = input.claimToken;
+    if (input.nowIso != null) request.nowIso = input.nowIso;
+    applyFields(request, input, secrets);
+    return { request, secrets };
+  } catch (err: unknown) {
+    zeroizeBuffers(secrets);
+    throw err;
   }
-  return (input: TIn) => {
-    const enumValue = opEnums.get(input.operation);
-    const apply = opHandlers.get(input.operation);
-    if (enumValue === undefined || apply === undefined) {
-      throw new TearleadsCoreError(
-        ErrorCode.INVALID_ARGUMENT,
-        `unknown ${opLabel} '${String(input.operation)}'`,
-      );
-    }
-    const secrets: Uint8Array[] = [];
-    try {
-      const request = createInit({
-        ...(input.claimToken != null ? { claimToken: input.claimToken } : {}),
-        ...(input.nowIso != null ? { nowIso: input.nowIso } : {}),
-        operation: enumValue,
-      });
-      apply(request, input, secrets);
-      return { request, secrets };
-    } catch (err: unknown) {
-      zeroizeBuffers(secrets);
-      throw err;
-    }
-  };
 }
 
 const ROOT_ADMIN_OPERATION_MAP: ReadonlyMap<string, RootAdminOperation> =
