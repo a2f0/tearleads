@@ -8,8 +8,6 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::auth::PrimedBootstrapProjections;
 use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
@@ -17,13 +15,14 @@ use tearleads_engine::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngi
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::host_bridge::EngineHostCallbacks;
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
 use crate::session_state::InstalledBlobEncryption;
+use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
 use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
-use crate::sync_memberships::{OrganizationMembershipsState, load_org_pauses_from_storage};
+use crate::sync_memberships::OrganizationMembershipsState;
 use crate::sync_state::{
     DriverEvent, IntentReplayWaitState, RootListingRefreshEvent, RootListingRefreshState,
     WasmSyncDriverState, transition_root_listing_refresh,
@@ -80,6 +79,11 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) memberships: OrganizationMembershipsState,
     /// Session-scoped bounded history of completed content and attachment downloads.
     pub(crate) download_history: CompletedDownloadHistory,
+    /// Verified reads finished so far, which may have moved trust checkpoints.
+    pub(crate) verified_read_commits: u64,
+    /// Results of the foreground workflows that the current engine command
+    /// cancelled. Every command starts with none.
+    pub(crate) cancelled_workflow_results: Vec<Value>,
     /// Standing of the installed session and its automatic replacement.
     pub(crate) session_renewal: SessionRenewal,
 }
@@ -111,6 +115,8 @@ impl WasmSyncRuntime {
             pending_ack_discovery_recovery: false,
             memberships: OrganizationMembershipsState::default(),
             download_history: CompletedDownloadHistory::default(),
+            verified_read_commits: 0,
+            cancelled_workflow_results: Vec::new(),
             session_renewal: SessionRenewal::default(),
         }
     }
@@ -247,13 +253,14 @@ impl WasmSyncRuntime {
         host: &H,
         blob_encryption: Option<&InstalledBlobEncryption>,
         timer_id: u64,
-    ) -> Vec<HostEffect> {
+    ) -> (Vec<HostEffect>, Option<Value>) {
         if !self.driver.consume_fired_timer(timer_id) {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         let mut effects = Vec::new();
+        let workflow_result = self.finish_released_reads(host, blob_encryption, &mut effects);
         self.pump_effects(host, blob_encryption, &mut effects);
-        effects
+        (effects, workflow_result)
     }
 
     pub(crate) fn transition_root_refresh(&mut self, event: RootListingRefreshEvent) {
@@ -272,47 +279,107 @@ impl WasmSyncRuntime {
         request_id: u64,
         response: Result<HttpResponse, PortError>,
     ) -> (Vec<HostEffect>, Option<Value>) {
+        let Some(response) = self.driver.hold_response(request_id, response) else {
+            return (Vec::new(), None);
+        };
         let Some(op) = self.driver.take_matching_http(request_id) else {
             return (Vec::new(), None);
         };
         let mut effects = Vec::new();
-        let session_refused = self.note_session_refusal(request_id, &response, host.now_ms());
+        let first_id = self.driver.next_request_id();
+        let mut workflow_result = self
+            .finish_http_op(host, blob_encryption, op, response, &mut effects)
+            .or_else(|| self.stop_refused_follow_up(host, first_id, &mut effects));
+        if workflow_result.is_none() {
+            workflow_result = self.finish_released_reads(host, blob_encryption, &mut effects);
+        }
+        if self.engine.lifecycle() == SyncEngineLifecycle::Active {
+            self.pump_effects(host, blob_encryption, &mut effects);
+        }
+        (effects, workflow_result)
+    }
+
+    /// Finishes reads held back by a local-intent replay that has ended, up to
+    /// the first one a caller waits for. A status carries one result, so a timer
+    /// brings the runtime back for the rest.
+    fn finish_released_reads<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        while let Some((op, response)) = self.driver.take_released_response() {
+            let first_id = self.driver.next_request_id();
+            let result = self
+                .finish_http_op(host, blob_encryption, op, response, effects)
+                .or_else(|| self.stop_refused_follow_up(host, first_id, effects));
+            if result.is_some() {
+                return result;
+            }
+        }
+        None
+    }
+
+    /// Stops an operation that wants another request while the session waits for
+    /// its renewal, since the server would refuse it. `first_id` is the first
+    /// request ID this turn could have handed out.
+    fn stop_refused_follow_up<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        first_id: u64,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let op = self.driver.take_refused_follow_up(
+            self.session_renewal.is_pending(),
+            first_id,
+            effects,
+        )?;
+        self.requeue_interrupted_op(host, op, effects)
+            .and_then(|op| encode_cancelled_workflow(op, CancelReason::SessionRefused))
+    }
+
+    fn finish_http_op<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        op: PendingHttpOp,
+        response: Result<HttpResponse, PortError>,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let session_refused = self.note_session_refusal(op.request_id(), &response, host.now_ms());
         let renews_session = matches!(&op, PendingHttpOp::RemoteWorkflow(wf)
             if self.session_renewal.in_flight_workflow_id() == Some(wf.workflow_id()));
         let op = if session_refused && !renews_session && !op.is_cancelled() {
-            self.requeue_interrupted_op(host, op, &mut effects)
+            self.requeue_interrupted_op(host, op, effects)?
         } else {
-            Some(op)
+            op
         };
-        let workflow_result = op.and_then(|op| match op {
+        if op.reads_for_another_user(self.engine.session().map(|s| s.user_id.as_str())) {
+            return encode_cancelled_workflow(op, CancelReason::UserChanged);
+        }
+        match op {
             PendingHttpOp::MintWsTicket { .. } => {
-                self.finish_mint_ws_ticket(host, response, &mut effects);
+                self.finish_mint_ws_ticket(host, response, effects);
                 None
             }
             PendingHttpOp::ParentLanePage(page) => {
-                self.finish_parent_lane_page(host, *page, response, &mut effects);
+                self.finish_parent_lane_page(host, *page, response, effects);
                 None
             }
             PendingHttpOp::DocumentLanePage(page) => {
-                self.finish_document_lane_page(host, *page, response, &mut effects);
+                self.finish_document_lane_page(host, *page, response, effects);
                 None
             }
             PendingHttpOp::IntentReplay(op) => {
-                self.finish_intent_replay(host, *op, response, &mut effects);
+                self.finish_intent_replay(host, *op, response, effects);
                 None
             }
             PendingHttpOp::DocumentSync(doc_op) => {
-                self.finish_live_document_sync(host, *doc_op, response, &mut effects);
+                self.finish_live_document_sync(host, *doc_op, response, effects);
                 None
             }
             PendingHttpOp::AttachmentSync(att_op) => {
-                self.finish_live_attachment_sync(
-                    host,
-                    blob_encryption,
-                    *att_op,
-                    response,
-                    &mut effects,
-                );
+                self.finish_live_attachment_sync(host, blob_encryption, *att_op, response, effects);
                 None
             }
             PendingHttpOp::DocumentPullPage(op) => {
@@ -322,17 +389,17 @@ impl WasmSyncRuntime {
                 Some(self.finish_purge_proof_fetch(host, &op, response))
             }
             PendingHttpOp::ContainerProjectionsQuery(op) => {
-                self.finish_container_projections_query(host, &op, response, &mut effects)
+                self.finish_container_projections_query(host, &op, response, effects)
             }
             PendingHttpOp::DocumentAttachmentsList(op) => {
                 Some(self.finish_document_attachments_list(host, &op, response))
             }
             PendingHttpOp::RemoteWorkflow(op) if renews_session => {
-                self.deliver_session_renewal(host, blob_encryption, *op, response, &mut effects);
+                self.deliver_session_renewal(host, blob_encryption, *op, response, effects);
                 None
             }
             PendingHttpOp::RemoteWorkflow(op) => {
-                self.deliver_remote_workflow(host, blob_encryption, *op, response, &mut effects)
+                self.deliver_remote_workflow(host, blob_encryption, *op, response, effects)
             }
             PendingHttpOp::RefreshOrganizationMemberships {
                 session_user_id, ..
@@ -341,89 +408,11 @@ impl WasmSyncRuntime {
                     host,
                     session_user_id.as_deref(),
                     response,
-                    &mut effects,
+                    effects,
                 );
                 None
             }
             PendingHttpOp::Logout { .. } => None,
-        });
-        if self.engine.lifecycle() == SyncEngineLifecycle::Active {
-            self.pump_effects(host, blob_encryption, &mut effects);
         }
-        (effects, workflow_result)
-    }
-
-    pub(crate) fn pump_effects<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
-        effects: &mut Vec<HostEffect>,
-    ) {
-        let now_ms = host.now_ms();
-        if !self.online
-            || self.engine.lifecycle() != SyncEngineLifecycle::Active
-            || self.engine.session().is_none()
-        {
-            self.reconcile_wakeup_timer(now_ms, effects);
-            return;
-        }
-        if !self.session_renewal.allows_sync() {
-            if !self.driver.is_http_in_flight() {
-                self.try_start_session_renewal(host, now_ms, effects);
-            }
-            self.reconcile_wakeup_timer(now_ms, effects);
-            return;
-        }
-        if matches!(
-            self.engine.pause_read_state(),
-            OrganizationSyncPauseRead::Unread
-        ) {
-            let mut storage = HostStoragePort::new(host);
-            load_org_pauses_from_storage(&mut storage, &mut self.engine);
-        }
-        if !self.driver.is_http_in_flight() {
-            self.try_start_realtime_connect(now_ms, effects);
-            if !self.driver.is_http_in_flight() {
-                if self
-                    .engine
-                    .realtime_mut()
-                    .poll_reconnect_refresh_retry(now_ms)
-                {
-                    self.engine.request_container_crawl(None);
-                }
-                while let Some((org_id, expected_cursor)) =
-                    self.pending_org_read_model_syncs.pop_first()
-                {
-                    if let (Some(cursor), Some(uid)) = (
-                        expected_cursor.as_deref(),
-                        self.engine.session().map(|s| s.user_id.as_str()),
-                    ) {
-                        let mut org_storage = HostStoragePort::new(host);
-                        if load_applied_org_read_model_cursor(&mut org_storage, &org_id, uid)
-                            .ok()
-                            .flatten()
-                            .as_deref()
-                            == Some(cursor)
-                        {
-                            continue;
-                        }
-                    }
-                    self.try_start_background_org_read_model_sync(host, org_id, now_ms, effects);
-                    if self.driver.is_http_in_flight() {
-                        break;
-                    }
-                }
-                if self.memberships.refresh_pending && !self.driver.is_http_in_flight() {
-                    self.memberships.refresh_pending = false;
-                    self.try_start_background_memberships_refresh(now_ms, effects);
-                }
-                if !self.driver.is_http_in_flight() {
-                    self.try_admit_next_lane(host, blob_encryption, now_ms, effects);
-                }
-            }
-        } else if self.driver.has_only_intent_replay_in_flight() {
-            self.try_admit_discovery_lane(host, now_ms, effects);
-        }
-        self.reconcile_wakeup_timer(now_ms, effects);
     }
 }

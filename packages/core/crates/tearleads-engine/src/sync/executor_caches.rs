@@ -90,6 +90,19 @@ impl DefaultSyncLaneExecutor {
         self.projection_cache_state.eviction_epoch
     }
 
+    /// Counter that moves whenever an operation advances a trust checkpoint.
+    /// Operations that overlap compare it to tell a checkpoint another one just
+    /// moved from one the server's answer really predates.
+    #[must_use]
+    pub const fn trust_commit_epoch(&self) -> u64 {
+        self.projection_cache_state.trust_commit_epoch
+    }
+
+    /// Records that an operation may have advanced a trust checkpoint.
+    pub const fn note_trust_commit(&mut self) {
+        self.projection_cache_state.trust_commit_epoch += 1;
+    }
+
     /// Scopes refusal-reconciliation freshness checks for an active intent
     /// replay turn to evictions recorded after `since_epoch`.
     pub fn set_replay_eviction_since(&mut self, since_epoch: Option<u64>) {
@@ -386,6 +399,7 @@ impl DefaultSyncLaneExecutor {
         if prev.author.signer_user_id != self.author.signer_user_id {
             return;
         }
+        self.projection_cache_state.trust_commit_epoch = prev.trust_commit_epoch() + 1;
         for (uid, hist) in &prev.trusted_chain_histories {
             if let Some(prev_chain) = prev.trusted_user_chains.get(uid) {
                 let keep_newer_self = self

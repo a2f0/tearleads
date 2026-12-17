@@ -28,7 +28,6 @@ use crate::commands_remote_org_admission::{
     exec_flush_personal_org_rotation, exec_verify_roster_recipient,
 };
 use crate::commands_remote_org_groups::execute_org_group_workflow;
-use crate::commands_remote_org_identity::{exec_import_verified_user, exec_load_policy_history};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_org_parse::LeaveOrgPayload;
 use crate::commands_remote_org_rewrap::exec_rewrap_principal_member_envelopes;
@@ -304,11 +303,10 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         | OrgWorkflowSpec::SetRosterTwoFactorRequired { .. } => {
             exec_org_grant_or_roster(storage, client, spec)
         }
-        OrgWorkflowSpec::LoadPolicyHistory { .. } => {
-            exec_load_policy_history(storage, client, executor, spec, now_ms, now_iso)
-        }
-        OrgWorkflowSpec::ImportVerifiedUser { .. } => {
-            exec_import_verified_user(storage, client, spec, now_iso)
+        OrgWorkflowSpec::LoadPolicyHistory { .. } | OrgWorkflowSpec::ImportVerifiedUser { .. } => {
+            Err(SyncError::Protocol(
+                "verified reads do not run as replayed workflows".to_owned(),
+            ))
         }
         OrgWorkflowSpec::RewrapPrincipalMemberEnvelopes {
             current_member_envelopes,

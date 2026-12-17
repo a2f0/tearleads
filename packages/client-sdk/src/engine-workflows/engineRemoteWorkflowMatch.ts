@@ -114,6 +114,10 @@ export function waitForHttpSlotFree(
   });
 }
 
+/**
+ * ID of the workflow a dispatch started, or `null` if it answered at once. Other
+ * requests may be in flight, so a dispatch with a result started none of them.
+ */
 export function extractStartedWorkflowId(
   status: EngineWasmSyncStatus,
 ): number | null {
@@ -122,7 +126,7 @@ export function extractStartedWorkflowId(
       return effect.requestId;
     }
   }
-  return status.pendingHttpRequestId;
+  return status.lastWorkflowResult ? null : status.pendingHttpRequestId;
 }
 
 export type MatchingWorkflowPredicate<
@@ -176,6 +180,36 @@ export function isFreshWorkflowResult(
   return true;
 }
 
+/** Every result a status carries, including those of workflows it cancelled. */
+function workflowResults(
+  status: EngineWasmSyncStatus,
+): ReadonlyArray<EngineWasmSyncWorkflowResult> {
+  const cancelled = status.cancelledWorkflowResults ?? [];
+  return status.lastWorkflowResult
+    ? [status.lastWorkflowResult, ...cancelled]
+    : cancelled;
+}
+
+/** Finds the result of the awaited workflow in `status`, if it carries one. */
+export function findMatchingResult<
+  TResult extends EngineWasmSyncWorkflowResult,
+>(
+  status: EngineWasmSyncStatus,
+  expectedWorkflowId: number | null,
+  consumedRequestIds: ReadonlySet<number> | null,
+  match: MatchingWorkflowPredicate<TResult>,
+): TResult | null {
+  for (const result of workflowResults(status)) {
+    if (
+      isFreshWorkflowResult(result, expectedWorkflowId, consumedRequestIds) &&
+      match(result, expectedWorkflowId)
+    ) {
+      return result;
+    }
+  }
+  return null;
+}
+
 export function findMatchingBufferedResult<
   TResult extends EngineWasmSyncWorkflowResult,
 >(
@@ -185,18 +219,13 @@ export function findMatchingBufferedResult<
   match: MatchingWorkflowPredicate<TResult>,
 ): TResult | null {
   for (const buffered of bufferedStatuses) {
-    const candidate = buffered.lastWorkflowResult;
-    if (
-      candidate &&
-      isFreshWorkflowResult(
-        candidate,
-        expectedWorkflowId,
-        consumedRequestIds,
-      ) &&
-      match(candidate, expectedWorkflowId)
-    ) {
-      return candidate;
-    }
+    const result = findMatchingResult(
+      buffered,
+      expectedWorkflowId,
+      consumedRequestIds,
+      match,
+    );
+    if (result) return result;
   }
   return null;
 }
@@ -233,8 +262,10 @@ export function scheduleAbandonedSecretCleanup(
     unsubscribe?.();
   };
   unsubscribe = client.onSyncStatus((status) => {
-    const candidate = status.lastWorkflowResult;
-    if (candidate && candidate.requestId === workflowId) {
+    const candidate = workflowResults(status).find(
+      (result) => result.requestId === workflowId,
+    );
+    if (candidate) {
       if (
         candidate.ok &&
         "sensitiveResultAvailable" in candidate &&
@@ -245,7 +276,10 @@ export function scheduleAbandonedSecretCleanup(
       stop();
       return;
     }
-    if (status.pendingHttpRequestId !== workflowId) {
+    const active = status.activeForegroundWorkflowIds ?? [
+      status.pendingHttpRequestId,
+    ];
+    if (!active.includes(workflowId)) {
       drain();
       stop();
     }

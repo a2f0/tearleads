@@ -16,8 +16,8 @@ use tearleads_proto::engine::v1::{
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_remote::{
-    RemoteTapeRawOutput, start_remote_container_mutation_raw, start_remote_org_workflow_raw,
-    start_tape_spec_raw,
+    RemoteTapeRawOutput, start_auth_spec_raw, start_remote_container_mutation_raw,
+    start_remote_org_workflow_raw, start_tape_spec_raw,
 };
 use crate::commands_seed::{
     SeedLocalCommonCore, build_memory_assets_raw, require_local_seeding_enabled,
@@ -113,15 +113,15 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         request: RemoteAuthWorkflowRequest,
     ) -> Result<RemoteAuthWorkflowResponse, Self::Error> {
         let parsed = decode_remote_auth_workflow_request(&request)?;
-        let req_sess = parsed.requires_session();
-        let spec = RemoteTapeSpec::AuthWorkflow(Box::new(parsed));
-        let status = start_and_finish_remote_tape(
-            self,
-            spec,
-            req_sess,
+        let raw = start_auth_spec_raw(
+            self.host,
+            self.state,
+            parsed,
             request.now_iso.as_deref(),
             request.claim_token.as_deref(),
-        )?;
+        )
+        .map_err(EngineProtoError::from_cmd_err)?;
+        let status = finish_remote_workflow_proto(self, raw)?;
         Ok(RemoteAuthWorkflowResponse { status })
     }
 

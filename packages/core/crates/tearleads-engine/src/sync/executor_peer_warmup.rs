@@ -5,22 +5,16 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 
-use serde_json::Value;
-use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::keying::device::progress::UserDeviceChain;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 
 use super::auth::verify_and_pin_user_identity_response;
-use super::device_chain::{
-    FetchedDeviceChainPages, MAX_DEVICE_CHAIN_PAGES, PreparedDeviceChainSync,
-    SyncUserDeviceChainParams, device_chain_page_path, finalize_device_chain_sync,
-    parse_device_chain_page, prepare_device_chain_sync,
-};
+use super::device_chain_step::{ChainSyncProgress, DeviceChainSyncStep, DeviceChainTarget};
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor::DefaultSyncLaneExecutor;
 use super::step_http::{
@@ -35,20 +29,13 @@ const MAX_PEER_WARMUPS_PER_PASS: usize = 64;
 struct DeviceChainFetchState {
     user_id: String,
     root_signing_pk: Vec<u8>,
-    root_recovery_pk: Vec<u8>,
-    starting_chain: Option<UserDeviceChain>,
-    prep: PreparedDeviceChainSync,
-    after_version: u64,
-    page_count: usize,
-    links: Vec<Value>,
-    server_head_version: Option<u64>,
-    server_head_hash: Option<String>,
+    chain: DeviceChainSyncStep,
 }
 
 enum PeerWarmupPhase {
     NextUser,
     AwaitIdentity { user_id: String },
-    AwaitDeviceChainPage(Box<DeviceChainFetchState>),
+    SyncDeviceChain(Box<DeviceChainFetchState>),
 }
 
 /// Resumable step sub-machine warming peer user identity pins and verified
@@ -121,9 +108,8 @@ impl PeerChainWarmupStep {
                         get_trusted_user_identity_pin(deps.storage, deps.env.api_origin, &user_id)?
                     {
                         let (root_sig, root_rec) = decode_pin_public_keys(&pin)?;
-                        let req =
-                            self.begin_device_chain_fetch(deps, user_id, root_sig, root_rec)?;
-                        return Ok(SyncStepProgress::NeedHttp(req));
+                        self.phase = sync_device_chain(deps.exec, user_id, root_sig, root_rec);
+                        continue;
                     }
                     let req = deps.env.build_json_request(
                         HttpMethod::Get,
@@ -159,115 +145,44 @@ impl PeerChainWarmupStep {
                         let _ = attempted_users.remove(&user_id);
                         continue;
                     }
-                    let req = self.begin_device_chain_fetch(deps, user_id, root_sig, root_rec)?;
-                    return Ok(SyncStepProgress::NeedHttp(req));
+                    self.phase = sync_device_chain(deps.exec, user_id, root_sig, root_rec);
                 }
-                PeerWarmupPhase::AwaitDeviceChainPage(state) => {
-                    let raw = require_incoming_response(incoming.take(), "peer_warmup_chain")?;
-                    if let Some(req) = self.handle_device_chain_page(deps, state, raw)? {
-                        return Ok(SyncStepProgress::NeedHttp(req));
+                PeerWarmupPhase::SyncDeviceChain(mut state) => {
+                    match state.chain.step_with_deps(deps, incoming.take())? {
+                        ChainSyncProgress::NeedHttp(req) => {
+                            self.phase = PeerWarmupPhase::SyncDeviceChain(state);
+                            return Ok(SyncStepProgress::NeedHttp(req));
+                        }
+                        ChainSyncProgress::NoChain => register_root_signer_keys(
+                            deps.exec,
+                            &state.user_id,
+                            &state.root_signing_pk,
+                        )?,
+                        ChainSyncProgress::Synced(_) => {}
                     }
                 }
             }
         }
     }
+}
 
-    fn handle_device_chain_page<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        mut state: Box<DeviceChainFetchState>,
-        raw: Result<HttpResponse, PortError>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        let resp = match decode_step_json_response(raw) {
-            Ok(val) => val,
-            Err(SyncError::HttpStatus { status: 404, .. })
-                if state.page_count == 0 && state.starting_chain.is_none() =>
-            {
-                register_root_signer_keys(deps.exec, &state.user_id, &state.root_signing_pk)?;
-                return Ok(None);
-            }
-            Err(err) => return Err(err),
-        };
-        let (next_ver, srv_ver, srv_hash, done) =
-            parse_device_chain_page(&resp, state.after_version, &mut state.links)?;
-        state.after_version = next_ver;
-        state.server_head_version = srv_ver;
-        state.server_head_hash = srv_hash;
-        state.page_count = state.page_count.saturating_add(1);
-        if !done {
-            if state.page_count >= MAX_DEVICE_CHAIN_PAGES {
-                return Err(SyncError::Protocol(format!(
-                    "device-states pagination exceeded maximum {MAX_DEVICE_CHAIN_PAGES} pages before reaching chain head"
-                )));
-            }
-            let path = device_chain_page_path(&state.user_id, state.after_version);
-            let req = deps
-                .env
-                .build_json_request(HttpMethod::Get, &path, None, true)?;
-            self.phase = PeerWarmupPhase::AwaitDeviceChainPage(state);
-            return Ok(Some(req));
-        }
-        if state.links.is_empty() && state.starting_chain.is_none() {
-            register_root_signer_keys(deps.exec, &state.user_id, &state.root_signing_pk)?;
-            return Ok(None);
-        }
-        let synced = finalize_device_chain_sync(
-            deps.storage,
-            deps.env.api_origin,
-            SyncUserDeviceChainParams {
-                user_id: &state.user_id,
-                root_signing_public_key: &state.root_signing_pk,
-                root_recovery_public_key: &state.root_recovery_pk,
-                starting_chain: state.starting_chain,
-                now_iso: deps.env.now_iso,
-            },
-            state.prep,
-            FetchedDeviceChainPages {
-                links: state.links,
-                server_head_version: state.server_head_version,
-                server_head_hash: state.server_head_hash,
-            },
-        )?;
-        deps.exec
-            .register_synced_user_chain(&state.root_signing_pk, &synced)?;
-        Ok(None)
-    }
-
-    fn begin_device_chain_fetch<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        user_id: String,
-        root_signing_pk: Vec<u8>,
-        root_recovery_pk: Vec<u8>,
-    ) -> Result<HttpRequest, SyncError> {
-        let starting_chain = deps.exec.trusted_user_chain(&user_id).cloned();
-        let prep = prepare_device_chain_sync(
-            deps.storage,
-            deps.env.api_origin,
-            &user_id,
-            &root_signing_pk,
-            &root_recovery_pk,
-            starting_chain.as_ref(),
-        )?;
-        let start_version = prep.start_version;
-        let path = device_chain_page_path(&user_id, start_version);
-        let req = deps
-            .env
-            .build_json_request(HttpMethod::Get, &path, None, true)?;
-        self.phase = PeerWarmupPhase::AwaitDeviceChainPage(Box::new(DeviceChainFetchState {
-            user_id,
-            root_signing_pk,
-            root_recovery_pk,
-            starting_chain,
-            prep,
-            after_version: start_version,
-            page_count: 0,
-            links: Vec::new(),
-            server_head_version: None,
-            server_head_hash: None,
-        }));
-        Ok(req)
-    }
+fn sync_device_chain(
+    exec: &DefaultSyncLaneExecutor,
+    user_id: String,
+    root_signing_pk: Vec<u8>,
+    root_recovery_pk: Vec<u8>,
+) -> PeerWarmupPhase {
+    let chain = DeviceChainSyncStep::new(DeviceChainTarget {
+        user_id: user_id.clone(),
+        root_signing_public_key: root_signing_pk.clone(),
+        root_recovery_public_key: root_recovery_pk,
+        starting_chain: exec.trusted_user_chain(&user_id).cloned(),
+    });
+    PeerWarmupPhase::SyncDeviceChain(Box::new(DeviceChainFetchState {
+        user_id,
+        root_signing_pk,
+        chain,
+    }))
 }
 
 /// Pre-registers root ML-DSA-87 signing keys for any candidate `user_id`

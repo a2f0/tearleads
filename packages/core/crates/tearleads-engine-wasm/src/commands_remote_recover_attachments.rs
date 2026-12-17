@@ -24,6 +24,7 @@ use crate::remote_tape::{
 };
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_effects::MAX_SYNC_HTTP_BLOB_BODY_BYTES;
+use crate::sync_http_slots::EXCLUSIVE_WORKFLOW;
 use crate::sync_runtime::WasmSyncRuntime;
 
 const MAX_RECOVER_TARGETS_PER_CALL: usize = 256;
@@ -120,7 +121,7 @@ impl WasmSyncRuntime {
         blob_encryption: Option<&InstalledBlobEncryption>,
         params: &Value,
     ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
-        self.ensure_remote_slot(true)?;
+        self.ensure_remote_session(true)?;
         if self.executor.is_none() {
             return Err(crate::cmd_errors::err_msg(
                 "sync_error",
@@ -136,6 +137,7 @@ impl WasmSyncRuntime {
         let local_id = req_str(params, "localId")?.to_owned();
         let document_id = req_str(params, "documentId")?.to_owned();
         let targets = parse_recover_targets(params)?;
+        self.take_foreground_slot(EXCLUSIVE_WORKFLOW, true, host.now_ms())?;
         let workflow_id = self.driver.alloc_request_id();
         let session_user_id = self.engine.session().map(|s| s.user_id.clone());
         let max_unranged = u64::try_from(MAX_SYNC_HTTP_BLOB_BODY_BYTES).unwrap_or(u64::MAX);

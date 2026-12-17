@@ -55,6 +55,7 @@ pub mod crypto_records;
 pub mod device_chain;
 /// In-memory verified device-chain history (`ChainHistory`) and unpinned identity validation.
 pub mod device_chain_history;
+pub(crate) mod device_chain_step;
 mod device_chain_warmup;
 pub use device_chain_warmup::warm_missing_projection_device_signers;
 mod device_keys;
@@ -210,6 +211,8 @@ mod step_projection;
 /// Monotonic projection checkpoint enforcement and security incident recording.
 pub mod step_projection_checkpoints;
 mod step_projection_codec;
+#[cfg(test)]
+mod step_projection_race_tests;
 mod step_repair;
 mod step_repair_carried;
 mod step_repair_post;
@@ -219,6 +222,10 @@ pub mod step_self_keys;
 mod step_self_keys_tests;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
+/// Resumable verified fetch and pin of a user's root identity.
+pub mod user_identity_step;
+/// Resumable verified reads shared by blocking and step-driven hosts.
+pub mod verified_read;
 #[cfg(test)]
 mod wave8b_more_tests;
 #[cfg(test)]

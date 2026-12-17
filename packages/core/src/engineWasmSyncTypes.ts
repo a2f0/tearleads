@@ -281,11 +281,29 @@ export interface EngineWasmSyncStatus {
   readonly lastLaneErrors?: Readonly<Record<string, string>>;
   readonly organizationMembershipsRevision?: string | null;
   readonly organizationMemberships?: ReadonlyArray<EngineWasmOrganizationMembership>;
+  /** First HTTP request in flight; `activeHttpRequestIds` has them all. */
   readonly pendingHttpRequestId: number | null;
+  /** Every HTTP request in flight, background and foreground, oldest first. */
+  readonly activeHttpRequestIds?: ReadonlyArray<number>;
+  /**
+   * Every workflow in flight that a foreground caller waits for, by the ID its
+   * result carries. The ID stays the same across the workflow's requests.
+   */
+  readonly activeForegroundWorkflowIds?: ReadonlyArray<number>;
+  /** Whether a foreground read could start now. */
+  readonly canStartForegroundConcurrent?: boolean;
+  /** Whether a workflow that must run alone could start now. */
+  readonly canStartExclusive?: boolean;
   readonly primaryAttention: string | null;
   readonly pendingDocumentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
   readonly pendingAttachmentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
   readonly lastWorkflowResult: EngineWasmSyncWorkflowResult | null;
+  /**
+   * Results of every workflow that going offline or signing out cancelled in
+   * this turn. `lastWorkflowResult` repeats the first, unless the command that
+   * cancelled them was itself a workflow.
+   */
+  readonly cancelledWorkflowResults?: ReadonlyArray<EngineWasmSyncWorkflowResult>;
   readonly effects: ReadonlyArray<EngineWasmHostEffect>;
   /**
    * Set after the engine replaced a refused session by itself. Collect the new
@@ -300,6 +318,17 @@ export interface EngineWasmSyncLogoutOptions {
   readonly revokeSession?: boolean;
 }
 
+/**
+ * Network workflows are refused with `[sync_http_busy]` when they cannot start
+ * yet, and callers try again.
+ *
+ * - A **read** runs beside background sync and other reads, up to four at once.
+ *   It waits for a workflow that runs alone, for a session renewal, and for
+ *   another read of the same organization's read model.
+ * - Every other workflow runs **alone**. A refusal holds new work back for two
+ *   seconds, so a caller that keeps trying gets the next turn.
+ * - Signing out waits for nothing and cancels the rest.
+ */
 export interface EngineWasmSyncMethods {
   syncInit(config: EngineWasmSyncConfig): EngineWasmSyncStatus;
   syncSetSession(session: EngineWasmSyncSessionInput): EngineWasmSyncStatus;
@@ -333,62 +362,48 @@ export interface EngineWasmSyncMethods {
     localId: string,
     documentId: string,
   ): EngineWasmSyncStatus;
-  /**
-   * Starts a step-driven document pull page. Shares the runtime's single
-   * in-flight HTTP slot (`pendingHttpRequestId`) with background lanes and
-   * rejects with `[sync_http_busy]` if occupied; callers retry once idle.
-   */
+  /** Reads one page of a document's updates. */
   syncPullDocumentPage(
     frontier: EngineWasmPullDocumentPageInput,
   ): EngineWasmSyncStatus;
-  /**
-   * Fetches a document purge proof over the shared single in-flight HTTP slot;
-   * rejects with `[sync_http_busy]` while another request is in flight.
-   */
+  /** Reads a document's purge proof. */
   syncFetchPurgeProof(
     documentId: string,
     checkpointManifestHash?: string,
   ): EngineWasmSyncStatus;
   /**
-   * Queries container writer projections over the shared single in-flight HTTP
-   * slot; rejects with `[sync_http_busy]` while another request is in flight.
+   * Reads container writer projections. Containers that are all verified and
+   * cached are answered at once, even while a workflow runs alone.
    */
   syncQueryContainerProjections(
     containerIds: ReadonlyArray<string>,
     includeMetadataDocument?: boolean,
     bypassCache?: boolean,
   ): EngineWasmSyncStatus;
-  /**
-   * Lists server attachments for a document over the shared single in-flight
-   * HTTP slot; rejects with `[sync_http_busy]` while another request is in flight.
-   */
+  /** Reads the server's list of a document's attachments. */
   syncListDocumentAttachments(documentId: string): EngineWasmSyncStatus;
   /**
-   * Runs a step-driven container mutation (`create`/`share`/`move`/`rekey`/`revoke`)
-   * over the shared single in-flight HTTP slot (`pendingHttpRequestId`); rejects
-   * with `[sync_http_busy]` while another request is in flight so callers retry once idle.
+   * Runs a container mutation (`create`/`share`/`move`/`rekey`/`revoke`) alone.
+   * `verifyDocumentHistory` is a read.
    */
   remoteContainerMutation(
     input: EngineRemoteContainerMutationInput,
   ): EngineWasmSyncStatus;
   /**
-   * Runs a step-driven auth/device/2FA/sessions workflow over the shared single
-   * in-flight HTTP slot (`pendingHttpRequestId`); rejects with `[sync_http_busy]`
-   * while occupied so callers retry once idle.
+   * Runs an auth, device, 2FA, or sessions workflow alone. `deviceStateRead`,
+   * `listDevices`, `listSessions`, and `twoFactorStatus` are reads.
    */
   remoteAuthWorkflow(
     input: EngineRemoteAuthWorkflowInput,
   ): EngineWasmSyncStatus;
   /**
-   * Runs a step-driven organization admin/usage/read-model/policy-journal
-   * workflow over the shared single in-flight HTTP slot (`pendingHttpRequestId`);
-   * rejects with `[sync_http_busy]` while occupied so callers retry once idle.
+   * Runs an organization workflow alone. `syncReadModel`, `importVerifiedUser`,
+   * `loadPolicyHistory`, `listUserOrganizations`, `syncDataUsage`,
+   * and `listPendingBlobDeletions` are reads.
    */
   remoteOrgWorkflow(input: EngineRemoteOrgWorkflowInput): EngineWasmSyncStatus;
   /**
-   * Runs a step-driven fail-closed `/root/*` operator endpoint over the shared
-   * single in-flight HTTP slot (`pendingHttpRequestId`); rejects with
-   * `[sync_http_busy]` while occupied so callers retry once idle.
+   * Runs a fail-closed `/root/*` operator endpoint alone.
    */
   remoteRootAdmin(input: EngineRemoteRootAdminInput): EngineWasmSyncStatus;
   syncStep(): EngineWasmSyncStatus;

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::get_document;
+use tearleads_client::sync::http_slots::HttpSlotClass;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
@@ -24,7 +25,7 @@ use crate::commands_remote::RemoteTapeRawOutput;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
-use crate::remote_tape::RemoteTapeSpec;
+use crate::remote_tape::{RemoteTapeSpec, RemoteTapeStart};
 use crate::session_state::WasmEngineState;
 use crate::sync_effects::StepHttpPort;
 
@@ -250,11 +251,14 @@ fn start_delete_purge_tape_raw<H: EngineHostCallbacks>(
     }
     let result = rt.start_remote_tape_raw(
         host,
-        RemoteTapeSpec::ContainerDeletePurge(Box::new(spec)),
-        true,
-        now_ms,
-        format_epoch_ms_iso(now_ms),
-        None,
+        RemoteTapeStart {
+            spec: RemoteTapeSpec::ContainerDeletePurge(Box::new(spec)),
+            slot: HttpSlotClass::ForegroundExclusive,
+            requires_session: true,
+            now_ms,
+            now_iso: format_epoch_ms_iso(now_ms),
+            claim_token_digest: None,
+        },
     )?;
     if rt.take_primary_doc_cache_dirty() {
         state.primary_doc_cache.clear();

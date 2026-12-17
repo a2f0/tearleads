@@ -7,7 +7,6 @@ use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::find_document_by_server_id;
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::attachments::list_document_attachments;
 use tearleads_engine::sync::document_pull::pull_document_page;
@@ -16,11 +15,12 @@ use tearleads_engine::sync::projections::query_container_writer_projections;
 use tearleads_engine::sync::purge::fetch_document_purge_proof;
 
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::remote_secrets::apply_held_citations_delta;
 use crate::sync_effects::{
     ContainerProjectionsOpState, DocumentAttachmentsOpState, DocumentPullOpState, PendingHttpOp,
     PurgeProofOpState, StepHttpPort,
 };
-use crate::sync_memberships::load_org_pauses_from_storage;
+use crate::sync_http_slots::FOREGROUND_READ;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 use crate::sync_workflow_codec::{
@@ -28,36 +28,6 @@ use crate::sync_workflow_codec::{
 };
 
 impl WasmSyncRuntime {
-    fn ensure_workflow_slot<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-    ) -> Result<(), (&'static str, String)> {
-        self.engine
-            .ensure_active()
-            .map_err(crate::cmd_errors::sync_err)?;
-        if self.engine.session().is_none() {
-            return Err((
-                "sync_unauthenticated",
-                "sync session is required before starting HTTP workflows".to_owned(),
-            ));
-        }
-        if self.driver.is_http_in_flight() {
-            return Err((
-                "sync_http_busy",
-                "another sync HTTP operation is already in flight".to_owned(),
-            ));
-        }
-        self.ensure_no_pending_renewal()?;
-        if matches!(
-            self.engine.pause_read_state(),
-            OrganizationSyncPauseRead::Unread
-        ) {
-            let mut storage = HostStoragePort::new(host);
-            load_org_pauses_from_storage(&mut storage, &mut self.engine);
-        }
-        Ok(())
-    }
-
     fn ensure_document_workflow_allowed<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -109,7 +79,7 @@ impl WasmSyncRuntime {
         host: &H,
         frontier: DocumentPullFrontier,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
-        self.ensure_workflow_slot(host)?;
+        self.take_read_slot(host)?;
         self.ensure_document_workflow_allowed(host, &frontier.document_id, true)?;
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
@@ -130,6 +100,7 @@ impl WasmSyncRuntime {
         Ok(self.emit_workflow_http(
             PendingHttpOp::DocumentPullPage(Box::new(DocumentPullOpState {
                 request_id,
+                session_user_id: self.session_user_id(),
                 frontier,
                 cancelled: false,
             })),
@@ -189,7 +160,7 @@ impl WasmSyncRuntime {
         document_id: String,
         checkpoint_manifest_hash: Option<String>,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
-        self.ensure_workflow_slot(host)?;
+        self.take_read_slot(host)?;
         self.ensure_document_workflow_allowed(host, &document_id, false)?;
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
@@ -214,6 +185,7 @@ impl WasmSyncRuntime {
         Ok(self.emit_workflow_http(
             PendingHttpOp::PurgeProofFetch(Box::new(PurgeProofOpState {
                 request_id,
+                session_user_id: self.session_user_id(),
                 document_id,
                 checkpoint_manifest_hash,
             })),
@@ -273,7 +245,7 @@ impl WasmSyncRuntime {
         include_metadata_document: bool,
         bypass_cache: bool,
     ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
-        self.ensure_workflow_slot(host)?;
+        self.ensure_read_session(host)?;
         {
             let mut storage = HostStoragePort::new(host);
             for cid in &container_ids {
@@ -295,18 +267,19 @@ impl WasmSyncRuntime {
         {
             return Ok((Vec::new(), Some(cached)));
         }
+        self.take_foreground_slot(FOREGROUND_READ, true, host.now_ms())?;
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
         let mut client = self
             .engine
             .http_client(&mut http, &clock)
             .map_err(crate::cmd_errors::sync_err)?;
-        let mut held_scratch = self.engine.held_citations_mut().clone();
+        let cited = Box::new(self.engine.held_citations_mut().clone());
         let res = query_container_writer_projections(
             &mut client,
             &container_ids,
             include_metadata_document,
-            &mut held_scratch,
+            &mut cited.as_ref().clone(),
         );
         drop(client);
         let Some(request) = http.take_captured() else {
@@ -322,6 +295,8 @@ impl WasmSyncRuntime {
                 PendingHttpOp::ContainerProjectionsQuery(Box::new(ContainerProjectionsOpState {
                     request_id,
                     workflow_request_id: request_id,
+                    session_user_id: self.session_user_id(),
+                    cited,
                     container_ids,
                     include_metadata_document,
                     attempt: 0,
@@ -365,6 +340,7 @@ impl WasmSyncRuntime {
         }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
+        let mut held = op.cited.as_ref().clone();
         let outcome = self
             .engine
             .http_client(&mut http, &clock)
@@ -373,9 +349,10 @@ impl WasmSyncRuntime {
                     &mut client,
                     &op.container_ids,
                     op.include_metadata_document,
-                    self.engine.held_citations_mut(),
+                    &mut held,
                 )
             });
+        apply_held_citations_delta(self.engine.held_citations_mut(), &op.cited, held);
         match outcome {
             Ok(batch) => {
                 let results: Vec<Value> = batch
@@ -407,7 +384,7 @@ impl WasmSyncRuntime {
         host: &H,
         document_id: String,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
-        self.ensure_workflow_slot(host)?;
+        self.take_read_slot(host)?;
         self.ensure_document_workflow_allowed(host, &document_id, true)?;
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
@@ -428,6 +405,7 @@ impl WasmSyncRuntime {
         Ok(self.emit_workflow_http(
             PendingHttpOp::DocumentAttachmentsList(Box::new(DocumentAttachmentsOpState {
                 request_id,
+                session_user_id: self.session_user_id(),
                 document_id,
                 cancelled: false,
             })),

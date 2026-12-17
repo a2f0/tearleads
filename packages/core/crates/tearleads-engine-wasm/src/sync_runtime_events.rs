@@ -16,10 +16,10 @@ use crate::host_bridge::{
 };
 use crate::session_renewal::SessionRenewal;
 use crate::session_state::InstalledBlobEncryption;
+use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::{DriverEvent, IntentReplayWaitState, RootListingRefreshEvent};
-use crate::sync_workflow_codec::encode_logout_cancelled_workflow;
 
 impl WasmSyncRuntime {
     pub(crate) fn on_ws_open<H: EngineHostCallbacks>(
@@ -254,7 +254,7 @@ impl WasmSyncRuntime {
         self.online = online;
         let mut effects = Vec::new();
         if !online {
-            let cancelled_workflow = self.release_inflight_http_for_offline(host, &mut effects);
+            self.cancel_inflight_http(host, &mut effects);
             self.driver
                 .transition(DriverEvent::SuspendOffline, &mut effects);
             let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
@@ -263,7 +263,7 @@ impl WasmSyncRuntime {
             self.driver
                 .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
             effects.extend(ws_effects);
-            return (effects, cancelled_workflow);
+            return (effects, self.cancelled_workflow_results.first().cloned());
         }
         self.clear_adoption_retry_backoff();
         self.engine.scheduler_mut().retry_failed_lanes_first();
@@ -271,20 +271,19 @@ impl WasmSyncRuntime {
         (effects, None)
     }
 
-    fn release_inflight_http_for_offline<H: EngineHostCallbacks>(
+    /// Drops every operation in flight: background passes return to their queue,
+    /// and each foreground workflow leaves a result for the caller waiting for it.
+    pub(crate) fn cancel_inflight_http<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         effects: &mut Vec<HostEffect>,
-    ) -> Option<Value> {
-        let mut cancelled_workflow: Option<Value> = None;
+    ) {
         for op in self.driver.take_all_http() {
-            if let Some(op) = self.requeue_interrupted_op(host, op, effects)
-                && cancelled_workflow.is_none()
-            {
-                cancelled_workflow = encode_logout_cancelled_workflow(op);
-            }
+            let result = self
+                .requeue_interrupted_op(host, op, effects)
+                .and_then(|op| encode_cancelled_workflow(op, CancelReason::Stopped));
+            self.cancelled_workflow_results.extend(result);
         }
-        cancelled_workflow
     }
 
     pub(crate) fn logout_with_options<H: EngineHostCallbacks>(
@@ -299,11 +298,10 @@ impl WasmSyncRuntime {
         if let Some(workflow_id) = self.session_renewal.in_flight_workflow_id() {
             self.driver.drop_remote_workflow(workflow_id);
         }
-        let cancelled_workflow = self
-            .driver
-            .take_all_http()
-            .into_iter()
-            .find_map(encode_logout_cancelled_workflow);
+        let cancelled = self.driver.take_all_http().into_iter();
+        self.cancelled_workflow_results.extend(
+            cancelled.filter_map(|op| encode_cancelled_workflow(op, CancelReason::Stopped)),
+        );
         let mut effects = Vec::new();
         self.driver
             .transition(DriverEvent::ResetForLogout, &mut effects);
@@ -335,7 +333,7 @@ impl WasmSyncRuntime {
         }
         self.clear_ephemeral_state();
         self.engine.enter_logged_out();
-        (effects, cancelled_workflow)
+        (effects, self.cancelled_workflow_results.first().cloned())
     }
 
     /// Clears local runtime session state after `remoteAuthWorkflow` (`logout`)

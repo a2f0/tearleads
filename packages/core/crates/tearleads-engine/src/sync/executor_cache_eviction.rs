@@ -35,6 +35,7 @@ pub(super) struct ProjectionCacheState {
     pub(super) eviction_epoch: u64,
     recent_evictions: VecDeque<(u64, CacheEvictionScope)>,
     pub(super) replay_eviction_since: Option<u64>,
+    pub(super) trust_commit_epoch: u64,
 }
 
 impl ProjectionCacheState {

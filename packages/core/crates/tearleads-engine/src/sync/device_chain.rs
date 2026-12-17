@@ -19,11 +19,13 @@ use tearleads_core::keying::device::progress::{
 };
 use tearleads_core::keying::{Obligations, read_artifact};
 
+use super::device_chain_step::{DeviceChainSyncStep, DeviceChainTarget};
 pub use super::device_keys::{
     EpochSecretMap, RecoveredUserKeyEpochs, fetch_and_open_user_device_keys,
     open_user_device_keys_response,
 };
 use super::http::SyncHttpClient;
+use super::verified_read::run_verified_read;
 use super::{
     SyncError, artifact_from_json, f64_to_u64, hex_lower, validate_path_segment, verify_obligations,
 };
@@ -87,16 +89,13 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let prep = prepare_device_chain_sync(
-        storage,
-        client.api_origin(),
-        params.user_id,
-        params.root_signing_public_key,
-        params.root_recovery_public_key,
-        params.starting_chain.as_ref(),
-    )?;
-    let pages = fetch_device_chain_pages(client, params.user_id, prep.start_version)?;
-    finalize_device_chain_sync(storage, client.api_origin(), params, prep, pages)
+    let mut step = DeviceChainSyncStep::new(DeviceChainTarget {
+        user_id: params.user_id.to_owned(),
+        root_signing_public_key: params.root_signing_public_key.to_vec(),
+        root_recovery_public_key: params.root_recovery_public_key.to_vec(),
+        starting_chain: params.starting_chain,
+    });
+    run_verified_read(&mut step, storage, client, params.now_iso)
 }
 
 pub(crate) struct PreparedDeviceChainSync {
