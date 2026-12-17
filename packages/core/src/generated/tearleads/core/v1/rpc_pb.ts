@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/rpc.proto.
  */
 export const file_tearleads_core_v1_rpc: GenFile = /*@__PURE__*/
-  fileDesc("Cht0ZWFybGVhZHMvY29yZS92MS9ycGMucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIi0KClJwY1JlcXVlc3QSDgoGbWV0aG9kGAEgASgJEg8KB3BheWxvYWQYAiABKAwiXQoLUnBjUmVzcG9uc2USEQoHcGF5bG9hZBgBIAEoDEgAEjEKBWVycm9yGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuRXJyb3JSZXNwb25zZUgAQggKBnJlc3VsdCJMCg1FcnJvclJlc3BvbnNlEioKBGNvZGUYASABKA4yHC50ZWFybGVhZHMuY29yZS52MS5FcnJvckNvZGUSDwoHbWVzc2FnZRgCIAEoCSrZAQoJRXJyb3JDb2RlEhoKFkVSUk9SX0NPREVfVU5TUEVDSUZJRUQQABIbChdFUlJPUl9DT0RFX0RFQ09ERV9FUlJPUhABEh8KG0VSUk9SX0NPREVfSU5WQUxJRF9BUkdVTUVOVBACEhcKE0VSUk9SX0NPREVfSU5URVJOQUwQAxIcChhFUlJPUl9DT0RFX1VOSU1QTEVNRU5URUQQBBIYChRFUlJPUl9DT0RFX05PVF9GT1VORBAFEiEKHUVSUk9SX0NPREVfUkVTT1VSQ0VfRVhIQVVTVEVEEAY6TwoTcmVxdWlyZV93ZWxsX2Zvcm1lZBIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMY0YYDIAEoCFIRcmVxdWlyZVdlbGxGb3JtZWRiBnByb3RvMw", [file_google_protobuf_descriptor]);
+  fileDesc("Cht0ZWFybGVhZHMvY29yZS92MS9ycGMucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIjMKClJwY1JlcXVlc3QSDgoGbWV0aG9kGAEgASgJEhUKB3BheWxvYWQYAiABKAxCBJC1GAEiYwoLUnBjUmVzcG9uc2USFwoHcGF5bG9hZBgBIAEoDEIEkLUYAUgAEjEKBWVycm9yGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuRXJyb3JSZXNwb25zZUgAQggKBnJlc3VsdCJMCg1FcnJvclJlc3BvbnNlEioKBGNvZGUYASABKA4yHC50ZWFybGVhZHMuY29yZS52MS5FcnJvckNvZGUSDwoHbWVzc2FnZRgCIAEoCSrZAQoJRXJyb3JDb2RlEhoKFkVSUk9SX0NPREVfVU5TUEVDSUZJRUQQABIbChdFUlJPUl9DT0RFX0RFQ09ERV9FUlJPUhABEh8KG0VSUk9SX0NPREVfSU5WQUxJRF9BUkdVTUVOVBACEhcKE0VSUk9SX0NPREVfSU5URVJOQUwQAxIcChhFUlJPUl9DT0RFX1VOSU1QTEVNRU5URUQQBBIYChRFUlJPUl9DT0RFX05PVF9GT1VORBAFEiEKHUVSUk9SX0NPREVfUkVTT1VSQ0VfRVhIQVVTVEVEEAY6TwoTcmVxdWlyZV93ZWxsX2Zvcm1lZBIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMY0YYDIAEoCFIRcmVxdWlyZVdlbGxGb3JtZWQ6OQoHemVyb2l6ZRIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMY0oYDIAEoCFIHemVyb2l6ZWIGcHJvdG8z", [file_google_protobuf_descriptor]);
 
 /**
  * Generic RPC request envelope sent across the JS <-> WASM FFI boundary.
@@ -150,4 +150,18 @@ export const ErrorCodeSchema: GenEnum<ErrorCode> = /*@__PURE__*/
  */
 export const require_well_formed: GenExtension<FieldOptions, boolean> = /*@__PURE__*/
   extDesc(file_tearleads_core_v1_rpc, 0);
+
+/**
+ * Marks a field as carrying secret or user-plaintext material for schema-driven
+ * zeroization. Rust (`tearleads-proto/build_zeroize.rs`) generates `Zeroize`,
+ * `ZeroizeOnDrop`, and `Drop` from this option; TypeScript validates field
+ * kinds and zeroes raw RPC wire buffers in `rpc.ts`; future language bindings
+ * read this option from the compiled `FileDescriptorSet`.
+ * Supported on `bytes`, `string`, `optional`/`repeated` `bytes`/`string`,
+ * `bytes`/`string` oneof arms, and `map<K, string|bytes>` (zeroizing values).
+ *
+ * @generated from extension: bool zeroize = 50002;
+ */
+export const zeroize: GenExtension<FieldOptions, boolean> = /*@__PURE__*/
+  extDesc(file_tearleads_core_v1_rpc, 1);
 

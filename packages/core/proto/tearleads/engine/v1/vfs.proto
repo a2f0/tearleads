@@ -72,17 +72,23 @@ message VfsReadFileRequest {
 }
 
 message VfsReadFileResponse {
-  bytes data = 1;
+  bytes data = 1 [(tearleads.core.v1.zeroize) = true];
 }
 
 message VfsUpdateNoteRequest {
   string folder_path = 1 [(tearleads.core.v1.require_well_formed) = true];
   string file_name = 2 [(tearleads.core.v1.require_well_formed) = true];
-  string content_utf8 = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string content_utf8 = 3 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   // Per-instance runtime peer seed combined with optional user_id and the
   // document's persisted peer_salt to derive a unique non-zero Loro peer ID.
   // Mutually exclusive with `peer_id`.
-  optional string runtime_peer_seed = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string runtime_peer_seed = 4 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional string user_id = 5 [(tearleads.core.v1.require_well_formed) = true];
   // Optional explicit non-zero CRDT peer ID override. Mutually exclusive with
   // `runtime_peer_seed`.

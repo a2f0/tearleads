@@ -45,13 +45,19 @@ message SyncInitResponse {
 }
 
 message SyncLoginWsTicket {
-  string ticket = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string ticket = 1 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   uint64 issued_at_ms = 2;
 }
 
 message SyncSetSessionRequest {
   string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
-  string token = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string token = 2 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   uint64 issued_at_ms = 3;
   optional SyncLoginWsTicket login_ws_ticket = 4;
 }
@@ -66,12 +72,12 @@ message SyncAuthorCredentials {
   optional string signer_device_id = 3 [(tearleads.core.v1.require_well_formed) = true];
   bool use_enrolled_device_signer = 4;
   optional bytes signer_public_key = 5;
-  optional bytes signer_secret_key = 6;
+  optional bytes signer_secret_key = 6 [(tearleads.core.v1.zeroize) = true];
 }
 
 message SyncCallerUnwrapKeys {
-  map<string, bytes> user_secret_keys_by_fingerprint = 1;
-  map<string, bytes> group_secret_keys_by_epoch_id = 2;
+  map<string, bytes> user_secret_keys_by_fingerprint = 1 [(tearleads.core.v1.zeroize) = true];
+  map<string, bytes> group_secret_keys_by_epoch_id = 2 [(tearleads.core.v1.zeroize) = true];
 }
 
 message SyncUserEncryptionTarget {
@@ -114,8 +120,11 @@ message SyncInstallCredentialsRequest {
   repeated SyncUserEncryptionTarget user_targets = 3;
   repeated SyncGroupPrincipalPolicy group_policies = 4;
   repeated SyncTrustedSignerPublicKey signer_public_keys = 5;
-  map<string, bytes> known_keks = 6;
-  string runtime_peer_seed = 7 [(tearleads.core.v1.require_well_formed) = true];
+  map<string, bytes> known_keks = 6 [(tearleads.core.v1.zeroize) = true];
+  string runtime_peer_seed = 7 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
 }
 
 message SyncInstallCredentialsResponse {
@@ -232,7 +241,7 @@ message SyncDeliverHttpResponseRequest {
   uint32 status = 2;
   repeated SyncHttpHeader headers = 3;
   // Raw HTTP response body bytes (zero base64 encoding).
-  bytes body = 4;
+  bytes body = 4 [(tearleads.core.v1.zeroize) = true];
 }
 
 message SyncDeliverHttpResponseResponse {
@@ -258,7 +267,10 @@ message SyncOnWsOpenResponse {
 }
 
 message SyncOnWsFrameRequest {
-  string text = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string text = 1 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
 }
 
 message SyncOnWsFrameResponse {
@@ -317,11 +329,14 @@ message ClearRemoteSyncStateResponse {
 
 message UnwrapContainerKeksRequest {
   // Compact JSON-encoded verified ContainerWriterProjectionResponse object.
-  string projection_json = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string projection_json = 1 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional SyncCallerUnwrapKeys caller_keys = 2;
 }
 
 message UnwrapContainerKeksResponse {
   // Raw 32-byte container KEK bytes keyed by containerKeyEpochId.
-  map<string, bytes> keys_by_epoch_id = 1;
+  map<string, bytes> keys_by_epoch_id = 1 [(tearleads.core.v1.zeroize) = true];
 }

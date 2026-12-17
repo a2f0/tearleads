@@ -25,14 +25,14 @@ service EngineDocumentService {
 
 // Wrapper preserving explicit null (delete field) vs empty string in map<string, NullableStringValue>.
 message NullableStringValue {
-  optional string value = 1;
+  optional string value = 1 [(tearleads.core.v1.zeroize) = true];
 }
 
 // Lossless raw structured field value decoded from a Loro document.
 message DocumentRawFieldValue {
   oneof value {
     bool is_null = 1;
-    string string_value = 2;
+    string string_value = 2 [(tearleads.core.v1.zeroize) = true];
     bool bool_value = 3;
     int64 int_value = 4;
     double float_value = 5;
@@ -41,12 +41,12 @@ message DocumentRawFieldValue {
 
 message DocumentRowInput {
   string id = 1 [(tearleads.core.v1.require_well_formed) = true];
-  map<string, string> fields = 2;
+  map<string, string> fields = 2 [(tearleads.core.v1.zeroize) = true];
 }
 
 message DocumentRowData {
   string id = 1;
-  map<string, string> fields = 2;
+  map<string, string> fields = 2 [(tearleads.core.v1.zeroize) = true];
   optional string created_by = 3;
   optional string created_at = 4;
   optional string updated_by = 5;
@@ -92,7 +92,7 @@ message DocumentSummary {
   optional string container_id = 3;
   optional string organization_id = 4;
   string document_kind = 5;
-  string title = 6;
+  string title = 6 [(tearleads.core.v1.zeroize) = true];
   optional string icon = 7;
   string created_at = 8;
   string updated_at = 9;
@@ -130,7 +130,7 @@ message TextBlameWriter {
 message TextBlameRange {
   uint64 start_index = 1;
   uint64 end_index = 2;
-  string text = 3;
+  string text = 3 [(tearleads.core.v1.zeroize) = true];
   optional string writer_user_id = 4;
   optional string writer_key_fingerprint = 5;
   optional string authority_kind = 6;
@@ -172,11 +172,17 @@ message SaveDocumentRequest {
   optional string document_kind = 5 [(tearleads.core.v1.require_well_formed) = true];
   optional string icon = 6 [(tearleads.core.v1.require_well_formed) = true];
   optional string effective_access_level = 7 [(tearleads.core.v1.require_well_formed) = true];
-  optional string text = 8 [(tearleads.core.v1.require_well_formed) = true];
+  optional string text = 8 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   map<string, NullableStringValue> fields = 9;
   repeated DocumentRowInput rows = 10;
   repeated DocumentAttachmentInput attachments = 11;
-  string runtime_peer_seed = 12 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 12 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional string user_id = 13 [(tearleads.core.v1.require_well_formed) = true];
   optional BlobEncryptionOverride encryption = 14;
 }
@@ -201,7 +207,7 @@ message ReadDocumentRequest {
 message ReadDocumentResponse {
   string local_id = 1;
   string document_kind = 2;
-  string text = 3;
+  string text = 3 [(tearleads.core.v1.zeroize) = true];
   map<string, DocumentRawFieldValue> fields = 4;
   repeated DocumentRowData rows = 5;
   repeated DocumentAttachmentInfo attachments = 6;
@@ -261,7 +267,7 @@ message DocumentHistoryItem {
   optional string update_id = 4;
   uint32 rekey_count = 5;
   string created_at = 6;
-  optional string update_data = 7;
+  optional string update_data = 7 [(tearleads.core.v1.zeroize) = true];
 }
 
 message ListDocumentHistoryResponse {
@@ -308,7 +314,7 @@ message RelinkDocumentResponse {
 
 message RestoreDocumentRowInput {
   string id = 1;
-  map<string, string> fields = 2;
+  map<string, string> fields = 2 [(tearleads.core.v1.zeroize) = true];
 }
 
 message RestoreDocumentAttachmentInput {
@@ -328,8 +334,8 @@ message RestoreAttachmentsList {
 }
 
 message RestoreDocumentPayload {
-  string text = 1;
-  map<string, string> structured_fields = 2;
+  string text = 1 [(tearleads.core.v1.zeroize) = true];
+  map<string, string> structured_fields = 2 [(tearleads.core.v1.zeroize) = true];
   repeated RestoreDocumentRowInput rows = 3;
   optional RestoreIconUpdate icon_update = 4;
   optional RestoreAttachmentsList attachments_list = 5;
@@ -341,7 +347,10 @@ message RestoreDocumentContentRequest {
     sint64 stop_index = 2;
     RestoreDocumentPayload content = 3;
   }
-  string runtime_peer_seed = 4 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 4 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
   optional string user_id = 5 [(tearleads.core.v1.require_well_formed) = true];
   optional string author_user_id = 6 [(tearleads.core.v1.require_well_formed) = true];
 }

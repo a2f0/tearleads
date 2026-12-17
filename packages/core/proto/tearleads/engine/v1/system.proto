@@ -33,7 +33,7 @@ message MigrateSchemaResponse {
 
 message InstallBlobKeyRequest {
   // Raw 32-byte AES-256-GCM blob encryption key.
-  bytes blob_key = 1;
+  bytes blob_key = 1 [(tearleads.core.v1.zeroize) = true];
   // Non-empty storage namespace bound into per-blob AAD.
   string blob_namespace = 2 [(tearleads.core.v1.require_well_formed) = true];
   // One-way latch permitting local seed helpers when true at initialization.

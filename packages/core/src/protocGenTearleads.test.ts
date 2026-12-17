@@ -1,16 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { create, createFileRegistry, setExtension } from "@bufbuild/protobuf";
+import { create, createFileRegistry } from "@bufbuild/protobuf";
 import {
-  DescriptorProtoSchema,
-  FieldDescriptorProto_Label,
   FieldDescriptorProto_Type,
-  FieldDescriptorProtoSchema,
-  FieldOptionsSchema,
   FileDescriptorProtoSchema,
   FileDescriptorSetSchema,
   file_google_protobuf_descriptor,
   MethodDescriptorProtoSchema,
-  OneofDescriptorProtoSchema,
   ServiceDescriptorProtoSchema,
 } from "@bufbuild/protobuf/wkt";
 import {
@@ -20,70 +15,15 @@ import {
 } from "../scripts/protocGenTearleadsGuards";
 import { runProtocGenTearleads } from "./engineWasm.testUtils";
 import { file_tearleads_core_v1_identity } from "./generated/tearleads/core/v1/identity_pb";
-import {
-  file_tearleads_core_v1_rpc,
-  require_well_formed,
-} from "./generated/tearleads/core/v1/rpc_pb";
+import { file_tearleads_core_v1_rpc } from "./generated/tearleads/core/v1/rpc_pb";
 import { file_tearleads_engine_billing_v1_billing } from "./generated/tearleads/engine/billing/v1/billing_pb";
 import { file_tearleads_engine_v1_backup } from "./generated/tearleads/engine/v1/backup_pb";
 import { file_tearleads_engine_v1_blobs } from "./generated/tearleads/engine/v1/blobs_pb";
-
-type FieldDesc = ReturnType<typeof create<typeof FieldDescriptorProtoSchema>>;
-type MessageDesc = ReturnType<typeof create<typeof DescriptorProtoSchema>>;
-
-function wellFormedOptions() {
-  const options = create(FieldOptionsSchema);
-  setExtension(options, require_well_formed, true);
-  return options;
-}
-
-function makeField(
-  name: string,
-  number: number,
-  type: FieldDescriptorProto_Type,
-  extra: {
-    readonly repeated?: boolean;
-    readonly typeName?: string;
-    readonly oneofIndex?: number;
-    readonly wellFormed?: boolean;
-  } = {},
-): FieldDesc {
-  return create(FieldDescriptorProtoSchema, {
-    label: extra.repeated
-      ? FieldDescriptorProto_Label.REPEATED
-      : FieldDescriptorProto_Label.OPTIONAL,
-    name,
-    number,
-    type,
-    ...(extra.typeName ? { typeName: extra.typeName } : {}),
-    ...(extra.oneofIndex !== undefined ? { oneofIndex: extra.oneofIndex } : {}),
-    ...(extra.wellFormed ? { options: wellFormedOptions() } : {}),
-  });
-}
-
-function makeMessage(
-  name: string,
-  field: FieldDesc[] = [],
-  extra: {
-    readonly nestedType?: MessageDesc[];
-    readonly oneofNames?: readonly string[];
-    readonly mapEntry?: boolean;
-  } = {},
-): MessageDesc {
-  return create(DescriptorProtoSchema, {
-    field,
-    name,
-    ...(extra.nestedType ? { nestedType: extra.nestedType } : {}),
-    ...(extra.oneofNames
-      ? {
-          oneofDecl: extra.oneofNames.map((n) =>
-            create(OneofDescriptorProtoSchema, { name: n }),
-          ),
-        }
-      : {}),
-    ...(extra.mapEntry ? { options: { mapEntry: true } } : {}),
-  });
-}
+import {
+  type MessageDesc,
+  makeTestField as makeField,
+  makeTestMessage as makeMessage,
+} from "./protocGenTearleads.testUtils";
 
 function buildTestFile(
   fileName: string,

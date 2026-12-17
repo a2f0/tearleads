@@ -8,7 +8,9 @@ import {
 import {
   collectFileGuards,
   findWellFormedExtension,
+  findZeroizeExtension,
   validateWellFormedAnnotations,
+  validateZeroizeAnnotations,
   type WellFormedGuard,
 } from "./protocGenTearleadsGuards";
 
@@ -190,6 +192,8 @@ const plugin = createEcmaScriptPlugin({
   generateTs(schema) {
     const requireWellFormedExt = findWellFormedExtension(schema.allFiles);
     validateWellFormedAnnotations(schema.files, requireWellFormedExt);
+    const zeroizeExt = findZeroizeExtension(schema.allFiles);
+    validateZeroizeAnnotations(schema.files, zeroizeExt);
 
     for (const file of schema.files) {
       if (file.services.length === 0) continue;

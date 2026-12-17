@@ -9,6 +9,15 @@ extend google.protobuf.FieldOptions {
   // clients before Protobuf UTF-8 encoding can silently replace them with
   // U+FFFD and collapse distinct inputs into the same commitment.
   bool require_well_formed = 50001;
+
+  // Marks a field as carrying secret or user-plaintext material for schema-driven
+  // zeroization. Rust (`tearleads-proto/build_zeroize.rs`) generates `Zeroize`,
+  // `ZeroizeOnDrop`, and `Drop` from this option; TypeScript validates field
+  // kinds and zeroes raw RPC wire buffers in `rpc.ts`; future language bindings
+  // read this option from the compiled `FileDescriptorSet`.
+  // Supported on `bytes`, `string`, `optional`/`repeated` `bytes`/`string`,
+  // `bytes`/`string` oneof arms, and `map<K, string|bytes>` (zeroizing values).
+  bool zeroize = 50002;
 }
 
 // Generic RPC request envelope sent across the JS <-> WASM FFI boundary.
@@ -17,14 +26,14 @@ extend google.protobuf.FieldOptions {
 // request message.
 message RpcRequest {
   string method = 1;
-  bytes payload = 2;
+  bytes payload = 2 [(zeroize) = true];
 }
 
 // Generic RPC response envelope returned from the WASM boundary.
 // Structured errors are returned inside this message rather than panicking.
 message RpcResponse {
   oneof result {
-    bytes payload = 1;
+    bytes payload = 1 [(zeroize) = true];
     ErrorResponse error = 2;
   }
 }
