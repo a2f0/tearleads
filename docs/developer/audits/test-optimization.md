@@ -176,6 +176,27 @@ Some of that cost is deliberate:
   could be the first, and alone it failed 17 of 30 runs. The lock now sends only
   the loader's `file:` asset to `Bun.fetch` and every other request to the fetch
   it replaced.
+- **Run the app's engine tests on the native library.** The app helpers ran the
+  Rust engine as size-optimized WASM over `bun:sqlite`, with each SQL statement
+  and row crossing as JSON and base64. They now open
+  [the native library](../verification.md#app-engine-tests). A database is the
+  engine's in-memory one unless a test reopens it. An encrypted file pays a
+  key derivation on each open and a rollback journal on each write: with every
+  database in a file, `groups`, `miniAppWrites`, and `sharing` below took the
+  27 s, 26 s, and 17 s the WASM engine had. Measured locally on a shared
+  host, each side twice and alternating: all of `src/shell/pane/tests` in the
+  suite's two workers, then four files alone.
+
+  | Run | WASM wall | WASM CPU | Native wall | Native CPU |
+  | --- | --- | --- | --- | --- |
+  | `src/shell/pane/tests` (66 files) | 205-211 s | 389-399 s | 165-175 s | 283-300 s |
+  | `DualPaneProvider.recoveredNoteBackspace` | 56-76 s | 66-85 s | 45-46 s | 52-53 s |
+  | `DualPaneProvider.groups` | 27 s | 35-36 s | 21-22 s | 27 s |
+  | `DualPaneProvider.miniAppWrites` | 25 s | 26-27 s | 22-23 s | 22 s |
+  | `DualPaneProvider.sharing` | 16-17 s | 23-25 s | 12 s | 18 s |
+
+  `PaneRestartRequestVolume`, the directory's second-longest file, reads SQL
+  beside its live engine and stays on the WASM engine at 33 s.
 
 ## Balance shards by measured time
 
