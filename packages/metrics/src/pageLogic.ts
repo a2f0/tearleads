@@ -341,3 +341,21 @@ export function resolveHashRoute(
   }
   return null;
 }
+
+export function tabHashFor(
+  tabId: string,
+  activeCheckpoint: string | null,
+): string | null {
+  if (tabId === "tab-epochs") {
+    return activeCheckpoint ? `#${activeCheckpoint}` : "#epochs";
+  }
+  if (
+    tabId === "tab-core" ||
+    tabId === "tab-codebase" ||
+    tabId === "tab-api" ||
+    tabId === "tab-reviews"
+  ) {
+    return `#${tabId.slice(4)}`;
+  }
+  return null;
+}

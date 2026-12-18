@@ -15,6 +15,7 @@ import {
   stepGrid,
   sumSelectedSeries,
   type TooltipState,
+  tabHashFor,
 } from "./pageLogic";
 
 describe("pageLogic state machine & pure helpers", () => {
@@ -176,6 +177,32 @@ describe("pageLogic state machine & pure helpers", () => {
       checkpointKey: "e4/000-baseline",
     });
     expect(resolveHashRoute("#unknown", ["e4/000-baseline"])).toBeNull();
+    const checkpoints = ["e4/000-baseline"];
+    expect(tabHashFor("tab-epochs", null)).toBe("#epochs");
+    expect(tabHashFor("tab-epochs", "e4/000-baseline")).toBe(
+      "#e4/000-baseline",
+    );
+    expect(tabHashFor("tab-core", "e4/000-baseline")).toBe("#core");
+    expect(tabHashFor("tab-codebase", null)).toBe("#codebase");
+    expect(tabHashFor("tab-api", null)).toBe("#api");
+    expect(tabHashFor("tab-reviews", null)).toBe("#reviews");
+    expect(tabHashFor("scope-all", null)).toBeNull();
+    for (const [tabId, activeCp, expected] of [
+      ["tab-epochs", null, { section: "epochs", checkpointKey: null }],
+      [
+        "tab-epochs",
+        "e4/000-baseline",
+        { section: "epochs", checkpointKey: "e4/000-baseline" },
+      ],
+      ["tab-core", null, { section: "core" }],
+      ["tab-codebase", null, { section: "codebase" }],
+      ["tab-api", null, { section: "api" }],
+      ["tab-reviews", null, { section: "reviews" }],
+    ] as const) {
+      const hash = tabHashFor(tabId, activeCp);
+      expect(hash).not.toBeNull();
+      expect(resolveHashRoute(hash ?? "", checkpoints)).toEqual(expected);
+    }
     expect(chosenSummary([true, true], "module", "modules")).toBe(
       "All 2 modules",
     );
@@ -193,7 +220,7 @@ describe("pageLogic state machine & pure helpers", () => {
       .map((fn) => fn.toString())
       .join("\n");
     const factory = new Function(
-      `${source}\nreturn { nextTooltip, buildSvgAreaPath, formatShortIsoDate, resolveHashRoute, largestDaysChart };`,
+      `${source}\nreturn { nextTooltip, buildSvgAreaPath, formatShortIsoDate, resolveHashRoute, tabHashFor, largestDaysChart };`,
     );
     const runtime = factory();
     expect(
@@ -212,6 +239,10 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(runtime.resolveHashRoute("#reviews", [])).toEqual({
       section: "reviews",
     });
+    expect(runtime.tabHashFor("tab-reviews", null)).toBe("#reviews");
+    expect(runtime.tabHashFor("tab-epochs", "e4/000-baseline")).toBe(
+      "#e4/000-baseline",
+    );
     expect(
       runtime.largestDaysChart(
         ["2026-04-01", "2026-04-02"],

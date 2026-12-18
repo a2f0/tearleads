@@ -270,9 +270,9 @@ function codebaseFilterAndHashWiring(): string {
   for (const radio of document.querySelectorAll(".tab-radio, .scope-radio")) {
     radio.addEventListener("change", () => {
       dispatchTip({ type: "dismiss" });
-      if (radio.classList.contains("tab-radio") && radio.checked && radio.id.startsWith("tab-")) {
-        history.replaceState(null, "", "#" + radio.id.slice(4));
-      }
+      if (!radio.classList.contains("tab-radio")) return;
+      const hash = tabHashFor(radio.id, inspector?.dataset.activeCp || null);
+      if (hash) history.replaceState(null, "", hash);
     });
   }
   addEventListener("hashchange", openHash);
