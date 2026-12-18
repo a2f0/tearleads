@@ -248,10 +248,9 @@ no way to express anything else.
 
 ## Cross-browser benchmarks
 
-Run the head-to-head browser benchmark comparing `/engine-worker.js` against
-[`packages/sqlite-worker`](../../../packages/sqlite-worker/) across Chromium,
-Firefox, and WebKit (using a temporary persistent WebKit profile so OPFS
-`SyncAccessHandle` is enabled):
+Run the browser benchmark of `/engine-worker.js` across Chromium, Firefox, and
+WebKit (using a temporary persistent WebKit profile so OPFS `SyncAccessHandle`
+is enabled):
 
 ```sh
 bun run --filter='@tearleads/client-sdk' build
