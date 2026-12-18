@@ -33,6 +33,9 @@ pub(crate) const SQLITE_DONE: c_int = 101;
 pub(crate) const SQLITE_OPEN_READWRITE: c_int = 0x0000_0002;
 pub(crate) const SQLITE_OPEN_CREATE: c_int = 0x0000_0004;
 pub(crate) const SQLITE_OPEN_MEMORY: c_int = 0x0000_0080;
+/// Opens the connection in multi-thread mode: SQLite takes no mutex for it,
+/// and the caller must never use it from two threads at once.
+pub(crate) const SQLITE_OPEN_NOMUTEX: c_int = 0x0000_8000;
 
 pub(crate) const SQLITE_INTEGER: c_int = 1;
 pub(crate) const SQLITE_FLOAT: c_int = 2;

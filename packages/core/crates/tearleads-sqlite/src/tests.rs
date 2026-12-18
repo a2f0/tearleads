@@ -9,6 +9,9 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 
 use crate::{NativeSqliteConnection, NativeSqliteError, RowMode};
 
+#[path = "thread_tests.rs"]
+mod thread_tests;
+
 pub(crate) fn temp_dir(prefix: &str) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
