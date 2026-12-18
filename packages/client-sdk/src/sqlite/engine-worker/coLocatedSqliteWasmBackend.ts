@@ -94,6 +94,9 @@ function wrapSqliteWasmDb(db: SqliteWasmDb): CoLocatedSqliteDatabase {
       return execUncached(db, sql, options);
     },
     prepare(sql): CoLocatedSqliteStatement {
+      if (classifySql(sql) === "other") {
+        statements.clear();
+      }
       const stmt = db.prepare(sql);
       return {
         bind(values) {

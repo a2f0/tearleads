@@ -34,8 +34,9 @@ const TRANSACTION = new Set(["BEGIN", "COMMIT", "END", "SAVEPOINT", "RELEASE"]);
 
 /**
  * Classifies `sql` by its first keyword. A `;` anywhere but the end counts as
- * a second statement even inside a string literal: that only costs a cache
- * miss, while preparing the first of several statements would drop the rest.
+ * a second statement even inside a string literal: that costs a dropped cache
+ * and an uncached run, while preparing the first of several statements would
+ * silently drop the rest.
  */
 export function classifySql(sql: string): SqlStatementKind {
   const statement = sql.trim().replace(/[;\s]+$/, "");

@@ -29,7 +29,9 @@ function newCache(capacity?: number): SqliteStatementCache {
 }
 
 /** What `oo1.DB.exec` returns for the same statement, as the reference. */
-function execUncached(sql: string, bind?: (string | number | null)[]) {
+type Bind = (string | number | bigint | Uint8Array | null)[];
+
+function execUncached(sql: string, bind?: Bind) {
   const columnNames: string[] = [];
   const resultRows: (string | number | bigint | Uint8Array | null)[][] = [];
   db.exec(sql, {
@@ -41,7 +43,7 @@ function execUncached(sql: string, bind?: (string | number | null)[]) {
   return { columnNames, resultRows };
 }
 
-function runCached(sql: string, bind?: (string | number | null)[]) {
+function runCached(sql: string, bind?: Bind) {
   const columnNames: string[] = [];
   const resultRows = cache.run(sql, bind, columnNames);
   return { columnNames, resultRows };
@@ -156,6 +158,35 @@ describe("SqliteStatementCache over sqlite3.wasm", () => {
       expect(expanded).not.toContain(secret);
       expect(expanded).toContain("NULL");
     }
+  });
+
+  test("blob and 64-bit integer bindings are copied, not kept", async () => {
+    const sqlite3 = await loadSqlite3();
+    db.exec("CREATE TABLE b (id INTEGER PRIMARY KEY, big INTEGER, raw BLOB)");
+    const insert = "INSERT INTO b (id, big, raw) VALUES (?1, ?2, ?3)";
+    const big = 9007199254740993n;
+    for (let id = 1; id <= 3; id += 1) {
+      // The host passes a view of a request frame that it wipes right after.
+      const raw = Uint8Array.of(0xde, 0xad, 0xbe, 0xef, id);
+      runCached(insert, [id, big + BigInt(id), raw]);
+      raw.fill(0);
+    }
+    expect(prepared.length).toBe(1);
+    const expanded = sqlite3.capi.sqlite3_expanded_sql(
+      prepared[0]?.pointer ?? 0,
+    );
+    expect(expanded).toBe(
+      "INSERT INTO b (id, big, raw) VALUES (NULL, NULL, NULL)",
+    );
+    const select = "SELECT id, big, raw FROM b WHERE big > ?1 ORDER BY id";
+    const expected = [1, 2, 3].map((id) => [
+      id,
+      big + BigInt(id),
+      Uint8Array.of(0xde, 0xad, 0xbe, 0xef, id),
+    ]);
+    expect(runCached(select, [big]).resultRows).toEqual(expected);
+    expect(runCached(select, [big]).resultRows).toEqual(expected);
+    expect(execUncached(select, [big]).resultRows).toEqual(expected);
   });
 
   test("a statement that fails is finalized, not kept", () => {
@@ -406,6 +437,11 @@ describe("co-located sqlite3.wasm backend with cached statements", () => {
       }
       exec("SELECT id FROM t");
       expect(openStatements()).toBe(1);
+      // Preparing schema-changing SQL on the handle drops the cache as well.
+      const pragma = handle.prepare?.("PRAGMA user_version = 2");
+      expect(openStatements()).toBe(1);
+      pragma?.finalize();
+      exec("SELECT id FROM t");
       await observed[teardown](handle);
     }
     expect(atTeardown).toEqual([0, 0]);
