@@ -107,13 +107,11 @@ assert_tier_deploy_ordering() {
   done
 }
 
-# The delegation pattern below is literal text to find, not an expansion.
-# shellcheck disable=SC2016
 assert_tier_deploy_delegation() {
   local deploy_file="$1"
   local tier="$2"
-  grep -Fq "exec \"\${REPO_ROOT}/scripts/lib/deployTier.sh\" $tier \"\$@\"" "$deploy_file" ||
-    { echo "ERROR: $deploy_file must delegate to scripts/lib/deployTier.sh $tier." >&2; return 1; }
+  grep -Fq "exec \"\${REPO_ROOT}/scripts/deploy/deployTier.sh\" $tier \"\$@\"" "$deploy_file" ||
+    { echo "ERROR: $deploy_file must delegate to scripts/deploy/deployTier.sh $tier." >&2; return 1; }
 }
 
 compare_stack edge
@@ -125,6 +123,6 @@ assert_worker_names prod
 assert_api_deploy_ordering
 assert_tier_deploy_delegation "$REPO_ROOT/scripts/deploy/deployStaging.sh" staging
 assert_tier_deploy_delegation "$REPO_ROOT/scripts/deploy/deployProduction.sh" prod
-assert_tier_deploy_ordering "$REPO_ROOT/scripts/lib/deployTier.sh"
+assert_tier_deploy_ordering "$REPO_ROOT/scripts/deploy/deployTier.sh"
 
 echo "Infrastructure parity checks passed."

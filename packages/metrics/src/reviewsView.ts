@@ -55,7 +55,7 @@ export function reviewsTabLabel(summary: ReviewsSummary): string {
 
 export function reviewsSubtitleClause(summary: ReviewsSummary): string {
   const through = summary.newestEventAt ?? summary.generatedAt;
-  return `${formatNumber(summary.totals.runs)} agent reviews across ${summary.repositories.length} repositories through ${formatIsoDate(through)}`;
+  return `${formatNumber(summary.totals.runs)} agent review runs across ${summary.repositories.length} repositories through ${formatIsoDate(through)}`;
 }
 
 type KpiTuple = readonly [

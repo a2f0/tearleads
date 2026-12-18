@@ -87,10 +87,10 @@ for (const fixture of fixtures) {
           resolve(root, "scripts/lib/stepTimings.sh"),
         );
         await cp(
-          resolve(dirname(fixture.sourceScript), "../lib/deployTier.sh"),
-          resolve(root, "scripts/lib/deployTier.sh"),
+          resolve(dirname(fixture.sourceScript), "deployTier.sh"),
+          resolve(root, "scripts/deploy/deployTier.sh"),
         );
-        await chmod(resolve(root, "scripts/lib/deployTier.sh"), 0o755);
+        await chmod(resolve(root, "scripts/deploy/deployTier.sh"), 0o755);
         for (const rel of [
           "packages/metrics/scripts/checkReviewsSummary.sh",
           "packages/metrics/scripts/validateReviewsSummary.ts",
@@ -131,6 +131,8 @@ for (const fixture of fixtures) {
           env: {
             ...process.env,
             PATH: environmentValue("PATH") ?? "",
+            MATRIX_ARTIFACTS_DIR: "",
+            REVIEWS_SUMMARY_PATH: "",
             DEPLOY_TIER_TEST_LOG: logPath,
           },
           stdout: "pipe",

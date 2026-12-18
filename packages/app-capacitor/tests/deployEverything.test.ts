@@ -124,6 +124,8 @@ async function runOrchestratorHarness(options: {
       env: {
         ...process.env,
         PATH: environmentValue("PATH") ?? "",
+        MATRIX_ARTIFACTS_DIR: "",
+        REVIEWS_SUMMARY_PATH: "",
         DEPLOY_EVERYTHING_LOG: logPath,
         DEPLOY_EVERYTHING_FAIL_AT: options.failAt ?? "",
       },

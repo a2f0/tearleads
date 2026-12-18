@@ -57,7 +57,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$WITHOUT_REVIEWS" == false ]]; then
-  "$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh"
+  "$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh" --preflight
 fi
 
 BUILD_NUMBERS=()

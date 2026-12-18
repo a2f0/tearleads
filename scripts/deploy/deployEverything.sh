@@ -46,7 +46,7 @@ done
 cd "$REPO_ROOT"
 
 if [[ "$WITHOUT_REVIEWS" == false ]]; then
-  "$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh"
+  "$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh" --preflight
 fi
 
 # shellcheck source=scripts/lib/stepTimings.sh

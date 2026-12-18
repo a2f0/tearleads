@@ -4,10 +4,12 @@
 set -euo pipefail
 
 PRINT_PATH=false
+PREFLIGHT=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --print-path) PRINT_PATH=true ;;
-    *) echo "Usage: $0 [--print-path]" >&2; exit 1 ;;
+    --preflight) PREFLIGHT=true ;;
+    *) echo "Usage: $0 [--print-path] [--preflight]" >&2; exit 1 ;;
   esac
   shift
 done
@@ -63,6 +65,10 @@ if ! [[ "$MAX_AGE_HOURS" =~ ^[1-9][0-9]*$ ]]; then
   echo "ERROR: REVIEWS_SUMMARY_MAX_AGE_HOURS must be a positive integer (got '$MAX_AGE_HOURS')." >&2
   exit 1
 fi
+CHECK_AGE_HOURS="$MAX_AGE_HOURS"
+if [[ "$PREFLIGHT" == true && "$MAX_AGE_HOURS" -ge 2 ]]; then
+  CHECK_AGE_HOURS=$((MAX_AGE_HOURS - 1))
+fi
 if ! RAW_SUMMARY="$(resolve_reviews_summary)"; then
   echo "ERROR: Reviews summary not found. Run matrix 'bun run reviews:report' first, set REVIEWS_SUMMARY_PATH, or pass --without-reviews." >&2
   exit 1
@@ -75,13 +81,13 @@ SUMMARY_FILE="$(to_abs_path "$RAW_SUMMARY")"
 NOW_EPOCH="$(date +%s)"
 MTIME_EPOCH="$(file_mtime_epoch "$SUMMARY_FILE")"
 AGE_SECONDS=$((NOW_EPOCH - MTIME_EPOCH))
-MAX_AGE_SECONDS=$((MAX_AGE_HOURS * 3600))
+MAX_AGE_SECONDS=$((CHECK_AGE_HOURS * 3600))
 if (( AGE_SECONDS > MAX_AGE_SECONDS )); then
   AGE_HOURS=$((AGE_SECONDS / 3600))
-  echo "ERROR: Reviews summary '$SUMMARY_FILE' is stale (${AGE_HOURS}h old; max ${MAX_AGE_HOURS}h). Refresh with matrix 'bun run reviews:report' or pass --without-reviews." >&2
+  echo "ERROR: Reviews summary '$SUMMARY_FILE' is stale (${AGE_HOURS}h old; max ${CHECK_AGE_HOURS}h). Refresh with matrix 'bun run reviews:report' or pass --without-reviews." >&2
   exit 1
 fi
-bun "$REPO_ROOT/packages/metrics/scripts/validateReviewsSummary.ts" "$SUMMARY_FILE" "$MAX_AGE_HOURS"
+bun "$REPO_ROOT/packages/metrics/scripts/validateReviewsSummary.ts" "$SUMMARY_FILE" "$CHECK_AGE_HOURS"
 if [[ "$PRINT_PATH" == true ]]; then
   printf '%s\n' "$SUMMARY_FILE"
 fi

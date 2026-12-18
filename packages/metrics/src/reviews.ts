@@ -27,16 +27,6 @@ import {
   TOTALS_KEYS,
 } from "./reviewsTypes";
 
-const REVIEWERS = new Set<string>(["agy", "claude", "codex", "opencode"]);
-const EFFORTS = new Set<string>(["low", "medium", "high", "xhigh", "max"]);
-const VERDICTS = new Set<string>([
-  "CLEAN",
-  "SUGGESTION",
-  "MINOR",
-  "MAJOR",
-  "BLOCKER",
-]);
-const PR_STATES = new Set<string>(["OPEN", "MERGED", "CLOSED"]);
 const KNOWN_FAILURE_REASONS = new Set<string>([
   "timeout",
   "quota",
@@ -57,26 +47,74 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
 const MAX_FUTURE_SKEW_HOURS = 5 / 60;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseReviewer(value: unknown, label: string): ReviewerName {
+  if (
+    value === "agy" ||
+    value === "claude" ||
+    value === "codex" ||
+    value === "opencode"
+  ) {
+    return value;
+  }
+  throw new Error(`Invalid reviewer in ${label}`);
+}
+
+function parseEffort(value: unknown, label: string): ReviewEffort {
+  if (
+    value === "low" ||
+    value === "medium" ||
+    value === "high" ||
+    value === "xhigh" ||
+    value === "max"
+  ) {
+    return value;
+  }
+  throw new Error(`Invalid effort in ${label}`);
+}
+
+function parsePrState(value: unknown, label: string): PrState {
+  if (value === "OPEN" || value === "MERGED" || value === "CLOSED") {
+    return value;
+  }
+  throw new Error(`Invalid PR state in ${label}`);
+}
+
+function parseVerdict(value: unknown, label: string): ReviewVerdict {
+  if (
+    value === "CLEAN" ||
+    value === "SUGGESTION" ||
+    value === "MINOR" ||
+    value === "MAJOR" ||
+    value === "BLOCKER"
+  ) {
+    return value;
+  }
+  throw new Error(`Invalid finalVerdict in ${label}`);
+}
+
 function expectExactObject(
   value: unknown,
   allowed: ReadonlySet<string>,
   label: string,
 ): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error(`Reviews summary ${label} must be an object`);
   }
-  const obj = value as Record<string, unknown>;
-  for (const key of Object.keys(obj)) {
+  for (const key of Object.keys(value)) {
     if (!allowed.has(key)) {
       throw new Error(`Unexpected field '${label}.${key}' in reviews summary`);
     }
   }
   for (const key of allowed) {
-    if (!Object.hasOwn(obj, key)) {
+    if (!Object.hasOwn(value, key)) {
       throw new Error(`Missing field '${label}.${key}' in reviews summary`);
     }
   }
-  return obj;
+  return value;
 }
 
 function expectNonNegInt(value: unknown, label: string): number {
@@ -122,11 +160,11 @@ function expectCountMap(
   label: string,
   allowedKeys?: ReadonlySet<string>,
 ): Readonly<Record<string, number>> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error(`Expected object map for ${label}`);
   }
   const out: Record<string, number> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+  for (const [k, v] of Object.entries(value)) {
     if (!k.trim()) throw new Error(`Empty key in ${label}`);
     if (allowedKeys && !allowedKeys.has(k)) {
       throw new Error(`Unexpected key '${k}' in ${label}`);
@@ -170,19 +208,13 @@ function parseGroup(raw: unknown, index: number): ReviewGroupSummary {
     durationCount,
     totalCostUsd,
   } = obj;
-  if (typeof reviewer !== "string" || !REVIEWERS.has(reviewer)) {
-    throw new Error(`Invalid reviewer in ${label}`);
-  }
   if (model !== null && typeof model !== "string") {
     throw new Error(`Invalid model in ${label}`);
   }
-  if (typeof effort !== "string" || !EFFORTS.has(effort)) {
-    throw new Error(`Invalid effort in ${label}`);
-  }
   return {
-    reviewer: reviewer as ReviewerName,
+    reviewer: parseReviewer(reviewer, label),
     model,
-    effort: effort as ReviewEffort,
+    effort: parseEffort(effort, label),
     ...parseRunCounts(obj, label),
     p50DurationMs: expectNullableNonNegNumber(
       p50DurationMs,
@@ -236,7 +268,11 @@ function parseRound(raw: unknown, index: number): ReviewRoundBucket {
   };
 }
 
-function parseRecentPr(raw: unknown, index: number): ReviewedPrSummary {
+function parseRecentPr(
+  raw: unknown,
+  index: number,
+  allowedRepos: ReadonlySet<string>,
+): ReviewedPrSummary {
   const label = `recentPrs[${index}]`;
   const {
     repo,
@@ -256,26 +292,18 @@ function parseRecentPr(raw: unknown, index: number): ReviewedPrSummary {
   if (typeof repo !== "string" || !REPO_PATTERN.test(repo)) {
     throw new Error(`Invalid repo slug in ${label}`);
   }
+  if (!allowedRepos.has(repo)) {
+    throw new Error(`Repo '${repo}' in ${label} is not listed in repositories`);
+  }
   const number = expectNonNegInt(rawNumber, `${label}.number`);
   if (number < 1) throw new Error(`Invalid PR number in ${label}`);
   if (url !== `https://github.com/${repo}/pull/${number}`) {
     throw new Error(`Invalid GitHub PR URL in ${label}`);
   }
-  if (typeof state !== "string" || !PR_STATES.has(state)) {
-    throw new Error(`Invalid PR state in ${label}`);
-  }
-  if (
-    finalVerdict !== null &&
-    (typeof finalVerdict !== "string" || !VERDICTS.has(finalVerdict))
-  ) {
-    throw new Error(`Invalid finalVerdict in ${label}`);
-  }
-  if (
-    !Array.isArray(reviewers) ||
-    !reviewers.every((item) => typeof item === "string" && REVIEWERS.has(item))
-  ) {
+  if (!Array.isArray(reviewers)) {
     throw new Error(`Invalid reviewers list in ${label}`);
   }
+  const parsedReviewers = reviewers.map((item) => parseReviewer(item, label));
   if (typeof hasBackfill !== "boolean") {
     throw new Error(`Expected boolean for ${label}.hasBackfill`);
   }
@@ -283,14 +311,15 @@ function parseRecentPr(raw: unknown, index: number): ReviewedPrSummary {
     repo,
     number,
     url,
-    state: state as PrState,
+    state: parsePrState(state, label),
     createdAt: expectIso(createdAt, `${label}.createdAt`),
     mergedAt: expectNullableIso(mergedAt, `${label}.mergedAt`),
     rounds: expectNonNegInt(rounds, `${label}.rounds`),
     runs: expectNonNegInt(runs, `${label}.runs`),
     carried: expectNonNegInt(carried, `${label}.carried`),
-    finalVerdict: finalVerdict as ReviewVerdict | null,
-    reviewers: reviewers as ReviewerName[],
+    finalVerdict:
+      finalVerdict === null ? null : parseVerdict(finalVerdict, label),
+    reviewers: parsedReviewers,
     hasBackfill,
     lastReviewedAt: expectIso(lastReviewedAt, `${label}.lastReviewedAt`),
   };
@@ -347,14 +376,17 @@ export function parseReviewsSummary(raw: unknown): ReviewsSummary {
       `Unsupported reviews summary schemaVersion '${String(schemaVersion)}'`,
     );
   }
-  if (
-    !Array.isArray(repositories) ||
-    !repositories.every(
-      (repo) => typeof repo === "string" && REPO_PATTERN.test(repo),
-    )
-  ) {
+  if (!Array.isArray(repositories)) {
     throw new Error("Expected array of owner/name slugs in repositories");
   }
+  const parsedRepos: string[] = [];
+  for (const repo of repositories) {
+    if (typeof repo !== "string" || !REPO_PATTERN.test(repo)) {
+      throw new Error("Expected array of owner/name slugs in repositories");
+    }
+    parsedRepos.push(repo);
+  }
+  const allowedRepos = new Set(parsedRepos);
   if (!Array.isArray(groups)) throw new Error("Expected array for groups");
   if (!Array.isArray(daily)) throw new Error("Expected array for daily");
   if (!Array.isArray(blockingByRound)) {
@@ -368,7 +400,7 @@ export function parseReviewsSummary(raw: unknown): ReviewsSummary {
     schemaVersion: REVIEWS_SUMMARY_SCHEMA_VERSION,
     generatedAt: expectIso(generatedAt, "generatedAt"),
     newestEventAt: expectNullableIso(newestEventAt, "newestEventAt"),
-    repositories: repositories as string[],
+    repositories: parsedRepos,
     agentToolVersionCoverage: parseCoverage(agentToolVersionCoverage),
     totals: parseTotals(totals),
     groups: groups.map((item, idx) => parseGroup(item, idx)),
@@ -379,7 +411,9 @@ export function parseReviewsSummary(raw: unknown): ReviewsSummary {
       KNOWN_FAILURE_REASONS,
     ),
     blockingByRound: blockingByRound.map((item, idx) => parseRound(item, idx)),
-    recentPrs: recentPrs.map((item, idx) => parseRecentPr(item, idx)),
+    recentPrs: recentPrs.map((item, idx) =>
+      parseRecentPr(item, idx, allowedRepos),
+    ),
   };
 }
 
@@ -411,7 +445,8 @@ export async function loadReviewsSummary(
   filePath: string,
 ): Promise<ReviewsSummary> {
   const source = await readFile(filePath, "utf8");
-  return parseReviewsSummary(JSON.parse(source) as unknown);
+  const parsed: unknown = JSON.parse(source);
+  return parseReviewsSummary(parsed);
 }
 
 /**

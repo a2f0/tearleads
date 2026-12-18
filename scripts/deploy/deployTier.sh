@@ -88,7 +88,7 @@ if ! git -c core.fsmonitor=false -C "$REPO_ROOT" --git-dir=.git rev-parse --veri
 fi
 
 if [[ "$WITHOUT_REVIEWS" == false ]]; then
-  "${REPO_ROOT}/packages/metrics/scripts/checkReviewsSummary.sh"
+  "${REPO_ROOT}/packages/metrics/scripts/checkReviewsSummary.sh" --preflight
 fi
 
 # shellcheck source=scripts/lib/stepTimings.sh

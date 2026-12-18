@@ -47,6 +47,18 @@ describe("reviews summary loader and static view", () => {
       }),
     ).toThrow(/Invalid GitHub PR URL/);
     expect(() =>
+      parseReviewsSummary({
+        ...summary,
+        recentPrs: [
+          {
+            ...summary.recentPrs[0],
+            repo: "a2f0/private-repo",
+            url: "https://github.com/a2f0/private-repo/pull/4077",
+          },
+        ],
+      }),
+    ).toThrow(/not listed in repositories/);
+    expect(() =>
       parseReviewsSummary({ ...summary, generatedAt: "Dec 18, 2026" }),
     ).toThrow(/UTC ISO-8601/);
     expect(() =>
