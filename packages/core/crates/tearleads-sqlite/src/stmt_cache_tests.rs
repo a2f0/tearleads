@@ -9,7 +9,7 @@ use crate::stmt_cache::{MAX_CACHED_SQL_BYTES, STATEMENT_CACHE_CAPACITY};
 use crate::tests::temp_dir;
 use crate::{NativeSqliteConnection, NativeSqliteError, RowMode, ffi};
 
-fn run(
+pub(crate) fn run(
     conn: &mut NativeSqliteConnection,
     sql: &str,
     bindings: Vec<SqlValue>,
@@ -20,7 +20,7 @@ fn run(
     })
 }
 
-fn ok(conn: &mut NativeSqliteConnection, sql: &str) -> SqlQueryResult {
+pub(crate) fn ok(conn: &mut NativeSqliteConnection, sql: &str) -> SqlQueryResult {
     run(conn, sql, Vec::new()).unwrap()
 }
 
@@ -33,7 +33,7 @@ fn count(conn: &mut NativeSqliteConnection, table: &str) -> SqlValue {
     result.rows[0].columns.get("n").cloned().unwrap()
 }
 
-fn text(value: &str) -> SqlValue {
+pub(crate) fn text(value: &str) -> SqlValue {
     SqlValue::Text(value.to_owned())
 }
 

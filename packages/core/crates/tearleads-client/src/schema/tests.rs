@@ -250,7 +250,9 @@ fn restorable_ledger_accepts_empty_and_prefix_and_rejects_ahead_or_diverged() {
         let mut columns = tearleads_core::canonical::StringMap::new();
         columns.insert("version".to_owned(), SqlValue::Integer(version));
         columns.insert("name".to_owned(), SqlValue::Text(name.to_owned()));
-        SqlRow { columns }
+        SqlRow {
+            columns: columns.into(),
+        }
     };
 
     assert!(assert_restorable_local_schema_ledger(&[row(1, "baseline")]).is_ok());
@@ -283,5 +285,10 @@ fn restorable_ledger_accepts_empty_and_prefix_and_rejects_ahead_or_diverged() {
     let mut malformed = tearleads_core::canonical::StringMap::new();
     malformed.insert("version".to_owned(), SqlValue::Text("one".to_owned()));
     malformed.insert("name".to_owned(), SqlValue::Text("baseline".to_owned()));
-    assert!(parse_local_schema_ledger_rows(&[SqlRow { columns: malformed }]).is_none());
+    assert!(
+        parse_local_schema_ledger_rows(&[SqlRow {
+            columns: malformed.into(),
+        }])
+        .is_none()
+    );
 }

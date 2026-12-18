@@ -34,7 +34,9 @@ pub(crate) fn check_parse_and_restorable_local_schema_ledger(raw: &[(i64, String
             };
             columns.insert("version".to_owned(), v);
             columns.insert("name".to_owned(), n);
-            SqlRow { columns }
+            SqlRow {
+                columns: columns.into(),
+            }
         })
         .collect();
 

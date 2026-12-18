@@ -40,6 +40,8 @@ mod repo_security_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_verdicts_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod row_layout_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod schema_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod stmt_cache;

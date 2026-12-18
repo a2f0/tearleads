@@ -9,6 +9,10 @@ use thiserror::Error;
 
 pub use tearleads_core::canonical::StringMap;
 
+mod sql_columns;
+
+pub use sql_columns::{SqlColumns, SqlRowLayout};
+
 pub use crate::ports_keyring::{
     CreateManifestResult, KeyringManifestStorePort, LocalKeyringManifest, LocalKeyringScope,
     LocalSecretContext, WrappedLocalSecretEnvelope, WrappingKeyHandle, WrappingKeyPort,
@@ -93,8 +97,9 @@ pub struct SqlQuery {
 /// One row returned by a SQL query.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SqlRow {
-    /// Column values keyed by column name.
-    pub columns: tearleads_core::canonical::StringMap<SqlValue>,
+    /// Column values keyed by column name. The names are shared by every
+    /// row of one result.
+    pub columns: SqlColumns,
 }
 
 /// Result of executing a [`SqlQuery`] through [`StoragePort`].

@@ -434,7 +434,9 @@ mod count_tests {
         let _ = columns.insert("neg".to_owned(), SqlValue::Integer(-5));
         let _ = columns.insert("pos".to_owned(), SqlValue::Integer(7));
         let _ = columns.insert("text".to_owned(), SqlValue::Text("3".to_owned()));
-        let row = SqlRow { columns };
+        let row = SqlRow {
+            columns: columns.into(),
+        };
         assert_eq!(read_non_negative_count(&row, "neg"), 0);
         assert_eq!(read_non_negative_count(&row, "pos"), 7);
         assert_eq!(read_non_negative_count(&row, "text"), 0);

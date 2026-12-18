@@ -19,7 +19,10 @@
 use std::ffi::{CString, c_char, c_int, c_uint};
 use std::ptr;
 
+use tearleads_client::ports::SqlRowLayout;
+
 use crate::error::{NativeSqliteError, classify_sqlite_error};
+use crate::storage_port::read_column_names;
 use crate::{RawStmt, ffi};
 
 /// Most statements one connection keeps prepared.
@@ -56,9 +59,18 @@ pub(crate) enum Rest {
     Reject,
 }
 
+/// The row layout of a statement and the compile it was read from. SQLite
+/// counts how often it compiled a statement again; the column names can
+/// change only then.
+struct CompiledLayout {
+    reprepares: c_int,
+    layout: SqlRowLayout,
+}
+
 struct Entry {
     sql: Box<str>,
     stmt: RawStmt,
+    layout: Option<CompiledLayout>,
     last_used: u64,
 }
 
@@ -93,15 +105,14 @@ impl StatementCache {
 
     /// Removes and returns the statement cached for `sql`, so that it cannot
     /// be handed out again until its lease returns it.
-    fn take(&mut self, sql: &str) -> Option<(Box<str>, RawStmt)> {
+    fn take(&mut self, sql: &str) -> Option<Entry> {
         let idx = self.entries.iter().position(|entry| &*entry.sql == sql)?;
-        let entry = self.entries.swap_remove(idx);
-        Some((entry.sql, entry.stmt))
+        Some(self.entries.swap_remove(idx))
     }
 
     /// Stores a reset, binding-free statement, finalizing the least recently
     /// used one when the cache is full.
-    fn put(&mut self, sql: Box<str>, stmt: RawStmt) {
+    fn put(&mut self, sql: Box<str>, stmt: RawStmt, layout: Option<CompiledLayout>) {
         if self.entries.len() >= STATEMENT_CACHE_CAPACITY {
             let oldest = self
                 .entries
@@ -117,6 +128,7 @@ impl StatementCache {
         self.entries.push(Entry {
             sql,
             stmt,
+            layout,
             last_used: self.clock,
         });
     }
@@ -125,8 +137,13 @@ impl StatementCache {
     /// that was a single cacheable statement is ever cached under its own
     /// text, so a hit needs no parsing.
     pub(crate) fn checkout(&mut self, sql: &str) -> Option<StmtLease<'_>> {
-        let (key, stmt) = self.take(sql)?;
-        Some(StmtLease::new(self, stmt, Some(key)))
+        let entry = self.take(sql)?;
+        Some(StmtLease::new(
+            self,
+            entry.stmt,
+            Some(entry.sql),
+            entry.layout,
+        ))
     }
 
     /// Takes ownership of a freshly prepared statement. `whole_sql` is the
@@ -136,7 +153,7 @@ impl StatementCache {
         let key = whole_sql
             .filter(|sql| is_cacheable_sql(sql))
             .map(Box::<str>::from);
-        StmtLease::new(self, stmt, key)
+        StmtLease::new(self, stmt, key, None)
     }
 
     /// Returns the first statement of `sql`, from the cache or newly
@@ -147,8 +164,9 @@ impl StatementCache {
         sql: &str,
         rest: Rest,
     ) -> Result<Option<StmtLease<'_>>, NativeSqliteError> {
-        if let Some((key, stmt)) = self.take(sql) {
-            return Ok(Some(StmtLease::new(self, stmt, Some(key))));
+        if let Some(entry) = self.take(sql) {
+            let lease = StmtLease::new(self, entry.stmt, Some(entry.sql), entry.layout);
+            return Ok(Some(lease));
         }
         let Some((stmt, single)) = prepare_first(db, sql, rest)? else {
             return Ok(None);
@@ -164,18 +182,50 @@ pub(crate) struct StmtLease<'cache> {
     cache: &'cache mut StatementCache,
     stmt: *mut ffi::sqlite3_stmt,
     key: Option<Box<str>>,
+    layout: Option<CompiledLayout>,
     reusable: bool,
 }
 
 impl<'cache> StmtLease<'cache> {
-    fn new(cache: &'cache mut StatementCache, stmt: RawStmt, key: Option<Box<str>>) -> Self {
+    fn new(
+        cache: &'cache mut StatementCache,
+        stmt: RawStmt,
+        key: Option<Box<str>>,
+        layout: Option<CompiledLayout>,
+    ) -> Self {
         let mut stmt = stmt;
         Self {
             cache,
             stmt: std::mem::replace(&mut stmt.0, ptr::null_mut()),
             key,
+            layout,
             reusable: false,
         }
+    }
+
+    /// The row layout of the statement: its column names, read once per
+    /// compile and then shared by every row of every later execution. Call
+    /// it only after `sqlite3_step`, which is what compiles a statement again
+    /// after a schema change; before it the names may be stale.
+    #[allow(unsafe_code)]
+    pub(crate) fn row_layout(&mut self) -> &SqlRowLayout {
+        // SAFETY: `self.stmt` is a live statement handle owned by this lease;
+        // the call reads a counter and, with a zero last argument, changes
+        // nothing.
+        let reprepares =
+            unsafe { ffi::sqlite3_stmt_status(self.stmt, ffi::SQLITE_STMTSTATUS_REPREPARE, 0) };
+        let stmt = self.stmt;
+        let kept = self
+            .layout
+            .take()
+            .filter(|kept| kept.reprepares == reprepares);
+        &self
+            .layout
+            .insert(kept.unwrap_or_else(|| CompiledLayout {
+                reprepares,
+                layout: SqlRowLayout::new(read_column_names(stmt)),
+            }))
+            .layout
     }
 
     /// The statement handle, valid until this lease is dropped.
@@ -207,7 +257,7 @@ impl Drop for StmtLease<'_> {
         // nothing else holds the pointer.
         let reset_rc = unsafe { ffi::sqlite3_reset(stmt.0) };
         if reset_rc == ffi::SQLITE_OK && release_bindings(stmt.0) == ffi::SQLITE_OK {
-            self.cache.put(key, stmt);
+            self.cache.put(key, stmt, self.layout.take());
         }
     }
 }
