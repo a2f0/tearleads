@@ -82,6 +82,10 @@ function couldStart(
   policy: EngineWorkflowPolicy,
 ): boolean {
   if (status.sessionStanding === "renewing") return false;
+  // The engine answers the two questions below for a signed-in device only.
+  if (status.authenticated === false) {
+    return status.pendingHttpRequestId === null;
+  }
   const admitted =
     policy === "exclusive"
       ? status.canStartExclusive

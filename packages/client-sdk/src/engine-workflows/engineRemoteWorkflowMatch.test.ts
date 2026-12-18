@@ -68,6 +68,18 @@ describe("waitForHttpSlotFree", () => {
     expect(exclusive.isFinished()).toBe(true);
   });
 
+  test("a signed-out device goes by whether any request is in flight", async () => {
+    // The engine reports that nothing can start while nobody is signed in.
+    const signedOut = { authenticated: false, canStartExclusive: false };
+    const wait = watchWait(new Error("[sync_http_busy] already in flight"));
+    wait.emit({ ...signedOut, pendingHttpRequestId: 7 });
+    await Bun.sleep(0);
+    expect(wait.isFinished()).toBe(false);
+    wait.emit({ ...signedOut, pendingHttpRequestId: null });
+    await Bun.sleep(0);
+    expect(wait.isFinished()).toBe(true);
+  });
+
   test("still retries soon when only another request is in the way", async () => {
     const wait = watchWait(new Error("[sync_http_busy] already in flight"));
     await Bun.sleep(60);

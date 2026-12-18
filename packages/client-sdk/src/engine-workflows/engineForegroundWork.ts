@@ -2,7 +2,7 @@ import type { EngineClient } from "../engine";
 import { createClientQueue, raceWithAbort } from "./engineClientQueue";
 
 interface ForegroundWork {
-  /** Attempts at workflows, and interrupting work, that have begun. */
+  /** Attempts at workflows that have begun and not ended. */
   readonly inFlight: Set<Promise<unknown>>;
   /** Settles once no interrupting work is waiting or running. */
   interrupting: Promise<void> | null;
