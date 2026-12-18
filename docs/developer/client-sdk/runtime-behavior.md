@@ -25,7 +25,9 @@ either. The engine reports which of these applies as `sessionStanding` in its sy
 status. While it is `renewing`, a host request that meets the same refusal waits
 for the engine, because a second sign-in would revoke the engine's new token. If
 the engine is still retrying after 30 seconds, that request fails and the user
-stays signed in.
+stays signed in. A read that the renewal cut short
+[runs once more](./co-located-engine-worker.md#workflow-policies) when the
+renewal has ended.
 
 A host can call `session.captureSignIn()` before asynchronous work and check
 the returned predicate before applying its result. Passive restores pass

@@ -1,6 +1,7 @@
 import { createAsyncEngineBillingProtoMethods } from "@tearleads/core/engine-billing";
 import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustEngineWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowProtocol";
+import { dropSignedOutWork } from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import type { EngineClientCommandResult } from "./engineClientTypes";
 import { kickActiveAsyncSyncAfterWrite } from "./remoteEngineSessionDispatch";
@@ -109,6 +110,7 @@ async function dispatchAsyncRemoteWorkflowCommand(
   applyIfOpen: (
     status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
   ) => void,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "remoteContainerMutation": {
@@ -118,6 +120,9 @@ async function dispatchAsyncRemoteWorkflowCommand(
     }
     case "remoteAuthWorkflow": {
       const status = await engine.remoteAuthWorkflow(command.input);
+      if (command.input.operation === "logout") {
+        dropSignedOutWork(syncRunner);
+      }
       applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
@@ -218,7 +223,12 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "remoteBillingWorkflow":
     case "remoteRootBillingAdmin":
     case "takeRemoteWorkflowResult":
-      return dispatchAsyncRemoteWorkflowCommand(engine, command, applyIfOpen);
+      return dispatchAsyncRemoteWorkflowCommand(
+        engine,
+        command,
+        applyIfOpen,
+        syncRunner,
+      );
     case "getPolicyJournalStatus":
     case "abandonPolicyJournal":
     case "discardUnreadablePolicyJournal":

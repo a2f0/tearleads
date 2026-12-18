@@ -40,6 +40,18 @@ export function needsActiveSyncSessionUpdate(
   );
 }
 
+/**
+ * Forgets the session a sign-out ends and aborts every request sent under it,
+ * so that none holds a connection the sign-out's own request needs. Call it
+ * before applying the status that starts that request.
+ */
+export function dropSignedOutWork(
+  syncRunner: CoLocatedRustSyncEffectRunner | undefined,
+): void {
+  syncRunner?.clearActiveSyncConfig();
+  syncRunner?.abortInFlightFetches();
+}
+
 type OmitSyncRequestId<T> = T extends { readonly id: number }
   ? Omit<T, "id">
   : never;
@@ -164,8 +176,7 @@ export function dispatchRustSyncCommand(
     case "syncStatus":
       return { kind: "syncStatus", status: engine.syncStatus() };
     case "syncLogout": {
-      syncRunner?.clearActiveSyncConfig();
-      syncRunner?.abortInFlightFetches();
+      dropSignedOutWork(syncRunner);
       const status = engine.syncLogout(
         request.revokeSession !== undefined
           ? { revokeSession: request.revokeSession }
