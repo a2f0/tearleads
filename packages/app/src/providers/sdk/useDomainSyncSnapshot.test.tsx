@@ -6,8 +6,15 @@ import {
   type SyncLaneSnapshot,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import {
+  createMockEngineClient,
+  createReadyEngineSyncStatus,
+} from "../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
+import {
+  isEngineStructuralSyncActive,
+  projectEngineSyncSnapshot,
+} from "./engineSyncSnapshotProjection";
 import {
   hasActiveStructuralSync,
   useDomainStructuralSyncActive,
@@ -233,4 +240,152 @@ test("an unreachable server shows as sync still working, without an error or a b
     });
   });
   expect(view.result.current.structuralActive).toBe(false);
+});
+
+test("structural runCount increments only on completion and timestamps update on new runs", () => {
+  // Initial hydration into an already-complete state preserves earlier rootListingConfirmedAt.
+  const hydrated = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({
+      rootListingConfirmedAt: "2026-12-18T11:55:00.000Z",
+    }),
+    projectEngineSyncSnapshot(null, null, "2026-12-18T12:00:00.000Z"),
+    "2026-12-18T12:00:00.500Z",
+  );
+  expect(hydrated.lanes[0]?.lastCompletedAt).toBe("2026-12-18T11:55:00.000Z");
+
+  const s1 = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({ rootRefreshInProgress: true }),
+    null,
+    "2026-12-18T12:00:01.000Z",
+  );
+  // Second running tick while treeReady is true must NOT bump runCount.
+  const s2 = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({ rootRefreshInProgress: true }),
+    s1,
+    "2026-12-18T12:00:02.000Z",
+  );
+  expect(s2.lanes[0]?.status).toBe("running");
+  expect(s2.lanes[0]?.runCount).toBe(0);
+  expect(s2.lanes[0]?.lastStartedAt).toBe("2026-12-18T12:00:01.000Z");
+
+  const s3 = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({ rootRefreshInProgress: false }),
+    s2,
+    "2026-12-18T12:00:03.000Z",
+  );
+  expect(s3.lanes[0]?.status).toBe("complete");
+  expect(s3.lanes[0]?.runCount).toBe(1);
+  expect(s3.lanes[0]?.lastCompletedAt).toBe("2026-12-18T12:00:03.000Z");
+
+  // Starting a later run advances lastStartedAt and lastRequestedAt.
+  const s4 = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({ rootRefreshInProgress: true }),
+    s3,
+    "2026-12-18T12:05:00.000Z",
+  );
+  expect(s4.lanes[0]?.status).toBe("running");
+  expect(s4.lanes[0]?.runCount).toBe(1);
+  expect(s4.lanes[0]?.lastStartedAt).toBe("2026-12-18T12:05:00.000Z");
+  expect(s4.lanes[0]?.lastRequestedAt).toBe("2026-12-18T12:05:00.000Z");
+
+  // Completing the second run bumps runCount once and updates lastCompletedAt.
+  const s5 = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({ rootRefreshInProgress: false }),
+    s4,
+    "2026-12-18T12:05:02.000Z",
+  );
+  expect(s5.lanes[0]?.runCount).toBe(2);
+  expect(s5.lanes[0]?.lastCompletedAt).toBe("2026-12-18T12:05:02.000Z");
+
+  // A subsequent non-root structural run still advances lastCompletedAt even
+  // when rootListingConfirmedAt holds an earlier timestamp, and keeps it on
+  // subsequent steady ticks.
+  const confirmedAt = "2026-12-18T12:00:03.000Z";
+  const s6 = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({
+      discoveryHttpInFlight: true,
+      rootListingConfirmedAt: confirmedAt,
+    }),
+    s5,
+    "2026-12-18T12:06:00.000Z",
+  );
+  const s7 = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({
+      discoveryHttpInFlight: false,
+      rootListingConfirmedAt: confirmedAt,
+    }),
+    s6,
+    "2026-12-18T12:06:05.000Z",
+  );
+  const s8 = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({
+      discoveryHttpInFlight: false,
+      rootListingConfirmedAt: confirmedAt,
+    }),
+    s7,
+    "2026-12-18T12:06:10.000Z",
+  );
+  expect(s7.lanes[0]?.runCount).toBe(3);
+  expect(s7.lanes[0]?.lastCompletedAt).toBe("2026-12-18T12:06:05.000Z");
+  expect(s8.lanes[0]?.lastCompletedAt).toBe("2026-12-18T12:06:05.000Z");
+});
+
+test("in-flight document sync projects as running and foreground HTTP does not run structural", () => {
+  const foregroundOnly = createReadyEngineSyncStatus({
+    activeForegroundWorkflowIds: [7],
+    activeHttpRequestIds: [7],
+    pendingHttpRequestId: 7,
+  });
+  expect(isEngineStructuralSyncActive(foregroundOnly)).toBe(false);
+  const fgSnap = projectEngineSyncSnapshot(
+    foregroundOnly,
+    null,
+    "2026-12-18T12:10:00.000Z",
+  );
+  expect(fgSnap.lanes[0]?.status).toBe("complete");
+  expect(fgSnap.lanes[0]?.running).toBe(false);
+  expect(fgSnap.pumpActive).toBe(false);
+
+  // Pre-credentials pending document stays queued.
+  const preCreds = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({
+      credentialsInstalled: false,
+      pendingDocumentSyncs: [{ documentId: "srv-1", localId: "loc-1" }],
+    }),
+    fgSnap,
+    "2026-12-18T12:10:01.000Z",
+  );
+  expect(preCreds.lanes[1]).toMatchObject({
+    lastAction: "requested",
+    requested: true,
+    running: false,
+    status: "queued",
+  });
+
+  // Active background document sync projects as running without tripping structural.
+  const inFlightDoc = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({
+      activeForegroundWorkflowIds: [],
+      activeHttpRequestIds: [8],
+      credentialsInstalled: true,
+      pendingDocumentSyncs: [{ documentId: "srv-1", localId: "loc-1" }],
+      pendingHttpRequestId: 8,
+    }),
+    preCreds,
+    "2026-12-18T12:10:02.000Z",
+  );
+  expect(inFlightDoc.lanes[0]).toMatchObject({
+    running: false,
+    status: "complete",
+  });
+  expect(inFlightDoc.lanes[1]).toMatchObject({
+    lastAction: "started",
+    lastRequestedAt: "2026-12-18T12:10:01.000Z",
+    lastStartedAt: "2026-12-18T12:10:02.000Z",
+    requested: false,
+    running: true,
+    status: "running",
+  });
+  expect(inFlightDoc.pumpActive).toBe(true);
+  expect(inFlightDoc.hasPendingWork).toBe(true);
 });

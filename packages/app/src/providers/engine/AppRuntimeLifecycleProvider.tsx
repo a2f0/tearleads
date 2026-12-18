@@ -149,7 +149,7 @@ function useAppEngineLiveSyncBridge(input: {
   readonly signingFingerprint: string | null;
 }): void {
   const hostConfig = useAppHostConfig();
-  const { logError } = useLog();
+  const { log, logError } = useLog();
   const cryptoSession = useCryptoSession();
   const runtimeSnapshot = useOptionalTearleadsRuntime();
   const syncMode = useOptionalAppSyncMode();
@@ -161,6 +161,7 @@ function useAppEngineLiveSyncBridge(input: {
     enabled: input.enabled,
     engineClient: input.engineClient,
     isAuthenticated: cryptoSession.isAuthenticated,
+    log,
     logError,
     online: runtimeSnapshot?.state.online ?? true,
     organizationId:
