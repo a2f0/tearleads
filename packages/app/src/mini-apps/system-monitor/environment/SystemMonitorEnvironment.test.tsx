@@ -6,6 +6,7 @@ import {
   type EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { createIdleEngineSyncStatus } from "../../../../test/helpers/mockEngineClient";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { openSystemMonitor } from "../../../../test/helpers/openSystemMonitor";
 import {
@@ -470,6 +471,20 @@ test("useSystemEnvironment integrates AppRuntimeMachine lifecycle with live runt
   await waitFor(() => {
     expect(captured.rustMonitorValue).toBe(
       "3 intents · 0 notices · 0 incidents · 1 paused orgs",
+    );
+  });
+
+  act(() => {
+    pushHandlers?.onSyncStatus?.(
+      createIdleEngineSyncStatus({
+        lastLaneErrors: { "doc:1": "timeout", "struct:parent:root": "offline" },
+      }),
+    );
+  });
+
+  await waitFor(() => {
+    expect(captured.rustMonitorValue).toBe(
+      "3 intents · 0 notices · 0 incidents · 1 paused orgs · 2 retrying lanes",
     );
   });
 

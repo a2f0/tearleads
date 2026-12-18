@@ -17,7 +17,7 @@ concurrency, and Windows CEF persistence to pass. It also waits for native
 purchase bridge compiles, Lean proofs, Rust/WASM core checks, and Terraform
 checks when their paths change.
 
-![Tearleads CI workflow structure: Build core WASM fans out via use-core-wasm into Lint, Build and test, 11 Test shards, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional native builds; Detect required checks gates conditional Rust and WASM core, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
+![Tearleads CI workflow structure: Build core WASM fans out via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional native builds; Detect required checks gates conditional Rust and WASM core, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
 
 The platform workflows are reusable and keep their standalone manual dispatch
 entry points. `Lint` passes pull-request names to
@@ -28,8 +28,10 @@ The API, app, client SDK, bob-and-alice, and chaos-monkey suites run in
 `Test (...)` jobs of their own, and `Build and test` runs the remaining package
 tests. chaos-monkey has a runner of its own though it is short, because its four
 scenario workers each run an API and several clients, and beside other packages
-they pushed a near-limit fastlane test past Bun's 5 s timeout. Every other
-suite splits into Bun shards (`--shard=1/3` and so on);
+they pushed a near-limit fastlane test past Bun's 5 s timeout. The client SDK
+suite also runs whole: each of its two shards finished in under a minute, most
+of it setup, so a second runner bought nothing. The API, app, and bob-and-alice
+suites split into Bun shards (`--shard=1/3` and so on);
 [`ciPolicy.test.ts`](../../scripts/checks/staticAnalysis/ciPolicy.test.ts)
 checks that every sharded suite's shards are all present, that a suite's shards
 share their other arguments, and that each sharded suite's `test` script passes

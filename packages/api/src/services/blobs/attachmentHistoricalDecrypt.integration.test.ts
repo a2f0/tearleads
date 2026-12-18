@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
-import { readKeyingCanonicalJson } from "@tearleads/crypto";
+import {
+  compareCanonicalStrings,
+  readKeyingCanonicalJson,
+} from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
@@ -58,11 +61,18 @@ test("document projection preserves uncited bind-time ancestor head in documentC
   apiClient.setAuthToken(owner.token);
 
   try {
+    // These rows outlive the test in a database every other file in the
+    // process shares, so their ids are new on every run. They keep the lowest
+    // prefix and their relative order, as the fixed ids they replace had.
+    const [childSuffix, otherSuffix] = [
+      crypto.randomUUID().slice(-12),
+      crypto.randomUUID().slice(-12),
+    ].sort(compareCanonicalStrings);
     const childId = await createPureApiChild(owner, root.kekState.containerId, {
-      containerId: "00000000-0000-4000-8000-000000000001",
+      containerId: `00000000-0000-4000-8000-${childSuffix}`,
     });
     const otherId = await createPureApiChild(owner, root.kekState.containerId, {
-      containerId: "00000000-0000-4000-8000-000000000002",
+      containerId: `00000000-0000-4000-8000-${otherSuffix}`,
     });
     const document = await createPureApiDocument({
       containerId: childId,

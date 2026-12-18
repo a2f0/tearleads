@@ -341,15 +341,23 @@ test("folded sync cursor rows keep the cursor and saved times", () => {
 
 const RENDER_SCOPE = {};
 
-/** Renders the panel's state over loads whose groups arrive on request. */
+/**
+ * Renders the panel's state over loads whose groups arrive on request. `loads`
+ * has one entry for each load that was asked for group names, and `loaded`
+ * counts every load.
+ */
 function renderInfo(projection: OrganizationDirectoryAndGroups | null = null) {
   const info = containerInfo();
   const remoteInfo = info.remoteInfo as NonNullable<typeof info.remoteInfo>;
   const loads: Array<ReturnType<typeof Promise.withResolvers<Groups>>> = [];
+  const loaded = { count: 0 };
   const loadContainerInfo: LoadContainerInfo = async (_id, onGroupsLoading) => {
-    const groups = Promise.withResolvers<Groups>();
-    loads.push(groups);
-    onGroupsLoading?.(groups.promise);
+    loaded.count += 1;
+    if (onGroupsLoading) {
+      const groups = Promise.withResolvers<Groups>();
+      loads.push(groups);
+      onGroupsLoading(groups.promise);
+    }
     return { ...info, remoteInfo: { ...remoteInfo, groups: [] } };
   };
   const view = renderHook(
@@ -371,7 +379,7 @@ function renderInfo(projection: OrganizationDirectoryAndGroups | null = null) {
     view.result.current.containerInfo?.remoteInfo?.groups.map(
       (group) => group.name,
     );
-  return { groupNames, loads, view };
+  return { groupNames, loaded, loads, view };
 }
 
 test("container info shows before its group names arrive", async () => {
@@ -419,9 +427,26 @@ test("a failed group load is reported beside the container info", async () => {
   expect(view.result.current.containerInfo?.remoteInfo).toBeTruthy();
 });
 
+test("no group names are loaded while live names stand in for them", async () => {
+  const { groupNames, loaded, loads, view } = renderInfo(readModel());
+  await waitFor(() => expect(groupNames()).toEqual(["Admins", "Authors"]));
+  expect(loaded.count).toBe(1);
+  expect(loads).toHaveLength(0);
+
+  view.rerender({ projection: readModel(), reloadToken: "rev-2" });
+  await waitFor(() => expect(loaded.count).toBe(2));
+  await act(async () => {});
+  expect(loads).toHaveLength(0);
+  expect(groupNames()).toEqual(["Admins", "Authors"]);
+  expect(view.result.current.containerInfoError).toBeNull();
+});
+
 test("live group names outlast this load's names and its failure", async () => {
   for (const settle of ["resolve", "reject"] as const) {
-    const { groupNames, loads, view } = renderInfo(readModel());
+    const { groupNames, loads, view } = renderInfo();
+    await waitFor(() => expect(loads).toHaveLength(1));
+    // The live names arrive while this load's names are still on their way.
+    view.rerender({ projection: readModel(), reloadToken: "rev-1" });
     await waitFor(() => expect(groupNames()).toEqual(["Admins", "Authors"]));
     await act(async () => {
       if (settle === "resolve") loads[0]?.resolve([group("group-9", "Old")]);
@@ -447,8 +472,10 @@ test("live group names clear an earlier failure to load them", async () => {
 });
 
 test("a failure that live group names made irrelevant never shows later", async () => {
-  const { loads, view } = renderInfo(readModel());
+  const { groupNames, loads, view } = renderInfo();
   await waitFor(() => expect(loads).toHaveLength(1));
+  view.rerender({ projection: readModel(), reloadToken: "rev-1" });
+  await waitFor(() => expect(groupNames()).toEqual(["Admins", "Authors"]));
   await act(async () => loads[0]?.reject(new Error("groups unavailable")));
   view.rerender({ projection: null, reloadToken: "rev-1" });
   expect(view.result.current.containerInfoError).toBeNull();

@@ -80,6 +80,59 @@ describe("waitForHttpSlotFree", () => {
     expect(wait.isFinished()).toBe(true);
   });
 
+  describe("for a read whose read model is busy", () => {
+    const waitForReadModel = () =>
+      watchWait(
+        new Error(
+          "[sync_http_busy] another sync HTTP operation is already in flight for the same read model",
+        ),
+        "concurrent",
+      );
+    // The engine reports that reads can start, which is true of other reads.
+    const beside = {
+      authenticated: true,
+      canStartForegroundConcurrent: true,
+      pendingHttpRequestId: 7,
+      sessionStanding: "usable",
+    } as const;
+
+    test("sits out statuses in which no request ended", async () => {
+      const wait = waitForReadModel();
+      wait.emit({ ...beside, activeHttpRequestIds: [7, 8] });
+      wait.emit({ ...beside, activeHttpRequestIds: [7, 8] });
+      wait.emit({ ...beside, activeHttpRequestIds: [7, 8, 9] });
+      await Bun.sleep(5);
+      expect(wait.isFinished()).toBe(false);
+      wait.emit({ ...beside, activeHttpRequestIds: [8, 9] });
+      await Bun.sleep(0);
+      expect(wait.isFinished()).toBe(true);
+    });
+
+    test("tries at once when the first status shows nothing in flight", async () => {
+      const wait = waitForReadModel();
+      wait.emit({ ...beside, activeHttpRequestIds: [] });
+      await Bun.sleep(0);
+      expect(wait.isFinished()).toBe(true);
+    });
+
+    test("tries once nothing is in flight and the session is usable", async () => {
+      const wait = waitForReadModel();
+      const idle = { ...beside, activeHttpRequestIds: [] };
+      wait.emit({ ...idle, sessionStanding: "renewing" });
+      await Bun.sleep(0);
+      expect(wait.isFinished()).toBe(false);
+      wait.emit(idle);
+      await Bun.sleep(0);
+      expect(wait.isFinished()).toBe(true);
+    });
+
+    test("still tries again without a status", async () => {
+      const wait = waitForReadModel();
+      await Bun.sleep(60);
+      expect(wait.isFinished()).toBe(true);
+    });
+  });
+
   test("still retries soon when only another request is in the way", async () => {
     const wait = watchWait(new Error("[sync_http_busy] already in flight"));
     await Bun.sleep(60);

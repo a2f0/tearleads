@@ -92,7 +92,7 @@ hash for the same reason. The nightly `Uncached tests` workflow catches a
 missed input.
 
 The SDK's native SQLite regression also runs Node/V8. CI installs the exact
-test/build version from [`.nvmrc`](../../.nvmrc) before the SDK shards and keys
+test/build version from [`.nvmrc`](../../.nvmrc) before the SDK tests and keys
 `CI_TOOLCHAIN` on the actual Bun and Node versions, OS, and architecture. The
 nightly workflow calls that same CI workflow with cache reads disabled. The
 Node pin is a global Turbo input; the SDK test task also hashes its CI and

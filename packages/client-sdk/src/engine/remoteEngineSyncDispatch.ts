@@ -1,5 +1,6 @@
 import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
 import {
+  dropSignedOutWork,
   needsActiveSyncSessionUpdate,
   normalizeActiveSyncConfig,
 } from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
@@ -122,8 +123,7 @@ export async function dispatchAsyncSyncCommand(
     case "syncStatus":
       return { kind: "syncStatus", status: await engine.syncStatus() };
     case "syncLogout": {
-      syncRunner?.clearActiveSyncConfig();
-      syncRunner?.abortInFlightFetches();
+      dropSignedOutWork(syncRunner);
       const status = await engine.syncLogout(
         command.revokeSession !== undefined
           ? { revokeSession: command.revokeSession }

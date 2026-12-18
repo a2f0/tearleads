@@ -34,6 +34,20 @@ impl CancelReason {
     }
 }
 
+impl PendingHttpOp {
+    /// Whether this is a foreground read whose result carries no error code, so
+    /// that a refused session has to be told by its message. A read of a
+    /// document deleted meanwhile reports the deletion instead.
+    pub(crate) const fn reports_refused_session_by_message(&self) -> bool {
+        match self {
+            Self::DocumentPullPage(op) => !op.cancelled,
+            Self::DocumentAttachmentsList(op) => !op.cancelled,
+            Self::PurgeProofFetch(_) | Self::ContainerProjectionsQuery(_) => true,
+            _ => false,
+        }
+    }
+}
+
 /// Failed result of a foreground workflow that ends without its answer, or
 /// `None` for background work.
 pub(crate) fn encode_cancelled_workflow(op: PendingHttpOp, reason: CancelReason) -> Option<Value> {

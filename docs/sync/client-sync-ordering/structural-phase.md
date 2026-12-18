@@ -18,7 +18,10 @@ topology and container metadata state. A pass runs in this order:
 5. Recover a stale [root](../../glossary/access.md#root-container), prime
    document stores, and schedule container metadata document sync
    (`MetadataDocumentSync`, which executes in the subsequent document phase,
-   four containers at a time).
+   four containers at a time). Hydrated containers whose metadata document has
+   already been pulled with `0` remote updates (non-empty `snapshot_end_version`,
+   unset `committed_version`) skip redundant `MetadataDocumentSync` re-enqueueing
+   until a listing reports a higher `metadata_update_count`.
 
 Container creates run before moves so an offline-created destination can exist
 remotely before a later move targets it, and child creates, moves, placements,
@@ -97,8 +100,12 @@ retains the parent lane for the next request.
 A repeated folder in one crawl is reapplied when its listing changes.
 Parent lanes checkpoint applied pages. A reconnect crawl checkpoints a lane
 after draining its continuation pages. Document lanes checkpoint after
-applying the complete lane. After a restart, each resumes from its last
-durable checkpoint, replaying any intervening pages.
+applying the complete lane. Online transitions and acknowledged realtime
+reconnects (`InitialAcknowledged`) also scan durable outbound queues
+(`enqueue_durable_outbound_syncs`) so server-backed documents with queued
+history updates or pending attachments resume without waiting for another
+session install. After a restart, each resumes from its last durable
+checkpoint, replaying any intervening pages.
 Postgres and PGlite install the same schema. The SQLite client stores the
 cursor verbatim. See [API database support](../../developer/api/api-persistence.md#database).
 

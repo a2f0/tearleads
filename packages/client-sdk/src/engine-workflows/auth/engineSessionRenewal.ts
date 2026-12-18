@@ -7,6 +7,10 @@ import type { EngineClient, EngineWasmSyncStatus } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { readNonEmptyString, readRecordField } from "../engineRemoteWorkflow";
 import {
+  readEngineSyncStatus,
+  readSettledStatus,
+} from "../engineSettledRenewal";
+import {
   type EngineRenewalFollowerEvent,
   type EngineRenewalFollowerState,
   type EngineRenewalNeed,
@@ -80,58 +84,6 @@ async function claimRenewedSession(
         claimed.result.data,
       )
     : null;
-}
-
-async function readEngineSyncStatus(
-  client: EngineClient,
-): Promise<EngineWasmSyncStatus | null> {
-  const result = await client.dispatch({ method: "syncStatus" });
-  return result.kind === "syncStatus" ? result.status : null;
-}
-
-/**
- * Watches for any status in which no renewal is under way. A logout does not
- * end the wait early, since the caller ignores its result by then.
- */
-function watchForSettledRenewal(client: EngineClient, waitMs: number) {
-  const settled = Promise.withResolvers<"settled" | "timed-out">();
-  const unsubscribe = client.onSyncStatus((status) => {
-    if (status.sessionStanding !== "renewing") settled.resolve("settled");
-  });
-  const timer = setTimeout(() => settled.resolve("timed-out"), waitMs);
-  return {
-    promise: settled.promise,
-    stop: () => {
-      clearTimeout(timer);
-      unsubscribe();
-    },
-  };
-}
-
-/**
- * The engine's status once no renewal is under way, or "renewing" if that takes
- * longer than `waitMs`.
- */
-async function readSettledStatus(
-  client: EngineClient,
-  waitMs: number,
-): Promise<EngineWasmSyncStatus | "renewing" | null> {
-  const deadline = Date.now() + waitMs;
-  while (true) {
-    // Watch first, so a renewal that settles during the read is not missed. The
-    // status seen may be older than the read, so only a new read is trusted.
-    const watch = watchForSettledRenewal(
-      client,
-      Math.max(0, deadline - Date.now()),
-    );
-    try {
-      const status = await readEngineSyncStatus(client);
-      if (status?.sessionStanding !== "renewing") return status;
-      if ((await watch.promise) === "timed-out") return "renewing";
-    } finally {
-      watch.stop();
-    }
-  }
 }
 
 /**

@@ -386,3 +386,51 @@ pub(crate) fn decode_http_response(
         body,
     })
 }
+
+/// Lane-typed target returned when credential replacement cancels an in-flight
+/// document, container-metadata, or attachment sync pass.
+pub(crate) enum CancelledLiveSync {
+    Document {
+        local_id: String,
+        document_id: String,
+    },
+    MetadataDocument {
+        container_id: String,
+        document_id: String,
+    },
+    Attachment {
+        local_id: String,
+        document_id: String,
+    },
+}
+
+impl PendingHttpOp {
+    pub(crate) fn cancel_live_sync(&mut self) -> Option<CancelledLiveSync> {
+        match self {
+            Self::DocumentSync(doc_op) if !doc_op.cancelled => {
+                doc_op.cancelled = true;
+                let is_meta = doc_op.machine.app_kind()
+                    == tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+                Some(if is_meta {
+                    CancelledLiveSync::MetadataDocument {
+                        container_id: doc_op.local_id.clone(),
+                        document_id: doc_op.document_id.clone(),
+                    }
+                } else {
+                    CancelledLiveSync::Document {
+                        local_id: doc_op.local_id.clone(),
+                        document_id: doc_op.document_id.clone(),
+                    }
+                })
+            }
+            Self::AttachmentSync(att_op) if !att_op.cancelled => {
+                att_op.cancelled = true;
+                Some(CancelledLiveSync::Attachment {
+                    local_id: att_op.local_id.clone(),
+                    document_id: att_op.document_id.clone(),
+                })
+            }
+            _ => None,
+        }
+    }
+}

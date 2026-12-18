@@ -357,6 +357,11 @@ impl WasmSyncRuntime {
         if op.reads_for_another_user(self.engine.session().map(|s| s.user_id.as_str())) {
             return encode_cancelled_workflow(op, CancelReason::UserChanged);
         }
+        // Its result has no error code, so it ends the way a read cut short for
+        // the renewal does, which its caller can tell from any other failure.
+        if session_refused && op.reports_refused_session_by_message() {
+            return encode_cancelled_workflow(op, CancelReason::SessionRefused);
+        }
         match op {
             PendingHttpOp::MintWsTicket { .. } => {
                 self.finish_mint_ws_ticket(host, response, effects);

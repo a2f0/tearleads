@@ -270,11 +270,7 @@ descendant containers and linked documents without republishing descendant
 container rows or document rows. To propagate those access changes on warm
 catch-up without full-tree re-listing, the Rust sync engine
 ([`packages/core`](../../packages/core/), `#3898`) implements the following
-rule (the legacy TypeScript client-SDK hydration path in
-[`packages/client-sdk`](../../packages/client-sdk/), being retired under
-`#3840`, is a known non-conforming client: it falls back to full root listings
-on `effectiveAccessLevel` changes and updates only `rootLaneMember` without
-deriving descendant container or document access):
+rule:
 
 - **`TLP-03-R15` (Paired unwatermarked root-membership sweep & local access
   derivation — Rust engine):**

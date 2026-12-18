@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 
 use crate::session_state::WasmEngineState;
+use crate::sync_http_slots::READ_MODEL_BUSY_MESSAGE;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{
     call_ok, call_raw, deliver_json, enroll_signing_device, first_http,
@@ -217,13 +218,17 @@ fn one_pass_at_a_time_reads_an_organization() {
         })
     };
     sync.call("remoteOrgWorkflow", &read_model("org-1"));
-    sync.refuse("remoteOrgWorkflow", &read_model("org-1"));
-    sync.call("remoteOrgWorkflow", &read_model("org-2"));
+    // The refusal names its cause, since the status goes on saying reads can start.
+    let refused = sync.refuse("remoteOrgWorkflow", &read_model("org-1"));
+    assert_eq!(refused, READ_MODEL_BUSY_MESSAGE);
+    let status = sync.call("remoteOrgWorkflow", &read_model("org-2"));
+    assert_eq!(status["canStartForegroundConcurrent"], true, "{status}");
 
     // The membership list is one read model too.
     let memberships = json!({ "operation": "listUserOrganizations" });
     sync.call("remoteOrgWorkflow", &memberships);
-    sync.refuse("remoteOrgWorkflow", &memberships);
+    let refused = sync.refuse("remoteOrgWorkflow", &memberships);
+    assert_eq!(refused, READ_MODEL_BUSY_MESSAGE);
 }
 
 #[test]
@@ -301,6 +306,12 @@ fn two_refusals_of_one_session_renew_it_once() {
     let first = sync.deliver(read, 401, &expired);
     assert_eq!(first["sessionStanding"], "renewing");
     assert_eq!(first["lastWorkflowResult"]["ok"], false);
+    // The refused read says so in the words of one cut short for the renewal,
+    // since its result has no error code for its caller to go by.
+    assert_eq!(
+        first["lastWorkflowResult"]["error"],
+        "the session is being renewed"
+    );
     assert!(!sends_http(&first), "renewal waits for the other request");
     let message = sync.refuse(
         "syncQueryContainerProjections",

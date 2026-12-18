@@ -10,11 +10,15 @@ test("uuidWatermarkPredicate matches pre-deploy text order across hex boundaries
   const parentId = crypto.randomUUID();
   const baseOrder = 900_000_000n;
   // Cover digit-to-hex transitions ('09...' < '0a...') and identical discovery_order ties.
+  // The leading groups decide the order. The last group is new on every run,
+  // because the database is shared with every other file in the process and a
+  // fixed primary key collides with any row another test left under it.
+  const suffix = crypto.randomUUID().slice(-12);
   const ids = [
-    "00000000-0000-4000-8000-000000000001",
-    "09ffffff-ffff-4fff-8fff-ffffffffffff",
-    "0a000000-0000-4000-8000-000000000000",
-    "ffffffff-ffff-4fff-8fff-ffffffffffff",
+    `00000000-0000-4000-8000-${suffix}`,
+    `09ffffff-ffff-4fff-8fff-${suffix}`,
+    `0a000000-0000-4000-8000-${suffix}`,
+    `ffffffff-ffff-4fff-8fff-${suffix}`,
   ];
   expect([...ids].sort(compareCanonicalStrings)).toEqual(ids);
 

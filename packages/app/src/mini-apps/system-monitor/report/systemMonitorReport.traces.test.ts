@@ -97,3 +97,21 @@ test("report retains WebSocket lifecycle and resync telemetry while omitting per
     "_Omitted 3 free-form log entries to protect decrypted customer data._",
   );
 });
+
+test("report retains allowlisted host-connection boundary traces and omits decorated ones", () => {
+  const report = reportLogs([
+    "HostConnection: event=suspended",
+    "HostConnection: event=resumed",
+    "HostConnection: event=path-changed",
+    "HostConnection: event=path-changed ssid=PrivateHomeWifi",
+    "HostConnection: event=unknown",
+  ]);
+
+  expect(report).toContain("HostConnection: event=suspended");
+  expect(report).toContain("HostConnection: event=resumed");
+  expect(report).toContain("HostConnection: event=path-changed");
+  expect(report).not.toContain("PrivateHomeWifi");
+  expect(report).toContain(
+    "_Omitted 2 free-form log entries to protect decrypted customer data._",
+  );
+});

@@ -48,7 +48,9 @@ CONSTANTS MaxEdits,
   \* Production requeues the durable debts on a store's first pass.
   RestoreOnStart,
   \* Production re-lists after every acknowledged connection.
-  RelistOnAcknowledge
+  RelistOnAcknowledge,
+  \* Production skips re-enqueuing metadata sync on hydrated empty containers.
+  SkipCleanEmptyMetadata
 
 ASSUME /\ MaxEdits \in Nat /\ MaxVoidEdits \in Nat /\ MaxTouches \in Nat
        /\ MaxRestarts \in Nat /\ MaxDisconnects \in Nat
@@ -59,6 +61,7 @@ ASSUME /\ MaxEdits \in Nat /\ MaxVoidEdits \in Nat /\ MaxTouches \in Nat
        /\ SettleResumedPull \in BOOLEAN
        /\ RestoreOnStart \in BOOLEAN
        /\ RelistOnAcknowledge \in BOOLEAN
+       /\ SkipCleanEmptyMetadata \in BOOLEAN
 
 VARIABLES
   remoteVer,     \* how many updates the server holds for the document
@@ -192,7 +195,7 @@ BeginListing ==
   /\ IF remoteVer + touches > watermark
        THEN /\ listing' = TRUE /\ listedOrder' = remoteVer + touches
             /\ listedVer' = remoteVer
-            /\ listBehind' = (remoteVer > Coverage)
+            /\ listBehind' = (remoteVer > Coverage \/ (~SkipCleanEmptyMetadata /\ remoteVer = 0))
             /\ listOwed' = FALSE /\ listPassed' = FALSE
        ELSE UNCHANGED listingVars
   /\ UNCHANGED <<remoteVer, voids, watermark, boundVars, up, connected,
@@ -307,6 +310,10 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 
 \* The cursor never counts an update the client has not processed.
 CursorWithinProcessed == cursorVer <= localVer
+
+\* A listing that returns an already-hydrated empty metadata document
+\* (remoteVer = 0) never owes a redundant metadata read.
+CleanEmptySkipsRead == ~(listing /\ listBehind /\ listedVer = 0)
 
 (***************************************************************************)
 (* While the client is behind, something still obliges a read: a durable  *)
