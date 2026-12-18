@@ -359,7 +359,7 @@ impl WasmSyncRuntime {
         }
         // Its result has no error code, so it ends the way a read cut short for
         // the renewal does, which its caller can tell from any other failure.
-        if session_refused && op.is_sync_read() {
+        if session_refused && op.reports_refused_session_by_message() {
             return encode_cancelled_workflow(op, CancelReason::SessionRefused);
         }
         match op {

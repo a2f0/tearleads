@@ -1,9 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import type {
-  EngineWasmSyncStatus,
-  EngineWasmSyncWorkflowResult,
-} from "@tearleads/core/engine-wasm";
-import type { EngineClient, EngineClientCommand } from "../engine";
 import {
   runEngineSyncStart,
   trackForegroundWork,
@@ -12,6 +7,7 @@ import {
   enqueueClientWorkflow,
   runEngineRemoteAuthWorkflow,
 } from "./engineRemoteWorkflow";
+import { fakeWorkflowEngine } from "./engineWorkflowFake.testUtils";
 
 const BUSY = new Error(
   "[sync_http_busy] another sync HTTP operation is already in flight",
@@ -22,98 +18,39 @@ const BUSY = new Error(
  * workflows are refused until `finishSync`.
  */
 function syncingEngine() {
-  const listeners = new Set<(status: EngineWasmSyncStatus) => void>();
-  const dispatched: string[] = [];
-  const active = new Map<number, string>();
   let syncing = true;
-  let nextId = 1;
-  // A finished sign-in's token stays in the engine until it is claimed.
-  let heldToken: string | null = null;
-
-  const status = (
-    extra: Partial<EngineWasmSyncStatus> = {},
-  ): EngineWasmSyncStatus =>
-    ({
-      activeForegroundWorkflowIds: [...active.keys()],
-      activeHttpRequestIds: [...active.keys()],
-      authenticated: true,
+  const fake = fakeWorkflowEngine({
+    describe: (active) => ({
       canStartExclusive: !syncing && active.size === 0,
       canStartForegroundConcurrent: true,
-      effects: [],
-      lastWorkflowResult: null,
-      lifecycle: "active",
       pendingHttpRequestId: syncing ? 0 : null,
-      ...extra,
-    }) as unknown as EngineWasmSyncStatus;
-  const emit = (next: EngineWasmSyncStatus) => {
-    for (const listener of [...listeners]) listener(next);
-  };
-  const settle = (operation: string) => {
-    for (const [requestId, name] of active) {
-      if (name !== operation) continue;
-      active.delete(requestId);
-      if (operation === "login") heldToken = "token-1";
-      const lastWorkflowResult = {
+    }),
+    refuses: (operation, active) =>
+      operation === "login" && (syncing || active.size > 0) ? BUSY : null,
+  });
+  return {
+    client: fake.client,
+    dispatched: fake.dispatched,
+    finishSync() {
+      syncing = false;
+      fake.emit();
+    },
+    replaceRuntime() {
+      fake.holdToken(null);
+    },
+    logOut() {
+      fake.cancelAll();
+      fake.emit({ authenticated: false, lifecycle: "logged_out" });
+    },
+    settle(operation: string) {
+      if (operation === "login") fake.holdToken("token-1");
+      fake.end(operation, {
         data: { operation },
         kind: "remoteAuthWorkflow",
         ok: true,
-        operation,
-        requestId,
         sensitiveResultAvailable: operation === "login",
-      } as unknown as EngineWasmSyncWorkflowResult;
-      emit(status({ lastWorkflowResult }));
-      return;
-    }
-    throw new Error(`no ${operation} in flight`);
-  };
-
-  const client = {
-    dispatch(command: EngineClientCommand) {
-      if (command.method === "takeRemoteWorkflowResult") {
-        const result = {
-          data: { token: heldToken },
-          found: heldToken !== null,
-        };
-        heldToken = null;
-        return Promise.resolve({ kind: "remoteWorkflowResult", result });
-      }
-      if (command.method !== "remoteAuthWorkflow") {
-        dispatched.push(command.method);
-        return Promise.resolve({ kind: "syncStatus", status: status() });
-      }
-      const { operation } = command.input;
-      dispatched.push(operation);
-      if (operation === "login" && (syncing || active.size > 0)) {
-        return Promise.reject(BUSY);
-      }
-      const requestId = nextId++;
-      active.set(requestId, operation);
-      const effects = [{ requestId, type: "sendHttp" }];
-      return Promise.resolve({
-        kind: "syncStatus",
-        status: status({ effects } as unknown as Partial<EngineWasmSyncStatus>),
       });
     },
-    onSyncStatus(listener: (next: EngineWasmSyncStatus) => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  } as unknown as EngineClient;
-  return {
-    client,
-    dispatched,
-    finishSync() {
-      syncing = false;
-      emit(status());
-    },
-    replaceRuntime() {
-      heldToken = null;
-    },
-    logOut() {
-      active.clear();
-      emit(status({ authenticated: false, lifecycle: "logged_out" }));
-    },
-    settle,
   };
 }
 

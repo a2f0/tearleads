@@ -8,8 +8,9 @@ export async function readEngineSyncStatus(
 }
 
 /**
- * Watches for any status in which no renewal is under way. A logout does not
- * end the wait early, since the caller ignores its result by then.
+ * Watches for any status in which no renewal is under way, until `waitMs` has
+ * passed or `signal` aborts. A logout is not looked for, since the caller
+ * ignores its result by then.
  */
 function watchForSettledRenewal(
   client: EngineClient,

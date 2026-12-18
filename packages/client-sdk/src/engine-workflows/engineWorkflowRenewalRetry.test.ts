@@ -3,13 +3,13 @@ import type {
   EngineWasmSyncStatus,
   EngineWasmSyncWorkflowResult,
 } from "@tearleads/core/engine-wasm";
-import type { EngineClient, EngineClientCommand } from "../engine";
 import {
   dispatchAndAwaitWorkflowResult,
   type EngineRemoteWorkflowOptions,
   runEngineRemoteAuthWorkflow,
   runSyncRead,
 } from "./engineRemoteWorkflow";
+import { fakeWorkflowEngine } from "./engineWorkflowFake.testUtils";
 
 type SessionStanding = NonNullable<EngineWasmSyncStatus["sessionStanding"]>;
 
@@ -31,87 +31,32 @@ const REFUSED = {
  * ends each one itself.
  */
 function renewingEngine() {
-  const listeners = new Set<(status: EngineWasmSyncStatus) => void>();
-  const dispatched: string[] = [];
-  const active = new Map<number, string>();
   let standing: SessionStanding = "renewing";
-  let nextId = 1;
-
-  const status = (
-    extra: Partial<EngineWasmSyncStatus> = {},
-  ): EngineWasmSyncStatus =>
-    ({
-      activeForegroundWorkflowIds: [...active.keys()],
-      activeHttpRequestIds: [...active.keys()],
-      authenticated: true,
+  const fake = fakeWorkflowEngine({
+    describe: () => ({
       canStartForegroundConcurrent: standing !== "renewing",
-      effects: [],
-      lastWorkflowResult: null,
-      lifecycle: "active",
-      pendingHttpRequestId: null,
       sessionStanding: standing,
-      ...extra,
-    }) as unknown as EngineWasmSyncStatus;
-  const emit = (next: EngineWasmSyncStatus) => {
-    for (const listener of [...listeners]) listener(next);
-  };
-  /** Ends the workflow of `operation` in flight with `result`. */
-  const end = (
-    operation: string,
-    result: Readonly<Record<string, unknown>>,
-  ) => {
-    for (const [requestId, name] of active) {
-      if (name !== operation) continue;
-      active.delete(requestId);
-      const lastWorkflowResult = {
-        operation,
-        requestId,
-        ...result,
-      } as unknown as EngineWasmSyncWorkflowResult;
-      emit(status({ lastWorkflowResult }));
-      return;
-    }
-    throw new Error(`no ${operation} in flight`);
-  };
-
-  const client = {
-    dispatch(command: EngineClientCommand) {
-      const operation =
-        command.method === "remoteAuthWorkflow"
-          ? command.input.operation
-          : command.method;
-      dispatched.push(operation);
-      if (command.method === "syncStatus") {
-        return Promise.resolve({ kind: "syncStatus", status: status() });
-      }
-      const requestId = nextId++;
-      active.set(requestId, operation);
-      const effects = [{ requestId, type: "sendHttp" }];
-      return Promise.resolve({
-        kind: "syncStatus",
-        status: status({ effects } as unknown as Partial<EngineWasmSyncStatus>),
-      });
-    },
-    onSyncStatus(listener: (next: EngineWasmSyncStatus) => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  } as unknown as EngineClient;
+    }),
+  });
   return {
-    client,
-    dispatched,
+    client: fake.client,
+    dispatched: fake.dispatched,
+    end: fake.end,
     /** Ends an auth workflow in failure. */
     fail(operation: string, failure: Readonly<Record<string, unknown>>) {
-      end(operation, { kind: "remoteAuthWorkflow", ok: false, ...failure });
+      fake.end(operation, {
+        kind: "remoteAuthWorkflow",
+        ok: false,
+        ...failure,
+      });
     },
-    end,
     /** Ends the renewal, leaving the session as `next`. */
     settleRenewal(next: SessionStanding) {
       standing = next;
-      emit(status());
+      fake.emit();
     },
     succeed(operation: string) {
-      end(operation, {
+      fake.end(operation, {
         data: { operation },
         kind: "remoteAuthWorkflow",
         ok: true,
