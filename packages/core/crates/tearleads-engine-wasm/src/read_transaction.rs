@@ -27,6 +27,11 @@ fn exec_plain<H: EngineHostCallbacks>(host: &H, sql: &str) -> Result<(), PortErr
 /// ([`EngineHostCallbacks::locks_per_statement`]) or when `BEGIN` fails, as
 /// it does inside a transaction that is already open: the command then runs
 /// as it would have, and the outer transaction is left alone.
+///
+/// It ends with `COMMIT`, not `ROLLBACK`: outside a transaction each
+/// statement of a command takes effect as it runs, so committing keeps what a
+/// command did exactly as it was, whatever the command.
+#[must_use = "the transaction ends when this is dropped; bind it for the command's reads"]
 pub(crate) struct ReadTransaction<'a, H: EngineHostCallbacks> {
     host: &'a H,
     open: bool,
