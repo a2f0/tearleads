@@ -306,6 +306,12 @@ fn two_refusals_of_one_session_renew_it_once() {
     let first = sync.deliver(read, 401, &expired);
     assert_eq!(first["sessionStanding"], "renewing");
     assert_eq!(first["lastWorkflowResult"]["ok"], false);
+    // The refused read says so in the words of one cut short for the renewal,
+    // since its result has no error code for its caller to go by.
+    assert_eq!(
+        first["lastWorkflowResult"]["error"],
+        "the session is being renewed"
+    );
     assert!(!sends_http(&first), "renewal waits for the other request");
     let message = sync.refuse(
         "syncQueryContainerProjections",

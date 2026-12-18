@@ -5,6 +5,7 @@ import type {
 } from "@tearleads/core/engine-wasm";
 import type { EngineClient, EngineClientCommand } from "../engine";
 import {
+  dispatchAndAwaitWorkflowResult,
   type EngineRemoteWorkflowOptions,
   runEngineRemoteAuthWorkflow,
   runSyncRead,
@@ -273,6 +274,30 @@ describe("a workflow that is not run again after a renewal", () => {
     engine.settleRenewal("usable");
     await Bun.sleep(5);
     expect(engine.dispatched).toEqual(["revokeSession"]);
+  });
+
+  test("a workflow whose answer arrives as its caller gives up", async () => {
+    const engine = renewingEngine();
+    engine.settleRenewal("usable");
+    const caller = new AbortController();
+    // Dispatched directly, since the policy wrapper above it races the abort.
+    const answered =
+      dispatchAndAwaitWorkflowResult<EngineWasmSyncWorkflowResult>({
+        client: engine.client,
+        command: {
+          input: { operation: "listSessions" },
+          method: "remoteAuthWorkflow",
+        },
+        match: (result): result is EngineWasmSyncWorkflowResult =>
+          result.kind === "remoteAuthWorkflow",
+        operationLabel: "listSessions",
+        signal: caller.signal,
+      });
+    await Bun.sleep(5);
+    engine.succeed("listSessions");
+    caller.abort();
+    expect((await answered).ok).toBe(true);
+    expect(engine.dispatched).toEqual(["listSessions"]);
   });
 
   test("a read that failed for another reason", async () => {

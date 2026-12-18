@@ -211,8 +211,10 @@ is told so (`... for the same read model`), because the status goes on saying
 that reads can start. The SDK then tries again only after a status in which a
 request has ended, or after 25 ms without one.
 
-A session renewal ends the reads it cuts short with `session_refresh_required`.
-The SDK runs such a read once more when the renewal leaves a usable session, as
+A session renewal ends the reads it cuts short, and the read whose refusal began
+it, with `session_refresh_required`. A sync read has no error code, so it ends
+with the message `the session is being renewed` instead. The SDK runs such a
+read once more when the renewal leaves a usable session, as
 long as the caller's timeout allows and nothing the read sent can have changed
 the server. It does not repeat an exclusive workflow, and it reports the failure
 at once when the session needs the host to sign in.
