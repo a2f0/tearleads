@@ -313,6 +313,8 @@ mod tests_slices;
 #[cfg(test)]
 mod tests_sync;
 #[cfg(test)]
+mod tests_sync_recovery_regression;
+#[cfg(test)]
 mod tests_sync_transport;
 #[cfg(test)]
 mod tests_sync_workflows;

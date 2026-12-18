@@ -168,6 +168,8 @@ impl WasmSyncRuntime {
         }
         if rt_effects.outcome == RealtimeOutcomeKind::InitialAcknowledged {
             let mut ack_storage = HostStoragePort::new(host);
+            let mut ack_rng = HostRng::new(host);
+            self.enqueue_durable_outbound_syncs(&mut ack_storage, &mut ack_rng, false);
             if std::mem::take(&mut self.pending_ack_discovery_recovery) {
                 self.enqueue_durable_discovery_syncs(&mut ack_storage);
             } else {
@@ -267,6 +269,11 @@ impl WasmSyncRuntime {
         }
         self.clear_adoption_retry_backoff();
         self.engine.scheduler_mut().retry_failed_lanes_first();
+        if self.executor.is_some() {
+            let mut storage = HostStoragePort::new(host);
+            let mut rng = HostRng::new(host);
+            self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, false);
+        }
         self.pump_effects(host, blob_encryption, &mut effects);
         (effects, None)
     }

@@ -126,6 +126,64 @@ theorem signed_out_workflow_never_waits_for_session
     repeat' split
     all_goals simp_all
 
+/-- Operations a foreground caller waits for (`foreground_workflow_id` is `some`). -/
+def SlotUse.isForeground (u : SlotUse) : Bool :=
+  match u.cls with
+  | .foregroundConcurrent | .foregroundExclusive => true
+  | _ => false
+
+/-- Subtracting foreground workflow count (`active_foreground_workflow_ids`) from
+total active HTTP count (`active_http_request_ids`) is positive iff at least one
+non-foreground operation (background pass, session renewal, or sign-out) is in
+flight. -/
+theorem non_foreground_count_positive_iff (active : List SlotUse) :
+    active.countP SlotUse.isForeground < active.length ↔
+      active.any (fun u => !u.isForeground) = true := by
+  induction active with
+  | nil => simp
+  | cons u us ih =>
+    have hLe : us.countP SlotUse.isForeground ≤ us.length := List.countP_le_length
+    cases hFg : u.isForeground
+    · simp only [List.countP_cons, List.length_cons, List.any_cons, hFg, Bool.not_false,
+        Bool.true_or, Bool.false_eq_true, ite_false, iff_true]
+      omega
+    · simp only [List.countP_cons, List.length_cons, List.any_cons, hFg, Bool.not_true,
+        Bool.false_or, ite_true]
+      constructor
+      · intro hLt
+        exact ih.mp (by omega)
+      · intro hAny
+        have := ih.mpr hAny
+        omega
+
+/-- Any in-flight background pass contributes to the non-foreground surplus over
+`active_foreground_workflow_ids`. -/
+theorem background_implies_non_foreground_count_positive
+    (active : List SlotUse)
+    (hBg : active.any SlotUse.isBackground = true) :
+    active.countP SlotUse.isForeground < active.length := by
+  rw [non_foreground_count_positive_iff, List.any_eq_true]
+  obtain ⟨u, hMem, hUBg⟩ := List.any_eq_true.mp hBg
+  refine ⟨u, hMem, ?_⟩
+  cases hCls : u.cls <;> simp_all [SlotUse.isBackground, SlotUse.isForeground]
+
+/-- When every active operation is a foreground workflow (for instance a
+concurrent read such as `syncDataUsage`), the non-foreground surplus is zero and
+no background pass is in flight. -/
+theorem foreground_only_zero_non_foreground_count
+    (active : List SlotUse)
+    (hFg : ∀ u ∈ active, u.isForeground = true) :
+    active.length - active.countP SlotUse.isForeground = 0 ∧
+    active.any SlotUse.isBackground = false := by
+  constructor
+  · have hEq : active.countP SlotUse.isForeground = active.length :=
+      List.countP_eq_length.mpr hFg
+    omega
+  · rw [List.any_eq_false]
+    intro u hMem
+    have hUFg := hFg u hMem
+    cases hCls : u.cls <;> simp_all [SlotUse.isBackground, SlotUse.isForeground]
+
 /-- info: 'Tearleads.Sync.local_only_ignores_slots' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms local_only_ignores_slots
@@ -149,5 +207,17 @@ theorem signed_out_workflow_never_waits_for_session
 /-- info: 'Tearleads.Sync.signed_out_workflow_never_waits_for_session' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms signed_out_workflow_never_waits_for_session
+
+/-- info: 'Tearleads.Sync.non_foreground_count_positive_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms non_foreground_count_positive_iff
+
+/-- info: 'Tearleads.Sync.background_implies_non_foreground_count_positive' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms background_implies_non_foreground_count_positive
+
+/-- info: 'Tearleads.Sync.foreground_only_zero_non_foreground_count' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms foreground_only_zero_non_foreground_count
 
 end Tearleads.Sync

@@ -36,7 +36,7 @@ local copy survive, and the store's first pass requeues the debt.
 | `WithholdCursor` | [`read_sendable_processed_cursor`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs) finding no cursor this client may send |
 | `Acknowledge` | [`RealtimeController.handle_containers_ack`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs) and [`transition_reconnect_refresh`](../../../packages/core/crates/tearleads-client/src/subsystems/containers.rs) (`ReconnectRefreshEvent.Acknowledged`) after the interest acknowledgement |
 | `BeginListing` | [`step_container_parent_lanes_batch`](../../../packages/core/crates/tearleads-engine/src/sync/containers.rs) and [`WasmSyncRuntime.refresh_root_lane`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_root_refresh_runtime.rs) listing the root lane and every held parent lane from their watermarks |
-| `OweListedRead` | [`is_container_metadata_caught_up`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs) in [`apply_parent_lane_items_in_tx`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs), [`request_container_metadata_revalidation`](../../../packages/core/crates/tearleads-client/src/repos/container_reconcile.rs), and [`SyncEngine.request_metadata_document_sync`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs) |
+| `OweListedRead` | [`is_container_metadata_caught_up`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs) in [`apply_parent_lane_items_in_tx`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs), [`WasmSyncRuntime.enqueue_hydrated_container_followups`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_root_refresh_runtime.rs) (skipping already-hydrated empty metadata documents whose `snapshot_end_version` is non-empty), [`request_container_metadata_revalidation`](../../../packages/core/crates/tearleads-client/src/repos/container_reconcile.rs), and [`SyncEngine.request_metadata_document_sync`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs) |
 | `AdvanceWatermark` | [`apply_parent_lane_page`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs) saving the page watermark with [`save_container_sync_watermark`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs) after its rows are applied |
 | `BeginRead` | [`WasmSyncRuntime.admit_metadata_document_sync`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_step_setup.rs) and [`WasmSyncRuntime.start_live_document_sync`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_step_lanes.rs) running [`DocumentSyncStepMachine`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc.rs) on the container-metadata lane |
 | `ResumeRead` | [`DrainPullPagesStep`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_pull.rs) and [`pull_and_apply_verified_doc_pages`](../../../packages/core/crates/tearleads-engine/src/seed/container_metadata_pull.rs) continuing multi-page metadata pulls up to an earlier pull's bound |
@@ -51,12 +51,14 @@ version, or a re-list that has seen the row behind and not yet owed its read.
 update the server holds. `DebtsSettle` requires that every owed read is
 eventually settled. `CursorWithinProcessed` checks that the cursor never counts
 an update the client has not processed, so covering a listing by the cursor's
-count never hides an edit. Weak fairness covers only the client's own steps
+count never hides an edit. `CleanEmptySkipsRead` checks that a listing returning
+an already-hydrated empty metadata document (`remoteVer = 0`) never owes a
+redundant metadata read. Weak fairness covers only the client's own steps
 (startup, the listing steps and the read) and the server's delivery of the
 interest acknowledgement; no step of another device is needed for the client to
 settle, and withholding the cursor is never forced.
 
-Six guards are parameters with registered negative controls:
+Seven guards are parameters with registered negative controls:
 
 - `OweBeforeWatermark = FALSE` advances the watermark past the row before owing
   the read. A crash in between leaves no evidence, violating
@@ -77,6 +79,10 @@ Six guards are parameters with registered negative controls:
 - `RelistOnAcknowledge = FALSE` drops the re-list after an acknowledged
   connection, so an edit whose hint was lost is never found, violating
   `Converges`.
+- `SkipCleanEmptyMetadata = FALSE` marks an already-hydrated empty metadata
+  document (`remoteVer = 0`, where `committed_version` stays `None` while
+  `snapshot_end_version` is populated) as behind on every listing touch,
+  violating `CleanEmptySkipsRead`.
 
 [`MetadataListingConvergence.cfg`](./MetadataListingConvergence.cfg) allows two
 peer edits, one other touch, one crash, one disconnect, one resumed pull and one

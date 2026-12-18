@@ -10,7 +10,7 @@ use tearleads_client::sync::http_slots::{
 };
 use tearleads_client::sync::workflow_policy::{WorkflowExecutionPolicy, admit_workflow};
 
-use crate::sync_effects::PendingHttpOp;
+use crate::sync_effects::{CancelledLiveSync, PendingHttpOp};
 pub(crate) use crate::sync_root_refresh::{
     RootListingRefreshEvent, RootListingRefreshState, transition_root_listing_refresh,
 };
@@ -390,24 +390,13 @@ impl WasmSyncDriverState {
     }
 
     /// Marks an in-flight `DocumentSync` or `AttachmentSync` operation as
-    /// cancelled when credentials are replaced mid-pass, returning
-    /// `(is_attachment, local_id, document_id)` so the lane can be cleanly
-    /// re-queued under the new executor.
-    pub(crate) fn cancel_inflight_live_sync(&mut self) -> Option<(bool, String, String)> {
-        for flight in &mut self.http_ops {
-            match &mut flight.op {
-                PendingHttpOp::DocumentSync(doc_op) => {
-                    doc_op.cancelled = true;
-                    return Some((false, doc_op.local_id.clone(), doc_op.document_id.clone()));
-                }
-                PendingHttpOp::AttachmentSync(att_op) => {
-                    att_op.cancelled = true;
-                    return Some((true, att_op.local_id.clone(), att_op.document_id.clone()));
-                }
-                _ => {}
-            }
-        }
-        None
+    /// cancelled when credentials are replaced mid-pass, returning the
+    /// lane-typed [`CancelledLiveSync`] target so it re-queues cleanly under
+    /// the new executor.
+    pub(crate) fn cancel_inflight_live_sync(&mut self) -> Option<CancelledLiveSync> {
+        self.http_ops
+            .iter_mut()
+            .find_map(|flight| flight.op.cancel_live_sync())
     }
 
     /// Marks an in-flight document pull or attachment-list workflow as cancelled
