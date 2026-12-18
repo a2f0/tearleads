@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "../src/apiSurface";
 import { loadCodebaseLinesHistory } from "../src/codebaseLines";
 import { loadEpochLedger } from "../src/epochs";
+import { loadOptionalReviewsSummary } from "../src/reviews";
 import { loadRustCoreBenchmarks } from "../src/rustCore";
 import { renderSite } from "../src/site";
 import { parseDeployEnvironment } from "../src/web";
@@ -49,19 +50,28 @@ function buildBrandImages(): void {
 export async function buildSite(): Promise<{
   readonly files: readonly string[];
 }> {
-  const { PUBLIC_ENVIRONMENT } = process.env;
+  const {
+    PUBLIC_ENVIRONMENT,
+    REVIEWS_SUMMARY_PATH,
+    REVIEWS_SUMMARY_MAX_AGE_HOURS,
+  } = process.env;
   const environment = parseDeployEnvironment(PUBLIC_ENVIRONMENT);
-  const [epochs, codebase, apiSurface, rustCore] = await Promise.all([
+  const [epochs, codebase, apiSurface, rustCore, reviews] = await Promise.all([
     loadEpochLedger(resultsDir),
     loadCodebaseLinesHistory(codebaseLinesPath),
     loadApiSurfaceHistory(apiSurfacePath),
     loadRustCoreBenchmarks(rustCoreBenchmarksPath),
+    loadOptionalReviewsSummary(
+      REVIEWS_SUMMARY_PATH,
+      REVIEWS_SUMMARY_MAX_AGE_HOURS,
+    ),
   ]);
   const rendered = renderSite({
     epochs,
     codebase,
     apiSurface,
     rustCore,
+    reviews,
     environment,
   });
 

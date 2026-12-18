@@ -23,7 +23,11 @@
       ]
     },
     "build": {
-      "env": ["PUBLIC_ENVIRONMENT"],
+      "env": [
+        "PUBLIC_ENVIRONMENT",
+        "REVIEWS_SUMMARY_PATH",
+        "REVIEWS_SUMMARY_MAX_AGE_HOURS"
+      ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/assets/brand/**",

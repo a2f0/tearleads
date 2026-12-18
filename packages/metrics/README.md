@@ -57,6 +57,13 @@ The static engineering, performance, and API surface metrics site at
   changes and rejects any day whose count disagrees. When a recorded day no
   longer matches HEAD's last commit for that date, it and every later day are
   measured again, since each day's changes depend on the day before.
+- **Agent reviews**: optional static tab rendered when `REVIEWS_SUMMARY_PATH`
+  points to the closed-schema `summary.json` generated outside Git by
+  `matrix`'s nightly `bun run reviews:report` job (defaulting during deploy to
+  `../matrix-artifacts/reviews/summary.json`). CI builds leave
+  `REVIEWS_SUMMARY_PATH` unset so they omit the tab cleanly.
+  `deployMetrics.sh` fails closed when the summary is missing or older than 36
+  hours (`REVIEWS_SUMMARY_MAX_AGE_HOURS`) unless `--without-reviews` is passed.
 
 The Codebase Lines tab's module filters (every module by default) redraw its
 totals and charts for the chosen modules. Below the per-module breakdown, a bar

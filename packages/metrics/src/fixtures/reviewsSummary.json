@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-18T12:00:00.000Z",
+  "newestEventAt": "2026-12-18T11:30:00.000Z",
+  "repositories": ["a2f0/agent-tool", "a2f0/tearleads"],
+  "agentToolVersionCoverage": {
+    "liveRuns": 10,
+    "liveWithVersion": 10,
+    "versions": {
+      "0.1.104": 10
+    }
+  },
+  "totals": {
+    "runs": 15,
+    "liveRuns": 10,
+    "backfillRuns": 5,
+    "reviewed": 12,
+    "blocking": 3,
+    "failed": 2,
+    "abandoned": 1,
+    "inProgress": 0,
+    "carried": 2,
+    "matchedPrs": 4,
+    "totalCostUsd": 2.45
+  },
+  "groups": [
+    {
+      "reviewer": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "runs": 10,
+      "liveRuns": 8,
+      "backfillRuns": 2,
+      "reviewed": 9,
+      "blocking": 2,
+      "failed": 1,
+      "abandoned": 0,
+      "p50DurationMs": 82000,
+      "p90DurationMs": 145000,
+      "maxDurationMs": 160000,
+      "durationCount": 8,
+      "totalCostUsd": 2.45
+    },
+    {
+      "reviewer": "agy",
+      "model": null,
+      "effort": "high",
+      "runs": 5,
+      "liveRuns": 2,
+      "backfillRuns": 3,
+      "reviewed": 3,
+      "blocking": 1,
+      "failed": 1,
+      "abandoned": 1,
+      "p50DurationMs": 120000,
+      "p90DurationMs": 150000,
+      "maxDurationMs": 150000,
+      "durationCount": 2,
+      "totalCostUsd": null
+    }
+  ],
+  "daily": [
+    {
+      "date": "2026-12-17",
+      "runs": 6,
+      "liveRuns": 3,
+      "backfillRuns": 3,
+      "reviewed": 5,
+      "blocking": 2,
+      "failed": 1,
+      "abandoned": 0
+    },
+    {
+      "date": "2026-12-18",
+      "runs": 9,
+      "liveRuns": 7,
+      "backfillRuns": 2,
+      "reviewed": 7,
+      "blocking": 1,
+      "failed": 1,
+      "abandoned": 1
+    }
+  ],
+  "failuresByReason": {
+    "timeout": 1,
+    "quota": 1
+  },
+  "blockingByRound": [
+    {
+      "round": 1,
+      "prs": 4,
+      "runs": 5,
+      "reviewed": 5,
+      "blockingRuns": 2,
+      "blockingPrs": 2
+    },
+    {
+      "round": 2,
+      "prs": 2,
+      "runs": 2,
+      "reviewed": 2,
+      "blockingRuns": 0,
+      "blockingPrs": 0
+    }
+  ],
+  "recentPrs": [
+    {
+      "repo": "a2f0/tearleads",
+      "number": 4077,
+      "url": "https://github.com/a2f0/tearleads/pull/4077",
+      "state": "MERGED",
+      "createdAt": "2026-12-18T09:00:00.000Z",
+      "mergedAt": "2026-12-18T11:30:00.000Z",
+      "rounds": 2,
+      "runs": 2,
+      "carried": 1,
+      "finalVerdict": "MINOR",
+      "reviewers": ["claude"],
+      "hasBackfill": false,
+      "lastReviewedAt": "2026-12-18T11:20:00.000Z"
+    },
+    {
+      "repo": "a2f0/agent-tool",
+      "number": 112,
+      "url": "https://github.com/a2f0/agent-tool/pull/112",
+      "state": "MERGED",
+      "createdAt": "2026-12-17T10:00:00.000Z",
+      "mergedAt": "2026-12-17T14:00:00.000Z",
+      "rounds": 1,
+      "runs": 1,
+      "carried": 0,
+      "finalVerdict": "SUGGESTION",
+      "reviewers": ["agy"],
+      "hasBackfill": true,
+      "lastReviewedAt": "2026-12-17T13:45:00.000Z"
+    }
+  ]
+}

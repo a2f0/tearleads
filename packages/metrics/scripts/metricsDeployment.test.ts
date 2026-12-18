@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { chmod, cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  utimes,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 
@@ -10,6 +18,7 @@ async function runMetricsScript(
   args: readonly string[] = [],
   failure = "",
   teardownAuthorization = "",
+  reviewsSummaryMode: "fresh" | "missing" | "stale" = "fresh",
 ) {
   const matrix = await realpath(
     await mkdtemp(resolve(tmpdir(), "tearleads-metrics-deploy-")),
@@ -23,6 +32,24 @@ async function runMetricsScript(
   }
 
   try {
+    if (reviewsSummaryMode !== "missing") {
+      const summaryPath = resolve(
+        matrix,
+        "matrix-artifacts/reviews/summary.json",
+      );
+      await mkdir(dirname(summaryPath), { recursive: true });
+      await Bun.write(
+        summaryPath,
+        JSON.stringify({
+          schemaVersion: 1,
+          generatedAt: new Date().toISOString(),
+        }),
+      );
+      if (reviewsSummaryMode === "stale") {
+        const old = new Date(Date.now() - 48 * 3_600_000);
+        await utimes(summaryPath, old, old);
+      }
+    }
     for (const path of [
       "packages/metrics/scripts/deployMetrics.sh",
       "packages/metrics/scripts/destroyMetrics.sh",
@@ -180,6 +207,40 @@ test("rejects unsupported deployMetrics arguments and prod direct destroy", asyn
   expect(refusedProdDestroy.exitCode).toBe(1);
   expect(refusedProdDestroy.stderr).toContain("cannot be destroyed");
   expect(refusedProdDestroy.calls).toEqual([]);
+});
+
+test("deployMetrics fails closed on missing or stale reviews summary unless --without-reviews is passed", async () => {
+  const missing = await runMetricsScript(
+    "scripts/deploy/deployProductionMetrics.sh",
+    ["--skip-terraform"],
+    "",
+    "",
+    "missing",
+  );
+  expect(missing.exitCode).toBe(1);
+  expect(missing.stderr).toContain("Reviews summary not found");
+  expect(missing.calls).toEqual([]);
+
+  const stale = await runMetricsScript(
+    "scripts/deploy/deployProductionMetrics.sh",
+    ["--skip-terraform"],
+    "",
+    "",
+    "stale",
+  );
+  expect(stale.exitCode).toBe(1);
+  expect(stale.stderr).toContain("is stale");
+  expect(stale.calls).toEqual([]);
+
+  const optOut = await runMetricsScript(
+    "scripts/deploy/deployProductionMetrics.sh",
+    ["--skip-terraform", "--without-reviews"],
+    "",
+    "",
+    "missing",
+  );
+  expect(optOut.exitCode, optOut.stderr).toBe(0);
+  expect(optOut.calls).toContain("bun|run build|production");
 });
 
 test("destroyMetrics enforces production teardown guard and tears down domain before Worker", async () => {
