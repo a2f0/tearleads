@@ -135,6 +135,8 @@ Terraform custom-domain stacks:
 ```sh
 scripts/deploy/deployStagingMetrics.sh
 scripts/deploy/deployProductionMetrics.sh
+# Deploy without the optional external agent-reviews summary:
+scripts/deploy/deployProductionMetrics.sh --without-reviews
 ```
 
 Production builds (`PUBLIC_ENVIRONMENT=production`) emit canonical URLs,

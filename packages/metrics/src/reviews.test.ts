@@ -41,11 +41,20 @@ describe("reviews summary loader and static view", () => {
         recentPrs: [
           {
             ...summary.recentPrs[0],
-            url: "https://evil.example/pr/1",
+            url: "https://github.com/a2f0/tearleads/pull/9999",
           },
         ],
       }),
     ).toThrow(/Invalid GitHub PR URL/);
+    expect(() =>
+      parseReviewsSummary({ ...summary, generatedAt: "Dec 18, 2026" }),
+    ).toThrow(/UTC ISO-8601/);
+    expect(() =>
+      parseReviewsSummary({
+        ...summary,
+        failuresByReason: { "arbitrary-unlisted-reason": 1 },
+      }),
+    ).toThrow(/Unexpected key/);
 
     expect(() =>
       assertReviewsSummaryFresh(
@@ -54,6 +63,13 @@ describe("reviews summary loader and static view", () => {
         Date.parse("2026-12-19T12:00:00.000Z"),
       ),
     ).not.toThrow();
+    expect(() =>
+      assertReviewsSummaryFresh(
+        summary,
+        36,
+        Date.parse("2026-12-18T11:00:00.000Z"),
+      ),
+    ).toThrow(/in the future/);
     expect(() =>
       assertReviewsSummaryFresh(
         summary,

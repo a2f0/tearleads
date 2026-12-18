@@ -24,60 +24,19 @@ REPO_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && 
 # shellcheck disable=SC1091
 source "$REPO_ROOT/terraform/scripts/common.sh"
 
-resolve_reviews_summary() {
-  if [[ -n "${REVIEWS_SUMMARY_PATH:-}" ]]; then
-    printf '%s\n' "$REVIEWS_SUMMARY_PATH"
-    return 0
-  fi
-  local candidate
-  for candidate in \
-    "$REPO_ROOT/../matrix-artifacts/reviews/summary.json" \
-    "$REPO_ROOT/../../matrix-artifacts/reviews/summary.json" \
-    "$REPO_ROOT/../../../matrix-artifacts/reviews/summary.json"; do
-    if [[ -f "$candidate" ]]; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-  done
-  return 1
-}
-
-file_mtime_epoch() {
-  local target="$1"
-  if stat -f %m "$target" >/dev/null 2>&1; then
-    stat -f %m "$target"
-  else
-    stat -c %Y "$target"
-  fi
-}
-
 if [[ "$WITHOUT_REVIEWS" == true ]]; then
-  unset REVIEWS_SUMMARY_PATH REVIEWS_SUMMARY_MAX_AGE_HOURS
+  unset REVIEWS_SUMMARY_PATH REVIEWS_SUMMARY_MAX_AGE_HOURS REVIEWS_SUMMARY_SHA256
 else
   MAX_AGE_HOURS="${REVIEWS_SUMMARY_MAX_AGE_HOURS:-36}"
-  if ! [[ "$MAX_AGE_HOURS" =~ ^[1-9][0-9]*$ ]]; then
-    echo "ERROR: REVIEWS_SUMMARY_MAX_AGE_HOURS must be a positive integer (got '$MAX_AGE_HOURS')." >&2
-    exit 1
-  fi
-  if ! SUMMARY_FILE="$(resolve_reviews_summary)"; then
-    echo "ERROR: Reviews summary not found. Run matrix 'bun run reviews:report' first, set REVIEWS_SUMMARY_PATH, or pass --without-reviews." >&2
-    exit 1
-  fi
-  if [[ ! -s "$SUMMARY_FILE" ]]; then
-    echo "ERROR: Reviews summary is missing or empty: $SUMMARY_FILE (pass --without-reviews to deploy without the Reviews tab)." >&2
-    exit 1
-  fi
-  NOW_EPOCH="$(date +%s)"
-  MTIME_EPOCH="$(file_mtime_epoch "$SUMMARY_FILE")"
-  AGE_SECONDS=$((NOW_EPOCH - MTIME_EPOCH))
-  MAX_AGE_SECONDS=$((MAX_AGE_HOURS * 3600))
-  if (( AGE_SECONDS > MAX_AGE_SECONDS )); then
-    AGE_HOURS=$((AGE_SECONDS / 3600))
-    echo "ERROR: Reviews summary '$SUMMARY_FILE' is stale (${AGE_HOURS}h old; max ${MAX_AGE_HOURS}h). Refresh with matrix 'bun run reviews:report' or pass --without-reviews." >&2
-    exit 1
+  SUMMARY_FILE="$("$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh" --print-path)"
+  if command -v shasum >/dev/null 2>&1; then
+    REVIEWS_SUMMARY_SHA256="$(shasum -a 256 "$SUMMARY_FILE" | awk '{print $1}')"
+  else
+    REVIEWS_SUMMARY_SHA256="$(sha256sum "$SUMMARY_FILE" | awk '{print $1}')"
   fi
   export REVIEWS_SUMMARY_PATH="$SUMMARY_FILE"
   export REVIEWS_SUMMARY_MAX_AGE_HOURS="$MAX_AGE_HOURS"
+  export REVIEWS_SUMMARY_SHA256
 fi
 
 load_secrets_env "$TIER"

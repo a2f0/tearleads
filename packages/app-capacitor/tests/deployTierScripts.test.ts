@@ -79,6 +79,37 @@ for (const fixture of fixtures) {
           resolve(dirname(fixture.sourceScript), "../lib/stepTimings.sh"),
           resolve(root, "scripts/lib/stepTimings.sh"),
         );
+        await cp(
+          resolve(dirname(fixture.sourceScript), "../lib/deployTier.sh"),
+          resolve(root, "scripts/lib/deployTier.sh"),
+        );
+        await chmod(resolve(root, "scripts/lib/deployTier.sh"), 0o755);
+        await mkdir(resolve(root, "packages/metrics/scripts"), {
+          recursive: true,
+        });
+        await cp(
+          resolve(
+            dirname(fixture.sourceScript),
+            "../../packages/metrics/scripts/checkReviewsSummary.sh",
+          ),
+          resolve(root, "packages/metrics/scripts/checkReviewsSummary.sh"),
+        );
+        await chmod(
+          resolve(root, "packages/metrics/scripts/checkReviewsSummary.sh"),
+          0o755,
+        );
+        const summaryPath = resolve(
+          matrix,
+          "matrix-artifacts/reviews/summary.json",
+        );
+        await mkdir(dirname(summaryPath), { recursive: true });
+        await Bun.write(
+          summaryPath,
+          JSON.stringify({
+            schemaVersion: 1,
+            generatedAt: new Date().toISOString(),
+          }),
+        );
         await chmod(script, 0o755);
         commitDeploymentFixture(matrix, "matrix");
         commitDeploymentFixture(root, fixture.name);
@@ -119,9 +150,44 @@ for (const fixture of fixtures) {
           `metrics|${flag ? "--skip-terraform" : ""}`,
         ]);
         if (!flag) {
+          // Missing reviews summary stops before workspace or any Terraform step.
+          await rm(summaryPath);
+          await rm(logPath);
+          const missingReviews = Bun.spawnSync([script], {
+            cwd: matrix,
+            env: {
+              PATH: environmentValue("PATH"),
+              DEPLOY_TIER_TEST_LOG: logPath,
+            },
+          });
+          expect(missingReviews.exitCode).toBe(1);
+          expect(missingReviews.stderr.toString()).toContain(
+            "Reviews summary not found",
+          );
+          expect(await Bun.file(logPath).exists()).toBe(false);
+
+          // --without-reviews bypasses preflight and forwards to the metrics step.
+          const withoutReviews = Bun.spawnSync(
+            [script, "--skip-terraform", "--without-reviews"],
+            {
+              cwd: matrix,
+              env: {
+                PATH: environmentValue("PATH"),
+                DEPLOY_TIER_TEST_LOG: logPath,
+              },
+            },
+          );
+          expect(
+            withoutReviews.exitCode,
+            withoutReviews.stderr.toString(),
+          ).toBe(0);
+          expect(
+            (await readFile(logPath, "utf8")).trim().split("\n"),
+          ).toContain("metrics|--skip-terraform --without-reviews");
+
           await rm(resolve(root, ".git"), { recursive: true });
           await rm(logPath);
-          const rejected = Bun.spawnSync([script], {
+          const rejected = Bun.spawnSync([script, "--without-reviews"], {
             cwd: matrix,
             env: {
               PATH: environmentValue("PATH"),

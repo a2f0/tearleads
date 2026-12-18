@@ -19,6 +19,7 @@ async function runMetricsScript(
   failure = "",
   teardownAuthorization = "",
   reviewsSummaryMode: "fresh" | "missing" | "stale" = "fresh",
+  extraEnv: Record<string, string> = {},
 ) {
   const matrix = await realpath(
     await mkdtemp(resolve(tmpdir(), "tearleads-metrics-deploy-")),
@@ -51,6 +52,7 @@ async function runMetricsScript(
       }
     }
     for (const path of [
+      "packages/metrics/scripts/checkReviewsSummary.sh",
       "packages/metrics/scripts/deployMetrics.sh",
       "packages/metrics/scripts/destroyMetrics.sh",
       "scripts/deploy/deployStagingMetrics.sh",
@@ -93,6 +95,7 @@ async function runMetricsScript(
         '[ "$CLOUDFLARE_API_TOKEN" = fixture-token ] || exit 11',
         '[ "$CLOUDFLARE_ACCOUNT_ID" = fixture-account ] || exit 12',
         'printf "bun|%s|%s\\n" "$*" "$PUBLIC_ENVIRONMENT" >> "$METRICS_TEST_LOG"',
+        'printf "%s\\n" "$REVIEWS_SUMMARY_PATH" > "$METRICS_REVIEWS_ENV_LOG"',
         'case "$METRICS_TEST_FAILURE:$*" in "build:run build"|"upload:run deploy:assets"*) exit 8 ;; esac',
       ].join("\n"),
     );
@@ -106,6 +109,7 @@ async function runMetricsScript(
     );
 
     const log = resolve(root, "calls.log");
+    const reviewsEnvLog = resolve(root, "reviews-env.log");
     const child = Bun.spawn(
       ["bash", `./checkouts/tearleads/${script}`, ...args],
       {
@@ -113,11 +117,13 @@ async function runMetricsScript(
         env: {
           PATH: `${root}/bin:/usr/bin:/bin`,
           METRICS_TEST_LOG: log,
+          METRICS_REVIEWS_ENV_LOG: reviewsEnvLog,
           METRICS_TEST_FAILURE: failure,
           TEARLEADS_TEARDOWN_TIER: teardownAuthorization,
           TF_VAR_cloudflare_api_token: "fixture-token",
           TF_VAR_cloudflare_account_id: "fixture-account",
           PUBLIC_ENVIRONMENT: "",
+          ...extraEnv,
         },
         stdout: "pipe",
         stderr: "pipe",
@@ -131,8 +137,11 @@ async function runMetricsScript(
     const calls = (await Bun.file(log).exists())
       ? (await Bun.file(log).text()).trim().replaceAll(root, "ROOT").split("\n")
       : [];
+    const seenReviewsSummaryPath = (await Bun.file(reviewsEnvLog).exists())
+      ? (await Bun.file(reviewsEnvLog).text()).trim()
+      : "";
     expect(stdout + stderr).not.toContain("fixture-token");
-    return { exitCode, stdout, stderr, calls };
+    return { exitCode, stdout, stderr, calls, seenReviewsSummaryPath, matrix };
   } finally {
     await rm(matrix, { recursive: true, force: true });
   }
@@ -238,9 +247,25 @@ test("deployMetrics fails closed on missing or stale reviews summary unless --wi
     "",
     "",
     "missing",
+    { REVIEWS_SUMMARY_PATH: "/tmp/should-be-cleared.json" },
   );
   expect(optOut.exitCode, optOut.stderr).toBe(0);
   expect(optOut.calls).toContain("bun|run build|production");
+  expect(optOut.seenReviewsSummaryPath).toBe("");
+
+  // Relative REVIEWS_SUMMARY_PATH is resolved to an absolute path before `cd packages/metrics`.
+  const relRun = await runMetricsScript(
+    "scripts/deploy/deployProductionMetrics.sh",
+    ["--skip-terraform"],
+    "",
+    "",
+    "fresh",
+    { REVIEWS_SUMMARY_PATH: "matrix-artifacts/reviews/summary.json" },
+  );
+  expect(relRun.exitCode, relRun.stderr).toBe(0);
+  expect(relRun.seenReviewsSummaryPath).toBe(
+    `${relRun.matrix}/matrix-artifacts/reviews/summary.json`,
+  );
 });
 
 test("destroyMetrics enforces production teardown guard and tears down domain before Worker", async () => {

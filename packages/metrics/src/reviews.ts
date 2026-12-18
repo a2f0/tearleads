@@ -37,8 +37,25 @@ const VERDICTS = new Set<string>([
   "BLOCKER",
 ]);
 const PR_STATES = new Set<string>(["OPEN", "MERGED", "CLOSED"]);
+const KNOWN_FAILURE_REASONS = new Set<string>([
+  "timeout",
+  "quota",
+  "auth",
+  "service-error",
+  "invalid-request",
+  "context-limit",
+  "output-limit",
+  "reviewer-unavailable",
+  "degenerate-output",
+  "interrupted",
+  "head-moved",
+  "reviewer-exit",
+  "internal",
+]);
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+const MAX_FUTURE_SKEW_HOURS = 5 / 60;
 
 function expectExactObject(
   value: unknown,
@@ -86,8 +103,12 @@ function expectNullableNonNegNumber(
 }
 
 function expectIso(value: unknown, label: string): string {
-  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) {
-    throw new Error(`Expected ISO timestamp for ${label}`);
+  if (
+    typeof value !== "string" ||
+    !ISO_UTC_PATTERN.test(value) ||
+    !Number.isFinite(Date.parse(value))
+  ) {
+    throw new Error(`Expected UTC ISO-8601 timestamp for ${label}`);
   }
   return value;
 }
@@ -99,6 +120,7 @@ function expectNullableIso(value: unknown, label: string): string | null {
 function expectCountMap(
   value: unknown,
   label: string,
+  allowedKeys?: ReadonlySet<string>,
 ): Readonly<Record<string, number>> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`Expected object map for ${label}`);
@@ -106,9 +128,33 @@ function expectCountMap(
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     if (!k.trim()) throw new Error(`Empty key in ${label}`);
+    if (allowedKeys && !allowedKeys.has(k)) {
+      throw new Error(`Unexpected key '${k}' in ${label}`);
+    }
     out[k] = expectNonNegInt(v, `${label}.${k}`);
   }
   return out;
+}
+
+function parseRunCounts(obj: Record<string, unknown>, label: string) {
+  const {
+    runs,
+    liveRuns,
+    backfillRuns,
+    reviewed,
+    blocking,
+    failed,
+    abandoned,
+  } = obj;
+  return {
+    runs: expectNonNegInt(runs, `${label}.runs`),
+    liveRuns: expectNonNegInt(liveRuns, `${label}.liveRuns`),
+    backfillRuns: expectNonNegInt(backfillRuns, `${label}.backfillRuns`),
+    reviewed: expectNonNegInt(reviewed, `${label}.reviewed`),
+    blocking: expectNonNegInt(blocking, `${label}.blocking`),
+    failed: expectNonNegInt(failed, `${label}.failed`),
+    abandoned: expectNonNegInt(abandoned, `${label}.abandoned`),
+  };
 }
 
 function parseGroup(raw: unknown, index: number): ReviewGroupSummary {
@@ -118,13 +164,6 @@ function parseGroup(raw: unknown, index: number): ReviewGroupSummary {
     reviewer,
     model,
     effort,
-    runs,
-    liveRuns,
-    backfillRuns,
-    reviewed,
-    blocking,
-    failed,
-    abandoned,
     p50DurationMs,
     p90DurationMs,
     maxDurationMs,
@@ -144,13 +183,7 @@ function parseGroup(raw: unknown, index: number): ReviewGroupSummary {
     reviewer: reviewer as ReviewerName,
     model,
     effort: effort as ReviewEffort,
-    runs: expectNonNegInt(runs, `${label}.runs`),
-    liveRuns: expectNonNegInt(liveRuns, `${label}.liveRuns`),
-    backfillRuns: expectNonNegInt(backfillRuns, `${label}.backfillRuns`),
-    reviewed: expectNonNegInt(reviewed, `${label}.reviewed`),
-    blocking: expectNonNegInt(blocking, `${label}.blocking`),
-    failed: expectNonNegInt(failed, `${label}.failed`),
-    abandoned: expectNonNegInt(abandoned, `${label}.abandoned`),
+    ...parseRunCounts(obj, label),
     p50DurationMs: expectNullableNonNegNumber(
       p50DurationMs,
       `${label}.p50DurationMs`,
@@ -173,29 +206,12 @@ function parseGroup(raw: unknown, index: number): ReviewGroupSummary {
 
 function parseDay(raw: unknown, index: number): ReviewDaySummary {
   const label = `daily[${index}]`;
-  const {
-    date,
-    runs,
-    liveRuns,
-    backfillRuns,
-    reviewed,
-    blocking,
-    failed,
-    abandoned,
-  } = expectExactObject(raw, DAY_KEYS, label);
+  const obj = expectExactObject(raw, DAY_KEYS, label);
+  const { date } = obj;
   if (typeof date !== "string" || !DATE_PATTERN.test(date)) {
     throw new Error(`Invalid YYYY-MM-DD date in ${label}`);
   }
-  return {
-    date,
-    runs: expectNonNegInt(runs, `${label}.runs`),
-    liveRuns: expectNonNegInt(liveRuns, `${label}.liveRuns`),
-    backfillRuns: expectNonNegInt(backfillRuns, `${label}.backfillRuns`),
-    reviewed: expectNonNegInt(reviewed, `${label}.reviewed`),
-    blocking: expectNonNegInt(blocking, `${label}.blocking`),
-    failed: expectNonNegInt(failed, `${label}.failed`),
-    abandoned: expectNonNegInt(abandoned, `${label}.abandoned`),
-  };
+  return { date, ...parseRunCounts(obj, label) };
 }
 
 function parseRound(raw: unknown, index: number): ReviewRoundBucket {
@@ -242,10 +258,7 @@ function parseRecentPr(raw: unknown, index: number): ReviewedPrSummary {
   }
   const number = expectNonNegInt(rawNumber, `${label}.number`);
   if (number < 1) throw new Error(`Invalid PR number in ${label}`);
-  if (
-    typeof url !== "string" ||
-    !url.startsWith(`https://github.com/${repo}/pull/`)
-  ) {
+  if (url !== `https://github.com/${repo}/pull/${number}`) {
     throw new Error(`Invalid GitHub PR URL in ${label}`);
   }
   if (typeof state !== "string" || !PR_STATES.has(state)) {
@@ -300,27 +313,10 @@ function parseCoverage(raw: unknown): AgentToolVersionCoverage {
 }
 
 function parseTotals(raw: unknown): ReviewTotals {
-  const {
-    runs,
-    liveRuns,
-    backfillRuns,
-    reviewed,
-    blocking,
-    failed,
-    abandoned,
-    inProgress,
-    carried,
-    matchedPrs,
-    totalCostUsd,
-  } = expectExactObject(raw, TOTALS_KEYS, "totals");
+  const obj = expectExactObject(raw, TOTALS_KEYS, "totals");
+  const { inProgress, carried, matchedPrs, totalCostUsd } = obj;
   return {
-    runs: expectNonNegInt(runs, "totals.runs"),
-    liveRuns: expectNonNegInt(liveRuns, "totals.liveRuns"),
-    backfillRuns: expectNonNegInt(backfillRuns, "totals.backfillRuns"),
-    reviewed: expectNonNegInt(reviewed, "totals.reviewed"),
-    blocking: expectNonNegInt(blocking, "totals.blocking"),
-    failed: expectNonNegInt(failed, "totals.failed"),
-    abandoned: expectNonNegInt(abandoned, "totals.abandoned"),
+    ...parseRunCounts(obj, "totals"),
     inProgress: expectNonNegInt(inProgress, "totals.inProgress"),
     carried: expectNonNegInt(carried, "totals.carried"),
     matchedPrs: expectNonNegInt(matchedPrs, "totals.matchedPrs"),
@@ -377,7 +373,11 @@ export function parseReviewsSummary(raw: unknown): ReviewsSummary {
     totals: parseTotals(totals),
     groups: groups.map((item, idx) => parseGroup(item, idx)),
     daily: daily.map((item, idx) => parseDay(item, idx)),
-    failuresByReason: expectCountMap(failuresByReason, "failuresByReason"),
+    failuresByReason: expectCountMap(
+      failuresByReason,
+      "failuresByReason",
+      KNOWN_FAILURE_REASONS,
+    ),
     blockingByRound: blockingByRound.map((item, idx) => parseRound(item, idx)),
     recentPrs: recentPrs.map((item, idx) => parseRecentPr(item, idx)),
   };
@@ -395,6 +395,11 @@ export function assertReviewsSummaryFresh(
     );
   }
   const ageHours = (nowMs - Date.parse(summary.generatedAt)) / 3_600_000;
+  if (ageHours < -MAX_FUTURE_SKEW_HOURS) {
+    throw new Error(
+      `Reviews summary generatedAt is in the future (${summary.generatedAt})`,
+    );
+  }
   if (ageHours > maxAgeHours) {
     throw new Error(
       `Reviews summary is stale (${ageHours.toFixed(1)}h old, generatedAt=${summary.generatedAt}, max ${maxAgeHours}h)`,

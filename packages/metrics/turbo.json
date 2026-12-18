@@ -26,7 +26,8 @@
       "env": [
         "PUBLIC_ENVIRONMENT",
         "REVIEWS_SUMMARY_PATH",
-        "REVIEWS_SUMMARY_MAX_AGE_HOURS"
+        "REVIEWS_SUMMARY_MAX_AGE_HOURS",
+        "REVIEWS_SUMMARY_SHA256"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",

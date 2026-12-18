@@ -21,7 +21,7 @@ export interface AgentToolVersionCoverage {
   readonly versions: Readonly<Record<string, number>>;
 }
 
-export interface ReviewTotals {
+export interface ReviewRunCounts {
   readonly runs: number;
   readonly liveRuns: number;
   readonly backfillRuns: number;
@@ -29,23 +29,19 @@ export interface ReviewTotals {
   readonly blocking: number;
   readonly failed: number;
   readonly abandoned: number;
+}
+
+export interface ReviewTotals extends ReviewRunCounts {
   readonly inProgress: number;
   readonly carried: number;
   readonly matchedPrs: number;
   readonly totalCostUsd: number | null;
 }
 
-export interface ReviewGroupSummary {
+export interface ReviewGroupSummary extends ReviewRunCounts {
   readonly reviewer: ReviewerName;
   readonly model: string | null;
   readonly effort: ReviewEffort;
-  readonly runs: number;
-  readonly liveRuns: number;
-  readonly backfillRuns: number;
-  readonly reviewed: number;
-  readonly blocking: number;
-  readonly failed: number;
-  readonly abandoned: number;
   readonly p50DurationMs: number | null;
   readonly p90DurationMs: number | null;
   readonly maxDurationMs: number | null;
@@ -53,15 +49,8 @@ export interface ReviewGroupSummary {
   readonly totalCostUsd: number | null;
 }
 
-export interface ReviewDaySummary {
+export interface ReviewDaySummary extends ReviewRunCounts {
   readonly date: string;
-  readonly runs: number;
-  readonly liveRuns: number;
-  readonly backfillRuns: number;
-  readonly reviewed: number;
-  readonly blocking: number;
-  readonly failed: number;
-  readonly abandoned: number;
 }
 
 export interface ReviewRoundBucket {
@@ -121,7 +110,7 @@ export const COVERAGE_KEYS: ReadonlySet<string> = new Set([
   "liveWithVersion",
   "versions",
 ]);
-export const TOTALS_KEYS: ReadonlySet<string> = new Set([
+const RUN_COUNT_KEYS = [
   "runs",
   "liveRuns",
   "backfillRuns",
@@ -129,6 +118,9 @@ export const TOTALS_KEYS: ReadonlySet<string> = new Set([
   "blocking",
   "failed",
   "abandoned",
+] as const;
+export const TOTALS_KEYS: ReadonlySet<string> = new Set([
+  ...RUN_COUNT_KEYS,
   "inProgress",
   "carried",
   "matchedPrs",
@@ -138,13 +130,7 @@ export const GROUP_KEYS: ReadonlySet<string> = new Set([
   "reviewer",
   "model",
   "effort",
-  "runs",
-  "liveRuns",
-  "backfillRuns",
-  "reviewed",
-  "blocking",
-  "failed",
-  "abandoned",
+  ...RUN_COUNT_KEYS,
   "p50DurationMs",
   "p90DurationMs",
   "maxDurationMs",
@@ -153,13 +139,7 @@ export const GROUP_KEYS: ReadonlySet<string> = new Set([
 ]);
 export const DAY_KEYS: ReadonlySet<string> = new Set([
   "date",
-  "runs",
-  "liveRuns",
-  "backfillRuns",
-  "reviewed",
-  "blocking",
-  "failed",
-  "abandoned",
+  ...RUN_COUNT_KEYS,
 ]);
 export const ROUND_KEYS: ReadonlySet<string> = new Set([
   "round",
