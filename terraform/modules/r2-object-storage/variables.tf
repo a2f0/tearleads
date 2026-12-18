@@ -19,3 +19,8 @@ variable "public_domain" {
   })
   default = null
 }
+variable "create_read_token" {
+  description = "Create a second bucket-scoped read-only R2 token for consumers such as metric aggregators"
+  type        = bool
+  default     = false
+}

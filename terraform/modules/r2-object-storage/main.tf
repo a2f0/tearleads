@@ -31,6 +31,20 @@ resource "cloudflare_account_token" "objects" {
   }]
 }
 
+resource "cloudflare_account_token" "read_objects" {
+  count      = var.create_read_token ? 1 : 0
+  account_id = var.account_id
+  name       = "${var.bucket_name}-reader"
+  policies = [{
+    effect = "allow"
+    # Workers R2 Storage Bucket Item Read: read-only object access, no writes or bucket administration.
+    permission_groups = [{ id = "6a018a9f2fc74eb6b293b0c548f38b39" }]
+    resources = jsonencode({
+      "com.cloudflare.edge.r2.bucket.${var.account_id}_default_${var.bucket_name}" = "*"
+    })
+  }]
+}
+
 resource "cloudflare_r2_custom_domain" "downloads" {
   count       = var.public_domain == null ? 0 : 1
   account_id  = var.account_id

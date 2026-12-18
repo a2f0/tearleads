@@ -11,9 +11,11 @@ run "private_blobs" {
     condition = (
       !cloudflare_r2_managed_domain.storage.enabled &&
       length(cloudflare_r2_custom_domain.downloads) == 0 &&
-      output.download_base_url == null
+      length(cloudflare_account_token.read_objects) == 0 &&
+      output.download_base_url == null &&
+      output.read_connection == null
     )
-    error_message = "Application blobs must have no public domain."
+    error_message = "Application blobs must have no public domain or extra read token by default."
   }
   assert {
     condition = (
@@ -74,5 +76,50 @@ run "signed_blob_transfer_cors" {
       length(cloudflare_r2_custom_domain.downloads) == 0
     )
     error_message = "Browser blob transfers require GET/PUT CORS without making the bucket public."
+  }
+}
+
+run "private_bucket_with_read_token" {
+  command = plan
+  variables {
+    bucket_name       = "tearleads-reviews-prod"
+    create_read_token = true
+  }
+  assert {
+    condition = (
+      !cloudflare_r2_managed_domain.storage.enabled &&
+      length(cloudflare_r2_custom_domain.downloads) == 0 &&
+      length(cloudflare_r2_bucket_cors.downloads) == 0 &&
+      output.download_base_url == null
+    )
+    error_message = "Private review storage must have no public domain, managed domain, or CORS policy."
+  }
+  assert {
+    condition = (
+      length(cloudflare_account_token.read_objects) == 1 &&
+      cloudflare_account_token.read_objects[0].policies[0].effect == "allow" &&
+      length(cloudflare_account_token.read_objects[0].policies[0].permission_groups) == 1 &&
+      cloudflare_account_token.read_objects[0].policies[0].permission_groups[0].id == "6a018a9f2fc74eb6b293b0c548f38b39" &&
+      jsondecode(cloudflare_account_token.read_objects[0].policies[0].resources) == {
+        "com.cloudflare.edge.r2.bucket.11111111111111111111111111111111_default_tearleads-reviews-prod" = "*"
+      }
+    )
+    error_message = "Read token must hold read-only R2 item permission scoped strictly to this bucket."
+  }
+}
+
+run "private_bucket_distinct_token_outputs" {
+  command = apply
+  variables {
+    bucket_name       = "tearleads-reviews-prod"
+    create_read_token = true
+  }
+  assert {
+    condition = (
+      output.connection.access_key_id == cloudflare_account_token.objects.id &&
+      output.read_connection.access_key_id == cloudflare_account_token.read_objects[0].id &&
+      output.connection.access_key_id != output.read_connection.access_key_id
+    )
+    error_message = "Write and read connection outputs must wire to their own distinct account tokens."
   }
 }

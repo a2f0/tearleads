@@ -1,16 +1,18 @@
 # Cloudflare R2 object storage
 
-The environment stacks own four independent buckets:
+The environment stacks own independent buckets:
 
-| Tier | Private blobs | Public desktop downloads |
-| --- | --- | --- |
-| Production | `tearleads-blobs-prod` | `tearleads-downloads-prod` |
-| Staging | `tearleads-blobs-staging` | `tearleads-downloads-staging` |
+| Tier | Private blobs | Public desktop downloads | Private review ledger |
+| --- | --- | --- | --- |
+| Production | `tearleads-blobs-prod` | `tearleads-downloads-prod` | `tearleads-reviews-prod` |
+| Staging | `tearleads-blobs-staging` | `tearleads-downloads-staging` | — |
 
 This module disables the `r2.dev` endpoint, aborts incomplete multipart uploads
-after seven days, and creates one account token scoped to object access in its
-bucket. Only downloads receive a custom domain: `downloads.tearleads.com` or
-`downloads-staging.tearleads.com`. Application blobs have no public endpoint.
+after seven days, and creates one account token scoped to object write access in
+its bucket (plus an optional second read-only token when `create_read_token =
+true`, used by `tearleads-reviews-prod`). Only downloads receive a custom
+domain: `downloads.tearleads.com` or `downloads-staging.tearleads.com`.
+Application blobs have no public endpoint.
 Production roots retain `prevent_destroy`; R2 requires empty buckets before
 deletion in either tier. Terraform state lives in the separate
 `tearleads-terraform-state` bucket, which no stack manages.
@@ -27,14 +29,16 @@ clients. Callers that omit `download_cors_origins` get no CORS rule.
 The Terraform token needs Workers R2 Storage Write, Account API Tokens Write,
 and zone read access for the download domains. Runtime tokens cannot administer
 buckets or access another bucket. Terraform stores their sensitive values in
-the backend; never print `api_storage` or `release_storage` outputs to logs.
+the backend; never print `api_storage`, `release_storage`,
+`uploader_connection`, or `reader_connection` outputs to logs.
 
 ## Provision and deploy
 
 Use
-[`terraform/scripts/run-storage-stack.sh`](../../scripts/run-storage-stack.sh)
-and [`run-downloads-stack.sh`](../../scripts/run-downloads-stack.sh) with
-`staging` or `prod`, inspect `plan -out=<private-plan>`, then apply that plan.
+[`terraform/scripts/run-storage-stack.sh`](../../scripts/run-storage-stack.sh),
+[`run-downloads-stack.sh`](../../scripts/run-downloads-stack.sh), and
+[`run-reviews-stack.sh`](../../scripts/run-reviews-stack.sh) (production-only,
+applied by hand), inspect `plan -out=<private-plan>`, then apply that plan.
 The API deployment takes bucket, endpoint, region, and credentials from
 `api_storage`. Desktop publication reads `release_storage` immediately before
 uploading. The `BLOB_OBJECT_STORE=s3` setting names R2's supported wire
