@@ -2,8 +2,8 @@
  * Boots the real `@tearleads/api` Hono + PGlite + WebSocket `RealtimeGateway`
  * server on an ephemeral loopback port, provisions fresh test identities
  * (Alice with 2 enrolled devices and Bob in Alice's organization), runs the
- * `tearleads-host` live-API parity Rust integration suite, and tears down
- * the server and temporary credentials cleanly on exit.
+ * `tearleads-native`, `tearleads-host`, `tearleads-cli`, and TypeScript
+ * Protobuf live-API conformance/parity suites, and tears down cleanly on exit.
  */
 
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -53,6 +53,13 @@ async function prepareWorkspaceDependencies(): Promise<void> {
       "build @tearleads/core",
     );
   }
+  // Always ensure packages/core/pkg/native/<lib> is up to date (incremental
+  // cargo build is a fast no-op when fresh) so TS conformance never runs
+  // against a stale or missing native library.
+  await runCheckedCommand(
+    ["bun", "run", "--cwd", "packages/core", "build:native"],
+    "build tearleads-native shared library",
+  );
   // Always ensure sqlite3mc wasm (SHA-256 cached) and rebuild @tearleads/client-sdk
   // fresh so packages/api never silently runs against stale SDK dist output.
   await runCheckedCommand(
@@ -196,6 +203,66 @@ function spawnCargoLiveApiTests(
   );
 }
 
+function spawnTsLiveApiConformance(
+  apiOrigin: string,
+  provisionFile: string,
+): Bun.Subprocess<"ignore", "inherit", "inherit"> {
+  return Bun.spawn(
+    ["bun", "test", "packages/core/src/protoLiveApiConformance.test.ts"],
+    {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        TEARLEADS_LIVE_API_ORIGIN: apiOrigin,
+        TEARLEADS_LIVE_API_PROVISION_FILE: provisionFile,
+      },
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+    },
+  );
+}
+
+async function runLiveApiSuites(
+  apiOrigin: string,
+  provisionFile: string,
+  extraArgs: string[],
+  onSpawn: (proc: Bun.Subprocess<"ignore", "inherit", "inherit">) => void,
+): Promise<number> {
+  const suites: readonly [string, "--test" | "--bin", string][] = [
+    ["tearleads-native", "--test", "conformance_live_api"],
+    ["tearleads-host", "--test", "live_api_parity"],
+    ["tearleads-cli", "--test", "live_api_cli"],
+    ["tearleads-cli", "--bin", "tearleads"],
+  ];
+  for (const [pkg, targetFlag, testTarget] of suites) {
+    const proc = spawnCargoLiveApiTests(
+      pkg,
+      targetFlag,
+      testTarget,
+      apiOrigin,
+      provisionFile,
+      extraArgs,
+    );
+    onSpawn(proc);
+    const exitCode = await proc.exited;
+    if (exitCode !== 0) return exitCode;
+    if (proc.signalCode !== null) return 1;
+  }
+  if (extraArgs.length === 0) {
+    const tsProc = spawnTsLiveApiConformance(apiOrigin, provisionFile);
+    onSpawn(tsProc);
+    const exitCode = await tsProc.exited;
+    if (exitCode !== 0) return exitCode;
+    if (tsProc.signalCode !== null) return 1;
+  } else {
+    console.log(
+      "Skipping TS protoLiveApiConformance.test.ts because Cargo test filter arguments were provided.",
+    );
+  }
+  return 0;
+}
+
 async function main(): Promise<void> {
   await prepareWorkspaceDependencies();
   const tempRoot = mkdtempSync(join(tmpdir(), "tearleads-rust-live-api-"));
@@ -245,32 +312,14 @@ async function main(): Promise<void> {
     // Keep draining stdout so the server never stalls on a full OS pipe buffer.
     drainPromise = drainReaderInBackground(stdoutReader);
 
-    const suites: readonly [string, "--test" | "--bin", string][] = [
-      ["tearleads-host", "--test", "live_api_parity"],
-      ["tearleads-cli", "--test", "live_api_cli"],
-      ["tearleads-cli", "--bin", "tearleads"],
-    ];
-    let finalExitCode = 0;
-    for (const [pkg, targetFlag, testTarget] of suites) {
-      cargoProc = spawnCargoLiveApiTests(
-        pkg,
-        targetFlag,
-        testTarget,
-        apiOrigin,
-        provisionFile,
-        process.argv.slice(2),
-      );
-      const exitCode = await cargoProc.exited;
-      if (exitCode !== 0) {
-        finalExitCode = exitCode;
-        break;
-      }
-      if (cargoProc.signalCode !== null) {
-        finalExitCode = 1;
-        break;
-      }
-    }
-    process.exitCode = finalExitCode;
+    process.exitCode = await runLiveApiSuites(
+      apiOrigin,
+      provisionFile,
+      process.argv.slice(2),
+      (proc) => {
+        cargoProc = proc;
+      },
+    );
   } finally {
     process.off("SIGINT", forwardSignal);
     process.off("SIGTERM", forwardSignal);

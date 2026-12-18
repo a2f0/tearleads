@@ -23,7 +23,9 @@ exclusively inside Rust.
 
 Every `tearleads_native_*` symbol in
 [`tearleads_native.h`](../../packages/core/include/tearleads_native.h) obeys
-four rules:
+these rules (status and JSON error envelopes apply to calls returning `int32_t`
+with output-buffer parameters; `tearleads_native_abi_version`,
+`tearleads_native_free`, and `*_close` do not write JSON envelopes):
 
 1. **ABI version check**: Call `tearleads_native_abi_version()` on load and
    refuse libraries whose version differs from `TEARLEADS_NATIVE_ABI_VERSION`
@@ -119,7 +121,7 @@ Every stateless and stateful RPC uses the envelope defined in
 | `ERROR_CODE_INTERNAL` | `3` | Unexpected storage, cryptographic, or runtime failure |
 | `ERROR_CODE_UNIMPLEMENTED` | `4` | Unknown RPC method or commercial billing RPC invoked on an OSS build |
 | `ERROR_CODE_NOT_FOUND` | `5` | Target container, document, session, or blob does not exist |
-| `ERROR_CODE_RESOURCE_EXHAUSTED` | `6` | Hard limit exceeded (e.g., attachment recovery batch cap or backup ceiling) |
+| `ERROR_CODE_RESOURCE_EXHAUSTED` | `6` | Hard limit exceeded (e.g., blob/backup byte ceiling, `backup_session_limit`, VFS `TooLarge`, or ViewModel `CapacityExceeded`) |
 
 **Buffer isolation rule**: Decoders MUST ignore unknown fields
 (`readUnknownFields: false` in TypeScript) and copy decoded `bytes` fields onto
@@ -207,9 +209,10 @@ Commercial billing and RevenueCat/Stripe remote workflows live exclusively in:
     for `stripe`, `revenuecat`, or `billing`.
   - `bun run --cwd packages/core check:oss-proto`
     ([`checkOssProto.ts`](../../packages/core/scripts/checkOssProto.ts))
-    verifies `generate:proto:oss` emits zero billing strings and that the OSS
-    TypeScript core surface compiles cleanly under strict
-    `exactOptionalPropertyTypes`.
+    runs `buf generate --exclude-path` into a scratch directory, verifies zero
+    billing strings and byte equality against committed OSS generated files,
+    and compiles the OSS TypeScript core surface under `@tsconfig/strictest`
+    (including `exactOptionalPropertyTypes`).
 
 ## 5. Sans-I/O sync driver and the 7 `HostEffect` rules
 
@@ -227,7 +230,7 @@ The host executes each effect asynchronously and delivers results back via
 
 | `HostEffect` | Host action | Feedback RPC | Required invariants |
 | --- | --- | --- | --- |
-| `send_http` (`SendHttpEffect`) | Execute HTTP request (`method`, `url`, `headers`, optional raw `body` bytes) | `SyncDeliverHttpResponse` or `SyncDeliverHttpError` with matching `request_id` | Preserve raw response body bytes, status code, and headers verbatim; refuse sending Bearer auth off the configured `api_origin`; never silently retry non-idempotent requests; report failures via `SyncDeliverHttpError` setting `response_rejected = true` when the host refused a received response (e.g., size limit) and `false` for transport failures |
+| `send_http` (`SendHttpEffect`) | Execute HTTP request (`method`, `url`, `headers`, optional raw `body` bytes) | `SyncDeliverHttpResponse` or `SyncDeliverHttpError` with matching `request_id` | Preserve raw response body bytes, status code, and headers verbatim; refuse sending Bearer auth off the configured `api_origin` as defense in depth (enforced by [`NativeHttpPort`](../../packages/core/crates/tearleads-host/src/http_port.rs) alongside engine-built same-origin URLs); never silently retry non-idempotent requests; report failures via `SyncDeliverHttpError` setting `response_rejected = true` when the host refused a received response (e.g., size limit) and `false` for transport failures |
 | `connect_web_socket` (`ConnectWebSocketEffect`) | Open WebSocket to `url` (contains single-use ticket, `[(zeroize) = true]`) | `SyncOnWsOpen`, `SyncOnWsFrame`, `SyncOnWsClose` | Never log the ticket URL; close any superseded socket before opening the replacement |
 | `send_web_socket` (`SendWebSocketEffect`) | Transmit text or binary frame on the active WebSocket | `SyncOnWsClose` if send fails | Preserve exact text/binary frame type |
 | `close_web_socket` (`CloseWebSocketEffect`) | Close active WebSocket with optional `code` and `reason` | `SyncOnWsClose` once closed | Idempotent if already closed |
@@ -298,9 +301,9 @@ fields as opaque JSON without mutating key names or schema structure:
   `container_mutations_json`, `known_current_state_json`,
   `external_authority_json`): carry both `[(require_well_formed) = true]` and
   `[(zeroize) = true]`.
-- **Workflow result payload** (`data_json` in
-  `TakeRemoteWorkflowResultResponse` and `SyncWorkflowResult`): carries
-  `[(zeroize) = true]`.
+- **Workflow result payload** (`data_json` on `TakeRemoteWorkflowResultResponse`
+  and `RemoteWorkflowResult`, the `remote_workflow` arm of
+  `SyncWorkflowResult`): carries `[(zeroize) = true]`.
 - **Server-returned response fields** (`content_key_bundles_json`,
   `updates_json`, `proof_json`, `ContainerProjectionEntry.projection_json`,
   `metadata_document_json`, `attachments_json`): carry neither field option
@@ -332,10 +335,19 @@ fields as opaque JSON without mutating key names or schema structure:
    `send_web_socket`, `close_web_socket`, `schedule_timer`, `cancel_timer`,
    `invalidate_slices`) respecting `workflow-policies.json` and `sync_http_busy`
    retries.
-5. **Pass offline, OSS, and live-API verification**: verify offline engine
-   lifecycle, CRUD, sessions, slices, VFS, `.tbu` backup round trip, and OSS
-   `UNIMPLEMENTED` checks alongside the existing repo gates
-   (`bun run --cwd packages/core test:ts`,
-   `bun run --cwd packages/core check:oss-billing`,
-   `bun run --cwd packages/core check:oss-proto`, and
-   `bun run test:rust-live-api`).
+5. **Pass offline, OSS, and live-API black-box conformance suites**:
+   - Rust C ABI v6 offline conformance (default + `--no-default-features` OSS
+     builds):
+     [`conformance_offline.rs`](../../packages/core/crates/tearleads-native/tests/conformance_offline.rs)
+     and
+     [`backup.rs`](../../packages/core/crates/tearleads-native/tests/conformance-helpers/backup.rs)
+     (also exercised by `bun run --cwd packages/core check:oss-billing`).
+   - TypeScript/Bun WASM ↔ Native Protobuf parity conformance:
+     [`protoConformance.test.ts`](../../packages/core/src/protoConformance.test.ts)
+     (`bun run --cwd packages/core test:ts`).
+   - Live-API 7-effect black-box conformance (Rust C ABI + TypeScript
+     `NativeEngineHost` against `@tearleads/api`):
+     [`conformance_live_api.rs`](../../packages/core/crates/tearleads-native/tests/conformance_live_api.rs)
+     and
+     [`protoLiveApiConformance.test.ts`](../../packages/core/src/protoLiveApiConformance.test.ts)
+     via `bun run test:rust-live-api`.

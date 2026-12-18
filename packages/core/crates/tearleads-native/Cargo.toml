@@ -48,6 +48,8 @@ serde_json.workspace = true
 
 [dev-dependencies]
 tearleads-proto = { path = "../tearleads-proto", default-features = false }
+tungstenite.workspace = true
+ureq.workspace = true
 
 # Mirrors `[workspace.lints]` except `unsafe_code = "deny"` (instead of
 # `"forbid"`) so C ABI exports stay isolated to documented `#[allow(unsafe_code)]`

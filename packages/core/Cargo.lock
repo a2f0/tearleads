@@ -2521,6 +2521,8 @@ dependencies = [
  "tearleads-ffi",
  "tearleads-proto",
  "tearleads-sqlite",
+ "tungstenite",
+ "ureq",
  "windows-sys",
  "zeroize",
 ]
