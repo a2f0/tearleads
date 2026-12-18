@@ -214,13 +214,15 @@ const baseConfig = {
       project: ["src/**/*.ts", "tests/**/*.ts"],
     },
     "packages/core": {
-      // scripts/emitInlineWasm.ts is invoked by scripts/buildWasm.sh, and
-      // scripts/libfuzzerCorpus.ts by scripts/runLibfuzzer.sh.
+      // scripts/emitInlineWasm.ts is invoked by scripts/buildWasm.sh,
+      // scripts/libfuzzerCorpus.ts by scripts/runLibfuzzer.sh, and
+      // scripts/wasmFunctionOrder.ts by scripts/buildEngineWasm.sh.
       entry: [
         "src/**/*.test.ts",
         "scripts/**/*.test.ts",
         "scripts/emitInlineWasm.ts",
         "scripts/libfuzzerCorpus.ts",
+        "scripts/wasmFunctionOrder.ts",
       ],
       project: ["src/**/*.ts", "scripts/**/*.ts"],
       ignore: ["src/generated/**"],

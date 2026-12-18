@@ -7,23 +7,12 @@ import {
   diffWasmSizeReports,
   inspectWasmBinary,
 } from "./wasmBinaryInspect";
+import { encodeVarUint32 } from "./wasmSectionReader";
 import { parseProfileWasmArgs } from "./wasmSizeCliArgs";
 import {
   formatWasmSizeTextReport,
   parseWasmBaselineReport,
 } from "./wasmSizeReportFormat";
-
-function encodeVarUint32(value: number): number[] {
-  const out: number[] = [];
-  let remaining = value >>> 0;
-  do {
-    let byte = remaining & 0x7f;
-    remaining >>>= 7;
-    if (remaining !== 0) byte |= 0x80;
-    out.push(byte);
-  } while (remaining !== 0);
-  return out;
-}
 
 function encodeString(value: string): number[] {
   const bytes = Array.from(new TextEncoder().encode(value));
@@ -240,13 +229,13 @@ describe("wasmBinaryInspect", () => {
     const report = inspectWasmBinary(wasm, {
       budgetGzipBytes: DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES,
     });
-    expect(report.budgetGzipBytes).toBe(2_458_500);
+    expect(report.budgetGzipBytes).toBe(2_408_000);
     const text = formatWasmSizeTextReport(
       report,
       "pkg/engine/tearleads_engine_wasm.wasm",
     );
     expect(text).toContain("tearleads_engine_wasm.wasm");
-    expect(text).toContain("2,458,500 B");
+    expect(text).toContain("2,408,000 B");
     const parsed = parseWasmBaselineReport(
       JSON.stringify({ report }),
       "baseline.json",

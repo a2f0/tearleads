@@ -39,9 +39,13 @@ if ! command -v wasm-opt >/dev/null 2>&1; then
   echo "error: wasm-opt (binaryen) is required to build tearleads-engine-wasm" >&2
   exit 1
 fi
-# Group functions by Rust crate/module name prefix rather than call-graph order:
-# adjacent monomorphizations share instructions inside gzip's 32 KiB window
-# (~86 KiB gzip savings on tearleads_engine_wasm.wasm).
+# Lay functions out by name rather than call-graph order: adjacent
+# monomorphizations share instructions inside gzip's 32 KiB window (~86 KiB
+# gzip savings on tearleads_engine_wasm.wasm). wasmFunctionOrder.ts first
+# renames every function to a sort key that groups the implementations of one
+# trait method and the instantiations of one generic function, whatever their
+# types (a further ~52 KiB). It changes the order of functions only.
+bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$WASM_FILE"
 wasm-opt -Oz \
   --converge \
   --one-caller-inline-max-function-size=10 \
@@ -60,8 +64,9 @@ gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
 # container create adoption, savepoint-atomic tombstone create reconciliation,
 # adoption cycle-breaking, per-intent retry backoff, and parent-lane widening.
 # Later raised to 2,460,000B, then lowered to 2,458,500B (#4060) when binary
-# host_sql_exec/host_blob_op frames replaced the JSON + base64 codec.
-max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2458500}"
+# host_sql_exec/host_blob_op frames replaced the JSON + base64 codec, and to
+# 2,408,000B (#4060) when functions were laid out by wasmFunctionOrder.ts.
+max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2408000}"
 if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
   rm -f "$WASM_FILE"
   echo "error: tearleads_engine_wasm.wasm gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2
