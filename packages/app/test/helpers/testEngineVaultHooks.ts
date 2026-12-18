@@ -26,13 +26,10 @@ export function registerTestEngineVaultCleanup(run: () => void): void {
   cleanups.add(run);
 }
 
-/**
- * Closes every test engine and deletes every vault file still left, running
- * every registered cleanup even when one throws.
- */
-export function cleanUpTestEngineVaults(): void {
+/** Runs every cleanup even when one throws, then rethrows the first failure. */
+export function runEveryCleanup(runs: Iterable<() => void>): void {
   const failures: unknown[] = [];
-  for (const run of cleanups) {
+  for (const run of runs) {
     try {
       run();
     } catch (error) {
@@ -42,4 +39,9 @@ export function cleanUpTestEngineVaults(): void {
   if (failures.length > 0) {
     throw failures[0];
   }
+}
+
+/** Closes every test engine and deletes every vault file still left. */
+export function cleanUpTestEngineVaults(): void {
+  runEveryCleanup(cleanups);
 }

@@ -10,6 +10,7 @@ import { nativeTestEngineVaultRoot } from "../../../test/helpers/nativeTestEngin
 import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
 import {
   cleanUpTestEngineVaults,
+  runEveryCleanup,
   takeTestEngineVaultMisuses,
 } from "../../../test/helpers/testEngineVaultHooks";
 import { createWasmPersistedPaneStorage } from "../../../test/helpers/wasmPersistedPaneStorage";
@@ -250,4 +251,24 @@ test("clearInMemoryTestEngineVaults closes the WASM storage's open databases", a
 
   expect(() => storage.execEngineSql("SELECT id FROM containers")).toThrow();
   await client.close();
+});
+
+test("a cleanup that throws does not stop the ones after it", () => {
+  const ran: string[] = [];
+  expect(() =>
+    runEveryCleanup([
+      () => {
+        ran.push("first");
+        throw new Error("first failed");
+      },
+      () => {
+        ran.push("second");
+        throw new Error("second failed");
+      },
+      () => {
+        ran.push("third");
+      },
+    ]),
+  ).toThrow("first failed");
+  expect(ran).toEqual(["first", "second", "third"]);
 });

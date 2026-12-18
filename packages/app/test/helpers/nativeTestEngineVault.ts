@@ -24,6 +24,7 @@ import {
 import {
   recordTestEngineVaultMisuse,
   registerTestEngineVaultCleanup,
+  runEveryCleanup,
 } from "./testEngineVaultHooks";
 import { createTestSyncNetwork } from "./testSyncNetwork";
 
@@ -286,13 +287,16 @@ export async function openNativeVaultEngineClient(
  * `bun test` runs no `process` exit listener.
  */
 function destroyNativeTestEngineVaults(): void {
-  for (const vault of Array.from(liveVaults)) {
-    vault.destroy();
-  }
-  if (vaultRoot !== null) {
-    rmSync(vaultRoot, { force: true, recursive: true });
-    vaultRoot = null;
-  }
+  runEveryCleanup([
+    ...Array.from(liveVaults, (vault) => () => vault.destroy()),
+    () => {
+      const root = vaultRoot;
+      vaultRoot = null;
+      if (root !== null) {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  ]);
 }
 
 registerTestEngineVaultCleanup(destroyNativeTestEngineVaults);
