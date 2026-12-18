@@ -7,7 +7,7 @@ import {
   makeBaseSyncStatus,
 } from "../../../test/helpers/engineIntegrationHarness";
 import {
-  bootRealWasmAppRuntime,
+  bootRealEngineAppRuntime,
   listEngineContainerDocumentIds,
   upsertEngineTestContainer,
 } from "../../../test/helpers/rustEngineStoreTestHarness";
@@ -38,7 +38,7 @@ test("SystemBootstrapProvider provisions Contacts and self-contact cleanly in ru
     return null;
   }
 
-  const booted = await bootRealWasmAppRuntime({
+  const booted = await bootRealEngineAppRuntime({
     autoProvisionEnabled: true,
     children: <Probe />,
     runtimePeerSeed: "wave8a-bootstrap-peer",

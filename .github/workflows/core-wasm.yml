@@ -53,6 +53,12 @@ jobs:
       - name: Build @tearleads/core WASM
         run: bunx --no-install turbo run build --filter=@tearleads/core
 
+      # The app suite runs its engine on this library and refuses to start
+      # without it. Fail here, where a missing library is a build failure,
+      # instead of in every lane that restores the artifact.
+      - name: Require the native library in the artifact
+        run: test -s packages/core/pkg/native/libtearleads_native.so
+
       - name: Upload @tearleads/core WASM artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

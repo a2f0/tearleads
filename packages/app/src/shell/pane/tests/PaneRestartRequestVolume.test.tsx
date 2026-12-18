@@ -30,8 +30,8 @@ import {
   createTestHostConfig,
   waitForPersistedPaneLocalIdentity,
 } from "../../../../test/helpers/paneTestUtils";
-import { createPersistedPaneStorage } from "../../../../test/helpers/persistedPaneStorage";
 import type { ProxiedApiRequestBudget } from "../../../../test/helpers/proxiedApiRequestBudget";
+import { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -40,7 +40,7 @@ afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 const ACKNOWLEDGEMENT_LATENCY_MS = 300;
 
 test("restart storage survives a closed engine client", async () => {
-  const storage = createPersistedPaneStorage();
+  const storage = createWasmPersistedPaneStorage();
   const options = {
     dbName: "restart-canary",
     key: "test",
@@ -127,7 +127,7 @@ async function measureRestart(input: {
       return held;
     },
   });
-  const storage = createPersistedPaneStorage();
+  const storage = createWasmPersistedPaneStorage();
   const namespace = `restart-budget-${crypto.randomUUID()}`;
   const hostConfig = createTestHostConfig({
     autoProvisionIdentity: true,

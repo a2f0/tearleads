@@ -6,7 +6,7 @@ import {
   sha256Hex,
   toFingerprint,
 } from "@tearleads/crypto";
-import { openWasmEngineClientForTest } from "../helpers/engineIntegrationHarness";
+import { createWasmTestEngineClient } from "../helpers/wasmTestEngine";
 
 const AVATAR_SVG_BYTES = new TextEncoder().encode(
   '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="blue"/></svg>',
@@ -101,7 +101,9 @@ async function seedFixtureDocuments(
 // Documents start with canonical ids; production never assigns a remote id to a
 // local draft. All edits, metadata and backup bytes use the real Rust engine.
 async function buildContainerViewSeed(output: string) {
-  const client = await openWasmEngineClientForTest({
+  // The browser restores this backup into the WASM engine, so the WASM engine
+  // writes it.
+  const client = await createWasmTestEngineClient({
     runtimePeerSeed: "container-view-seed-peer",
   });
   try {

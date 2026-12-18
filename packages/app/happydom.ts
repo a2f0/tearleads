@@ -6,9 +6,17 @@ import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import {
+  isNativeLibraryAvailable,
+  resolveNativeLibraryPath,
+} from "@tearleads/core/native";
 import { resetContainerManifestRegistry } from "@tearleads/test-utils";
 import { agreeToLegalTermsForTests } from "./src/identity/legalTermsAgreement";
 import { installCompactDomInspect } from "./test/helpers/compactDomInspect";
+import {
+  cleanUpTestEngineVaults,
+  takeTestEngineVaultMisuses,
+} from "./test/helpers/testEngineVaultHooks";
 import { takeUnhandledRequests } from "./test/helpers/unhandledRequests";
 
 // Workspace deps the app suite imports through their *built* `dist` (their
@@ -96,7 +104,29 @@ function assertBuiltWorkspaceDepsFresh(): void {
   }
 }
 
+// The engine tests run on @tearleads/core's native library and never fall
+// back to the WASM engine, so without it they would fail one file at a time.
+// turbo's `test` task builds it (`@tearleads/core#build`); a raw `bun test`
+// on a checkout that never built core does not.
+function assertNativeCoreLibraryBuilt(): void {
+  if (isNativeLibraryAvailable()) {
+    return;
+  }
+  console.error(
+    [
+      `The native @tearleads/core library is missing (${resolveNativeLibraryPath()}).`,
+      "The app test suite runs its engine tests on it and does not fall back to",
+      "the WASM engine.",
+      "",
+      "Build it:",
+      "  bun run --filter='@tearleads/core' build",
+    ].join("\n"),
+  );
+  process.exit(1);
+}
+
 assertBuiltWorkspaceDepsFresh();
+assertNativeCoreLibraryBuilt();
 
 GlobalRegistrator.register();
 installCompactDomInspect();
@@ -161,6 +191,25 @@ afterAll(async () => {
 // test's manifests into the next.
 afterEach(() => {
   resetContainerManifestRegistry();
+});
+
+// A test engine vault refuses an open the native engine cannot give it: a
+// second engine on an open vault, or an in-memory vault opened again. The app
+// reports a failed engine open instead of throwing, so the refusal alone would
+// let a test pass on an engine that never opened.
+afterEach(() => {
+  const misuses = takeTestEngineVaultMisuses();
+  if (misuses.length > 0) {
+    throw new Error(misuses.join("\n"));
+  }
+});
+
+// Vault files live in a temporary directory that only a test hook can remove:
+// `bun test` runs no `process` exit listener. This covers the files a failed
+// test, or a suite without its own cleanup, leaves behind. A worker runs it
+// after each file and a serial run after its last one.
+afterAll(() => {
+  cleanUpTestEngineVaults();
 });
 
 // An unmocked request only makes MSW log and reject the fetch, which the SDK

@@ -11,8 +11,9 @@ import {
 } from "../../src/providers/sdk/TearleadsProvider";
 import {
   createRustEngineHostConfigForTest,
-  openWasmEngineClientForTest,
+  openEngineClientForTest,
 } from "./engineIntegrationHarness";
+import { createWasmTestEngineClient } from "./wasmTestEngine";
 
 export interface BootedRustEngineApp {
   readonly client: EngineClient;
@@ -23,22 +24,26 @@ export interface BootedRustEngineApp {
 }
 
 /**
- * Renders `<AppRuntimeProvider>` backed by a real compiled
- * `tearleads_engine_wasm.wasm` instance, generates an identity,
- * waits for `dbStatus === "ready"`, bootstraps a local root container in Rust
- * SQLite, and returns the live handles + cleanup function.
+ * Renders `<AppRuntimeProvider>` backed by a real native Rust engine,
+ * generates an identity, waits for `dbStatus === "ready"`, bootstraps a local
+ * root container in Rust SQLite, and returns the live handles + cleanup
+ * function.
  */
-export async function bootRealWasmAppRuntime(options: {
+export async function bootRealEngineAppRuntime(options: {
   readonly allowLocalSeeding?: boolean | undefined;
   readonly authenticated?: boolean | undefined;
   readonly autoProvisionEnabled?: boolean | undefined;
   readonly children: ReactNode;
   readonly continuityAssetsUrl?: string | undefined;
-  readonly database?: Database | undefined;
   readonly organizationId?: string | undefined;
   readonly rootContainerId?: string | undefined;
   readonly runtimePeerSeed?: string | undefined;
   readonly userId?: string | undefined;
+  /**
+   * Runs the WASM engine over this database instead, for a test that writes
+   * SQL beside the live engine, which the native library does not allow.
+   */
+  readonly wasmDatabase?: Database | undefined;
 }): Promise<BootedRustEngineApp> {
   const organizationId =
     options.organizationId ?? "11111111-1111-4111-8111-111111111111";
@@ -48,12 +53,17 @@ export async function bootRealWasmAppRuntime(options: {
 
   let openedClient: EngineClient | null = null;
   const baseConfig = createRustEngineHostConfigForTest(async () => {
-    openedClient = await openWasmEngineClientForTest({
+    const openOptions = {
       allowLocalSeeding: options.allowLocalSeeding,
-      database: options.database,
       migrate: false,
       runtimePeerSeed: options.runtimePeerSeed ?? "wave8a-wasm-peer",
-    });
+    };
+    openedClient = options.wasmDatabase
+      ? await createWasmTestEngineClient({
+          ...openOptions,
+          database: options.wasmDatabase,
+        })
+      : await openEngineClientForTest(openOptions);
     return openedClient;
   });
   const hostConfig = baseConfig.withOverrides({

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, waitFor } from "@testing-library/react";
-import { bootRealWasmAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
+import { bootRealEngineAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
 import { ExplorerProvider, useExplorer } from "./ExplorerProvider";
 
 afterEach(cleanup);
@@ -15,7 +15,7 @@ test("ExplorerProvider full write lifecycle against real Rust WASM engine", asyn
     return null;
   }
 
-  const booted = await bootRealWasmAppRuntime({
+  const booted = await bootRealEngineAppRuntime({
     children: (
       <ExplorerProvider showBuiltInSystemContainers>
         <Probe />

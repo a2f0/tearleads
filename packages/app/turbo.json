@@ -13,7 +13,7 @@
       ]
     },
     "test": {
-      "description": "The suite boots the API in-process from its source (test/helpers/msw/), loads @tearleads/core's compiled tearleads_engine_wasm.wasm (via @tearleads/core#build), and verifies TS/Rust search projector parity fixtures, so changes to any of them must miss this cache.",
+      "description": "The suite boots the API in-process from its source (test/helpers/msw/), runs its engine on @tearleads/core's native library (pkg/native) and, for a few opt-in tests, tearleads_engine_wasm.wasm, both built from the crates @tearleads/core#build hashes, and verifies TS/Rust search projector parity fixtures, so changes to any of them must miss this cache. TEARLEADS_NATIVE_LIBRARY_PATH is not declared, so Turbo's strict environment keeps another library from being loaded under a cached hash.",
       "dependsOn": [
         "build",
         "$TURBO_EXTENDS$",

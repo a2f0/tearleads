@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -13,10 +12,8 @@ import {
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { readRecordField } from "@tearleads/client-sdk/engine-workflows";
-import {
-  createEngineWasmHost,
-  type EngineWasmRemoteWorkflowKind,
-} from "@tearleads/core/engine-wasm";
+import type { EngineWasmRemoteWorkflowKind } from "@tearleads/core/engine-wasm";
+import { openNativeMemoryEngine } from "@tearleads/core/native";
 import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
@@ -25,13 +22,9 @@ import {
   APP_HOST_PROFILES,
   type CreateEngineClientOptions,
 } from "../../src/host/AppHostConfig";
-import {
-  createBunSqliteAdapter,
-  createMemoryEngineBlobStore,
-  loadEngineWasmModule,
-} from "./inMemoryEngineClientFactory";
 import { withManualIdentity } from "./manualIdentityProfile";
 import { createHostConfigForTest } from "./testHostConfig";
+import type { TestSyncNetwork } from "./testSyncNetwork";
 
 export function createRustEngineHostConfigForTest(
   createEngineClientFactory: (
@@ -52,48 +45,36 @@ export function createRustEngineHostConfigForTest(
   });
 }
 
-export async function openWasmEngineClientForTest(options?: {
+/**
+ * Opens an `EngineClient` on a native in-memory engine, for one session: the
+ * database and its blobs are gone once the client closes. A test that reopens
+ * a vault uses `createInMemoryEngineClientFactory`.
+ */
+export async function openEngineClientForTest(options?: {
   readonly allowLocalSeeding?: boolean | undefined;
-  readonly database?: Database | undefined;
   readonly migrate?: boolean | undefined;
   readonly runtimePeerSeed?: string | undefined;
-  readonly syncNetwork?: Parameters<
-    typeof createDirectEngineTransport
-  >[1] extends infer O
-    ? O extends { readonly syncNetwork?: infer S }
-      ? S
-      : never
-    : never | undefined;
+  readonly syncNetwork?: TestSyncNetwork | undefined;
 }): Promise<EngineClient> {
-  const wasmModule = await loadEngineWasmModule();
-  const db = options?.database ?? new Database(":memory:");
   const allowLocalSeeding = options?.allowLocalSeeding === true;
-  const host = createEngineWasmHost({
+  const host = openNativeMemoryEngine({
     ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     blobEncryption: {
       key: new Uint8Array(32).fill(0x5a),
       namespace: "wave7b-wasm-test",
     },
-    blobs: createMemoryEngineBlobStore(),
-    database: createBunSqliteAdapter(db),
     runtimePeerSeed: options?.runtimePeerSeed ?? "wave7b-test-peer",
-    wasmModule,
   });
   if (options?.migrate !== false) {
     host.migrateSchema();
   }
-  const transport = createDirectEngineTransport(host, {
-    ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
-    ...(options?.syncNetwork ? { syncNetwork: options.syncNetwork } : {}),
-    closeHostOnClose: true,
-  });
-  return createEngineClient({
-    ...transport,
-    async close() {
-      await transport.close?.();
-      db.close();
-    },
-  });
+  return createEngineClient(
+    createDirectEngineTransport(host, {
+      ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
+      ...(options?.syncNetwork ? { syncNetwork: options.syncNetwork } : {}),
+      closeHostOnClose: true,
+    }),
+  );
 }
 
 export interface WorkflowCompletionSpec {

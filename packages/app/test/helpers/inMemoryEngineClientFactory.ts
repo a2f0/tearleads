@@ -1,120 +1,40 @@
-import { Database } from "bun:sqlite";
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import {
-  createDirectEngineTransport,
-  createEngineClient,
-  type EngineClient,
-} from "@tearleads/client-sdk";
-import {
-  createEngineWasmHost,
-  type EngineWasmBlobStore,
-  type EngineWasmSqliteDatabase,
-} from "@tearleads/core/engine-wasm";
+import type { EngineClient } from "@tearleads/client-sdk";
 import type {
   CreateEngineClientOptions,
   DeleteEngineDatabaseOptions,
 } from "../../src/host/AppHostConfig";
+import {
+  createNativeTestEngineVault,
+  destroyNativeTestEngineVaults,
+  type NativeTestEngineVault,
+  openNativeVaultEngineClient,
+  openNativeVaultEngineHost,
+} from "./nativeTestEngineVault";
+import { closeWasmTestDatabases } from "./wasmTestEngine";
 
-// Resolved through `@tearleads/core`'s declared package export; `packages/app`
-// depends on `@tearleads/core` so `app#test` (`$TURBO_EXTENDS$` -> `^build`)
-// runs `@tearleads/core#build` and hashes its `pkg/**` WASM output.
-const ENGINE_WASM_PATH = fileURLToPath(
-  import.meta.resolve("@tearleads/core/pkg/engine/tearleads_engine_wasm.wasm"),
-);
+type VaultMap = Map<string, NativeTestEngineVault>;
 
-let cachedWasmModule: WebAssembly.Module | null = null;
+const namespaceVaultsByName = new Map<string, VaultMap>();
+const activeVaultMaps = new Set<VaultMap>();
 
-export async function loadEngineWasmModule(): Promise<WebAssembly.Module> {
-  if (!cachedWasmModule) {
-    const bytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
-    cachedWasmModule = new WebAssembly.Module(bytes);
-  }
-  return cachedWasmModule;
-}
-
-type SqliteBinding = string | number | bigint | Uint8Array | null;
-
-export function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
-  const counts = { last: 0, total: 0 };
-  return {
-    changes: (total) => (total ? counts.total : counts.last),
-    exec(sql, options) {
-      const statement = db.query(sql);
-      const bindings = (options?.bind ?? []) as ReadonlyArray<SqliteBinding>;
-      if (statement.columnNames.length === 0) {
-        counts.last = Number(statement.run(...bindings).changes);
-        counts.total += counts.last;
-        return;
-      }
-      counts.last = 0;
-      options?.columnNames?.push(...statement.columnNames);
-      const outputRows = options?.resultRows;
-      if (!outputRows) return;
-      for (const tuple of statement.values(...bindings)) {
-        outputRows.push(tuple as unknown[]);
-      }
-    },
-  };
-}
-
-export function createMemoryEngineBlobStore(
-  blobs: Map<string, Uint8Array> = new Map(),
-): EngineWasmBlobStore {
-  return {
-    deleteBlob: (key) => {
-      blobs.delete(key);
-    },
-    readBlob: (key) => blobs.get(key) ?? null,
-    writeBlob: (key, bytes) => {
-      blobs.set(key, bytes.slice());
-    },
-  };
-}
-
-interface InMemoryEngineVault {
-  readonly blobs: Map<string, Uint8Array>;
-  readonly db: Database;
-}
-
-const namespaceVaultsByName = new Map<
-  string,
-  Map<string, InMemoryEngineVault>
->();
-const activeVaultMaps = new Set<Map<string, InMemoryEngineVault>>();
-const allOpenTestDatabases = new Set<Database>();
-
-export function closeDatabaseBestEffort(db: Database): void {
-  allOpenTestDatabases.delete(db);
-  try {
-    db.close();
-  } catch {
-    // Already closed during vault purge.
-  }
-}
-
-export function trackOpenTestDatabase(db: Database): void {
-  allOpenTestDatabases.add(db);
-}
-
+/**
+ * Closes every test vault's engine and deletes its files: the vaults of
+ * `createInMemoryEngineClientFactory` and of `createPersistedPaneStorage`,
+ * and the databases of the opt-in WASM storage.
+ */
 export function clearInMemoryTestEngineVaults(): void {
   for (const vaults of activeVaultMaps) {
-    for (const vault of vaults.values()) {
-      closeDatabaseBestEffort(vault.db);
-      vault.blobs.clear();
-    }
     vaults.clear();
   }
   activeVaultMaps.clear();
   namespaceVaultsByName.clear();
-  for (const db of Array.from(allOpenTestDatabases)) {
-    closeDatabaseBestEffort(db);
-  }
+  destroyNativeTestEngineVaults();
+  closeWasmTestDatabases();
 }
 
-function getVaultMap(namespace: string | undefined) {
+function getVaultMap(namespace: string | undefined): VaultMap {
   if (!namespace) {
-    return new Map<string, InMemoryEngineVault>();
+    return new Map();
   }
   let existing = namespaceVaultsByName.get(namespace);
   if (!existing) {
@@ -124,46 +44,36 @@ function getVaultMap(namespace: string | undefined) {
   return existing;
 }
 
-function deleteVaultEntry(
-  vaults: Map<string, InMemoryEngineVault>,
-  dbName: string,
-): void {
+function deleteVaultEntry(vaults: VaultMap, dbName: string): void {
   const existing = vaults.get(dbName);
   if (!existing) return;
   vaults.delete(dbName);
   if (vaults.size === 0) {
     activeVaultMaps.delete(vaults);
   }
-  existing.blobs.clear();
-  closeDatabaseBestEffort(existing.db);
-}
-
-export function rewriteTestSyncWebSocketUrl(
-  rawUrl: string,
-  targetWsUrl: string | undefined,
-): string {
-  if (!targetWsUrl) {
-    return rawUrl;
-  }
-  try {
-    const parsed = new URL(rawUrl);
-    const target = new URL(targetWsUrl);
-    target.search = parsed.search;
-    return target.toString();
-  } catch {
-    return rawUrl;
-  }
+  existing.destroy();
 }
 
 /**
- * Creates a real in-memory Rust WASM `EngineClient` + `deleteEngineDatabase`
- * host pair backed by per-`dbName` `bun:sqlite` `:memory:` databases and
- * `globalThis.fetch` / `globalThis.WebSocket` so unit/integration tests run
- * against the production `"rust-engine"` path with MSW and test spies.
+ * Creates a real native Rust `EngineClient` + `deleteEngineDatabase` host pair
+ * over `globalThis.fetch` / `globalThis.WebSocket`, so unit/integration tests
+ * run against the production `"rust-engine"` path with MSW and test spies.
+ *
+ * Each `dbName` is a vault holding one client at a time. By default the vault
+ * is the engine's in-memory database: closing its client discards it, and
+ * opening that `dbName` again fails the test rather than starting empty.
+ *
+ * A `reopenable` factory keeps each vault in a file instead, so closing a
+ * client and opening the same `dbName` again reads what the first one wrote,
+ * as a restart, a lock or an identity switch does, until
+ * `deleteEngineDatabase` or `clearInMemoryTestEngineVaults()` removes it.
+ * Factories sharing a `namespace` share their vaults, which are reopenable.
  */
 export function createInMemoryEngineClientFactory(options?: {
   readonly allowLocalSeeding?: boolean | undefined;
   readonly namespace?: string | undefined;
+  /** Defaults to whether a `namespace` is given. */
+  readonly reopenable?: boolean | undefined;
   readonly wsUrl?: string | undefined;
 }): {
   readonly createEngineClient: (
@@ -174,45 +84,29 @@ export function createInMemoryEngineClientFactory(options?: {
   ) => Promise<void>;
 } {
   const vaults = getVaultMap(options?.namespace);
+  const reopenable = options?.reopenable ?? options?.namespace !== undefined;
 
   return {
     async createEngineClient(openOptions) {
-      const wasmModule = await loadEngineWasmModule();
       let vault = vaults.get(openOptions.dbName);
       if (!vault) {
-        const db = new Database(":memory:");
-        allOpenTestDatabases.add(db);
-        vault = { blobs: new Map(), db };
+        vault = createNativeTestEngineVault({
+          label: openOptions.dbName,
+          reopenable,
+        });
         vaults.set(openOptions.dbName, vault);
         activeVaultMaps.add(vaults);
       }
-      const allowLocalSeeding =
-        options?.allowLocalSeeding === true ||
-        openOptions.allowLocalSeeding === true;
-      const host = createEngineWasmHost({
-        ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
-        blobEncryption: {
-          key: openOptions.blobKey ?? new Uint8Array(32).fill(0x5a),
-          namespace: openOptions.scopeKey || "test-engine-scope",
-        },
-        blobs: createMemoryEngineBlobStore(vault.blobs),
-        database: createBunSqliteAdapter(vault.db),
-        runtimePeerSeed: openOptions.runtimePeerSeed ?? "test-engine-peer",
-        wasmModule,
-      });
-      const transport = createDirectEngineTransport(host, {
-        ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
-        closeHostOnClose: true,
+      return openNativeVaultEngineClient(vault, {
+        allowLocalSeeding:
+          options?.allowLocalSeeding === true ||
+          openOptions.allowLocalSeeding === true,
+        blobKey: openOptions.blobKey,
+        blobNamespace: openOptions.scopeKey || "test-engine-scope",
         deleteDatabase: () => deleteVaultEntry(vaults, openOptions.dbName),
-        syncNetwork: {
-          createWebSocket: (url) =>
-            new globalThis.WebSocket(
-              rewriteTestSyncWebSocketUrl(url, options?.wsUrl),
-            ),
-          fetchImpl: (input, init) => globalThis.fetch(input, init),
-        },
+        runtimePeerSeed: openOptions.runtimePeerSeed ?? "test-engine-peer",
+        wsUrl: options?.wsUrl,
       });
-      return createEngineClient(transport);
     },
     async deleteEngineDatabase(deleteOptions) {
       deleteVaultEntry(vaults, deleteOptions.dbName);
@@ -222,7 +116,7 @@ export function createInMemoryEngineClientFactory(options?: {
 
 /**
  * Generates an authentic full-history Loro snapshot and version vector using
- * the Rust `tearleads-engine-wasm` CRDT runtime without JS `@tearleads/loro`.
+ * the native Rust CRDT runtime without JS `@tearleads/loro`.
  */
 export async function buildRustLoroSnapshotForTest(input: {
   readonly documentKind: string;
@@ -230,55 +124,53 @@ export async function buildRustLoroSnapshotForTest(input: {
   readonly localId: string;
   readonly text?: string | undefined;
 }): Promise<{ readonly endVersionVector: string; readonly snapshot: string }> {
-  const wasmModule = await loadEngineWasmModule();
-  const db = new Database(":memory:");
-  const host = createEngineWasmHost({
-    blobEncryption: {
-      key: new Uint8Array(32).fill(0x5a),
-      namespace: "test-snapshot-builder",
-    },
-    blobs: createMemoryEngineBlobStore(),
-    database: createBunSqliteAdapter(db),
-    runtimePeerSeed: `peer-${input.localId}`,
-    wasmModule,
+  // The history update is read back from SQLite, which the native engine
+  // shares with no second connection, so the engine is closed first.
+  const vault = createNativeTestEngineVault({
+    label: `snapshot of ${input.localId}`,
+    reopenable: true,
   });
   try {
-    host.migrateSchema();
-    host.upsertContainer({
-      displayName: "Snapshot Root",
-      effectiveAccessLevel: "admin",
-      id: "snapshot-root",
-      localCreatedAt: "2026-01-01T00:00:00.000Z",
-      localUpdatedAt: "2026-01-01T00:00:00.000Z",
-      organizationId: "snapshot-org",
+    const host = openNativeVaultEngineHost(vault, {
+      blobNamespace: "test-snapshot-builder",
+      runtimePeerSeed: `peer-${input.localId}`,
     });
-    host.saveDocument({
-      containerId: "snapshot-root",
-      documentKind: input.documentKind,
-      ...(input.fields !== undefined ? { fields: input.fields } : {}),
-      localId: input.localId,
-      organizationId: "snapshot-org",
-      ...(input.text !== undefined ? { text: input.text } : {}),
-    });
-    const row = db
-      .query(
-        'SELECT "update_data", "partial_end_version_vector" FROM "document_history_updates" WHERE "local_id" = ? LIMIT 1',
-      )
-      .get(input.localId) as {
-      readonly partial_end_version_vector: string;
-      readonly update_data: string;
-    } | null;
-    if (!row) {
+    try {
+      host.migrateSchema();
+      host.upsertContainer({
+        displayName: "Snapshot Root",
+        effectiveAccessLevel: "admin",
+        id: "snapshot-root",
+        localCreatedAt: "2026-01-01T00:00:00.000Z",
+        localUpdatedAt: "2026-01-01T00:00:00.000Z",
+        organizationId: "snapshot-org",
+      });
+      host.saveDocument({
+        containerId: "snapshot-root",
+        documentKind: input.documentKind,
+        ...(input.fields !== undefined ? { fields: input.fields } : {}),
+        localId: input.localId,
+        organizationId: "snapshot-org",
+        ...(input.text !== undefined ? { text: input.text } : {}),
+      });
+    } finally {
+      host.close();
+    }
+    const [row] = vault.execSql(
+      'SELECT "update_data", "partial_end_version_vector" FROM "document_history_updates" WHERE "local_id" = ? LIMIT 1',
+      [input.localId],
+    );
+    const {
+      partial_end_version_vector: endVersionVector,
+      update_data: snapshot,
+    } = row ?? {};
+    if (typeof snapshot !== "string" || typeof endVersionVector !== "string") {
       throw new Error(
         `Rust engine did not write history update for ${input.localId}`,
       );
     }
-    return {
-      endVersionVector: row.partial_end_version_vector,
-      snapshot: row.update_data,
-    };
+    return { endVersionVector, snapshot };
   } finally {
-    host.dispose();
-    db.close();
+    vault.destroy();
   }
 }

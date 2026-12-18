@@ -15,7 +15,7 @@ import { cleanup } from "@testing-library/react";
 import {
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
-  openWasmEngineClientForTest,
+  openEngineClientForTest,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { projectFavoritesEngineSlice } from "../../mini-apps/favorites/hooks/projectFavoritesEngineSlice";
 import { loadCurrentSelfContactIdentityFromEngine } from "../../stores/contacts/currentSelfContactIdentity";
@@ -34,7 +34,7 @@ import {
 afterEach(cleanup);
 
 test("WASM Rust SQLite serves index backfill, scoped search, calendar, summaries, history, blame, blobs, thumbnails, and self-contact candidates", async () => {
-  const client = await openWasmEngineClientForTest({
+  const client = await openEngineClientForTest({
     runtimePeerSeed: "wave7b-queries-peer",
   });
   try {

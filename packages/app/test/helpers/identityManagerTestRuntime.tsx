@@ -26,6 +26,9 @@ export function createIdentityManagerHostConfig(
   options: { readonly browserManagedKeyring?: boolean } = {},
 ): AppHostConfig {
   const engineFactory = createInMemoryEngineClientFactory({
+    // These suites switch identities and back, restore a recovery key and
+    // pair a device, each of which reopens a vault its engine has closed.
+    reopenable: true,
     wsUrl: "ws://events.example.test",
   });
   const base = createHostConfigForTest({

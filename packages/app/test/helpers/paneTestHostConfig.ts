@@ -18,6 +18,11 @@ interface CreateTestHostConfigOptions {
   readonly profile?: AppHostConfig["profile"] | undefined;
   /** With `autoProvisionIdentity`, ask the first-launch name prompt. */
   readonly promptAccountName?: boolean | undefined;
+  /**
+   * Keep each engine vault in a file, for a test that closes a vault's engine
+   * and opens the vault again. A `localIdentityNamespace` implies it.
+   */
+  readonly reopenableEngineVaults?: boolean | undefined;
 }
 
 export function createTestHostConfig(
@@ -31,6 +36,7 @@ export function createTestHostConfig(
   const engineFactory = createInMemoryEngineClientFactory({
     allowLocalSeeding: resolvedProfile.features.manualSeeding,
     namespace: options.localIdentityNamespace,
+    reopenable: options.reopenableEngineVaults,
     wsUrl,
   });
   return createHostConfigForTest({

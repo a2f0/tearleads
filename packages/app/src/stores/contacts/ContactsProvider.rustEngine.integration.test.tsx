@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import {
-  bootRealWasmAppRuntime,
+  bootRealEngineAppRuntime,
   listEngineContainerDocumentIds,
   upsertEngineTestContainer,
 } from "../../../test/helpers/rustEngineStoreTestHarness";
@@ -37,7 +37,7 @@ test("ContactsProvider CRUD, addresses, self-contact, and move-to-Trash run thro
     return null;
   }
 
-  const booted = await bootRealWasmAppRuntime({
+  const booted = await bootRealEngineAppRuntime({
     children: (
       <ContactsProvider>
         <Probe />

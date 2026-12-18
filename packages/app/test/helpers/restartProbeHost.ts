@@ -10,7 +10,7 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createBunSqliteAdapter,
   createMemoryEngineBlobStore,
-} from "./inMemoryEngineClientFactory";
+} from "./wasmTestEngine";
 
 export const RESTART_PROBE_CONTAINER_ID =
   "55555555-5555-4555-8555-555555555555";

@@ -4,7 +4,7 @@ import { deriveContainerSystemSlot } from "@tearleads/client-sdk";
 import { deriveUserEncryptionKeyPair, sha256Hex } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { act, cleanup, waitFor } from "@testing-library/react";
-import { bootRealWasmAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
+import { bootRealEngineAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
 import { runBrowserContinuitySeed } from "./browserSeedExecution";
 import { runBrowserSyncRefusalsSeed } from "./browserSyncRefusalsSeed";
 import { useSeedRunner } from "./SeedRunnerProvider";
@@ -33,7 +33,7 @@ function createMapAssetReader(assetMap: ReadonlyMap<string, Uint8Array>) {
 }
 
 async function readSeededContactsSlot(
-  booted: Awaited<ReturnType<typeof bootRealWasmAppRuntime>>,
+  booted: Awaited<ReturnType<typeof bootRealEngineAppRuntime>>,
 ): Promise<string | null> {
   const containersRes = await booted.client.dispatch({
     method: "listContainers",
@@ -48,7 +48,7 @@ async function readSeededContactsSlot(
 }
 
 function requireIdentitySecrets(
-  booted: Awaited<ReturnType<typeof bootRealWasmAppRuntime>>,
+  booted: Awaited<ReturnType<typeof bootRealEngineAppRuntime>>,
 ) {
   const signingPrivateKey =
     booted.tearleads.identity.signingKeyPair?.signingPrivateKey;
@@ -63,7 +63,7 @@ function requireIdentitySecrets(
 }
 
 function runMinimalContinuitySeed(
-  booted: Awaited<ReturnType<typeof bootRealWasmAppRuntime>>,
+  booted: Awaited<ReturnType<typeof bootRealEngineAppRuntime>>,
   overrides?: Partial<Parameters<typeof runBrowserContinuitySeed>[0]>,
 ) {
   return runBrowserContinuitySeed({
@@ -122,7 +122,7 @@ test("SeedRunnerProvider executes local Continuity + verification and local Sync
     return null;
   }
 
-  const booted = await bootRealWasmAppRuntime({
+  const booted = await bootRealEngineAppRuntime({
     allowLocalSeeding: true,
     authenticated: false,
     children: <Probe />,
@@ -233,7 +233,7 @@ test("SeedRunnerProvider fails closed when Rust engine is opened without allowLo
     return null;
   }
 
-  const booted = await bootRealWasmAppRuntime({
+  const booted = await bootRealEngineAppRuntime({
     allowLocalSeeding: false,
     authenticated: true,
     children: <Probe />,
@@ -270,12 +270,12 @@ test("SeedRunnerProvider fails closed when Rust engine is opened without allowLo
 test("runBrowserContinuitySeed refuses signed-in unenrolled installs and resolves enrolled epoch-1 v2 slot via apiBaseUrl", async () => {
   const db = new Database(":memory:");
   const userId = "33333333-3333-4333-8333-333333333333";
-  const booted = await bootRealWasmAppRuntime({
+  const booted = await bootRealEngineAppRuntime({
     allowLocalSeeding: true,
     authenticated: true,
     children: null,
     continuityAssetsUrl: "/continuity",
-    database: db,
+    wasmDatabase: db,
     runtimePeerSeed: "wave8a-seed-enrolled-peer",
     userId,
   });

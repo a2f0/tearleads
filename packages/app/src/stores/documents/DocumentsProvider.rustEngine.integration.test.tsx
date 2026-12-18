@@ -3,7 +3,7 @@ import { sha256Hex } from "@tearleads/crypto";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import {
-  bootRealWasmAppRuntime,
+  bootRealEngineAppRuntime,
   listEngineContainerDocumentIds,
   upsertEngineTestContainer,
 } from "../../../test/helpers/rustEngineStoreTestHarness";
@@ -45,7 +45,7 @@ test("DocumentsProvider full interactive CRDT, attachments, relink, restore, and
   const secondFolderId = "55555555-5555-4555-8555-555555555555";
   const localId = "doc-wave8a-editable";
 
-  const booted = await bootRealWasmAppRuntime({
+  const booted = await bootRealEngineAppRuntime({
     children: (
       <>
         <DocumentsProvider
@@ -275,7 +275,7 @@ test("DocumentsProvider enforces access-plane read-only permissions even when ho
     ) : null;
   }
 
-  const booted = await bootRealWasmAppRuntime({
+  const booted = await bootRealEngineAppRuntime({
     children: <MountController />,
     runtimePeerSeed: "wave8a-ro-peer",
   });

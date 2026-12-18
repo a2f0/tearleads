@@ -14,7 +14,7 @@ import {
   createTestTearleads,
   createWorkflowTransportHarness,
   makeOrgReadModelStateFixture,
-  openWasmEngineClientForTest,
+  openEngineClientForTest,
 } from "../../../test/helpers/engineIntegrationHarness";
 
 const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
@@ -103,7 +103,7 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
 };
 
 test("WASM Rust SQLite handles local organizations, org sync pauses, device data usage, and empty policy journal", async () => {
-  const client = await openWasmEngineClientForTest({
+  const client = await openEngineClientForTest({
     runtimePeerSeed: "wave7b-org-wasm-peer",
   });
   const tearleads = await createTestTearleads({

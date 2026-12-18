@@ -14,7 +14,7 @@ import {
   createRustEngineHostConfigForTest,
   createTestTearleads,
   createWorkflowTransportHarness,
-  openWasmEngineClientForTest,
+  openEngineClientForTest,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { OrganizationTwoFactorNotice } from "../../mini-apps/org-manager/organization/OrganizationTwoFactorNotice";
@@ -68,7 +68,7 @@ test("rust-engine AppRuntimeProvider overlays RuntimeSnapshot.infra dbStatus/dbI
   }
 
   const hostConfig = createRustEngineHostConfigForTest(() =>
-    openWasmEngineClientForTest({
+    openEngineClientForTest({
       migrate: false,
       runtimePeerSeed: "wave7b-infra-peer",
     }),
@@ -138,7 +138,7 @@ test("generating a second identity in rust-engine mode bootstraps its root conta
   }
 
   const hostConfig = createRustEngineHostConfigForTest(async ({ dbName }) => {
-    const raw = await openWasmEngineClientForTest({
+    const raw = await openEngineClientForTest({
       migrate: false,
       runtimePeerSeed: `peer-${dbName}`,
     });
@@ -203,7 +203,7 @@ test("generating a second identity in rust-engine mode bootstraps its root conta
 });
 
 test("bootstrapEngineLocalRootContainer and account binding persist round-trip in WASM Rust SQLite", async () => {
-  const client: EngineClient = await openWasmEngineClientForTest({
+  const client: EngineClient = await openEngineClientForTest({
     runtimePeerSeed: "wave7b-bootstrap-peer",
   });
   const tearleads = await createTestTearleads();

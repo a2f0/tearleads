@@ -19,7 +19,7 @@ import {
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
   makeInspectPairingDataFixture,
-  openWasmEngineClientForTest,
+  openEngineClientForTest,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import {
@@ -198,7 +198,7 @@ test("useTwoFactorPanel forwards setupChallenge through EngineClient and pairing
 });
 
 test("repeated identical synchronous Rust WASM refusals with requestId null settle immediately without timing out", async () => {
-  const client = await openWasmEngineClientForTest({
+  const client = await openEngineClientForTest({
     runtimePeerSeed: "wave7b-double-refusal-peer",
   });
   try {
@@ -239,7 +239,7 @@ test("useVaultReady, useRegisterCurrentIdentity, and useLegalTermsRequirement un
   }
 
   const hostConfig = createRustEngineHostConfigForTest(() =>
-    openWasmEngineClientForTest({
+    openEngineClientForTest({
       migrate: false,
       runtimePeerSeed: "wave7b-auth-hooks-peer",
     }),
