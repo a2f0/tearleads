@@ -41,6 +41,15 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   store/factory, `deleteBlobs` (or a clearable static store), and
   `runtimePeerSeed`. `deleteBlobs(scopeKey, persistence)` also runs for explicit
   `delete({ options })` targets (after any active database and blob handles close).
+- [`coLocatedSqliteWasmBackend.ts`](coLocatedSqliteWasmBackend.ts) &
+  [`sqliteStatementCache.ts`](sqliteStatementCache.ts): the production
+  `sqlite3.wasm` backend. Single data statements (`SELECT`, `INSERT`,
+  `UPDATE`, `DELETE`, `REPLACE`, `WITH`) run on a bounded
+  least-recently-used cache of 64 prepared statements; each is reset with its
+  bindings cleared before it is kept, and finalized if it fails. Transaction
+  control runs uncached, and anything else (DDL, `PRAGMA`, `ROLLBACK`, several
+  statements) first finalizes the whole cache, as does closing or deleting
+  the database.
 - [`opfsSahPoolBlobFrame.ts`](opfsSahPoolBlobFrame.ts),
   [`opfsSahPoolBlobPack.ts`](opfsSahPoolBlobPack.ts), &
   [`opfsSahPoolBlobStore.ts`](opfsSahPoolBlobStore.ts): synchronous, crash-safe
@@ -48,8 +57,7 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   store scoped by SHA-256 `scopeKey` digest, with O(metadata) open-time header
   CRC-32 verification, read/compaction body CRC-32 verification, torn-tail
   recovery, fail-closed corruption rejection, and best-effort atomic compaction.
-- [`coLocatedSqliteWasmBackend.ts`](coLocatedSqliteWasmBackend.ts) &
-  [`engineWorkerEntrypoint.ts`](engineWorkerEntrypoint.ts): self-contained
+- [`engineWorkerEntrypoint.ts`](engineWorkerEntrypoint.ts): self-contained
   Dedicated Worker bundle entrypoint (`/engine-worker.js`) uniting
   `tearleads_engine_wasm.wasm`, `sqlite3.wasm` (`opfs-sahpool` + ChaCha20),
   synchronous OPFS blob storage, and push event forwarding.

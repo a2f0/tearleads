@@ -9,41 +9,94 @@ import type {
   CoLocatedSqliteDatabase,
   CoLocatedSqliteStatement,
 } from "./protocol";
+import { classifySql, SqliteStatementCache } from "./sqliteStatementCache";
 
 type SqliteWasmDb = Awaited<ReturnType<typeof initDatabase>>;
 
-const rawDbByHandle = new WeakMap<CoLocatedSqliteDatabase, SqliteWasmDb>();
+/** How the backend opens and tears down its `sqlite3.wasm` connection. */
+export interface SqliteWasmLifecycle {
+  readonly initDatabase: typeof initDatabase;
+  readonly closeDatabase: typeof closeDatabase;
+  readonly deleteDatabase: typeof deleteDatabase;
+}
+
+interface OpenSqliteWasmDb {
+  readonly db: SqliteWasmDb;
+  readonly statements: SqliteStatementCache;
+}
+
+const openDbByHandle = new WeakMap<CoLocatedSqliteDatabase, OpenSqliteWasmDb>();
+
+/** Finalizes the cached statements of `handle` and returns its connection. */
+function releaseForTeardown(
+  handle: CoLocatedSqliteDatabase | null,
+): SqliteWasmDb | null {
+  const open = handle ? openDbByHandle.get(handle) : undefined;
+  open?.statements.clear();
+  return open?.db ?? null;
+}
+
+type ExecOptions = Parameters<CoLocatedSqliteDatabase["exec"]>[1];
+
+function execUncached(
+  db: SqliteWasmDb,
+  sql: string,
+  options: ExecOptions,
+): unknown {
+  if (!options) {
+    return db.exec(sql);
+  }
+  const bind = options.bind !== undefined ? { bind: [...options.bind] } : {};
+  if (options.rowMode === "array" && options.resultRows !== undefined) {
+    const rows: (string | number | bigint | Uint8Array | null)[][] = [];
+    db.exec(sql, {
+      ...bind,
+      ...(options.columnNames !== undefined
+        ? { columnNames: options.columnNames }
+        : {}),
+      resultRows: rows,
+      rowMode: "array",
+    });
+    options.resultRows.push(...rows);
+    return rows;
+  }
+  return db.exec(sql, bind);
+}
 
 function wrapSqliteWasmDb(db: SqliteWasmDb): CoLocatedSqliteDatabase {
+  const statements = new SqliteStatementCache((sql) => db.prepare(sql));
   const handle: CoLocatedSqliteDatabase = {
     changes(total) {
       return db.changes(total);
     },
     close() {
+      statements.clear();
       db.close();
     },
     exec(sql, options) {
-      if (!options) {
-        return db.exec(sql);
-      }
-      if (options.rowMode === "array" && options.resultRows !== undefined) {
-        const rows: (string | number | bigint | Uint8Array | null)[][] = [];
-        db.exec(sql, {
-          ...(options.bind !== undefined ? { bind: [...options.bind] } : {}),
-          ...(options.columnNames !== undefined
-            ? { columnNames: options.columnNames }
-            : {}),
-          resultRows: rows,
-          rowMode: "array",
-        });
-        options.resultRows.push(...rows);
+      const kind = classifySql(sql);
+      if (
+        kind === "cacheable" &&
+        options?.rowMode === "array" &&
+        options.resultRows !== undefined
+      ) {
+        const rows = statements.run(sql, options.bind, options.columnNames);
+        for (const row of rows) {
+          options.resultRows.push(row);
+        }
         return rows;
       }
-      return db.exec(sql, {
-        ...(options.bind !== undefined ? { bind: [...options.bind] } : {}),
-      });
+      if (kind === "other") {
+        // DDL, PRAGMA, ROLLBACK, or several statements: the schema the cached
+        // statements were compiled for may be about to change.
+        statements.clear();
+      }
+      return execUncached(db, sql, options);
     },
     prepare(sql): CoLocatedSqliteStatement {
+      if (classifySql(sql) === "other") {
+        statements.clear();
+      }
       const stmt = db.prepare(sql);
       return {
         bind(values) {
@@ -61,7 +114,7 @@ function wrapSqliteWasmDb(db: SqliteWasmDb): CoLocatedSqliteDatabase {
       };
     },
   };
-  rawDbByHandle.set(handle, db);
+  openDbByHandle.set(handle, { db, statements });
   return handle;
 }
 
@@ -69,11 +122,14 @@ function wrapSqliteWasmDb(db: SqliteWasmDb): CoLocatedSqliteDatabase {
  * Creates a production {@link CoLocatedDatabaseBackend} wired to
  * `@tearleads/sqlite-worker/load-sqlite3` (`opfs-sahpool` + SQLite3MultipleCiphers
  * cipher VFS in browser Dedicated Workers, or in-memory SQLite3MultipleCiphers).
+ * `sqlite` exists so tests can observe the connection the backend opens.
  */
-export function createSqliteWasmCoLocatedBackend(): CoLocatedDatabaseBackend {
+export function createSqliteWasmCoLocatedBackend(
+  sqlite: SqliteWasmLifecycle = { closeDatabase, deleteDatabase, initDatabase },
+): CoLocatedDatabaseBackend {
   return {
     async open(options) {
-      const db = await initDatabase({
+      const db = await sqlite.initDatabase({
         cipher: options.cipher,
         dbName: options.dbName,
         key: options.key,
@@ -84,10 +140,10 @@ export function createSqliteWasmCoLocatedBackend(): CoLocatedDatabaseBackend {
       return wrapSqliteWasmDb(db);
     },
     close(db) {
-      return closeDatabase(db ? (rawDbByHandle.get(db) ?? null) : null);
+      return sqlite.closeDatabase(releaseForTeardown(db));
     },
     async delete(db, options) {
-      await deleteDatabase(db ? (rawDbByHandle.get(db) ?? null) : null);
+      await sqlite.deleteDatabase(releaseForTeardown(db));
       if (options?.persistence === "opfs-sahpool") {
         await purgeOpfsSqliteDatabase(options.dbName);
       }
