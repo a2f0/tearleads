@@ -19,46 +19,12 @@ mod conformance_abi;
 
 use conformance_abi::{
     EXPECTED_ABI_VERSION, NativeEngineHandle, STATUS_ERROR, STATUS_OK, abi_version, call_stateless,
-    core_version, dispatch_stateless_raw, dispatch_stateless_rpc,
+    core_version, dispatch_stateless_raw, dispatch_stateless_rpc, save_doc_req,
 };
 use tearleads_native::tearleads_native_engine_close;
 use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1 as core_pb;
-
-pub(crate) fn save_doc_req(
-    local_id: &str,
-    document_id: Option<&str>,
-    container_id: &str,
-    org_id: Option<&str>,
-    seed: &str,
-    text: &str,
-) -> pb::SaveDocumentRequest {
-    let mut req = pb::SaveDocumentRequest::default();
-    local_id.clone_into(&mut req.local_id);
-    req.document_id = document_id.map(str::to_owned);
-    req.container_id = Some(container_id.to_owned());
-    req.organization_id = org_id.map(str::to_owned);
-    req.effective_access_level = Some("write".to_owned());
-    seed.clone_into(&mut req.runtime_peer_seed);
-    req.text = Some(text.to_owned());
-    req
-}
-
-pub(crate) fn bootstrap_engine(engine: &NativeEngineHandle, blob_key: [u8; 32], ns: &str) {
-    let _: pb::MigrateSchemaResponse = engine.call(
-        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
-        &pb::MigrateSchemaRequest {},
-    );
-    let _: pb::InstallBlobKeyResponse = engine.call(
-        "tearleads.engine.v1.EngineSystemService/InstallBlobKey",
-        &pb::InstallBlobKeyRequest {
-            blob_key: blob_key.to_vec(),
-            blob_namespace: ns.to_owned(),
-            allow_local_seeding: false,
-        },
-    );
-}
 
 #[test]
 fn abi_version_stateless_pqc_and_error_envelopes() {
@@ -335,7 +301,7 @@ fn stateful_lifecycle_crud_sessions_slices_vfs_and_errors() {
         &pb::GetVersionRequest {},
     );
     assert!(ver.table_count >= 70);
-    bootstrap_engine(&engine, [0x33_u8; 32], "conformance-ns");
+    engine.bootstrap_engine([0x33_u8; 32], "conformance-ns");
 
     let escalated = engine.call_err(
         "tearleads.engine.v1.EngineSystemService/InstallBlobKey",

@@ -129,10 +129,17 @@ fn load_alice_provision() -> ProvisionedAlice {
     }
 }
 
-fn extract_remote_workflow_json(wf: &pb::SyncWorkflowResult) -> (u64, Value) {
+fn extract_remote_workflow_json(
+    wf: &pb::SyncWorkflowResult,
+    expected_operation: &str,
+) -> (u64, Value) {
     match &wf.result {
         Some(pb::sync_workflow_result::Result::RemoteWorkflow(res)) => {
             assert!(res.ok, "remote workflow failed: {:?}", res.error);
+            assert_eq!(
+                res.operation, expected_operation,
+                "unexpected remote workflow operation"
+            );
             let data: Value =
                 serde_json::from_str(res.data_json.as_deref().unwrap_or("{}")).expect("parse JSON");
             (res.request_id.expect("workflow request_id"), data)
@@ -158,7 +165,7 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
         login_start.status.take().expect("login status"),
         Duration::from_secs(10),
     );
-    let (workflow_id, redacted) = extract_remote_workflow_json(&login_wf);
+    let (workflow_id, redacted) = extract_remote_workflow_json(&login_wf, "login");
     assert_eq!(redacted["authenticated"], Value::Bool(true));
     assert!(
         redacted.get("token").is_none_or(Value::is_null),
@@ -222,7 +229,7 @@ fn verify_devices_and_org_workflows(driver: &mut BlackBoxSyncDriver, alice: &Pro
             .expect("deviceStateRead status"),
         Duration::from_secs(10),
     );
-    let _ = extract_remote_workflow_json(&ds_wf);
+    let _ = extract_remote_workflow_json(&ds_wf, "deviceStateRead");
 
     let mut dev_req = pb::RemoteAuthWorkflowRequest::default();
     dev_req.operation = i32::from(pb::RemoteAuthWorkflowOperation::ListDevices);
@@ -238,7 +245,7 @@ fn verify_devices_and_org_workflows(driver: &mut BlackBoxSyncDriver, alice: &Pro
         list_dev.status.take().expect("listDevices status"),
         Duration::from_secs(10),
     );
-    let (_, devices_json) = extract_remote_workflow_json(&dev_wf);
+    let (_, devices_json) = extract_remote_workflow_json(&dev_wf, "listDevices");
     assert!(
         devices_json["devices"]
             .as_array()
@@ -258,7 +265,7 @@ fn verify_devices_and_org_workflows(driver: &mut BlackBoxSyncDriver, alice: &Pro
             .expect("listUserOrganizations status"),
         Duration::from_secs(10),
     );
-    let (_, orgs_json) = extract_remote_workflow_json(&orgs_wf);
+    let (_, orgs_json) = extract_remote_workflow_json(&orgs_wf, "listUserOrganizations");
     assert!(orgs_json["memberships"].as_array().is_some_and(|items| {
         items
             .iter()
@@ -277,7 +284,7 @@ fn verify_devices_and_org_workflows(driver: &mut BlackBoxSyncDriver, alice: &Pro
         sync_rm.status.take().expect("syncReadModel status"),
         Duration::from_secs(10),
     );
-    let _ = extract_remote_workflow_json(&rm_wf);
+    let _ = extract_remote_workflow_json(&rm_wf, "syncReadModel");
     assert!(!driver.invalidated_slices.is_empty());
 }
 
@@ -292,18 +299,7 @@ fn live_api_black_box_c_abi_auth_ws_org_and_sync() {
         &dir.path().join("blobs"),
         None,
     );
-    let _: pb::MigrateSchemaResponse = engine.call(
-        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
-        &pb::MigrateSchemaRequest {},
-    );
-    let _: pb::InstallBlobKeyResponse = engine.call(
-        "tearleads.engine.v1.EngineSystemService/InstallBlobKey",
-        &pb::InstallBlobKeyRequest {
-            blob_key: vec![0x52_u8; 32],
-            blob_namespace: "live-conformance-ns".to_owned(),
-            allow_local_seeding: false,
-        },
-    );
+    engine.bootstrap_engine([0x52_u8; 32], "live-conformance-ns");
 
     let mut driver = BlackBoxSyncDriver::new(engine, alice.api_origin.clone());
     let mut init: pb::SyncInitResponse = driver.engine.call(
@@ -349,5 +345,18 @@ fn live_api_black_box_c_abi_auth_ws_org_and_sync() {
         i32::from(pb::SyncLifecycle::LoggedOut)
     );
     assert!(driver.ws.is_none());
+    for expected in [
+        "send_http",
+        "connect_web_socket",
+        "send_web_socket",
+        "close_web_socket",
+        "invalidate_slices",
+    ] {
+        assert!(
+            driver.observed_effects.contains(expected),
+            "expected live driver to observe effect {expected}, saw {:?}",
+            driver.observed_effects
+        );
+    }
     assert_eq!(driver.engine.close(), STATUS_OK);
 }

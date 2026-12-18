@@ -345,8 +345,10 @@ fields as opaque JSON without mutating key names or schema structure:
    - TypeScript/Bun WASM ↔ Native Protobuf parity conformance:
      [`protoConformance.test.ts`](../../packages/core/src/protoConformance.test.ts)
      (`bun run --cwd packages/core test:ts`).
-   - Live-API 7-effect black-box conformance (Rust C ABI + TypeScript
-     `NativeEngineHost` against `@tearleads/api`):
+   - Live-API black-box conformance (Rust C ABI + TypeScript
+     `NativeEngineHost` drivers implementing the 7-effect loop and asserting
+     HTTP, realtime WebSocket lifecycle, and slice invalidation against
+     `@tearleads/api`):
      [`conformance_live_api.rs`](../../packages/core/crates/tearleads-native/tests/conformance_live_api.rs)
      and
      [`protoLiveApiConformance.test.ts`](../../packages/core/src/protoLiveApiConformance.test.ts)
