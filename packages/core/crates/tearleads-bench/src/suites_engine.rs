@@ -45,3 +45,33 @@ pub(crate) fn engine_suite_groups() -> Vec<BenchSuiteGroup> {
     })
     .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The registration test in `main.rs` runs each case once, which is step 0
+    /// of a fresh workspace. One whole sample batch and one more iteration
+    /// take a case through every later step and past the point where it
+    /// rebuilds its workspace or cluster.
+    #[test]
+    fn writing_cases_run_a_whole_batch_and_survive_the_rebuild() {
+        let mut exercised = 0;
+        for group in engine_suite_groups() {
+            let mut cases = Vec::new();
+            group.builder.build(&mut cases).unwrap();
+            let rebuilding = cases.iter_mut().filter(|case| {
+                case.id.starts_with("engine.edit.")
+                    || case.id.starts_with("engine.sync.")
+                    || case.id == "engine.schema.migrate-cold"
+            });
+            for case in rebuilding {
+                for _ in 0..=case.iterations {
+                    case.run_once().unwrap();
+                }
+                exercised += 1;
+            }
+        }
+        assert_eq!(exercised, 13, "a writing engine case was added or renamed");
+    }
+}

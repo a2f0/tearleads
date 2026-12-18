@@ -160,7 +160,16 @@ pub(crate) fn push_native_cases(cases: &mut Vec<BenchCase>) -> Result<(), String
         "tearleads.engine.v1.EngineSystemService/NoSuchRpc",
         &pb::GetVersionRequest {},
     );
-    let unimplemented = i32::from(ErrorCode::Unimplemented);
+    // The error is decoded once here; the timed call then only has to return
+    // the same bytes, so the case measures no decoding of its own.
+    let expected = engine.call_raw(&unknown)?;
+    let decoded = RpcResponse::decode(expected.as_slice())
+        .map_err(|err| format!("invalid RpcResponse: {err}"))?;
+    match &decoded.result {
+        Some(rpc_response::Result::Error(err))
+            if err.code == i32::from(ErrorCode::Unimplemented) => {}
+        other => return Err(format!("expected UNIMPLEMENTED, got {other:?}")),
+    }
     let router = Rc::clone(&engine);
     cases.push(BenchCase::new(
         "engine.native.call-raw-proto.unknown-method",
@@ -168,11 +177,10 @@ pub(crate) fn push_native_cases(cases: &mut Vec<BenchCase>) -> Result<(), String
         2_000,
         move || {
             let response = router.call_raw(std::hint::black_box(&unknown))?;
-            let decoded = RpcResponse::decode(response.as_slice())
-                .map_err(|err| format!("invalid RpcResponse: {err}"))?;
-            match &decoded.result {
-                Some(rpc_response::Result::Error(err)) if err.code == unimplemented => Ok(()),
-                other => Err(format!("expected UNIMPLEMENTED, got {other:?}")),
+            if std::hint::black_box(&response) == &expected {
+                Ok(())
+            } else {
+                Err("the routed error changed between calls".to_owned())
             }
         },
     ));
