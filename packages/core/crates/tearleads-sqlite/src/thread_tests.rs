@@ -6,7 +6,47 @@ use std::thread;
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 
-use crate::{NativeSqliteConnection, RowMode};
+use crate::tests::temp_dir;
+use crate::{NativeSqliteConnection, RowMode, ffi};
+
+/// Whether SQLite holds a mutex for `conn`, which it must not.
+#[allow(unsafe_code)]
+fn has_sqlite_mutex(conn: &NativeSqliteConnection) -> bool {
+    // SAFETY: `raw_db` returned an open connection handle, and the call only
+    // reads a pointer from it.
+    !unsafe { ffi::sqlite3_db_mutex(conn.raw_db().unwrap()) }.is_null()
+}
+
+#[test]
+fn both_open_paths_open_without_a_connection_mutex() {
+    let memory = NativeSqliteConnection::open_memory().unwrap();
+    assert!(!has_sqlite_mutex(&memory));
+
+    let dir = temp_dir("nomutex");
+    let path = dir.join("store.sqlite3");
+    let mut persistent =
+        NativeSqliteConnection::open_persistent(path.to_str().unwrap(), &[3_u8; 32]).unwrap();
+    assert!(!has_sqlite_mutex(&persistent));
+
+    // An encrypted on-disk connection moves between threads as well.
+    persistent
+        .exec_json("CREATE TABLE t (n INTEGER)", None, RowMode::Array)
+        .unwrap();
+    let mut persistent = thread::spawn(move || {
+        persistent
+            .exec_json("INSERT INTO t VALUES (1), (2)", None, RowMode::Array)
+            .unwrap();
+        persistent
+    })
+    .join()
+    .unwrap();
+    let rows = persistent
+        .exec_json("SELECT count(*) FROM t", None, RowMode::Array)
+        .unwrap();
+    assert_eq!(rows, vec![json!([2])]);
+    drop(persistent);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
 
 #[test]
 fn connection_without_sqlite_mutex_moves_between_threads_and_is_shared_under_a_lock() {

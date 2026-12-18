@@ -87,6 +87,9 @@ unsafe extern "C" {
         n_key: c_int,
     ) -> c_int;
     pub(crate) fn sqlite3_close_v2(db: *mut sqlite3) -> c_int;
+    /// Test-only: the connection's mutex, null for a `NOMUTEX` connection.
+    #[cfg(test)]
+    pub(crate) fn sqlite3_db_mutex(db: *mut sqlite3) -> *mut c_void;
 
     pub(crate) fn sqlite3_prepare_v3(
         db: *mut sqlite3,
