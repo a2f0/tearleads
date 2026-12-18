@@ -88,6 +88,25 @@ fn kept_names_are_read_again_when_sqlite_compiles_the_statement_again() {
             .columns
             .shares_names_with(&renamed.rows[0].columns)
     );
+
+    // SQLite may compile the statement again during an execution that
+    // returns no row, so that nothing reads the names then. The next
+    // execution with a row must still see that the kept names are old.
+    let filtered = "SELECT * FROM t WHERE a = ?";
+    let seen = run(&mut conn, filtered, vec![SqlValue::Integer(1)]).unwrap();
+    assert_eq!(
+        seen.rows[0].columns.keys().collect::<Vec<_>>(),
+        ["a", "label"]
+    );
+    ok(&mut conn, "ALTER TABLE t RENAME COLUMN label TO title");
+    let none = run(&mut conn, filtered, vec![SqlValue::Integer(2)]).unwrap();
+    assert_eq!(none.rows.len(), 0);
+    let found = run(&mut conn, filtered, vec![SqlValue::Integer(1)]).unwrap();
+    assert_eq!(
+        found.rows[0].columns.keys().collect::<Vec<_>>(),
+        ["a", "title"]
+    );
+    assert_eq!(found.rows[0].columns.get("title"), Some(&text("one")));
 }
 
 #[test]
