@@ -67,7 +67,7 @@ Related docs:
 
 - [access-plane.md](../access-plane.md#authority)
 - [keying-design.md](../keying-design/access-manifests.md#container-access-manifests)
-- [protocol-specification.md](../protocol-specification/container-access.md#container-access-and-kek-protocol)
+- [protocol-specification.md](../protocol-specification/tlp-03-container-access.md#container-access-and-kek-protocol)
 - [security-guarantees.md](../security-guarantees/access-and-content.md#held-descendant-re-citation)
 
 ## Loro Read Window

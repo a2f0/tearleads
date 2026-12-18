@@ -161,7 +161,7 @@ the same content key to the new container KEK targets, drops any carried
 write header, and retries against the kept stage without re-uploading bytes
 (bounded by `MAX_ACCESS_STATE_REFRESHES`). Detach performs the same bounded
 projection refresh on `409 attachment_access_state_stale`. See
-[Access-State Currency And Stage-Reusing Replan](../../protocol-specification/blobs.md#access-state-currency-and-stage-reusing-replan)
+[Access-State Currency And Stage-Reusing Replan](../../protocol-specification/tlp-05-blobs.md#access-state-currency-and-stage-reusing-replan)
 and
 [`AttachmentBindAccessState.tla`](../../../formal/tla/blob-attachments/AttachmentBindAccessState.tla).
 

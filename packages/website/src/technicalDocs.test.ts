@@ -30,61 +30,66 @@ test("topic pages publish under their document", () => {
 });
 
 test("links to published documents stay on the site", () => {
-  expect(
-    resolveDocHref(
+  const cases: readonly [string, string, string][] = [
+    [
       "./keying-design.md#design-properties",
       "docs/cipher-suites.md",
-    ),
-  ).toBe("/docs/keying-design/#design-properties");
-  expect(
-    resolveDocHref("../docs/protocol-specification.md", "formal/README.md"),
-  ).toBe("/docs/protocol-specification/");
-  expect(resolveDocHref("../formal/README.md", "docs/keying-design.md")).toBe(
-    "/docs/protocol-models/",
-  );
-  expect(resolveDocHref("./tla/README.md", "formal/README.md")).toBe(
-    "/docs/protocol-models/tla/",
-  );
-  expect(resolveDocHref("./lean/README.md", "formal/README.md")).toBe(
-    "/docs/protocol-models/lean/",
-  );
-  expect(resolveDocHref("./verification-gates.md", "formal/README.md")).toBe(
-    "/docs/protocol-models/verification-gates/",
-  );
-  expect(
-    resolveDocHref(
+      "/docs/keying-design/#design-properties",
+    ],
+    [
+      "../docs/protocol-specification.md",
+      "formal/README.md",
+      "/docs/protocol-specification/",
+    ],
+    [
+      "./protocol-specification/tlp-05-blobs.md#blob-stage-protocol",
+      "docs/protocol-specification.md",
+      "/docs/protocol-specification/blobs/#blob-stage-protocol",
+    ],
+    ["../formal/README.md", "docs/keying-design.md", "/docs/protocol-models/"],
+    ["./tla/README.md", "formal/README.md", "/docs/protocol-models/tla/"],
+    ["./lean/README.md", "formal/README.md", "/docs/protocol-models/lean/"],
+    [
+      "./verification-gates.md",
+      "formal/README.md",
+      "/docs/protocol-models/verification-gates/",
+    ],
+    [
       "../glossary/keys.md#content-key",
       "docs/keying-design/content-keys.md",
-    ),
-  ).toBe("/docs/glossary/keys/#content-key");
-  expect(
-    resolveDocHref("../keying-design.md", "docs/keying-design/overview.md"),
-  ).toBe("/docs/keying-design/");
-  // A database reference's source opens the rendered reference.
-  expect(
-    resolveDocHref(
+      "/docs/glossary/keys/#content-key",
+    ],
+    [
+      "../keying-design.md",
+      "docs/keying-design/overview.md",
+      "/docs/keying-design/",
+    ],
+    // A database reference's source opens the rendered reference.
+    [
       "../generated/database/sqlite.json",
       "docs/storage-layout.md",
-    ),
-  ).toBe("/docs/database/sqlite/");
-  expect(
-    resolveDocHref(
+      "/docs/database/sqlite/",
+    ],
+    [
       "../../generated/database/postgres.json",
       "docs/sync/attachment-retention.md",
-    ),
-  ).toBe("/docs/database/postgres/");
-  // Line anchors exist only on GitHub.
-  expect(
-    resolveDocHref(
+      "/docs/database/postgres/",
+    ],
+    // Line anchors exist only on GitHub.
+    [
       "../generated/database/postgres.json#L12",
       "docs/storage-layout.md",
-    ),
-  ).toBe(
-    "https://github.com/a2f0/tearleads/blob/main/generated/database/postgres.json#L12",
-  );
-  expect(resolveDocHref("./limits-hard.md#L12", "docs/glossary.md")).toBe(
-    "https://github.com/a2f0/tearleads/blob/main/docs/limits-hard.md#L12",
-  );
+      "https://github.com/a2f0/tearleads/blob/main/generated/database/postgres.json#L12",
+    ],
+    [
+      "./limits-hard.md#L12",
+      "docs/glossary.md",
+      "https://github.com/a2f0/tearleads/blob/main/docs/limits-hard.md#L12",
+    ],
+  ];
+  for (const [href, fromSource, expected] of cases) {
+    expect(resolveDocHref(href, fromSource)).toBe(expected);
+  }
 });
 
 test("other repository links go to GitHub", () => {

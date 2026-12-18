@@ -266,7 +266,7 @@ after the bounded attempts.
 An attachment bind or detach names the document version its client checked
 the slot at, and the API refuses it while a committed update holds an op that
 version lacks ([document version
-precondition](../protocol-specification/blobs.md#document-version-precondition)).
+precondition](../protocol-specification/tlp-05-blobs.md#document-version-precondition)).
 An overclaim's ops are in no version, so on its own that check would refuse
 every later bind and detach on the document. Each request therefore also
 carries `processedThroughUpdateId`, and the API weighs only updates committed

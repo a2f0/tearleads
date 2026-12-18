@@ -2,8 +2,8 @@
 
 Part of the [protocol specification](../protocol-specification.md)
 (`draft-tearleads-protocol-00`). Normative keywords follow `TLP-01`
-([foundations.md](./foundations.md#status-and-normative-conventions)). A
-blob's object key and binary chunk layout are specified in
+([tlp-01-foundations.md](./tlp-01-foundations.md#status-and-normative-conventions)).
+A blob's object key and binary chunk layout are specified in
 [storage layout](../storage-layout.md#in-the-object-store).
 
 ## Blob Stage Protocol
@@ -282,7 +282,7 @@ Blob reads use:
   installing destination wraps atomically during document link/unlink
   (`blobRewraps` and `409 document_link_attachments_changed` fresh-list retry),
   see `TLP-04-R05`–`TLP-04-R06`
-  ([document-sync.md](./document-sync.md#atomic-link-set-blob-rewraps)).
+  ([tlp-04-document-sync.md](./tlp-04-document-sync.md#atomic-link-set-blob-rewraps)).
 - **`TLP-05-R14` (Hydration failure isolation):** Attachment hydration **MUST**
   isolate individual download and verification failures so one invalid or
   unavailable binding cannot suppress unrelated attachments. Typed verification

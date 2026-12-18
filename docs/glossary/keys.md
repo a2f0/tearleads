@@ -12,7 +12,7 @@ committed blob encrypted bytes.
 Related docs:
 
 - [keying-design.md](../keying-design/content-keys.md#blob-content-keys)
-- [protocol-specification.md](../protocol-specification/blobs.md#blob-read-protocol)
+- [protocol-specification.md](../protocol-specification/tlp-05-blobs.md#blob-read-protocol)
 
 ## Container KEK
 
@@ -78,7 +78,7 @@ bundle also declares its epoch's
 
 Related docs:
 
-- [protocol-specification.md](../protocol-specification/container-access.md#document-link-and-sync-protocol)
+- [protocol-specification.md](../protocol-specification/tlp-03-container-access.md#document-link-and-sync-protocol)
 - [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/protocol-and-planes.md#protocol-shape)
 
 ## Content-Key Commitment
@@ -188,7 +188,7 @@ active direct membership projection and recipient key fingerprints.
 
 Related docs:
 
-- [protocol-specification.md](../protocol-specification/identity-and-policy.md#principal-policy-protocol)
+- [protocol-specification.md](../protocol-specification/tlp-02-identity-and-policy.md#principal-policy-protocol)
 - [security-guarantees.md](../security-guarantees/identity-and-policy.md#member-envelope-binding)
 
 ## Rekey
@@ -237,5 +237,5 @@ target hash before it is accepted.
 
 Related docs:
 
-- [protocol-specification.md](../protocol-specification/container-access.md#document-link-and-sync-protocol)
+- [protocol-specification.md](../protocol-specification/tlp-03-container-access.md#document-link-and-sync-protocol)
 - [keying-design.md](../keying-design/content-keys.md#document-content-keys)

@@ -288,7 +288,7 @@ Blob bind writes submit:
 - optional staged blob write header
 
 [Blob stages](./glossary/content.md#blob-stage) are created through the
-[multipart staging routes](./protocol-specification/blobs.md#blob-stage-protocol).
+[multipart staging routes](./protocol-specification/tlp-05-blobs.md#blob-stage-protocol).
 Each encrypted
 part receives an S3/R2 upload URL that lasts at most five minutes and never
 outlives the stage, issued after stage-owner and identity checks: the parts sent

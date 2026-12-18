@@ -3,8 +3,8 @@
 > **Normative authority:** The normative wire specification for document
 > link-set mutations, atomic `blobRewraps`, DEK rotation, encrypted Loro sync,
 > and coded conflicts is
-> [`TLP-04`](../protocol-specification/document-sync.md) (which governs in case
-> of discrepancy). This document provides companion implementation and
+> [`TLP-04`](../protocol-specification/tlp-04-document-sync.md) (which governs
+> in case of discrepancy). This document provides companion implementation and
 > scheduling notes.
 
 [Documents](../glossary/content.md#document) do not own direct ACLs. A
@@ -83,7 +83,7 @@ this user, organization, and either the current target or a recorded prior
 create target in `documents.create_target_container_ids` (queueing a
 peer-link-preserving `document.placement` delta if the local folder moved, or
 terminally parking a proven foreign collision as `foreign_document_create`; see
-[TLP-04-R14](../protocol-specification/document-sync.md) and
+[TLP-04-R14](../protocol-specification/tlp-04-document-sync.md) and
 [edge case #34](./edge-cases/scenarios.md)). Adoption cannot tell whether the seed
 committed, so the row stays queued and syncs as an ordinary update. That sync
 encrypts the row again, so when the seed did commit, the reused id no longer

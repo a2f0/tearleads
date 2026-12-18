@@ -191,7 +191,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   },
   {
     slug: "protocol-specification/foundations",
-    source: "docs/protocol-specification/foundations.md",
+    source: "docs/protocol-specification/tlp-01-foundations.md",
     title: "Protocol specification (TLP-01): foundations",
     summary:
       "RFC 2119 conventions, canonical wire encoding, domain-separated framing, and common cryptographic objects.",
@@ -199,7 +199,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   },
   {
     slug: "protocol-specification/identity-and-policy",
-    source: "docs/protocol-specification/identity-and-policy.md",
+    source: "docs/protocol-specification/tlp-02-identity-and-policy.md",
     title: "Protocol specification (TLP-02): identity and policy",
     summary:
       "Registration bootstrap, session handshake, two-factor authentication, and the principal policy protocol.",
@@ -207,7 +207,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   },
   {
     slug: "protocol-specification/container-access",
-    source: "docs/protocol-specification/container-access.md",
+    source: "docs/protocol-specification/tlp-03-container-access.md",
     title: "Protocol specification (TLP-03): container access",
     summary:
       "Signed container mutations, KEK rotations, writer projections, knownCitations, and acknowledgements.",
@@ -215,7 +215,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   },
   {
     slug: "protocol-specification/document-sync",
-    source: "docs/protocol-specification/document-sync.md",
+    source: "docs/protocol-specification/tlp-04-document-sync.md",
     title: "Protocol specification (TLP-04): document sync",
     summary:
       "Document link-set mutations, atomic blob rewraps, DEK rotation, encrypted Loro sync, and pull pagination.",
@@ -223,7 +223,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   },
   {
     slug: "protocol-specification/blobs",
-    source: "docs/protocol-specification/blobs.md",
+    source: "docs/protocol-specification/tlp-05-blobs.md",
     title: "Protocol specification (TLP-05): blobs and attachments",
     summary:
       "Multipart blob staging, attachment bind/detach preconditions, slots, and blob reads.",
@@ -231,7 +231,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   },
   {
     slug: "protocol-specification/delete-and-failure",
-    source: "docs/protocol-specification/delete-and-failure.md",
+    source: "docs/protocol-specification/tlp-06-delete-and-failure.md",
     title: "Protocol specification (TLP-06): delete, failure, and conformance",
     summary:
       "Document purge proofs, leaf container deletion, fail-closed taxonomy, and conformance verification.",

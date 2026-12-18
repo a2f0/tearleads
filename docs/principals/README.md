@@ -3,8 +3,8 @@
 Design references for registration bootstrap, organization memberships,
 principal-policy history verification, and historical policy evidence. For
 overview material, start with [keying design](../keying-design.md),
-[identity and policy](../protocol-specification/identity-and-policy.md), and
-the [principals glossary](../glossary/principals.md).
+[identity and policy](../protocol-specification/tlp-02-identity-and-policy.md),
+and the [principals glossary](../glossary/principals.md).
 
 ## Onboarding and memberships
 

@@ -5,7 +5,7 @@ Part of [security properties](./properties.md) in the
 
 ## Principal Policy Integrity
 
-A [principal signature](../protocol-specification/identity-and-policy.md#principal-policy-protocol)
+A [principal signature](../protocol-specification/tlp-02-identity-and-policy.md#principal-policy-protocol)
 binds its type/id, version and predecessor, key epoch and encapsulation key,
 membership/projection/envelope roots, encrypted payload hash, member count,
 signer identity, and timestamp. The server validates this before storage; API
@@ -19,7 +19,7 @@ authorization consumers and clients revalidate complete chains before use.
 
 ## Login Challenges Name The API
 
-A [login signature](../protocol-specification/identity-and-policy.md#identity-and-session-handshake)
+A [login signature](../protocol-specification/tlp-02-identity-and-policy.md#identity-and-session-handshake)
 covers the challenge, the signing-key fingerprint, and the API's canonical
 origin. The API checks it against its configured `API_PUBLIC_ORIGIN`, which
 production requires as a bare `https` origin, so a challenge relayed by a
