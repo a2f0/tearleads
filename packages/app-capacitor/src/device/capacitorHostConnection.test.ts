@@ -108,6 +108,14 @@ const OFFLINE: ConnectionStatus = {
   connectionType: "none",
 };
 
+function subscribeForTest() {
+  const events: string[] = [];
+  const unsubscribe = subscribeCapacitorHostConnection((event) => {
+    events.push(event);
+  });
+  return { events, unsubscribe };
+}
+
 test("transitionNetworkPathState covers every state and event transition", () => {
   const onlineWifiValidated: NetworkPathState = {
     connectionType: "wifi",
@@ -131,141 +139,161 @@ test("transitionNetworkPathState covers every state and event transition", () =>
   };
   const offlineState: NetworkPathState = { status: "offline" };
 
-  const cases: ReadonlyArray<{
-    readonly emitPathChanged: boolean;
-    readonly event: NetworkPathEvent;
-    readonly expectedState: NetworkPathState;
-    readonly from: NetworkPathState;
-    readonly name: string;
-  }> = [
-    {
-      emitPathChanged: false,
-      event: { connection: WIFI_VALIDATED, type: "seeded" },
-      expectedState: onlineWifiValidated,
-      from: INITIAL_NETWORK_PATH_STATE,
-      name: "unknown + seeded(wifi) records baseline without emitting",
-    },
-    {
-      emitPathChanged: false,
-      event: { connection: OFFLINE, type: "seeded" },
-      expectedState: offlineState,
-      from: INITIAL_NETWORK_PATH_STATE,
-      name: "unknown + seeded(offline) records offline without emitting",
-    },
-    {
-      emitPathChanged: false,
-      event: { connection: UNKNOWN_CONNECTED, type: "seeded" },
-      expectedState: onlineUnknownTransport,
-      from: INITIAL_NETWORK_PATH_STATE,
-      name: "unknown + seeded(unknown transport) treats non-none as online",
-    },
-    {
-      emitPathChanged: false,
-      event: { connection: WIFI_VALIDATED, type: "seeded" },
-      expectedState: offlineState,
-      from: offlineState,
-      name: "offline ignores late seeded event",
-    },
-    {
-      emitPathChanged: false,
-      event: { connection: CELLULAR_VALIDATED, type: "seeded" },
-      expectedState: onlineWifiValidated,
-      from: onlineWifiValidated,
-      name: "online ignores late seeded event",
-    },
-    {
-      emitPathChanged: true,
-      event: { connection: WIFI_VALIDATED, type: "changed" },
-      expectedState: onlineWifiValidated,
-      from: INITIAL_NETWORK_PATH_STATE,
-      name: "unknown + changed(online) fails open and emits once",
-    },
-    {
-      emitPathChanged: false,
-      event: { connection: OFFLINE, type: "changed" },
-      expectedState: offlineState,
-      from: INITIAL_NETWORK_PATH_STATE,
-      name: "unknown + changed(offline) transitions quietly",
-    },
-    {
-      emitPathChanged: false,
-      event: { connection: OFFLINE, type: "changed" },
-      expectedState: offlineState,
-      from: offlineState,
-      name: "offline + changed(offline) stays quiet",
-    },
-    {
-      emitPathChanged: true,
-      event: { connection: UNKNOWN_CONNECTED, type: "changed" },
-      expectedState: onlineUnknownTransport,
-      from: offlineState,
-      name: "offline + changed(unknown transport) emits path-changed",
-    },
-    {
-      emitPathChanged: false,
-      event: { connection: WIFI_VALIDATED, type: "changed" },
-      expectedState: onlineWifiValidated,
-      from: onlineWifiValidated,
-      name: "online(wifi, validated) deduplicates identical broadcast",
-    },
-    {
-      emitPathChanged: false,
-      event: { connection: WIFI_UNVALIDATED, type: "changed" },
-      expectedState: onlineWifiUnvalidated,
-      from: onlineWifiValidated,
-      name: "online(wifi, validated -> unvalidated) updates without emitting",
-    },
-    {
-      emitPathChanged: false,
-      event: { connection: WIFI_UNVALIDATED, type: "changed" },
-      expectedState: onlineWifiUnvalidated,
-      from: onlineWifiUnvalidated,
-      name: "online(wifi, unvalidated) deduplicates identical broadcast",
-    },
-    {
-      emitPathChanged: true,
-      event: { connection: WIFI_VALIDATED, type: "changed" },
-      expectedState: onlineWifiValidated,
-      from: onlineWifiUnvalidated,
-      name: "online(wifi, unvalidated -> validated) emits path-changed",
-    },
-    {
-      emitPathChanged: true,
-      event: { connection: UNKNOWN_CONNECTED, type: "changed" },
-      expectedState: onlineUnknownTransport,
-      from: onlineWifiValidated,
-      name: "online(wifi -> unknown transport) emits path-changed",
-    },
-    {
-      emitPathChanged: true,
-      event: { connection: CELLULAR_VALIDATED, type: "changed" },
-      expectedState: onlineCellular,
-      from: onlineWifiValidated,
-      name: "online(wifi -> cellular) emits path-changed",
-    },
-    {
-      emitPathChanged: false,
-      event: { connection: OFFLINE, type: "changed" },
-      expectedState: offlineState,
-      from: onlineWifiValidated,
-      name: "online(wifi) + changed(offline) drops quietly",
-    },
+  const cases: ReadonlyArray<
+    readonly [
+      name: string,
+      from: NetworkPathState,
+      type: NetworkPathEvent["type"],
+      connection: ConnectionStatus,
+      expectedState: NetworkPathState,
+      emitPathChanged: boolean,
+    ]
+  > = [
+    [
+      "unknown + seeded(wifi) records baseline without emitting",
+      INITIAL_NETWORK_PATH_STATE,
+      "seeded",
+      WIFI_VALIDATED,
+      onlineWifiValidated,
+      false,
+    ],
+    [
+      "unknown + seeded(offline) records offline without emitting",
+      INITIAL_NETWORK_PATH_STATE,
+      "seeded",
+      OFFLINE,
+      offlineState,
+      false,
+    ],
+    [
+      "unknown + seeded(unknown transport) treats non-none as online",
+      INITIAL_NETWORK_PATH_STATE,
+      "seeded",
+      UNKNOWN_CONNECTED,
+      onlineUnknownTransport,
+      false,
+    ],
+    [
+      "offline ignores late seeded event",
+      offlineState,
+      "seeded",
+      WIFI_VALIDATED,
+      offlineState,
+      false,
+    ],
+    [
+      "online ignores late seeded event",
+      onlineWifiValidated,
+      "seeded",
+      CELLULAR_VALIDATED,
+      onlineWifiValidated,
+      false,
+    ],
+    [
+      "unknown + changed(online) fails open and emits once",
+      INITIAL_NETWORK_PATH_STATE,
+      "changed",
+      WIFI_VALIDATED,
+      onlineWifiValidated,
+      true,
+    ],
+    [
+      "unknown + changed(offline) transitions quietly",
+      INITIAL_NETWORK_PATH_STATE,
+      "changed",
+      OFFLINE,
+      offlineState,
+      false,
+    ],
+    [
+      "offline + changed(offline) stays quiet",
+      offlineState,
+      "changed",
+      OFFLINE,
+      offlineState,
+      false,
+    ],
+    [
+      "offline + changed(unknown transport) emits path-changed",
+      offlineState,
+      "changed",
+      UNKNOWN_CONNECTED,
+      onlineUnknownTransport,
+      true,
+    ],
+    [
+      "online(wifi, validated) deduplicates identical broadcast",
+      onlineWifiValidated,
+      "changed",
+      WIFI_VALIDATED,
+      onlineWifiValidated,
+      false,
+    ],
+    [
+      "online(wifi, validated -> unvalidated) updates without emitting",
+      onlineWifiValidated,
+      "changed",
+      WIFI_UNVALIDATED,
+      onlineWifiUnvalidated,
+      false,
+    ],
+    [
+      "online(wifi, unvalidated) deduplicates identical broadcast",
+      onlineWifiUnvalidated,
+      "changed",
+      WIFI_UNVALIDATED,
+      onlineWifiUnvalidated,
+      false,
+    ],
+    [
+      "online(wifi, unvalidated -> validated) emits path-changed",
+      onlineWifiUnvalidated,
+      "changed",
+      WIFI_VALIDATED,
+      onlineWifiValidated,
+      true,
+    ],
+    [
+      "online(wifi -> unknown transport) emits path-changed",
+      onlineWifiValidated,
+      "changed",
+      UNKNOWN_CONNECTED,
+      onlineUnknownTransport,
+      true,
+    ],
+    [
+      "online(wifi -> cellular) emits path-changed",
+      onlineWifiValidated,
+      "changed",
+      CELLULAR_VALIDATED,
+      onlineCellular,
+      true,
+    ],
+    [
+      "online(wifi) + changed(offline) drops quietly",
+      onlineWifiValidated,
+      "changed",
+      OFFLINE,
+      offlineState,
+      false,
+    ],
   ];
 
-  for (const testCase of cases) {
-    const result = transitionNetworkPathState(testCase.from, testCase.event);
-    expect(result, testCase.name).toEqual({
-      emitPathChanged: testCase.emitPathChanged,
-      state: testCase.expectedState,
-    });
+  for (const [
+    name,
+    from,
+    type,
+    connection,
+    expectedState,
+    emitPathChanged,
+  ] of cases) {
+    const result = transitionNetworkPathState(from, { connection, type });
+    expect(result, name).toEqual({ emitPathChanged, state: expectedState });
   }
 });
 
 test("reports native pause, resume, and real transport changes on Android", async () => {
-  const events: string[] = [];
-  const unsubscribe = subscribeCapacitorHostConnection((event) => {
-    events.push(event);
-  });
+  const { events, unsubscribe } = subscribeForTest();
   await flushAsync();
 
   fixture.listeners.pause?.();
@@ -282,10 +310,7 @@ test("reports native pause, resume, and real transport changes on Android", asyn
 });
 
 test("ignores repeated Android capability updates on the same path", async () => {
-  const events: string[] = [];
-  const unsubscribe = subscribeCapacitorHostConnection((event) => {
-    events.push(event);
-  });
+  const { events, unsubscribe } = subscribeForTest();
   await flushAsync();
 
   fixture.listeners.networkStatusChange?.(WIFI_VALIDATED);
@@ -301,10 +326,7 @@ test("ignores repeated Android capability updates on the same path", async () =>
 });
 
 test("ignores offline drops and emits path-changed when connectivity returns", async () => {
-  const events: string[] = [];
-  const unsubscribe = subscribeCapacitorHostConnection((event) => {
-    events.push(event);
-  });
+  const { events, unsubscribe } = subscribeForTest();
   await flushAsync();
 
   fixture.listeners.networkStatusChange?.(OFFLINE);
@@ -319,10 +341,7 @@ test("ignores offline drops and emits path-changed when connectivity returns", a
 
 test("emits path-changed when an unvalidated Android network becomes validated", async () => {
   fixture.getStatus = () => Promise.resolve(WIFI_UNVALIDATED);
-  const events: string[] = [];
-  const unsubscribe = subscribeCapacitorHostConnection((event) => {
-    events.push(event);
-  });
+  const { events, unsubscribe } = subscribeForTest();
   await flushAsync();
 
   // Repeated unvalidated Wi-Fi broadcasts stay silent.
@@ -347,10 +366,7 @@ test("fails open before initial getStatus resolves and ignores stale seed", asyn
       resolveInitialStatus = resolve;
     });
 
-  const events: string[] = [];
-  const unsubscribe = subscribeCapacitorHostConnection((event) => {
-    events.push(event);
-  });
+  const { events, unsubscribe } = subscribeForTest();
 
   // Live change arrives before getStatus() resolves: fails open once on cellular.
   fixture.listeners.networkStatusChange?.(CELLULAR_VALIDATED);
@@ -372,10 +388,7 @@ test("fails open before initial getStatus resolves and ignores stale seed", asyn
 
 test("fails open once and deduplicates subsequent repeats when getStatus rejects", async () => {
   fixture.getStatus = () => Promise.reject(new Error("plugin unavailable"));
-  const events: string[] = [];
-  const unsubscribe = subscribeCapacitorHostConnection((event) => {
-    events.push(event);
-  });
+  const { events, unsubscribe } = subscribeForTest();
   await flushAsync();
 
   fixture.listeners.networkStatusChange?.(WIFI_VALIDATED);
@@ -389,10 +402,7 @@ test("fails open once and deduplicates subsequent repeats when getStatus rejects
 
 test("refreshes every reachable change on iOS without seeding getStatus", () => {
   fixture.platform = "ios";
-  const events: string[] = [];
-  const unsubscribe = subscribeCapacitorHostConnection((event) => {
-    events.push(event);
-  });
+  const { events, unsubscribe } = subscribeForTest();
 
   expect(fixture.getStatusCalls).toBe(0);
 
