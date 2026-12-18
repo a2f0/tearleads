@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "updatedAt": "2026-12-18T12:36:43.248Z",
+  "updatedAt": "2026-12-18T16:06:35.026Z",
   "runs": [
     {
       "id": "000-pqc-core-baseline",
@@ -6162,7 +6162,7 @@
     {
       "id": "009-post-engine-cutover",
       "label": "Post engine cutover and Protobuf migration baseline",
-      "recordedAt": "2026-12-18T12:36:43.248Z",
+      "recordedAt": "2026-12-18T16:06:35.026Z",
       "revision": "9c5798cd51bfb33cbdefc70bcf90fe07ec11c7ac",
       "pr": 4056,
       "runtime": {
@@ -6174,13 +6174,13 @@
       "wasm": {
         "rawBytes": 1526181,
         "gzipBytes": 570077,
-        "initMs": 2.8705
+        "initMs": 3.6378
       },
-      "geoMeanSpeedup": 1.31,
-      "activeGeoMeanSpeedup": 1.98,
+      "geoMeanSpeedup": 1.41,
+      "activeGeoMeanSpeedup": 2.18,
       "totalJsMs": 125.172677,
-      "totalRustWasmMs": 66.362096,
-      "totalActiveMs": 30.317387,
+      "totalRustWasmMs": 62.215063,
+      "totalActiveMs": 22.906313,
       "suites": [
         {
           "id": "pqc",
@@ -6238,10 +6238,10 @@
           "samples": 7,
           "jsBaselineMs": 3.0149,
           "jsBaselineRunId": "000-pqc-core-baseline",
-          "rustWasmMs": 0.508986,
-          "activeCryptoMs": 0.500089,
-          "speedup": 5.92,
-          "activeSpeedup": 6.03,
+          "rustWasmMs": 0.503792,
+          "activeCryptoMs": 0.519369,
+          "speedup": 5.98,
+          "activeSpeedup": 5.8,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6254,10 +6254,10 @@
           "samples": 7,
           "jsBaselineMs": 18.1229,
           "jsBaselineRunId": "000-pqc-core-baseline",
-          "rustWasmMs": 0.880017,
-          "activeCryptoMs": 0.861692,
-          "speedup": 20.59,
-          "activeSpeedup": 21.03,
+          "rustWasmMs": 0.820637,
+          "activeCryptoMs": 0.823583,
+          "speedup": 22.08,
+          "activeSpeedup": 22,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6270,10 +6270,10 @@
           "samples": 7,
           "jsBaselineMs": 3.9157,
           "jsBaselineRunId": "000-pqc-core-baseline",
-          "rustWasmMs": 0.369297,
-          "activeCryptoMs": 0.365672,
-          "speedup": 10.6,
-          "activeSpeedup": 10.71,
+          "rustWasmMs": 0.376564,
+          "activeCryptoMs": 0.370817,
+          "speedup": 10.4,
+          "activeSpeedup": 10.56,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6286,10 +6286,10 @@
           "samples": 7,
           "jsBaselineMs": 78.6269,
           "jsBaselineRunId": "000-pqc-core-baseline",
-          "rustWasmMs": 7.155896,
-          "activeCryptoMs": 7.312834,
-          "speedup": 10.99,
-          "activeSpeedup": 10.75,
+          "rustWasmMs": 7.552125,
+          "activeCryptoMs": 7.530417,
+          "speedup": 10.41,
+          "activeSpeedup": 10.44,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6302,10 +6302,10 @@
           "samples": 7,
           "jsBaselineMs": 0.7708,
           "jsBaselineRunId": "000-pqc-core-baseline",
-          "rustWasmMs": 0.109103,
-          "activeCryptoMs": 0.108506,
-          "speedup": 7.06,
-          "activeSpeedup": 7.1,
+          "rustWasmMs": 0.108561,
+          "activeCryptoMs": 0.111399,
+          "speedup": 7.1,
+          "activeSpeedup": 6.92,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6318,10 +6318,10 @@
           "samples": 7,
           "jsBaselineMs": 0.9843,
           "jsBaselineRunId": "000-pqc-core-baseline",
-          "rustWasmMs": 0.136282,
-          "activeCryptoMs": 0.14529,
-          "speedup": 7.22,
-          "activeSpeedup": 6.77,
+          "rustWasmMs": 0.139978,
+          "activeCryptoMs": 0.143555,
+          "speedup": 7.03,
+          "activeSpeedup": 6.86,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6334,10 +6334,10 @@
           "samples": 7,
           "jsBaselineMs": 1.2863,
           "jsBaselineRunId": "000-pqc-core-baseline",
-          "rustWasmMs": 0.167393,
-          "activeCryptoMs": 0.168093,
-          "speedup": 7.68,
-          "activeSpeedup": 7.65,
+          "rustWasmMs": 0.17258,
+          "activeCryptoMs": 0.167822,
+          "speedup": 7.45,
+          "activeSpeedup": 7.66,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6350,10 +6350,10 @@
           "samples": 7,
           "jsBaselineMs": 0.001707,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.00179,
-          "activeCryptoMs": 0.003275,
-          "speedup": 0.95,
-          "activeSpeedup": 0.52,
+          "rustWasmMs": 0.001815,
+          "activeCryptoMs": 0.003329,
+          "speedup": 0.94,
+          "activeSpeedup": 0.51,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6366,10 +6366,10 @@
           "samples": 7,
           "jsBaselineMs": 0.331161,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.394112,
-          "activeCryptoMs": 0.395243,
-          "speedup": 0.84,
-          "activeSpeedup": 0.84,
+          "rustWasmMs": 0.373172,
+          "activeCryptoMs": 0.373962,
+          "speedup": 0.89,
+          "activeSpeedup": 0.89,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6382,10 +6382,10 @@
           "samples": 7,
           "jsBaselineMs": 0.333323,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.442468,
-          "activeCryptoMs": 0.429138,
+          "rustWasmMs": 0.441533,
+          "activeCryptoMs": 0.431825,
           "speedup": 0.75,
-          "activeSpeedup": 0.78,
+          "activeSpeedup": 0.77,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6398,10 +6398,10 @@
           "samples": 7,
           "jsBaselineMs": 0.011235,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.0116,
-          "activeCryptoMs": 0.011459,
-          "speedup": 0.97,
-          "activeSpeedup": 0.98,
+          "rustWasmMs": 0.011412,
+          "activeCryptoMs": 0.011932,
+          "speedup": 0.98,
+          "activeSpeedup": 0.94,
           "activeBackend": "js"
         },
         {
@@ -6414,10 +6414,10 @@
           "samples": 7,
           "jsBaselineMs": 0.007705,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.009764,
-          "activeCryptoMs": 0.010031,
+          "rustWasmMs": 0.009794,
+          "activeCryptoMs": 0.009823,
           "speedup": 0.79,
-          "activeSpeedup": 0.77,
+          "activeSpeedup": 0.78,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6430,10 +6430,10 @@
           "samples": 7,
           "jsBaselineMs": 0.005955,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.006898,
-          "activeCryptoMs": 0.006839,
+          "rustWasmMs": 0.006951,
+          "activeCryptoMs": 0.00695,
           "speedup": 0.86,
-          "activeSpeedup": 0.87,
+          "activeSpeedup": 0.86,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6446,10 +6446,10 @@
           "samples": 7,
           "jsBaselineMs": 0.068971,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.002344,
-          "activeCryptoMs": 0.00241,
-          "speedup": 29.42,
-          "activeSpeedup": 28.62,
+          "rustWasmMs": 0.00238,
+          "activeCryptoMs": 0.002446,
+          "speedup": 28.98,
+          "activeSpeedup": 28.2,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6462,10 +6462,10 @@
           "samples": 7,
           "jsBaselineMs": 0.40719,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.008836,
-          "activeCryptoMs": 0.008969,
-          "speedup": 46.08,
-          "activeSpeedup": 45.4,
+          "rustWasmMs": 0.009012,
+          "activeCryptoMs": 0.009168,
+          "speedup": 45.18,
+          "activeSpeedup": 44.41,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6478,10 +6478,10 @@
           "samples": 7,
           "jsBaselineMs": 1.435935,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.616373,
-          "activeCryptoMs": 0.612856,
+          "rustWasmMs": 0.615403,
+          "activeCryptoMs": 0.621072,
           "speedup": 2.33,
-          "activeSpeedup": 2.34,
+          "activeSpeedup": 2.31,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6494,10 +6494,10 @@
           "samples": 7,
           "jsBaselineMs": 0.069553,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.043572,
-          "activeCryptoMs": 0.044356,
-          "speedup": 1.6,
-          "activeSpeedup": 1.57,
+          "rustWasmMs": 0.043684,
+          "activeCryptoMs": 0.04461,
+          "speedup": 1.59,
+          "activeSpeedup": 1.56,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6510,10 +6510,10 @@
           "samples": 7,
           "jsBaselineMs": 0.012632,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.08965,
-          "activeCryptoMs": 0.013232,
+          "rustWasmMs": 0.089761,
+          "activeCryptoMs": 0.013068,
           "speedup": 0.14,
-          "activeSpeedup": 0.95,
+          "activeSpeedup": 0.97,
           "activeBackend": "js"
         },
         {
@@ -6526,10 +6526,10 @@
           "samples": 7,
           "jsBaselineMs": 0.012571,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.089841,
-          "activeCryptoMs": 0.01322,
+          "rustWasmMs": 0.08969,
+          "activeCryptoMs": 0.012883,
           "speedup": 0.14,
-          "activeSpeedup": 0.95,
+          "activeSpeedup": 0.98,
           "activeBackend": "js"
         },
         {
@@ -6542,10 +6542,10 @@
           "samples": 7,
           "jsBaselineMs": 0.28349,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 21.091644,
-          "activeCryptoMs": 0.263362,
+          "rustWasmMs": 20.988397,
+          "activeCryptoMs": 0.273209,
           "speedup": 0.01,
-          "activeSpeedup": 1.08,
+          "activeSpeedup": 1.04,
           "activeBackend": "js"
         },
         {
@@ -6558,10 +6558,10 @@
           "samples": 7,
           "jsBaselineMs": 0.260466,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 22.136023,
-          "activeCryptoMs": 0.257463,
+          "rustWasmMs": 21.053985,
+          "activeCryptoMs": 0.259418,
           "speedup": 0.01,
-          "activeSpeedup": 1.01,
+          "activeSpeedup": 1,
           "activeBackend": "js"
         },
         {
@@ -6574,10 +6574,10 @@
           "samples": 7,
           "jsBaselineMs": 0.434428,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.430198,
-          "activeCryptoMs": 0.432716,
-          "speedup": 1.01,
-          "activeSpeedup": 1,
+          "rustWasmMs": 0.420317,
+          "activeCryptoMs": 0.404394,
+          "speedup": 1.03,
+          "activeSpeedup": 1.07,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6590,10 +6590,10 @@
           "samples": 7,
           "jsBaselineMs": 0.197604,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.206972,
-          "activeCryptoMs": 0.203488,
-          "speedup": 0.95,
-          "activeSpeedup": 0.97,
+          "rustWasmMs": 0.198442,
+          "activeCryptoMs": 0.195403,
+          "speedup": 1,
+          "activeSpeedup": 1.01,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6607,9 +6607,9 @@
           "jsBaselineMs": 0.002457,
           "jsBaselineRunId": "002-wave0-js-baselines",
           "rustWasmMs": null,
-          "activeCryptoMs": 0.006308,
+          "activeCryptoMs": 0.005999,
           "speedup": null,
-          "activeSpeedup": 0.39,
+          "activeSpeedup": 0.41,
           "activeBackend": "js"
         },
         {
@@ -6623,9 +6623,9 @@
           "jsBaselineMs": 0.006507,
           "jsBaselineRunId": "002-wave0-js-baselines",
           "rustWasmMs": null,
-          "activeCryptoMs": 0.010315,
+          "activeCryptoMs": 0.009914,
           "speedup": null,
-          "activeSpeedup": 0.63,
+          "activeSpeedup": 0.66,
           "activeBackend": "js"
         },
         {
@@ -6639,9 +6639,9 @@
           "jsBaselineMs": 0.004685,
           "jsBaselineRunId": "002-wave0-js-baselines",
           "rustWasmMs": null,
-          "activeCryptoMs": 0.001881,
+          "activeCryptoMs": 0.001745,
           "speedup": null,
-          "activeSpeedup": 2.49,
+          "activeSpeedup": 2.68,
           "activeBackend": "js"
         },
         {
@@ -6654,10 +6654,10 @@
           "samples": 7,
           "jsBaselineMs": 0.223092,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.133509,
-          "activeCryptoMs": 0.172682,
-          "speedup": 1.67,
-          "activeSpeedup": 1.29,
+          "rustWasmMs": 0.130634,
+          "activeCryptoMs": 0.165339,
+          "speedup": 1.71,
+          "activeSpeedup": 1.35,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6670,10 +6670,10 @@
           "samples": 7,
           "jsBaselineMs": 0.40705,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.167476,
-          "activeCryptoMs": 0.349134,
-          "speedup": 2.43,
-          "activeSpeedup": 1.17,
+          "rustWasmMs": 0.162473,
+          "activeCryptoMs": 0.318951,
+          "speedup": 2.51,
+          "activeSpeedup": 1.28,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6686,10 +6686,10 @@
           "samples": 7,
           "jsBaselineMs": 0.021034,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.027724,
-          "activeCryptoMs": 0.033583,
-          "speedup": 0.76,
-          "activeSpeedup": 0.63,
+          "rustWasmMs": 0.026747,
+          "activeCryptoMs": 0.032967,
+          "speedup": 0.79,
+          "activeSpeedup": 0.64,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6703,9 +6703,9 @@
           "jsBaselineMs": 0.002117,
           "jsBaselineRunId": "002-wave0-js-baselines",
           "rustWasmMs": null,
-          "activeCryptoMs": 0.002599,
+          "activeCryptoMs": 0.00209,
           "speedup": null,
-          "activeSpeedup": 0.81,
+          "activeSpeedup": 1.01,
           "activeBackend": "js"
         },
         {
@@ -6718,10 +6718,10 @@
           "samples": 7,
           "jsBaselineMs": 0.045122,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.04277,
-          "activeCryptoMs": 0.058505,
-          "speedup": 1.05,
-          "activeSpeedup": 0.77,
+          "rustWasmMs": 0.041858,
+          "activeCryptoMs": 0.049313,
+          "speedup": 1.08,
+          "activeSpeedup": 0.92,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6735,9 +6735,9 @@
           "jsBaselineMs": 0.150376,
           "jsBaselineRunId": "002-wave0-js-baselines",
           "rustWasmMs": null,
-          "activeCryptoMs": 0.142567,
+          "activeCryptoMs": 0.151725,
           "speedup": null,
-          "activeSpeedup": 1.05,
+          "activeSpeedup": 0.99,
           "activeBackend": "js"
         },
         {
@@ -6750,10 +6750,10 @@
           "samples": 7,
           "jsBaselineMs": 3.281137,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.372275,
-          "activeCryptoMs": 0.452804,
-          "speedup": 8.81,
-          "activeSpeedup": 7.25,
+          "rustWasmMs": 0.362371,
+          "activeCryptoMs": 0.428751,
+          "speedup": 9.05,
+          "activeSpeedup": 7.65,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6766,10 +6766,10 @@
           "samples": 7,
           "jsBaselineMs": 0.10158,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.013695,
-          "activeCryptoMs": 0.01815,
-          "speedup": 7.42,
-          "activeSpeedup": 5.6,
+          "rustWasmMs": 0.013678,
+          "activeCryptoMs": 0.017348,
+          "speedup": 7.43,
+          "activeSpeedup": 5.86,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6782,10 +6782,10 @@
           "samples": 7,
           "jsBaselineMs": 0.113233,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.014558,
-          "activeCryptoMs": 0.017986,
-          "speedup": 7.78,
-          "activeSpeedup": 6.3,
+          "rustWasmMs": 0.013985,
+          "activeCryptoMs": 0.017531,
+          "speedup": 8.1,
+          "activeSpeedup": 6.46,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6798,10 +6798,10 @@
           "samples": 7,
           "jsBaselineMs": 0.530548,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.556948,
-          "activeCryptoMs": 0.584479,
-          "speedup": 0.95,
-          "activeSpeedup": 0.91,
+          "rustWasmMs": 0.523599,
+          "activeCryptoMs": 0.55638,
+          "speedup": 1.01,
+          "activeSpeedup": 0.95,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6814,10 +6814,10 @@
           "samples": 7,
           "jsBaselineMs": 0.552784,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.53474,
-          "activeCryptoMs": 0.551182,
-          "speedup": 1.03,
-          "activeSpeedup": 1,
+          "rustWasmMs": 0.523391,
+          "activeCryptoMs": 0.536389,
+          "speedup": 1.06,
+          "activeSpeedup": 1.03,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6830,10 +6830,10 @@
           "samples": 7,
           "jsBaselineMs": 0.078299,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.065372,
-          "activeCryptoMs": 0.064704,
-          "speedup": 1.2,
-          "activeSpeedup": 1.21,
+          "rustWasmMs": 0.062226,
+          "activeCryptoMs": 0.061446,
+          "speedup": 1.26,
+          "activeSpeedup": 1.27,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6846,10 +6846,10 @@
           "samples": 7,
           "jsBaselineMs": 0.563467,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.528692,
-          "activeCryptoMs": 0.58392,
-          "speedup": 1.07,
-          "activeSpeedup": 0.96,
+          "rustWasmMs": 0.488923,
+          "activeCryptoMs": 0.560815,
+          "speedup": 1.15,
+          "activeSpeedup": 1,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6862,10 +6862,10 @@
           "samples": 7,
           "jsBaselineMs": 0.239386,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.134764,
-          "activeCryptoMs": 0.128905,
-          "speedup": 1.78,
-          "activeSpeedup": 1.86,
+          "rustWasmMs": 0.112887,
+          "activeCryptoMs": 0.103536,
+          "speedup": 2.12,
+          "activeSpeedup": 2.31,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6878,10 +6878,10 @@
           "samples": 7,
           "jsBaselineMs": 0.095364,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.255537,
-          "activeCryptoMs": 0.110504,
-          "speedup": 0.37,
-          "activeSpeedup": 0.86,
+          "rustWasmMs": 0.08896,
+          "activeCryptoMs": 0.101799,
+          "speedup": 1.07,
+          "activeSpeedup": 0.94,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6894,10 +6894,10 @@
           "samples": 7,
           "jsBaselineMs": 2.789285,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 3.602315,
-          "activeCryptoMs": 5.219787,
-          "speedup": 0.77,
-          "activeSpeedup": 0.53,
+          "rustWasmMs": 1.593783,
+          "activeCryptoMs": 2.381146,
+          "speedup": 1.75,
+          "activeSpeedup": 1.17,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6910,10 +6910,10 @@
           "samples": 7,
           "jsBaselineMs": 2.807518,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 2.383869,
-          "activeCryptoMs": 6.084512,
-          "speedup": 1.18,
-          "activeSpeedup": 0.46,
+          "rustWasmMs": 1.601354,
+          "activeCryptoMs": 2.455571,
+          "speedup": 1.75,
+          "activeSpeedup": 1.14,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6926,10 +6926,10 @@
           "samples": 7,
           "jsBaselineMs": 0.558247,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.563425,
-          "activeCryptoMs": 1.335668,
-          "speedup": 0.99,
-          "activeSpeedup": 0.42,
+          "rustWasmMs": 0.465814,
+          "activeCryptoMs": 0.556203,
+          "speedup": 1.2,
+          "activeSpeedup": 1,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6942,10 +6942,10 @@
           "samples": 7,
           "jsBaselineMs": 1.372113,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 1.237249,
-          "activeCryptoMs": 1.477945,
-          "speedup": 1.11,
-          "activeSpeedup": 0.93,
+          "rustWasmMs": 1.20258,
+          "activeCryptoMs": 1.357928,
+          "speedup": 1.14,
+          "activeSpeedup": 1.01,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6958,10 +6958,10 @@
           "samples": 7,
           "jsBaselineMs": 0.733207,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.698467,
-          "activeCryptoMs": 0.787068,
-          "speedup": 1.05,
-          "activeSpeedup": 0.93,
+          "rustWasmMs": 0.656995,
+          "activeCryptoMs": 0.755557,
+          "speedup": 1.12,
+          "activeSpeedup": 0.97,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6974,10 +6974,10 @@
           "samples": 7,
           "jsBaselineMs": 0.063635,
           "jsBaselineRunId": "002-wave0-js-baselines",
-          "rustWasmMs": 0.108631,
-          "activeCryptoMs": 0.114847,
-          "speedup": 0.59,
-          "activeSpeedup": 0.55,
+          "rustWasmMs": 0.102094,
+          "activeCryptoMs": 0.108146,
+          "speedup": 0.62,
+          "activeSpeedup": 0.59,
           "activeBackend": "rust-wasm"
         },
         {
@@ -6990,10 +6990,10 @@
           "samples": 7,
           "jsBaselineMs": 0.000432,
           "jsBaselineRunId": "005-wave4-final",
-          "rustWasmMs": 0.007598,
-          "activeCryptoMs": 0.000377,
+          "rustWasmMs": 0.007384,
+          "activeCryptoMs": 0.000401,
           "speedup": 0.06,
-          "activeSpeedup": 1.15,
+          "activeSpeedup": 1.08,
           "activeBackend": "js"
         },
         {
@@ -7006,10 +7006,10 @@
           "samples": 7,
           "jsBaselineMs": 0.000418,
           "jsBaselineRunId": "005-wave4-final",
-          "rustWasmMs": 0.003423,
-          "activeCryptoMs": 0.000412,
-          "speedup": 0.12,
-          "activeSpeedup": 1.01,
+          "rustWasmMs": 0.003342,
+          "activeCryptoMs": 0.000342,
+          "speedup": 0.13,
+          "activeSpeedup": 1.22,
           "activeBackend": "js"
         }
       ]

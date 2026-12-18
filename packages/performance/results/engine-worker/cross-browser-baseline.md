@@ -8,7 +8,7 @@ Dedicated Worker (`/engine-worker.js`: `tearleads_engine_wasm.wasm` +
 
 | Field | Value |
 | --- | --- |
-| Recorded at | `2026-12-18T12:37:03.208Z` |
+| Recorded at | `2026-12-18T16:06:53.328Z` |
 | Revision | `9c5798cd5` |
 | Platform | `darwin/arm64` |
 | CPU | Apple M2 Pro |
@@ -29,9 +29,9 @@ plus OPFS SAHPool + blob pack open) and initial 76-table Rust
 
 | Browser | Open median (p95) | Migrate median (p95) | Total median (p95) | Total min..max | Tables |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Chromium | 112.2 ms (p95 147.7 ms) | 78.30 ms (p95 82.08 ms) | 188.3 ms (p95 229.7 ms) | 183.8 ms..239.1 ms | 76 |
-| Firefox | 175.0 ms (p95 196.2 ms) | 38.00 ms (p95 41.20 ms) | 214.0 ms (p95 233.8 ms) | 212.0 ms..237.0 ms | 76 |
-| WebKit (Safari) | 191.0 ms (p95 205.8 ms) | 54.00 ms (p95 55.80 ms) | 247.0 ms (p95 258.8 ms) | 245.0 ms..261.0 ms | 76 |
+| Chromium | 106.1 ms (p95 127.7 ms) | 68.20 ms (p95 68.82 ms) | 174.3 ms (p95 195.2 ms) | 172.7 ms..200.2 ms | 76 |
+| Firefox | 172.0 ms (p95 177.6 ms) | 36.00 ms (p95 38.40 ms) | 205.0 ms (p95 213.4 ms) | 188.0 ms..214.0 ms | 76 |
+| WebKit (Safari) | 237.0 ms (p95 250.6 ms) | 46.00 ms (p95 46.00 ms) | 283.0 ms (p95 295.0 ms) | 272.0 ms..298.0 ms | 76 |
 
 ## 2. Per-Query Latency (Warm Reads & Document Hydration)
 
@@ -40,18 +40,18 @@ and WebKit's 1 ms `performance.now()` coarsening).
 
 | Browser | Workload | `/engine-worker.js` median (p95) |
 | --- | --- | ---: |
-| Chromium | Single-row PK lookup (`getContainer`) | 1.225 ms (p95 1.288 ms) |
-| Chromium | Indexed list 20 rows (`listDocuments`) | 1.408 ms (p95 1.542 ms) |
-| Chromium | Hybrid FTS5 search (`searchDocuments`) | 3.263 ms (p95 3.564 ms) |
-| Chromium | Multi-query + CRDT read (`readDocument`) | 1.140 ms (p95 1.526 ms) |
-| Firefox | Single-row PK lookup (`getContainer`) | 0.500 ms (p95 0.600 ms) |
-| Firefox | Indexed list 20 rows (`listDocuments`) | 1.075 ms (p95 1.178 ms) |
-| Firefox | Hybrid FTS5 search (`searchDocuments`) | 2.275 ms (p95 2.428 ms) |
-| Firefox | Multi-query + CRDT read (`readDocument`) | 0.600 ms (p95 0.810 ms) |
-| WebKit (Safari) | Single-row PK lookup (`getContainer`) | 0.375 ms (p95 0.477 ms) |
-| WebKit (Safari) | Indexed list 20 rows (`listDocuments`) | 0.725 ms (p95 0.800 ms) |
-| WebKit (Safari) | Hybrid FTS5 search (`searchDocuments`) | 1.475 ms (p95 1.655 ms) |
-| WebKit (Safari) | Multi-query + CRDT read (`readDocument`) | 0.450 ms (p95 0.910 ms) |
+| Chromium | Single-row PK lookup (`getContainer`) | 1.255 ms (p95 1.318 ms) |
+| Chromium | Indexed list 20 rows (`listDocuments`) | 1.383 ms (p95 1.459 ms) |
+| Chromium | Hybrid FTS5 search (`searchDocuments`) | 3.175 ms (p95 3.423 ms) |
+| Chromium | Multi-query + CRDT read (`readDocument`) | 1.080 ms (p95 1.290 ms) |
+| Firefox | Single-row PK lookup (`getContainer`) | 0.550 ms (p95 0.600 ms) |
+| Firefox | Indexed list 20 rows (`listDocuments`) | 0.950 ms (p95 1.000 ms) |
+| Firefox | Hybrid FTS5 search (`searchDocuments`) | 2.025 ms (p95 2.233 ms) |
+| Firefox | Multi-query + CRDT read (`readDocument`) | 0.600 ms (p95 0.677 ms) |
+| WebKit (Safari) | Single-row PK lookup (`getContainer`) | 0.350 ms (p95 0.455 ms) |
+| WebKit (Safari) | Indexed list 20 rows (`listDocuments`) | 0.700 ms (p95 0.827 ms) |
+| WebKit (Safari) | Hybrid FTS5 search (`searchDocuments`) | 1.400 ms (p95 1.532 ms) |
+| WebKit (Safari) | Multi-query + CRDT read (`readDocument`) | 0.425 ms (p95 0.792 ms) |
 
 ## 3. Per-Transaction Latency (Multi-Statement Document Saves)
 
@@ -61,9 +61,9 @@ so single-digit millisecond medians carry up to ±1 ms quantization error.
 
 | Browser | `/engine-worker.js` median (p95) | `/engine-worker.js` min..max |
 | --- | ---: | ---: |
-| Chromium | 19.75 ms (p95 22.18 ms) | 17.70 ms..22.80 ms |
-| Firefox | 8.000 ms (p95 12.00 ms) | 7.000 ms..14.00 ms |
-| WebKit (Safari) | 4.000 ms (p95 5.000 ms) | 3.000 ms..5.000 ms |
+| Chromium | 18.60 ms (p95 19.62 ms) | 16.70 ms..20.00 ms |
+| Firefox | 7.000 ms (p95 8.000 ms) | 6.000 ms..8.000 ms |
+| WebKit (Safari) | 4.000 ms (p95 5.000 ms) | 3.000 ms..6.000 ms |
 
 ## 4. Memory Footprint (Post-Workload Snapshot)
 
@@ -77,7 +77,7 @@ where those APIs are unavailable).
 
 | Browser | Worker WASM Linear Memory (instances) | Worker JS Heap Used | Page JS Heap Used | CDP Page JS Heap | CDP Worker JS Heap |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Chromium | 9.88 MiB (2) | N/A | 2.01 MiB | 1.98 MiB | 8.22 MiB |
+| Chromium | 9.88 MiB (2) | N/A | 2.01 MiB | 1.98 MiB | 8.24 MiB |
 | Firefox | 9.88 MiB (2) | N/A | N/A | N/A | N/A |
 | WebKit (Safari) | 9.88 MiB (2) | N/A | N/A | N/A | N/A |
 
