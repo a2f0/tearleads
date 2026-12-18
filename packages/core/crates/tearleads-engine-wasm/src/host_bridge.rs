@@ -2,16 +2,15 @@
 //! `tearleads_client::ports::{StoragePort, ClockPort, RngPort}` and
 //! `tearleads_engine::blobs::BlobStorePort` with zero `unsafe`.
 
-use serde_json::Value;
 use tearleads_client::ports::{
     ClockPort, PortError, RngPort, SqlQuery, SqlQueryResult, StoragePort,
 };
-use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::blobs::{BlobError, BlobStorePort};
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::sql_codec::{
-    decode_blob_response, decode_sql_response, encode_blob_request, encode_sql_request,
+    BlobRequest, decode_blob_ack_response, decode_blob_read_response, decode_sql_response,
+    encode_blob_request, encode_sql_request,
 };
 
 /// Synchronous host callbacks provided by either the `wasm32` Dedicated Worker
@@ -23,13 +22,13 @@ use crate::sql_codec::{
 ///
 /// Native hosts may override [`Self::exec_sql_direct`] and the
 /// `*_blob_direct` methods to execute directly against `NativeSqliteConnection`
-/// and native blob storage without JSON round-tripping per SQL statement.
+/// and native blob storage without framing each SQL statement.
 pub trait EngineHostCallbacks {
-    /// Executes one SQL statement + bindings JSON request and returns JSON result bytes.
-    fn sql_exec(&self, request_json: &[u8]) -> Vec<u8>;
+    /// Executes one `host_sql_exec` request frame and returns the response frame.
+    fn sql_exec(&self, request: &[u8]) -> Vec<u8>;
 
-    /// Executes one synchronous blob operation JSON request and returns JSON result bytes.
-    fn blob_op(&self, request_json: &[u8]) -> Vec<u8>;
+    /// Executes one `host_blob_op` request frame and returns the response frame.
+    fn blob_op(&self, request: &[u8]) -> Vec<u8>;
 
     /// Returns current UTC Unix epoch time in milliseconds.
     fn now_ms(&self) -> u64;
@@ -40,7 +39,7 @@ pub trait EngineHostCallbacks {
     /// Returns [`PortError::Crypto`] if the host CSPRNG fails.
     fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError>;
 
-    /// Executes a typed [`SqlQuery`]. Defaults to JSON-encoding through [`Self::sql_exec`].
+    /// Executes a typed [`SqlQuery`]. Defaults to framing through [`Self::sql_exec`].
     ///
     /// # Errors
     /// Returns [`PortError`] on serialization or SQLite execution failure.
@@ -53,54 +52,43 @@ pub trait EngineHostCallbacks {
         decoded
     }
 
-    /// Reads raw bytes for `storage_key`. Defaults to JSON-encoding through [`Self::blob_op`].
+    /// Reads raw bytes for `storage_key`. Defaults to framing through [`Self::blob_op`].
     ///
     /// # Errors
-    /// Returns [`BlobError`] on serialization, base64, or I/O failure.
+    /// Returns [`BlobError`] on serialization or I/O failure.
     fn read_blob_direct(&self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
-        let mut req = encode_blob_request("read", Some(storage_key), None)?;
+        let mut req = encode_blob_request(BlobRequest::Read, storage_key)?;
         let mut resp = self.blob_op(&req);
         req.zeroize();
-        let obj = decode_blob_response(&resp);
+        let decoded = decode_blob_read_response(&resp);
         resp.zeroize();
-        let obj = obj?;
-        match obj.get("data") {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(b64)) => decode_canonical_base64(b64)
-                .map(Some)
-                .ok_or_else(|| BlobError::Io("host blob data was not canonical base64".to_owned())),
-            Some(_) => Err(BlobError::Io(
-                "host blob read response 'data' must be null or base64 string".to_owned(),
-            )),
-        }
+        decoded
     }
 
-    /// Writes raw `bytes` for `storage_key`. Defaults to JSON-encoding through [`Self::blob_op`].
+    /// Writes raw `bytes` for `storage_key`. Defaults to framing through [`Self::blob_op`].
     ///
     /// # Errors
     /// Returns [`BlobError`] on serialization or I/O failure.
     fn write_blob_direct(&self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
-        let mut req = encode_blob_request("write", Some(storage_key), Some(bytes))?;
+        let mut req = encode_blob_request(BlobRequest::Write(bytes), storage_key)?;
         let mut resp = self.blob_op(&req);
         req.zeroize();
-        let decoded = decode_blob_response(&resp);
+        let decoded = decode_blob_ack_response(&resp);
         resp.zeroize();
-        let _ = decoded?;
-        Ok(())
+        decoded
     }
 
-    /// Deletes `storage_key`. Defaults to JSON-encoding through [`Self::blob_op`].
+    /// Deletes `storage_key`. Defaults to framing through [`Self::blob_op`].
     ///
     /// # Errors
     /// Returns [`BlobError`] on serialization or I/O failure.
     fn delete_blob_direct(&self, storage_key: &str) -> Result<(), BlobError> {
-        let mut req = encode_blob_request("delete", Some(storage_key), None)?;
+        let mut req = encode_blob_request(BlobRequest::Delete, storage_key)?;
         let mut resp = self.blob_op(&req);
         req.zeroize();
-        let decoded = decode_blob_response(&resp);
+        let decoded = decode_blob_ack_response(&resp);
         resp.zeroize();
-        let _ = decoded?;
-        Ok(())
+        decoded
     }
 }
 

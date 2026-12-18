@@ -18,12 +18,15 @@ use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
 struct NoopFuzzEngineHost;
 
 impl EngineHostCallbacks for NoopFuzzEngineHost {
-    fn sql_exec(&self, _request_json: &[u8]) -> Vec<u8> {
-        br#"{"ok":true,"columns":[],"rows":[]}"#.to_vec()
+    // Unreachable: this host overrides every `*_direct` method, so no
+    // `host_sql_exec` or `host_blob_op` frame is ever built. An empty
+    // response is a malformed frame, which decodes to an I/O error.
+    fn sql_exec(&self, _request: &[u8]) -> Vec<u8> {
+        Vec::new()
     }
 
-    fn blob_op(&self, _request_json: &[u8]) -> Vec<u8> {
-        br#"{"ok":true,"data":null}"#.to_vec()
+    fn blob_op(&self, _request: &[u8]) -> Vec<u8> {
+        Vec::new()
     }
 
     fn now_ms(&self) -> u64 {

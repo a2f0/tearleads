@@ -46,7 +46,7 @@ as well as [`packages/app-electrobun`](../../../packages/app-electrobun/) in
 | Asset | Package export | Role |
 | --- | --- | --- |
 | `/engine-worker.js` | `@tearleads/client-sdk/sqlite/engine-worker.js` | Dedicated Worker bundle entrypoint ([`engineWorkerEntrypoint.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerEntrypoint.ts)) |
-| `/tearleads_engine_wasm.wasm` | `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | `tearleads-engine-wasm` `wasm32-wasip1` binary (≤ 2,460,000 B gzip) |
+| `/tearleads_engine_wasm.wasm` | `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | `tearleads-engine-wasm` `wasm32-wasip1` binary (≤ 2,458,500 B gzip) |
 | `/sqlite3.wasm` | `@tearleads/client-sdk/sqlite/sqlite3.wasm` | SQLite3MultipleCiphers WebAssembly loaded beside the worker |
 
 ## Host imports and WASM ABI
@@ -57,7 +57,9 @@ exposes 6 C exports (`tearleads_engine_alloc`, `tearleads_engine_free`,
 `tearleads_engine_version_ptr`, `tearleads_engine_version_len`) and imports 5
 synchronous functions from `tearleads_host` (`host_sql_exec`, `host_blob_op`,
 `host_last_len`, `host_now_ms`, `host_random_bytes`), with zero `wasm-bindgen`
-glue.
+glue. SQL statements and blobs cross `host_sql_exec` and `host_blob_op` as the
+versioned binary
+[host import frames](../core-host-runtime-contract.md#host-import-frames-host_sql_exec-host_blob_op).
 
 ## Multi-tab leader election and failover
 
@@ -289,8 +291,9 @@ lives in
 and
 [`cross-browser-baseline.json`](../../../packages/performance/results/engine-worker/cross-browser-baseline.json).
 To inspect `tearleads_engine_wasm.wasm` section and symbol attribution (built
-under the 2,460,000 B gzip ceiling in
-[`buildEngineWasm.sh`](../../../packages/core/scripts/buildEngineWasm.sh); the
-inspector defaults to 2,445,000 B in
-[`wasmBinaryInspect.ts`](../../../packages/core/scripts/wasmBinaryInspect.ts)),
+under the 2,458,500 B gzip ceiling in
+[`buildEngineWasm.sh`](../../../packages/core/scripts/buildEngineWasm.sh), which
+the inspector in
+[`wasmBinaryInspect.ts`](../../../packages/core/scripts/wasmBinaryInspect.ts)
+defaults to),
 run `bun run perf:wasm-size -- --engine [--symbols]`.

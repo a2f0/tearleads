@@ -89,6 +89,7 @@ mod commands_verified_read;
 mod db_characteristics;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
+mod host_frame;
 mod proto_backup;
 #[cfg(feature = "billing")]
 mod proto_billing;
@@ -130,6 +131,8 @@ mod session_renewal;
 pub mod session_state;
 mod slice_dirty;
 mod sql_codec;
+#[cfg(test)]
+mod sql_codec_host;
 mod step_http_port;
 mod sync_background;
 mod sync_cancelled_workflows;
@@ -310,6 +313,10 @@ mod tests_sessions_guards;
 mod tests_sessions_sync;
 #[cfg(test)]
 mod tests_slices;
+#[cfg(test)]
+mod tests_sql_codec;
+#[cfg(test)]
+mod tests_sql_codec_vectors;
 #[cfg(test)]
 mod tests_sync;
 #[cfg(test)]

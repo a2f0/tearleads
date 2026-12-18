@@ -16,7 +16,7 @@ exclusively inside Rust.
 | Surface | Artifact | ABI manifest / exports | Storage & crypto I/O |
 | --- | --- | --- | --- |
 | Native C ABI v6 (`tearleads-native`) | `libtearleads_native.{dylib,so}` / `tearleads_native.dll` / `TearleadsNative.xcframework` | [`native-abi.json`](../../packages/core/native-abi.json) → [`tearleads_native.h`](../../packages/core/include/tearleads_native.h) (`TEARLEADS_NATIVE_ABI_VERSION = 6`) | Direct POSIX ChaCha20 SQLite (`tearleads-sqlite`), disk blobs, OS keychain, hardware AEAD |
-| Co-located Engine WASM (`tearleads-engine-wasm`) | `tearleads_engine_wasm.wasm` (`wasm32-wasip1`, ≤ `2,460,000 B` gzip) | 6 `extern "C"` exports + 5 `tearleads_host` imports ([`wasm_abi.rs`](../../packages/core/crates/tearleads-engine-wasm/src/wasm_abi.rs)), zero `wasm-bindgen` | Synchronous in-worker `sqlite3.wasm` (`opfs-sahpool`) and dual-pack OPFS blob store |
+| Co-located Engine WASM (`tearleads-engine-wasm`) | `tearleads_engine_wasm.wasm` (`wasm32-wasip1`, ≤ `2,458,500 B` gzip) | 6 `extern "C"` exports + 5 `tearleads_host` imports ([`wasm_abi.rs`](../../packages/core/crates/tearleads-engine-wasm/src/wasm_abi.rs)), zero `wasm-bindgen` | Synchronous in-worker `sqlite3.wasm` (`opfs-sahpool`) and dual-pack OPFS blob store |
 | Stateless Core WASM (`tearleads-wasm`) | `tearleads_wasm_bg.wasm` (`wasm32-unknown-unknown`, ≤ `600,000 B` gzip) | 6 `extern "C"` exports (`tearleads_wasm_*`), 0 host imports, zero `wasm-bindgen` | Stateless `tearleads.core.v1`, `tearleads.client.v1`, and `tearleads.viewmodels.v1` RPCs |
 
 ### Native C ABI v6 lifecycle and memory ownership
@@ -90,13 +90,58 @@ with output-buffer parameters; `tearleads_native_abi_version`,
   `tearleads_host` (`host_sql_exec`, `host_blob_op`, `host_last_len`,
   `host_now_ms`, `host_random_bytes`) so SQLite and OPFS blob operations run
   inside the same Dedicated Worker without async re-entrancy. See
-  [Co-located browser Rust engine worker](client-sdk/co-located-engine-worker.md).
+  [host import frames](#host-import-frames-host_sql_exec-host_blob_op) and the
+  [co-located browser Rust engine worker](client-sdk/co-located-engine-worker.md).
 - Under `panic = "abort"`, a WASM trap (`WebAssembly.RuntimeError`) poisons the
   instance. For stateless `tearleads-wasm`,
   [`createWasmTransport`](../../packages/core/scripts/wasmRuntime.ts) zeroizes
   linear memory and instantiates a fresh module. For a trapped
   `tearleads-engine-wasm` Dedicated Worker, the host terminates and respawns the
   worker and re-opens SQLite/OPFS.
+
+### Host import frames (`host_sql_exec`, `host_blob_op`)
+
+Each call passes one request frame `(ptr, len)` and returns one response frame
+that the host allocates with `tearleads_engine_alloc` (its length is read with
+`host_last_len`). Frames are binary, version `1`, and encoded by
+[`sql_codec.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sql_codec.rs)
+and decoded by
+[`engineWasmCodec.ts`](../../packages/core/src/engineWasmCodec.ts) (and the
+reverse for responses). Integers are little-endian; `len` and `count` are
+`u32`; `text` is `u32 len` + strict UTF-8; `bytes` is `u32 len` + raw bytes.
+
+| Frame | Layout |
+| --- | --- |
+| SQL request | `u8 version`, `text sql`, `u32 binding count`, then one `value` per binding |
+| SQL response, ok | `u8 version`, `u8 status = 0`, `u64 rows affected`, `u32 column count`, one `text` name per column, `u32 row count`, then `row count × column count` `value` cells, row by row |
+| SQL response, error | `u8 version`, `u8 status` (`1` busy, `2` I/O, `3` unavailable, `4` invalid input, `5` crypto failed), `text message` |
+| Blob request | `u8 version`, `u8 op` (`0` read, `1` write, `2` delete), `text storage key`, and for a write only, `bytes data` |
+| Blob response | `u8 version`, `u8 status`: `0` done (write, delete), `1` data + `bytes data` (read), `2` not found (read), `3` error + `text message` |
+
+A `value` is a `u8` tag and its payload: `0` null, `1` integer (`i64`),
+`2` real (`f64`, finite), `3` `text`, `4` `bytes`.
+
+- One request runs one statement through `exec` with positional bindings and
+  returns every row; `rows affected` is the change in SQLite's total change
+  count across it, so reads, `SAVEPOINT`, and `PRAGMA` report `0`.
+- Integers never pass through a JavaScript `number` unchecked: the host hands
+  SQLite a `bigint` outside the safe-integer range and refuses a result
+  `number` outside it. `sqlite3.wasm` returns whole-number reals as integers,
+  which the host encodes as tag `1`.
+- Both sides reject a frame that is truncated, has trailing bytes, declares a
+  length or count past its end, carries another version, an unknown tag, op,
+  or status, a non-finite real, or text that is not UTF-8. The host answers a
+  malformed request with an error frame without touching SQLite or the blob
+  store; the engine reports a malformed response as an I/O error.
+- Request and response buffers can carry bindings, row data, storage keys, and
+  blob plaintext, so they are wiped on every path: Rust sizes a request, writes
+  it into one allocation, and zeroizes it and the response after decoding; the
+  host wipes its copy of the request, the response it built, and every buffer
+  that response outgrew. A blob binding the host passes to SQLite aliases the
+  request, so an adapter that keeps it must copy it.
+- A change to any layout bumps the version byte. Both codecs are held to the
+  golden vectors in
+  [`host_frame_vectors.jsonl`](../../packages/core/crates/tearleads-engine-wasm/testdata/host_frame_vectors.jsonl).
 
 ## 2. Protobuf RPC framing, errors, and buffer isolation
 
@@ -316,7 +361,7 @@ fields as opaque JSON without mutating key names or schema structure:
 | Primary hosts | Bun CLI, Electrobun desktop, Capacitor iOS/Android, future native SDKs | Web browsers (`app-web`), Capacitor browser dev shell |
 | SQLite & blobs | Native `SQLite3MultipleCiphers` (ChaCha20, POSIX `0600` + symlink/temp-file refusal) and disk blobs inside Rust | In-worker `sqlite3.wasm` (`opfs-sahpool`) + OPFS `TLB2` dual-pack blobs via 5 `tearleads_host` imports |
 | Concurrency / isolation | Cross-process `StoreLock` + `guard_fn_addr` write guard | Multi-tab Web Locks + `BroadcastChannel` leader election |
-| Bundle / memory budget | `release-native` (`opt-level = 3`), hardware AES-NI / NEON | `release` (`opt-level = "z"`) + `wasm-opt -Oz`, ≤ `2,460,000 B` gzip |
+| Bundle / memory budget | `release-native` (`opt-level = 3`), hardware AES-NI / NEON | `release` (`opt-level = "z"`) + `wasm-opt -Oz`, ≤ `2,458,500 B` gzip |
 | Panic / trap behavior | `catch_unwind` returns `STATUS_PANIC` (`2`) without terminating process; stateful handle mutex remains poisoned until closed and reopened | `panic = "abort"` traps WASM instance; host wipes stateless memory and re-instantiates or terminates/respawns the engine worker |
 
 ## 8. Checklist for adding a new host language binding

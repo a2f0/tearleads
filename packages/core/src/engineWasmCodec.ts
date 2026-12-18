@@ -1,9 +1,14 @@
+import {
+  BLOB_OP,
+  BLOB_STATUS,
+  FrameReader,
+  FrameWriter,
+  SQL_STATUS,
+  SQL_TAG,
+} from "./engineWasmFrame";
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function prop(obj: Record<string, unknown>, key: string): unknown {
-  return obj[key];
 }
 
 /**
@@ -11,6 +16,10 @@ function prop(obj: Record<string, unknown>, key: string): unknown {
  * `oo1.DB`. Adapters serving 64-bit SQLite integers beyond
  * `Number.MAX_SAFE_INTEGER` must return them as `bigint` (e.g. `sqlite3.wasm`
  * BigInt support or `bun:sqlite` `{ safeIntegers: true }`).
+ *
+ * A `Uint8Array` passed in `bind` is only valid during that `exec` call: it
+ * aliases the request frame, which is wiped when the call returns, so an
+ * adapter that keeps a binding must copy it.
  */
 export type EngineWasmBindScalar = string | number | bigint | Uint8Array | null;
 
@@ -39,33 +48,13 @@ export interface EngineWasmBlobStore {
   deleteBlob(storageKey: string): void;
 }
 
-type WireSqlValue =
-  | null
-  | { readonly t: "i"; readonly v: string | number }
-  | { readonly t: "r"; readonly v: number }
-  | { readonly t: "s"; readonly v: string }
-  | { readonly t: "b"; readonly v: string };
-
-interface WireSqlRequest {
-  readonly sql: string;
-  readonly bindings: ReadonlyArray<WireSqlValue>;
-}
-
-interface WireBlobRequest {
-  readonly op: string;
-  readonly key?: string;
-  readonly data?: string;
-}
+const MIN_SAFE_INTEGER = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_INTEGER = BigInt(Number.MAX_SAFE_INTEGER);
 
 const UTF8_DECODER = new TextDecoder("utf-8", {
   fatal: true,
   ignoreBOM: true,
 });
-const UTF8_ENCODER = new TextEncoder();
-
-export function encodeUtf8(text: string): Uint8Array {
-  return UTF8_ENCODER.encode(text);
-}
 
 export function decodeUtf8(bytes: Uint8Array): string {
   return UTF8_DECODER.decode(bytes);
@@ -90,243 +79,276 @@ export function decodeBase64(base64: string): Uint8Array {
   return out;
 }
 
-function decodeWireBind(val: WireSqlValue): EngineWasmBindScalar {
-  if (val === null) {
-    return null;
-  }
-  switch (val.t) {
-    case "i": {
-      const parsed = typeof val.v === "string" ? BigInt(val.v) : BigInt(val.v);
-      if (
-        parsed >= BigInt(Number.MIN_SAFE_INTEGER) &&
-        parsed <= BigInt(Number.MAX_SAFE_INTEGER)
-      ) {
-        return Number(parsed);
-      }
-      return parsed;
+function readBinding(reader: FrameReader): EngineWasmBindScalar {
+  const tag = reader.u8();
+  switch (tag) {
+    case SQL_TAG.null:
+      return null;
+    case SQL_TAG.integer: {
+      const parsed = reader.i64();
+      return parsed >= MIN_SAFE_INTEGER && parsed <= MAX_SAFE_INTEGER
+        ? Number(parsed)
+        : parsed;
     }
-    case "r":
-      return val.v;
-    case "s":
-      return val.v;
-    case "b":
-      return decodeBase64(val.v);
+    case SQL_TAG.real:
+      return reader.f64();
+    case SQL_TAG.text:
+      return reader.text();
+    case SQL_TAG.blob:
+      return reader.bytes();
+    default:
+      throw new Error(`unknown SQL value tag ${tag}`);
   }
 }
 
-function encodeWireCell(raw: unknown): WireSqlValue {
-  if (raw === null || raw === undefined) {
-    return null;
+function decodeSqlRequest(requestBytes: Uint8Array): {
+  readonly bindings: EngineWasmBindScalar[];
+  readonly sql: string;
+} {
+  try {
+    const reader = new FrameReader(requestBytes);
+    const sql = reader.text();
+    const count = reader.u32();
+    // Every binding carries at least its 1-byte tag.
+    if (count > reader.remaining) {
+      throw new Error("frame binding count exceeds frame size");
+    }
+    const bindings: EngineWasmBindScalar[] = [];
+    for (let i = 0; i < count; i += 1) {
+      bindings.push(readBinding(reader));
+    }
+    reader.finish();
+    return { bindings, sql };
+  } catch (error: unknown) {
+    throw new Error(
+      `malformed host SQL request frame: ${describeError(error)}`,
+    );
   }
-  if (typeof raw === "bigint") {
-    return { t: "i", v: raw.toString() };
+}
+
+function writeNumberCell(writer: FrameWriter, raw: number): void {
+  if (!Number.isFinite(raw)) {
+    throw new Error(
+      `Non-finite SQLite number in engine-wasm bridge: ${String(raw)}`,
+    );
   }
-  if (typeof raw === "number") {
-    if (!Number.isFinite(raw)) {
+  // `oo1.DB.exec()` surfaces both SQLite INTEGER and whole-number REAL cells
+  // as JS `number`; normalizing safe integers to the integer tag matches
+  // Tearleads' 76-table schema (which has zero REAL/FLOAT/NUMERIC columns)
+  // and `.tbu` JSON semantics. Ad-hoc floating-point expressions (e.g.
+  // AVG/julianday) returning whole numbers also normalize to integers and
+  // are unsupported here.
+  if (Number.isInteger(raw)) {
+    if (!Number.isSafeInteger(raw)) {
       throw new Error(
-        `Non-finite SQLite number in engine-wasm bridge: ${String(raw)}`,
+        `Unsafe integer number in engine-wasm bridge (${String(raw)}); enable BigInt mode on the SQLite adapter`,
       );
     }
-    // `oo1.DB.exec()` surfaces both SQLite INTEGER and whole-number REAL cells
-    // as JS `number`; normalizing safe integers to `"i"` matches Tearleads'
-    // 76-table schema (which has zero REAL/FLOAT/NUMERIC columns) and `.tbu`
-    // JSON semantics. Ad-hoc floating-point expressions (e.g. AVG/julianday)
-    // returning whole numbers also normalize to `"i"` and are unsupported here.
-    if (Number.isInteger(raw)) {
-      if (!Number.isSafeInteger(raw)) {
-        throw new Error(
-          `Unsafe integer number in engine-wasm bridge (${String(raw)}); enable BigInt mode on the SQLite adapter`,
-        );
-      }
-      return { t: "i", v: String(raw) };
-    }
-    return { t: "r", v: raw };
+    writer.u8(SQL_TAG.integer);
+    writer.i64(BigInt(raw));
+  } else {
+    writer.u8(SQL_TAG.real);
+    writer.f64(raw);
   }
-  if (typeof raw === "string") {
-    return { t: "s", v: raw };
+}
+
+function writeCell(writer: FrameWriter, raw: unknown): void {
+  if (raw === null || raw === undefined) {
+    writer.u8(SQL_TAG.null);
+  } else if (typeof raw === "bigint") {
+    writer.u8(SQL_TAG.integer);
+    writer.i64(raw);
+  } else if (typeof raw === "number") {
+    writeNumberCell(writer, raw);
+  } else if (typeof raw === "string") {
+    writer.u8(SQL_TAG.text);
+    writer.text(raw);
+  } else if (ArrayBuffer.isView(raw)) {
+    writer.u8(SQL_TAG.blob);
+    writer.bytes(
+      raw instanceof Uint8Array
+        ? raw
+        : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+    );
+  } else {
+    throw new Error(
+      `Unsupported SQLite result cell type in engine-wasm bridge: ${typeof raw}`,
+    );
   }
-  if (raw instanceof Uint8Array) {
-    return { t: "b", v: encodeBase64(raw) };
-  }
-  if (ArrayBuffer.isView(raw)) {
-    return {
-      t: "b",
-      v: encodeBase64(
-        new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
-      ),
-    };
-  }
-  throw new Error(
-    `Unsupported SQLite result cell type in engine-wasm bridge: ${typeof raw}`,
-  );
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error && error.message.length > 0
+    ? error.message
+    : String(error);
 }
 
 function classifySqlError(error: unknown): {
-  readonly kind: "busy" | "io";
+  readonly status: number;
   readonly message: string;
 } {
-  const message =
-    error instanceof Error && error.message.length > 0
-      ? error.message
-      : String(error);
+  const message = describeError(error);
   const lower = message.toLowerCase();
   const isBusy =
     lower.includes("sqlite_busy") ||
     lower.includes("database is locked") ||
     lower.includes("sqlite_locked");
-  return { kind: isBusy ? "busy" : "io", message };
+  return { message, status: isBusy ? SQL_STATUS.busy : SQL_STATUS.io };
 }
 
-function parseWireSqlBinding(item: unknown): WireSqlValue {
-  if (item === null) {
-    return null;
-  }
-  if (!isRecord(item)) {
-    throw new Error("Invalid host SQL binding value");
-  }
-  const t = prop(item, "t");
-  const v = prop(item, "v");
-  if (typeof t !== "string") {
-    throw new Error("Invalid host SQL binding value");
-  }
-  if (t === "i" && (typeof v === "string" || typeof v === "number")) {
-    return { t: "i", v };
-  }
-  if (t === "r" && typeof v === "number") {
-    return { t: "r", v };
-  }
-  if (t === "s" && typeof v === "string") {
-    return { t: "s", v };
-  }
-  if (t === "b" && typeof v === "string") {
-    return { t: "b", v };
-  }
-  throw new Error(`Unsupported host SQL binding tag '${t}'`);
+function errorFrame(status: number, message: string): Uint8Array {
+  return FrameWriter.build(6 + message.length * 3, (writer) => {
+    writer.u8(status);
+    writer.text(message);
+  });
 }
 
-function parseWireSqlRequest(raw: unknown): WireSqlRequest {
-  if (!isRecord(raw)) {
-    throw new Error("Invalid host SQL request payload");
+function writeSqlResult(
+  writer: FrameWriter,
+  columnNames: ReadonlyArray<string>,
+  resultRows: ReadonlyArray<ReadonlyArray<unknown>>,
+  rowsAffected: number,
+): void {
+  writer.u8(SQL_STATUS.ok);
+  writer.u64(BigInt(Number.isSafeInteger(rowsAffected) ? rowsAffected : 0));
+  writer.u32(columnNames.length);
+  for (const name of columnNames) {
+    writer.text(name);
   }
-  const sql = prop(raw, "sql");
-  const rawBindings = prop(raw, "bindings");
-  if (typeof sql !== "string" || !Array.isArray(rawBindings)) {
-    throw new Error("Invalid host SQL request payload");
+  if (columnNames.length === 0 && resultRows.length > 0) {
+    throw new Error("host SQL rows have no columns");
   }
-  return {
-    bindings: rawBindings.map(parseWireSqlBinding),
-    sql,
-  };
+  writer.u32(resultRows.length);
+  for (const row of resultRows) {
+    if (row.length !== columnNames.length) {
+      throw new Error(
+        `host SQL row width ${row.length} disagrees with ${columnNames.length} columns`,
+      );
+    }
+    for (const cell of row) {
+      writeCell(writer, cell);
+    }
+  }
 }
 
-function parseWireBlobRequest(raw: unknown): WireBlobRequest {
-  if (!isRecord(raw)) {
-    throw new Error("Invalid host blob request payload");
-  }
-  const op = prop(raw, "op");
-  if (typeof op !== "string") {
-    throw new Error("Invalid host blob request payload");
-  }
-  const data = prop(raw, "data");
-  const key = prop(raw, "key");
-  return {
-    ...(typeof data === "string" ? { data } : {}),
-    ...(typeof key === "string" ? { key } : {}),
-    op,
-  };
-}
-
-/** Executes one Rust `host_sql_exec` JSON request synchronously on `db`. */
-export function executeHostSqlJson(
+/**
+ * Executes one Rust `host_sql_exec` request frame synchronously on `db` and
+ * returns the response frame. Blob bindings alias `requestBytes`, which the
+ * caller wipes once the frame is delivered.
+ */
+export function executeHostSqlFrame(
   db: EngineWasmSqliteDatabase,
   requestBytes: Uint8Array,
 ): Uint8Array {
   try {
-    const raw: unknown = JSON.parse(decodeUtf8(requestBytes));
-    const parsed = parseWireSqlRequest(raw);
-    const bindings = parsed.bindings.map(decodeWireBind);
+    const { bindings, sql } = decodeSqlRequest(requestBytes);
     const columnNames: string[] = [];
     const resultRows: unknown[][] = [];
     const beforeTotal =
       typeof db.changes === "function" ? db.changes(true) : null;
-    db.exec(parsed.sql, {
+    db.exec(sql, {
       ...(bindings.length > 0 ? { bind: bindings } : {}),
       columnNames,
       resultRows,
       rowMode: "array",
     });
-    const rows = resultRows.map((row) => row.map(encodeWireCell));
     const afterTotal =
       typeof db.changes === "function" ? db.changes(true) : null;
     const rowsAffected =
       beforeTotal !== null && afterTotal !== null
         ? Math.max(0, afterTotal - beforeTotal)
         : 0;
-    return encodeUtf8(
-      JSON.stringify({
-        columns: columnNames,
-        ok: true,
-        rows,
-        rowsAffected,
-      }),
+    return FrameWriter.build(
+      64 + resultRows.length * columnNames.length * 16,
+      (writer) => writeSqlResult(writer, columnNames, resultRows, rowsAffected),
     );
   } catch (error: unknown) {
     const classified = classifySqlError(error);
-    return encodeUtf8(
-      JSON.stringify({
-        kind: classified.kind,
-        message: classified.message,
-        ok: false,
-      }),
+    return errorFrame(classified.status, classified.message);
+  }
+}
+
+function decodeBlobRequest(requestBytes: Uint8Array): {
+  readonly data: Uint8Array | null;
+  readonly key: string;
+  readonly op: number;
+} {
+  try {
+    const reader = new FrameReader(requestBytes);
+    const op = reader.u8();
+    if (op !== BLOB_OP.read && op !== BLOB_OP.write && op !== BLOB_OP.delete) {
+      throw new Error(`unknown blob op ${op}`);
+    }
+    const key = reader.text();
+    const data = op === BLOB_OP.write ? reader.bytes() : null;
+    reader.finish();
+    return { data, key, op };
+  } catch (error: unknown) {
+    throw new Error(
+      `malformed host blob request frame: ${describeError(error)}`,
     );
   }
 }
 
-/** Executes one Rust `host_blob_op` JSON request synchronously on `blobs`. */
-export function executeHostBlobJson(
+function runBlobRequest(
+  blobs: EngineWasmBlobStore,
+  requestBytes: Uint8Array,
+): Uint8Array {
+  const { data, key, op } = decodeBlobRequest(requestBytes);
+  if (op === BLOB_OP.read) {
+    const bytes = blobs.readBlob(key);
+    if (bytes === null) {
+      return statusFrame(BLOB_STATUS.notFound);
+    }
+    return FrameWriter.build(6 + bytes.byteLength, (writer) => {
+      writer.u8(BLOB_STATUS.data);
+      writer.bytes(bytes);
+    });
+  }
+  if (data !== null) {
+    // The store keeps what it is given, and the request frame is wiped.
+    blobs.writeBlob(key, data.slice());
+  } else {
+    blobs.deleteBlob(key);
+  }
+  return statusFrame(BLOB_STATUS.ok);
+}
+
+function statusFrame(status: number): Uint8Array {
+  return FrameWriter.build(2, (writer) => writer.u8(status));
+}
+
+/**
+ * Executes one Rust `host_blob_op` request frame synchronously on `blobs`
+ * and returns the response frame.
+ */
+export function executeHostBlobFrame(
   blobs: EngineWasmBlobStore,
   requestBytes: Uint8Array,
 ): Uint8Array {
   try {
-    const raw: unknown = JSON.parse(decodeUtf8(requestBytes));
-    const parsed = parseWireBlobRequest(raw);
-    const key = parsed.key ?? "";
-    switch (parsed.op) {
-      case "read": {
-        const bytes = blobs.readBlob(key);
-        return encodeUtf8(
-          JSON.stringify({
-            data: bytes === null ? null : encodeBase64(bytes),
-            ok: true,
-          }),
-        );
-      }
-      case "write": {
-        if (typeof parsed.data !== "string") {
-          return encodeUtf8(
-            JSON.stringify({ message: "missing blob data", ok: false }),
-          );
-        }
-        blobs.writeBlob(key, decodeBase64(parsed.data));
-        return encodeUtf8(JSON.stringify({ ok: true }));
-      }
-      case "delete": {
-        blobs.deleteBlob(key);
-        return encodeUtf8(JSON.stringify({ ok: true }));
-      }
-      default:
-        return encodeUtf8(
-          JSON.stringify({
-            message: `unknown blob op '${parsed.op}'`,
-            ok: false,
-          }),
-        );
-    }
+    return runBlobRequest(blobs, requestBytes);
   } catch (error: unknown) {
-    const message =
-      error instanceof Error && error.message.length > 0
-        ? error.message
-        : String(error);
-    return encodeUtf8(JSON.stringify({ message, ok: false }));
+    return errorFrame(BLOB_STATUS.error, describeError(error));
+  }
+}
+
+/**
+ * Runs one host import over a private copy of its request frame, then wipes
+ * the request and the response on every path: both can carry bindings, row
+ * data, storage keys, or blob plaintext.
+ */
+export function runWipedHostFrameOp(
+  request: Uint8Array,
+  execute: (request: Uint8Array) => Uint8Array,
+  deliver: (response: Uint8Array) => number,
+): number {
+  let response: Uint8Array | null = null;
+  try {
+    response = execute(request);
+    return deliver(response);
+  } finally {
+    request.fill(0);
+    response?.fill(0);
   }
 }

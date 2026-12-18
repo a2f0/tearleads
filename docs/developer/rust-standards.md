@@ -105,7 +105,7 @@ restate the table locally with `unsafe_code = "deny"`:
   - [buildEngineWasm.sh](../../packages/core/scripts/buildEngineWasm.sh) builds
     `tearleads-engine-wasm` (`wasm32-wasip1`) for the opt-in co-located browser
     Dedicated Worker and enforces `TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES`
-    (default `2460000` bytes, covering Loro CRDT, 26 projectors, `.tbu` v19
+    (default `2458500` bytes, covering Loro CRDT, 26 projectors, `.tbu` v19
     streaming backups, PQC `fips203`/`fips204` + `tearleads-core::keying`,
     live step-driven `DocumentSync` & `AttachmentSync` verification, and
     container/auth/org/root remote workflows) after `wasm-opt -Oz --converge`.

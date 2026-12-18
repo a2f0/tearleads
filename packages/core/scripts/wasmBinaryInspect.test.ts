@@ -240,13 +240,13 @@ describe("wasmBinaryInspect", () => {
     const report = inspectWasmBinary(wasm, {
       budgetGzipBytes: DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES,
     });
-    expect(report.budgetGzipBytes).toBe(2_445_000);
+    expect(report.budgetGzipBytes).toBe(2_458_500);
     const text = formatWasmSizeTextReport(
       report,
       "pkg/engine/tearleads_engine_wasm.wasm",
     );
     expect(text).toContain("tearleads_engine_wasm.wasm");
-    expect(text).toContain("2,445,000 B");
+    expect(text).toContain("2,458,500 B");
     const parsed = parseWasmBaselineReport(
       JSON.stringify({ report }),
       "baseline.json",
