@@ -8,15 +8,33 @@ import { createEngineWasmHost } from "@tearleads/core/engine-wasm";
 import type { CreateEngineClientOptions } from "../../src/host/AppHostConfig";
 import { wsUrl } from "./msw/server";
 import { trackPersistedPaneEngineClients } from "./persistedPaneStorage";
+import { registerTestEngineVaultCleanup } from "./testEngineVaultHooks";
 import { createTestSyncNetwork } from "./testSyncNetwork";
 import {
-  closeWasmTestDatabase,
   createBunSqliteAdapter,
   createMemoryEngineBlobStore,
   loadEngineWasmModule,
-  trackWasmTestDatabase,
   type WasmSqliteBinding,
 } from "./wasmTestEngine";
+
+const openDatabases = new Set<Database>();
+
+function closeDatabase(db: Database): void {
+  openDatabases.delete(db);
+  try {
+    db.close();
+  } catch {
+    // Already closed.
+  }
+}
+
+// `clearInMemoryTestEngineVaults()` and the preload close every database
+// still open, so no engine outlives its test or its file.
+registerTestEngineVaultCleanup(() => {
+  for (const db of Array.from(openDatabases)) {
+    closeDatabase(db);
+  }
+});
 
 interface PersistedEngineVault {
   readonly blobs: Map<string, Uint8Array>;
@@ -41,7 +59,7 @@ export function createWasmPersistedPaneStorage() {
     current.blobs.clear();
     current.serializedBytes = null;
     if (current.db) {
-      closeWasmTestDatabase(current.db);
+      closeDatabase(current.db);
       current.db = null;
     }
   };
@@ -59,7 +77,7 @@ export function createWasmPersistedPaneStorage() {
       const db = vault.serializedBytes
         ? Database.deserialize(vault.serializedBytes)
         : new Database(":memory:");
-      trackWasmTestDatabase(db);
+      openDatabases.add(db);
       vault.db = db;
     }
     const openedDb = vault.db;
@@ -95,7 +113,7 @@ export function createWasmPersistedPaneStorage() {
             } catch {
               // Database may already be deleted.
             }
-            closeWasmTestDatabase(openedDb);
+            closeDatabase(openedDb);
             current.db = null;
           }
         }

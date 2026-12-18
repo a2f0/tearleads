@@ -5,17 +5,29 @@ import type {
 } from "../../src/host/AppHostConfig";
 import {
   createNativeTestEngineVault,
-  destroyNativeTestEngineVaults,
   type NativeTestEngineVault,
   openNativeVaultEngineClient,
   openNativeVaultEngineHost,
 } from "./nativeTestEngineVault";
-import { closeWasmTestDatabases } from "./wasmTestEngine";
+import {
+  cleanUpTestEngineVaults,
+  registerTestEngineVaultCleanup,
+} from "./testEngineVaultHooks";
 
 type VaultMap = Map<string, NativeTestEngineVault>;
 
 const namespaceVaultsByName = new Map<string, VaultMap>();
 const activeVaultMaps = new Set<VaultMap>();
+
+// A destroyed vault cannot be opened, so the maps forget every vault whenever
+// the vaults are destroyed: after a test, and after a file (the preload).
+registerTestEngineVaultCleanup(() => {
+  for (const vaults of activeVaultMaps) {
+    vaults.clear();
+  }
+  activeVaultMaps.clear();
+  namespaceVaultsByName.clear();
+});
 
 /**
  * Closes every test vault's engine and deletes its files: the vaults of
@@ -23,13 +35,7 @@ const activeVaultMaps = new Set<VaultMap>();
  * and the databases of the opt-in WASM storage.
  */
 export function clearInMemoryTestEngineVaults(): void {
-  for (const vaults of activeVaultMaps) {
-    vaults.clear();
-  }
-  activeVaultMaps.clear();
-  namespaceVaultsByName.clear();
-  destroyNativeTestEngineVaults();
-  closeWasmTestDatabases();
+  cleanUpTestEngineVaults();
 }
 
 function getVaultMap(namespace: string | undefined): VaultMap {

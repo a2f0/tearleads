@@ -202,7 +202,7 @@ test("generating a second identity in rust-engine mode bootstraps its root conta
   view.unmount();
 });
 
-test("bootstrapEngineLocalRootContainer and account binding persist round-trip in WASM Rust SQLite", async () => {
+test("bootstrapEngineLocalRootContainer and account binding persist round-trip in Rust SQLite", async () => {
   const client: EngineClient = await openEngineClientForTest({
     runtimePeerSeed: "wave7b-bootstrap-peer",
   });

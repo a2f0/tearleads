@@ -13,7 +13,7 @@ import { useContactsStoreForContainer } from "./useContactsStoreForContainer";
 
 afterEach(cleanup);
 
-test("ContactsProvider CRUD, addresses, self-contact, and move-to-Trash run through real Rust WASM with zero execSql", async () => {
+test("ContactsProvider CRUD, addresses, self-contact, and move-to-Trash run through the real Rust engine with zero execSql", async () => {
   const captured: {
     contacts: ReturnType<typeof useContacts> | null;
     contactsContainerId: string | null;

@@ -9,7 +9,7 @@ import { sha256Hex } from "@tearleads/crypto";
 import { openEngineClientForTest } from "../../../test/helpers/engineIntegrationHarness";
 import { upsertEngineTestContainer } from "../../../test/helpers/rustEngineStoreTestHarness";
 
-describe("createEngineDocumentLinks (real WASM)", () => {
+describe("createEngineDocumentLinks (real engine)", () => {
   test("openDocument returns EngineDocumentStore, copy duplicates attachments/skips missing blobs, and purge deletes local docs only", async () => {
     const client = await openEngineClientForTest();
     const tearleads = createEngineRuntimeShell({

@@ -102,7 +102,7 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
   state: makeOrgReadModelStateFixture("doc-org-prof"),
 };
 
-test("WASM Rust SQLite handles local organizations, org sync pauses, device data usage, and empty policy journal", async () => {
+test("Rust SQLite handles local organizations, org sync pauses, device data usage, and empty policy journal", async () => {
   const client = await openEngineClientForTest({
     runtimePeerSeed: "wave7b-org-wasm-peer",
   });

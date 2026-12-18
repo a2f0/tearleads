@@ -81,29 +81,6 @@ export function createMemoryEngineBlobStore(
   };
 }
 
-const openWasmTestDatabases = new Set<Database>();
-
-/** Registers a database for `closeWasmTestDatabases()` to close. */
-export function trackWasmTestDatabase(db: Database): void {
-  openWasmTestDatabases.add(db);
-}
-
-export function closeWasmTestDatabase(db: Database): void {
-  openWasmTestDatabases.delete(db);
-  try {
-    db.close();
-  } catch {
-    // Already closed.
-  }
-}
-
-/** Closes every tracked database, so no engine outlives its test. */
-export function closeWasmTestDatabases(): void {
-  for (const db of Array.from(openWasmTestDatabases)) {
-    closeWasmTestDatabase(db);
-  }
-}
-
 /**
  * Opens an `EngineClient` on the WASM engine over a `bun:sqlite` database the
  * test can also query. Pass `database` to keep the handle; the client closes
@@ -131,7 +108,13 @@ export async function createWasmTestEngineClient(options?: {
     wasmModule,
   });
   if (options?.migrate !== false) {
-    host.migrateSchema();
+    try {
+      host.migrateSchema();
+    } catch (error) {
+      host.dispose();
+      db.close();
+      throw error;
+    }
   }
   const transport = createDirectEngineTransport(host, {
     ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
@@ -141,8 +124,11 @@ export async function createWasmTestEngineClient(options?: {
   return createEngineClient({
     ...transport,
     async close() {
-      await transport.close?.();
-      db.close();
+      try {
+        await transport.close?.();
+      } finally {
+        db.close();
+      }
     },
   });
 }

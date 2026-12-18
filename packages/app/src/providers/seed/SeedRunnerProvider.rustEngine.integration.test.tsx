@@ -112,7 +112,7 @@ function createMinimalContinuityAssetMap(): ReadonlyMap<string, Uint8Array> {
   ]);
 }
 
-test("SeedRunnerProvider executes local Continuity + verification and local Sync Refusals via real Rust WASM when opted in", async () => {
+test("SeedRunnerProvider executes local Continuity + verification and local Sync Refusals via the real Rust engine when opted in", async () => {
   const captured: { runner: ReturnType<typeof useSeedRunner> | null } = {
     runner: null,
   };
@@ -171,7 +171,7 @@ test("SeedRunnerProvider executes local Continuity + verification and local Sync
       }),
     ).rejects.toThrow(/not yet supported/i);
 
-    // 1. Local Continuity seeding + seedVerifyLocal against real WASM
+    // 1. Local Continuity seeding + seedVerifyLocal against the real engine
     const continuityOutcome = await runMinimalContinuitySeed(booted);
     expect(continuityOutcome.summary).toContain("Seeded Continuity dataset");
 

@@ -16,7 +16,7 @@ import {
 
 afterEach(cleanup);
 
-test("DocumentsProvider full interactive CRDT, attachments, relink, restore, and readOnly lifecycle against real Rust WASM", async () => {
+test("DocumentsProvider full interactive CRDT, attachments, relink, restore, and readOnly lifecycle against the real Rust engine", async () => {
   const captured: {
     doc: AppDocumentContextValue | null;
     readOnly: boolean;

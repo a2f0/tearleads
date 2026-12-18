@@ -5,7 +5,7 @@ import { ExplorerProvider, useExplorer } from "./ExplorerProvider";
 
 afterEach(cleanup);
 
-test("ExplorerProvider full write lifecycle against real Rust WASM engine", async () => {
+test("ExplorerProvider full write lifecycle against the real Rust engine", async () => {
   const captured: { explorer: ReturnType<typeof useExplorer> | null } = {
     explorer: null,
   };

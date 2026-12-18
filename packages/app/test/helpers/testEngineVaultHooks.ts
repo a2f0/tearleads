@@ -1,11 +1,11 @@
-// Shared between nativeTestEngineVault.ts (records, registers) and happydom.ts
+// Shared between the test engine helpers (record, register) and happydom.ts
 // (asserts after each test, cleans up after each file).
 //
 // This module must stay dependency-free: happydom.ts is the test preload, so
 // anything it reaches transitively is evaluated before every test file, and
 // the vault module loads the client SDK and the native library.
 const misuses: string[] = [];
-let cleanUp: (() => void) | null = null;
+const cleanups = new Set<() => void>();
 
 /**
  * Opening a vault the native engine cannot open throws, but the app treats a
@@ -21,12 +21,25 @@ export function takeTestEngineVaultMisuses(): string[] {
   return misuses.splice(0, misuses.length);
 }
 
-/** Registered by the vault module once a test file has loaded it. */
-export function setTestEngineVaultCleanup(run: () => void): void {
-  cleanUp = run;
+/** Each helper that holds vaults, files or databases registers how to drop them. */
+export function registerTestEngineVaultCleanup(run: () => void): void {
+  cleanups.add(run);
 }
 
-/** Closes every vault engine and deletes every vault file still left. */
+/**
+ * Closes every test engine and deletes every vault file still left, running
+ * every registered cleanup even when one throws.
+ */
 export function cleanUpTestEngineVaults(): void {
-  cleanUp?.();
+  const failures: unknown[] = [];
+  for (const run of cleanups) {
+    try {
+      run();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) {
+    throw failures[0];
+  }
 }

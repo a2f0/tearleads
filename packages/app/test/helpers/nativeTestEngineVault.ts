@@ -16,8 +16,14 @@ import {
   openNativePersistentEngine,
 } from "@tearleads/core/native";
 import {
+  transitionVault,
+  type VaultEvent,
+  type VaultLifecycle,
+  vaultOpenRefusal,
+} from "./nativeTestEngineVaultMachine";
+import {
   recordTestEngineVaultMisuse,
-  setTestEngineVaultCleanup,
+  registerTestEngineVaultCleanup,
 } from "./testEngineVaultHooks";
 import { createTestSyncNetwork } from "./testSyncNetwork";
 
@@ -56,22 +62,18 @@ interface VaultFiles {
   readonly key: Uint8Array;
 }
 
-interface VaultState {
-  /** A close an engine client has started; the next open waits for it. */
-  closing: Promise<void> | null;
+interface VaultRecord {
   /** Null for an in-memory vault. */
   readonly files: VaultFiles | null;
-  host: NativeEngineHost | null;
   /** Names the vault in an error: the `dbName` it stands for. */
   readonly label: string;
-  /** Whether an in-memory vault's one engine has been opened. */
-  memoryEngineOpened: boolean;
+  lifecycle: VaultLifecycle<NativeEngineHost>;
 }
 
 const WASM_HINT =
   "A test that needs SQL beside a live engine, or two live engines on one vault, uses the WASM host in wasmTestEngine.ts.";
 
-const vaultStates = new WeakMap<NativeTestEngineVault, VaultState>();
+const vaultRecords = new WeakMap<NativeTestEngineVault, VaultRecord>();
 const liveVaults = new Set<NativeTestEngineVault>();
 let vaultRoot: string | null = null;
 let nextVaultIndex = 0;
@@ -97,18 +99,45 @@ export function nativeTestEngineVaultRoot(): string | null {
   return vaultRoot;
 }
 
-/** Fails the open, and the test with it even when the app absorbs that. */
-function refuseVaultOpen(message: string): never {
-  recordTestEngineVaultMisuse(message);
-  throw new Error(message);
+function recordOf(vault: NativeTestEngineVault): VaultRecord {
+  const record = vaultRecords.get(vault);
+  if (!record) {
+    throw new Error("Unknown test engine vault.");
+  }
+  return record;
 }
 
-function stateOf(vault: NativeTestEngineVault): VaultState {
-  const state = vaultStates.get(vault);
-  if (!state) {
-    throw new Error("The test engine vault has been destroyed.");
+function dispatch(
+  record: VaultRecord,
+  event: VaultEvent<NativeEngineHost>,
+): void {
+  record.lifecycle = transitionVault(
+    record.lifecycle,
+    event,
+    record.files !== null,
+  );
+}
+
+const OPEN_REFUSALS = {
+  held: (label: string) =>
+    `Cannot open a second engine on test engine vault "${label}" while its first is open: the native library allows one connection to a vault in a process. Close the first engine client. ${WASM_HINT}`,
+  spent: (label: string) =>
+    `Cannot reopen in-memory test engine vault "${label}": its engine closed, and what it held went with it. A test that closes a vault's engine and opens the vault again (a restart, a lock, an identity switch) creates its engine factory with \`reopenable: true\` or a \`namespace\`, which keeps each vault in a file.`,
+} as const;
+
+/** Throws unless the vault can open an engine now. */
+function assertVaultCanOpen(record: VaultRecord): void {
+  const refusal = vaultOpenRefusal(record.lifecycle);
+  if (refusal === null) {
+    return;
   }
-  return state;
+  if (refusal === "destroyed") {
+    throw new Error(`Test engine vault "${record.label}" has been destroyed.`);
+  }
+  const message = OPEN_REFUSALS[refusal](record.label);
+  // The record fails the test even when the app absorbs the thrown error.
+  recordTestEngineVaultMisuse(message);
+  throw new Error(message);
 }
 
 export function createNativeTestEngineVault(options: {
@@ -116,37 +145,38 @@ export function createNativeTestEngineVault(options: {
   readonly label: string;
   readonly reopenable: boolean;
 }): NativeTestEngineVault {
-  const state: VaultState = {
-    closing: null,
+  const record: VaultRecord = {
     files: options.reopenable ? allocateVaultFiles() : null,
-    host: null,
     label: options.label,
-    memoryEngineOpened: false,
+    lifecycle: { status: "idle" },
   };
   const vault: NativeTestEngineVault = {
     destroy() {
-      if (!liveVaults.delete(vault)) return;
-      vaultStates.delete(vault);
+      const { files, lifecycle } = record;
+      if (lifecycle.status === "destroyed") return;
+      liveVaults.delete(vault);
       try {
-        state.host?.close();
+        if (lifecycle.status === "open" || lifecycle.status === "closing") {
+          lifecycle.host.close();
+        }
       } finally {
-        state.host = null;
-        if (state.files) {
-          state.files.key.fill(0);
-          rmSync(state.files.directory, { force: true, recursive: true });
+        dispatch(record, { type: "destroyed" });
+        if (files) {
+          files.key.fill(0);
+          rmSync(files.directory, { force: true, recursive: true });
         }
       }
     },
     execSql(sql, bind) {
-      const { files, host } = stateOf(vault);
+      const { files, label, lifecycle } = record;
       if (!files) {
         throw new Error(
-          "Cannot run SQL on an in-memory test engine vault: create it reopenable.",
+          `Cannot run SQL on in-memory test engine vault "${label}": create it reopenable.`,
         );
       }
-      if (host !== null) {
+      if (lifecycle.status !== "idle") {
         throw new Error(
-          `Cannot run SQL on a test engine vault whose engine is open: the native library allows one connection to a vault file in a process. ${WASM_HINT}`,
+          `Cannot run SQL on test engine vault "${label}" while it is ${lifecycle.status}: the native library allows one connection to a vault file in a process. ${WASM_HINT}`,
         );
       }
       const database = openNativePersistentDatabase(
@@ -165,39 +195,9 @@ export function createNativeTestEngineVault(options: {
       }
     },
   };
-  vaultStates.set(vault, state);
+  vaultRecords.set(vault, record);
   liveVaults.add(vault);
   return vault;
-}
-
-function openVaultEngine(
-  state: VaultState,
-  options: NativeEngineOpenOptions & {
-    readonly blobEncryption: NonNullable<
-      NativeEngineOpenOptions["blobEncryption"]
-    >;
-  },
-): NativeEngineHost {
-  if (state.host !== null) {
-    refuseVaultOpen(
-      `Cannot open a second engine on test engine vault "${state.label}" while its first is open: the native library allows one connection to a vault in a process. Close the first engine client. ${WASM_HINT}`,
-    );
-  }
-  if (state.files) {
-    return openNativePersistentEngine(
-      state.files.databaseFile,
-      state.files.key,
-      state.files.blobDirectory,
-      options,
-    );
-  }
-  if (state.memoryEngineOpened) {
-    refuseVaultOpen(
-      `Cannot reopen in-memory test engine vault "${state.label}": its engine closed, and what it held went with it. A test that closes a vault's engine and opens the vault again (a restart, a lock, an identity switch) creates its engine factory with \`reopenable: true\` or a \`namespace\`, which keeps each vault in a file.`,
-    );
-  }
-  state.memoryEngineOpened = true;
-  return openNativeMemoryEngine(options);
 }
 
 /** Opens the vault's engine; `close()` on the returned host frees the vault. */
@@ -205,26 +205,40 @@ export function openNativeVaultEngineHost(
   vault: NativeTestEngineVault,
   options: NativeVaultEngineOptions,
 ): NativeEngineHost {
-  const state = stateOf(vault);
-  const host = openVaultEngine(state, {
+  const record = recordOf(vault);
+  assertVaultCanOpen(record);
+  const engineOptions: NativeEngineOpenOptions & {
+    readonly blobEncryption: NonNullable<
+      NativeEngineOpenOptions["blobEncryption"]
+    >;
+  } = {
     ...(options.allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     blobEncryption: {
       key: options.blobKey ?? new Uint8Array(32).fill(0x5a),
       namespace: options.blobNamespace,
     },
     runtimePeerSeed: options.runtimePeerSeed,
-  });
-  const tracked: NativeEngineHost = {
-    ...host,
+  };
+  const engine = record.files
+    ? openNativePersistentEngine(
+        record.files.databaseFile,
+        record.files.key,
+        record.files.blobDirectory,
+        engineOptions,
+      )
+    : openNativeMemoryEngine(engineOptions);
+  const host: NativeEngineHost = {
+    ...engine,
     close() {
-      host.close();
-      if (state.host === tracked) {
-        state.host = null;
+      try {
+        engine.close();
+      } finally {
+        dispatch(record, { host, type: "engineClosed" });
       }
     },
   };
-  state.host = tracked;
-  return tracked;
+  dispatch(record, { host, type: "engineOpened" });
+  return host;
 }
 
 /**
@@ -239,8 +253,10 @@ export async function openNativeVaultEngineClient(
     readonly wsUrl: string | undefined;
   },
 ): Promise<EngineClient> {
-  const state = stateOf(vault);
-  await state.closing;
+  const record = recordOf(vault);
+  if (record.lifecycle.status === "closing") {
+    await record.lifecycle.closed;
+  }
   const host = openNativeVaultEngineHost(vault, options);
   const transport = createDirectEngineTransport(host, {
     ...(options.allowLocalSeeding ? { allowLocalSeeding: true } : {}),
@@ -252,7 +268,11 @@ export async function openNativeVaultEngineClient(
     ...transport,
     close() {
       const closing = Promise.resolve(transport.close?.());
-      state.closing = closing.catch(() => undefined);
+      dispatch(record, {
+        closed: closing.catch(() => undefined),
+        host,
+        type: "closeStarted",
+      });
       return closing;
     },
   });
@@ -264,7 +284,7 @@ export async function openNativeVaultEngineClient(
  * fails before its own cleanup, or has none, still leaves no vault behind;
  * `bun test` runs no `process` exit listener.
  */
-export function destroyNativeTestEngineVaults(): void {
+function destroyNativeTestEngineVaults(): void {
   for (const vault of Array.from(liveVaults)) {
     vault.destroy();
   }
@@ -274,4 +294,4 @@ export function destroyNativeTestEngineVaults(): void {
   }
 }
 
-setTestEngineVaultCleanup(destroyNativeTestEngineVaults);
+registerTestEngineVaultCleanup(destroyNativeTestEngineVaults);

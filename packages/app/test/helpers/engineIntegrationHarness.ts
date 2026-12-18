@@ -66,7 +66,12 @@ export async function openEngineClientForTest(options?: {
     runtimePeerSeed: options?.runtimePeerSeed ?? "wave7b-test-peer",
   });
   if (options?.migrate !== false) {
-    host.migrateSchema();
+    try {
+      host.migrateSchema();
+    } catch (error) {
+      host.close();
+      throw error;
+    }
   }
   return createEngineClient(
     createDirectEngineTransport(host, {

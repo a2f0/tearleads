@@ -197,7 +197,7 @@ test("useTwoFactorPanel forwards setupChallenge through EngineClient and pairing
   view.unmount();
 });
 
-test("repeated identical synchronous Rust WASM refusals with requestId null settle immediately without timing out", async () => {
+test("repeated identical synchronous Rust engine refusals with requestId null settle immediately without timing out", async () => {
   const client = await openEngineClientForTest({
     runtimePeerSeed: "wave7b-double-refusal-peer",
   });

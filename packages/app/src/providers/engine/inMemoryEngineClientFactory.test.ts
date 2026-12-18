@@ -8,7 +8,11 @@ import {
 } from "../../../test/helpers/inMemoryEngineClientFactory";
 import { nativeTestEngineVaultRoot } from "../../../test/helpers/nativeTestEngineVault";
 import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
-import { takeTestEngineVaultMisuses } from "../../../test/helpers/testEngineVaultHooks";
+import {
+  cleanUpTestEngineVaults,
+  takeTestEngineVaultMisuses,
+} from "../../../test/helpers/testEngineVaultHooks";
+import { createWasmPersistedPaneStorage } from "../../../test/helpers/wasmPersistedPaneStorage";
 
 afterEach(() => {
   clearInMemoryTestEngineVaults();
@@ -205,4 +209,38 @@ test("persisted pane storage reopens the vault a closed client wrote and records
   expect(await hasCanary(third)).toBe(false);
   await third.close();
   expect(storage.closedEngineClients.size).toBe(3);
+});
+
+test("the cleanup the preload runs after a file leaves a namespace ready for a new vault", async () => {
+  const namespace = `vault-namespace-${crypto.randomUUID()}`;
+  const first = await createInMemoryEngineClientFactory({
+    namespace,
+  }).createEngineClient(openOptions);
+  await writeCanary(first);
+  const [databaseFile] = vaultDatabaseFiles();
+  if (!databaseFile) throw new Error("Expected one vault database file");
+
+  // A file that fails before its own cleanup leaves this to happydom.ts.
+  cleanUpTestEngineVaults();
+  expect(existsSync(databaseFile)).toBe(false);
+
+  const second = await createInMemoryEngineClientFactory({
+    namespace,
+  }).createEngineClient(openOptions);
+  expect(await hasCanary(second)).toBe(false);
+  await second.close();
+});
+
+test("clearInMemoryTestEngineVaults closes the WASM storage's open databases", async () => {
+  const storage = createWasmPersistedPaneStorage();
+  const client = await storage.createEngineClient(openOptions);
+  await writeCanary(client);
+  expect(
+    storage.execEngineSql("SELECT id FROM containers WHERE id = ?", ["canary"]),
+  ).toEqual([{ id: "canary" }]);
+
+  clearInMemoryTestEngineVaults();
+
+  expect(() => storage.execEngineSql("SELECT id FROM containers")).toThrow();
+  await client.close();
 });
