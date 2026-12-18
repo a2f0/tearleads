@@ -91,6 +91,19 @@ codec, under a key derived from the local keyring
 ([at-rest database](./cipher-suites.md#at-rest-database)), so a slot file holds
 a plaintext slot header and ciphertext pages.
 
+A connection holds its SQLite file lock from its first read until it closes
+(`locking_mode=EXCLUSIVE`,
+[`persistentLocking.ts`](../packages/sqlite-worker/src/persistentLocking.ts)).
+The pool already keeps every other worker and tab away from the directory, so
+the lock costs nothing, and holding it spares SQLite from re-reading the first
+page and the file size through the access handle before each statement. While
+the connection is open the rollback journal keeps its slot: a transaction ends
+by zeroing the journal's header, not by deleting the file, and what stays is
+cut to 1 MiB (`PERSISTENT_JOURNAL_SIZE_LIMIT_BYTES`). The journal's pages are
+ciphertext like the database's. Closing the connection deletes the journal. A
+worker that dies mid-transaction leaves a journal with a live header, which the
+next connection replays before it reads anything.
+
 ### The blob namespace
 
 Attachment bytes and a few app files live as one file each under

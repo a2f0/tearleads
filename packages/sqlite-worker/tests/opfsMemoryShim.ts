@@ -26,7 +26,20 @@ class NotFoundError extends Error {
 // Test instrumentation: `onFlush` fires after each xSync/flush durability
 // barrier, letting a test snapshot the state a crash could expose under
 // synchronous=FULL (everything up to the last flush is durable and ordered).
-export const opfsInstrumentation: { onFlush: (() => void) | null } = {
+// `onCall` fires before every access-handle call, naming it, so a test can
+// count the calls a statement costs.
+export type OpfsAccessHandleCall =
+  | "read"
+  | "write"
+  | "truncate"
+  | "getSize"
+  | "flush";
+
+export const opfsInstrumentation: {
+  onFlush: (() => void) | null;
+  onCall: ((call: OpfsAccessHandleCall) => void) | null;
+} = {
+  onCall: null,
   onFlush: null,
 };
 
@@ -53,6 +66,7 @@ class MemorySyncAccessHandle {
   constructor(private readonly file: MemoryFile) {}
 
   read(buffer: ArrayBufferView, options: { at?: number } = {}): number {
+    opfsInstrumentation.onCall?.("read");
     const at = options.at ?? 0;
     const view = asUint8(buffer);
     const end = Math.min(this.file.bytes.length, at + view.length);
@@ -65,6 +79,7 @@ class MemorySyncAccessHandle {
   }
 
   write(buffer: ArrayBufferView, options: { at?: number } = {}): number {
+    opfsInstrumentation.onCall?.("write");
     const at = options.at ?? 0;
     const view = asUint8(buffer);
     this.file.ensure(at + view.length);
@@ -73,6 +88,7 @@ class MemorySyncAccessHandle {
   }
 
   truncate(size: number): void {
+    opfsInstrumentation.onCall?.("truncate");
     if (size <= this.file.bytes.length) {
       this.file.bytes = this.file.bytes.slice(0, size);
     } else {
@@ -81,10 +97,12 @@ class MemorySyncAccessHandle {
   }
 
   getSize(): number {
+    opfsInstrumentation.onCall?.("getSize");
     return this.file.bytes.length;
   }
 
   flush(): void {
+    opfsInstrumentation.onCall?.("flush");
     opfsInstrumentation.onFlush?.();
   }
 

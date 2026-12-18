@@ -79,6 +79,30 @@ coordinate tabs on the same origin:
 - When the leader tab closes, the next waiting tab acquires the lock, spawns a
   fresh worker, and fires `onLeaderChange`.
 
+## SQLite locking
+
+The worker owns the only connection to its database, and that connection holds
+its SQLite file lock for as long as it is open
+([`persistentLocking.ts`](../../../packages/sqlite-worker/src/persistentLocking.ts)).
+Three things keep it the only one:
+
+- only the tab that holds the `dbName` Web Lock starts a worker;
+- the `opfs-sahpool` VFS holds an exclusive `SyncAccessHandle` on every file
+  of the database's directory, so a second worker cannot install the pool,
+  whichever tab started it (it retries, then fails to open);
+- inside the worker, the pool refuses a second connection that would read
+  behind a writer or write behind a reader (`SQLITE_BUSY`).
+
+With the lock held, SQLite trusts its page cache: a read of cached pages makes
+no access-handle call, where before every statement outside a transaction read
+the first page twice and the file size once. The rollback journal stays in its
+pool slot between transactions
+([the SQLite pool](../../storage-layout.md#the-sqlite-pool)). A worker that is
+terminated without closing, as when its tab is closed, leaves at worst a
+journal that the next leader's worker replays on its first read. Backup,
+restore, and schema migration run on this same connection; deleting a database
+closes it first, and deleting an unopened one takes the Web Lock.
+
 ## Encrypted dual-pack OPFS blobs and step-driven sync
 
 - **Blob storage:** On `open`, `coLocatedRustEngineDispatch` derives a per-scope
