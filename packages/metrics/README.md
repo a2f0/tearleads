@@ -57,6 +57,15 @@ The static engineering, performance, and API surface metrics site at
   changes and rejects any day whose count disagrees. When a recorded day no
   longer matches HEAD's last commit for that date, it and every later day are
   measured again, since each day's changes depend on the day before.
+- **Agent reviews**: optional static tab rendered when `REVIEWS_SUMMARY_PATH`
+  points to the closed-schema `summary.json` generated outside Git by
+  `matrix`'s nightly `bun run reviews:report` job. During deploy,
+  `checkReviewsSummary.sh` resolves `REVIEWS_SUMMARY_PATH`, then
+  `MATRIX_ARTIFACTS_DIR/reviews/summary.json`, then up to three parent
+  directories for `matrix-artifacts/reviews/summary.json`. CI builds leave
+  `REVIEWS_SUMMARY_PATH` unset so they omit the tab cleanly. Deployment scripts
+  fail closed when the summary is missing, malformed, or older than 36 hours
+  (`REVIEWS_SUMMARY_MAX_AGE_HOURS`) unless `--without-reviews` is passed.
 
 The Codebase Lines tab's module filters (every module by default) redraw its
 totals and charts for the chosen modules. Below the per-module breakdown, a bar
@@ -112,8 +121,10 @@ When a pass's pull requests have merged:
 3. Once that merges, publish from the updated `main` with
    `scripts/deploy/deployProductionMetrics.sh --skip-terraform`, plus
    `scripts/deploy/deployStagingMetrics.sh --skip-terraform` while staging
-   runs, and check the live Codebase Lines tab shows the passes and the API
-   Surface tab shows the latest commit day.
+   runs (requires a fresh external reviews summary from matrix's
+   `bun run reviews:report`, or pass `--without-reviews`), and check the live
+   Codebase Lines tab shows the passes and the API Surface tab shows the latest
+   commit day.
 
 ## Deployment
 
@@ -128,6 +139,8 @@ Terraform custom-domain stacks:
 ```sh
 scripts/deploy/deployStagingMetrics.sh
 scripts/deploy/deployProductionMetrics.sh
+# Deploy without the optional external agent-reviews summary:
+scripts/deploy/deployProductionMetrics.sh --without-reviews
 ```
 
 Production builds (`PUBLIC_ENVIRONMENT=production`) emit canonical URLs,

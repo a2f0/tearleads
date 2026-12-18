@@ -11,14 +11,18 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 
-const sourceScript = resolve(
-  import.meta.dir,
-  "../../../scripts/deploy/deployEverything.sh",
+const repoRoot = resolve(import.meta.dir, "../../..");
+const sourceScript = resolve(repoRoot, "scripts/deploy/deployEverything.sh");
+const uploadAllScript = resolve(
+  repoRoot,
+  "scripts/release/uploadAllReleases.sh",
 );
-const commonScript = resolve(
-  import.meta.dir,
-  "../../../terraform/scripts/common.sh",
-);
+const commonScript = resolve(repoRoot, "terraform/scripts/common.sh");
+const fixtureSummary = JSON.parse(
+  await Bun.file(
+    resolve(repoRoot, "packages/metrics/src/fixtures/reviewsSummary.json"),
+  ).text(),
+) as Record<string, unknown>;
 
 const commandPaths = [
   "scripts/deploy/deployStaging.sh",
@@ -46,38 +50,84 @@ async function writeExecutable(path: string, source: string) {
   await chmod(path, 0o755);
 }
 
-async function runHarness(failAt?: string): Promise<HarnessRun> {
-  const root = await mkdtemp(resolve(tmpdir(), "tearleads-deploy-everything-"));
-  const script = resolve(root, "scripts/deploy/deployEverything.sh");
+async function seedReviewsPreflight(
+  matrix: string,
+  root: string,
+  withSummary: boolean,
+): Promise<void> {
+  for (const rel of [
+    "packages/metrics/scripts/checkReviewsSummary.sh",
+    "packages/metrics/scripts/validateReviewsSummary.ts",
+    "packages/metrics/src/reviews.ts",
+    "packages/metrics/src/reviewsTypes.ts",
+  ]) {
+    await mkdir(dirname(resolve(root, rel)), { recursive: true });
+    await cp(resolve(repoRoot, rel), resolve(root, rel));
+  }
+  await chmod(
+    resolve(root, "packages/metrics/scripts/checkReviewsSummary.sh"),
+    0o755,
+  );
+  if (withSummary) {
+    const summaryPath = resolve(
+      matrix,
+      "matrix-artifacts/reviews/summary.json",
+    );
+    await mkdir(dirname(summaryPath), { recursive: true });
+    await Bun.write(
+      summaryPath,
+      JSON.stringify({
+        ...fixtureSummary,
+        generatedAt: new Date().toISOString(),
+      }),
+    );
+  }
+}
+
+async function runOrchestratorHarness(options: {
+  readonly source: string;
+  readonly destRel: string;
+  readonly args?: readonly string[];
+  readonly failAt?: string;
+  readonly withSummary?: boolean;
+}): Promise<HarnessRun> {
+  const matrix = await mkdtemp(
+    resolve(tmpdir(), "tearleads-deploy-everything-"),
+  );
+  const root = resolve(matrix, "checkouts/tearleads");
+  const script = resolve(root, options.destRel);
   const logPath = resolve(root, "calls.log");
 
   await mkdir(resolve(root, "scripts/lib"), { recursive: true });
   await mkdir(dirname(script), { recursive: true });
-  await cp(sourceScript, script);
+  await cp(options.source, script);
   await cp(
-    resolve(dirname(sourceScript), "../lib/stepTimings.sh"),
+    resolve(repoRoot, "scripts/lib/stepTimings.sh"),
     resolve(root, "scripts/lib/stepTimings.sh"),
   );
   await chmod(script, 0o755);
+  await seedReviewsPreflight(matrix, root, options.withSummary ?? true);
   for (const path of commandPaths) {
     await writeExecutable(
       resolve(root, path),
       [
         "#!/bin/sh",
-        `printf '%s|%s\\n' "$(basename "$0")" "$PWD" >> "$DEPLOY_EVERYTHING_LOG"`,
+        `printf '%s|%s|%s\\n' "$(basename "$0")" "$PWD" "$*" >> "$DEPLOY_EVERYTHING_LOG"`,
         `[ "$(basename "$0")" != "\${DEPLOY_EVERYTHING_FAIL_AT:-}" ] || exit 9`,
       ].join("\n"),
     );
   }
 
   try {
-    const child = Bun.spawn([script], {
+    const child = Bun.spawn([script, ...(options.args ?? [])], {
       cwd: tmpdir(),
       env: {
         ...process.env,
         PATH: environmentValue("PATH") ?? "",
+        MATRIX_ARTIFACTS_DIR: "",
+        REVIEWS_SUMMARY_PATH: "",
         DEPLOY_EVERYTHING_LOG: logPath,
-        DEPLOY_EVERYTHING_FAIL_AT: failAt ?? "",
+        DEPLOY_EVERYTHING_FAIL_AT: options.failAt ?? "",
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -91,12 +141,15 @@ async function runHarness(failAt?: string): Promise<HarnessRun> {
       .filter(Boolean);
     return { exitCode, stderr, calls, root: await realpath(root) };
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await rm(matrix, { recursive: true, force: true });
   }
 }
 
 test("runs every release in promotion order from the repository root", async () => {
-  const run = await runHarness();
+  const run = await runOrchestratorHarness({
+    source: sourceScript,
+    destRel: "scripts/deploy/deployEverything.sh",
+  });
   expect(run.exitCode, run.stderr).toBe(0);
   expect(run.calls.map((call) => call.split("|")[0])).toEqual([
     "deployStaging.sh",
@@ -107,19 +160,81 @@ test("runs every release in promotion order from the repository root", async () 
     "uploadAndroidRelease.sh",
   ]);
   const workingDirectories = new Set(
-    run.calls.map((call) => call.split("|").slice(1).join("|")),
+    run.calls.map((call) => call.split("|")[1]),
   );
   expect(workingDirectories).toEqual(new Set([run.root]));
 });
 
 test("stops at the first failing release command", async () => {
-  const run = await runHarness("uploadAndroidStagingRelease.sh");
+  const run = await runOrchestratorHarness({
+    source: sourceScript,
+    destRel: "scripts/deploy/deployEverything.sh",
+    failAt: "uploadAndroidStagingRelease.sh",
+  });
   expect(run.exitCode).not.toBe(0);
   expect(run.calls.map((call) => call.split("|")[0])).toEqual([
     "deployStaging.sh",
     "uploadIosStagingRelease.sh",
     "uploadAndroidStagingRelease.sh",
   ]);
+});
+
+test("deployEverything and uploadAllReleases preflight reviews summary and forward --without-reviews", async () => {
+  for (const [destRel, source, expectedArgs] of [
+    ["scripts/deploy/deployEverything.sh", sourceScript, "--without-reviews"],
+    [
+      "scripts/release/uploadAllReleases.sh",
+      uploadAllScript,
+      "--skip-terraform --without-reviews",
+    ],
+  ] as const) {
+    const missing = await runOrchestratorHarness({
+      source,
+      destRel,
+      withSummary: false,
+    });
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stderr).toContain("Reviews summary not found");
+    expect(missing.calls).toEqual([]);
+
+    const optOut = await runOrchestratorHarness({
+      source,
+      destRel,
+      args: ["--without-reviews"],
+      withSummary: false,
+    });
+    expect(optOut.exitCode, optOut.stderr).toBe(0);
+    const tierCalls = optOut.calls.filter(
+      (call) =>
+        call.startsWith("deployStaging.sh|") ||
+        call.startsWith("deployProduction.sh|"),
+    );
+    expect(tierCalls.map((call) => call.split("|")[2])).toEqual([
+      expectedArgs,
+      expectedArgs,
+    ]);
+
+    // When a fresh summary exists, both staging and production receive the
+    // single preflighted --verified-reviews-summary path so aging past 36h
+    // between steps never aborts production after staging or store uploads.
+    const verifiedRun = await runOrchestratorHarness({
+      source,
+      destRel,
+      withSummary: true,
+    });
+    expect(verifiedRun.exitCode, verifiedRun.stderr).toBe(0);
+    const verifiedTierCalls = verifiedRun.calls.filter(
+      (call) =>
+        call.startsWith("deployStaging.sh|") ||
+        call.startsWith("deployProduction.sh|"),
+    );
+    for (const call of verifiedTierCalls) {
+      expect(call.split("|")[2]).toContain("--verified-reviews-summary ");
+      expect(call.split("|")[2]).toContain(
+        "/matrix-artifacts/reviews/summary.json",
+      );
+    }
+  }
 });
 
 test("secret loading layers tier files and rejects broken sources", async () => {

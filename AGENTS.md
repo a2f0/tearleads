@@ -163,11 +163,12 @@ deleted as soon as the default branch contains the new contract.
   [`RoutedPane`](packages/windowing/src/routed/RoutedPane.tsx)'s chrome props.
 - `packages/website`: marketing/docs site. It may share UI, but must not import
   application implementation code.
-- `packages/metrics`: static performance-epoch, codebase-growth, and API
-  surface site (`metrics.tearleads.com` / `metrics-staging.tearleads.com`).
-  Reads `packages/performance/results/`,
-  `packages/metrics/data/codebaseLines.json`, and
-  `packages/metrics/data/apiSurface.json` at build time; no inbound imports and
+- `packages/metrics`: static performance-epoch, codebase-growth, API surface,
+  and optional agent-review site (`metrics.tearleads.com` /
+  `metrics-staging.tearleads.com`). Reads `packages/performance/results/`,
+  `packages/metrics/data/codebaseLines.json`,
+  `packages/metrics/data/apiSurface.json`, and optional
+  `REVIEWS_SUMMARY_PATH` at build time; no inbound imports and
   no TypeScript imports from `packages/performance`.
 - `packages/performance`: SDK/DB probes; no inbound imports or live CI runs.
 - `packages/core/crates/tearleads-cli`: the standalone native Rust `tearleads`

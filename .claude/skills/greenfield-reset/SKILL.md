@@ -152,9 +152,10 @@ reviewing this skill does not request a reset.
    acceptance, API/web/demo health, and the scoped functional smoke checks.
    Publish the metrics site from the frozen revision for each reset tier
    (`scripts/deploy/deployProductionMetrics.sh --skip-terraform`, and the
-   staging script for staging), since `soft-reset` does not deploy it, and
-   check that its Codebase Lines tab lists the scrub. Review leftover resources
-   and restored production protections.
+   staging script for staging; refresh the external reviews summary with
+   matrix's `bun run reviews:report` first or pass `--without-reviews`), since
+   `soft-reset` does not deploy it, and check that its Codebase Lines tab lists
+   the scrub. Review leftover resources and restored production protections.
 
 ## Resume and reporting
 
