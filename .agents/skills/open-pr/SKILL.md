@@ -28,6 +28,11 @@ file, then run:
 agent-tool pr open 'feat: describe the change' --body-file /path/to/pr-body.txt
 ```
 
+Omit manual review round counts and verdict tables from the PR body: `pr open`
+automatically appends a structured review summary block from the local review
+ledger when matching entries exist (and `pr merge` refreshes it in place after
+merge), while leaving prose about declined findings or validation untouched.
+
 Omitting the title uses the latest commit subject. The tool refuses duplicate
 open PRs and requires the branch to be pushed at its local HEAD. It does not
 push for you. Resolve a fork's head/base identities explicitly if the repository

@@ -108,5 +108,8 @@ new `HEAD` again.
 
 Report reviewer, model and effort, exact base and `HEAD` OIDs, verdict,
 remaining or declined findings with rationale, validation, teardown result, and
-repairs performed. This skill does not authorize pushing, opening a PR, or
-merging unless the user requested that work.
+repairs performed. Do not copy review round counts or verdicts into PR bodies
+by hand: `agent-tool pr open` and `agent-tool pr merge` maintain the structured
+review summary block automatically from the local review ledger. This skill
+does not authorize pushing, opening a PR, or merging unless the user requested
+that work.
