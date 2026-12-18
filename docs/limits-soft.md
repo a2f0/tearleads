@@ -22,17 +22,18 @@ the code detects or works around.
 
 ## Browser storage
 
-Browser installs (plus shipped Capacitor store builds that do not yet link the
-mobile native library, and Electrobun WebView fallback installs) keep local data
-in WebView origin storage: OPFS for SQLite databases, blobs, and desktop state,
+Browser installs (and Capacitor's non-native browser dev shell) keep local data
+in browser origin storage: OPFS for SQLite databases, blobs, and desktop state,
 IndexedDB for the local keyring, and localStorage and sessionStorage for
 preferences ([storage layout](./storage-layout.md#on-the-device),
 [resetting this device](../packages/app/README.md#resetting-this-device)).
-When native Rust storage is active (Electrobun desktop with
-`libtearleads_native`, and Capacitor builds linking the mobile native library),
-SQLite databases and attachment blobs live in native OS app-data directories
-outside WebView OPFS quota and eviction, while the IndexedDB keyring and
-localStorage/sessionStorage preferences remain in WebView origin storage.
+Native desktop (Electrobun) and mobile (Capacitor iOS and Android) release
+builds ship `libtearleads_native` and store SQLite databases and attachment
+blobs in native OS app-data directories outside WebView OPFS quota and eviction,
+failing closed on mobile if native storage or the OS keystore is unavailable
+([`storageBootRecoveryState.ts`](../packages/app-capacitor/src/native/storageBootRecoveryState.ts)),
+while the IndexedDB keyring and localStorage/sessionStorage preferences remain
+in WebView origin storage.
 Values follow MDN's
 [storage quotas and eviction criteria](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria).
 
@@ -52,9 +53,9 @@ Values follow MDN's
 | --- | --- | --- | --- |
 | WebAssembly heap | 2 GiB: the SQLite3MultipleCiphers WASM build that [`buildSqliteMultipleCiphers.sh`](../packages/sqlite-instance/scripts/buildSqliteMultipleCiphers.sh) downloads grows to at most 32,768 pages of 64 KiB; nothing here sets it. Applies only to browser/WebView WASM SQLite, not native Rust `SQLite3MultipleCiphers` on Electrobun, Capacitor, or CLI. | An OPFS database keeps only its page cache in the heap. A `"memory"` database, the fallback without OPFS, lives in it whole. Nothing measures heap use. | SQLite allocations in the worker fail. |
 | Access-handle exclusivity | Platform rule: a `SyncAccessHandle` locks its file for the whole origin. The SAHPool VFS holds one per pooled file and reserves 12 (`SAHPOOL_MINIMUM_CAPACITY`, [`loadSqlite3.ts`](../packages/sqlite-worker/src/loadSqlite3.ts)); the co-located browser Rust engine worker holds 3 additional handles per scope for its dual-pack blob store (`opfsSahPoolBlobStore.ts`). | SQLite worker install retries `NoModificationAllowedError` for 3 s, backing off from 150 ms to 600 ms (`openOpfsSahPoolBlobStore` retries up to 12 attempts starting at 25 ms, capped at 250 ms). In the co-located browser Rust engine worker, Web Locks + `BroadcastChannel` elect one leader per `dbName` ([`browserRustEngineCoordinator.ts`](../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts)). | Boot fails and retries on a fresh worker. |
-| Android WebView handle pressure | Platform behavior: while an earlier worker still releases its handles, `createSyncAccessHandle` can hang, neither resolving nor rejecting. | Each acquiring step races 8 s (`SAHPOOL_STEP_HANG_TIMEOUT_MS`, [`sahPoolHangTimeout.ts`](../packages/sqlite-worker/src/sahPoolHangTimeout.ts)), below the app's 15 s boot round trip, so the worker fails, is torn down, and boot retries. Bypassed when Capacitor uses native Rust storage. | Boot takes longer while the origin drains. |
-| Back/forward cache | Platform behavior: a navigation can freeze the outgoing page together with its SQLite worker, which keeps its access handles. | Browser and legacy WebView OPFS runtimes release their worker on `pagehide` and evict cached pages through a `BroadcastChannel` ([`cachedPageEviction.ts`](../packages/sqlite-worker/src/cachedPageEviction.ts)); native in-process SQLite hosts (`app-electrobun`, native `app-capacitor`) skip `pagehide` teardown (`releaseDatabaseOnPageHide: false`). Every host reloads on a `persisted` `pageshow` ([`useReleaseRuntimeOnPageHide.ts`](../packages/app/src/providers/db/useReleaseRuntimeOnPageHide.ts)) so restored pages reopen fresh handles and current store state. The [native persistence checks](../packages/app-electrobun/README.md#native-persistence-checks) cover CEF restart plus forward and back navigation. | The next OPFS page meets contention until the cache lets go. |
-| Main-thread OPFS on WKWebView | Platform-set: iOS and macOS WKWebView expose no `navigator.storage.getDirectory` on the main thread. | Native Rust storage on Electrobun and Capacitor bypasses OPFS completely; on the legacy WebView fallback path, shells force the persistent policy rather than auto-detecting it, and a device reset has the worker wipe OPFS before it opens anything ([resetting this device](../packages/app/README.md#resetting-this-device)). | Auto-detection would select memory storage. |
+| Android WebView handle pressure | Platform behavior: while an earlier worker still releases its handles, `createSyncAccessHandle` can hang, neither resolving nor rejecting. | Each acquiring step races 8 s (`SAHPOOL_STEP_HANG_TIMEOUT_MS`, [`sahPoolHangTimeout.ts`](../packages/sqlite-worker/src/sahPoolHangTimeout.ts)), below the app's 15 s boot round trip, so the worker fails, is torn down, and boot retries. Bypassed on native Capacitor installs, which use native Rust storage. | Boot takes longer while the origin drains. |
+| Back/forward cache | Platform behavior: a navigation can freeze the outgoing page together with its SQLite worker, which keeps its access handles. | Browser OPFS runtimes (including Capacitor's non-native browser dev shell) release their worker on `pagehide` and evict cached pages through a `BroadcastChannel` ([`cachedPageEviction.ts`](../packages/sqlite-worker/src/cachedPageEviction.ts)); native in-process SQLite hosts (`app-electrobun`, native `app-capacitor`) skip `pagehide` teardown (`releaseDatabaseOnPageHide: false`). Every host reloads on a `persisted` `pageshow` ([`useReleaseRuntimeOnPageHide.ts`](../packages/app/src/providers/db/useReleaseRuntimeOnPageHide.ts)) so restored pages reopen fresh handles and current store state. The [native persistence checks](../packages/app-electrobun/README.md#native-persistence-checks) cover CEF restart plus forward and back navigation. | The next OPFS page meets contention until the cache lets go. |
+| Main-thread OPFS on WKWebView | Platform-set: iOS and macOS WKWebView expose no `navigator.storage.getDirectory` on the main thread. | Native Rust storage on Electrobun and Capacitor bypasses OPFS completely; both shells still force the persistent storage policy rather than auto-detecting it so main-thread checks do not select `"memory"` ([`capacitorStorageHostOptions.ts`](../packages/app-capacitor/src/native/capacitorStorageHostOptions.ts), [`electrobunHostConfig.ts`](../packages/app-electrobun/src/renderer/electrobunHostConfig.ts)). | Auto-detection would select memory storage. |
 | Worker OPFS on WebKitGTK | Platform-set: the Linux system renderer can omit the worker OPFS APIs the SAHPool VFS needs. | Electrobun runs unconditionally on native Rust storage (no WebView OPFS fallback) and bundles CEF on Linux and Windows ([desktop development](../packages/app-electrobun/README.md#development)). | — |
 | A second worker in a WebView | Platform behavior: constructing a second dedicated worker fails in WebViews. | Native Rust storage on Electrobun and Capacitor bypasses WebView SQLite workers; on browsers, the co-located Rust engine worker elects one leader per database name ([`browserRustEngineCoordinator.ts`](../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts)). | — |
 
@@ -62,7 +63,7 @@ Values follow MDN's
 
 | Limit | Value | How the code lives with it | Past the limit |
 | --- | --- | --- | --- |
-| `CryptoKey` cloning on WKWebView | Platform-set: WKWebView shells cannot structured-clone a `CryptoKey` into IndexedDB. | [`createWebViewLocalKeyring()`](../packages/client-sdk/src/client/localKeyring/browser.ts) stores raw AES-256 bytes instead, which is weaker at rest ([local keyring](./developer/client-sdk/local-keyring.md)). | — |
+| `CryptoKey` cloning on WKWebView | Platform-set: WKWebView shells cannot structured-clone a `CryptoKey` into IndexedDB. | Native iOS and macOS shells wrap keys in the OS Keychain instead of IndexedDB ([`capacitorNativeKeystore.ts`](../packages/app-capacitor/src/native/capacitorNativeKeystore.ts), [`electrobunNativeKeystore.ts`](../packages/app-electrobun/src/renderer/electrobunNativeKeystore.ts)), reading any pre-existing raw-bytes manifests lazily through `createIndexedDbWrappingKeyKeystore`; [`createWebViewLocalKeyring()`](../packages/client-sdk/src/client/localKeyring/browser.ts) remains exported for raw-bytes WebView hosts, which is weaker at rest ([local keyring](./developer/client-sdk/local-keyring.md)). | — |
 | Hung `indexedDB.open()` on WKWebView | Platform behavior: an open can fire no success, error, or blocked event. | Keyring connections are cached and reused, and cipher-key derivation is bounded at 15 s ([`appRuntimeEngineKeys.ts`](../packages/app/src/providers/engine/appRuntimeEngineKeys.ts)). | The unlock fails at the bound rather than hanging. |
 
 ## Tabs and page lifecycle
