@@ -7,10 +7,16 @@ import { until } from "../harness/until";
 import { World } from "../harness/world";
 
 let world: World | null = null;
+/**
+ * Devices removed from an account while still running. The world no longer
+ * holds them, so the scenario disposes them, and their storage, itself.
+ */
+const removedWhileRunning: Device[] = [];
 
 afterEach(() => {
   world?.dispose();
   world = null;
+  for (const device of removedWhileRunning.splice(0)) device.dispose();
 });
 
 function base64ToBytes(value: string): Uint8Array {
@@ -145,7 +151,9 @@ test("removed device keeps pre-removal history readable, fails to decrypt post-r
     status: "removed",
     thisInstall: false,
   });
-  alice.devices.splice(alice.devices.indexOf(alicePhone), 1);
+  removedWhileRunning.push(
+    ...alice.devices.splice(alice.devices.indexOf(alicePhone), 1),
+  );
 
   // Pre-removal history written by the now-removed phone stays verifiable & readable.
   bobDevice.enterOrganization(alicePersonalOrgId);
@@ -275,7 +283,9 @@ test("removed device keeps pre-removal history readable, fails to decrypt post-r
     status: "removed",
     thisInstall: true,
   });
-  alice.devices.splice(alice.devices.indexOf(aliceLaptop), 1);
+  removedWhileRunning.push(
+    ...alice.devices.splice(alice.devices.indexOf(aliceLaptop), 1),
+  );
 
   const recovered = await activeWorld.restartDevice(
     alice,

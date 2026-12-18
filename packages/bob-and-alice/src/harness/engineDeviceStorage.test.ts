@@ -1,0 +1,186 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { NATIVE_LIBRARY_PATH_ENV } from "@tearleads/core/native";
+import { createNativeDeviceBacking } from "./engineDeviceNativeStorage";
+import {
+  createDeviceStorage,
+  engineHostForNewDevices,
+  keepWasmEngineHost,
+} from "./engineDeviceStorage";
+import { type DeviceSql, DeviceStorageClosedError } from "./engineDeviceTypes";
+import { DeviceTransport } from "./transport";
+
+const INCIDENT = {
+  code: "rollback",
+  evidenceHashes: {},
+  objectId: "document-1",
+  objectKind: "document",
+  operation: "engine wrote this",
+  organizationId: null,
+  trustDomain: "https://api.example.test",
+} as const;
+
+function incidentOperations(sql: DeviceSql): unknown[] {
+  return sql
+    .all('SELECT "operation" FROM "security_incidents" ORDER BY "rowid"')
+    .map(({ operation }) => operation);
+}
+
+function identity(label: string) {
+  return {
+    blobKey: crypto.getRandomValues(new Uint8Array(32)),
+    databaseId: `${label}-${crypto.randomUUID()}`,
+    runtimePeerSeed: crypto.randomUUID(),
+  };
+}
+
+/**
+ * What every scenario relies on from the storage a new device gets, on the
+ * engine host the file now running opens its devices on.
+ */
+async function expectSharedRowsAndRestart(engineHost: "native" | "wasm") {
+  expect(engineHostForNewDevices()).toBe(engineHost);
+  const storage = createDeviceStorage(
+    "http://127.0.0.1:1",
+    `${engineHost}-install`,
+    (upstream) => new DeviceTransport(upstream),
+  );
+  try {
+    expect(storage.engineHost).toBe(engineHost);
+    const first = await storage.openEngineHost();
+    first.migrateSchema();
+    expect(incidentOperations(storage.sql)).toEqual([]);
+
+    // The harness reads what the engine wrote.
+    first.recordSecurityIncident(INCIDENT);
+    expect(incidentOperations(storage.sql)).toEqual(["engine wrote this"]);
+
+    // The engine reads what the harness forged, bound values included.
+    storage.sql.run('UPDATE "security_incidents" SET "operation" = ?', [
+      "harness forged this",
+    ]);
+    expect(first.listSecurityIncidents().map((row) => row.operation)).toEqual([
+      "harness forged this",
+    ]);
+
+    // A restart closes the engine and reopens it over what the install kept.
+    first.writeBlob("blob-1", new Uint8Array([1, 2, 3]));
+    first.close?.();
+    const second = await storage.openEngineHost();
+    second.migrateSchema();
+    expect(second.listSecurityIncidents().map((row) => row.operation)).toEqual([
+      "harness forged this",
+    ]);
+    expect(second.readBlob("blob-1")).toEqual(new Uint8Array([1, 2, 3]));
+    expect(incidentOperations(storage.sql)).toEqual(["harness forged this"]);
+    second.close?.();
+  } finally {
+    storage.transport.dispose();
+    storage.destroy();
+  }
+}
+
+test("a device's storage runs on tearleads-native unless a file opts out", async () => {
+  await expectSharedRowsAndRestart("native");
+});
+
+test("a native install keeps an encrypted vault of its own and removes it", async () => {
+  const one = createNativeDeviceBacking(identity("one"));
+  const two = createNativeDeviceBacking(identity("two"));
+  try {
+    expect(one.directory).not.toBe(two.directory);
+    const host = await one.openEngineHost();
+    host.migrateSchema();
+    host.recordSecurityIncident(INCIDENT);
+
+    // Nothing of the vault is readable without the install's key.
+    const file = Bun.file(`${one.directory}/vault.db`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const text = new TextDecoder("latin1").decode(bytes);
+    expect(bytes.byteLength).toBeGreaterThan(0);
+    expect(text.includes("SQLite format 3")).toBe(false);
+    expect(text.includes("security_incidents")).toBe(false);
+
+    // Once the engine has closed, the harness's attachment reads nothing.
+    expect(incidentOperations(one.sql)).toEqual(["engine wrote this"]);
+    host.close?.();
+    expect(() => incidentOperations(one.sql)).toThrow(DeviceStorageClosedError);
+  } finally {
+    one.destroy();
+    two.destroy();
+  }
+  expect(existsSync(one.directory)).toBe(false);
+  expect(existsSync(two.directory)).toBe(false);
+  expect(() => one.sql.all("SELECT 1")).toThrow(DeviceStorageClosedError);
+});
+
+/** Opens and destroys one native install in a process of its own. */
+function openInstallInAnotherProcess(env: Record<string, string> = {}) {
+  const probe = `
+    import { createNativeDeviceBacking } from ${JSON.stringify(
+      fileURLToPath(new URL("./engineDeviceNativeStorage.ts", import.meta.url)),
+    )};
+    const backing = createNativeDeviceBacking({
+      blobKey: new Uint8Array(32),
+      databaseId: "another-process",
+      runtimePeerSeed: "seed",
+    });
+    try {
+      (await backing.openEngineHost()).close?.();
+      console.log("opened");
+    } catch (error) {
+      console.log("refused: " + (error instanceof Error ? error.message : error));
+    } finally {
+      backing.destroy();
+    }
+  `;
+  const result = Bun.spawnSync([process.execPath, "-e", probe], {
+    env: { ...process.env, ...env },
+  });
+  return { output: result.stdout.toString(), pid: result.pid };
+}
+
+test("a missing native library fails the open instead of falling back", () => {
+  const { output } = openInstallInAnotherProcess({
+    [NATIVE_LIBRARY_PATH_ENV]: "/nonexistent/libtearleads_native",
+  });
+  expect(output).toContain("refused: Native Tearleads library not found");
+  expect(output).not.toContain("opened");
+});
+
+test("the next process removes the vaults of processes that are gone", () => {
+  const root = realpathSync(tmpdir());
+  const gone = openInstallInAnotherProcess();
+  expect(gone.output).toContain("opened");
+  const stale = join(root, `tearleads-bob-and-alice-${gone.pid}-stale`);
+  const live = join(root, `tearleads-bob-and-alice-${process.pid}-live`);
+  mkdirSync(stale);
+  mkdirSync(live);
+  try {
+    expect(openInstallInAnotherProcess().output).toContain("opened");
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(live)).toBe(true);
+  } finally {
+    rmSync(stale, { force: true, recursive: true });
+    rmSync(live, { force: true, recursive: true });
+  }
+});
+
+describe("a scenario file that keeps the WASM engine host", () => {
+  keepWasmEngineHost("this test exercises the opt-in itself");
+
+  test("opens its devices on WASM over the same harness SQL", async () => {
+    await expectSharedRowsAndRestart("wasm");
+  });
+
+  test("a reason is required", () => {
+    expect(() => keepWasmEngineHost(" ")).toThrow("needs the reason");
+  });
+});
+
+test("the next file's devices are back on native", () => {
+  expect(engineHostForNewDevices()).toBe("native");
+});

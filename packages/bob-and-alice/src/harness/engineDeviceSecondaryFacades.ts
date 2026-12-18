@@ -156,7 +156,7 @@ export function createEngineRuntimeFacade(
     input(containerId) {
       const base = shell.runtime.input(containerId);
       const dbCrypto = readEnrolledDeviceCryptoFromDb(
-        storage.db,
+        storage.sql,
         base.auth.userId,
         origin,
       );

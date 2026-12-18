@@ -60,7 +60,11 @@ function createSyncAfterAuth(deps: EngineAuthFacadeDeps): () => Promise<void> {
     ) {
       return;
     }
-    const dbCrypto = readEnrolledDeviceCryptoFromDb(storage.db, userId, origin);
+    const dbCrypto = readEnrolledDeviceCryptoFromDb(
+      storage.sql,
+      userId,
+      origin,
+    );
     if (dbCrypto.userEncryptionSecretKeys.length <= 1) return;
     personalRotationInFlight = true;
     void (async () => {

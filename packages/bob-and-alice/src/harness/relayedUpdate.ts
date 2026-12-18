@@ -1,6 +1,4 @@
-import type { BunExecSql } from "./engineDeviceDb";
-
-type ExecSql = BunExecSql;
+import type { DeviceSql } from "./engineDeviceTypes";
 
 /** One queued outgoing document update, as an install's outbox holds it. */
 export interface QueuedDocumentUpdate {
@@ -16,11 +14,11 @@ function text(value: unknown, column: string): string {
 }
 
 /** The install's queued updates of `documentId`, oldest first. */
-export async function readQueuedDocumentUpdates(
-  execSql: ExecSql,
+export function readQueuedDocumentUpdates(
+  sql: DeviceSql,
   documentId: string,
-): Promise<QueuedDocumentUpdate[]> {
-  const rows = await execSql(
+): QueuedDocumentUpdate[] {
+  const rows = sql.all(
     `SELECT h.update_data AS updateData, h.origin AS origin,
             h.partial_start_version_vector AS startVersion,
             h.partial_end_version_vector AS endVersion
@@ -45,17 +43,17 @@ export async function readQueuedDocumentUpdates(
  * update id, as a modified client relaying another writer's operations
  * could. A reused update id would collide with the writer's own send.
  */
-export async function queueRelayedDocumentUpdate(
-  execSql: ExecSql,
+export function queueRelayedDocumentUpdate(
+  sql: DeviceSql,
   documentId: string,
   update: QueuedDocumentUpdate,
-): Promise<void> {
-  const [{ localId } = {}] = await execSql(
+): void {
+  const [{ localId } = {}] = sql.all(
     `SELECT local_id AS localId FROM documents
       WHERE app_kind = 'documents' AND document_id = ?`,
     [documentId],
   );
-  await execSql(
+  sql.run(
     `INSERT INTO document_history_updates
        (id, app_kind, local_id, update_data, origin, created_at, update_id,
         partial_start_version_vector, partial_end_version_vector)

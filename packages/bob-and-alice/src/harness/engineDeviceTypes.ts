@@ -1,5 +1,8 @@
-import type { Database } from "bun:sqlite";
-import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import type {
+  DirectEngineHost,
+  EngineClient,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import type { DeviceTransport } from "./transport";
 
 /** One `logError` report from the SDK or Rust engine. */
@@ -36,15 +39,51 @@ export interface ForgeryInterceptorState {
   readonly groupMemberEnvelopes: Array<Record<string, unknown>>;
 }
 
-export interface EngineDeviceStorage {
-  readonly blobs: Map<string, Uint8Array>;
+export type DeviceSqlBinding = string | number | null;
+
+/**
+ * Thrown by `DeviceSql` once an install's storage is destroyed, and on native
+ * while no engine holds its database: a restart's gap, or a disposed device.
+ */
+export class DeviceStorageClosedError extends Error {
+  override readonly name = "DeviceStorageClosedError";
+}
+
+/**
+ * Raw SQL over one install's own database, past the engine's surface. Only
+ * the harness's reads of what a device stored, and its forged or relayed
+ * rows in the device's own outgoing queue, go through it.
+ */
+export interface DeviceSql {
+  all(
+    sql: string,
+    bind?: ReadonlyArray<DeviceSqlBinding>,
+  ): Record<string, unknown>[];
+  run(sql: string, bind?: ReadonlyArray<DeviceSqlBinding>): void;
+}
+
+export interface DeviceStorageIdentity {
   readonly blobKey: Uint8Array;
   readonly databaseId: string;
-  readonly db: Database;
+  readonly runtimePeerSeed: string;
+}
+
+/** What one install keeps between restarts, and the engine host over it. */
+export interface DeviceBacking {
+  readonly engineHost: "native" | "wasm";
+  readonly sql: DeviceSql;
+  /** Opens an engine host over this install's database and blobs. */
+  openEngineHost(): Promise<DirectEngineHost>;
+  /** Closes the raw SQL handle and removes what the install kept. */
+  destroy(): void;
+}
+
+export interface EngineDeviceStorage
+  extends DeviceStorageIdentity,
+    DeviceBacking {
   readonly errors: LoggedError[];
   readonly forgery: ForgeryInterceptorState;
   readonly incidents: unknown[];
-  readonly runtimePeerSeed: string;
   readonly transport: DeviceTransport;
 }
 

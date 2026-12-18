@@ -11,12 +11,13 @@ can only do and observe what a deployed client could.
   `/events` realtime WebSocket gateway.
 - [`src/harness/device.ts`](src/harness/device.ts) is one installed client: its
   own SQLite database, blob store, persistent keyring history key, and a full
-  `Tearleads` runtime. `Device.login` is a fresh install of an existing
-  identity, with the same keys and an empty database. `Device.restart` reopens
-  the runtime with the same database, blob store, identity, remembered 2FA
-  device token, and trust pins, and logs in again. `Device.reload` rebuilds the
-  runtime over the same database, history key, and session context without
-  logging in again, as a page reload does. `Device.openDeviceFirst` opens the
+  `Tearleads` runtime over the Rust engine. `Device.login` is a fresh install
+  of an existing identity, with the same keys and an empty database.
+  `Device.restart` closes the engine and reopens it over the same database,
+  blob store, identity, remembered 2FA device token, and trust pins, and logs
+  in again. `Device.reload` rebuilds the runtime over the same database,
+  history key, and session context without logging in again, as a page reload
+  does. `Device.openDeviceFirst` opens the
   device-first launch handle. `Device.forgeQueuedUpdateSpans` plays a dishonest
   or broken writer: it rewrites the declared spans of the device's own queued
   updates before they are signed. `Device.relayQueuedUpdate` plays a client
@@ -25,6 +26,9 @@ can only do and observe what a deployed client could.
   device's own outbox under a fresh update id. They are the only reaches past
   the SDK's surface; both write only into the device's own outgoing queue, and
   `queuedDocumentUpdates` only reads one.
+- [`src/harness/engineDeviceStorage.ts`](src/harness/engineDeviceStorage.ts)
+  gives each device its storage and engine host. See
+  [engine host](#engine-host).
 - [`src/harness/transport.ts`](src/harness/transport.ts) puts a device-local
   HTTP proxy in front of the real API. A scenario can hold a selected request
   before submission or its response after commit, then release or drop it.
@@ -60,6 +64,40 @@ can only do and observe what a deployed client could.
   start from folders in that device's discovered tree.
 - `keyEpoch` reads a folder's current key epoch from the API, bypassing the
   reading device's cached projection.
+
+## Engine host
+
+Every device runs the engine in `tearleads-native`, the library
+`@tearleads/core` builds into `packages/core/pkg/native`, loaded in-process.
+Its database is a ChaCha20-encrypted SQLite file and its blobs are files, in
+a temporary directory of the device's own, named for the test process: a
+restart reopens them, and disposing the device removes them. A device no
+scenario disposed leaves its directory behind, since Bun's test runner ends a
+process without running its exit handlers; the next process to open a device
+removes the directories of processes that are gone. A device fails to open
+when the library is missing; nothing falls back to another host.
+
+The engine holds the only connection the native library opens on a device's
+database file. The harness reads what a device stored, and forges or relays
+rows in its outgoing queue, through a second native connection that attaches
+the same file under the same key
+([`engineDeviceNativeStorage.ts`](src/harness/engineDeviceNativeStorage.ts)).
+Such a read fails the scenario when its SQL fails; only a device whose
+storage is closed reads as empty.
+
+The WASM engine host over `bun:sqlite`, which every device ran on before,
+remains for what the native host cannot do. A scenario file opts all of its
+devices into it by calling `keepWasmEngineHost` with the reason at the top of
+the file:
+
+| Scenario file | Why it keeps the WASM host |
+| --- | --- |
+| `falseSpanAttribution` | It moves the clock with `setSystemTime` and checks what the engine then dates. The WASM host reads `Date.now()`; the native host reads the operating system's clock, which Bun's test clock does not move. |
+
+[`engineDeviceStorage.test.ts`](src/harness/engineDeviceStorage.test.ts)
+checks both hosts, the opt-in, and the missing-library failure. That WASM and
+native run the same engine is checked in `@tearleads/core`'s conformance
+suites and the web end-to-end suite, not here.
 
 ## Scenarios
 
@@ -138,8 +176,9 @@ Companion tests check commit, discovery, server membership IDs, local root IDs,
 and retention. Setup failures fail the scenario. Server counts
 come from this user's membership endpoint, not a global database row count.
 Root discovery is not proof of profile/document hydration. Runtime restart
-retains the SQLite connection; it does not simulate a database close/reopen
-or process crash. Realtime delivery and response-loss frequency are untested.
+closes the engine and its database connection and reopens the same file; it
+does not simulate a process crash. Realtime delivery and response-loss
+frequency are untested.
 
 Ordinary creation has its own durable intent/completion lifecycle and a
 user/full-request-bound server receipt; it does not reuse native-restore or
@@ -161,9 +200,12 @@ for irreversible purge refusal, preserved newer local state and storage limits.
 ## Running
 
 ```sh
+bun run --cwd packages/core build
 bun run --filter='@tearleads/client-sdk' build
 bun test packages/bob-and-alice/src
 ```
 
-The SDK resolves from `packages/client-sdk/dist`, so rebuild it after an SDK
-edit. `bun run check:package @tearleads/bob-and-alice` builds it for you.
+The engine loads from `packages/core/pkg`, so rebuild `@tearleads/core`
+after a Rust edit. The SDK resolves from `packages/client-sdk/dist`, so
+rebuild it after an SDK edit. `bun run check:package @tearleads/bob-and-alice`
+builds both for you.

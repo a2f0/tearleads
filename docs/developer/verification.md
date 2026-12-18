@@ -103,7 +103,9 @@ nightly workflow wiring.
 [`packages/bob-and-alice`](../../packages/bob-and-alice/) checks
 [keying](../keying-design.md) behavior end to end. Each device is a full
 [`Tearleads`](../../packages/client-sdk/src/Tearleads.ts) client with its own
-SQLite database, talking over HTTP to the API served in-process from
+SQLite database on the
+[native engine host](../../packages/bob-and-alice/README.md#engine-host),
+talking over HTTP to the API served in-process from
 `@tearleads/api/test-runtime`. A reference model of
 [grants](../glossary/access.md#grant), parent pointers, group memberships, and
 [document links](../sync/document-link-and-sync-protocol.md) decides who should
@@ -115,7 +117,9 @@ sharing, group membership, revocation, moves, links,
 [key rotation](../glossary/keys.md#rotate), or reading from a fresh install. Run
 them with `bun run check:package @tearleads/bob-and-alice`. The package's Turbo
 test task depends on `@tearleads/api#runtime-sources`, so an API source change
-misses its cache and an API test-only change does not.
+misses its cache and an API test-only change does not. It and chaos-monkey's
+also hash the native library and engine WASM module they load from
+`packages/core/pkg`.
 Pin a reproducible open bug in a scenario file as `test.failing`; convert it
 to an ordinary regression after its fix. See the
 [package README](../../packages/bob-and-alice/README.md).
