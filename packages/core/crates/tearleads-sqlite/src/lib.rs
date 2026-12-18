@@ -92,6 +92,12 @@ mod connection {
     }
 
     /// Owned native `SQLite3MultipleCiphers` connection.
+    ///
+    /// The connection is opened with `SQLITE_OPEN_NOMUTEX`, so SQLite does
+    /// not serialize calls on it: it may move between threads, but only one
+    /// thread may use it at a time. The type enforces that. It is `Send` and
+    /// not `Sync`, and every method that reaches SQLite takes `&mut self`, so
+    /// sharing it takes a lock such as `Mutex<NativeSqliteConnection>`.
     pub struct NativeSqliteConnection {
         db: *mut ffi::sqlite3,
         /// Prepared statements of `db`. `close_now` finalizes them before it
@@ -100,13 +106,27 @@ mod connection {
         guard_registration: Option<GuardRegistration>,
     }
 
-    // SAFETY: `tearleads-sqlite` compiles SQLite with `SQLITE_THREADSAFE=1`
-    // (serialized threading mode) and connections are accessed exclusively via
-    // `&mut self` or external mutex locking. The cached statement handles
-    // belong to `db`, are reachable only through `&mut self`, and move between
-    // threads only together with it.
+    // SAFETY: SQLite is compiled with `SQLITE_THREADSAFE=1`, so its global
+    // state (allocator, page cache, VFS list) is guarded by its own mutexes
+    // and a connection has no affinity to the thread that opened it. The
+    // connection itself is opened with `SQLITE_OPEN_NOMUTEX` and so must be
+    // used by one thread at a time: this type is not `Sync` (see the check
+    // below), `raw_db` is crate-private, and every SQLite call on `db` or on
+    // a statement of it is made from a `&mut self` method or from `Drop`.
+    // The cached statement handles belong to `db`, are reachable only through
+    // `&mut self`, and move between threads only together with it.
     #[allow(unsafe_code)]
     unsafe impl Send for NativeSqliteConnection {}
+
+    /// Fails to compile if [`NativeSqliteConnection`] ever becomes `Sync`,
+    /// which `SQLITE_OPEN_NOMUTEX` forbids: with both impls applicable the
+    /// call below is ambiguous.
+    trait NotSync<Marker> {
+        fn check() {}
+    }
+    impl<T: ?Sized> NotSync<()> for T {}
+    impl<T: ?Sized + Sync> NotSync<u8> for T {}
+    const _: fn() = <NativeSqliteConnection as NotSync<_>>::check;
 
     impl fmt::Debug for NativeSqliteConnection {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -204,8 +224,10 @@ mod connection {
             ensure_initialized()?;
             let mut db: *mut ffi::sqlite3 = ptr::null_mut();
             let filename = c":memory:";
-            let flags =
-                ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE | ffi::SQLITE_OPEN_MEMORY;
+            let flags = ffi::SQLITE_OPEN_READWRITE
+                | ffi::SQLITE_OPEN_CREATE
+                | ffi::SQLITE_OPEN_MEMORY
+                | ffi::SQLITE_OPEN_NOMUTEX;
             // SAFETY: Clears thread-local open reason and retrieves static VFS name.
             let vfs_name = unsafe {
                 ffi::tearleads_sqlite_clear_last_open_reason();
@@ -265,7 +287,9 @@ mod connection {
             })?;
             let guard_registration = Some(GuardRegistration::register(path, guard)?);
             let mut db: *mut ffi::sqlite3 = ptr::null_mut();
-            let flags = ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE;
+            let flags =
+                ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE | ffi::SQLITE_OPEN_NOMUTEX;
+
             // SAFETY: Clears thread-local open reason and retrieves static VFS name.
             let vfs_name = unsafe {
                 ffi::tearleads_sqlite_clear_last_open_reason();
