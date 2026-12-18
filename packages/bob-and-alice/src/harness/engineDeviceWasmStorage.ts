@@ -141,8 +141,9 @@ export function createWasmDeviceBacking(
     close,
     destroy: close,
     engineHost: "wasm",
-    openEngineHost: async () =>
-      createEngineWasmHost({
+    async openEngineHost() {
+      const wasmModule = await loadEngineWasmModule();
+      return createEngineWasmHost({
         blobEncryption: {
           key: identity.blobKey,
           namespace: identity.databaseId,
@@ -150,8 +151,9 @@ export function createWasmDeviceBacking(
         blobs: createMemoryEngineBlobStore(blobs),
         database: createBunSqliteAdapter(open()),
         runtimePeerSeed: identity.runtimePeerSeed,
-        wasmModule: await loadEngineWasmModule(),
-      }),
+        wasmModule,
+      });
+    },
     sql: createBunDeviceSql(open),
   };
 }

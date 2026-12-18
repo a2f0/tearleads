@@ -5,8 +5,8 @@ import { createWasmDeviceBacking } from "./engineDeviceWasmStorage";
 import { createForgeryInterceptorState } from "./forgeOutgoingUpdate";
 import type { DeviceTransport } from "./transport";
 
-/** Why the scenario file now running keeps the WASM engine host, if it does. */
-let wasmEngineHostReason: string | null = null;
+/** Why the scenario file now running keeps the WASM engine host, innermost last. */
+const wasmEngineHostReasons: string[] = [];
 
 /**
  * Keeps every device one scenario file opens on the WASM engine host instead
@@ -19,19 +19,17 @@ export function keepWasmEngineHost(reason: string): void {
   if (reason.trim().length === 0) {
     throw new Error("keepWasmEngineHost needs the reason native cannot run");
   }
-  let enclosing: string | null = null;
   beforeAll(() => {
-    enclosing = wasmEngineHostReason;
-    wasmEngineHostReason = reason;
+    wasmEngineHostReasons.push(reason);
   });
   afterAll(() => {
-    wasmEngineHostReason = enclosing;
+    wasmEngineHostReasons.pop();
   });
 }
 
 /** The engine host the scenario file now running opens its devices on. */
 export function engineHostForNewDevices(): "native" | "wasm" {
-  return wasmEngineHostReason === null ? "native" : "wasm";
+  return wasmEngineHostReasons.length === 0 ? "native" : "wasm";
 }
 
 export function createDeviceStorage(

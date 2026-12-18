@@ -488,6 +488,6 @@ export class Device {
     const closing = this.engine.close().catch(() => undefined);
     this.storage.transport.dispose();
     this.storage.close();
-    void closing.finally(() => this.storage.destroy());
+    void closing.then(() => this.storage.destroy()).catch(() => undefined);
   }
 }

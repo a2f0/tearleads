@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DirectEngineHost } from "@tearleads/client-sdk";
 import { NATIVE_LIBRARY_PATH_ENV } from "@tearleads/core/native";
+import { readDeviceRows, readSecurityIncidentsFromDb } from "./engineDeviceDb";
 import { createNativeDeviceBacking } from "./engineDeviceNativeStorage";
 import {
   createDeviceStorage,
@@ -102,6 +103,29 @@ async function expectSharedRowsAndRestart(engineHost: "native" | "wasm") {
 
 test("a device's storage runs on tearleads-native unless a file opts out", async () => {
   await expectSharedRowsAndRestart("native");
+});
+
+test("a failed read fails the scenario unless the storage is closed", async () => {
+  const backing = createNativeDeviceBacking(identity("reads"));
+  let host: DirectEngineHost | null = null;
+  try {
+    host = await backing.openEngineHost();
+    host.migrateSchema();
+    host.recordSecurityIncident(INCIDENT);
+    expect(readSecurityIncidentsFromDb(backing.sql)).toHaveLength(1);
+    expect(() =>
+      readDeviceRows(backing.sql, 'SELECT * FROM "no_such_table"'),
+    ).toThrow("no such table");
+
+    // No engine holds the database: a restart's gap reads as empty.
+    host.close?.();
+    expect(readSecurityIncidentsFromDb(backing.sql)).toEqual([]);
+    backing.close();
+    expect(readSecurityIncidentsFromDb(backing.sql)).toEqual([]);
+  } finally {
+    host?.close?.();
+    backing.destroy();
+  }
 });
 
 test("a native install keeps an encrypted vault of its own and removes it", async () => {

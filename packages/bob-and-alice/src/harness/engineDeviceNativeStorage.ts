@@ -96,18 +96,18 @@ export function createNativeDeviceBacking(
   mkdirSync(blobDirectory);
   const databaseKey = crypto.getRandomValues(new Uint8Array(32));
   let attachment: NativeSqliteDatabase | null = null;
-  let closed = false;
-  let removed = false;
+  let status: "open" | "closed" | "removed" = "open";
 
   const assertOpen = (): void => {
-    if (closed) {
+    if (status !== "open") {
       throw new DeviceStorageClosedError(`${identity.databaseId} is closed`);
     }
   };
   const close = (): void => {
-    closed = true;
-    attachment?.close();
+    if (status === "open") status = "closed";
+    const connection = attachment;
     attachment = null;
+    connection?.close();
   };
 
   const attached = (): NativeSqliteDatabase => {
@@ -165,10 +165,14 @@ export function createNativeDeviceBacking(
     close,
     directory,
     destroy() {
-      close();
-      if (removed) return;
-      removed = true;
-      rmSync(directory, { force: true, recursive: true });
+      try {
+        close();
+      } finally {
+        if (status !== "removed") {
+          status = "removed";
+          rmSync(directory, { force: true, recursive: true });
+        }
+      }
     },
     engineHost: "native",
     async openEngineHost() {
