@@ -22,17 +22,18 @@ the code detects or works around.
 
 ## Browser storage
 
-Browser installs (plus shipped Capacitor store builds that do not yet link the
-mobile native library, and Electrobun WebView fallback installs) keep local data
-in WebView origin storage: OPFS for SQLite databases, blobs, and desktop state,
+Browser installs (and Capacitor's non-native browser dev shell) keep local data
+in browser origin storage: OPFS for SQLite databases, blobs, and desktop state,
 IndexedDB for the local keyring, and localStorage and sessionStorage for
 preferences ([storage layout](./storage-layout.md#on-the-device),
 [resetting this device](../packages/app/README.md#resetting-this-device)).
-When native Rust storage is active (Electrobun desktop with
-`libtearleads_native`, and Capacitor builds linking the mobile native library),
-SQLite databases and attachment blobs live in native OS app-data directories
-outside WebView OPFS quota and eviction, while the IndexedDB keyring and
-localStorage/sessionStorage preferences remain in WebView origin storage.
+Native desktop (Electrobun) and mobile (Capacitor iOS and Android) builds ship
+`libtearleads_native` and store SQLite databases and attachment blobs in native
+OS app-data directories outside WebView OPFS quota and eviction, failing closed
+on mobile if native storage or the OS keystore is unavailable
+([`storageBootRecoveryState.ts`](../packages/app-capacitor/src/native/storageBootRecoveryState.ts)),
+while the IndexedDB keyring manifest and localStorage/sessionStorage preferences
+remain in WebView origin storage.
 Values follow MDN's
 [storage quotas and eviction criteria](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria).
 
