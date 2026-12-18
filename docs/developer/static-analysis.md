@@ -452,9 +452,7 @@ joins both with the doc comments beside each table. The check also fails when:
 
 The rest of the prose is published as written. Each run reports every problem
 in both databases. `bun run test:database-reference` covers the comment
-parsing, the Rust schema parser, these checks, and parity between the legacy
-TypeScript Drizzle SQLite schema and
-[`generated/database/sqlite.json`](../../generated/database/sqlite.json).
+parsing, the Rust schema parser, and these checks.
 
 ## Docs diagrams
 
