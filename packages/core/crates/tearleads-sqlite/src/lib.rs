@@ -42,6 +42,10 @@ mod repo_verdicts_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod schema_tests;
 #[cfg(not(target_arch = "wasm32"))]
+mod stmt_cache;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod stmt_cache_tests;
+#[cfg(not(target_arch = "wasm32"))]
 mod storage_port;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
@@ -66,6 +70,7 @@ mod connection {
 
     use crate::error::{NativeSqliteError, classify_sqlite_error, sqlite_code_name};
     use crate::guard::{GuardRegistration, WriteGuard, tearleads_sqlite_path_guard};
+    use crate::stmt_cache::StatementCache;
     use crate::{RowMode, ffi};
 
     static INIT_RESULT: OnceLock<Result<(), i32>> = OnceLock::new();
@@ -87,12 +92,17 @@ mod connection {
     /// Owned native `SQLite3MultipleCiphers` connection.
     pub struct NativeSqliteConnection {
         db: *mut ffi::sqlite3,
+        /// Prepared statements of `db`. `close_now` finalizes them before it
+        /// closes `db`.
+        pub(crate) stmt_cache: StatementCache,
         guard_registration: Option<GuardRegistration>,
     }
 
     // SAFETY: `tearleads-sqlite` compiles SQLite with `SQLITE_THREADSAFE=1`
     // (serialized threading mode) and connections are accessed exclusively via
-    // `&mut self` or external mutex locking.
+    // `&mut self` or external mutex locking. The cached statement handles
+    // belong to `db`, are reachable only through `&mut self`, and move between
+    // threads only together with it.
     #[allow(unsafe_code)]
     unsafe impl Send for NativeSqliteConnection {}
 
@@ -101,6 +111,7 @@ mod connection {
             f.debug_struct("NativeSqliteConnection")
                 .field("open", &(!self.db.is_null()))
                 .field("guarded", &self.guard_registration.is_some())
+                .field("cached_statements", &self.stmt_cache.len())
                 .finish()
         }
     }
@@ -154,6 +165,10 @@ mod connection {
         /// Calling more than once is a no-op.
         #[allow(unsafe_code)]
         pub fn close_now(&mut self) {
+            // Finalize cached statements first: `sqlite3_close_v2` keeps a
+            // connection with unfinalized statements open as a zombie, which
+            // would keep the database file open past this call.
+            self.stmt_cache.clear();
             if !self.db.is_null() {
                 // SAFETY: `self.db` is an owned connection handle from `sqlite3_open_v2`.
                 // Close while `guard_registration` is still active so any rollback or
@@ -199,6 +214,7 @@ mod connection {
                 unsafe { ffi::sqlite3_open_v2(filename.as_ptr(), &raw mut db, flags, vfs_name) };
             let mut conn = Self {
                 db,
+                stmt_cache: StatementCache::new(),
                 guard_registration: None,
             };
             if rc != ffi::SQLITE_OK {
@@ -257,6 +273,7 @@ mod connection {
             let rc = unsafe { ffi::sqlite3_open_v2(c_path.as_ptr(), &raw mut db, flags, vfs_name) };
             let mut conn = Self {
                 db,
+                stmt_cache: StatementCache::new(),
                 guard_registration,
             };
             if rc != ffi::SQLITE_OK {

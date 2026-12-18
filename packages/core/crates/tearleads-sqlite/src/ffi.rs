@@ -3,7 +3,7 @@
 
 #![allow(unsafe_code)]
 
-use std::ffi::{c_char, c_double, c_int, c_uchar, c_void};
+use std::ffi::{c_char, c_double, c_int, c_uchar, c_uint, c_void};
 
 /// Opaque SQLite database connection handle.
 #[repr(C)]
@@ -47,6 +47,14 @@ pub(crate) type TearleadsPathGuardFn = extern "C" fn(*const c_char) -> c_int;
 #[cfg(test)]
 pub(crate) type TearleadsSyncObserverFn = extern "C" fn(*const c_char);
 
+/// `sqlite3_prepare_v3` flag: the statement will be kept for a long time, so
+/// SQLite should not spend its small per-connection lookaside pool on it.
+pub(crate) const SQLITE_PREPARE_PERSISTENT: c_uint = 0x01;
+
+/// `sqlite3_stmt_status` counter: times the statement was compiled again.
+#[cfg(test)]
+pub(crate) const SQLITE_STMTSTATUS_REPREPARE: c_int = 5;
+
 /// Returns `SQLITE_TRANSIENT` (`((sqlite3_destructor_type)-1)`), telling SQLite
 /// to copy bound text/blob bytes immediately.
 #[inline]
@@ -77,16 +85,19 @@ unsafe extern "C" {
     ) -> c_int;
     pub(crate) fn sqlite3_close_v2(db: *mut sqlite3) -> c_int;
 
-    pub(crate) fn sqlite3_prepare_v2(
+    pub(crate) fn sqlite3_prepare_v3(
         db: *mut sqlite3,
         z_sql: *const c_char,
         n_byte: c_int,
+        prep_flags: c_uint,
         pp_stmt: *mut *mut sqlite3_stmt,
         pz_tail: *mut *const c_char,
     ) -> c_int;
+    /// Test-only: reads a statement counter such as `SQLITE_STMTSTATUS_REPREPARE`.
+    #[cfg(test)]
+    pub(crate) fn sqlite3_stmt_status(stmt: *mut sqlite3_stmt, op: c_int, reset: c_int) -> c_int;
     pub(crate) fn sqlite3_step(stmt: *mut sqlite3_stmt) -> c_int;
     pub(crate) fn sqlite3_reset(stmt: *mut sqlite3_stmt) -> c_int;
-    pub(crate) fn sqlite3_clear_bindings(stmt: *mut sqlite3_stmt) -> c_int;
     pub(crate) fn sqlite3_stmt_readonly(stmt: *mut sqlite3_stmt) -> c_int;
     pub(crate) fn sqlite3_finalize(stmt: *mut sqlite3_stmt) -> c_int;
 

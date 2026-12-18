@@ -1,11 +1,13 @@
 //! JSON-encoded SQL statement execution for `ExecSqlClientLike` hosts (e.g. Bun CLI).
 
-use std::ffi::{CStr, CString, c_char, c_int};
+use std::ffi::{CString, c_char, c_int};
 use std::ptr;
 
 use serde_json::{Map, Number, Value};
 
 use crate::error::{NativeSqliteError, classify_sqlite_error};
+use crate::stmt_cache::is_blank_tail;
+use crate::storage_port::read_column_names;
 use crate::{NativeSqliteConnection, RawStmt, ffi};
 
 /// Row formatting mode for JSON-encoded query results.
@@ -20,6 +22,10 @@ pub enum RowMode {
 impl NativeSqliteConnection {
     /// Executes one or more SQL statements and returns collected rows as JSON
     /// objects (`RowMode::Object`) or arrays (`RowMode::Array`).
+    ///
+    /// SQL that is one cacheable statement shares the connection's prepared-
+    /// statement cache with `StoragePort`; multi-statement SQL is prepared and
+    /// finalized per call.
     ///
     /// # Errors
     /// Returns [`NativeSqliteError`] on invalid SQL/bindings, temp-file refusal,
@@ -37,16 +43,24 @@ impl NativeSqliteConnection {
                 "SQL text contains an embedded NUL byte.".to_owned(),
             ));
         }
-        let c_sql = CString::new(sql).map_err(|_| {
-            NativeSqliteError::InvalidInput("SQL text contains an embedded NUL byte.".to_owned())
-        })?;
-
         // SAFETY: Clears any stale thread-local open reason before running statements.
         unsafe {
             ffi::tearleads_sqlite_clear_last_open_reason();
         }
 
         let mut rows = Vec::new();
+        if let Some(mut lease) = self.stmt_cache.checkout(sql) {
+            if let Some(bind_val) = bind {
+                bind_json_values(db, lease.raw(), bind_val)?;
+            }
+            collect_json_rows(db, lease.raw(), row_mode, &mut rows)?;
+            lease.mark_reusable();
+            return Ok(rows);
+        }
+
+        let c_sql = CString::new(sql).map_err(|_| {
+            NativeSqliteError::InvalidInput("SQL text contains an embedded NUL byte.".to_owned())
+        })?;
         let mut cursor = c_sql.as_ptr();
         let end = c_sql.as_ptr().wrapping_add(sql.len());
         let mut bound_once = false;
@@ -62,10 +76,11 @@ impl NativeSqliteConnection {
             // SAFETY: `db` is valid, `cursor` points into `c_sql` with `remaining_i32`
             // bytes remaining before the trailing NUL terminator.
             let rc = unsafe {
-                ffi::sqlite3_prepare_v2(
+                ffi::sqlite3_prepare_v3(
                     db,
                     cursor,
                     remaining_i32,
+                    0,
                     &raw mut stmt_ptr,
                     &raw mut tail_ptr,
                 )
@@ -85,15 +100,23 @@ impl NativeSqliteConnection {
                 continue;
             }
 
-            let stmt = RawStmt(stmt_ptr);
+            // A statement that is the whole of `sql` may be kept for the next
+            // call; one of several is finalized when its lease drops.
+            let tail_offset = (next_cursor as usize).wrapping_sub(c_sql.as_ptr() as usize);
+            let whole = cursor == c_sql.as_ptr()
+                && sql.as_bytes().get(tail_offset..).is_some_and(is_blank_tail);
+            let mut lease = self
+                .stmt_cache
+                .adopt(RawStmt(stmt_ptr), whole.then_some(sql));
             if let Some(bind_val) = bind
                 && !bound_once
             {
-                bind_json_values(db, stmt.0, bind_val)?;
+                bind_json_values(db, lease.raw(), bind_val)?;
                 bound_once = true;
             }
 
-            collect_json_rows(db, stmt.0, row_mode, &mut rows)?;
+            collect_json_rows(db, lease.raw(), row_mode, &mut rows)?;
+            lease.mark_reusable();
             cursor = next_cursor;
         }
 
@@ -236,43 +259,29 @@ fn collect_json_rows(
     row_mode: RowMode,
     out_rows: &mut Vec<Value>,
 ) -> Result<(), NativeSqliteError> {
-    // SAFETY: `stmt` is a valid prepared statement.
-    let col_count = unsafe { ffi::sqlite3_column_count(stmt) };
-    let col_names = if row_mode == RowMode::Object && col_count > 0 {
-        let mut names = Vec::with_capacity(usize::try_from(col_count).unwrap_or(0));
-        for col in 0..col_count {
-            // SAFETY: `col` is in `0..col_count`.
-            let ptr = unsafe { ffi::sqlite3_column_name(stmt, col) };
-            let name = if ptr.is_null() {
-                format!("col_{col}")
-            } else {
-                // SAFETY: `ptr` is non-null and NUL-terminated.
-                unsafe { CStr::from_ptr(ptr) }
-                    .to_string_lossy()
-                    .into_owned()
-            };
-            names.push(name);
-        }
-        names
-    } else {
-        Vec::new()
-    };
-
+    // Filled in at the first row: the column count and names of a reused
+    // statement are stale until `sqlite3_step` has re-prepared it.
+    let mut col_names: Option<Vec<String>> = None;
+    let mut col_count: Option<c_int> = None;
     loop {
         // SAFETY: `stmt` is a valid prepared statement.
         let rc = unsafe { ffi::sqlite3_step(stmt) };
         match rc {
             ffi::SQLITE_ROW => match row_mode {
                 RowMode::Array => {
-                    let mut row = Vec::with_capacity(usize::try_from(col_count).unwrap_or(0));
-                    for col in 0..col_count {
+                    // SAFETY: `stmt` is a valid prepared statement.
+                    let count = *col_count
+                        .get_or_insert_with(|| unsafe { ffi::sqlite3_column_count(stmt) });
+                    let mut row = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
+                    for col in 0..count {
                         row.push(read_column_json(stmt, col)?);
                     }
                     out_rows.push(Value::Array(row));
                 }
                 RowMode::Object => {
-                    let mut row = Map::with_capacity(usize::try_from(col_count).unwrap_or(0));
-                    for (idx, name) in col_names.iter().enumerate() {
+                    let names = col_names.get_or_insert_with(|| read_column_names(stmt));
+                    let mut row = Map::with_capacity(names.len());
+                    for (idx, name) in names.iter().enumerate() {
                         if let Ok(col) = c_int::try_from(idx) {
                             row.insert(name.clone(), read_column_json(stmt, col)?);
                         }
