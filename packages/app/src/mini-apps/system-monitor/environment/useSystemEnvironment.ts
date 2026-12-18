@@ -94,6 +94,7 @@ function formatRustEngineMonitorLabel(
   systemMonitorSlice: ReturnType<
     typeof useOptionalEngineSlice<"system-monitor">
   >,
+  syncStatus: ReturnType<typeof useEngineSyncStatus>,
 ): string | null {
   if (systemMonitorSlice?.status !== "ready") {
     return null;
@@ -104,7 +105,13 @@ function formatRustEngineMonitorLabel(
     recentIntents,
     recentNotices,
   } = systemMonitorSlice.state;
-  return `${recentIntents.length} intents · ${recentNotices.length} notices · ${recentIncidents.length} incidents · ${pausedOrganizationIds.length} paused orgs`;
+  const retryingCount = Object.keys(
+    syncStatus?.lastLaneErrors ??
+      systemMonitorSlice.state.syncStatus?.lastLaneErrors ??
+      {},
+  ).length;
+  const base = `${recentIntents.length} intents · ${recentNotices.length} notices · ${recentIncidents.length} incidents · ${pausedOrganizationIds.length} paused orgs`;
+  return retryingCount > 0 ? `${base} · ${retryingCount} retrying lanes` : base;
 }
 
 function formatRustEngineLabel(
@@ -195,8 +202,10 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
     syncStatus,
     hostConfig.createEngineClient !== undefined,
   );
-  const rustEngineMonitorLabel =
-    formatRustEngineMonitorLabel(systemMonitorSlice);
+  const rustEngineMonitorLabel = formatRustEngineMonitorLabel(
+    systemMonitorSlice,
+    syncStatus,
+  );
 
   return useMemo(() => {
     const userAgent = readUserAgent();

@@ -1,5 +1,6 @@
 import type { EngineWasmSyncStatus } from "@tearleads/client-sdk";
 import { useEffect, useRef } from "react";
+import { hasBackgroundHttpInFlight } from "../../../providers/engine/engineSyncWork";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import type { DataUsageRefreshOptions } from "../refresh";
 
@@ -26,14 +27,15 @@ function scheduleDataUsageQuietWindow(
   return () => clearTimeout(timeout);
 }
 
-function hasPendingEngineSyncWork(
+export function hasPendingEngineSyncWork(
   status: EngineWasmSyncStatus | null,
 ): boolean {
   if (status?.lifecycle !== "active" || !status.authenticated) {
     return false;
   }
   return (
-    status.pendingHttpRequestId !== null ||
+    hasBackgroundHttpInFlight(status) ||
+    status.discoveryHttpInFlight === true ||
     status.pendingDocumentSyncs.length > 0 ||
     status.pendingAttachmentSyncs.length > 0 ||
     status.rootRefreshInProgress === true

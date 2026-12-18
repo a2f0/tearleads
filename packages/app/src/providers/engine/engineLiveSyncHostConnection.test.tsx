@@ -71,9 +71,13 @@ async function renderWithHostConnection(
 }
 
 test("a network-path change replaces the connection while sync is online", async () => {
-  const host = await renderWithHostConnection();
+  const logs: string[] = [];
+  const host = await renderWithHostConnection({
+    log: (message) => logs.push(message),
+  });
   host.emit("path-changed");
   await waitFor(() => expect(host.onlineCalls()).toEqual([false, true]));
+  expect(logs).toEqual(["HostConnection: event=path-changed"]);
   host.unmount();
   expect(host.isSubscribed()).toBe(false);
 });
