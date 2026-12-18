@@ -7,7 +7,7 @@ import {
   enqueueClientWorkflow,
   runEngineRemoteAuthWorkflow,
 } from "./engineRemoteWorkflow";
-import { fakeWorkflowEngine } from "./engineWorkflowFake.testUtils";
+import { fakeWorkflowEngine } from "./engineWorkflowFake.testFixtures";
 
 const BUSY = new Error(
   "[sync_http_busy] another sync HTTP operation is already in flight",

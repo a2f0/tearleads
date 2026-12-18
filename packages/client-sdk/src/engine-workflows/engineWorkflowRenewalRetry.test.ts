@@ -9,7 +9,7 @@ import {
   runEngineRemoteAuthWorkflow,
   runSyncRead,
 } from "./engineRemoteWorkflow";
-import { fakeWorkflowEngine } from "./engineWorkflowFake.testUtils";
+import { fakeWorkflowEngine } from "./engineWorkflowFake.testFixtures";
 
 type SessionStanding = NonNullable<EngineWasmSyncStatus["sessionStanding"]>;
 
