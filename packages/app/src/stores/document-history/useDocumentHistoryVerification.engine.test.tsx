@@ -46,7 +46,7 @@ async function createRealInMemoryEngineClient(dbName: string) {
   return client;
 }
 
-test("openEngineDocumentHistoryFromSnapshot replays a detached snapshot through Rust WASM without SQLite rows", async () => {
+test("openEngineDocumentHistoryFromSnapshot replays a detached snapshot through the Rust engine without SQLite rows", async () => {
   const built = await buildRustLoroSnapshotForTest({
     documentKind: "note",
     localId: "signed-only-doc",
@@ -95,8 +95,8 @@ test("useDocumentHistoryVerification handles verified, mismatch with detached Ru
       writerUserId: "user-alice",
     },
   ];
-  // Wrap the real WASM client so loadDocumentSummary reports a synced
-  // documentId while inspectDocumentHistory runs directly against real Rust WASM.
+  // Wrap the real engine client so loadDocumentSummary reports a synced
+  // documentId while inspectDocumentHistory runs directly against real Rust.
   const transport: EngineTransport = {
     async close() {},
     async execute(command) {

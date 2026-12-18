@@ -5,7 +5,7 @@ import {
   ORGANIZATION_PROFILE_DOCUMENT_KIND,
 } from "@tearleads/client-sdk";
 import { render } from "@testing-library/react";
-import { openWasmEngineClientForTest } from "../../../../test/helpers/engineIntegrationHarness";
+import { openEngineClientForTest } from "../../../../test/helpers/engineIntegrationHarness";
 import {
   installProfileEditorHost,
   PROFILE_CONTAINER_ID,
@@ -19,7 +19,7 @@ import { OrganizationProfileEditor } from "../organization/OrganizationProfileEd
 
 for (const kind of ["roster", "organization"] as const) {
   test(`${kind} editor refuses a missing explicit pointer without creating a record`, async () => {
-    const client = await openWasmEngineClientForTest();
+    const client = await openEngineClientForTest();
     const sdk = createEngineRuntimeShell();
     sdk.network.setOnline(false);
     const engineSpy = spyOn(

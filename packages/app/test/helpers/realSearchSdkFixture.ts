@@ -11,7 +11,7 @@ import * as UseIdentityEngineClient from "../../src/providers/engine/useIdentity
 import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../src/providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../src/providers/system-bootstrap/UserSystemContainersProvider";
-import { openWasmEngineClientForTest } from "./engineIntegrationHarness";
+import { openEngineClientForTest } from "./engineIntegrationHarness";
 
 export async function seedEngineSearchContainer(
   engineClient: EngineClient,
@@ -76,7 +76,7 @@ export async function createRealSearchSdkFixture(
       | undefined;
   },
 ) {
-  const engineClient = await openWasmEngineClientForTest();
+  const engineClient = await openEngineClientForTest();
   const sdk = createEngineRuntimeShell({
     blobStoreFactory: () => createMemoryBlobStore(),
   });

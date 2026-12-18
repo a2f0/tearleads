@@ -128,6 +128,34 @@ so a fix fails the pin. Run it with
 `bun run check:package @tearleads/chaos-monkey`; see its
 [README](../../packages/chaos-monkey/README.md).
 
+## App engine tests
+
+The app suite runs the Rust engine through `@tearleads/core`'s native library
+(`packages/core/pkg/native`), which `@tearleads/core#build` compiles. Its
+[preload](../../packages/app/happydom.ts) stops the run when the library is
+missing, and no helper falls back to the WASM engine, which core's
+[conformance suite](../../packages/core/src/protoConformance.test.ts) and the
+web E2E suite hold to the same behavior.
+
+- [`createInMemoryEngineClientFactory`](../../packages/app/test/helpers/inMemoryEngineClientFactory.ts)
+  gives each database name the engine's in-memory database, which is gone when
+  its client closes. A test that closes a database's engine and opens that
+  database again (a restart, a lock, an identity switch) asks for a
+  `reopenable` factory, as `reopenableEngineVaults` or a
+  `localIdentityNamespace` does on a test host config. Each database is then an
+  encrypted file in a temporary directory of the test process, removed after
+  each test. Opening a closed in-memory database again fails the test instead
+  of starting empty.
+- [`createPersistedPaneStorage`](../../packages/app/test/helpers/persistedPaneStorage.ts)
+  is the reopenable store of a pane restart test, and
+  [`openEngineClientForTest`](../../packages/app/test/helpers/engineIntegrationHarness.ts)
+  opens one in-memory engine without a host config.
+- The native library allows one connection to a database in a process, has no
+  SQL command, and reads the system clock. A test that runs SQL beside a live
+  engine, or moves the engine's clock, opts into the WASM engine through
+  [`wasmTestEngine.ts`](../../packages/app/test/helpers/wasmTestEngine.ts) or
+  [`wasmPersistedPaneStorage.ts`](../../packages/app/test/helpers/wasmPersistedPaneStorage.ts).
+
 ## Prerequisites
 
 Use a Git checkout with a known base (`origin/main` by default), not a source

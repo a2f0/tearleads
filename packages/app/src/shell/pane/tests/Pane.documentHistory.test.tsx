@@ -16,6 +16,7 @@ import {
 } from "../../../../test/helpers/paneTestUtils";
 import { PaneWindowingTestProvider } from "../../../../test/helpers/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
+import { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 import { EXPLORER_LABELS } from "../../../mini-apps/explorer/labels";
 import {
   saveSystemMonitorMode,
@@ -90,7 +91,12 @@ async function openContactHistory() {
           <PaneSideProvider side="left">
             <PaneProvider
               autoProvisionEnabled
-              hostConfig={createTestHostConfig()}
+              hostConfig={createTestHostConfig().withOverrides(
+                // History steps by the engine's clock. The WASM engine reads
+                // Date.now(), which aMinuteLater() moves; the native engine
+                // reads the system clock.
+                createWasmPersistedPaneStorage().hostOverrides(),
+              )}
             >
               <Pane className="pane" />
             </PaneProvider>

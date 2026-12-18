@@ -26,7 +26,7 @@ import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../src/providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../src/providers/system-bootstrap/UserSystemContainersProvider";
 import { AppNavigationTestProvider } from "./appNavigationTestProvider";
-import { openWasmEngineClientForTest } from "./engineIntegrationHarness";
+import { openEngineClientForTest } from "./engineIntegrationHarness";
 import { createMiniApps, EmptyMiniApp } from "./miniAppBusFixtures";
 import {
   seedEngineSearchContainer,
@@ -128,7 +128,7 @@ export async function createSearchShellFixture(
   dbName: string,
   activeSpies: Array<{ mockRestore: () => void }>,
 ) {
-  const engineClient = await openWasmEngineClientForTest();
+  const engineClient = await openEngineClientForTest();
   // An explicit origin, so background sync reaches the MSW handlers whatever
   // URL an earlier file in the same test process left the window at.
   const sdk = createEngineRuntimeShell({

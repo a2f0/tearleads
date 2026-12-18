@@ -15,7 +15,7 @@ import { cleanup } from "@testing-library/react";
 import {
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
-  openWasmEngineClientForTest,
+  openEngineClientForTest,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { projectFavoritesEngineSlice } from "../../mini-apps/favorites/hooks/projectFavoritesEngineSlice";
 import { loadCurrentSelfContactIdentityFromEngine } from "../../stores/contacts/currentSelfContactIdentity";
@@ -33,8 +33,8 @@ import {
 
 afterEach(cleanup);
 
-test("WASM Rust SQLite serves index backfill, scoped search, calendar, summaries, history, blame, blobs, thumbnails, and self-contact candidates", async () => {
-  const client = await openWasmEngineClientForTest({
+test("Rust SQLite serves index backfill, scoped search, calendar, summaries, history, blame, blobs, thumbnails, and self-contact candidates", async () => {
+  const client = await openEngineClientForTest({
     runtimePeerSeed: "wave7b-queries-peer",
   });
   try {
@@ -155,7 +155,7 @@ test("WASM Rust SQLite serves index backfill, scoped search, calendar, summaries
     );
     expect(entries.length).toBeGreaterThan(0);
 
-    // Blob store & thumbnail metadata/bytes round-trip on WASM Rust SQLite.
+    // Blob store & thumbnail metadata/bytes round-trip on Rust SQLite.
     const blobStore = getOrCreateEngineBlobStore(client);
     const payload = new Uint8Array([1, 2, 3, 4]);
     await blobStore.writeBytes("blob-k1", payload);

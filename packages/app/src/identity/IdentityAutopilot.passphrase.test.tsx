@@ -29,6 +29,8 @@ test(
     const config = createTestHostConfig({
       autoProvisionIdentity: true,
       promptAccountName: true,
+      // The restore opens the vault the original account's engine closed.
+      reopenableEngineVaults: true,
     });
     using generate = spyOn(Crypto, "createIdentitySeedPhrase");
     const original = renderLifecyclePane(config);

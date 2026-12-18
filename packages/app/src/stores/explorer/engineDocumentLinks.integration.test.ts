@@ -6,12 +6,12 @@ import {
   localAttachmentStorageKey,
 } from "@tearleads/client-sdk/engine-workflows";
 import { sha256Hex } from "@tearleads/crypto";
-import { openWasmEngineClientForTest } from "../../../test/helpers/engineIntegrationHarness";
+import { openEngineClientForTest } from "../../../test/helpers/engineIntegrationHarness";
 import { upsertEngineTestContainer } from "../../../test/helpers/rustEngineStoreTestHarness";
 
-describe("createEngineDocumentLinks (real WASM)", () => {
+describe("createEngineDocumentLinks (real engine)", () => {
   test("openDocument returns EngineDocumentStore, copy duplicates attachments/skips missing blobs, and purge deletes local docs only", async () => {
-    const client = await openWasmEngineClientForTest();
+    const client = await openEngineClientForTest();
     const tearleads = createEngineRuntimeShell({
       apiBaseUrl: "http://localhost:3001",
       identityProvisioning: "manual",
@@ -168,7 +168,7 @@ describe("createEngineDocumentLinks (real WASM)", () => {
   });
 
   test("cancelDocumentMove reverts a pending linkDocumentToContainer without unlinking the primary folder", async () => {
-    const client = await openWasmEngineClientForTest();
+    const client = await openEngineClientForTest();
     const tearleads = createEngineRuntimeShell({
       apiBaseUrl: "http://localhost:3001",
       identityProvisioning: "manual",

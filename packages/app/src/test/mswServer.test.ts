@@ -16,7 +16,7 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import invariant from "invariant";
-import { openWasmEngineClientForTest } from "../../test/helpers/engineIntegrationHarness";
+import { openEngineClientForTest } from "../../test/helpers/engineIntegrationHarness";
 import {
   getProxiedApiNetworkActivitySnapshot,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -52,7 +52,7 @@ async function registerIdentity(
   signingKeyPair: SigningKeyPair,
   encapsulationKeyPair: EncapsulationKeyPair,
 ): Promise<{ userId: string }> {
-  const client = await openWasmEngineClientForTest({
+  const client = await openEngineClientForTest({
     syncNetwork: { fetchImpl: globalThis.fetch },
   });
   const tearleads = createEngineRuntimeShell({

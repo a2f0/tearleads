@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { act } from "@testing-library/react";
+import invariant from "invariant";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   generatePaneKeyPairFromMenu,
@@ -19,6 +20,8 @@ import {
 import {
   CREATE_WITH_METADATA_PATH,
   contactsNodes,
+  isContactsNode,
+  listVaultContainers,
 } from "../../../../test/helpers/paneContactsFolders";
 import {
   renderLifecyclePane,
@@ -121,21 +124,25 @@ test(
     await restorePaneRecoveryKey(restoring.pane, recoveryKey);
     // The fold commits before the held listing, which the tree view waits on.
     await waitForCondition(
-      () =>
-        storage
-          .execEngineSql("SELECT id FROM containers WHERE parent_id IS NULL")
-          .map(({ id }) => id)
-          .includes(rootId),
+      async () => {
+        const engine = restoring.engineClient();
+        return (
+          engine !== null &&
+          (await listVaultContainers(engine)).some(
+            (node) => node.parentId === null && node.id === rootId,
+          )
+        );
+      },
       "The restore boot did not fold its own root into the account root.",
       CONTACTS_FOLD_TIMEOUT_MS,
     );
     await waitForPersistedPaneLocalIdentity(namespace);
     // Signed in, the device makes no Contacts of its own before that listing
     // can show the account's.
+    const restoredEngine = restoring.engineClient();
+    invariant(restoredEngine, "Expected the restore boot's engine client");
     expect(
-      storage.execEngineSql(
-        "SELECT id, parent_id, system_slot, display_name, server_created_at FROM containers WHERE system_slot IS NOT NULL AND display_name = 'Contacts'",
-      ),
+      (await listVaultContainers(restoredEngine)).filter(isContactsNode),
     ).toEqual([]);
 
     // Reload before the held listing reaches the restore boot.
