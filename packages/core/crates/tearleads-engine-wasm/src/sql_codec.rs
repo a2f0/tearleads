@@ -8,7 +8,7 @@
 //! carrying bindings or blob plaintext is never left behind in a reallocated
 //! buffer; callers zeroize the request and response they hold.
 
-use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlRow};
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlRowLayout};
 use tearleads_engine::blobs::BlobError;
 use zeroize::Zeroize as _;
 
@@ -98,13 +98,15 @@ fn sql_response_rows(reader: &mut FrameReader<'_>) -> Result<SqlQueryResult, Fra
     if cell_count > reader.remaining() {
         return Err("frame cell count exceeds frame size");
     }
+    let layout = SqlRowLayout::new(columns);
     let mut rows = Vec::with_capacity(row_count);
+    let mut cells = Vec::with_capacity(column_count);
     for _ in 0..row_count {
-        let mut row = tearleads_core::canonical::StringMap::new();
-        for column in &columns {
-            let _ = row.insert(column.clone(), reader.sql_value()?);
+        cells.clear();
+        for _ in 0..column_count {
+            cells.push(reader.sql_value()?);
         }
-        rows.push(SqlRow { columns: row });
+        rows.push(layout.row_from_cells(&mut cells));
     }
     reader.finish()?;
     Ok(SqlQueryResult {

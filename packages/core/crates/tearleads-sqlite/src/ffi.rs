@@ -52,7 +52,6 @@ pub(crate) type TearleadsSyncObserverFn = extern "C" fn(*const c_char);
 pub(crate) const SQLITE_PREPARE_PERSISTENT: c_uint = 0x01;
 
 /// `sqlite3_stmt_status` counter: times the statement was compiled again.
-#[cfg(test)]
 pub(crate) const SQLITE_STMTSTATUS_REPREPARE: c_int = 5;
 
 /// Returns `SQLITE_TRANSIENT` (`((sqlite3_destructor_type)-1)`), telling SQLite
@@ -93,8 +92,7 @@ unsafe extern "C" {
         pp_stmt: *mut *mut sqlite3_stmt,
         pz_tail: *mut *const c_char,
     ) -> c_int;
-    /// Test-only: reads a statement counter such as `SQLITE_STMTSTATUS_REPREPARE`.
-    #[cfg(test)]
+    /// Reads a statement counter such as `SQLITE_STMTSTATUS_REPREPARE`.
     pub(crate) fn sqlite3_stmt_status(stmt: *mut sqlite3_stmt, op: c_int, reset: c_int) -> c_int;
     pub(crate) fn sqlite3_step(stmt: *mut sqlite3_stmt) -> c_int;
     pub(crate) fn sqlite3_reset(stmt: *mut sqlite3_stmt) -> c_int;

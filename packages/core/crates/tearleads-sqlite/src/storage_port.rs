@@ -2,7 +2,9 @@
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 
-use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
+use tearleads_client::ports::{
+    PortError, SqlQuery, SqlQueryResult, SqlRow, SqlRowLayout, SqlValue, StoragePort,
+};
 
 use crate::error::{NativeSqliteError, classify_sqlite_error};
 use crate::stmt_cache::{Rest, release_bindings};
@@ -141,14 +143,17 @@ pub(crate) fn read_column_names(stmt: *mut ffi::sqlite3_stmt) -> Vec<String> {
     col_names
 }
 
-fn read_sql_row(stmt: *mut ffi::sqlite3_stmt, col_names: &[String]) -> SqlRow {
-    let mut columns = tearleads_client::ports::StringMap::new();
-    for (idx, name) in col_names.iter().enumerate() {
-        if let Ok(col) = c_int::try_from(idx) {
-            let _ = columns.insert(name.clone(), read_column_sql_value(stmt, col));
-        }
-    }
-    SqlRow { columns }
+/// Reads the current row of `stmt`: one value per column name of `layout`.
+/// The row shares its names with every other row of the result.
+fn read_sql_row(stmt: *mut ffi::sqlite3_stmt, layout: &SqlRowLayout) -> SqlRow {
+    let values = layout
+        .sources()
+        .iter()
+        .map(|&source| {
+            c_int::try_from(source).map_or(SqlValue::Null, |col| read_column_sql_value(stmt, col))
+        })
+        .collect();
+    layout.row(values)
 }
 
 impl StoragePort for NativeSqliteConnection {
@@ -175,19 +180,21 @@ impl StoragePort for NativeSqliteConnection {
         // SAFETY: `db` is valid.
         let total_before = unsafe { ffi::sqlite3_total_changes64(db) };
 
-        let mut col_names: Option<Vec<String>> = None;
         let mut rows = Vec::new();
-        loop {
-            // SAFETY: `stmt` is a valid prepared statement owned by `lease`.
-            let step_rc = unsafe { ffi::sqlite3_step(stmt) };
-            match step_rc {
-                ffi::SQLITE_ROW => {
-                    let names = col_names.get_or_insert_with(|| read_column_names(stmt));
-                    rows.push(read_sql_row(stmt, names));
-                }
-                ffi::SQLITE_DONE => break,
-                _ => return Err(classify_sqlite_error(db, step_rc).into()),
+        // SAFETY: `stmt` is a valid prepared statement owned by `lease`.
+        let mut step_rc = unsafe { ffi::sqlite3_step(stmt) };
+        if step_rc == ffi::SQLITE_ROW {
+            // Asked for after the first step, which is when the names are
+            // current, and only for a statement that returns rows.
+            let layout = lease.row_layout();
+            while step_rc == ffi::SQLITE_ROW {
+                rows.push(read_sql_row(stmt, layout));
+                // SAFETY: `stmt` is a valid prepared statement owned by `lease`.
+                step_rc = unsafe { ffi::sqlite3_step(stmt) };
             }
+        }
+        if step_rc != ffi::SQLITE_DONE {
+            return Err(classify_sqlite_error(db, step_rc).into());
         }
 
         // SAFETY: `db` is valid.
