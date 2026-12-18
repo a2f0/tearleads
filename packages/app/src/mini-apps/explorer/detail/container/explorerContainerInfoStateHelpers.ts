@@ -291,7 +291,10 @@ function resetContainerInfoState(runtime: ContainerInfoReloadRuntime): void {
 
 /**
  * Loads the container info. While group names are still on their way it carries
- * the ones already on screen, so that a refresh does not blank them.
+ * the ones already on screen, so that a refresh does not blank them. It asks for
+ * no names while the organization's live projection has them, since those would
+ * be discarded. Live names go away only when the scope changes, and the panel
+ * then loads again or shows nothing.
  */
 async function loadInfoWithKnownGroups(
   runtime: ContainerInfoReloadRuntime,
@@ -301,13 +304,16 @@ async function loadInfoWithKnownGroups(
 }> {
   const shown = runtime.containerInfoRef.current?.remoteInfo?.groups;
   const pending: { groups: GroupsLoading | null } = { groups: null };
+  const hasLiveNames = runtime.organizationGroupsRef.current !== null;
   const info = await runtime.loadContainerInfo(
     runtime.containerId,
-    (groups) => {
-      pending.groups = groups;
-      // A superseded reload never looks at them again.
-      void groups.catch(() => undefined);
-    },
+    hasLiveNames
+      ? null
+      : (groups) => {
+          pending.groups = groups;
+          // A superseded reload never looks at them again.
+          void groups.catch(() => undefined);
+        },
   );
   const live = runtime.organizationGroupsRef.current;
   const groups = live ?? (pending.groups ? shown : null);

@@ -37,13 +37,14 @@ import {
 /**
  * Loads what Get Info shows about a container. Group names can take much longer
  * than the rest, so `onGroupsLoading` receives them on their own and the result
- * does not wait for them.
+ * does not wait for them. A caller that already has the organization's group
+ * names passes `null`, and none are loaded.
  */
 export type LoadContainerInfo = (
   containerId: string,
-  onGroupsLoading: (
-    groups: Promise<ReadonlyArray<OrganizationGroupSummary>>,
-  ) => void,
+  onGroupsLoading:
+    | ((groups: Promise<ReadonlyArray<OrganizationGroupSummary>>) => void)
+    | null,
 ) => Promise<ContainerInfo>;
 
 type ParsedContainerProjection = ReturnType<
@@ -366,7 +367,8 @@ async function loadEngineContainerInfo(input: {
   if (remoteInfoMode !== "if-synced" || !hasSyncedContainer) {
     return { local, remoteInfo: null };
   }
-  input.onGroupsLoading(loadOrganizationGroupsForEngineContainer(input));
+  // Nothing is loaded for a caller that takes no names.
+  input.onGroupsLoading?.(loadOrganizationGroupsForEngineContainer(input));
   const projection = await queryContainerProjectionForInfo(
     engineClient,
     containerId,
