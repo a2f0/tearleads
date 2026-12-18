@@ -15,70 +15,33 @@ use tearleads_native::{
     tearleads_native_engine_proto_call, tearleads_native_free,
 };
 use tearleads_proto::Message;
-use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
+
+use crate::rpc_envelope::{decode_payload, encode_envelope};
 
 /// `STATUS_OK` of the `tearleads-native` C ABI.
 const STATUS_OK: i32 = 0;
 
-/// Protobuf wire tag for `RpcResponse.payload` (field 1, length-delimited).
-const RPC_RESPONSE_PAYLOAD_TAG: u8 = 0x0a;
-
 /// Copies a library-owned output buffer and releases it, as a host does.
+///
+/// # Safety
+/// `(ptr_addr, len)` must be `(0, 0)` or an output pair that a
+/// `tearleads_native_*` symbol returned and that has not been freed; this
+/// call frees it.
 #[allow(unsafe_code)]
-fn take_native_bytes(ptr_addr: u64, len: u64) -> Result<Vec<u8>, String> {
+unsafe fn take_native_bytes(ptr_addr: u64, len: u64) -> Result<Vec<u8>, String> {
     if ptr_addr == 0 || len == 0 {
         return Ok(Vec::new());
     }
     let addr = usize::try_from(ptr_addr).map_err(|_| "native output address overflow")?;
     let byte_len = usize::try_from(len).map_err(|_| "native output length overflow")?;
     let raw = ptr::with_exposed_provenance::<u8>(addr);
-    // SAFETY: `(ptr_addr, len)` is a live output buffer that a
-    // `tearleads_native_*` symbol just returned to this call, and it is read
-    // once before being freed below.
+    // SAFETY: The caller passes a live output buffer of `byte_len` bytes,
+    // which is read once here before being freed below.
     let copy = unsafe { std::slice::from_raw_parts(raw, byte_len) }.to_vec();
-    // SAFETY: The buffer is freed exactly once, with the pair it was returned as.
+    // SAFETY: The caller hands the buffer over, so this is its only free, with
+    // the pair it was returned as.
     unsafe { tearleads_native_free(ptr_addr, len) };
     Ok(copy)
-}
-
-/// Encodes one `tearleads.core.v1.RpcRequest` envelope for `method`.
-pub(crate) fn encode_envelope<Req: Message>(method: &str, request: &Req) -> Vec<u8> {
-    RpcRequest {
-        method: method.to_owned(),
-        payload: request.encode_to_vec(),
-    }
-    .encode_to_vec()
-}
-
-/// Fails unless `response` is an encoded `RpcResponse` carrying a payload.
-///
-/// Checks one byte on the success path, so a timed operation can prove it did
-/// not measure an error response without paying for a decode.
-///
-/// # Errors
-/// Returns the decoded error response, or a decode failure.
-pub(crate) fn expect_payload(response: &[u8]) -> Result<(), String> {
-    if response.first() == Some(&RPC_RESPONSE_PAYLOAD_TAG) {
-        return Ok(());
-    }
-    let decoded =
-        RpcResponse::decode(response).map_err(|err| format!("invalid RpcResponse: {err}"))?;
-    Err(format!("expected an RpcResponse payload, got {decoded:?}"))
-}
-
-/// Decodes the payload of an encoded `RpcResponse` as `Resp`.
-///
-/// # Errors
-/// Returns the engine's error response, or a decode failure.
-pub(crate) fn decode_payload<Resp: Message + Default>(response: &[u8]) -> Result<Resp, String> {
-    let mut envelope =
-        RpcResponse::decode(response).map_err(|err| format!("invalid RpcResponse: {err}"))?;
-    match envelope.result.take() {
-        Some(rpc_response::Result::Payload(bytes)) => {
-            Resp::decode(bytes.as_slice()).map_err(|err| format!("invalid payload: {err}"))
-        }
-        other => Err(format!("expected an RpcResponse payload, got {other:?}")),
-    }
 }
 
 /// An open in-memory native engine, closed on drop.
@@ -103,7 +66,9 @@ impl NativeEngine {
             tearleads_native_engine_open_memory(&raw mut handle, &raw mut err_ptr, &raw mut err_len)
         };
         if status != STATUS_OK {
-            let detail = take_native_bytes(err_ptr, err_len)?;
+            // SAFETY: On failure the open wrote its error buffer, or left the
+            // pair at `(0, 0)`; nothing else holds or frees it.
+            let detail = unsafe { take_native_bytes(err_ptr, err_len) }?;
             return Err(format!(
                 "tearleads_native_engine_open_memory failed ({status}): {}",
                 String::from_utf8_lossy(&detail)
@@ -135,7 +100,9 @@ impl NativeEngine {
                 &raw mut out_len,
             )
         };
-        let bytes = take_native_bytes(out_ptr, out_len)?;
+        // SAFETY: The call wrote its response or error buffer to the pair, or
+        // left it at `(0, 0)`; nothing else holds or frees it.
+        let bytes = unsafe { take_native_bytes(out_ptr, out_len) }?;
         if status != STATUS_OK {
             return Err(format!(
                 "tearleads_native_engine_proto_call failed ({status}): {}",

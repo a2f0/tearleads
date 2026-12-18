@@ -16,7 +16,7 @@ use tearleads_proto::client::v1::{
     KeyMaterialStorage as ProtoKeyMaterialStorage, StorageBackend as ProtoStorageBackend,
     TargetPlatform as ProtoTargetPlatform,
 };
-use tearleads_proto::v1::{PingRequest, RpcRequest, RpcResponse, Sha256Request, rpc_response};
+use tearleads_proto::v1::{PingRequest, RpcResponse, Sha256Request, rpc_response};
 use tearleads_proto::viewmodels::v1::{
     CreateViewModelSessionRequest, CreateViewModelSessionResponse, SliceId as ProtoSliceId,
     TouchSlicesRequest,
@@ -26,9 +26,7 @@ use tearleads_viewmodels::slice::SliceId;
 use tearleads_viewmodels::store::ViewModelSession;
 
 use crate::bench_case::{BenchCase, BenchCaseMeta, BenchSuiteGroup, SuiteBuilder};
-
-/// Protobuf wire tag for `RpcResponse.payload` (field 1, length-delimited = `(1 << 3) | 2`).
-const RPC_RESPONSE_PAYLOAD_TAG: u8 = 0x0a;
+use crate::rpc_envelope::{encode_envelope, expect_payload};
 
 const RPC_CASES: &[BenchCaseMeta] = &[
     BenchCaseMeta {
@@ -78,25 +76,8 @@ const SQLITE_CASES: &[BenchCaseMeta] = &[
     },
 ];
 
-fn encode_rpc<Req: tearleads_proto::Message>(method: &str, request: &Req) -> Vec<u8> {
-    RpcRequest {
-        method: method.to_owned(),
-        payload: request.encode_to_vec(),
-    }
-    .encode_to_vec()
-}
-
-fn assert_rpc_payload(response_bytes: &[u8]) -> Result<(), String> {
-    if response_bytes.first() == Some(&RPC_RESPONSE_PAYLOAD_TAG) {
-        return Ok(());
-    }
-    let decoded = RpcResponse::decode(response_bytes)
-        .map_err(|err| format!("invalid RpcResponse bytes: {err}"))?;
-    Err(format!("expected RpcResponse payload, got {decoded:?}"))
-}
-
 fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
-    let ping_req = encode_rpc(
+    let ping_req = encode_envelope(
         "tearleads.core.v1.CoreService/Ping",
         &PingRequest {
             message: "bench".to_owned(),
@@ -104,10 +85,10 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
     );
     cases.push(BenchCase::new("rpc.ping", "rpc", 5_000, move || {
         let out = dispatch_bytes(black_box(&ping_req));
-        assert_rpc_payload(black_box(&out))
+        expect_payload(black_box(&out))
     }));
 
-    let sha_req = encode_rpc(
+    let sha_req = encode_envelope(
         "tearleads.core.v1.HashService/Sha256",
         &Sha256Request {
             data: vec![7_u8; 32],
@@ -115,10 +96,10 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
     );
     cases.push(BenchCase::new("rpc.sha256-32b", "rpc", 2_000, move || {
         let out = dispatch_bytes(black_box(&sha_req));
-        assert_rpc_payload(black_box(&out))
+        expect_payload(black_box(&out))
     }));
 
-    let cap_req = encode_rpc(
+    let cap_req = encode_envelope(
         "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
         &EvaluateCapabilitiesRequest {
             capabilities: Some(HostCapabilityMatrix {
@@ -136,12 +117,12 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         2_000,
         move || {
             let out = dispatch_bytes(black_box(&cap_req));
-            assert_rpc_payload(black_box(&out))
+            expect_payload(black_box(&out))
         },
     ));
 
     let scope_key = "tearleads-bench-vm-scope".to_owned();
-    let create_req = encode_rpc(
+    let create_req = encode_envelope(
         "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
         &CreateViewModelSessionRequest {
             scope_key: scope_key.clone(),
@@ -158,7 +139,7 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         }
         other => return Err(format!("unexpected create session response: {other:?}")),
     };
-    let touch_req = encode_rpc(
+    let touch_req = encode_envelope(
         "tearleads.viewmodels.v1.ViewModelService/TouchSlices",
         &TouchSlicesRequest {
             session_id,
@@ -176,7 +157,7 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         2_000,
         move || {
             let out = dispatch_bytes(black_box(&touch_req));
-            assert_rpc_payload(black_box(&out))
+            expect_payload(black_box(&out))
         },
     ));
     Ok(())

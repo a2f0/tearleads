@@ -4,6 +4,7 @@ mod alloc_tracker;
 mod bench_case;
 mod engine_fixture;
 mod native_engine;
+mod rpc_envelope;
 mod runner;
 mod suites_core;
 mod suites_engine;

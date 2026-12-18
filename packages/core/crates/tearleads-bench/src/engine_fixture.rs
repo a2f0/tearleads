@@ -12,7 +12,8 @@ use tearleads_proto::Message;
 use tearleads_proto::engine::v1 as pb;
 
 use crate::bench_case::{BenchCase, PhasedOp};
-use crate::native_engine::{NativeEngine, decode_payload, encode_envelope, expect_payload};
+use crate::native_engine::NativeEngine;
+use crate::rpc_envelope::{decode_payload, encode_envelope, expect_payload};
 
 /// Suite name shared by every engine group, so `--filter engine` selects them all.
 pub(crate) const ENGINE_SUITE: &str = "engine";

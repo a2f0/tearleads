@@ -16,7 +16,8 @@ use crate::engine_fixture::{
     MutatingCall, PEER_SEED, document_request, method, note_text, open_workspace, save_note,
     upsert_folder,
 };
-use crate::native_engine::{NativeEngine, encode_envelope, expect_payload};
+use crate::native_engine::NativeEngine;
+use crate::rpc_envelope::{encode_envelope, expect_payload};
 
 pub(crate) const FOLDER_ID: &str = "ctr-bench-edit";
 const NOTE_ID: &str = "note-bench-edit";

@@ -13,7 +13,8 @@ use crate::engine_fixture::{
     MutatingCall, document_request, event_fields, event_id, event_title, open_workspace,
     save_calendar, save_document, text_field, upsert_folder,
 };
-use crate::native_engine::{NativeEngine, expect_payload};
+use crate::native_engine::NativeEngine;
+use crate::rpc_envelope::expect_payload;
 use crate::suites_engine_edit::{
     FOLDER_ID, edit_envelope, flush_envelope, open_session, snapshot_of,
 };

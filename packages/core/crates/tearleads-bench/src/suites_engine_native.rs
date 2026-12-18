@@ -13,7 +13,8 @@ use crate::bench_case::{BenchCase, BenchCaseMeta, PhasedOp, meta};
 use crate::engine_fixture::{
     ENGINE_SUITE, SteadyCall, method, note_text, open_workspace, save_note, upsert_folder,
 };
-use crate::native_engine::{NativeEngine, decode_payload, encode_envelope, expect_payload};
+use crate::native_engine::NativeEngine;
+use crate::rpc_envelope::{decode_payload, encode_envelope, expect_payload};
 
 const FOLDER_ID: &str = "ctr-bench-native";
 const NOTE_ID: &str = "note-bench-native";
