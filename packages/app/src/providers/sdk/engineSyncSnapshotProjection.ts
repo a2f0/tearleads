@@ -41,6 +41,29 @@ function resolveLastFailedAt(
   return now;
 }
 
+function latestIsoTimestamp(
+  ...candidates: ReadonlyArray<string | null | undefined>
+): string | null {
+  let best: string | null = null;
+  let bestMs = Number.NEGATIVE_INFINITY;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const ms = Date.parse(candidate);
+    if (best === null) {
+      best = candidate;
+      bestMs = ms;
+      continue;
+    }
+    if (!Number.isNaN(ms) && (Number.isNaN(bestMs) || ms > bestMs)) {
+      best = candidate;
+      bestMs = ms;
+    } else if (Number.isNaN(ms) && Number.isNaN(bestMs) && candidate > best) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
 function resolveLastCompletedAt(
   rootListingConfirmedAt: string | null,
   newCompletion: boolean,
@@ -48,9 +71,14 @@ function resolveLastCompletedAt(
   previousCompletedAt: string | null | undefined,
   now: string,
 ): string | null {
-  if (rootListingConfirmedAt !== null) return rootListingConfirmedAt;
-  if (newCompletion) return now;
-  return complete ? (previousCompletedAt ?? now) : null;
+  if (!complete && rootListingConfirmedAt === null) return null;
+  return (
+    latestIsoTimestamp(
+      rootListingConfirmedAt,
+      previousCompletedAt,
+      newCompletion ? now : null,
+    ) ?? now
+  );
 }
 
 function resolveTransitionTimestamp(
@@ -299,6 +327,7 @@ export function projectEngineSyncSnapshot(
   const blobEntries = status?.pendingAttachmentSyncs ?? [];
   const canRunPendingLane =
     active &&
+    status.authenticated &&
     !signInRequired &&
     status.credentialsInstalled &&
     backgroundHttpCount > 0;

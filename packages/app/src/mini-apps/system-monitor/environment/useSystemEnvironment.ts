@@ -1,3 +1,4 @@
+import { isEngineSyncRetrying } from "@tearleads/client-sdk/engine-workflows";
 import { useOptionalTheme } from "@tearleads/windowing";
 import { useMemo } from "react";
 import { useApiVersion } from "../../../providers/api/useApiVersion";
@@ -105,11 +106,11 @@ function formatRustEngineMonitorLabel(
     recentIntents,
     recentNotices,
   } = systemMonitorSlice.state;
-  const retryingCount = Object.keys(
-    syncStatus?.lastLaneErrors ??
-      systemMonitorSlice.state.syncStatus?.lastLaneErrors ??
-      {},
-  ).length;
+  const activeSyncStatus = syncStatus ?? systemMonitorSlice.state.syncStatus;
+  const retryingCount =
+    activeSyncStatus && isEngineSyncRetrying(activeSyncStatus)
+      ? Object.keys(activeSyncStatus.lastLaneErrors ?? {}).length
+      : 0;
   const base = `${recentIntents.length} intents · ${recentNotices.length} notices · ${recentIncidents.length} incidents · ${pausedOrganizationIds.length} paused orgs`;
   return retryingCount > 0 ? `${base} · ${retryingCount} retrying lanes` : base;
 }

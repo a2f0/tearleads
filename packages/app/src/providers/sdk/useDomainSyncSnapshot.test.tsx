@@ -286,6 +286,38 @@ test("structural runCount increments only on completion and timestamps update on
   );
   expect(s5.lanes[0]?.runCount).toBe(2);
   expect(s5.lanes[0]?.lastCompletedAt).toBe("2026-12-18T12:05:02.000Z");
+
+  // A subsequent non-root structural run still advances lastCompletedAt even
+  // when rootListingConfirmedAt holds an earlier timestamp, and keeps it on
+  // subsequent steady ticks.
+  const confirmedAt = "2026-12-18T12:00:03.000Z";
+  const s6 = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({
+      discoveryHttpInFlight: true,
+      rootListingConfirmedAt: confirmedAt,
+    }),
+    s5,
+    "2026-12-18T12:06:00.000Z",
+  );
+  const s7 = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({
+      discoveryHttpInFlight: false,
+      rootListingConfirmedAt: confirmedAt,
+    }),
+    s6,
+    "2026-12-18T12:06:05.000Z",
+  );
+  const s8 = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({
+      discoveryHttpInFlight: false,
+      rootListingConfirmedAt: confirmedAt,
+    }),
+    s7,
+    "2026-12-18T12:06:10.000Z",
+  );
+  expect(s7.lanes[0]?.runCount).toBe(3);
+  expect(s7.lanes[0]?.lastCompletedAt).toBe("2026-12-18T12:06:05.000Z");
+  expect(s8.lanes[0]?.lastCompletedAt).toBe("2026-12-18T12:06:05.000Z");
 });
 
 test("in-flight document sync projects as running and foreground HTTP does not run structural", () => {
