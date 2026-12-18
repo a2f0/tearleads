@@ -225,17 +225,15 @@ impl StoragePort for NativeSqliteConnection {
         };
         let stmt = lease.raw();
 
-        // SAFETY: `stmt` is a valid prepared statement owned by `lease`.
-        let is_readonly = unsafe { ffi::sqlite3_stmt_readonly(stmt) != 0 };
+        // The `sqlite3_total_changes64` delta decides whether a row wrote, as
+        // in `exec`. `sqlite3_stmt_readonly` is not asked: on a reused
+        // statement it describes the program compiled before the last schema
+        // change.
         let mut total_affected = 0_u64;
         for bindings in batch_bindings {
             bind_sql_values(db, stmt, bindings)?;
             // SAFETY: `db` is valid.
-            let before = if is_readonly {
-                0
-            } else {
-                unsafe { ffi::sqlite3_total_changes64(db) }
-            };
+            let before = unsafe { ffi::sqlite3_total_changes64(db) };
             loop {
                 // SAFETY: `stmt` is a valid prepared statement owned by `lease`.
                 let step_rc = unsafe { ffi::sqlite3_step(stmt) };
@@ -245,14 +243,12 @@ impl StoragePort for NativeSqliteConnection {
                     _ => return Err(classify_sqlite_error(db, step_rc).into()),
                 }
             }
-            if !is_readonly {
+            // SAFETY: `db` is valid.
+            let after = unsafe { ffi::sqlite3_total_changes64(db) };
+            if after > before {
                 // SAFETY: `db` is valid.
-                let after = unsafe { ffi::sqlite3_total_changes64(db) };
-                if after > before {
-                    // SAFETY: `db` is valid.
-                    let direct = u64::try_from(unsafe { ffi::sqlite3_changes64(db) }).unwrap_or(0);
-                    total_affected = total_affected.saturating_add(direct);
-                }
+                let direct = u64::try_from(unsafe { ffi::sqlite3_changes64(db) }).unwrap_or(0);
+                total_affected = total_affected.saturating_add(direct);
             }
 
             // SAFETY: `stmt` is a valid prepared statement owned by `lease`.

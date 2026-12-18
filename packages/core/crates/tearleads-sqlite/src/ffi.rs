@@ -98,7 +98,6 @@ unsafe extern "C" {
     pub(crate) fn sqlite3_stmt_status(stmt: *mut sqlite3_stmt, op: c_int, reset: c_int) -> c_int;
     pub(crate) fn sqlite3_step(stmt: *mut sqlite3_stmt) -> c_int;
     pub(crate) fn sqlite3_reset(stmt: *mut sqlite3_stmt) -> c_int;
-    pub(crate) fn sqlite3_stmt_readonly(stmt: *mut sqlite3_stmt) -> c_int;
     pub(crate) fn sqlite3_finalize(stmt: *mut sqlite3_stmt) -> c_int;
 
     pub(crate) fn sqlite3_column_count(stmt: *mut sqlite3_stmt) -> c_int;

@@ -194,6 +194,23 @@ fn cached_statements_follow_schema_changes() {
     assert!(!conn.stmt_cache.contains(insert));
     assert_eq!(ok(&mut conn, select).rows.len(), 2);
 
+    // A statement that wrote nothing can start to write: an INSERT into a view
+    // whose trigger only reads, once the view is replaced by a table. Its
+    // row count must follow, although it was compiled as read-only.
+    ok(&mut conn, "CREATE VIEW sink AS SELECT 1 AS v");
+    ok(
+        &mut conn,
+        "CREATE TRIGGER sink_insert INSTEAD OF INSERT ON sink BEGIN SELECT 1; END",
+    );
+    let into_sink = "INSERT INTO sink (v) VALUES (?)";
+    let two = vec![vec![SqlValue::Integer(1)], vec![SqlValue::Integer(2)]];
+    assert_eq!(conn.exec_many(into_sink, &two).unwrap(), 0);
+    assert!(conn.stmt_cache.contains(into_sink));
+    ok(&mut conn, "DROP VIEW sink");
+    ok(&mut conn, "CREATE TABLE sink (v INTEGER)");
+    assert_eq!(conn.exec_many(into_sink, &two).unwrap(), 2);
+    assert_eq!(count(&mut conn, "sink"), SqlValue::Integer(2));
+
     // DROP: the cached statement fails cleanly and leaves the cache.
     ok(&mut conn, "DROP TABLE t");
     let dropped = run(&mut conn, select, Vec::new());
