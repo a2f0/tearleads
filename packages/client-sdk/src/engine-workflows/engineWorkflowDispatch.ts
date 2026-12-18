@@ -3,6 +3,7 @@ import type {
   EngineClient,
   EngineClientCommand,
   EngineWasmSyncStatus,
+  EngineWorkflowPolicy,
 } from "../engine";
 import { workflowPolicyOf } from "../engine";
 import { trackForegroundWork } from "./engineForegroundWork";
@@ -16,10 +17,12 @@ import {
   recordConsumedWorkflowRequestId,
   scheduleAbandonedSecretCleanup,
   waitForHttpSlotFree,
+  wasCutShortByRenewal,
   wasDroppedByLogout,
   wasDroppedWhileStarting,
   workflowDroppedError,
 } from "./engineRemoteWorkflowMatch";
+import { readSettledStatus } from "./engineSettledRenewal";
 
 const DEFAULT_WORKFLOW_TIMEOUT_MS = 30_000;
 
@@ -177,8 +180,51 @@ async function runWorkflowAttempt<
 }
 
 /**
+ * Whether `outcome` is a read that the engine cut short to renew its session
+ * and that is worth another attempt: once the renewal has ended, within
+ * `deadline`, and only if it left a session the engine can use. A session that
+ * needs the host to sign in would refuse the read again. A workflow that runs
+ * alone is never repeated here, since its caller decides that.
+ */
+async function isWorthRetryAfterRenewal<
+  TResult extends EngineWasmSyncWorkflowResult,
+  TLocal,
+>(
+  client: EngineClient,
+  policy: EngineWorkflowPolicy,
+  outcome: WorkflowOutcome<TResult, TLocal>,
+  deadline: number,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (
+    policy !== "concurrent" ||
+    outcome.kind !== "result" ||
+    !wasCutShortByRenewal(outcome.result)
+  ) {
+    return false;
+  }
+  try {
+    const settled = await readSettledStatus(
+      client,
+      Math.max(0, deadline - Date.now()),
+      signal,
+    );
+    return (
+      settled !== "renewing" &&
+      settled !== null &&
+      settled.authenticated &&
+      settled.sessionStanding === "usable"
+    );
+  } catch {
+    // An engine that is closed or not syncing has no session to try with.
+    return false;
+  }
+}
+
+/**
  * Dispatches a workflow, trying again while the engine is too busy for it, and
- * waits for its result.
+ * waits for its result. A read that the engine cut short to renew its session
+ * runs once more after the renewal, as a read that had not yet started would.
  */
 export async function dispatchWorkflow<
   TResult extends EngineWasmSyncWorkflowResult,
@@ -190,12 +236,14 @@ export async function dispatchWorkflow<
   const policy = workflowPolicyOf(command);
   const deadline =
     Date.now() + (input.timeoutMs ?? DEFAULT_WORKFLOW_TIMEOUT_MS);
+  let retriedAfterRenewal = false;
   while (true) {
     if (signal?.aborted) {
       throw new Error(`Remote workflow '${operationLabel}' aborted.`);
     }
+    let outcome: WorkflowOutcome<TResult, TLocal>;
     try {
-      return await trackForegroundWork(
+      outcome = await trackForegroundWork(
         client,
         () => runWorkflowAttempt(input, Math.max(1, deadline - Date.now())),
         signal,
@@ -206,6 +254,18 @@ export async function dispatchWorkflow<
         throw error;
       }
       await waitForHttpSlotFree(client, signal, error, policy);
+      continue;
     }
+    if (retriedAfterRenewal) return outcome;
+    const retry = await isWorthRetryAfterRenewal(
+      client,
+      policy,
+      outcome,
+      deadline,
+      signal,
+    );
+    // A caller that gave up during the wait hears so, at the top of the loop.
+    if (!retry && !signal?.aborted) return outcome;
+    retriedAfterRenewal = true;
   }
 }

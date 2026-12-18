@@ -301,9 +301,16 @@ impl WasmSyncRuntime {
     }
 }
 
+/// Message of a read refused because its read model is already being read. The
+/// status still reports that reads can start, so the caller has to know that
+/// this one waits for a single request to end.
+pub(crate) const READ_MODEL_BUSY_MESSAGE: &str =
+    "another sync HTTP operation is already in flight for the same read model";
+
 fn slot_refusal(refusal: HttpSlotRefusal) -> (&'static str, String) {
     let message = match refusal {
         HttpSlotRefusal::Session => "the session is being renewed",
+        HttpSlotRefusal::ReadModelBusy => READ_MODEL_BUSY_MESSAGE,
         _ => "another sync HTTP operation is already in flight",
     };
     ("sync_http_busy", message.to_owned())

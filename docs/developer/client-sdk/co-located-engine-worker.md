@@ -206,6 +206,17 @@ says it could start (`canStartForegroundConcurrent`, `canStartExclusive`). A
 refused exclusive workflow holds new work back for two seconds, so it gets its
 turn after at most one more background request.
 
+One read model is read by one request at a time. A read refused for that reason
+is told so (`... for the same read model`), because the status goes on saying
+that reads can start. The SDK then tries again only after a status in which a
+request has ended, or after 25 ms without one.
+
+A session renewal ends the reads it cuts short with `session_refresh_required`.
+The SDK runs such a read once more when the renewal leaves a usable session, as
+long as the caller's timeout allows and nothing the read sent can have changed
+the server. It does not repeat an exclusive workflow, and it reports the failure
+at once when the session needs the host to sign in.
+
 Several requests can be in flight, so `pendingHttpRequestId` names only the first.
 `activeHttpRequestIds` has them all, and `activeForegroundWorkflowIds` has the
 workflows that callers wait for. Going offline or signing out answers each of
@@ -226,7 +237,10 @@ From the moment either gets its turn until it ends, new workflows wait, so stead
 reads cannot hold it off and nothing starts only to be cut off. A workflow counts
 as in flight until its secret result, such as a session token, has been claimed.
 A sign-out waits only for such work that has begun, not for work that still waits
-for requests to end, because the sign-out ends them itself.
+for requests to end, because the sign-out ends them itself. Once the engine has
+accepted a sign-out, by `syncLogout` or the `logout` workflow, the worker aborts
+the `fetch` of every request the engine cancelled before it sends
+`POST /auth/logout`, so none of them holds a connection that request needs.
 
 ### Adding a workflow
 

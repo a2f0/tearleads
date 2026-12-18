@@ -9,7 +9,10 @@ import type {
   CoLocatedRustEngineWorkflowCommand,
   CoLocatedRustEngineWorkflowResultPayload,
 } from "./coLocatedRustEngineWorkflowProtocol";
-import { kickActiveSyncAfterWrite } from "./coLocatedRustSyncDispatch";
+import {
+  dropSignedOutWork,
+  kickActiveSyncAfterWrite,
+} from "./coLocatedRustSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 export type WorkflowDispatchResult =
@@ -144,6 +147,9 @@ function dispatchRemoteWorkflowCommand(
     }
     case "remoteAuthWorkflow": {
       const status = engine.remoteAuthWorkflow(request.input);
+      if (request.input.operation === "logout") {
+        dropSignedOutWork(syncRunner);
+      }
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };
     }

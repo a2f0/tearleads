@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 
 use crate::session_state::WasmEngineState;
+use crate::sync_http_slots::READ_MODEL_BUSY_MESSAGE;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{
     call_ok, call_raw, deliver_json, enroll_signing_device, first_http,
@@ -217,13 +218,17 @@ fn one_pass_at_a_time_reads_an_organization() {
         })
     };
     sync.call("remoteOrgWorkflow", &read_model("org-1"));
-    sync.refuse("remoteOrgWorkflow", &read_model("org-1"));
-    sync.call("remoteOrgWorkflow", &read_model("org-2"));
+    // The refusal names its cause, since the status goes on saying reads can start.
+    let refused = sync.refuse("remoteOrgWorkflow", &read_model("org-1"));
+    assert_eq!(refused, READ_MODEL_BUSY_MESSAGE);
+    let status = sync.call("remoteOrgWorkflow", &read_model("org-2"));
+    assert_eq!(status["canStartForegroundConcurrent"], true, "{status}");
 
     // The membership list is one read model too.
     let memberships = json!({ "operation": "listUserOrganizations" });
     sync.call("remoteOrgWorkflow", &memberships);
-    sync.refuse("remoteOrgWorkflow", &memberships);
+    let refused = sync.refuse("remoteOrgWorkflow", &memberships);
+    assert_eq!(refused, READ_MODEL_BUSY_MESSAGE);
 }
 
 #[test]
