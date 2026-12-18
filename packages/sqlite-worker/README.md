@@ -33,6 +33,12 @@ only.
 | `./types` | Cipher, persistence mode, and SQL statement types |
 | `./wipe-opfs-storage` | Remove everything in the origin's OPFS (device reset) |
 
+A persistent connection holds its file lock until it closes and keeps one
+rollback journal, capped at 1 MiB between transactions
+([`persistentLocking.ts`](src/persistentLocking.ts)): the pool lets nothing
+else open the file, so SQLite need not re-read it before each statement. Open
+at most one connection to a persistent database.
+
 Persistence is opt-in: `persistence` defaults to `"memory"`, and
 `"opfs-sahpool"` fails rather than falling back when OPFS is unavailable. The
 [cipher suites](../../docs/cipher-suites.md#at-rest-database) reference lists

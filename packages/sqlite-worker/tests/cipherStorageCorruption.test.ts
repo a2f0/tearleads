@@ -14,7 +14,6 @@
 //   - Two workers cannot install a pool over the same OPFS directory: the second
 //     loses the access-handle exclusivity race (contention), it does not corrupt.
 import { afterEach, expect, test } from "bun:test";
-import type { Sqlite3Static } from "@tearleads/sqlite-instance";
 import {
   closeDatabase,
   deleteDatabase,
@@ -23,6 +22,13 @@ import {
   loadSqlite3,
 } from "../src/loadSqlite3";
 import { persistentSahPoolStorageForDbName } from "../src/sahPoolStorage";
+import {
+  closeAndPause,
+  type Database,
+  installEncryptedPool,
+  openEncrypted,
+  type SahPoolUtil,
+} from "./encryptedPool";
 import {
   installOpfsMemoryShim,
   mountOpfsSnapshot,
@@ -38,92 +44,6 @@ afterEach(() => {
   opfsInstrumentation.onFlush = null;
   uninstallOpfsMemoryShim();
 });
-
-type SahPoolUtil = Awaited<ReturnType<Sqlite3Static["installOpfsSAHPoolVfs"]>>;
-type Database = InstanceType<Sqlite3Static["oo1"]["DB"]>;
-
-interface EncryptedPool {
-  readonly poolUtil: SahPoolUtil;
-  readonly cipherVfsName: string;
-}
-
-// Wrap an already-installed SAHPool with the SQLite3MultipleCiphers codec VFS so
-// `PRAGMA key=` works. Idempotent: a single wasm instance keeps its VFS registry
-// across reopens, so reuse the wrapper if it already exists (a fresh browser
-// worker would always start clean). Mirrors createCipherVfs in loadSqlite3.ts.
-function ensureCipherVfs(s: Sqlite3Static, underlyingVfsName: string): string {
-  const existing = s.capi
-    .sqlite3_js_vfs_list()
-    .find(
-      (name) => name !== underlyingVfsName && name.includes(underlyingVfsName),
-    );
-  if (existing) {
-    return existing;
-  }
-
-  const create = Reflect.get(s.capi, "sqlite3mc_vfs_create");
-  if (typeof create !== "function") {
-    throw new Error("This SQLite build does not provide sqlite3mc_vfs_create.");
-  }
-  const before = new Set(s.capi.sqlite3_js_vfs_list());
-  const rc: unknown = Reflect.apply(create, s.capi, [underlyingVfsName, 0]);
-  if (typeof rc !== "number" || rc !== 0) {
-    throw new Error(`sqlite3mc_vfs_create failed (rc=${String(rc)}).`);
-  }
-  const created = s.capi
-    .sqlite3_js_vfs_list()
-    .filter((name) => !before.has(name));
-  const cipherVfsName =
-    created.find((name) => name.includes(underlyingVfsName)) ?? created[0];
-  if (!cipherVfsName) {
-    throw new Error("The multiple-ciphers VFS could not be located.");
-  }
-  return cipherVfsName;
-}
-
-// Install (or, on reopen within this process, re-acquire) the production
-// per-db SAHPool stack for a database name. Uses the real install + naming.
-async function installEncryptedPool(
-  s: Sqlite3Static,
-  dbName: string,
-  vfsNameOverride?: string,
-): Promise<EncryptedPool> {
-  const storage = persistentSahPoolStorageForDbName(dbName);
-  const poolUtil = await installSahPoolVfsWithRetry(s, {
-    directory: storage.directory,
-    vfsName: vfsNameOverride ?? storage.vfsName,
-  });
-  // A reopen within the same process re-acquires the released OPFS handles,
-  // re-reading file headers from disk == a fresh boot reading persisted bytes.
-  if (poolUtil.isPaused()) {
-    await poolUtil.unpauseVfs();
-  }
-  await poolUtil.reserveMinimumCapacity(12);
-  return { poolUtil, cipherVfsName: ensureCipherVfs(s, poolUtil.vfsName) };
-}
-
-function openEncrypted(
-  s: Sqlite3Static,
-  pool: EncryptedPool,
-  dbName: string,
-  key: string,
-): Database {
-  const db = new s.oo1.DB(dbName, "c", pool.cipherVfsName);
-  db.exec("PRAGMA cipher='chacha20'");
-  db.exec(`PRAGMA key='${key}'`);
-  return db;
-}
-
-// Graceful close: drop the connection, then pauseVfs() to release OPFS handles
-// without wiping files, so the next open re-reads page 1 from disk.
-function closeAndPause(db: Database | null, poolUtil: SahPoolUtil): void {
-  try {
-    db?.close();
-  } catch {
-    // already closing down
-  }
-  poolUtil.pauseVfs();
-}
 
 function isNotADbError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);

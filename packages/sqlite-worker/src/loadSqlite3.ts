@@ -1,6 +1,7 @@
 import type { Sqlite3Static } from "@tearleads/sqlite-instance";
 import { runWithBunFetchLock } from "./bunFetchLock";
 import { createCipherVfs, destroyCipherVfs } from "./cipherVfs";
+import { holdPersistentDatabaseLock } from "./persistentLocking";
 import {
   SAHPOOL_STEP_HANG_TIMEOUT_MS,
   SahPoolStepTimeoutError,
@@ -366,6 +367,7 @@ export async function initDatabase(
     const db = await openDatabaseForMode(s, options.dbName, persistence);
     db.exec(`PRAGMA cipher='${options.cipher}'`);
     db.exec(`PRAGMA key='${options.key}'`);
+    if (persistence === "opfs-sahpool") holdPersistentDatabaseLock(db);
     return db;
   });
 }

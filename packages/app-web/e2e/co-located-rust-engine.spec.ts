@@ -1,13 +1,10 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import { openOpfsContext } from "./opfsContext";
 import {
-  type BrowserContext,
-  expect,
-  type Page,
-  test,
-  webkit,
-} from "@playwright/test";
+  deleteFixtureDatabase,
+  execOnFixturePage,
+  openLeaderAndFollower,
+} from "./rustEngineFixturePage";
 
 interface FixtureResult {
   readonly kind?: string;
@@ -41,17 +38,11 @@ interface FixtureHandle {
   }>;
 }
 
-async function execOnPage(
+function execOnPage(
   page: Page,
   command: Record<string, unknown>,
 ): Promise<FixtureResult> {
-  return page.evaluate((cmd) => {
-    const api = Reflect.get(
-      globalThis,
-      "__tearleadsRustEngineFixture",
-    ) as FixtureHandle;
-    return api.execute(cmd);
-  }, command);
+  return execOnFixturePage<FixtureResult>(page, command);
 }
 
 async function seedViaFollowerTab(
@@ -298,42 +289,6 @@ async function verifyFailoverAndBlobStore(pageB: Page): Promise<void> {
   expect(blobStoreRange).toEqual({ afterDelete: null, slice: "CO_LOCATED" });
 }
 
-async function openOpfsContext(
-  browserName: string,
-  defaultContext: BrowserContext,
-  baseURL: string | undefined,
-): Promise<{
-  readonly context: BrowserContext;
-  readonly cleanup: () => Promise<void>;
-}> {
-  if (browserName !== "webkit") {
-    return { cleanup: async () => {}, context: defaultContext };
-  }
-  // Playwright's default WebKit context uses a non-persistent data store
-  // (Private Browsing), where WebKit rejects navigator.storage.getDirectory().
-  // Launch a temporary persistent profile (Playwright's runner still hooks it
-  // for trace: "retain-on-failure") so WebKit enables OPFS SyncAccessHandle.
-  const userDataDir = await mkdtemp(join(tmpdir(), "tearleads-webkit-opfs-"));
-  try {
-    const persistent = await webkit.launchPersistentContext(userDataDir, {
-      ...(baseURL !== undefined ? { baseURL } : {}),
-    });
-    return {
-      cleanup: async () => {
-        try {
-          await persistent.close();
-        } finally {
-          await rm(userDataDir, { force: true, recursive: true });
-        }
-      },
-      context: persistent,
-    };
-  } catch (error) {
-    await rm(userDataDir, { force: true, recursive: true });
-    throw error;
-  }
-}
-
 test("co-located Rust engine Dedicated Worker persists OPFS SQLite + encrypted SAHPool blobs and fails over across tabs", {
   tag: "@cross-browser",
 }, async ({ baseURL, browserName, context: defaultContext }) => {
@@ -351,18 +306,7 @@ test("co-located Rust engine Dedicated Worker persists OPFS SQLite + encrypted S
     const query = `?db=${db}&scope=${scope}&key=${key}&peer=peer-${suffix}`;
     const secretText = "BROWSER_OPFS_SAHPOOL_PLAINTEXT_MUST_NEVER_APPEAR_RAW";
 
-    const pageA = await context.newPage();
-    const pageB = await context.newPage();
-
-    await pageA.goto(`/e2e/rust-engine-worker${query}&tab=tab-A`);
-    await expect(pageA.locator("output")).toHaveText("Rust engine leader", {
-      timeout: 15_000,
-    });
-
-    await pageB.goto(`/e2e/rust-engine-worker${query}&tab=tab-B`);
-    await expect(pageB.locator("output")).toHaveText("Rust engine follower", {
-      timeout: 15_000,
-    });
+    const { pageA, pageB } = await openLeaderAndFollower(context, query);
 
     await seedViaFollowerTab(pageB, secretText);
 
@@ -414,11 +358,7 @@ test("co-located Rust engine Dedicated Worker persists OPFS SQLite + encrypted S
     await verifyReloadAndEncryptedBackup(pageB, secretText);
     await verifyInteractiveSessionHistoryAndBackfill(pageB);
 
-    await pageB.evaluate(() =>
-      (
-        Reflect.get(globalThis, "__tearleadsRustEngineFixture") as FixtureHandle
-      ).deleteDatabase(),
-    );
+    await deleteFixtureDatabase(pageB);
   } finally {
     await cleanup();
   }
