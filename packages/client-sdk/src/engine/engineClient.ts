@@ -78,6 +78,7 @@ class EngineClientImpl implements EngineClient {
     (status: EngineWasmSyncStatus) => void
   >();
   private readonly syncErrorListeners = new Set<(message: string) => void>();
+  private readonly syncTraceListeners = new Set<(message: string) => void>();
   private readonly unsubscribeTransportPush: (() => void) | null;
   private readonly hasTransportPush: boolean;
   private nextRequestId = 1;
@@ -130,6 +131,7 @@ class EngineClientImpl implements EngineClient {
         onInvalidateSlices: (sliceKeys) => this.handleInvalidation(sliceKeys),
         onSyncError: (message) => this.emitTo(this.syncErrorListeners, message),
         onSyncStatus: (status) => this.emitTo(this.syncStatusListeners, status),
+        onSyncTrace: (message) => this.emitTo(this.syncTraceListeners, message),
       });
     } else {
       this.hasTransportPush = false;
@@ -249,6 +251,10 @@ class EngineClientImpl implements EngineClient {
     return this.subscribeSet(this.syncErrorListeners, listener);
   }
 
+  onSyncTrace(listener: (message: string) => void): () => void {
+    return this.subscribeSet(this.syncTraceListeners, listener);
+  }
+
   close(): Promise<void> {
     if (
       this.lifecycle.status === "closing" ||
@@ -291,6 +297,7 @@ class EngineClientImpl implements EngineClient {
     this.httpMetricListeners.clear();
     this.syncStatusListeners.clear();
     this.syncErrorListeners.clear();
+    this.syncTraceListeners.clear();
   }
 
   private async performClose(): Promise<void> {

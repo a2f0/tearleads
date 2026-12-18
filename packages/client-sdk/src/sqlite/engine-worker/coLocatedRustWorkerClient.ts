@@ -46,6 +46,7 @@ export interface CoLocatedRustWorkerPushHandlers {
   readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
   readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
   readonly onSyncError?: (message: string) => void;
+  readonly onSyncTrace?: (message: string) => void;
 }
 
 export type CoLocatedRustWorkerClientStatus =
@@ -311,6 +312,8 @@ export class CoLocatedRustWorkerClient {
         this.pushHandlers.onSyncStatus?.(event.status);
       } else if (event.event === "syncError") {
         this.pushHandlers.onSyncError?.(event.message);
+      } else if (event.event === "syncTrace") {
+        this.pushHandlers.onSyncTrace?.(event.message);
       }
     } catch {
       // Host listener errors must not disrupt worker message processing.

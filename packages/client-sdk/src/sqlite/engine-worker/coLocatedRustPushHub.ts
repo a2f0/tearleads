@@ -135,6 +135,21 @@ export function pickCoLocatedPushHandlers(
       : {}),
     ...(options.onSyncError ? { onSyncError: options.onSyncError } : {}),
     ...(options.onSyncStatus ? { onSyncStatus: options.onSyncStatus } : {}),
+    ...(options.onSyncTrace ? { onSyncTrace: options.onSyncTrace } : {}),
+  };
+}
+
+export function createCoordinatorWorkerPushHandlers(
+  pushHub: CoLocatedRustPushEventHub,
+  onInvalidateSlices: (sliceKeys: ReadonlyArray<string>) => void,
+  onSyncStatus: (status: EngineWasmSyncStatus) => void,
+): CoLocatedRustWorkerPushHandlers {
+  return {
+    onHttpMetric: (event) => pushHub.emitHttpMetric(event),
+    onInvalidateSlices,
+    onSyncError: (message) => pushHub.emitSyncError(message),
+    onSyncStatus,
+    onSyncTrace: (message) => pushHub.emitSyncTrace(message),
   };
 }
 
@@ -150,58 +165,33 @@ export class CoLocatedRustPushEventHub {
     };
   }
 
-  emitHttpMetric(event: EngineHttpMetricEvent): void {
-    invokeSafely(
-      this.base.onHttpMetric
-        ? () => this.base.onHttpMetric?.(event)
-        : undefined,
-    );
+  private dispatch(
+    invoke: (handlers: CoLocatedRustWorkerPushHandlers) => void,
+  ): void {
+    invokeSafely(() => invoke(this.base));
     for (const sub of this.subscribers) {
-      invokeSafely(
-        sub.onHttpMetric ? () => sub.onHttpMetric?.(event) : undefined,
-      );
+      invokeSafely(() => invoke(sub));
     }
+  }
+
+  emitHttpMetric(event: EngineHttpMetricEvent): void {
+    this.dispatch((handlers) => handlers.onHttpMetric?.(event));
   }
 
   emitInvalidation(sliceKeys: ReadonlyArray<string>): void {
-    invokeSafely(
-      this.base.onInvalidateSlices
-        ? () => this.base.onInvalidateSlices?.(sliceKeys)
-        : undefined,
-    );
-    for (const sub of this.subscribers) {
-      invokeSafely(
-        sub.onInvalidateSlices
-          ? () => sub.onInvalidateSlices?.(sliceKeys)
-          : undefined,
-      );
-    }
+    this.dispatch((handlers) => handlers.onInvalidateSlices?.(sliceKeys));
   }
 
   emitSyncStatus(status: EngineWasmSyncStatus): void {
-    invokeSafely(
-      this.base.onSyncStatus
-        ? () => this.base.onSyncStatus?.(status)
-        : undefined,
-    );
-    for (const sub of this.subscribers) {
-      invokeSafely(
-        sub.onSyncStatus ? () => sub.onSyncStatus?.(status) : undefined,
-      );
-    }
+    this.dispatch((handlers) => handlers.onSyncStatus?.(status));
   }
 
   emitSyncError(message: string): void {
-    invokeSafely(
-      this.base.onSyncError
-        ? () => this.base.onSyncError?.(message)
-        : undefined,
-    );
-    for (const sub of this.subscribers) {
-      invokeSafely(
-        sub.onSyncError ? () => sub.onSyncError?.(message) : undefined,
-      );
-    }
+    this.dispatch((handlers) => handlers.onSyncError?.(message));
+  }
+
+  emitSyncTrace(message: string): void {
+    this.dispatch((handlers) => handlers.onSyncTrace?.(message));
   }
 
   clear(): void {

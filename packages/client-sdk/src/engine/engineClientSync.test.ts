@@ -28,7 +28,7 @@ class StubWebSocket implements CoLocatedSyncWebSocketLike {
   readyState = 1;
   closed = false;
   private readonly closeListeners = new Set<
-    (event: { readonly code?: number }) => void
+    (event: { readonly code?: number; readonly wasClean?: boolean }) => void
   >();
   addEventListener(type: "open", listener: () => void): void;
   addEventListener(
@@ -37,19 +37,27 @@ class StubWebSocket implements CoLocatedSyncWebSocketLike {
   ): void;
   addEventListener(
     type: "close",
-    listener: (event: { readonly code?: number }) => void,
+    listener: (event: {
+      readonly code?: number;
+      readonly wasClean?: boolean;
+    }) => void,
   ): void;
   addEventListener(type: "error", listener: () => void): void;
   addEventListener(type: string, listener: unknown): void {
     if (type === "close" && typeof listener === "function") {
       this.closeListeners.add(
-        listener as (event: { readonly code?: number }) => void,
+        listener as (event: {
+          readonly code?: number;
+          readonly wasClean?: boolean;
+        }) => void,
       );
     }
   }
   send(): void {}
-  emitClose(code = 1006): void {
-    for (const fn of this.closeListeners) fn({ code });
+  emitClose(code = 1006, wasClean?: boolean): void {
+    for (const fn of this.closeListeners) {
+      fn({ code, ...(wasClean !== undefined ? { wasClean } : {}) });
+    }
   }
   close(): void {
     this.closed = true;
@@ -250,6 +258,8 @@ describe("EngineClient cache eviction, error recovery, and direct sync runner", 
     const engine = openNativeMemoryEngine();
     const sockets: StubWebSocket[] = [];
     const syncErrors: string[] = [];
+    const syncTraces: string[] = [];
+    const unsubscribedTraces: string[] = [];
     let shouldThrowOnWsClose = false;
     const throwingHost = {
       ...engine,
@@ -293,6 +303,11 @@ describe("EngineClient cache eviction, error recovery, and direct sync runner", 
     try {
       await client.dispatch({ method: "migrateSchema" });
       client.onSyncError((msg) => syncErrors.push(msg));
+      client.onSyncTrace?.((msg) => syncTraces.push(msg));
+      const unsubscribeTrace = client.onSyncTrace?.((msg) =>
+        unsubscribedTraces.push(msg),
+      );
+      unsubscribeTrace?.();
       await client.dispatch({
         config: {
           apiOrigin: "https://api.example.test",
@@ -309,17 +324,23 @@ describe("EngineClient cache eviction, error recovery, and direct sync runner", 
       });
       await waitUntil(() => sockets.length === 1);
 
-      // Throwing callback is routed to onSyncError instead of an unhandled rejection.
+      // Throwing callback is routed to onSyncError instead of an unhandled rejection,
+      // while active onSyncTrace subscribers observe the content-free close code.
       shouldThrowOnWsClose = true;
-      sockets[0]?.emitClose(1006);
+      sockets[0]?.emitClose(1006, false);
       await waitUntil(() => syncErrors.length === 1);
       expect(syncErrors[0]).toContain("simulated native ws close failure");
+      expect(syncTraces).toEqual([
+        "WebSocket: disconnected reason=closed code=1006 clean=false",
+      ]);
+      expect(unsubscribedTraces).toEqual([]);
 
-      // Closing and then firing a late socket close event must not reject.
+      // Closing and then firing a late socket close event must not reject or emit traces.
       await client.close();
-      sockets[0]?.emitClose(1006);
+      sockets[0]?.emitClose(1006, false);
       await new Promise((resolve) => setTimeout(resolve, 25));
       expect(unhandled).toEqual([]);
+      expect(syncTraces).toHaveLength(1);
     } finally {
       process.off("unhandledRejection", onUnhandled);
       await client.close();

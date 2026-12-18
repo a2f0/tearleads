@@ -317,6 +317,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
 
     const workers: InProcessRustEngineWorker[] = [];
     const leaderErrors: string[] = [];
+    const leaderTraces: string[] = [];
     const followerStatuses: string[] = [];
     const followerSlices: string[][] = [];
     const tabA = createCoLocatedRustEngineCoordinator({
@@ -328,6 +329,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
       },
       locks,
       onSyncError: (m) => leaderErrors.push(m),
+      onSyncTrace: (m) => leaderTraces.push(m),
       openOptions,
       tabId: "sec-leader",
     });
@@ -389,12 +391,19 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
         },
       });
       workers[0]?.emitPushEvent({ event: "syncError", message: "test-err" });
+      workers[0]?.emitPushEvent({
+        event: "syncTrace",
+        message: "WebSocket: disconnected reason=closed code=1006 clean=false",
+      });
       await waitUntil(
         () =>
           followerSlices.flat().includes("sync-pushed") &&
           followerStatuses.includes("active"),
       );
       expect(leaderErrors).toEqual(["test-err"]);
+      expect(leaderTraces).toEqual([
+        "WebSocket: disconnected reason=closed code=1006 clean=false",
+      ]);
 
       await tabA.execute({
         bytes: new Uint8Array([7, 8, 9]),

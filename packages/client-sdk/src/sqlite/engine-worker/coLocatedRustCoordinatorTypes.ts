@@ -82,6 +82,7 @@ export interface CreateCoLocatedRustEngineCoordinatorOptions {
   readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
   readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
   readonly onSyncError?: (message: string) => void;
+  readonly onSyncTrace?: (message: string) => void;
 }
 
 export interface CoLocatedRustEngineCoordinator {

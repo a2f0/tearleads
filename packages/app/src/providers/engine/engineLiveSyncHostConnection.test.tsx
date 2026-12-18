@@ -40,7 +40,7 @@ async function waitForStarted(
 async function renderWithHostConnection(
   overrides: Partial<UseEngineLiveSyncInput> = {},
 ) {
-  const { baseInput, dispatched } = makeLiveSyncFixture();
+  const { baseInput, dispatched, emitTrace } = makeLiveSyncFixture();
   let listener: ((event: HostConnectionEvent) => void) | null = null;
   const input: UseEngineLiveSyncInput = {
     ...baseInput,
@@ -61,6 +61,7 @@ async function renderWithHostConnection(
   return {
     dispatched,
     emit: (event: HostConnectionEvent) => act(() => listener?.(event)),
+    emitTrace: (message: string) => act(() => emitTrace(message)),
     input,
     isSubscribed: () => listener !== null,
     onlineCalls,
@@ -77,8 +78,14 @@ test("a network-path change replaces the connection while sync is online", async
   });
   host.emit("path-changed");
   await waitFor(() => expect(host.onlineCalls()).toEqual([false, true]));
-  expect(logs).toEqual(["HostConnection: event=path-changed"]);
+  host.emitTrace("WebSocket: disconnected reason=closed code=1006 clean=false");
+  expect(logs).toEqual([
+    "HostConnection: event=path-changed",
+    "WebSocket: disconnected reason=closed code=1006 clean=false",
+  ]);
   host.unmount();
+  host.emitTrace("WebSocket: connect failed reason=open-failed");
+  expect(logs).toHaveLength(2);
   expect(host.isSubscribed()).toBe(false);
 });
 

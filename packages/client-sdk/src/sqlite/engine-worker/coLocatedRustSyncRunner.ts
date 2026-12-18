@@ -1,8 +1,6 @@
 import {
   diffEngineSliceRevisions,
-  type EngineSliceMethods,
   type EngineWasmHostEffect,
-  type EngineWasmSyncMethods,
   type EngineWasmSyncStatus,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
@@ -12,59 +10,23 @@ import {
   executeBoundedSyncHttpFetch,
   maxSyncHttpBodyBytesForRequest,
 } from "./coLocatedRustSyncHttp";
+import {
+  type ActiveRustSyncConfigKey,
+  type CoLocatedRustSyncEngine,
+  type CoLocatedRustSyncRunnerHost,
+  type CoLocatedSyncNetworkOptions,
+  type CoLocatedSyncWebSocketLike,
+  formatWebSocketCloseTrace,
+  type MaybePromise,
+  WEBSOCKET_OPEN_FAILED_TRACE,
+} from "./coLocatedRustSyncTypes";
 
-export interface CoLocatedSyncWebSocketLike {
-  readonly readyState: number;
-  addEventListener(type: "open", listener: () => void): void;
-  addEventListener(
-    type: "message",
-    listener: (event: { readonly data: unknown }) => void,
-  ): void;
-  addEventListener(
-    type: "close",
-    listener: (event: { readonly code?: number }) => void,
-  ): void;
-  addEventListener(type: "error", listener: () => void): void;
-  send(data: string | Uint8Array<ArrayBuffer>): void;
-  close(code?: number, reason?: string): void;
-}
-
-export interface CoLocatedSyncNetworkOptions {
-  readonly fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
-  readonly createWebSocket?: (url: string) => CoLocatedSyncWebSocketLike;
-  readonly setTimeoutImpl?: (
-    callback: () => void,
-    delayMs: number,
-  ) => ReturnType<typeof setTimeout>;
-  readonly clearTimeoutImpl?: (id: ReturnType<typeof setTimeout>) => void;
-  readonly httpTimeoutMs?: number;
-  readonly onHttpMetric?: (event: EngineHttpMetricEvent) => void;
-  readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
-  readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
-  readonly onSyncError?: (error: Error) => void;
-}
-
-type MaybePromise<T> = T | Promise<T>;
-
-export type CoLocatedRustSyncEngine = {
-  readonly [K in keyof EngineWasmSyncMethods]: EngineWasmSyncMethods[K] extends (
-    ...args: infer A
-  ) => infer R
-    ? (...args: A) => MaybePromise<R>
-    : EngineWasmSyncMethods[K];
-} & {
-  readonly listSliceRevisions?: () => MaybePromise<
-    ReturnType<EngineSliceMethods["listSliceRevisions"]>
-  >;
+export type {
+  ActiveRustSyncConfigKey,
+  CoLocatedRustSyncEngine,
+  CoLocatedSyncNetworkOptions,
+  CoLocatedSyncWebSocketLike,
 };
-
-export interface CoLocatedRustSyncRunnerHost {
-  runSerializedSyncCallback(
-    fn: (
-      engine: CoLocatedRustSyncEngine,
-    ) => MaybePromise<EngineWasmSyncStatus | null>,
-  ): Promise<void>;
-}
 
 const WS_OPEN_STATE = 1;
 
@@ -80,13 +42,6 @@ function defaultCreateWebSocket(url: string): CoLocatedSyncWebSocketLike {
  * `WebSocket`, and timers so the Dedicated Worker event loop stays completely
  * non-blocking for local SQLite UI queries while network I/O is in flight.
  */
-export interface ActiveRustSyncConfigKey {
-  readonly apiOrigin: string;
-  readonly appKind: string;
-  readonly deviceId: string;
-  readonly userId: string;
-}
-
 export class CoLocatedRustSyncEffectRunner {
   private readonly fetchImpl: (
     input: string,
@@ -111,6 +66,7 @@ export class CoLocatedRustSyncEffectRunner {
     | ((status: EngineWasmSyncStatus) => void)
     | undefined;
   private readonly onSyncError: ((error: Error) => void) | undefined;
+  private readonly onSyncTrace: ((message: string) => void) | undefined;
 
   private generation = 0;
   private wsGeneration = 0;
@@ -141,6 +97,18 @@ export class CoLocatedRustSyncEffectRunner {
     this.onInvalidateSlices = options.onInvalidateSlices;
     this.onSyncStatus = options.onSyncStatus;
     this.onSyncError = options.onSyncError;
+    this.onSyncTrace = options.onSyncTrace;
+  }
+
+  private emitSyncTrace(message: string): void {
+    if (!this.onSyncTrace) {
+      return;
+    }
+    try {
+      this.onSyncTrace(message);
+    } catch {
+      // Host trace listeners must never throw into the sync effect runner.
+    }
   }
 
   reportError(error: unknown): void {
@@ -386,6 +354,7 @@ export class CoLocatedRustSyncEffectRunner {
     try {
       socket = this.createWebSocket(url);
     } catch {
+      this.emitSyncTrace(WEBSOCKET_OPEN_FAILED_TRACE);
       void this.deliverCallback(gen, (engine) => engine.syncOnWsClose(1006));
       return;
     }
@@ -418,6 +387,7 @@ export class CoLocatedRustSyncEffectRunner {
         return;
       }
       this.activeSocket = null;
+      this.emitSyncTrace(formatWebSocketCloseTrace(event));
       const closeCode = typeof event.code === "number" ? event.code : undefined;
       void this.deliverCallback(gen, (engine) =>
         engine.syncOnWsClose(closeCode),

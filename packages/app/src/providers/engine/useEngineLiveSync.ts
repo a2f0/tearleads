@@ -169,8 +169,8 @@ function useLiveSyncRunnerRefs(input: {
 
 /**
  * Drives the Rust engine's live sync lifecycle (`syncStart`, `syncSetSession`,
- * `syncInstallCredentials`, `syncLogout`) and forwards `onSyncError` push
- * events to `logError` when running in `"rust-engine"` mode.
+ * `syncInstallCredentials`, `syncLogout`) and forwards `onSyncError` /
+ * `onSyncTrace` push events when running in `"rust-engine"` mode.
  */
 export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
   const { enabled, engineClient, log, logError, subscribeHostConnection } =
@@ -187,9 +187,16 @@ export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
 
   useEffect(() => {
     if (!enabled || !engineClient) return undefined;
-    return engineClient.onSyncError((message) => {
+    const unsubscribeError = engineClient.onSyncError((message) => {
       runnerRefs.logErrorRef.current(`Rust engine sync error: ${message}`);
     });
+    const unsubscribeTrace = engineClient.onSyncTrace?.((message) => {
+      logRef.current?.(message);
+    });
+    return () => {
+      unsubscribeError();
+      unsubscribeTrace?.();
+    };
   }, [enabled, engineClient, runnerRefs]);
 
   useEffect(() => {

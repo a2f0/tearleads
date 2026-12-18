@@ -188,6 +188,8 @@ export function registerCoLocatedRustEngineWorker(
         }),
       onSyncStatus: (status) =>
         postPushEvent(resolvedScope, { event: "syncStatus", status }),
+      onSyncTrace: (message) =>
+        postPushEvent(resolvedScope, { event: "syncTrace", message }),
     },
     wasmModule: fetchAndCompileEngineWasm,
   });
