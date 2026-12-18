@@ -36,7 +36,12 @@ export function useContainerInfoOrganizationGroups(params: {
   }).current;
   live.current = groups;
   useEffect(() => {
-    if (groups === null || !params.containerInfoRef.current) {
+    if (groups === null) {
+      return;
+    }
+    // These names replace the ones whose load failed, for good.
+    setLoadError(null);
+    if (!params.containerInfoRef.current) {
       return;
     }
     commitContainerInfo({

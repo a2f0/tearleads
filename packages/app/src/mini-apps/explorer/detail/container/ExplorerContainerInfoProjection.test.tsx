@@ -441,6 +441,9 @@ test("live group names clear an earlier failure to load them", async () => {
   view.rerender({ projection: readModel(), reloadToken: "rev-1" });
   await waitFor(() => expect(groupNames()).toEqual(["Admins", "Authors"]));
   expect(view.result.current.containerInfoError).toBeNull();
+  // The failure does not come back when the live names go away.
+  view.rerender({ projection: null, reloadToken: "rev-1" });
+  expect(view.result.current.containerInfoError).toBeNull();
 });
 
 test("a failure that live group names made irrelevant never shows later", async () => {
