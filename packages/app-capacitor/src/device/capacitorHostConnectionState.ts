@@ -1,4 +1,5 @@
 import type { ConnectionStatus, ConnectionType } from "@capacitor/network";
+import { isCapacitorNetworkConnected } from "./capacitorNetworkStatus";
 
 export type NetworkPathState =
   | { readonly status: "unknown" }
@@ -9,9 +10,10 @@ export type NetworkPathState =
       readonly validated: boolean;
     };
 
-type NetworkPathEvent =
-  | { readonly connection: ConnectionStatus; readonly type: "seeded" }
-  | { readonly connection: ConnectionStatus; readonly type: "changed" };
+export interface NetworkPathEvent {
+  readonly connection: ConnectionStatus;
+  readonly type: "changed" | "seeded";
+}
 
 interface NetworkPathTransition {
   readonly emitPathChanged: boolean;
@@ -25,7 +27,7 @@ export const INITIAL_NETWORK_PATH_STATE: NetworkPathState = {
 function toNetworkPathState(
   connection: ConnectionStatus,
 ): Exclude<NetworkPathState, { readonly status: "unknown" }> {
-  if (!connection.connected && connection.connectionType === "none") {
+  if (!isCapacitorNetworkConnected(connection)) {
     return { status: "offline" };
   }
   return {
@@ -36,9 +38,14 @@ function toNetworkPathState(
 }
 
 /**
- * Tracks the active native network path so repeated Android
+ * Tracks the active Android network path so repeated
  * `ConnectivityCallback.onCapabilitiesChanged` broadcasts (RSSI, link-speed,
  * or unchanged capability updates) do not tear down healthy sync connections.
+ *
+ * When a live `changed` event arrives before the initial `getStatus()` seed
+ * resolves (or after `getStatus()` fails), this fails open and emits once on a
+ * reachable path so an early transport handoff is never missed, while still
+ * deduplicating all subsequent identical broadcasts.
  */
 export function transitionNetworkPathState(
   state: NetworkPathState,
@@ -51,10 +58,10 @@ export function transitionNetworkPathState(
       ? { emitPathChanged: false, state: next }
       : { emitPathChanged: false, state };
   }
-  if (state.status === "unknown" || next.status === "offline") {
+  if (next.status === "offline") {
     return { emitPathChanged: false, state: next };
   }
-  if (state.status === "offline") {
+  if (state.status === "unknown" || state.status === "offline") {
     return { emitPathChanged: true, state: next };
   }
   const transportChanged = state.connectionType !== next.connectionType;

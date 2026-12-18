@@ -14,7 +14,7 @@ import type {
 // which the plugin sets from the transport regardless of validation) as online.
 // A network that is up but truly has no internet surfaces later as a sync
 // failure, not as a misleading "offline".
-function isConnected(status: ConnectionStatus): boolean {
+export function isCapacitorNetworkConnected(status: ConnectionStatus): boolean {
   return status.connected || status.connectionType !== "none";
 }
 
@@ -67,10 +67,10 @@ export function createCapacitorNetworkStatus(): NetworkStatusSource {
     // Prime the cached value from the current native status, then keep it live
     // with the change listener.
     void Network.getStatus()
-      .then((status) => update(isConnected(status)))
+      .then((status) => update(isCapacitorNetworkConnected(status)))
       .catch(() => {});
     handlePromise = Network.addListener("networkStatusChange", (status) => {
-      update(isConnected(status));
+      update(isCapacitorNetworkConnected(status));
     });
   }
 
