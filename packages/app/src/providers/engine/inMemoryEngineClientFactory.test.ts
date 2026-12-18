@@ -207,8 +207,15 @@ test("persisted pane storage reopens the vault a closed client wrote and records
   await second.close();
   const third = await storage.createEngineClient(openOptions);
   expect(await hasCanary(third)).toBe(false);
+  await writeCanary(third);
   await third.close();
   expect(storage.closedEngineClients.size).toBe(3);
+
+  // A storage used again after a cleanup starts a new vault.
+  clearInMemoryTestEngineVaults();
+  const fourth = await storage.createEngineClient(openOptions);
+  expect(await hasCanary(fourth)).toBe(false);
+  await fourth.close();
 });
 
 test("the cleanup the preload runs after a file leaves a namespace ready for a new vault", async () => {

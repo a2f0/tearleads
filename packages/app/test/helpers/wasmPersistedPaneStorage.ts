@@ -142,7 +142,10 @@ export function createWasmPersistedPaneStorage() {
   };
 
   return {
-    ...trackPersistedPaneEngineClients({ deleteDatabase, open }),
+    ...trackPersistedPaneEngineClients({
+      createEngineClient: open,
+      deleteEngineDatabase: async ({ dbName }) => deleteDatabase(dbName),
+    }),
     execEngineSql,
   };
 }

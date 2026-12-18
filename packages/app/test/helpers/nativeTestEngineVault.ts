@@ -254,7 +254,8 @@ export async function openNativeVaultEngineClient(
   },
 ): Promise<EngineClient> {
   const record = recordOf(vault);
-  if (record.lifecycle.status === "closing") {
+  // Another opener may take and close the vault while this one resumes.
+  while (record.lifecycle.status === "closing") {
     await record.lifecycle.closed;
   }
   const host = openNativeVaultEngineHost(vault, options);
