@@ -38,6 +38,7 @@ import {
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 const CUSTOM_CONTACT_NICKNAME = "Recovery Friend";
 const NESTED_CONTAINER_NAME = "Recovery Nested Folder";
@@ -84,6 +85,8 @@ test(
       "Primary bootstrap did not provision exactly one self contact.",
       20_000,
     );
+    // The row above is local. Its remote identity comes with the bootstrap.
+    await waitForPersonalBootstrap();
     await expectAppRuntimeSettled();
     const primarySelfIdentity = await readPaneExplorerDocumentIdentity(
       primaryPane,

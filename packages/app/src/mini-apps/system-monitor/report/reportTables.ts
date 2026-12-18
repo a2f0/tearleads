@@ -119,7 +119,19 @@ const CONTROL_FRAME_TRACE_FRAGMENT =
   `(?:shared_with_you|organization_memberships_changed) user=${UUID_FRAGMENT}`;
 
 /** Anchored validator for clipboard-safe WebSocket log entries. */
-export const WEBSOCKET_TRACE_PATTERN = new RegExp(
+const WEBSOCKET_TRACE_PATTERN = new RegExp(
   `^WebSocket: (?:${CONNECTION_TRACE_FRAGMENT}|${CONTROL_FRAME_TRACE_FRAGMENT})$`,
   "u",
 );
+
+/** Anchored validator for clipboard-safe host connection boundary events. */
+const HOST_CONNECTION_TRACE_PATTERN =
+  /^HostConnection: event=(?:path-changed|resumed|suspended)$/u;
+
+/** Whether `message` is an allowlisted content-free transport trace line. */
+export function isClipboardSafeTransportTrace(message: string): boolean {
+  return (
+    WEBSOCKET_TRACE_PATTERN.test(message) ||
+    HOST_CONNECTION_TRACE_PATTERN.test(message)
+  );
+}

@@ -13,7 +13,7 @@ export interface MockEngineClientController {
   setSyncStatus: (status: Partial<EngineWasmSyncStatus>) => void;
 }
 
-function createIdleEngineSyncStatus(
+export function createIdleEngineSyncStatus(
   overrides: Partial<EngineWasmSyncStatus> = {},
 ): EngineWasmSyncStatus {
   return {
@@ -33,6 +33,20 @@ function createIdleEngineSyncStatus(
     treeReady: false,
     ...overrides,
   };
+}
+
+export function createReadyEngineSyncStatus(
+  overrides: Partial<EngineWasmSyncStatus> = {},
+): EngineWasmSyncStatus {
+  return createIdleEngineSyncStatus({
+    activeForegroundWorkflowIds: [],
+    activeHttpRequestIds: [],
+    discoveryHttpInFlight: false,
+    realtimeState: "acknowledged",
+    rootListingConfirmed: true,
+    treeReady: true,
+    ...overrides,
+  });
 }
 
 /**

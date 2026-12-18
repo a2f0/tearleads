@@ -37,8 +37,8 @@ import {
   formatRedactedPresence,
   formatSyncLaneError,
   formatTable,
+  isClipboardSafeTransportTrace,
   type SystemMonitorRecoveryReport,
-  WEBSOCKET_TRACE_PATTERN,
 } from "./reportTables";
 
 export type { SystemMonitorRecoveryReport } from "./reportTables";
@@ -139,7 +139,7 @@ function getClipboardSafeLogMessage(message: string): string | null {
       ? message
       : null;
   }
-  if (WEBSOCKET_TRACE_PATTERN.test(message)) return message;
+  if (isClipboardSafeTransportTrace(message)) return message;
   return getClipboardSafeLogPattern().exec(message)?.[1] ?? null;
 }
 

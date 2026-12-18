@@ -99,16 +99,18 @@ options, and 7-effect host runtime specification, see
 ## TypeScript-to-Rust bridge singletons
 
 Production TypeScript code accesses `tearleads-client` and
-`tearleads-viewmodels` synchronously over `defaultCoreTransport` (WASM in
-browsers/Workers, or native C ABI after `installNativeCoreTransport()` in
-Electrobun) through two focused hubs:
+`tearleads-viewmodels` synchronously over `defaultCoreTransport` (WASM by
+default, or the native C ABI in a Bun process that calls
+`installNativeCoreTransport()`) through two focused hubs, and reaches the
+stateful engine through the reactive `EngineClient`:
 
 - **Client SDK bridge
   ([`rustClient.ts`](../../packages/client-sdk/src/data/shared/rustClient.ts))**:
   lazily constructs `ClientSyncServiceClient`, `ClientBackupServiceClient`,
-  `ClientPersistenceServiceClient`, and `ClientSubsystemsServiceClient` plus
-  `unwrapRustInvalidArgument`, consumed across SDK sync, backup, and
-  persistence modules.
+  and `ClientPersistenceServiceClient` plus `unwrapRustInvalidArgument`,
+  consumed by SDK backup, document-projection, SQLite-availability, and sync
+  modules under
+  [`packages/client-sdk/src/data/`](../../packages/client-sdk/src/data/).
 - **App Domain ViewModel bridge
   ([`rustViewModels.ts`](../../packages/app-domain/src/utils/rustViewModels.ts))**:
   lazily constructs `RuntimeViewModelServiceClient`,
@@ -123,14 +125,20 @@ Electrobun) through two focused hubs:
   transports (`createWorkerEngineTransport`, `createDirectEngineTransport`,
   `createRemoteEngineTransport`) for all 10 live SQLite-backed ViewModel slices
   (`runtime`, `explorer`, `document-session`, `document-history`, `calendar`,
-  `sync-queues`, `org-manager`, `favorites`, `contacts`, `system-monitor`),
-  wired into `AppRuntimeProvider` via `AppHostConfig.createEngineClient` and
-  consumed across every store domain in
-  [`packages/app/src/stores/`](../../packages/app/src/stores/), Calendar,
-  and System Monitor Environment through `useOptionalEngineSlice` and
-  `useEngineSyncStatus` with fallback to legacy SDK stores while
-  `engineRuntimeMode` defaults to `"legacy"`. Under live Rust engine overlays,
-  Explorer (when legacy SQLite is unready), Contacts (when unready), Documents
-  (while overlaid), and Calendar currently fail closed read-only until write
-  commands migrate onto `EngineClient`, and the `sync-queues` recovery summary
-  reports partial counts (`partial: true`) when legacy SQLite is disabled.
+  `sync-queues`, `org-manager`, `favorites`, `contacts`, `system-monitor`).
+  `AppRuntimeProvider` always mounts `EngineProvider`, which opens the client
+  each host shell supplies as `AppHostConfig.createEngineClient`. Calendar,
+  System Monitor Environment, and store domains under
+  [`packages/app/src/stores/`](../../packages/app/src/stores/) read slices
+  through `useOptionalEngineSlice` and `useEngineSyncStatus`, which both return
+  `null` while no client matching the active identity is ready. No runtime
+  mode selects a legacy TypeScript store: the app's SDK object is always
+  [`createEngineRuntimeShell`](../../packages/client-sdk/src/client/runtime/engineRuntimeShell.ts),
+  whose `documents.open()` and `deviceFirst.open()` return idle no-op handles
+  and whose retired facade methods reject. Once a client is ready, Explorer,
+  Contacts, and Documents write through engine-backed stores
+  (`getOrCreateEngineContainerContentsStore`,
+  `getOrCreateEngineDocumentStore`). The Recovery summary
+  ([`useRecoverySummary.ts`](../../packages/app/src/stores/sync-queues/useRecoverySummary.ts))
+  takes full counts from `loadEngineRecoverySummary` and marks counts
+  projected from the `sync-queues` slice alone as `partial: true`.

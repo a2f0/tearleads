@@ -75,10 +75,8 @@ test("every SDK suite caller installs the pinned Node before keying and running 
       expect(job.if).toBeUndefined();
       expect(steps[testIndex]?.if).toBeUndefined();
       if (sdkLanes.length > 0) {
-        expect(sdkLanes.map(({ args }) => args).toSorted()).toEqual([
-          "--shard=1/2",
-          "--shard=2/2",
-        ]);
+        // The SDK suite runs whole on one runner: one lane and no shard.
+        expect(sdkLanes.map(({ args }) => args)).toEqual([undefined]);
         expect(steps[testIndex]?.env?.SUITE_FILTER).toBe(
           "$" + "{{ matrix.filter }}",
         );

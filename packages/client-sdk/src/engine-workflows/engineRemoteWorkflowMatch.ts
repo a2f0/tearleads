@@ -9,6 +9,10 @@ import type {
 const BUSY_RETRY_FALLBACK_MS = 25;
 /** A renewal can back off for a minute, and a status announces its end. */
 const RENEWAL_RETRY_FALLBACK_MS = 1_000;
+/** What the engine says of work it refused or cut short to renew its session. */
+const SESSION_RENEWING = "the session is being renewed";
+/** What the engine adds for a read whose read model another request reads. */
+const READ_MODEL_BUSY = "for the same read model";
 const ABANDONED_SECRET_CLEANUP_TTL_MS = 60_000;
 const MAX_TRACKED_CONSUMED_IDS = 128;
 
@@ -46,6 +50,27 @@ export function isEngineSyncHttpBusyError(error: unknown): boolean {
   return (
     message.includes("sync_http_busy") ||
     message.includes("another sync HTTP operation is already in flight")
+  );
+}
+
+/**
+ * Whether the engine ended a workflow without its answer because the server
+ * refused the session, and nothing it sent can have changed the server. The
+ * engine renews the session by itself, so the same workflow can then succeed.
+ * Only a remote workflow's result has an error code; a cancelled sync read has
+ * the engine's message alone.
+ */
+export function wasCutShortByRenewal(
+  result: EngineWasmSyncWorkflowResult,
+): boolean {
+  if (result.ok) return false;
+  if ("serverMayHaveCommitted" in result && result.serverMayHaveCommitted) {
+    return false;
+  }
+  const errorCode = "errorCode" in result ? result.errorCode : null;
+  return (
+    errorCode === "session_refresh_required" ||
+    result.error === SESSION_RENEWING
   );
 }
 
@@ -93,10 +118,38 @@ function couldStart(
   return admitted ?? status.pendingHttpRequestId === null;
 }
 
+function requestsInFlight(status: EngineWasmSyncStatus): ReadonlyArray<number> {
+  if (status.activeHttpRequestIds) return status.activeHttpRequestIds;
+  return status.pendingHttpRequestId === null
+    ? []
+    : [status.pendingHttpRequestId];
+}
+
+/**
+ * Tells of each status in turn whether a request has ended since the one
+ * before, or none is in flight at all. The first status has none before it, so
+ * it counts only when it shows nothing in flight.
+ */
+function watchForEndedRequest(): (status: EngineWasmSyncStatus) => boolean {
+  let before: ReadonlyArray<number> | null = null;
+  return (status) => {
+    const now = requestsInFlight(status);
+    const ended =
+      now.length === 0 ||
+      (before?.some((requestId) => !now.includes(requestId)) ?? false);
+    before = now;
+    return ended;
+  };
+}
+
 /**
  * Waits until the workflow that `busyError` refused is worth another try. The
  * fallback timer also keeps an exclusive workflow's claim to the next turn, which
  * the engine drops once nobody asks for it.
+ *
+ * A read whose read model is busy waits for one request to end, while the engine
+ * goes on reporting that reads can start. It sits out every status in which no
+ * request ended, since trying again then would only be refused again.
  */
 export function waitForHttpSlotFree(
   client: EngineClient,
@@ -104,11 +157,13 @@ export function waitForHttpSlotFree(
   busyError?: unknown,
   policy: EngineWorkflowPolicy = "exclusive",
 ): Promise<void> {
-  const fallbackMs = unknownErrorMessage(busyError).includes(
-    "the session is being renewed",
-  )
+  const refusal = unknownErrorMessage(busyError);
+  const fallbackMs = refusal.includes(SESSION_RENEWING)
     ? RENEWAL_RETRY_FALLBACK_MS
     : BUSY_RETRY_FALLBACK_MS;
+  const requestEnded = refusal.includes(READ_MODEL_BUSY)
+    ? watchForEndedRequest()
+    : null;
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {
       reject(new Error("Remote engine workflow aborted."));
@@ -129,7 +184,9 @@ export function waitForHttpSlotFree(
     const onAbort = () => finish(new Error("Remote engine workflow aborted."));
     signal?.addEventListener("abort", onAbort, { once: true });
     unsubscribe = client.onSyncStatus((status) => {
-      if (couldStart(status, policy)) finish();
+      // Asked of every status, so that each is compared with the one before.
+      const worthTrying = requestEnded?.(status) ?? true;
+      if (worthTrying && couldStart(status, policy)) finish();
     });
     timer = setTimeout(() => finish(), fallbackMs);
   });

@@ -33,6 +33,7 @@ export interface UseEngineLiveSyncInput {
   readonly enabled: boolean;
   readonly engineClient: EngineClient | null;
   readonly isAuthenticated: boolean;
+  readonly log?: ((message: string) => void) | undefined;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly online: boolean;
   readonly organizationId: string | null;
@@ -172,8 +173,11 @@ function useLiveSyncRunnerRefs(input: {
  * events to `logError` when running in `"rust-engine"` mode.
  */
 export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
-  const { enabled, engineClient, logError, subscribeHostConnection } = input;
+  const { enabled, engineClient, log, logError, subscribeHostConnection } =
+    input;
   const { encryptionKeys, signer, target } = useDerivedLiveSyncInputs(input);
+  const logRef = useRef(log);
+  logRef.current = log;
   const runnerRefs = useLiveSyncRunnerRefs({
     encryptionKeys,
     logError,
@@ -191,9 +195,10 @@ export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
   useEffect(() => {
     // Subscribed even while sync is off, so a resume is never missed.
     if (!subscribeHostConnection) return undefined;
-    const unsubscribe = subscribeHostConnection((event) =>
-      handleHostConnectionEvent(runnerRefs, event),
-    );
+    const unsubscribe = subscribeHostConnection((event) => {
+      logRef.current?.(`HostConnection: event=${event}`);
+      handleHostConnectionEvent(runnerRefs, event);
+    });
     return () => {
       unsubscribe();
       runnerRefs.suspendedRef.current = false;
