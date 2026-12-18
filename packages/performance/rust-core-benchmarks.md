@@ -38,9 +38,8 @@ and crate/function code size against the `600,000 B` (`2,000,000 B` for
 `profile:rust`) measures pure native Rust latency and per-operation heap churn
 (`Allocs/op`, `Alloc B/op`, `Peak Live B`).
 
-For browser OPFS-SAHPool head-to-head benchmarking of `/engine-worker.js`
-against [`packages/sqlite-worker`](../sqlite-worker/) across Chromium, Firefox,
-and WebKit, run `bun run perf:engine-worker`
+For browser OPFS-SAHPool benchmarking of `/engine-worker.js` across Chromium,
+Firefox, and WebKit, run `bun run perf:engine-worker`
 ([`benchmarkEngineWorker.ts`](../app-web/scripts/benchmarkEngineWorker.ts));
 its committed baseline lives in
 [`results/engine-worker/cross-browser-baseline.md`](results/engine-worker/cross-browser-baseline.md).
