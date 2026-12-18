@@ -1,5 +1,6 @@
 //! Read commands on a host whose SQLite locks per statement: one transaction
-//! around each command, the same answers, and no transaction left open.
+//! around each command of several statements, the same answers, and no
+//! transaction left open.
 
 use tearleads_client::ports::{PortError, SqlQuery, StoragePort as _};
 use tearleads_proto::Message as _;
@@ -113,7 +114,8 @@ impl Harness {
         std::mem::take(&mut *self.host.statements.borrow_mut())
     }
 
-    /// The four read commands, each as (name, encoded response or error).
+    /// The four read commands, each as (name, encoded response or error,
+    /// statements run).
     fn run_reads(&mut self) -> Vec<(&'static str, RpcResponse, Vec<String>)> {
         let mut out = Vec::new();
         let _ = self.take_statements();
@@ -147,6 +149,17 @@ impl Harness {
     }
 }
 
+/// How many statements each read command runs outside a transaction. One
+/// statement is its own transaction, so `ListDocuments` begins none.
+fn statement_count(name: &str) -> usize {
+    match name {
+        "getContainer" => 4,
+        "listDocuments" => 1,
+        "searchDocuments" => 6,
+        _ => 3,
+    }
+}
+
 fn is_payload(response: &RpcResponse) -> bool {
     matches!(response.result, Some(rpc_response::Result::Payload(_)))
 }
@@ -166,16 +179,22 @@ fn each_read_command_is_one_transaction_with_the_same_answer() -> TestRes {
             "{name} failed: {plain_response:?}"
         );
         assert_eq!(plain_response, grouped_response, "{name} answer changed");
-        assert!(plain_sql.len() >= 3, "{name} ran {plain_sql:?}");
+        assert_eq!(
+            plain_sql.len(),
+            statement_count(name),
+            "{name} ran {plain_sql:?}"
+        );
         assert!(
             plain_sql
                 .iter()
                 .all(|sql| sql.trim_start().starts_with("SELECT")),
             "{name} is not read-only: {plain_sql:?}"
         );
-        let mut expected = vec!["BEGIN".to_owned()];
-        expected.extend(plain_sql.iter().cloned());
-        expected.push("COMMIT".to_owned());
+        let mut expected = plain_sql.clone();
+        if statement_count(name) > 1 {
+            expected.insert(0, "BEGIN".to_owned());
+            expected.push("COMMIT".to_owned());
+        }
         assert_eq!(grouped_sql, &expected, "{name} statements");
     }
     assert!(!h.transaction_is_open());
@@ -196,6 +215,10 @@ fn a_failed_statement_or_commit_still_ends_the_transaction() -> TestRes {
                 continue;
             }
             failed += 1;
+            if statement_count(name) == 1 {
+                assert_eq!(sql.len(), 1, "{name} ran {sql:?}");
+                continue;
+            }
             assert_eq!(sql.first().map(String::as_str), Some("BEGIN"), "{name}");
             assert_eq!(sql.last().map(String::as_str), Some("COMMIT"), "{name}");
         }
@@ -209,7 +232,9 @@ fn a_failed_statement_or_commit_still_ends_the_transaction() -> TestRes {
     for (name, response, sql) in h.run_reads() {
         assert!(is_payload(&response), "{name} failed: {response:?}");
         let tail: Vec<&str> = sql.iter().rev().take(2).map(String::as_str).collect();
-        assert_eq!(tail, ["ROLLBACK", "COMMIT"], "{name}");
+        if statement_count(name) > 1 {
+            assert_eq!(tail, ["ROLLBACK", "COMMIT"], "{name}");
+        }
     }
     h.host.fail_matching.set(None);
     assert!(!h.transaction_is_open());
@@ -229,7 +254,9 @@ fn a_command_inside_an_open_transaction_leaves_it_open() -> TestRes {
 
     for (name, response, sql) in h.run_reads() {
         assert!(is_payload(&response), "{name} failed: {response:?}");
-        assert_eq!(sql.first().map(String::as_str), Some("BEGIN"), "{name}");
+        if statement_count(name) > 1 {
+            assert_eq!(sql.first().map(String::as_str), Some("BEGIN"), "{name}");
+        }
         assert!(
             !sql.iter().any(|s| s == "COMMIT" || s == "ROLLBACK"),
             "{name} ended a transaction it did not begin: {sql:?}"

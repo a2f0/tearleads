@@ -10,6 +10,7 @@ use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+use crate::commands_document_summaries::{EXTRA_META_SQL, decode_extra_meta};
 #[cfg(test)]
 use crate::commands_query_scope::parse_scope_params;
 pub(crate) use crate::commands_query_scope::{
@@ -26,18 +27,19 @@ use crate::commands_search::{
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
 #[derive(Clone)]
-struct DocAvatarMeta {
-    blob_id: Option<String>,
-    storage_key: String,
-    mime_type: Option<String>,
-    byte_length: u64,
+pub(crate) struct DocAvatarMeta {
+    pub(crate) blob_id: Option<String>,
+    pub(crate) storage_key: String,
+    pub(crate) mime_type: Option<String>,
+    pub(crate) byte_length: u64,
 }
 
-struct DocExtraMeta {
-    created_at: Option<String>,
-    effective_access_level: Option<String>,
-    access_state_hash: Option<String>,
-    avatar: Option<DocAvatarMeta>,
+#[derive(Clone, Default)]
+pub(crate) struct DocExtraMeta {
+    pub(crate) created_at: Option<String>,
+    pub(crate) effective_access_level: Option<String>,
+    pub(crate) access_state_hash: Option<String>,
+    pub(crate) avatar: Option<DocAvatarMeta>,
 }
 
 pub(crate) struct ListAllDocumentsCoreInput<'a> {
@@ -55,68 +57,19 @@ fn load_doc_extra_meta<S: StoragePort + ?Sized>(
     local_ids: &[String],
 ) -> Result<StringMap<DocExtraMeta>, (&'static str, String)> {
     let mut map = StringMap::new();
-    if local_ids.is_empty() {
-        return Ok(map);
-    }
     for chunk in local_ids.chunks(200) {
-        let placeholders = sql_placeholders(chunk.len());
-        let bindings: Vec<SqlValue> = chunk.iter().map(|s| SqlValue::Text(s.clone())).collect();
-        let docs_res = storage
+        let res = storage
             .exec(&SqlQuery {
                 sql: format!(
-                    r#"SELECT d.local_id, d.effective_access_level, d.access_state_hash,
-                         (SELECT MIN(h.created_at) FROM "document_history_updates" h
-                          WHERE h.app_kind = 'documents' AND h.local_id = d.local_id) AS created_at
-                       FROM "documents" d
-                       WHERE d.app_kind = 'documents' AND d.local_id IN ({placeholders})"#
+                    "{EXTRA_META_SQL}p.local_id IN ({})",
+                    sql_placeholders(chunk.len())
                 ),
-                bindings: bindings.clone(),
+                bindings: chunk.iter().map(|s| SqlValue::Text(s.clone())).collect(),
             })
             .map_err(crate::cmd_errors::repo_err)?;
-        for row in &docs_res.rows {
+        for row in &res.rows {
             if let Some(lid) = sql_str(row, "local_id") {
-                map.insert(
-                    lid,
-                    DocExtraMeta {
-                        created_at: sql_str(row, "created_at"),
-                        effective_access_level: sql_str(row, "effective_access_level"),
-                        access_state_hash: sql_str(row, "access_state_hash"),
-                        avatar: None,
-                    },
-                );
-            }
-        }
-        let av_res = storage
-            .exec(&SqlQuery {
-                sql: format!(
-                    r#"SELECT av.local_id, ab.blob_id, ab.storage_key, ab.mime_type, ab.byte_length
-                       FROM "document_avatar_projection" av
-                       INNER JOIN "document_attachment_blob_projection" ab
-                         ON ab.local_id = av.local_id AND ab.slot_id = av.slot_id
-                        AND ab.detached_at IS NULL
-                       WHERE av.local_id IN ({placeholders})"#
-                ),
-                bindings,
-            })
-            .map_err(crate::cmd_errors::repo_err)?;
-        for row in &av_res.rows {
-            if let (Some(lid), Some(storage_key)) =
-                (sql_str(row, "local_id"), sql_str(row, "storage_key"))
-            {
-                let avatar = DocAvatarMeta {
-                    blob_id: sql_str(row, "blob_id"),
-                    storage_key,
-                    mime_type: sql_str(row, "mime_type"),
-                    byte_length: sql_u64(row, "byte_length"),
-                };
-                if let Some(entry) = map.get_or_insert_with(&lid, || DocExtraMeta {
-                    created_at: None,
-                    effective_access_level: None,
-                    access_state_hash: None,
-                    avatar: None,
-                }) {
-                    entry.avatar = Some(avatar);
-                }
+                map.insert(lid, decode_extra_meta(row));
             }
         }
     }
@@ -155,6 +108,35 @@ pub(crate) fn encode_rich_document_summaries<S: StoragePort + ?Sized>(
         .collect())
 }
 
+/// Encodes one enriched Protobuf `DocumentSummary`. A document with no
+/// recorded history was created when it was last updated.
+pub(crate) fn document_summary_proto(
+    d: DocumentProjectionRecord,
+    extra: DocExtraMeta,
+) -> tearleads_proto::engine::v1::DocumentSummary {
+    tearleads_proto::engine::v1::DocumentSummary {
+        created_at: extra.created_at.unwrap_or_else(|| d.updated_at.clone()),
+        local_id: d.local_id,
+        document_id: d.document_id,
+        container_id: d.container_id,
+        organization_id: d.organization_id,
+        document_kind: d.document_kind,
+        title: d.title,
+        icon: d.icon,
+        updated_at: d.updated_at,
+        effective_access_level: extra.effective_access_level,
+        access_state_hash: extra.access_state_hash,
+        avatar: extra
+            .avatar
+            .map(|av| tearleads_proto::engine::v1::DocumentAvatarSummary {
+                blob_id: av.blob_id,
+                storage_key: av.storage_key,
+                mime_type: av.mime_type,
+                byte_length: av.byte_length,
+            }),
+    }
+}
+
 /// Encodes enriched Protobuf `DocumentSummary` items.
 #[inline(never)]
 pub(crate) fn encode_rich_document_summaries_proto<S: StoragePort + ?Sized>(
@@ -166,32 +148,10 @@ pub(crate) fn encode_rich_document_summaries_proto<S: StoragePort + ?Sized>(
     Ok(docs
         .iter()
         .map(|d| {
-            let extra = meta.get(&d.local_id);
-            let created_at = extra
-                .and_then(|e| e.created_at.as_deref())
-                .unwrap_or(d.updated_at.as_str())
-                .to_owned();
-            tearleads_proto::engine::v1::DocumentSummary {
-                local_id: d.local_id.clone(),
-                document_id: d.document_id.clone(),
-                container_id: d.container_id.clone(),
-                organization_id: d.organization_id.clone(),
-                document_kind: d.document_kind.clone(),
-                title: d.title.clone(),
-                icon: d.icon.clone(),
-                created_at,
-                updated_at: d.updated_at.clone(),
-                effective_access_level: extra.and_then(|e| e.effective_access_level.clone()),
-                access_state_hash: extra.and_then(|e| e.access_state_hash.clone()),
-                avatar: extra.and_then(|e| e.avatar.as_ref()).map(|av| {
-                    tearleads_proto::engine::v1::DocumentAvatarSummary {
-                        blob_id: av.blob_id.clone(),
-                        storage_key: av.storage_key.clone(),
-                        mime_type: av.mime_type.clone(),
-                        byte_length: av.byte_length,
-                    }
-                }),
-            }
+            document_summary_proto(
+                d.clone(),
+                meta.get(&d.local_id).cloned().unwrap_or_default(),
+            )
         })
         .collect())
 }

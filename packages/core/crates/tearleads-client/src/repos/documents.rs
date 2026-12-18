@@ -12,12 +12,12 @@ pub use super::document_create_targets::{
     clear_document_create_targets, list_document_create_targets, record_document_create_target,
 };
 pub use super::document_projections::{
-    ContactProjectionRecord, DocumentProjectionRecord, delete_contact_projection,
-    delete_document_projection, get_contact_projection, get_document_projection,
-    has_secondary_document_projections, list_contact_projections, list_document_container_links,
-    list_document_projections_in_container, replace_document_container_links,
-    unlink_document_container, update_document_projection_container, upsert_contact_projection,
-    upsert_document_projection,
+    ContactProjectionRecord, DocumentProjectionRecord, decode_document_projection_row,
+    delete_contact_projection, delete_document_projection, get_contact_projection,
+    get_document_projection, has_secondary_document_projections, list_contact_projections,
+    list_document_container_links, list_document_projections_in_container,
+    replace_document_container_links, unlink_document_container,
+    update_document_projection_container, upsert_contact_projection, upsert_document_projection,
 };
 
 /// Terminal refusal code that cannot be overwritten or cleared by retries.

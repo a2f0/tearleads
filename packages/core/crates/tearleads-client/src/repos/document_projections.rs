@@ -413,7 +413,12 @@ pub fn update_document_projection_container<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn decode_document_projection_row(
+/// Decodes the `document_projection` columns of `row`, which may carry
+/// columns of joined tables besides.
+///
+/// # Errors
+/// Returns [`RepoError::CorruptRow`].
+pub fn decode_document_projection_row(
     row: &crate::ports::SqlRow,
 ) -> Result<DocumentProjectionRecord, RepoError> {
     Ok(DocumentProjectionRecord {
