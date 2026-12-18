@@ -10,7 +10,7 @@ use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections, list_pending_attachments,
 };
 use tearleads_client::repos::documents::get_document;
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_engine::editing::{
     ApplySessionEditRequest, DOCUMENTS_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit,
     DocumentSessionSnapshot, OpenDocumentSessionOptions,
@@ -247,8 +247,7 @@ pub(crate) fn apply_session_action_core<H: EngineHostCallbacks>(
             .as_ref()
             .map_or(DOCUMENTS_APP_KIND, |s| s.engine.config().app_kind.as_str());
         let has_durable_work = persisted
-            || list_queued_history_updates(&mut storage, app_kind, local_id)
-                .is_ok_and(|rows| !rows.is_empty())
+            || has_queued_history_updates(&mut storage, app_kind, local_id).unwrap_or(false)
             || snapshot.document_id.as_deref().is_some_and(|doc_id| {
                 has_durable_attachment_work(
                     &mut storage,

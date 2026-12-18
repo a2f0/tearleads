@@ -11,7 +11,7 @@ use std::fmt;
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::history::{DocumentHistoryUpdate, list_queued_history_updates};
+use tearleads_client::repos::history::{DocumentHistoryUpdate, has_queued_history_updates};
 
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
@@ -340,8 +340,7 @@ impl DocumentSyncStepMachine {
             return Ok(());
         }
         let has_queued_local = !self.pull_only
-            && !list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
-                .is_empty();
+            && has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
         if let Some(proj) = deps
             .exec
             .take_prefetched_doc_projection(&self.document_id)

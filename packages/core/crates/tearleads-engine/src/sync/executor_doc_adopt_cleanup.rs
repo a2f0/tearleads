@@ -8,7 +8,7 @@ use tearleads_client::repos::documents::{
     get_document, get_document_projection, list_document_container_links,
     set_document_sync_failure,
 };
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::document_shape::{
@@ -164,7 +164,7 @@ pub(super) fn discard_unedited_discovery_shell<S: StoragePort + ?Sized>(
     };
     if existing_remote.local_id == local_id
         || existing_remote.local_id != document_id
-        || !list_queued_history_updates(storage, app_kind, &existing_remote.local_id)?.is_empty()
+        || has_queued_history_updates(storage, app_kind, &existing_remote.local_id)?
     {
         return Ok(false);
     }

@@ -5,8 +5,8 @@
 use crate::ports::{SqlValue, StoragePort};
 
 pub use super::history_queries::{
-    get_history_checkpoint, list_history_tail_updates, list_history_tail_updates_bounded,
-    list_queued_history_updates,
+    get_history_checkpoint, has_queued_history_updates, list_history_tail_updates,
+    list_history_tail_updates_bounded, list_queued_history_updates,
 };
 use super::history_types::encode_update_state;
 pub use super::history_types::{

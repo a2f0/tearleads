@@ -12,7 +12,7 @@ use tearleads_client::repos::documents::{
     list_document_container_links, replace_document_container_links, unlink_document_container,
     update_document_projection_container, upsert_document,
 };
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::verdicts::get_document_sync_progress;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, is_full_rescan_revalidation,
@@ -220,7 +220,7 @@ fn is_discovered_doc_caught_up<S: StoragePort + ?Sized>(
                     &record.snapshot_end_version,
                     prog.through_version.as_deref(),
                 )
-        }) && list_queued_history_updates(tx, app_kind, &record.local_id)?.is_empty(),
+        }) && !has_queued_history_updates(tx, app_kind, &record.local_id)?,
     )
 }
 

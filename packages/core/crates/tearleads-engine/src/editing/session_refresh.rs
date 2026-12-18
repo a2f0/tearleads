@@ -12,8 +12,8 @@ use tearleads_client::repos::documents::{
     DocumentRecord, get_document, get_document_projection, upsert_document,
 };
 use tearleads_client::repos::history::{
-    append_history_updates, get_history_checkpoint, list_history_tail_updates,
-    list_queued_history_updates,
+    append_history_updates, get_history_checkpoint, has_queued_history_updates,
+    list_history_tail_updates,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroizing;
@@ -163,7 +163,7 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
     } else {
         None
     };
-    let has_queued_updates = !list_queued_history_updates(storage, app_kind, local_id)?.is_empty();
+    let has_queued_updates = has_queued_history_updates(storage, app_kind, local_id)?;
     let birth_settled = has_queued_updates
         || fresh.document_id.is_some()
         || (!next_pending_base.is_empty() && next_pending_base != empty_version_vector());
@@ -341,8 +341,7 @@ pub(super) fn persist_session_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized
         && !input.unsaved_local_edits
         && input.attachment_projections.is_empty()
     {
-        let has_queued =
-            !list_queued_history_updates(storage, input.app_kind, input.local_id)?.is_empty();
+        let has_queued = has_queued_history_updates(storage, input.app_kind, input.local_id)?;
         return Ok(DeltaPersistResult {
             updated_record: None,
             container_id: input.container_id.map(str::to_owned),
@@ -383,8 +382,7 @@ pub(super) fn persist_session_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized
             }
             let (resolved_cid, resolved_org, changes) =
                 materialize_session_delta_in_tx(tx, &fresh, input, icon.as_deref())?;
-            let has_queued =
-                !list_queued_history_updates(tx, &fresh.app_kind, &fresh.local_id)?.is_empty();
+            let has_queued = has_queued_history_updates(tx, &fresh.app_kind, &fresh.local_id)?;
             Ok((fresh, resolved_cid, resolved_org, has_queued, changes))
         })?;
 

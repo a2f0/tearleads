@@ -7,7 +7,7 @@ use tearleads_client::repos::document_discovery::find_document_listing_revalidat
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, list_document_container_links,
 };
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, list_owed_document_lane_containers,
 };
@@ -100,7 +100,7 @@ impl WasmSyncRuntime {
         {
             return false;
         }
-        if !list_queued_history_updates(storage, app_kind, local_id).is_ok_and(|u| u.is_empty()) {
+        if has_queued_history_updates(storage, app_kind, local_id).unwrap_or(true) {
             return false;
         }
         if find_document_listing_revalidation(storage, local_id, document_id)

@@ -16,7 +16,7 @@ use tearleads_client::repos::containers::{
     update_unsynced_container_move_source, upsert_container,
 };
 use tearleads_client::repos::documents::get_document;
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::intent_ops::{
     get_local_intent, settle_quarantined_container_create_cas,
     wake_hydrated_container_creates_in_tx,
@@ -114,7 +114,7 @@ fn is_container_metadata_caught_up<S: StoragePort + ?Sized>(
                     )
                 })
         })
-        && list_queued_history_updates(tx, meta_kind, &item.id)?.is_empty())
+        && !has_queued_history_updates(tx, meta_kind, &item.id)?)
 }
 
 pub(super) struct ParentLanePageApplyOptions<'a> {
