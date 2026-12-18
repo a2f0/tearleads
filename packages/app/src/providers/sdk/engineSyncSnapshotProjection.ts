@@ -97,6 +97,7 @@ interface StructuralLaneTransitions {
   readonly newCompletion: boolean;
   readonly newRequest: boolean;
   readonly newStart: boolean;
+  readonly observedCompletion: boolean;
 }
 
 function resolveStructuralLaneTimestamps(input: {
@@ -113,7 +114,7 @@ function resolveStructuralLaneTimestamps(input: {
   const { now, previous, transitions } = input;
   const lastCompletedAt = resolveLastCompletedAt(
     input.rootListingConfirmedAt,
-    transitions.newCompletion,
+    transitions.observedCompletion,
     input.complete,
     previous?.lastCompletedAt,
     now,
@@ -165,6 +166,23 @@ function resolveStructuralLaneCounts(input: {
   };
 }
 
+function resolveStructuralLaneTransitions(
+  laneStatus: SyncLaneStatus,
+  requested: boolean,
+  running: boolean,
+  previous: SyncLaneSnapshot | undefined,
+): StructuralLaneTransitions {
+  const newCompletion =
+    laneStatus === "complete" && previous?.status !== "complete";
+  const wasActive = Boolean(previous?.running || previous?.requested);
+  return {
+    newCompletion,
+    newRequest: (requested || running) && !wasActive,
+    newStart: running && !previous?.running,
+    observedCompletion: newCompletion && wasActive,
+  };
+}
+
 function buildEngineStructuralLane(
   status: EngineWasmSyncStatus | null,
   previous: SyncLaneSnapshot | undefined,
@@ -198,12 +216,12 @@ function buildEngineStructuralLane(
     requested,
     running,
   });
-  const transitions: StructuralLaneTransitions = {
-    newCompletion: laneStatus === "complete" && previous?.status !== "complete",
-    newRequest:
-      (requested || running) && !previous?.running && !previous?.requested,
-    newStart: running && !previous?.running,
-  };
+  const transitions = resolveStructuralLaneTransitions(
+    laneStatus,
+    requested,
+    running,
+    previous,
+  );
   const timestamps = resolveStructuralLaneTimestamps({
     complete,
     lastError,
@@ -325,14 +343,19 @@ export function projectEngineSyncSnapshot(
     status === null ? 0 : countBackgroundHttpInFlight(status);
   const docEntries = status?.pendingDocumentSyncs ?? [];
   const blobEntries = status?.pendingAttachmentSyncs ?? [];
+  const nonDiscoveryBackgroundHttp = Math.max(
+    0,
+    backgroundHttpCount - (status?.discoveryHttpInFlight === true ? 1 : 0),
+  );
   const canRunPendingLane =
     active &&
     status.authenticated &&
     !signInRequired &&
     status.credentialsInstalled &&
-    backgroundHttpCount > 0;
+    nonDiscoveryBackgroundHttp > 0;
   const docLaneRunning = canRunPendingLane && docEntries.length > 0;
-  const blobLaneRunning = canRunPendingLane && blobEntries.length > 0;
+  const blobLaneRunning =
+    canRunPendingLane && !docLaneRunning && blobEntries.length > 0;
   const inFlightDocOrBlobCount =
     (docLaneRunning ? 1 : 0) + (blobLaneRunning ? 1 : 0);
   const structuralHttpInFlight = Boolean(

@@ -243,6 +243,16 @@ test("an unreachable server shows as sync still working, without an error or a b
 });
 
 test("structural runCount increments only on completion and timestamps update on new runs", () => {
+  // Initial hydration into an already-complete state preserves earlier rootListingConfirmedAt.
+  const hydrated = projectEngineSyncSnapshot(
+    createReadyEngineSyncStatus({
+      rootListingConfirmedAt: "2026-12-18T11:55:00.000Z",
+    }),
+    projectEngineSyncSnapshot(null, null, "2026-12-18T12:00:00.000Z"),
+    "2026-12-18T12:00:00.500Z",
+  );
+  expect(hydrated.lanes[0]?.lastCompletedAt).toBe("2026-12-18T11:55:00.000Z");
+
   const s1 = projectEngineSyncSnapshot(
     createReadyEngineSyncStatus({ rootRefreshInProgress: true }),
     null,
