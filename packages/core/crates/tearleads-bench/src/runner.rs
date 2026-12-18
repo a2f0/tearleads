@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::alloc_tracker::AllocationStats;
 use crate::bench_case::{BenchCase, BenchCaseMeta, BenchSuiteGroup};
 
 /// Parsed CLI options for `tearleads-bench`.
@@ -122,15 +123,21 @@ fn matches_filter(suite: &str, id: &str, filter: Option<&str>) -> bool {
     filter.is_none_or(|needle| id.contains(needle) || suite.contains(needle))
 }
 
-fn measure_case(case: &mut BenchCase, samples: usize) -> Result<BenchResult, String> {
-    // Warm up caches and verify the operation succeeds before timing.
-    let warmup_iters = case.iterations.min(5);
-    for _ in 0..warmup_iters {
+/// Warms caches up and checks the operation succeeds, then measures the heap
+/// churn of one operation while timing is off.
+///
+/// Both run modes warm up the same number of iterations, so a case whose
+/// allocations depend on how much it has already written reports the same
+/// `Allocs/op` and `Peak Live B` under `--samples` and `--duration-ms`.
+fn warm_up_and_count_allocations(case: &mut BenchCase) -> Result<AllocationStats, String> {
+    for _ in 0..case.iterations.min(5) {
         case.run_once()?;
     }
+    case.run_once_counting_allocations()
+}
 
-    // Measure heap churn for a single clean operation while timing is off.
-    let alloc = case.run_once_counting_allocations()?;
+fn measure_case(case: &mut BenchCase, samples: usize) -> Result<BenchResult, String> {
+    let alloc = warm_up_and_count_allocations(case)?;
 
     let mut per_op_ns = Vec::with_capacity(samples);
     for _ in 0..samples {
@@ -158,8 +165,7 @@ fn measure_case(case: &mut BenchCase, samples: usize) -> Result<BenchResult, Str
 }
 
 fn run_duration_loop(case: &mut BenchCase, duration_ms: u64) -> Result<BenchResult, String> {
-    case.run_once()?;
-    let alloc = case.run_once_counting_allocations()?;
+    let alloc = warm_up_and_count_allocations(case)?;
 
     let deadline = Instant::now() + Duration::from_millis(duration_ms);
     let mut elapsed_ns: u128 = 0;
@@ -333,7 +339,42 @@ pub(crate) fn execute_groups(groups: &[BenchSuiteGroup], opts: &CliOptions) -> R
 
 #[cfg(test)]
 mod tests {
+    use std::hint::black_box;
+
     use super::*;
+    use crate::bench_case::PhasedOp;
+
+    /// Allocates one more buffer on every call, like a case whose cost grows
+    /// with the history it has written.
+    struct Growing(usize);
+
+    impl PhasedOp for Growing {
+        fn prepare(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn run(&mut self) -> Result<(), String> {
+            self.0 += 1;
+            let buffers: Vec<Vec<u8>> = (0..self.0).map(|_| vec![0_u8; 16]).collect();
+            black_box(buffers);
+            Ok(())
+        }
+
+        fn verify(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn both_run_modes_count_allocations_at_the_same_iteration() {
+        let growing = || BenchCase::phased("test.growing", "test", 8, Growing(0));
+        let sampled = measure_case(&mut growing(), 1).unwrap();
+        let looped = run_duration_loop(&mut growing(), 1).unwrap();
+        // The sixth call: six buffers and the vector holding them.
+        assert_eq!(sampled.allocs_per_op, 7);
+        assert_eq!(looped.allocs_per_op, sampled.allocs_per_op);
+        assert_eq!(looped.peak_live_bytes, sampled.peak_live_bytes);
+    }
 
     #[test]
     fn parses_cli_flags_and_rejects_invalid_input() {

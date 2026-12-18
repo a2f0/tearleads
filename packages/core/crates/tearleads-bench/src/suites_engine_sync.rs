@@ -66,10 +66,12 @@ fn committed_updates(cluster: &SimCluster) -> Result<usize, String> {
 /// success, so a tick spent on another lane is never timed as a sync.
 fn step_document_lane(device: &mut SimDevice) -> Result<(), String> {
     let report = sim("sync step", device.step())?;
+    // A document lane's key is `doc:<id>`; `blob:<id>` is its attachment lane.
     let ran_document_lane = report
         .executed_lane_key
         .as_deref()
-        .is_some_and(|key| key.contains(SIM_DOC_ID));
+        .and_then(|key| key.strip_prefix("doc:"))
+        == Some(SIM_DOC_ID);
     if ran_document_lane && report.lane_succeeded == Some(true) {
         return Ok(());
     }

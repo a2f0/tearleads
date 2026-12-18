@@ -164,9 +164,10 @@ fn note_session() -> Result<NativeEngine, String> {
 /// A note session that has already committed [`DEEP_HISTORY_EDITS`] keystrokes.
 fn deep_note_session() -> Result<NativeEngine, String> {
     let engine = note_session()?;
+    let base_len = note_len();
     for typed in 0..DEEP_HISTORY_EDITS {
         let committed = engine.call_raw(&keystroke(
-            note_len() + typed,
+            base_len + typed,
             pb::DocumentSessionCommitMode::Immediate,
         ))?;
         expect_payload(&committed)?;
@@ -176,14 +177,15 @@ fn deep_note_session() -> Result<NativeEngine, String> {
 
 fn push_open_session(cases: &mut Vec<BenchCase>) {
     let open = encode_envelope(method::OPEN_SESSION, &open_request(NOTE_ID));
+    let base_len = note_len();
     cases.push(MutatingCall::case(
         "engine.edit.open-session",
         50,
         note_workspace,
         move |_, _| Ok(open.clone()),
-        |engine, _, opened: pb::OpenDocumentSessionResponse| {
+        move |engine, _, opened: pb::OpenDocumentSessionResponse| {
             let snapshot = opened.snapshot.ok_or("the open returned no snapshot")?;
-            if u64::try_from(snapshot.text.len()).ok() != Some(note_len()) {
+            if u64::try_from(snapshot.text.len()).ok() != Some(base_len) {
                 return Err(format!("opened {} bytes of text", snapshot.text.len()));
             }
             let closed: pb::CloseDocumentSessionResponse = engine.call(
