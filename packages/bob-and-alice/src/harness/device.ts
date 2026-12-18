@@ -14,8 +14,6 @@ import {
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
 import {
-  type BunExecSql,
-  createBunExecSql,
   createDeviceStorage,
   createEngineBackedBlobStore,
   type EngineDeviceStorage,
@@ -45,8 +43,10 @@ export type { LoggedError };
 export type DeviceKeys = Parameters<Tearleads["identity"]["setKeyPairs"]>[0];
 
 /**
- * One installed client backed by the real Rust WASM `EngineClient` over an
- * isolated `bun:sqlite` database and `@tearleads/client-sdk/engine-workflows`.
+ * One installed client backed by the real Rust `EngineClient` on
+ * `tearleads-native`, over an encrypted SQLite file and blob directory of
+ * its own, and `@tearleads/client-sdk/engine-workflows`. A scenario file
+ * that calls `keepWasmEngineHost` runs its devices on the WASM host instead.
  * Apart from `forgeQueuedUpdateSpans`, `relayQueuedUpdate`, and
  * `queuedDocumentUpdates`, nothing reaches past the public engine surface.
  */
@@ -54,7 +54,6 @@ export class Device {
   private deviceFirstHandle: DeviceFirstContainerContents | null = null;
   private treeStore: ContainerContentsStore | null = null;
   private readonly unsubscribeRuntime: () => void;
-  private readonly execSql: BunExecSql;
   private retired = false;
 
   private constructor(
@@ -65,7 +64,6 @@ export class Device {
     private readonly origin: string,
     private readonly keys: DeviceKeys | null,
   ) {
-    this.execSql = createBunExecSql(storage.db);
     this.unsubscribeRuntime = sdk.runtime.subscribe(() => {
       if (this.retired) return;
       if (!this.deviceFirstHandle && !this.treeStore) return;
@@ -161,7 +159,7 @@ export class Device {
       await engine?.close().catch(() => undefined);
       if (!existing) {
         storage.transport.dispose();
-        storage.db.close();
+        storage.destroy();
       }
       throw error;
     }
@@ -176,13 +174,13 @@ export class Device {
   get errors(): readonly LoggedError[] {
     return [
       ...this.storage.errors,
-      ...readVoidedUpdateErrorsFromDb(this.storage.db),
+      ...readVoidedUpdateErrorsFromDb(this.storage.sql),
     ];
   }
   get incidents(): readonly unknown[] {
     return [
       ...this.storage.incidents,
-      ...readSecurityIncidentsFromDb(this.storage.db),
+      ...readSecurityIncidentsFromDb(this.storage.sql),
     ];
   }
 
@@ -211,9 +209,10 @@ export class Device {
   }
 
   /**
-   * Reopens the same SQLite database, blobs, keys, and pins. Callers must first
-   * settle in-flight work, or force offline and wait for held syncs to stop.
-   * A failed restart closes storage and is fatal to the scenario.
+   * Closes the engine and reopens it over the same SQLite database, blobs,
+   * keys, and pins. Callers must first settle in-flight work, or force offline
+   * and wait for held syncs to stop. A failed restart destroys storage and is
+   * fatal to the scenario.
    */
   async restart(online = true): Promise<Device> {
     if (this.retired) throw new Error(`${this.label} is already retired`);
@@ -257,7 +256,7 @@ export class Device {
       next?.sdk.dispose();
       await next?.engine.close().catch(() => undefined);
       this.storage.transport.dispose();
-      this.storage.db.close();
+      this.storage.destroy();
       throw error;
     }
   }
@@ -275,7 +274,7 @@ export class Device {
         : null;
     const hadEncryptionKeys =
       readUserEncryptionSecretKeysFromDb(
-        this.storage.db,
+        this.storage.sql,
         snapshot.userId,
         this.origin,
       ).length > 0;
@@ -327,7 +326,7 @@ export class Device {
       next?.sdk.dispose();
       await next?.engine.close().catch(() => undefined);
       this.storage.transport.dispose();
-      this.storage.db.close();
+      this.storage.destroy();
       throw error;
     }
   }
@@ -426,8 +425,8 @@ export class Device {
     },
     appKind: "container-metadata" | "documents" = "documents",
   ): Promise<number> {
-    const forgedRows = await forgeQueuedUpdateSpansInDb(
-      this.execSql,
+    const forgedRows = forgeQueuedUpdateSpansInDb(
+      this.storage.sql,
       forge,
       appKind,
     );
@@ -442,7 +441,7 @@ export class Device {
    * next sync would send. Reads only.
    */
   queuedDocumentUpdates(documentId: string): Promise<QueuedDocumentUpdate[]> {
-    return readQueuedDocumentUpdates(this.execSql, documentId);
+    return readQueuedDocumentUpdates(this.storage.sql, documentId);
   }
 
   /**
@@ -454,7 +453,7 @@ export class Device {
     documentId: string,
     update: QueuedDocumentUpdate,
   ): Promise<void> {
-    return queueRelayedDocumentUpdate(this.execSql, documentId, update);
+    return queueRelayedDocumentUpdate(this.storage.sql, documentId, update);
   }
 
   /** Waits until every queued local write and sync pass has settled. */
@@ -466,7 +465,7 @@ export class Device {
 
   /** Document sync lanes whose last run recorded a failure message. */
   failedLanes(): { key: string; lastError: string | null }[] {
-    return readFailedDocumentLanesFromDb(this.storage.db);
+    return readFailedDocumentLanesFromDb(this.storage.sql);
   }
 
   /** An error naming `what` failed, with what this device logged meanwhile. */
@@ -485,8 +484,10 @@ export class Device {
     this.retired = true;
     this.unsubscribeRuntime();
     this.sdk.dispose();
-    void this.engine.close().catch(() => undefined);
+    // The engine keeps its files open until its queued work has drained.
+    const closing = this.engine.close().catch(() => undefined);
     this.storage.transport.dispose();
-    this.storage.db.close();
+    this.storage.close();
+    void closing.then(() => this.storage.destroy()).catch(() => undefined);
   }
 }

@@ -1,25 +1,20 @@
-import type { Database } from "bun:sqlite";
 import type {
   SecurityIncident,
   SecurityIncidentObjectKind,
   Tearleads,
 } from "@tearleads/client-sdk";
 import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
-import type { EngineWasmSqliteDatabase } from "@tearleads/core/engine-wasm";
 import {
   deriveUserEncryptionKeyPair,
   type KeyingVerificationCode,
 } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
-import type { LoggedError } from "./engineDeviceTypes";
-
-type SqliteBinding = string | number | bigint | Uint8Array | null;
-
-export type BunExecSql = (
-  sql: string,
-  bind?: ReadonlyArray<unknown>,
-  options?: { readonly rowMode?: "array" | "object" },
-) => Promise<Record<string, unknown>[]>;
+import {
+  type DeviceSql,
+  type DeviceSqlBinding,
+  DeviceStorageClosedError,
+  type LoggedError,
+} from "./engineDeviceTypes";
 
 export interface EnrolledDeviceCrypto {
   readonly artifactSigner: ReturnType<
@@ -69,72 +64,22 @@ function toObjectKind(value: string): SecurityIncidentObjectKind {
   return "unknown";
 }
 
-function toSqliteBindings(
-  bind?: ReadonlyArray<unknown>,
-): ReadonlyArray<SqliteBinding> {
-  if (!bind) return [];
-  return bind.map((value) => {
-    if (
-      value === null ||
-      typeof value === "string" ||
-      typeof value === "number" ||
-      typeof value === "bigint" ||
-      value instanceof Uint8Array
-    ) {
-      return value;
-    }
-    if (typeof value === "boolean") {
-      return value ? 1 : 0;
-    }
-    return value === undefined ? null : String(value);
-  });
-}
-
-export function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
-  const counts = { last: 0, total: 0 };
-  return {
-    changes: (total) => (total ? counts.total : counts.last),
-    exec(sql, options) {
-      const statement = db.query(sql);
-      const bindings = toSqliteBindings(options?.bind);
-      if (statement.columnNames.length === 0) {
-        counts.last = Number(statement.run(...bindings).changes);
-        counts.total += counts.last;
-        return;
-      }
-      counts.last = 0;
-      options?.columnNames?.push(...statement.columnNames);
-      const outputRows = options?.resultRows;
-      if (!outputRows) return;
-      for (const tuple of statement.values(...bindings)) {
-        if (Array.isArray(tuple)) {
-          outputRows.push(tuple);
-        }
-      }
-    },
-  };
-}
-
-export function createBunExecSql(db: Database): BunExecSql {
-  return async (sql, bind) => {
-    const statement = db.query(sql);
-    const bindings = toSqliteBindings(bind);
-    if (statement.columnNames.length === 0) {
-      statement.run(...bindings);
-      return [];
-    }
-    const rows: Record<string, unknown>[] = [];
-    for (const raw of statement.all(...bindings)) {
-      if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
-        const record: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(raw)) {
-          record[key] = value;
-        }
-        rows.push(record);
-      }
-    }
-    return rows;
-  };
+/**
+ * Rows the harness reads from a device's own database. A device whose
+ * storage is closed holds none to show. Any other failure is thrown: a read
+ * that failed must not pass for a device that recorded nothing.
+ */
+export function readDeviceRows(
+  sql: DeviceSql,
+  statement: string,
+  bind?: ReadonlyArray<DeviceSqlBinding>,
+): Record<string, unknown>[] {
+  try {
+    return sql.all(statement, bind);
+  } catch (error) {
+    if (error instanceof DeviceStorageClosedError) return [];
+    throw error;
+  }
 }
 
 function decodeEnrolledKeyEpochSecrets(rawSecrets: unknown): Uint8Array[] {
@@ -188,7 +133,7 @@ function decodeEnrolledArtifactSigner(
 }
 
 export function readEnrolledDeviceCryptoFromDb(
-  db: Database,
+  sql: DeviceSql,
   userId: string | null,
   origin: string,
 ): EnrolledDeviceCrypto {
@@ -198,18 +143,12 @@ export function readEnrolledDeviceCryptoFromDb(
   };
   if (!userId) return empty;
   const trustDomain = resolveCanonicalApiOrigin(origin) ?? origin;
-  let row: unknown;
-  try {
-    row = db
-      .query(
-        'SELECT "status", "device_id", "signing_public_key", "signing_private_key", "key_epoch_secrets", "chain_state_hash" FROM "user_device_enrollments" WHERE "identity_trust_domain" = ? AND "user_id" = ?',
-      )
-      .get(trustDomain, userId);
-  } catch {
-    return empty;
-  }
-  if (typeof row !== "object" || row === null) return empty;
-  if (Reflect.get(row, "status") !== "enrolled") return empty;
+  const [row] = readDeviceRows(
+    sql,
+    'SELECT "status", "device_id", "signing_public_key", "signing_private_key", "key_epoch_secrets", "chain_state_hash" FROM "user_device_enrollments" WHERE "identity_trust_domain" = ? AND "user_id" = ?',
+    [trustDomain, userId],
+  );
+  if (!row || Reflect.get(row, "status") !== "enrolled") return empty;
   return {
     artifactSigner: decodeEnrolledArtifactSigner(row),
     userEncryptionSecretKeys: decodeEnrolledKeyEpochSecrets(
@@ -219,25 +158,19 @@ export function readEnrolledDeviceCryptoFromDb(
 }
 
 export function readUserEncryptionSecretKeysFromDb(
-  db: Database,
+  sql: DeviceSql,
   userId: string | null,
   origin: string,
 ): Uint8Array[] {
-  return readEnrolledDeviceCryptoFromDb(db, userId, origin)
+  return readEnrolledDeviceCryptoFromDb(sql, userId, origin)
     .userEncryptionSecretKeys;
 }
 
-export function readVoidedUpdateErrorsFromDb(db: Database): LoggedError[] {
-  let rows: unknown[];
-  try {
-    rows = db
-      .query(
-        'SELECT "app_kind", "local_id", "document_id", "update_id", "stage", "message" FROM "document_void_updates" ORDER BY "voided_at", "rowid"',
-      )
-      .all();
-  } catch {
-    return [];
-  }
+export function readVoidedUpdateErrorsFromDb(sql: DeviceSql): LoggedError[] {
+  const rows = readDeviceRows(
+    sql,
+    'SELECT "app_kind", "local_id", "document_id", "update_id", "stage", "message" FROM "document_void_updates" ORDER BY "voided_at", "rowid"',
+  );
   return rows.map((row) => ({
     cause: row,
     message: "Documents: sync update voided",
@@ -304,17 +237,13 @@ function parseSecurityIncidentRow(row: unknown): SecurityIncident | null {
   };
 }
 
-export function readSecurityIncidentsFromDb(db: Database): SecurityIncident[] {
-  let rows: unknown[];
-  try {
-    rows = db
-      .query(
-        'SELECT "id", "trust_domain", "code", "operation", "object_kind", "object_id", "organization_id", "evidence_hashes", "detected_at", "last_detected_at", "occurrence_count" FROM "security_incidents" ORDER BY "detected_at", "rowid"',
-      )
-      .all();
-  } catch {
-    return [];
-  }
+export function readSecurityIncidentsFromDb(
+  sql: DeviceSql,
+): SecurityIncident[] {
+  const rows = readDeviceRows(
+    sql,
+    'SELECT "id", "trust_domain", "code", "operation", "object_kind", "object_id", "organization_id", "evidence_hashes", "detected_at", "last_detected_at", "occurrence_count" FROM "security_incidents" ORDER BY "detected_at", "rowid"',
+  );
   const incidents: SecurityIncident[] = [];
   for (const row of rows) {
     const parsed = parseSecurityIncidentRow(row);
@@ -332,16 +261,16 @@ export interface ForgedQueuedUpdateRow {
   readonly updateId: string;
 }
 
-export async function forgeQueuedUpdateSpansInDb(
-  execSql: BunExecSql,
+export function forgeQueuedUpdateSpansInDb(
+  sql: DeviceSql,
   forge: (span: { start: string; end: string }) => {
     start: string;
     end: string;
   },
   appKind: "container-metadata" | "documents",
-): Promise<ForgedQueuedUpdateRow[]> {
-  const rows = (
-    await execSql(
+): ForgedQueuedUpdateRow[] {
+  const rows = sql
+    .all(
       `SELECT id, local_id AS localId, update_id AS updateId,
               update_data AS updateData,
               partial_start_version_vector AS start,
@@ -350,20 +279,20 @@ export async function forgeQueuedUpdateSpansInDb(
         WHERE app_kind = ? AND update_id IS NOT NULL`,
       [appKind],
     )
-  ).flatMap(({ end, id, localId, start, updateData, updateId }) =>
-    typeof end === "string" &&
-    typeof id === "string" &&
-    typeof localId === "string" &&
-    typeof start === "string" &&
-    typeof updateData === "string" &&
-    typeof updateId === "string"
-      ? [{ end, id, localId, start, updateData, updateId }]
-      : [],
-  );
+    .flatMap(({ end, id, localId, start, updateData, updateId }) =>
+      typeof end === "string" &&
+      typeof id === "string" &&
+      typeof localId === "string" &&
+      typeof start === "string" &&
+      typeof updateData === "string" &&
+      typeof updateId === "string"
+        ? [{ end, id, localId, start, updateData, updateId }]
+        : [],
+    );
   const forgedRows: ForgedQueuedUpdateRow[] = [];
   for (const row of rows) {
     const forged = forge({ end: row.end, start: row.start });
-    await execSql(
+    sql.run(
       `UPDATE document_history_updates
           SET partial_start_version_vector = ?, partial_end_version_vector = ?
         WHERE id = ?`,
@@ -382,23 +311,17 @@ export async function forgeQueuedUpdateSpansInDb(
 }
 
 export function readFailedDocumentLanesFromDb(
-  db: Database,
+  sql: DeviceSql,
 ): { key: string; lastError: string | null }[] {
-  let rows: unknown[];
-  try {
-    rows = db
-      .query(
-        `SELECT "local_id", "sync_failure_message"
-           FROM "documents"
-          WHERE "app_kind" = 'documents'
-            AND "sync_failure_message" IS NOT NULL
-            AND ("sync_failure_code" IS NULL OR "sync_failure_code" NOT IN ('write_access_denied', 'foreign_document_create', 'document_remotely_purged', 'payload_too_large'))
-          ORDER BY "local_id"`,
-      )
-      .all();
-  } catch {
-    return [];
-  }
+  const rows = readDeviceRows(
+    sql,
+    `SELECT "local_id", "sync_failure_message"
+       FROM "documents"
+      WHERE "app_kind" = 'documents'
+        AND "sync_failure_message" IS NOT NULL
+        AND ("sync_failure_code" IS NULL OR "sync_failure_code" NOT IN ('write_access_denied', 'foreign_document_create', 'document_remotely_purged', 'payload_too_large'))
+      ORDER BY "local_id"`,
+  );
   const lanes: { key: string; lastError: string | null }[] = [];
   for (const row of rows) {
     if (typeof row !== "object" || row === null) continue;

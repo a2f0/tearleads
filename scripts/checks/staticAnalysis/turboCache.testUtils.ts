@@ -15,7 +15,9 @@ export function cacheFixture() {
     if (existsSync(join(root, workspace, "turbo.json")))
       copy(`${workspace}/turbo.json`);
   }
-  repo.write(".gitignore", "node_modules/\n.turbo/\n.screenshots\n");
+  // `pkg/` is ignored as in the repository, so @tearleads/core's built engine
+  // reaches a hash only where a task names it as an input.
+  repo.write(".gitignore", "node_modules/\n.turbo/\n.screenshots\npkg/\n");
   repo.commit();
 
   const hashes = (env: Record<string, string> = {}) => {

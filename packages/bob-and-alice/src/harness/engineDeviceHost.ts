@@ -1,6 +1,3 @@
-import { Database } from "bun:sqlite";
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import {
   type BlobByteSource,
   type BlobBytes,
@@ -11,12 +8,7 @@ import {
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
-import type { EngineWasmBlobStore } from "@tearleads/core/engine-wasm";
-import { createEngineWasmHost } from "@tearleads/core/engine-wasm";
-import {
-  createBunSqliteAdapter,
-  readEnrolledDeviceCryptoFromDb,
-} from "./engineDeviceDb";
+import { readEnrolledDeviceCryptoFromDb } from "./engineDeviceDb";
 import {
   flushEngineSyncControl,
   setEngineSyncOnline,
@@ -27,16 +19,12 @@ import {
 } from "./engineDeviceSyncControl";
 import type { EngineDeviceStorage } from "./engineDeviceTypes";
 import {
-  createForgeryInterceptorState,
   maybeForgeSyncRequestBody,
   recordGroupPolicyResponseForForgery,
   recordProjectionResponseForForgery,
 } from "./forgeOutgoingUpdate";
-import type { DeviceTransport } from "./transport";
 
 export {
-  type BunExecSql,
-  createBunExecSql,
   forgeQueuedUpdateSpansInDb,
   readEnrolledDeviceCryptoFromDb,
   readFailedDocumentLanesFromDb,
@@ -44,6 +32,7 @@ export {
   readUserEncryptionSecretKeysFromDb,
   readVoidedUpdateErrorsFromDb,
 } from "./engineDeviceDb";
+export { createDeviceStorage } from "./engineDeviceStorage";
 export type { EngineDeviceStorage } from "./engineDeviceTypes";
 export {
   flushEngineSyncControl,
@@ -53,20 +42,6 @@ export {
   waitForDiscoveryQuiet,
   waitForEngineIdle,
 };
-
-const ENGINE_WASM_PATH = fileURLToPath(
-  import.meta.resolve("@tearleads/core/pkg/engine/tearleads_engine_wasm.wasm"),
-);
-
-let cachedWasmModule: WebAssembly.Module | null = null;
-
-async function loadEngineWasmModule(): Promise<WebAssembly.Module> {
-  if (!cachedWasmModule) {
-    const bytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
-    cachedWasmModule = new WebAssembly.Module(bytes);
-  }
-  return cachedWasmModule;
-}
 
 function toArrayBufferBytes(bytes: Uint8Array): BlobBytes {
   const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
@@ -152,38 +127,6 @@ export function createEngineBackedBlobStore(client: EngineClient): BlobStore {
   };
 }
 
-export function createDeviceStorage(
-  origin: string,
-  label: string,
-  createTransport: (upstream: string) => DeviceTransport,
-): EngineDeviceStorage {
-  return {
-    blobKey: crypto.getRandomValues(new Uint8Array(32)),
-    blobs: new Map(),
-    databaseId: `${label}-${crypto.randomUUID()}`,
-    db: new Database(":memory:"),
-    errors: [],
-    forgery: createForgeryInterceptorState(),
-    incidents: [],
-    runtimePeerSeed: crypto.randomUUID(),
-    transport: createTransport(origin),
-  };
-}
-
-function createMemoryEngineBlobStore(
-  blobs: Map<string, Uint8Array>,
-): EngineWasmBlobStore {
-  return {
-    deleteBlob: (key) => {
-      blobs.delete(key);
-    },
-    readBlob: (key) => blobs.get(key) ?? null,
-    writeBlob: (key, bytes) => {
-      blobs.set(key, bytes.slice());
-    },
-  };
-}
-
 function rewriteOriginUrl(
   input: string | URL | Request,
   fromOrigin: string,
@@ -248,7 +191,7 @@ async function applyForgeryIfConfigured(input: {
   const decoded = readBodyText(init?.body);
   if (!decoded) return init;
   const dbCrypto = readEnrolledDeviceCryptoFromDb(
-    storage.db,
+    storage.sql,
     shell.session.userId,
     canonicalOrigin,
   );
@@ -345,17 +288,7 @@ export async function openDeviceEngineClient(
   origin: string,
   online: boolean,
 ): Promise<EngineClient> {
-  const wasmModule = await loadEngineWasmModule();
-  const host = createEngineWasmHost({
-    blobEncryption: {
-      key: storage.blobKey,
-      namespace: storage.databaseId,
-    },
-    blobs: createMemoryEngineBlobStore(storage.blobs),
-    database: createBunSqliteAdapter(storage.db),
-    runtimePeerSeed: storage.runtimePeerSeed,
-    wasmModule,
-  });
+  const host = await storage.openEngineHost();
   const canonicalOrigin = resolveCanonicalApiOrigin(origin) ?? origin;
   const proxyOrigin =
     resolveCanonicalApiOrigin(storage.transport.origin) ??
@@ -376,7 +309,13 @@ export async function openDeviceEngineClient(
   const client = createEngineClient(transport);
   clientRef = client;
   wireSyncErrorRecording(client, storage);
-  await client.dispatch({ method: "migrateSchema" });
+  try {
+    await client.dispatch({ method: "migrateSchema" });
+  } catch (error) {
+    // A native host keeps its database file open until it is closed.
+    await client.close().catch(() => undefined);
+    throw error;
+  }
   if (!online) {
     await client
       .dispatch({ method: "syncSetOnline", online: false })

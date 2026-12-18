@@ -135,7 +135,7 @@
     "packages/app/src/tray-apps/sync-status": 358,
     "packages/app/test/helpers": 293,
     "packages/app/test/helpers/dual-pane": 221,
-    "packages/bob-and-alice/src/harness": 336,
+    "packages/bob-and-alice/src/harness": 320,
     "packages/bob-and-alice/src/scenarios": 1581,
     "packages/chaos-monkey/src/harness": 116,
     "packages/chaos-monkey/src/scenarios": 207,

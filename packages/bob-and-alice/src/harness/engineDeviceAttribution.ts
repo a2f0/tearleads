@@ -24,6 +24,7 @@ import type {
   DocumentEditAttributionResponse,
   DocumentEditAttributionSegmentResponse,
 } from "@tearleads/validators/response";
+import { readDeviceRows } from "./engineDeviceDb";
 import type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
 
 const MAX_COMPACT_SEGMENTS = 2_000;
@@ -38,16 +39,11 @@ export function readFinalVoidUpdateIds(
   documentId: string,
 ): Set<string> {
   const voids = new Set<string>();
-  let rows: unknown[];
-  try {
-    rows = deps.storage.db
-      .query(
-        'SELECT "update_id", "stage", "attempts" FROM "document_void_updates" WHERE "app_kind" = \'documents\' AND "document_id" = ?',
-      )
-      .all(documentId);
-  } catch {
-    return voids;
-  }
+  const rows = readDeviceRows(
+    deps.storage.sql,
+    'SELECT "update_id", "stage", "attempts" FROM "document_void_updates" WHERE "app_kind" = \'documents\' AND "document_id" = ?',
+    [documentId],
+  );
   for (const row of rows) {
     if (typeof row !== "object" || row === null) continue;
     const updateId = Reflect.get(row, "update_id");

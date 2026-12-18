@@ -1,6 +1,10 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
+import {
+  engineHostForNewDevices,
+  keepWasmEngineHost,
+} from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { documentWrite } from "../harness/transport";
 import {
@@ -8,6 +12,12 @@ import {
   mergeVersionVectors,
 } from "../harness/versionVectors";
 import { type SharedDocument, type User, World } from "../harness/world";
+
+// The scenario moves the clock two minutes on with `setSystemTime` and
+// checks what the engine then dates. The WASM host reads `Date.now()`;
+// `tearleads-native` reads the operating system's clock, which Bun's test
+// clock does not move, so on native the dated change would not move either.
+keepWasmEngineHost("setSystemTime must move the engine's clock");
 
 let world: World | null = null;
 afterEach(() => {
@@ -151,6 +161,7 @@ async function forgeSpanOnPeer(input: {
 // here comes from the same user's other device: each device writes on its
 // own peer, and ownership is per user.
 test("a reader credits no void update with another writer's later edit", async () => {
+  expect(engineHostForNewDevices()).toBe("wasm");
   world = await World.create();
   const alice = await world.register("alice");
   const bob = await world.register("bob");

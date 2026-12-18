@@ -3,8 +3,13 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "description": "Scenarios boot the API in-process from its source through @tearleads/api/test-runtime, so an API change must miss this cache.",
-      "dependsOn": ["$TURBO_EXTENDS$", "@tearleads/api#runtime-sources"]
+      "description": "Scenarios boot the API in-process from its source through @tearleads/api/test-runtime, so an API change must miss this cache. Each device loads the engine that @tearleads/core builds into its gitignored pkg directory: the native library, named by operating system, and the WASM module a scenario file can opt into.",
+      "dependsOn": ["$TURBO_EXTENDS$", "@tearleads/api#runtime-sources"],
+      "inputs": [
+        "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/packages/core/pkg/native/*",
+        "$TURBO_ROOT$/packages/core/pkg/engine/tearleads_engine_wasm.wasm"
+      ]
     }
   }
 }

@@ -113,6 +113,19 @@ test.each([
     ["@tearleads/bob-and-alice#test"],
     ["@tearleads/chaos-monkey#test", "@tearleads/api#test", "app#test"],
   ],
+  // The scenario suites load the engine @tearleads/core builds into its
+  // ignored pkg directory: a native library named by operating system, and
+  // the WASM module a scenario file can opt into.
+  ...[
+    "packages/core/pkg/native/libtearleads_native.so",
+    "packages/core/pkg/native/libtearleads_native.dylib",
+    "packages/core/pkg/native/tearleads_native.dll",
+    "packages/core/pkg/engine/tearleads_engine_wasm.wasm",
+  ].map((path): [string, string[], string[]] => [
+    path,
+    ["@tearleads/bob-and-alice#test", "@tearleads/chaos-monkey#test"],
+    ["@tearleads/core#build", "@tearleads/api#test", postgres, models],
+  ]),
   // Tests are no build or runtime input: dependents keep their passes, while
   // lanes that run the package's own test files still miss.
   [

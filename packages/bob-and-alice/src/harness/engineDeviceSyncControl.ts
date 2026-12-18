@@ -78,7 +78,7 @@ async function resolveEnrichedSyncSigner(
     enrolledRes.enrollment?.status === "enrolled"
       ? enrolledRes.enrollment
       : null;
-  const dbCrypto = readEnrolledDeviceCryptoFromDb(storage.db, userId, origin);
+  const dbCrypto = readEnrolledDeviceCryptoFromDb(storage.sql, userId, origin);
   const runtimeSnapshot = shell.runtime.input();
   const enrichedCrypto = {
     ...runtimeSnapshot.crypto,
