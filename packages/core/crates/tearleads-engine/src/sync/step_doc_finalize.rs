@@ -3,7 +3,9 @@
 
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
-use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
+use tearleads_client::repos::history::{
+    HistoryUpdateState, has_queued_history_updates, list_queued_history_updates,
+};
 
 use super::SyncError;
 use super::document_push::{SentUpdateMeta, rekey_sent_updates_after_conflict};
@@ -164,8 +166,7 @@ impl DocumentSyncStepMachine {
             .map_err(|err| SyncError::Protocol(err.to_string()))?;
         }
         let clear_sync_failure = !self.pull_only
-            || list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
-                .is_empty();
+            || !has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
         if clear_sync_failure {
             let _ = set_document_sync_failure(
                 deps.storage,

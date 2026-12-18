@@ -17,7 +17,7 @@ use tearleads_client::repos::documents::{
     DocumentSyncFailure, delete_document_local_records, find_document_by_server_id,
     replace_document_container_links, set_document_sync_failure,
 };
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::delete_document_search_entry;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
@@ -235,7 +235,7 @@ fn apply_local_document_purge_mode<S: StoragePort + ?Sized>(
         }
         DocumentPurgeLocalMode::AutoTeardownCleanOrDetachDirty => {
             let has_unsynced = doc_row.restored_from_backup
-                || !list_queued_history_updates(tx, app_kind, &doc_row.local_id)?.is_empty()
+                || has_queued_history_updates(tx, app_kind, &doc_row.local_id)?
                 || !list_pending_attachments(tx, &doc_row.local_id)?.is_empty();
             if has_unsynced {
                 let _ = delete_document_search_entry(tx, &doc_row.local_id)?;

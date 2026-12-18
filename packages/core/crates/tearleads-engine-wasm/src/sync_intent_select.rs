@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
@@ -79,8 +79,8 @@ where
                 local_id,
                 document_id,
             } => {
-                let needs_sync = list_queued_history_updates(self.tx, app_kind, &local_id)
-                    .map_or(true, |q| !q.is_empty());
+                let needs_sync =
+                    has_queued_history_updates(self.tx, app_kind, &local_id).unwrap_or(true);
                 json!({
                     "outcome": "settled",
                     "createdDocumentLocalId": local_id,
@@ -134,12 +134,12 @@ where
                     ContainerCreateReplayOutcome::Settled {
                         container_id,
                         metadata_document_id,
-                    } if list_queued_history_updates(
+                    } if has_queued_history_updates(
                         self.tx,
                         tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
                         &container_id,
                     )
-                    .map_or(true, |q| !q.is_empty()) =>
+                    .unwrap_or(true) =>
                     {
                         json!({
                             "outcome": "settled",

@@ -9,7 +9,7 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, SettledTailOrigin,
-    append_history_updates, list_queued_history_updates,
+    append_history_updates, has_queued_history_updates,
 };
 use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroize as _;
@@ -275,7 +275,8 @@ pub(super) fn load_existing_session_parts<S: StoragePort + ?Sized>(
         .pending_base_version
         .clone()
         .unwrap_or_else(|| current_vv.clone());
-    let queued = list_queued_history_updates(storage, &options.app_kind, &options.local_id)?;
+    let has_queued_updates =
+        has_queued_history_updates(storage, &options.app_kind, &options.local_id)?;
     let projection = get_document_projection(storage, &options.local_id)?;
     // Existing documents preserve their stored placement; never let open options
     // rewrite container_id/organization_id without a link update and placement intent.
@@ -288,6 +289,6 @@ pub(super) fn load_existing_session_parts<S: StoragePort + ?Sized>(
         organization_id,
         pending_base_version,
         last_durable_version: current_vv,
-        has_queued_updates: !queued.is_empty(),
+        has_queued_updates,
     })
 }

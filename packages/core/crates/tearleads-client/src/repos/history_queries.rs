@@ -128,3 +128,31 @@ pub fn list_queued_history_updates<S: StoragePort + ?Sized>(
     )?;
     res.rows.iter().map(decode_history_update).collect()
 }
+
+/// Reports whether a scope has any queued row (`update_id IS NOT NULL`),
+/// reading one entry of `document_history_updates_queued_scope_idx` and no
+/// row payload.
+///
+/// Equal to `!list_queued_history_updates(..)?.is_empty()` whenever the
+/// listing succeeds. A queued row the listing would reject as
+/// [`RepoError::CorruptRow`] is not decoded here and counts as queued.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn has_queued_history_updates<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT 1 FROM "document_history_updates"
+           WHERE app_kind = ?1 AND local_id = ?2 AND update_id IS NOT NULL
+           LIMIT 1"#,
+        vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+        ],
+    )?;
+    Ok(!res.rows.is_empty())
+}

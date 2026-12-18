@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
@@ -412,7 +412,7 @@ pub(super) fn build_batch_pull_http_request<P: StepPorts>(
         let Some(extra_proj) = deps.exec.get_prefetched_doc_projection(&did).cloned() else {
             continue;
         };
-        if !list_queued_history_updates(deps.storage, &ak, &lid).is_ok_and(|q| q.is_empty()) {
+        if has_queued_history_updates(deps.storage, &ak, &lid).unwrap_or(true) {
             continue;
         }
         let Ok(extra_peer_id) = deps.exec.peer_id_for_document(deps.storage, &ak, &lid) else {
