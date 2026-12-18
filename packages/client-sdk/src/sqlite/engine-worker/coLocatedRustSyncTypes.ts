@@ -84,7 +84,8 @@ export function formatWebSocketCloseTrace(
   const code =
     typeof event?.code === "number" &&
     Number.isInteger(event.code) &&
-    event.code >= 0
+    event.code >= 0 &&
+    event.code <= 65535
       ? event.code
       : undefined;
   if (code === undefined) {

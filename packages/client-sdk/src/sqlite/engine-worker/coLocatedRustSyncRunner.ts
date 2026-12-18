@@ -348,8 +348,8 @@ export class CoLocatedRustSyncEffectRunner {
   }
 
   private connectSocket(url: string, gen: number): void {
-    this.closeActiveSocket(1000, "reconnect");
     const socketGen = ++this.wsGeneration;
+    this.closeActiveSocket(1000, "reconnect");
     let socket: CoLocatedSyncWebSocketLike;
     try {
       socket = this.createWebSocket(url);

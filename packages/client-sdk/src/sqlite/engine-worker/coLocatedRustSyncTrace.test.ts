@@ -55,9 +55,14 @@ class TraceWebSocket implements CoLocatedSyncWebSocketLike {
 
   send(): void {}
 
-  close(): void {
+  close(code?: number): void {
     this.readyState = 3;
+    if (this.emitSyncOnClose) {
+      this.emitClose({ code: code ?? 1000, wasClean: true });
+    }
   }
+
+  emitSyncOnClose = false;
 
   emitClose(event: CoLocatedSyncWebSocketCloseEvent): void {
     this.readyState = 3;
@@ -109,6 +114,12 @@ describe("WebSocket close-code trace formatting and runner emission", () => {
     expect(formatWebSocketCloseTrace({ code: -1, wasClean: false })).toBe(
       "WebSocket: disconnected reason=closed",
     );
+    expect(formatWebSocketCloseTrace({ code: 65536, wasClean: false })).toBe(
+      "WebSocket: disconnected reason=closed",
+    );
+    expect(formatWebSocketCloseTrace({ code: 1e21, wasClean: false })).toBe(
+      "WebSocket: disconnected reason=closed",
+    );
     const leaky = {
       code: 4401,
       reason: "secret-session-token-should-never-appear",
@@ -145,12 +156,13 @@ describe("WebSocket close-code trace formatting and runner emission", () => {
         { type: "connectWebSocket", url: "wss://api.example.test/events?t=1" },
       ]),
     );
+    if (sockets[0]) sockets[0].emitSyncOnClose = true;
     runner.applyStatus(
       makeStatus([
         { type: "connectWebSocket", url: "wss://api.example.test/events?t=2" },
       ]),
     );
-    // Stale socket close after reconnect must not emit a trace or callback.
+    // Synchronous and async close events from a superseded socket must not emit traces.
     sockets[0]?.emitClose({ code: 1000, wasClean: true });
     expect(traces).toEqual([]);
     expect(closedCodes).toEqual([]);
