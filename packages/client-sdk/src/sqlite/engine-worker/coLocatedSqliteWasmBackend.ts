@@ -86,7 +86,7 @@ function wrapSqliteWasmDb(db: SqliteWasmDb): CoLocatedSqliteDatabase {
         }
         return rows;
       }
-      if (kind !== "transaction") {
+      if (kind === "other") {
         // DDL, PRAGMA, ROLLBACK, or several statements: the schema the cached
         // statements were compiled for may be about to change.
         statements.clear();

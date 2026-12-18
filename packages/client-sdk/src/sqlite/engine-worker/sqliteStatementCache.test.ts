@@ -47,22 +47,6 @@ function runCached(sql: string, bind?: (string | number | null)[]) {
   return { columnNames, resultRows };
 }
 
-beforeEach(async () => {
-  db = await initDatabase({
-    cipher: "chacha20",
-    dbName: `stmt-cache-${crypto.randomUUID()}`,
-    key: KEY,
-  });
-  prepared = [];
-  cache = newCache();
-  db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
-});
-
-afterEach(async () => {
-  cache.clear();
-  await closeDatabase(db);
-});
-
 describe("classifySql", () => {
   test("caches single data statements only", () => {
     for (const sql of [
@@ -111,6 +95,22 @@ describe("classifySql", () => {
 });
 
 describe("SqliteStatementCache over sqlite3.wasm", () => {
+  beforeEach(async () => {
+    db = await initDatabase({
+      cipher: "chacha20",
+      dbName: `stmt-cache-${crypto.randomUUID()}`,
+      key: KEY,
+    });
+    prepared = [];
+    cache = newCache();
+    db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+  });
+
+  afterEach(async () => {
+    cache.clear();
+    await closeDatabase(db);
+  });
+
   test("reuses one prepared statement and matches uncached exec", () => {
     for (let id = 1; id <= 50; id += 1) {
       expect(
@@ -385,6 +385,9 @@ describe("co-located sqlite3.wasm backend with cached statements", () => {
       expect(openStatements()).toBe(2);
       exec("SAVEPOINT sp");
       exec("RELEASE sp");
+      // A data statement run without row collection goes uncached and, like
+      // transaction control, leaves the cache alone.
+      handle.exec("INSERT INTO t (id) VALUES (2)");
       expect(openStatements()).toBe(2);
       for (const schemaChanging of [
         "ALTER TABLE t ADD COLUMN extra TEXT",

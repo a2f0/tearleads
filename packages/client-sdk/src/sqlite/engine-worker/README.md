@@ -57,8 +57,7 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   store scoped by SHA-256 `scopeKey` digest, with O(metadata) open-time header
   CRC-32 verification, read/compaction body CRC-32 verification, torn-tail
   recovery, fail-closed corruption rejection, and best-effort atomic compaction.
-- [`coLocatedSqliteWasmBackend.ts`](coLocatedSqliteWasmBackend.ts) &
-  [`engineWorkerEntrypoint.ts`](engineWorkerEntrypoint.ts): self-contained
+- [`engineWorkerEntrypoint.ts`](engineWorkerEntrypoint.ts): self-contained
   Dedicated Worker bundle entrypoint (`/engine-worker.js`) uniting
   `tearleads_engine_wasm.wasm`, `sqlite3.wasm` (`opfs-sahpool` + ChaCha20),
   synchronous OPFS blob storage, and push event forwarding.
