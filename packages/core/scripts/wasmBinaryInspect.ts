@@ -3,6 +3,7 @@
  * section parser for `@tearleads/core` WASM size attribution and diffs.
  */
 import { classifyCrateGroup, demangleSymbolName } from "./rustSymbolDemangle";
+import { stripFunctionOrderKey } from "./wasmFunctionOrder";
 import {
   BinaryReader,
   parseCodeBodySizes,
@@ -74,7 +75,7 @@ export const DEFAULT_WASM_GZIP_BUDGET_BYTES = 600_000;
  * Default gzip ceiling matching `TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES` in
  * `scripts/buildEngineWasm.sh`.
  */
-export const DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES = 2_458_500;
+export const DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES = 2_408_000;
 
 function roundPct(part: number, total: number): number {
   if (total <= 0) return 0;
@@ -245,7 +246,7 @@ export function inspectWasmBinary(
         parsed.functionNames.get(globalIndex) ??
         parsed.exportNames.get(globalIndex) ??
         `func[${globalIndex}]`;
-      const name = demangleSymbolName(rawName);
+      const name = demangleSymbolName(stripFunctionOrderKey(rawName));
       return {
         index: globalIndex,
         name,

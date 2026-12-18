@@ -16,7 +16,7 @@ exclusively inside Rust.
 | Surface | Artifact | ABI manifest / exports | Storage & crypto I/O |
 | --- | --- | --- | --- |
 | Native C ABI v6 (`tearleads-native`) | `libtearleads_native.{dylib,so}` / `tearleads_native.dll` / `TearleadsNative.xcframework` | [`native-abi.json`](../../packages/core/native-abi.json) → [`tearleads_native.h`](../../packages/core/include/tearleads_native.h) (`TEARLEADS_NATIVE_ABI_VERSION = 6`) | Direct POSIX ChaCha20 SQLite (`tearleads-sqlite`), disk blobs, OS keychain, hardware AEAD |
-| Co-located Engine WASM (`tearleads-engine-wasm`) | `tearleads_engine_wasm.wasm` (`wasm32-wasip1`, ≤ `2,458,500 B` gzip) | 6 `extern "C"` exports + 5 `tearleads_host` imports ([`wasm_abi.rs`](../../packages/core/crates/tearleads-engine-wasm/src/wasm_abi.rs)), zero `wasm-bindgen` | Synchronous in-worker `sqlite3.wasm` (`opfs-sahpool`) and dual-pack OPFS blob store |
+| Co-located Engine WASM (`tearleads-engine-wasm`) | `tearleads_engine_wasm.wasm` (`wasm32-wasip1`, ≤ `2,408,000 B` gzip) | 6 `extern "C"` exports + 5 `tearleads_host` imports ([`wasm_abi.rs`](../../packages/core/crates/tearleads-engine-wasm/src/wasm_abi.rs)), zero `wasm-bindgen` | Synchronous in-worker `sqlite3.wasm` (`opfs-sahpool`) and dual-pack OPFS blob store |
 | Stateless Core WASM (`tearleads-wasm`) | `tearleads_wasm_bg.wasm` (`wasm32-unknown-unknown`, ≤ `600,000 B` gzip) | 6 `extern "C"` exports (`tearleads_wasm_*`), 0 host imports, zero `wasm-bindgen` | Stateless `tearleads.core.v1`, `tearleads.client.v1`, and `tearleads.viewmodels.v1` RPCs |
 
 ### Native C ABI v6 lifecycle and memory ownership
@@ -361,7 +361,7 @@ fields as opaque JSON without mutating key names or schema structure:
 | Primary hosts | Bun CLI, Electrobun desktop, Capacitor iOS/Android, future native SDKs | Web browsers (`app-web`), Capacitor browser dev shell |
 | SQLite & blobs | Native `SQLite3MultipleCiphers` (ChaCha20, POSIX `0600` + symlink/temp-file refusal) and disk blobs inside Rust | In-worker `sqlite3.wasm` (`opfs-sahpool`) + OPFS `TLB2` dual-pack blobs via 5 `tearleads_host` imports |
 | Concurrency / isolation | Cross-process `StoreLock` + `guard_fn_addr` write guard | Multi-tab Web Locks + `BroadcastChannel` leader election |
-| Bundle / memory budget | `release-native` (`opt-level = 3`), hardware AES-NI / NEON | `release` (`opt-level = "z"`) + `wasm-opt -Oz`, ≤ `2,458,500 B` gzip |
+| Bundle / memory budget | `release-native` (`opt-level = 3`), hardware AES-NI / NEON | `release` (`opt-level = "z"`) + `wasm-opt -Oz`, ≤ `2,408,000 B` gzip |
 | Panic / trap behavior | `catch_unwind` returns `STATUS_PANIC` (`2`) without terminating process; stateful handle mutex remains poisoned until closed and reopened | `panic = "abort"` traps WASM instance; host wipes stateless memory and re-instantiates or terminates/respawns the engine worker |
 
 ## 8. Checklist for adding a new host language binding

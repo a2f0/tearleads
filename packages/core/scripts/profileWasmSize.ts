@@ -8,6 +8,7 @@ import {
   type WasmSizeDiff,
   type WasmSizeReport,
 } from "./wasmBinaryInspect";
+import { rewriteFunctionNamesForOrdering } from "./wasmFunctionOrder";
 import {
   type ProfileWasmCliOptions,
   parseProfileWasmArgs,
@@ -102,6 +103,15 @@ async function buildSymbolizedWasm(
   );
   const stem = target.artifact.replace(/\.wasm$/, "");
   const symbolizedPath = join(workDir, `${stem}.named.wasm`);
+  let optimizerInput = rawWasm;
+  if (target.ordersFunctions) {
+    // Match buildEngineWasm.sh; inspectWasmBinary reads the original names back.
+    optimizerInput = join(workDir, `${stem}.ordered.wasm`);
+    await writeFile(
+      optimizerInput,
+      rewriteFunctionNamesForOrdering(new Uint8Array(await readFile(rawWasm))),
+    );
+  }
   runOrThrow(
     "wasm-opt",
     [
@@ -109,7 +119,7 @@ async function buildSymbolizedWasm(
       "--converge",
       "--one-caller-inline-max-function-size=10",
       "--merge-similar-functions",
-      // Match buildEngineWasm.sh: name-prefix grouping improves gzip 32 KiB window locality (~86 KiB win).
+      // Match buildEngineWasm.sh: grouping by name improves gzip 32 KiB window locality.
       "--reorder-functions-by-name",
       "--strip-producers",
       "--debuginfo",
@@ -117,7 +127,7 @@ async function buildSymbolizedWasm(
       "--enable-bulk-memory",
       "--enable-bulk-memory-opt",
       "--enable-nontrapping-float-to-int",
-      rawWasm,
+      optimizerInput,
       "-o",
       symbolizedPath,
     ],
