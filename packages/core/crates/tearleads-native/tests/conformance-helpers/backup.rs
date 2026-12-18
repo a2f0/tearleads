@@ -7,8 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1 as core_pb;
 
-use crate::conformance_abi::{NativeEngineHandle, STATUS_OK, TempDir, call_stateless};
-use crate::{bootstrap_engine, save_doc_req};
+use crate::conformance_abi::{
+    NativeEngineHandle, STATUS_OK, TempDir, call_stateless, save_doc_req,
+};
 
 static WRITE_GUARD_ALLOW: AtomicBool = AtomicBool::new(true);
 
@@ -160,7 +161,7 @@ pub(crate) fn run_persistent_write_guard_and_streaming_backup_restore_round_trip
         &src_dir.path().join("blobs"),
         Some(test_write_guard),
     );
-    bootstrap_engine(&src, [0x72_u8; 32], "backup-conformance-ns");
+    src.bootstrap_engine([0x72_u8; 32], "backup-conformance-ns");
     seed_backup_source(&src, &blob_payload);
 
     // Flipping write guard to blocked MUST refuse mutating RPCs cleanly and
@@ -229,7 +230,7 @@ pub(crate) fn run_persistent_write_guard_and_streaming_backup_restore_round_trip
         &dst_dir.path().join("blobs"),
         None,
     );
-    bootstrap_engine(&dst, [0x82_u8; 32], "restored-conformance-ns");
+    dst.bootstrap_engine([0x82_u8; 32], "restored-conformance-ns");
     let fin_rst = restore_streaming_backup(&dst, password, chunks, total_bytes);
     assert_eq!(fin_rst.table_count, inspected.table_count);
 

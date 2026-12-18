@@ -20,7 +20,9 @@ pub(crate) struct BlackBoxSyncDriver {
     pub(crate) ws: Option<WebSocket<MaybeTlsStream<TcpStream>>>,
     timers: BTreeMap<u64, Instant>,
     pub(crate) invalidated_slices: BTreeSet<String>,
+    pub(crate) observed_effects: BTreeSet<&'static str>,
     observed_workflows: BTreeMap<u64, pb::SyncWorkflowResult>,
+    consumed_workflow_ids: BTreeSet<u64>,
 }
 
 fn workflow_request_id(wf: &pb::SyncWorkflowResult) -> Option<u64> {
@@ -66,7 +68,9 @@ impl BlackBoxSyncDriver {
             ws: None,
             timers: BTreeMap::new(),
             invalidated_slices: BTreeSet::new(),
+            observed_effects: BTreeSet::new(),
             observed_workflows: BTreeMap::new(),
+            consumed_workflow_ids: BTreeSet::new(),
         }
     }
 
@@ -81,6 +85,7 @@ impl BlackBoxSyncDriver {
     fn record_workflow(&mut self, status: &pb::SyncStatus) {
         if let Some(wf) = status.last_workflow_result.as_ref()
             && let Some(id) = workflow_request_id(wf)
+            && !self.consumed_workflow_ids.contains(&id)
         {
             self.observed_workflows.insert(id, wf.clone());
         }
@@ -93,15 +98,18 @@ impl BlackBoxSyncDriver {
     ) -> pb::SyncWorkflowResult {
         let workflow_id = started
             .active_foreground_workflow_ids
-            .last()
+            .iter()
+            .rev()
             .copied()
+            .find(|id| !self.consumed_workflow_ids.contains(id))
             .or_else(|| {
                 started
                     .last_workflow_result
                     .as_ref()
                     .and_then(workflow_request_id)
+                    .filter(|id| !self.consumed_workflow_ids.contains(id))
             })
-            .expect("initiating workflow response must carry a workflow id");
+            .expect("initiating workflow response must carry a fresh workflow id");
         self.apply_status(started);
         self.wait_for_workflow(workflow_id, timeout)
     }
@@ -134,8 +142,12 @@ impl BlackBoxSyncDriver {
 
     fn execute_effect(&mut self, mut effect: pb::HostEffect) -> Option<pb::SyncStatus> {
         match effect.effect.take()? {
-            pb::host_effect::Effect::SendHttp(http_eff) => Some(self.run_http_effect(&http_eff)),
+            pb::host_effect::Effect::SendHttp(http_eff) => {
+                self.observed_effects.insert("send_http");
+                Some(self.run_http_effect(&http_eff))
+            }
             pb::host_effect::Effect::ConnectWebSocket(ws_eff) => {
+                self.observed_effects.insert("connect_web_socket");
                 self.close_ws();
                 let (mut socket, _) = tungstenite::connect(&ws_eff.url).expect("connect WS");
                 set_ws_nonblocking(&mut socket);
@@ -147,6 +159,7 @@ impl BlackBoxSyncDriver {
                 resp.status.take()
             }
             pb::host_effect::Effect::SendWebSocket(mut send_eff) => {
+                self.observed_effects.insert("send_web_socket");
                 let frame = send_eff.frame.take()?;
                 let Some(sock) = self.ws.as_mut() else {
                     return self.deliver_ws_close(1006);
@@ -163,6 +176,7 @@ impl BlackBoxSyncDriver {
                 None
             }
             pb::host_effect::Effect::CloseWebSocket(_) => {
+                self.observed_effects.insert("close_web_socket");
                 let had_ws = self.ws.is_some();
                 self.close_ws();
                 if had_ws {
@@ -172,6 +186,7 @@ impl BlackBoxSyncDriver {
                 }
             }
             pb::host_effect::Effect::ScheduleTimer(t) => {
+                self.observed_effects.insert("schedule_timer");
                 self.timers.insert(
                     t.timer_id,
                     Instant::now() + Duration::from_millis(t.delay_ms),
@@ -179,10 +194,12 @@ impl BlackBoxSyncDriver {
                 None
             }
             pb::host_effect::Effect::CancelTimer(t) => {
+                self.observed_effects.insert("cancel_timer");
                 self.timers.remove(&t.timer_id);
                 None
             }
             pb::host_effect::Effect::InvalidateSlices(inv) => {
+                self.observed_effects.insert("invalidate_slices");
                 for key in inv.slice_keys {
                     self.invalidated_slices.insert(key);
                 }
@@ -346,6 +363,7 @@ impl BlackBoxSyncDriver {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             if let Some(wf) = self.observed_workflows.remove(&workflow_id) {
+                self.consumed_workflow_ids.insert(workflow_id);
                 return wf;
             }
             self.poll_ws_and_timers();

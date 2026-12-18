@@ -268,15 +268,19 @@ describe("Protobuf & ABI conformance parity (WASM <-> Native)", () => {
   });
 
   test("stateful CRUD, editing sessions, slices, and cross-runtime streaming .tbu restore match identically", async () => {
-    const wasmA = await openMemoryEngineWasmHost();
-    const nativeA = openNativeMemoryEngine({
-      runtimePeerSeed: "ts-conf-native-a",
-    });
-    const wasmB = await openMemoryEngineWasmHost();
-    const nativeB = openNativeMemoryEngine({
-      runtimePeerSeed: "ts-conf-native-b",
-    });
+    let wasmA: Awaited<ReturnType<typeof openMemoryEngineWasmHost>> | undefined;
+    let wasmB: Awaited<ReturnType<typeof openMemoryEngineWasmHost>> | undefined;
+    let nativeA: ReturnType<typeof openNativeMemoryEngine> | undefined;
+    let nativeB: ReturnType<typeof openNativeMemoryEngine> | undefined;
     try {
+      wasmA = await openMemoryEngineWasmHost();
+      nativeA = openNativeMemoryEngine({
+        runtimePeerSeed: "ts-conf-native-a",
+      });
+      wasmB = await openMemoryEngineWasmHost();
+      nativeB = openNativeMemoryEngine({
+        runtimePeerSeed: "ts-conf-native-b",
+      });
       const wasmState = runStatefulCrudSessionAndSlices(
         wasmA.host.protoTransport(),
       );
@@ -323,10 +327,10 @@ describe("Protobuf & ABI conformance parity (WASM <-> Native)", () => {
         blobPayload,
       );
     } finally {
-      wasmA.close();
-      wasmB.close();
-      nativeA.close();
-      nativeB.close();
+      wasmA?.close();
+      wasmB?.close();
+      nativeA?.close();
+      nativeB?.close();
     }
   });
 });

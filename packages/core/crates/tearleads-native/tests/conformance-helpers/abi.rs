@@ -25,6 +25,7 @@ use tearleads_native::{
     tearleads_native_free,
 };
 use tearleads_proto::Message as _;
+use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::{ErrorResponse, RpcRequest, RpcResponse, rpc_response};
 
 pub(crate) const EXPECTED_ABI_VERSION: u32 = 6;
@@ -267,12 +268,46 @@ impl NativeEngineHandle {
         }
     }
 
+    pub(crate) fn bootstrap_engine(&self, blob_key: [u8; 32], ns: &str) {
+        let _: pb::MigrateSchemaResponse = self.call(
+            "tearleads.engine.v1.EngineSystemService/MigrateSchema",
+            &pb::MigrateSchemaRequest {},
+        );
+        let _: pb::InstallBlobKeyResponse = self.call(
+            "tearleads.engine.v1.EngineSystemService/InstallBlobKey",
+            &pb::InstallBlobKeyRequest {
+                blob_key: blob_key.to_vec(),
+                blob_namespace: ns.to_owned(),
+                allow_local_seeding: false,
+            },
+        );
+    }
+
     #[allow(unsafe_code)]
     pub(crate) fn close(mut self) -> i32 {
         self.closed = true;
         // SAFETY: `self.handle` is a handle returned by `open_memory` or `open_persistent`.
         unsafe { tearleads_native_engine_close(self.handle) }
     }
+}
+
+pub(crate) fn save_doc_req(
+    local_id: &str,
+    document_id: Option<&str>,
+    container_id: &str,
+    org_id: Option<&str>,
+    seed: &str,
+    text: &str,
+) -> pb::SaveDocumentRequest {
+    let mut req = pb::SaveDocumentRequest::default();
+    local_id.clone_into(&mut req.local_id);
+    req.document_id = document_id.map(str::to_owned);
+    req.container_id = Some(container_id.to_owned());
+    req.organization_id = org_id.map(str::to_owned);
+    req.effective_access_level = Some("write".to_owned());
+    seed.clone_into(&mut req.runtime_peer_seed);
+    req.text = Some(text.to_owned());
+    req
 }
 
 impl Drop for NativeEngineHandle {

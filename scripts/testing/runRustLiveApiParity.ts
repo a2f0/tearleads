@@ -223,43 +223,82 @@ function spawnTsLiveApiConformance(
   );
 }
 
+interface LiveApiRunnerOptions {
+  readonly cargoArgs: string[];
+  readonly skipTs: boolean;
+  readonly tsOnly: boolean;
+}
+
+function parseRunnerOptions(rawArgs: readonly string[]): LiveApiRunnerOptions {
+  let skipTs = false;
+  let tsOnly = false;
+  const cargoArgs: string[] = [];
+  for (const arg of rawArgs) {
+    if (arg === "--skip-ts") {
+      skipTs = true;
+    } else if (arg === "--ts-only") {
+      tsOnly = true;
+    } else {
+      cargoArgs.push(arg);
+    }
+  }
+  if (skipTs && tsOnly) {
+    throw new Error("Cannot pass both --skip-ts and --ts-only");
+  }
+  return { cargoArgs, skipTs, tsOnly };
+}
+
+async function awaitSuiteProcess(
+  proc: Bun.Subprocess<"ignore", "inherit", "inherit">,
+  onSpawn: (proc: Bun.Subprocess<"ignore", "inherit", "inherit">) => void,
+): Promise<number> {
+  onSpawn(proc);
+  const exitCode = await proc.exited;
+  if (exitCode !== 0) return exitCode;
+  return proc.signalCode !== null ? 1 : 0;
+}
+
 async function runLiveApiSuites(
   apiOrigin: string,
   provisionFile: string,
-  extraArgs: string[],
+  rawArgs: string[],
   onSpawn: (proc: Bun.Subprocess<"ignore", "inherit", "inherit">) => void,
 ): Promise<number> {
+  const { cargoArgs, skipTs, tsOnly } = parseRunnerOptions(rawArgs);
   const suites: readonly [string, "--test" | "--bin", string][] = [
     ["tearleads-native", "--test", "conformance_live_api"],
     ["tearleads-host", "--test", "live_api_parity"],
     ["tearleads-cli", "--test", "live_api_cli"],
     ["tearleads-cli", "--bin", "tearleads"],
   ];
-  for (const [pkg, targetFlag, testTarget] of suites) {
-    const proc = spawnCargoLiveApiTests(
-      pkg,
-      targetFlag,
-      testTarget,
-      apiOrigin,
-      provisionFile,
-      extraArgs,
-    );
-    onSpawn(proc);
-    const exitCode = await proc.exited;
-    if (exitCode !== 0) return exitCode;
-    if (proc.signalCode !== null) return 1;
+  if (!tsOnly) {
+    for (const [pkg, targetFlag, testTarget] of suites) {
+      const code = await awaitSuiteProcess(
+        spawnCargoLiveApiTests(
+          pkg,
+          targetFlag,
+          testTarget,
+          apiOrigin,
+          provisionFile,
+          cargoArgs,
+        ),
+        onSpawn,
+      );
+      if (code !== 0) return code;
+    }
   }
-  if (extraArgs.length === 0) {
-    const tsProc = spawnTsLiveApiConformance(apiOrigin, provisionFile);
-    onSpawn(tsProc);
-    const exitCode = await tsProc.exited;
-    if (exitCode !== 0) return exitCode;
-    if (tsProc.signalCode !== null) return 1;
-  } else {
-    console.log(
-      "Skipping TS protoLiveApiConformance.test.ts because Cargo test filter arguments were provided.",
+  const runTs = tsOnly || (!skipTs && cargoArgs.length === 0);
+  if (runTs) {
+    return awaitSuiteProcess(
+      spawnTsLiveApiConformance(apiOrigin, provisionFile),
+      onSpawn,
     );
   }
+  console.log(
+    skipTs
+      ? "Skipping TS protoLiveApiConformance.test.ts (--skip-ts)."
+      : "Skipping TS protoLiveApiConformance.test.ts because Cargo test filter arguments were provided (pass --ts-only to run the TS suite alone).",
+  );
   return 0;
 }
 

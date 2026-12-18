@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import {
   type EngineProtoClients,
   RealtimeState,
@@ -11,86 +10,41 @@ import type {
   SyncWorkflowResult,
 } from "./generated/tearleads/engine/v1/sync_types_pb";
 
-const {
-  TEARLEADS_LIVE_API_ORIGIN: LIVE_ORIGIN,
-  TEARLEADS_LIVE_API_PROVISION_FILE: PROVISION_FILE,
-} = process.env;
-
-export const HAS_LIVE_API = Boolean(LIVE_ORIGIN && PROVISION_FILE);
-
-export interface AliceProvision {
-  readonly apiOrigin: string;
-  readonly deviceId: string;
-  readonly keys: {
-    readonly encSk: Uint8Array;
-    readonly rootRecoveryPk: Uint8Array;
-    readonly rootSigningPk: Uint8Array;
-    readonly signingPk: Uint8Array;
-    readonly signingSk: Uint8Array;
-  };
-  readonly organizationId: string;
-  readonly rootContainerId: string;
-  readonly userId: string;
-}
-
 type DriverSocketState =
   | { readonly status: "idle" }
   | { readonly status: "connecting"; readonly socket: WebSocket }
   | { readonly status: "open"; readonly socket: WebSocket }
   | { readonly status: "disposed" };
 
-function decodeBase64(b64: string): Uint8Array {
-  return new Uint8Array(Buffer.from(b64, "base64"));
-}
+type DriverSocketEvent =
+  | { readonly type: "connect"; readonly socket: WebSocket }
+  | { readonly type: "opened"; readonly socket: WebSocket }
+  | { readonly type: "closed"; readonly socket?: WebSocket }
+  | { readonly type: "dispose" };
 
-export function getProp(obj: Record<string, unknown>, key: string): unknown {
-  return obj[key];
-}
-
-function readStringField(obj: Record<string, unknown>, key: string): string {
-  const val = getProp(obj, key);
-  if (typeof val !== "string" || val.length === 0) {
-    throw new Error(`Missing string field ${key}`);
+function nextSocketState(
+  state: DriverSocketState,
+  event: DriverSocketEvent,
+): DriverSocketState {
+  if (state.status === "disposed" || event.type === "dispose") {
+    return { status: "disposed" };
   }
-  return val;
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function loadAliceProvision(): AliceProvision {
-  if (!LIVE_ORIGIN || !PROVISION_FILE) {
-    throw new Error("Live API environment variables are not set");
+  switch (event.type) {
+    case "connect":
+      return { socket: event.socket, status: "connecting" };
+    case "opened":
+      return state.status === "connecting" && state.socket === event.socket
+        ? { socket: event.socket, status: "open" }
+        : state;
+    case "closed":
+      if (event.socket === undefined) {
+        return { status: "idle" };
+      }
+      return (state.status === "connecting" || state.status === "open") &&
+        state.socket === event.socket
+        ? { status: "idle" }
+        : state;
   }
-  const parsed: unknown = JSON.parse(readFileSync(PROVISION_FILE, "utf8"));
-  const aliceRaw = isRecord(parsed) ? getProp(parsed, "alice") : undefined;
-  if (!isRecord(aliceRaw)) {
-    throw new Error("Invalid provision JSON: missing alice");
-  }
-  const devices = getProp(aliceRaw, "devices");
-  if (!Array.isArray(devices) || !isRecord(devices[0])) {
-    throw new Error("Invalid provision JSON: missing alice.devices[0]");
-  }
-  const dev = devices[0];
-  return {
-    apiOrigin: LIVE_ORIGIN,
-    deviceId: readStringField(dev, "deviceId"),
-    keys: {
-      encSk: decodeBase64(readStringField(dev, "encapsulationSecretKeyB64")),
-      rootRecoveryPk: decodeBase64(
-        readStringField(aliceRaw, "rootRecoveryPublicKeyB64"),
-      ),
-      rootSigningPk: decodeBase64(
-        readStringField(aliceRaw, "rootSigningPublicKeyB64"),
-      ),
-      signingPk: decodeBase64(readStringField(dev, "signingPublicKeyB64")),
-      signingSk: decodeBase64(readStringField(dev, "signingSecretKeyB64")),
-    },
-    organizationId: readStringField(aliceRaw, "organizationId"),
-    rootContainerId: readStringField(aliceRaw, "rootContainerId"),
-    userId: readStringField(aliceRaw, "userId"),
-  };
 }
 
 const HTTP_METHOD_NAMES: Partial<Record<SyncHttpMethod, string>> = {
@@ -116,10 +70,13 @@ function workflowRequestId(wf: SyncWorkflowResult): bigint | undefined {
 export class TsBlackBoxSyncDriver {
   readonly clients: EngineProtoClients;
   readonly invalidatedSlices = new Set<string>();
+  readonly observedEffects = new Set<string>();
   private readonly expectedOrigin: string;
   private readonly observedWorkflows = new Map<bigint, SyncWorkflowResult>();
+  private readonly consumedWorkflowIds = new Set<bigint>();
   private readonly timers = new Map<bigint, ReturnType<typeof setTimeout>>();
   private socketState: DriverSocketState = { status: "idle" };
+  private backgroundError: unknown;
 
   constructor(clients: EngineProtoClients, apiOrigin: string) {
     this.clients = clients;
@@ -138,25 +95,49 @@ export class TsBlackBoxSyncDriver {
     );
   }
 
+  private throwIfBackgroundFailed(): void {
+    if (this.backgroundError !== undefined) {
+      throw this.backgroundError;
+    }
+  }
+
+  private runBackground(task: () => Promise<unknown>): void {
+    Promise.resolve()
+      .then(task)
+      .catch((error: unknown) => {
+        if (!this.isDisposed() && this.backgroundError === undefined) {
+          this.backgroundError = error;
+        }
+      });
+  }
+
   async runWorkflow(
     started: SyncStatus | undefined,
   ): Promise<SyncWorkflowResult> {
+    this.throwIfBackgroundFailed();
     if (!started) {
       throw new Error("Missing SyncStatus from workflow start");
     }
+    const activeId = [...started.activeForegroundWorkflowIds]
+      .reverse()
+      .find((id) => !this.consumedWorkflowIds.has(id));
+    const fallbackId = started.lastWorkflowResult
+      ? workflowRequestId(started.lastWorkflowResult)
+      : undefined;
     const workflowId =
-      started.activeForegroundWorkflowIds.at(-1) ??
-      (started.lastWorkflowResult
-        ? workflowRequestId(started.lastWorkflowResult)
+      activeId ??
+      (fallbackId !== undefined && !this.consumedWorkflowIds.has(fallbackId)
+        ? fallbackId
         : undefined);
     if (workflowId === undefined) {
-      throw new Error("Initiating workflow response carried no workflowId");
+      throw new Error("Initiating workflow response carried no fresh id");
     }
     await this.applyStatus(started);
     return this.waitForWorkflow(workflowId);
   }
 
   async applyStatus(initial: SyncStatus | undefined): Promise<SyncStatus> {
+    this.throwIfBackgroundFailed();
     if (!initial) {
       throw new Error("Missing SyncStatus");
     }
@@ -168,6 +149,7 @@ export class TsBlackBoxSyncDriver {
       for (const effect of queue) {
         if (this.isDisposed()) break;
         const next = await this.executeEffect(effect);
+        this.throwIfBackgroundFailed();
         if (next && !this.isDisposed()) {
           this.recordWorkflow(next);
           latest = next;
@@ -183,7 +165,7 @@ export class TsBlackBoxSyncDriver {
     const wf = status.lastWorkflowResult;
     if (!wf) return;
     const id = workflowRequestId(wf);
-    if (id !== undefined) {
+    if (id !== undefined && !this.consumedWorkflowIds.has(id)) {
       this.observedWorkflows.set(id, wf);
     }
   }
@@ -191,6 +173,9 @@ export class TsBlackBoxSyncDriver {
   private executeEffect(
     effect: HostEffect,
   ): Promise<SyncStatus | undefined> | SyncStatus | undefined {
+    if (effect.effect.case !== undefined) {
+      this.observedEffects.add(effect.effect.case);
+    }
     switch (effect.effect.case) {
       case "sendHttp":
         return this.runHttp(effect.effect.value);
@@ -229,10 +214,7 @@ export class TsBlackBoxSyncDriver {
       this.socketState.status !== "open" ||
       this.socketState.socket.readyState !== WebSocket.OPEN
     ) {
-      this.socketState =
-        this.socketState.status === "disposed"
-          ? { status: "disposed" }
-          : { status: "idle" };
+      this.socketState = nextSocketState(this.socketState, { type: "closed" });
       return this.clients.sync.syncOnWsClose({ code: 1006 }).status;
     }
     if (frame.case === "text") {
@@ -251,7 +233,7 @@ export class TsBlackBoxSyncDriver {
       return undefined;
     }
     const prev = this.socketState.socket;
-    this.socketState = { status: "idle" };
+    this.socketState = nextSocketState(this.socketState, { type: "closed" });
     prev.close(code);
     return this.clients.sync.syncOnWsClose({ code }).status;
   }
@@ -260,8 +242,10 @@ export class TsBlackBoxSyncDriver {
     this.cancelTimer(timerId);
     const handle = setTimeout(() => {
       this.timers.delete(timerId);
-      if (this.socketState.status === "disposed") return;
-      void this.applyStatus(this.clients.sync.syncOnTimer({ timerId }).status);
+      if (this.isDisposed()) return;
+      this.runBackground(() =>
+        this.applyStatus(this.clients.sync.syncOnTimer({ timerId }).status),
+      );
     }, Number(delayMs));
     this.timers.set(timerId, handle);
     return undefined;
@@ -328,37 +312,48 @@ export class TsBlackBoxSyncDriver {
       this.socketState.status === "open"
     ) {
       const prev = this.socketState.socket;
-      this.socketState = { status: "idle" };
+      this.socketState = nextSocketState(this.socketState, { type: "closed" });
       prev.close(1000);
     }
-    if (this.socketState.status === "disposed") {
+    if (this.isDisposed()) {
       return Promise.resolve(undefined);
     }
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(url);
-      this.socketState = { socket, status: "connecting" };
+      this.socketState = nextSocketState(this.socketState, {
+        socket,
+        type: "connect",
+      });
       socket.addEventListener("open", () => {
         if (!this.isCurrentSocket(socket)) {
           socket.close(1000);
           resolve(undefined);
           return;
         }
-        this.socketState = { socket, status: "open" };
+        this.socketState = nextSocketState(this.socketState, {
+          socket,
+          type: "opened",
+        });
         resolve(this.clients.sync.syncOnWsOpen({}).status);
       });
       socket.addEventListener("message", (event) => {
         if (!this.isCurrentSocket(socket) || typeof event.data !== "string") {
           return;
         }
-        void this.applyStatus(
-          this.clients.sync.syncOnWsFrame({ text: event.data }).status,
+        const text = event.data;
+        this.runBackground(() =>
+          this.applyStatus(this.clients.sync.syncOnWsFrame({ text }).status),
         );
       });
       socket.addEventListener("close", (event) => {
         if (!this.isCurrentSocket(socket)) return;
-        this.socketState = { status: "idle" };
-        void this.applyStatus(
-          this.clients.sync.syncOnWsClose({ code: event.code }).status,
+        this.socketState = nextSocketState(this.socketState, {
+          socket,
+          type: "closed",
+        });
+        const code = event.code;
+        this.runBackground(() =>
+          this.applyStatus(this.clients.sync.syncOnWsClose({ code }).status),
         );
       });
       socket.addEventListener("error", () => {
@@ -366,7 +361,10 @@ export class TsBlackBoxSyncDriver {
           this.socketState.status === "connecting" &&
           this.socketState.socket === socket
         ) {
-          this.socketState = { status: "idle" };
+          this.socketState = nextSocketState(this.socketState, {
+            socket,
+            type: "closed",
+          });
           reject(new Error("WebSocket connection failed"));
         }
       });
@@ -378,19 +376,23 @@ export class TsBlackBoxSyncDriver {
   ): Promise<SyncWorkflowResult> {
     const deadline = Date.now() + 10_000;
     while (Date.now() < deadline) {
+      this.throwIfBackgroundFailed();
       const wf = this.observedWorkflows.get(workflowId);
       if (wf) {
         this.observedWorkflows.delete(workflowId);
+        this.consumedWorkflowIds.add(workflowId);
         return wf;
       }
       await Bun.sleep(15);
     }
+    this.throwIfBackgroundFailed();
     throw new Error(`Timed out waiting for workflow id=${String(workflowId)}`);
   }
 
   async waitForRealtimeReady(): Promise<SyncStatus> {
     const deadline = Date.now() + 10_000;
     while (Date.now() < deadline) {
+      this.throwIfBackgroundFailed();
       const status = this.clients.sync.getSyncStatus({}).status;
       if (
         status &&
@@ -401,6 +403,7 @@ export class TsBlackBoxSyncDriver {
       }
       await Bun.sleep(15);
     }
+    this.throwIfBackgroundFailed();
     const status = this.clients.sync.getSyncStatus({}).status;
     throw new Error(
       `Timed out waiting for realtime WebSocket acknowledgment (state=${String(status?.realtimeState)}, treeReady=${String(status?.treeReady)})`,
@@ -409,7 +412,7 @@ export class TsBlackBoxSyncDriver {
 
   dispose(): void {
     const prev = this.socketState;
-    this.socketState = { status: "disposed" };
+    this.socketState = nextSocketState(this.socketState, { type: "dispose" });
     for (const handle of this.timers.values()) {
       clearTimeout(handle);
     }
@@ -418,27 +421,4 @@ export class TsBlackBoxSyncDriver {
       prev.socket.close(1000);
     }
   }
-}
-
-export function parseRemoteWorkflowPayload(wf: SyncWorkflowResult): {
-  readonly data: Record<string, unknown>;
-  readonly requestId: bigint;
-} {
-  if (wf.result.case !== "remoteWorkflow") {
-    throw new Error(
-      `Expected remoteWorkflow result, got ${String(wf.result.case)}`,
-    );
-  }
-  const res = wf.result.value;
-  if (!res.ok) {
-    throw new Error(`Remote workflow failed: ${res.error ?? "unknown error"}`);
-  }
-  if (res.requestId === undefined) {
-    throw new Error("RemoteWorkflowResult missing required requestId");
-  }
-  const parsed: unknown = JSON.parse(res.dataJson ?? "{}");
-  if (!isRecord(parsed)) {
-    throw new Error("Expected workflow JSON object");
-  }
-  return { data: parsed, requestId: res.requestId };
 }

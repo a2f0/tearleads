@@ -1,19 +1,119 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEngineProtoClients, SyncLifecycle } from "./engineProtoClients";
 import { RemoteAuthWorkflowOperation } from "./generated/tearleads/engine/v1/remote_pb";
 import { RemoteOrgWorkflowOperation } from "./generated/tearleads/engine/v1/remote_types_pb";
+import type { SyncWorkflowResult } from "./generated/tearleads/engine/v1/sync_types_pb";
 import { openNativePersistentEngine } from "./native";
-import {
-  getProp,
-  HAS_LIVE_API,
-  isRecord,
-  loadAliceProvision,
-  parseRemoteWorkflowPayload,
-  TsBlackBoxSyncDriver,
-} from "./protoLiveApiConformance.testUtils";
+import { TsBlackBoxSyncDriver } from "./protoLiveApiConformance.testUtils";
+
+const {
+  TEARLEADS_LIVE_API_ORIGIN: LIVE_ORIGIN,
+  TEARLEADS_LIVE_API_PROVISION_FILE: PROVISION_FILE,
+} = process.env;
+const HAS_LIVE_API = Boolean(LIVE_ORIGIN && PROVISION_FILE);
+
+interface AliceProvision {
+  readonly apiOrigin: string;
+  readonly deviceId: string;
+  readonly keys: {
+    readonly encSk: Uint8Array;
+    readonly rootRecoveryPk: Uint8Array;
+    readonly rootSigningPk: Uint8Array;
+    readonly signingPk: Uint8Array;
+    readonly signingSk: Uint8Array;
+  };
+  readonly organizationId: string;
+  readonly rootContainerId: string;
+  readonly userId: string;
+}
+
+function decodeBase64(b64: string): Uint8Array {
+  return new Uint8Array(Buffer.from(b64, "base64"));
+}
+
+function getProp(obj: Record<string, unknown>, key: string): unknown {
+  return obj[key];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readStringField(obj: Record<string, unknown>, key: string): string {
+  const val = getProp(obj, key);
+  if (typeof val !== "string" || val.length === 0) {
+    throw new Error(`Missing string field ${key}`);
+  }
+  return val;
+}
+
+function loadAliceProvision(): AliceProvision {
+  if (!LIVE_ORIGIN || !PROVISION_FILE) {
+    throw new Error("Live API environment variables are not set");
+  }
+  const parsed: unknown = JSON.parse(readFileSync(PROVISION_FILE, "utf8"));
+  const aliceRaw = isRecord(parsed) ? getProp(parsed, "alice") : undefined;
+  if (!isRecord(aliceRaw)) {
+    throw new Error("Invalid provision JSON: missing alice");
+  }
+  const devices = getProp(aliceRaw, "devices");
+  if (!Array.isArray(devices) || !isRecord(devices[0])) {
+    throw new Error("Invalid provision JSON: missing alice.devices[0]");
+  }
+  const dev = devices[0];
+  return {
+    apiOrigin: LIVE_ORIGIN,
+    deviceId: readStringField(dev, "deviceId"),
+    keys: {
+      encSk: decodeBase64(readStringField(dev, "encapsulationSecretKeyB64")),
+      rootRecoveryPk: decodeBase64(
+        readStringField(aliceRaw, "rootRecoveryPublicKeyB64"),
+      ),
+      rootSigningPk: decodeBase64(
+        readStringField(aliceRaw, "rootSigningPublicKeyB64"),
+      ),
+      signingPk: decodeBase64(readStringField(dev, "signingPublicKeyB64")),
+      signingSk: decodeBase64(readStringField(dev, "signingSecretKeyB64")),
+    },
+    organizationId: readStringField(aliceRaw, "organizationId"),
+    rootContainerId: readStringField(aliceRaw, "rootContainerId"),
+    userId: readStringField(aliceRaw, "userId"),
+  };
+}
+
+function parseRemoteWorkflowPayload(
+  wf: SyncWorkflowResult,
+  expectedOperation: string,
+): {
+  readonly data: Record<string, unknown>;
+  readonly requestId: bigint;
+} {
+  if (wf.result.case !== "remoteWorkflow") {
+    throw new Error(
+      `Expected remoteWorkflow result, got ${String(wf.result.case)}`,
+    );
+  }
+  const res = wf.result.value;
+  if (!res.ok) {
+    throw new Error(`Remote workflow failed: ${res.error ?? "unknown error"}`);
+  }
+  if (res.operation !== expectedOperation) {
+    throw new Error(
+      `Expected operation "${expectedOperation}", got "${res.operation}"`,
+    );
+  }
+  if (res.requestId === undefined) {
+    throw new Error("RemoteWorkflowResult missing required requestId");
+  }
+  const parsed: unknown = JSON.parse(res.dataJson ?? "{}");
+  if (!isRecord(parsed)) {
+    throw new Error("Expected workflow JSON object");
+  }
+  return { data: parsed, requestId: res.requestId };
+}
 
 describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", () => {
   test.skipIf(!HAS_LIVE_API)(
@@ -61,6 +161,7 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
               userId: alice.userId,
             }).status,
           ),
+          "login",
         );
         expect(getProp(loginOut.data, "authenticated")).toBe(true);
         expect(getProp(loginOut.data, "token")).toBeUndefined();
@@ -106,6 +207,7 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
               userId: alice.userId,
             }).status,
           ),
+          "deviceStateRead",
         );
 
         const devOut = parseRemoteWorkflowPayload(
@@ -118,6 +220,7 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
               userId: alice.userId,
             }).status,
           ),
+          "listDevices",
         );
         const listedDevices = getProp(devOut.data, "devices");
         expect(Array.isArray(listedDevices) && listedDevices.length >= 2).toBe(
@@ -130,6 +233,7 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
               operation: RemoteOrgWorkflowOperation.LIST_USER_ORGANIZATIONS,
             }).status,
           ),
+          "listUserOrganizations",
         );
         const memberships = getProp(orgsOut.data, "memberships");
         expect(
@@ -149,6 +253,7 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
               requesterUserId: alice.userId,
             }).status,
           ),
+          "syncReadModel",
         );
         expect(driver.invalidatedSlices.size).toBeGreaterThan(0);
 
@@ -156,6 +261,15 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
           clients.sync.syncLogout({ revokeSession: true }).status,
         );
         expect(afterLogout.lifecycle).toBe(SyncLifecycle.LOGGED_OUT);
+        for (const effect of [
+          "sendHttp",
+          "connectWebSocket",
+          "sendWebSocket",
+          "closeWebSocket",
+          "invalidateSlices",
+        ]) {
+          expect(driver.observedEffects.has(effect)).toBe(true);
+        }
       } finally {
         driver.dispose();
         engine.close();
