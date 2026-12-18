@@ -47,6 +47,7 @@ use crate::proto_queries_encode::{
     encode_identity_candidate_proto, encode_pending_attachment_proto,
     encode_pending_download_proto, encode_queued_update_proto,
 };
+use crate::read_transaction::ReadTransaction;
 
 impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_, H> {
     type Error = EngineProtoError;
@@ -122,6 +123,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         )?;
         let (sort_key, sort_dir) = decode_search_sort(request.sort.as_ref())?;
         let scope = decode_scope_filter_proto(request.scope.as_ref())?;
+        let _read = ReadTransaction::begin(self.host);
         let res = search_documents_core(
             self.host,
             &SearchDocumentsCoreInput {

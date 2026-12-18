@@ -25,6 +25,8 @@ use crate::{
 
 #[path = "engine_proto_tests.rs"]
 mod engine_proto_tests;
+#[path = "engine_read_tests.rs"]
+mod engine_read_tests;
 
 use engine_proto_tests::call_native_proto_ok;
 
@@ -59,6 +61,19 @@ fn temp_dir(prefix: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nonce}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+#[allow(unsafe_code)]
+fn open_memory_handle() -> u64 {
+    let mut handle = 0_u64;
+    let mut err_ptr = 0_u64;
+    let mut err_len = 0_u64;
+    let rc = unsafe {
+        tearleads_native_engine_open_memory(&raw mut handle, &raw mut err_ptr, &raw mut err_len)
+    };
+    assert_eq!(rc, 0);
+    assert_ne!(handle, 0);
+    handle
 }
 
 #[allow(unsafe_code)]
@@ -138,14 +153,7 @@ fn read_text_doc(handle: u64, local_id: &str) -> String {
 #[test]
 #[allow(unsafe_code)]
 fn native_engine_memory_round_trip_and_close_guard() {
-    let mut handle = 0_u64;
-    let mut err_ptr = 0_u64;
-    let mut err_len = 0_u64;
-    let rc = unsafe {
-        tearleads_native_engine_open_memory(&raw mut handle, &raw mut err_ptr, &raw mut err_len)
-    };
-    assert_eq!(rc, 0);
-    assert_ne!(handle, 0);
+    let handle = open_memory_handle();
 
     let ver: GetVersionResponse = call_proto(
         handle,
@@ -269,17 +277,8 @@ fn native_engine_persistent_encrypts_sqlite_and_disk_blobs_across_reopen() {
     let _ = fs::remove_dir_all(&root);
 }
 
-#[allow(unsafe_code)]
 fn open_seeded_memory_handle(blob_key: &[u8; 32]) -> u64 {
-    let mut handle = 0_u64;
-    let mut err_ptr = 0_u64;
-    let mut err_len = 0_u64;
-    assert_eq!(
-        unsafe {
-            tearleads_native_engine_open_memory(&raw mut handle, &raw mut err_ptr, &raw mut err_len)
-        },
-        0
-    );
+    let handle = open_memory_handle();
     let _ = call_native_proto_ok(
         handle,
         "tearleads.engine.v1.EngineSystemService/MigrateSchema",

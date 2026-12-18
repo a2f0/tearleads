@@ -39,6 +39,16 @@ pub trait EngineHostCallbacks {
     /// Returns [`PortError::Crypto`] if the host CSPRNG fails.
     fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError>;
 
+    /// Whether this host's SQLite takes and drops its file lock around every
+    /// statement that runs outside a transaction, as a connection to a
+    /// database file does unless it holds the lock for its lifetime. Read
+    /// commands that run several statements then wrap them in one
+    /// transaction. Defaults to `false`: in-memory databases have no lock,
+    /// and the browser worker's connection holds its lock until it closes.
+    fn locks_per_statement(&self) -> bool {
+        false
+    }
+
     /// Executes a typed [`SqlQuery`]. Defaults to framing through [`Self::sql_exec`].
     ///
     /// # Errors

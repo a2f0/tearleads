@@ -27,6 +27,8 @@ use crate::sqlite_abi::decode_guard_fn;
 struct NativeEngineHost {
     db: Mutex<NativeSqliteConnection>,
     blobs: Mutex<NativeBlobBackend>,
+    /// Whether `db` is a file, whose lock SQLite takes around each statement.
+    file_backed: bool,
 }
 
 impl EngineHostCallbacks for NativeEngineHost {
@@ -49,6 +51,10 @@ impl EngineHostCallbacks for NativeEngineHost {
 
     fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
         getrandom::fill(dst).map_err(|err| PortError::CryptoFailed(err.to_string()))
+    }
+
+    fn locks_per_statement(&self) -> bool {
+        self.file_backed
     }
 
     fn exec_sql_direct(&self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
@@ -182,6 +188,7 @@ pub unsafe extern "C" fn tearleads_native_engine_open_memory(
                 host: NativeEngineHost {
                     db: Mutex::new(conn),
                     blobs: Mutex::new(NativeBlobBackend::memory()),
+                    file_backed: false,
                 },
                 state: WasmEngineState::new(),
             };
@@ -320,6 +327,7 @@ pub unsafe extern "C" fn tearleads_native_engine_open_persistent(
                 host: NativeEngineHost {
                     db: Mutex::new(conn),
                     blobs: Mutex::new(blobs),
+                    file_backed: true,
                 },
                 state: WasmEngineState::new(),
             };

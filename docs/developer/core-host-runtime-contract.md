@@ -361,6 +361,7 @@ fields as opaque JSON without mutating key names or schema structure:
 | Primary hosts | Bun CLI, Electrobun desktop, Capacitor iOS/Android, future native SDKs | Web browsers (`app-web`), Capacitor browser dev shell |
 | SQLite & blobs | Native `SQLite3MultipleCiphers` (ChaCha20, POSIX `0600` + symlink/temp-file refusal) and disk blobs inside Rust | In-worker `sqlite3.wasm` (`opfs-sahpool`) + OPFS `TLB2` dual-pack blobs via 5 `tearleads_host` imports |
 | Concurrency / isolation | Cross-process `StoreLock` + `guard_fn_addr` write guard | Multi-tab Web Locks + `BroadcastChannel` leader election |
+| Read transactions | A file database locks around each statement outside a transaction, so `GetContainer`, `ListDocuments`, `SearchDocuments`, and `ReadDocument` each run their statements in one read transaction ([`read_transaction.rs`](../../packages/core/crates/tearleads-engine-wasm/src/read_transaction.rs)); an in-memory engine does not | None: the host does not ask for them (`EngineHostCallbacks::locks_per_statement` is `false`) |
 | Bundle / memory budget | `release-native` (`opt-level = 3`), hardware AES-NI / NEON | `release` (`opt-level = "z"`) + `wasm-opt -Oz`, ≤ `2,458,500 B` gzip |
 | Panic / trap behavior | `catch_unwind` returns `STATUS_PANIC` (`2`) without terminating process; stateful handle mutex remains poisoned until closed and reopened | `panic = "abort"` traps WASM instance; host wipes stateless memory and re-instantiates or terminates/respawns the engine worker |
 
