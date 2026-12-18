@@ -168,6 +168,33 @@ pub(crate) fn decode_opt_two_factor(
     }))
 }
 
+pub(crate) fn decode_operation_enum<T: TryFrom<i32>>(
+    raw: i32,
+    request_name: &str,
+) -> Result<T, EngineProtoError> {
+    T::try_from(raw).map_err(|_| {
+        EngineProtoError::invalid_argument(format!("unknown {request_name} operation '{raw}'"))
+    })
+}
+
+pub(crate) struct DecodedOrgProfileContainers {
+    pub(crate) organization_profile_name: Option<String>,
+    pub(crate) roster_profile_nickname: Option<String>,
+    pub(crate) system_containers: Vec<ProvisionedSystemContainerSpec>,
+}
+
+pub(crate) fn decode_org_profile_and_containers(
+    org_profile: Option<&str>,
+    roster_nick: Option<&str>,
+    containers: &[RemoteProvisionedSystemContainer],
+) -> Result<DecodedOrgProfileContainers, EngineProtoError> {
+    Ok(DecodedOrgProfileContainers {
+        organization_profile_name: opt_string(org_profile, "organizationProfileName")?,
+        roster_profile_nickname: opt_string(roster_nick, "rosterProfileNickname")?,
+        system_containers: decode_system_containers(containers)?,
+    })
+}
+
 pub(crate) fn decode_system_containers(
     items: &[RemoteProvisionedSystemContainer],
 ) -> Result<Vec<ProvisionedSystemContainerSpec>, EngineProtoError> {

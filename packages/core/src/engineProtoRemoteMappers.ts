@@ -1,3 +1,4 @@
+import type { DescMessage, MessageInitShape } from "@bufbuild/protobuf";
 import type {
   EngineSeedLocalContinuityInput,
   EngineSeedLocalContinuityResult,
@@ -291,6 +292,57 @@ export function encodeOptionalEnum<T>(
 ): T {
   if (value === undefined) return unspecified;
   return encodeRequiredEnum(value, map, label);
+}
+
+export function copyOptStringFields<K extends string>(
+  req: { [P in K]?: string | undefined },
+  input: { readonly [P in K]?: string | null | undefined },
+  keys: ReadonlyArray<K>,
+): void {
+  for (const key of keys) {
+    const val = input[key];
+    if (val != null) {
+      req[key] = val;
+    }
+  }
+}
+
+export type ProtoInit<T extends DescMessage> = Exclude<
+  MessageInitShape<T>,
+  { readonly $typeName: string }
+>;
+
+export function assertNeverOperation(label: string, value: never): never {
+  throw new TearleadsCoreError(
+    ErrorCode.INVALID_ARGUMENT,
+    `unknown ${label} '${String(value)}'`,
+  );
+}
+
+export function runRemoteWorkflowBuilder<
+  TReq extends {
+    claimToken?: string | undefined;
+    nowIso?: string | undefined;
+  },
+  TIn extends {
+    readonly claimToken?: string | undefined;
+    readonly nowIso?: string | undefined;
+  },
+>(
+  input: TIn,
+  request: TReq,
+  applyFields: (req: TReq, input: TIn, secrets: Uint8Array[]) => void,
+): { readonly request: TReq; readonly secrets: Uint8Array[] } {
+  const secrets: Uint8Array[] = [];
+  try {
+    if (input.claimToken != null) request.claimToken = input.claimToken;
+    if (input.nowIso != null) request.nowIso = input.nowIso;
+    applyFields(request, input, secrets);
+    return { request, secrets };
+  } catch (err: unknown) {
+    zeroizeBuffers(secrets);
+    throw err;
+  }
 }
 
 const ROOT_ADMIN_OPERATION_MAP: ReadonlyMap<string, RootAdminOperation> =

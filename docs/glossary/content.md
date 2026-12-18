@@ -9,7 +9,7 @@ blob reachability, blob read access, replacement, and detach behavior.
 Related docs:
 
 - [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/attachments-and-consistency.md#attachment-semantics)
-- [protocol-specification.md](../protocol-specification/blobs.md#attachment-bind-replace-detach-and-slots)
+- [protocol-specification.md](../protocol-specification/tlp-05-blobs.md#attachment-bind-replace-detach-and-slots)
 - [attachment-retention.md](../sync/attachment-retention.md)
 
 ## Attachment Plane
@@ -34,7 +34,7 @@ at a time.
 Related docs:
 
 - [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/attachments-and-consistency.md#why-slotid-instead-of-bindingid)
-- [protocol-specification.md](../protocol-specification/blobs.md#attachment-bind-replace-detach-and-slots)
+- [protocol-specification.md](../protocol-specification/tlp-05-blobs.md#attachment-bind-replace-detach-and-slots)
 
 ## Blob
 
@@ -46,7 +46,7 @@ document/container access graph.
 Related docs:
 
 - [access-plane.md](../access-plane.md#blobs)
-- [protocol-specification.md](../protocol-specification/blobs.md#blob-read-protocol)
+- [protocol-specification.md](../protocol-specification/tlp-05-blobs.md#blob-read-protocol)
 - [storage-layout.md](../storage-layout.md#in-the-object-store)
 
 ## Blob Stage
@@ -59,7 +59,7 @@ assembles and verifies.
 
 Related docs:
 
-- [protocol-specification.md](../protocol-specification/blobs.md#blob-stage-protocol)
+- [protocol-specification.md](../protocol-specification/tlp-05-blobs.md#blob-stage-protocol)
 - [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol/protocol-and-planes.md#protocol-shape)
 
 ## Document
@@ -106,7 +106,7 @@ ciphertext hash, nonce domain, writer identity, and encryption suite.
 
 Related docs:
 
-- [protocol-specification.md](../protocol-specification/foundations.md#common-cryptographic-objects)
+- [protocol-specification.md](../protocol-specification/tlp-01-foundations.md#common-cryptographic-objects)
 - [keying-design.md](../keying-design/content-keys.md#content-write-authorization)
 
 ## Version Vector

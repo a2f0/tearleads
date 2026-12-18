@@ -97,7 +97,7 @@ product roles come from the reserved groups.
 Related docs:
 
 - [container-dek-onboarding.md](../principals/container-dek-onboarding.md)
-- [protocol-specification.md](../protocol-specification/identity-and-policy.md#identity-and-session-handshake)
+- [protocol-specification.md](../protocol-specification/tlp-02-identity-and-policy.md#identity-and-session-handshake)
 
 ## Organization Admins Group
 
@@ -188,5 +188,5 @@ including during role changes or principal-key rotation.
 
 Related docs:
 
-- [protocol-specification.md](../protocol-specification/identity-and-policy.md#principal-policy-protocol)
+- [protocol-specification.md](../protocol-specification/tlp-02-identity-and-policy.md#principal-policy-protocol)
 - [security-guarantees.md](../security-guarantees/identity-and-policy.md#principal-policy-integrity)

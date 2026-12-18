@@ -2,7 +2,7 @@
 
 Part of the [protocol specification](../protocol-specification.md)
 (`draft-tearleads-protocol-00`). Normative keywords follow `TLP-01`
-([foundations.md](./foundations.md#status-and-normative-conventions)).
+([tlp-01-foundations.md](./tlp-01-foundations.md#status-and-normative-conventions)).
 
 ## Identity And Session Handshake
 
@@ -50,11 +50,12 @@ not only an account create call.
   heads of both reserved groups.
 - **`TLP-02-R02` (Hash-verified bootstrap seeding):** Registration returns each
   created container and document head acknowledged by hash
-  ([`TLP-03`](./container-access.md#acknowledgements-and-conflict-codes)). Clients
-  **MUST** verify every acknowledged hash against their signed request before
-  pinning a local [checkpoint](../glossary/sync.md#checkpoint). Acknowledged
-  roster/profile heads seed discovery evidence and founding policy heads seed
-  verified [recovery progress](../developer/principals/principal-history-recovery.md),
+  ([`TLP-03`](./tlp-03-container-access.md#acknowledgements-and-conflict-codes)).
+  Clients **MUST** verify every acknowledged hash against their signed request
+  before pinning a local [checkpoint](../glossary/sync.md#checkpoint).
+  Acknowledged roster/profile heads seed discovery evidence and founding policy
+  heads seed verified
+  [recovery progress](../developer/principals/principal-history-recovery.md),
   avoiding redundant initial fetches. Matching epoch-1 creates seed immutable
   destination roles (creator, metadata document, system slot, fixed parent,
   path root); seeded roles **MUST NOT** authorize anything and their reuse

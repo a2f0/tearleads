@@ -69,6 +69,8 @@ mod commands_remote_recover_attachments;
 mod commands_remote_reset;
 mod commands_remote_root;
 mod commands_remote_tape_step;
+#[cfg(test)]
+mod commands_remote_test_json;
 mod commands_remote_verify_history;
 mod commands_search;
 mod commands_seed;
@@ -106,6 +108,10 @@ mod proto_queries_encode;
 mod proto_remote;
 mod proto_remote_auth;
 mod proto_remote_auth_shared;
+mod proto_remote_containers;
+mod proto_remote_org;
+mod proto_remote_org_groups;
+mod proto_remote_org_shared;
 mod proto_remote_root;
 mod proto_sessions;
 mod proto_slices;
@@ -251,6 +257,8 @@ mod tests_remote_auth_proto_decode;
 #[cfg(test)]
 mod tests_remote_claims;
 #[cfg(test)]
+mod tests_remote_container_proto;
+#[cfg(test)]
 mod tests_remote_divergence;
 #[cfg(test)]
 mod tests_remote_mutations;
@@ -264,6 +272,10 @@ mod tests_remote_org_groups;
 mod tests_remote_org_mutations;
 #[cfg(test)]
 mod tests_remote_org_ops;
+#[cfg(test)]
+mod tests_remote_org_proto;
+#[cfg(test)]
+mod tests_remote_org_proto_groups;
 #[cfg(test)]
 mod tests_remote_pairing_fixtures;
 #[cfg(test)]

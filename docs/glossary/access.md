@@ -23,7 +23,7 @@ Related docs:
 
 - [access-plane.md](../access-plane.md)
 - [keying-design.md](../keying-design/access-manifests.md#access-event-shape)
-- [protocol-specification.md](../protocol-specification/foundations.md#common-cryptographic-objects)
+- [protocol-specification.md](../protocol-specification/tlp-01-foundations.md#common-cryptographic-objects)
 
 ## Access Manifest
 
@@ -62,7 +62,7 @@ through signed container state rather than through a server-authored ACL row.
 Related docs:
 
 - [access-plane.md](../access-plane.md#containers)
-- [protocol-specification.md](../protocol-specification/container-access.md#document-link-and-sync-protocol)
+- [protocol-specification.md](../protocol-specification/tlp-03-container-access.md#document-link-and-sync-protocol)
 
 ## Container
 
@@ -88,7 +88,7 @@ and access decisions, and it is advanced by signed `document.link` and
 Related docs:
 
 - [keying-design.md](../keying-design/access-manifests.md#document-link-set-manifests)
-- [protocol-specification.md](../protocol-specification/container-access.md#document-link-and-sync-protocol)
+- [protocol-specification.md](../protocol-specification/tlp-03-container-access.md#document-link-and-sync-protocol)
 
 ## Effective Access
 
@@ -112,7 +112,7 @@ bypass checks.
 
 Related docs:
 
-- [protocol-specification.md](../protocol-specification/delete-and-failure.md#failure-semantics)
+- [protocol-specification.md](../protocol-specification/tlp-06-delete-and-failure.md#failure-semantics)
 - [security-guarantees.md](../security-guarantees.md)
 
 ## Grant

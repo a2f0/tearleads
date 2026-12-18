@@ -266,7 +266,7 @@ crawl that the same acknowledgement starts already says which folders moved.
   projection citations on access changes, and resets an organization's
   `Roster Profiles` document-lane watermark (recording an owed listing) when it
   transitions from non-`admin` to `admin`
-  ([`TLP-03-R15`](../protocol-specification/container-access.md#root-membership-access-propagation-and-idsonly-discovery-tlp-03-r15)).
+  ([`TLP-03-R15`](../protocol-specification/tlp-03-container-access.md#root-membership-access-propagation-and-idsonly-discovery-tlp-03-r15)).
   Rebuild Sync State remains the
   on-demand action that re-lists the full tree from no watermark and re-reads
   every registered document.

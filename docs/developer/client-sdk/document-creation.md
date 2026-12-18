@@ -54,7 +54,7 @@ leave a committed remote document to adopt later. An adoption returns the
 document as its verified head has it now, which need not be the `containerId`
 the call passed: another device may have moved, deleted or linked the document
 since the create committed
-([adoption scope](../../protocol-specification/document-sync.md#birth-seed-and-lost-response-adoption)).
+([adoption scope](../../protocol-specification/tlp-04-document-sync.md#birth-seed-and-lost-response-adoption)).
 Read its links from the result's `writerProjection`; container discovery
 places the local record. Verification failures and
 unexpected errors can also reject the promise; handle rejection as well as

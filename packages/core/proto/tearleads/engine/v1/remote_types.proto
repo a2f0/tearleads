@@ -1,0 +1,307 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/org.proto";
+import "tearleads/engine/v1/sync.proto";
+import "tearleads/engine/v1/sync_types.proto";
+
+// Shared device/actor/container inputs and organization workflow request/response
+// types referenced by `EngineRemoteWorkflowService` in `remote.proto`.
+
+enum RemoteTwoFactorMethod {
+  REMOTE_TWO_FACTOR_METHOD_UNSPECIFIED = 0;
+  REMOTE_TWO_FACTOR_METHOD_TOTP = 1;
+  REMOTE_TWO_FACTOR_METHOD_RECOVERY_CODE = 2;
+}
+
+enum RemoteDevicePlatform {
+  REMOTE_DEVICE_PLATFORM_UNSPECIFIED = 0;
+  REMOTE_DEVICE_PLATFORM_ANDROID = 1;
+  REMOTE_DEVICE_PLATFORM_CLI = 2;
+  REMOTE_DEVICE_PLATFORM_DESKTOP = 3;
+  REMOTE_DEVICE_PLATFORM_IOS = 4;
+  REMOTE_DEVICE_PLATFORM_WEB = 5;
+}
+
+enum RemoteDeviceActorKind {
+  REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED = 0;
+  REMOTE_DEVICE_ACTOR_KIND_ROOT = 1;
+  REMOTE_DEVICE_ACTOR_KIND_DEVICE = 2;
+  REMOTE_DEVICE_ACTOR_KIND_ENROLLED_DEVICE = 3;
+}
+
+message RemoteRootKeys {
+  bytes signing_public_key = 1;
+  bytes signing_secret_key = 2 [(tearleads.core.v1.zeroize) = true];
+  bytes recovery_public_key = 3;
+  bytes recovery_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
+}
+
+message RemoteDeviceDescriptor {
+  RemoteDevicePlatform platform = 1;
+  optional string os = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteDeviceActor {
+  RemoteDeviceActorKind kind = 1;
+  optional RemoteRootKeys root_keys = 2;
+  optional string device_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional bytes signing_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
+  optional bytes encapsulation_secret_key = 5 [(tearleads.core.v1.zeroize) = true];
+}
+
+message RemoteTwoFactorInput {
+  string code = 1 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  RemoteTwoFactorMethod method = 2;
+  bool remember_device = 3;
+  bool single_use_device_token = 4;
+}
+
+message RemoteProvisionedSystemContainer {
+  string slot_namespace = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string name = 2 [(tearleads.core.v1.require_well_formed) = true];
+  optional string icon = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+enum RemoteOrgWorkflowOperation {
+  REMOTE_ORG_WORKFLOW_OPERATION_UNSPECIFIED = 0;
+  REMOTE_ORG_WORKFLOW_OPERATION_SYNC_READ_MODEL = 1;
+  REMOTE_ORG_WORKFLOW_OPERATION_SYNC_DATA_USAGE = 2;
+  REMOTE_ORG_WORKFLOW_OPERATION_LIST_PENDING_BLOB_DELETIONS = 3;
+  REMOTE_ORG_WORKFLOW_OPERATION_POLICY_JOURNAL_RECOVER = 4;
+  REMOTE_ORG_WORKFLOW_OPERATION_CREATE_ORGANIZATION = 5;
+  REMOTE_ORG_WORKFLOW_OPERATION_PROVISION_ORGANIZATION = 6;
+  REMOTE_ORG_WORKFLOW_OPERATION_LEAVE_ORGANIZATION = 7;
+  REMOTE_ORG_WORKFLOW_OPERATION_LIST_USER_ORGANIZATIONS = 8;
+  REMOTE_ORG_WORKFLOW_OPERATION_UPDATE_ORGANIZATION_MEMBERSHIP = 9;
+  REMOTE_ORG_WORKFLOW_OPERATION_CREATE_GROUP = 10;
+  REMOTE_ORG_WORKFLOW_OPERATION_DELETE_GROUP = 11;
+  REMOTE_ORG_WORKFLOW_OPERATION_ADD_USER_TO_GROUP = 12;
+  REMOTE_ORG_WORKFLOW_OPERATION_REMOVE_USER_FROM_GROUP = 13;
+  REMOTE_ORG_WORKFLOW_OPERATION_REVOKE_GRANT = 14;
+  REMOTE_ORG_WORKFLOW_OPERATION_UPDATE_ORG_PROFILE = 15;
+  REMOTE_ORG_WORKFLOW_OPERATION_UPDATE_ROSTER_ENTRY = 16;
+  REMOTE_ORG_WORKFLOW_OPERATION_SET_ROSTER_TWO_FACTOR_REQUIRED = 17;
+  REMOTE_ORG_WORKFLOW_OPERATION_LOAD_POLICY_HISTORY = 18;
+  REMOTE_ORG_WORKFLOW_OPERATION_IMPORT_VERIFIED_USER = 19;
+  REMOTE_ORG_WORKFLOW_OPERATION_REWRAP_PRINCIPAL_MEMBER_ENVELOPES = 20;
+  REMOTE_ORG_WORKFLOW_OPERATION_VERIFY_ROSTER_RECIPIENT = 21;
+  REMOTE_ORG_WORKFLOW_OPERATION_FLUSH_PERSONAL_ORG_ROTATION = 22;
+}
+
+message RemotePrincipalSigner {
+  string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string device_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  bytes signing_public_key = 3;
+  bytes signing_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
+}
+
+message RemotePrincipalHeadRef {
+  // `"group"` or `"organization"` when encoding a full `PrincipalHeadRef`;
+  // omitted for `LeaveOrganization.members_head`.
+  optional string principal_type = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string principal_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  uint64 version = 3;
+  uint64 key_epoch = 4;
+  string state_hash = 5 [(tearleads.core.v1.require_well_formed) = true];
+  string key_fingerprint = 6 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemotePrincipalProjectionEntry {
+  string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string role = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string identity_bundle_fingerprint = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteMemberEncryptionTarget {
+  string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string user_device_state_hash = 2 [(tearleads.core.v1.require_well_formed) = true];
+  uint64 user_key_epoch = 3;
+  bytes public_key = 4;
+}
+
+message RemotePrincipalGrantEntry {
+  string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string access_level = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemotePrincipalMemberEnvelope {
+  string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string user_device_state_hash = 2 [(tearleads.core.v1.require_well_formed) = true];
+  uint64 user_key_epoch = 3;
+  string member_key_fingerprint = 4 [(tearleads.core.v1.require_well_formed) = true];
+  string kem_cipher_text = 5 [(tearleads.core.v1.require_well_formed) = true];
+  string wrapped_key = 6 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteCurrentPrincipalSnapshot {
+  RemotePrincipalHeadRef head = 1;
+  string encapsulation_public_key = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string payload_ciphertext = 3 [(tearleads.core.v1.require_well_formed) = true];
+  repeated RemotePrincipalProjectionEntry projection = 4;
+  repeated RemotePrincipalGrantEntry grants = 5;
+  repeated RemotePrincipalMemberEnvelope member_envelopes = 6;
+}
+
+message RemoteJournalSubmission {
+  PolicyJournalScope scope = 1;
+  bytes signing_public_key = 2;
+  bytes signing_secret_key = 3 [(tearleads.core.v1.zeroize) = true];
+  optional string read_model_cursor = 4 [(tearleads.core.v1.require_well_formed) = true];
+  string group_id = 5 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemotePolicyHistorySigner {
+  string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  bytes signing_public_key = 2;
+  optional string signing_key_fingerprint = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteRetirementPin {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string principal_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string policy_state_hash = 3 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message RemoteGroupCommitRemat {
+  SyncAuthorCredentials author = 1;
+  optional SyncCallerUnwrapKeys caller_keys = 2;
+  repeated SyncUserEncryptionTarget user_targets = 3;
+  repeated SyncGroupPrincipalPolicy group_policies = 4;
+  repeated SyncTrustedSignerPublicKey signer_public_keys = 5;
+  map<string, bytes> known_keks = 6 [(tearleads.core.v1.zeroize) = true];
+  repeated RemotePrincipalGrantEntry group_grants = 7;
+  bool group_key_rotated = 8;
+  optional string revoked_container_id = 9 [(tearleads.core.v1.require_well_formed) = true];
+  optional string member_group_id = 10 [(tearleads.core.v1.require_well_formed) = true];
+  repeated RemotePrincipalGrantEntry member_grants = 11;
+  bool member_key_rotated = 12;
+  optional SyncGroupPrincipalPolicy pre_commit_group_policy = 13;
+  optional RemoteRetirementPin retirement_pin = 14;
+}
+
+message RemoteOrgWorkflowRequest {
+  reserved 1;
+  reserved "params_json";
+  RemoteOrgWorkflowOperation operation = 2;
+  optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
+  optional string claim_token = 4 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional string organization_id = 5 [(tearleads.core.v1.require_well_formed) = true];
+  optional string user_id = 6 [(tearleads.core.v1.require_well_formed) = true];
+  optional string requester_user_id = 7 [(tearleads.core.v1.require_well_formed) = true];
+  optional string cursor = 8 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint32 limit = 9;
+  optional PolicyJournalScope scope = 10;
+  optional bytes signing_public_key = 11;
+  optional string read_model_cursor = 12 [(tearleads.core.v1.require_well_formed) = true];
+  // `createOrganization` / `provisionOrganization` fields.
+  bool finalize_replacement = 13;
+  optional string root_container_id = 14 [(tearleads.core.v1.require_well_formed) = true];
+  // Opaque signed HTTP JSON request body for `createOrganization` (zeroized on drop).
+  optional string request_body_json = 15 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional string creation_intent = 16 [(tearleads.core.v1.require_well_formed) = true];
+  optional string replaces_organization_id = 17 [(tearleads.core.v1.require_well_formed) = true];
+  bool native_subscription_restore = 18;
+  optional bytes replacement_signer_public_key = 19;
+  optional string organization_profile_name = 20 [(tearleads.core.v1.require_well_formed) = true];
+  optional string roster_profile_nickname = 21 [(tearleads.core.v1.require_well_formed) = true];
+  repeated RemoteProvisionedSystemContainer system_containers = 22;
+  // `leaveOrganization` / `updateOrganizationMembership` fields.
+  bool withdraw = 23;
+  // Opaque pre-signed HTTP JSON request body for `leaveOrganization` (zeroized on drop).
+  optional string leave_request_json = 24 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional RemotePrincipalHeadRef members_head = 25;
+  optional RemotePrincipalSigner signer = 26;
+  optional bool sync_paused = 27;
+  // Group mutation, journal, and `revokeGrant` fields.
+  optional RemoteJournalSubmission journal = 28;
+  // Opaque pre-authored signed HTTP JSON request body for group mutations / `revokeGrant`.
+  optional string request_json = 29 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional string name = 30 [(tearleads.core.v1.require_well_formed) = true];
+  optional string payload_ciphertext = 31 [(tearleads.core.v1.require_well_formed) = true];
+  repeated RemotePrincipalProjectionEntry initial_projection = 32;
+  repeated RemoteMemberEncryptionTarget member_targets = 33;
+  repeated RemotePrincipalGrantEntry initial_grants = 34;
+  optional RemotePrincipalHeadRef external_authority_head = 35;
+  // Opaque signed organization policy JSON object attached to group commits (zeroized on drop).
+  optional string organization_policy_json = 36 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional RemoteCurrentPrincipalSnapshot current = 37;
+  optional RemotePrincipalProjectionEntry target_member = 38;
+  optional RemoteMemberEncryptionTarget target_encryption = 39;
+  optional bytes signer_encryption_secret_key = 40 [(tearleads.core.v1.zeroize) = true];
+  // Opaque signed container mutation JSON objects bundled with a group commit (zeroized on drop).
+  repeated string container_mutations_json = 41 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  bool has_container_mutations = 42;
+  optional string removed_user_id = 43 [(tearleads.core.v1.require_well_formed) = true];
+  optional RemoteGroupCommitRemat rematerialize = 44;
+  optional string container_id = 45 [(tearleads.core.v1.require_well_formed) = true];
+  optional RemoteRetirementPin retirement_pin = 46;
+  // `updateOrgProfile`, `updateRosterEntry`, `setRosterTwoFactorRequired`.
+  optional string profile_document_id = 47 [(tearleads.core.v1.require_well_formed) = true];
+  // Explicit clear flag: neither set nor cleared fails closed on profile updates.
+  bool clear_profile_document_id = 48;
+  optional bool required = 49;
+  // `loadPolicyHistory`, `importVerifiedUser`, `verifyRosterRecipient`.
+  optional string principal_type = 50 [(tearleads.core.v1.require_well_formed) = true];
+  optional string principal_id = 51 [(tearleads.core.v1.require_well_formed) = true];
+  optional string pinned_state_hash = 52 [(tearleads.core.v1.require_well_formed) = true];
+  optional string grant = 53 [(tearleads.core.v1.require_well_formed) = true];
+  // Opaque server policy state JSON object for `loadPolicyHistory` (zeroized on drop).
+  optional string known_current_state_json = 54 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  repeated RemotePolicyHistorySigner policy_signers = 55;
+  // Opaque `PrincipalPolicyExternalAuthority` wire JSON object for `loadPolicyHistory` (zeroized on drop).
+  optional string external_authority_json = 56 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  repeated RemotePrincipalHeadRef expected_references = 57;
+  optional string stage_id = 58 [(tearleads.core.v1.require_well_formed) = true];
+  IdentityPinProvenance provenance = 59;
+  optional string expected_signing_key_fingerprint = 60 [(tearleads.core.v1.require_well_formed) = true];
+  optional string expected_encapsulation_key_fingerprint = 61 [(tearleads.core.v1.require_well_formed) = true];
+  optional string expected_bundle_fingerprint = 62 [(tearleads.core.v1.require_well_formed) = true];
+  bool use_cached_pin = 63;
+  bool pin_only = 64;
+  // `rewrapPrincipalMemberEnvelopes`.
+  repeated RemotePrincipalMemberEnvelope current_member_envelopes = 65;
+  optional string expected_encapsulation_public_key = 66 [(tearleads.core.v1.require_well_formed) = true];
+  optional SyncCallerUnwrapKeys caller_keys = 67;
+  // `verifyRosterRecipient` & `flushPersonalOrgRotation`.
+  optional string members_group_id = 68 [(tearleads.core.v1.require_well_formed) = true];
+  optional string members_state_hash = 69 [(tearleads.core.v1.require_well_formed) = true];
+  optional bytes root_signing_public_key = 70;
+  optional bytes root_recovery_public_key = 71;
+  optional RemoteDeviceActor actor = 72;
+  optional uint64 current_key_epoch = 73;
+  bool include_all_members = 74;
+}
+
+message RemoteOrgWorkflowResponse {
+  SyncStatus status = 1;
+}

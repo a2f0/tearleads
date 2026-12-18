@@ -161,10 +161,13 @@ from Rust requires the pinned Rust toolchain plus both WebAssembly targets
 `build:packages` also prepares the Electrobun devkit; see the
 [desktop setup guide](../../packages/app-electrobun/README.md) for supported
 platforms and devkit cache/offline behavior. Run `bun run test:rust-live-api`
-to exercise `tearleads-engine`'s production sync executor and `tearleads-host`
-end-to-end against a live in-process `@tearleads/api` Hono + PGlite + WebSocket
-server (rebuilding `@tearleads/sqlite-instance` and `@tearleads/client-sdk`
-fresh before running `cargo test -p tearleads-host --test live_api_parity`).
+to build `tearleads-native`, `@tearleads/sqlite-instance`, and
+`@tearleads/client-sdk` fresh, boot a live in-process `@tearleads/api` Hono +
+PGlite + WebSocket server, and exercise the `tearleads-native` black-box C ABI
+conformance (`conformance_live_api`), `tearleads-host` (`live_api_parity`),
+`tearleads-cli`, and TypeScript Protobuf (`protoLiveApiConformance.test.ts`)
+live-API suites end-to-end (pass `--ts-only` or `--skip-ts` to scope the TS
+step).
 The separate SDK `package:smoke`
 command installs a consumer's dependencies from npm. The SDK test suite's
 packaging tests build and inspect local output without that install; with

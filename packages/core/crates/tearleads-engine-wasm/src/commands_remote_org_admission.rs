@@ -29,15 +29,21 @@ use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::Zeroizing;
 
+#[cfg(test)]
 use crate::commands::{opt_str, req_str};
-use crate::commands_remote_auth_parse::{OwnedDeviceActor, parse_device_actor};
+use crate::commands_remote_auth_parse::OwnedDeviceActor;
+#[cfg(test)]
+use crate::commands_remote_auth_parse::parse_device_actor;
 use crate::commands_remote_org_identity::encode_user_identity_pin;
+#[cfg(test)]
 use crate::commands_remote_org_local::OrgWorkflowSpec;
+#[cfg(test)]
 use crate::commands_remote_org_parse::parse_policy_signers_array;
 use crate::commands_remote_org_rewrap::{
     persist_committed_group_policy_bundles, warm_executor_from_committed_group_policies,
 };
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+#[cfg(test)]
 use crate::remote_tape::req_b64_bytes;
 use crate::sync_effects::StepHttpPort;
 
@@ -59,6 +65,7 @@ pub(crate) struct FlushPersonalOrgRotationSpec {
     pub(crate) include_all_members: bool,
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_verify_roster_recipient_spec(
     params: &Value,
@@ -84,6 +91,7 @@ pub(crate) fn parse_verify_roster_recipient_spec(
     )))
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_flush_personal_org_rotation_spec(
     params: &Value,

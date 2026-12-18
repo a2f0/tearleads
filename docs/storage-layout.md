@@ -322,7 +322,7 @@ nonfinal parts and that size keeps even a 10,000-chunk object within 10,000
 parts. Part 1 is therefore exactly the header and chunk 0, and each later part
 is an equal slice of the rest, crossing chunk boundaries
 ([`parts.rs`](../packages/core/crates/tearleads-engine/src/sync/attachments/parts.rs)).
-The [blob protocol](./protocol-specification/blobs.md) gives the upload,
+The [blob protocol](./protocol-specification/tlp-05-blobs.md) gives the upload,
 completion, and read rules, and [hard limits](./limits-hard.md#blobs) the
 bounds.
 

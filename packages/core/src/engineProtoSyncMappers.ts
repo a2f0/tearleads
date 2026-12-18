@@ -70,7 +70,7 @@ function encodeBase64BytesMap(
   return out;
 }
 
-function encodeCallerUnwrapKeys(
+export function encodeCallerUnwrapKeys(
   callerKeys: EngineWasmSyncCredentialsInput["callerKeys"],
   secrets: Uint8Array[],
 ) {
@@ -165,73 +165,104 @@ export function buildSyncSetSessionRequest(
   };
 }
 
+function encodeUserTargets(
+  targets: EngineWasmSyncCredentialsInput["userTargets"],
+) {
+  return (targets ?? []).map((t) => ({
+    keyFingerprint: t.keyFingerprint,
+    publicKey: decodeCanonicalBase64Bytes(
+      t.publicKeyBase64,
+      "userTargets.publicKeyBase64",
+    ),
+    userDeviceStateHash: t.userDeviceStateHash,
+    userId: t.userId,
+    userKeyEpoch: toRequiredUint32(t.userKeyEpoch, "userTargets.userKeyEpoch"),
+  }));
+}
+
+export function encodeGroupPolicy(
+  g: NonNullable<EngineWasmSyncCredentialsInput["groupPolicies"]>[number],
+) {
+  return {
+    encapsulationPublicKey: decodeCanonicalBase64Bytes(
+      g.encapsulationPublicKeyBase64,
+      "groupPolicies.encapsulationPublicKeyBase64",
+    ),
+    historicalHeads: (g.historicalHeads ?? []).map((h) => ({
+      keyEpoch: toRequiredBigInt(h.keyEpoch, "historicalHeads.keyEpoch", true),
+      keyFingerprint: h.keyFingerprint,
+      memberUserIds: [...h.memberUserIds],
+      stateHash: h.stateHash,
+      version: toRequiredBigInt(h.version, "historicalHeads.version", true),
+    })),
+    keyEpoch: toRequiredBigInt(g.keyEpoch, "groupPolicies.keyEpoch", true),
+    keyFingerprint: g.keyFingerprint,
+    memberUserIds: [...g.memberUserIds],
+    principalId: g.principalId,
+    stateHash: g.stateHash,
+    version: toRequiredBigInt(g.version, "groupPolicies.version", true),
+  };
+}
+
+function encodeGroupPolicies(
+  policies: EngineWasmSyncCredentialsInput["groupPolicies"],
+) {
+  return (policies ?? []).map(encodeGroupPolicy);
+}
+
+function encodeSignerPublicKeys(
+  signers: EngineWasmSyncCredentialsInput["signerPublicKeys"],
+) {
+  return (signers ?? []).map((s) => ({
+    deviceId: s.deviceId,
+    keyFingerprint: s.keyFingerprint,
+    publicKey: decodeCanonicalBase64Bytes(
+      s.publicKeyBase64,
+      "signerPublicKeys.publicKeyBase64",
+    ),
+    userId: s.userId,
+  }));
+}
+
+export function encodeCredentialBundleFields(
+  credentials: Pick<
+    EngineWasmSyncCredentialsInput,
+    | "author"
+    | "callerKeys"
+    | "userTargets"
+    | "groupPolicies"
+    | "signerPublicKeys"
+    | "knownKeks"
+  >,
+  secrets: Uint8Array[],
+) {
+  const author = encodeAuthorCredentials(credentials.author, secrets);
+  const callerKeys = encodeCallerUnwrapKeys(credentials.callerKeys, secrets);
+  const knownKeks = encodeBase64BytesMap(
+    credentials.knownKeks,
+    "knownKeks",
+    secrets,
+  );
+  return {
+    author,
+    ...(callerKeys !== undefined ? { callerKeys } : {}),
+    groupPolicies: encodeGroupPolicies(credentials.groupPolicies),
+    knownKeks,
+    signerPublicKeys: encodeSignerPublicKeys(credentials.signerPublicKeys),
+    userTargets: encodeUserTargets(credentials.userTargets),
+  };
+}
+
 export function buildSyncInstallCredentialsRequest(
   credentials: EngineWasmSyncCredentialsInput,
   runtimePeerSeed: string,
 ) {
   const secrets: Uint8Array[] = [];
   try {
-    const author = encodeAuthorCredentials(credentials.author, secrets);
-    const callerKeys = encodeCallerUnwrapKeys(credentials.callerKeys, secrets);
-    const knownKeks = encodeBase64BytesMap(
-      credentials.knownKeks,
-      "knownKeks",
-      secrets,
-    );
-    const userTargets = (credentials.userTargets ?? []).map((t) => ({
-      keyFingerprint: t.keyFingerprint,
-      publicKey: decodeCanonicalBase64Bytes(
-        t.publicKeyBase64,
-        "userTargets.publicKeyBase64",
-      ),
-      userDeviceStateHash: t.userDeviceStateHash,
-      userId: t.userId,
-      userKeyEpoch: toRequiredUint32(
-        t.userKeyEpoch,
-        "userTargets.userKeyEpoch",
-      ),
-    }));
-    const groupPolicies = (credentials.groupPolicies ?? []).map((g) => ({
-      encapsulationPublicKey: decodeCanonicalBase64Bytes(
-        g.encapsulationPublicKeyBase64,
-        "groupPolicies.encapsulationPublicKeyBase64",
-      ),
-      historicalHeads: (g.historicalHeads ?? []).map((h) => ({
-        keyEpoch: toRequiredBigInt(
-          h.keyEpoch,
-          "historicalHeads.keyEpoch",
-          true,
-        ),
-        keyFingerprint: h.keyFingerprint,
-        memberUserIds: [...h.memberUserIds],
-        stateHash: h.stateHash,
-        version: toRequiredBigInt(h.version, "historicalHeads.version", true),
-      })),
-      keyEpoch: toRequiredBigInt(g.keyEpoch, "groupPolicies.keyEpoch", true),
-      keyFingerprint: g.keyFingerprint,
-      memberUserIds: [...g.memberUserIds],
-      principalId: g.principalId,
-      stateHash: g.stateHash,
-      version: toRequiredBigInt(g.version, "groupPolicies.version", true),
-    }));
-    const signerPublicKeys = (credentials.signerPublicKeys ?? []).map((s) => ({
-      deviceId: s.deviceId,
-      keyFingerprint: s.keyFingerprint,
-      publicKey: decodeCanonicalBase64Bytes(
-        s.publicKeyBase64,
-        "signerPublicKeys.publicKeyBase64",
-      ),
-      userId: s.userId,
-    }));
     return {
       request: {
-        author,
-        ...(callerKeys !== undefined ? { callerKeys } : {}),
-        groupPolicies,
-        knownKeks,
+        ...encodeCredentialBundleFields(credentials, secrets),
         runtimePeerSeed: credentials.runtimePeerSeed ?? runtimePeerSeed,
-        signerPublicKeys,
-        userTargets,
       },
       secrets,
     };

@@ -8,7 +8,9 @@ use serde_json::Value;
 use serde_json::json;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_engine::admin::org_usage::PendingBlobDeletionsQuery;
-use tearleads_engine::admin::policy_journal::{DeviceSignerScope, PrincipalMutationJournalScope};
+#[cfg(test)]
+use tearleads_engine::admin::policy_journal::DeviceSignerScope;
+use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
 use tearleads_engine::admin::policy_mutations::{
     MemberEncryptionTarget, PrincipalHeadRef, PrincipalMemberEnvelope,
 };
@@ -28,20 +30,20 @@ use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(test)]
-use crate::commands::opt_bool;
-use crate::commands::{opt_str, req_str};
+use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_remote_org_admission::{
     FlushPersonalOrgRotationSpec, VerifyRosterRecipientSpec,
 };
 use crate::commands_remote_org_groups_parse::{
     AddGroupMemberPayload, GroupCreatePayload, JournalSubmissionSpec, RemoveGroupMemberPayload,
 };
-use crate::commands_remote_org_parse::{
-    LeaveOrgPayload, OwnedRetirementPin, parse_extended_org_workflow_spec,
-};
+#[cfg(test)]
+use crate::commands_remote_org_parse::parse_extended_org_workflow_spec;
+use crate::commands_remote_org_parse::{LeaveOrgPayload, OwnedRetirementPin};
 use crate::commands_remote_org_remat::GroupCommitRematSpec;
 #[cfg(test)]
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+#[cfg(test)]
 use crate::remote_tape::{opt_u32, req_b64_bytes};
 
 /// Parsed tape-driven organization remote workflow specification.
@@ -165,6 +167,7 @@ impl OrgWorkflowSpec {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn parse_journal_scope(
     params: &Value,
 ) -> Result<PrincipalMutationJournalScope, (&'static str, String)> {
@@ -213,6 +216,7 @@ fn parse_authored_mutation(
 }
 
 /// Parses tape-driven `remoteOrgWorkflow` parameters (operations other than `syncReadModel`).
+#[cfg(test)]
 pub(crate) fn parse_org_workflow_spec(
     operation: &str,
     params: &Value,

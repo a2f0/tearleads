@@ -26,13 +26,13 @@ use crate::commands_remote_containers::{
     merge_caller_keys, merge_group_policies, merge_signer_public_keys,
 };
 use crate::commands_remote_org_groups_parse::JournalSubmissionSpec;
+pub(crate) use crate::commands_remote_org_remat_plan::GroupCommitRematSpec;
+#[cfg(test)]
+pub(crate) use crate::commands_remote_org_remat_plan::parse_opt_group_remat;
 use crate::commands_remote_org_remat_plan::{
     GrantBatchTarget, PlannedGroupBatch, RematBatchState, RematClientPorts, RematMutationInputs,
     append_carried_descendants, fetch_verified_projections_batch, plan_group_grants_batch,
     plan_member_policy_batch,
-};
-pub(crate) use crate::commands_remote_org_remat_plan::{
-    GroupCommitRematSpec, parse_opt_group_remat,
 };
 use crate::commands_remote_org_rewrap::{
     persist_committed_group_policy_bundles, warm_executor_from_committed_group_policies,
