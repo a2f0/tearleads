@@ -98,16 +98,20 @@ fn sql_response_rows(reader: &mut FrameReader<'_>) -> Result<SqlQueryResult, Fra
     if cell_count > reader.remaining() {
         return Err("frame cell count exceeds frame size");
     }
-    let layout = SqlRowLayout::new(columns);
     let mut rows = Vec::with_capacity(row_count);
-    let mut cells = Vec::with_capacity(column_count);
-    for _ in 0..row_count {
-        cells.clear();
-        for _ in 0..column_count {
-            cells.push(reader.sql_value()?);
+    if row_count > 0 {
+        // One layout for the response: its rows share the column names.
+        let layout = SqlRowLayout::new(columns);
+        let mut cells = Vec::with_capacity(column_count);
+        for _ in 0..row_count {
+            cells.clear();
+            for _ in 0..column_count {
+                cells.push(reader.sql_value()?);
+            }
+            rows.push(layout.row_from_cells(&mut cells));
         }
-        rows.push(layout.row_from_cells(&mut cells));
     }
+
     reader.finish()?;
     Ok(SqlQueryResult {
         rows,

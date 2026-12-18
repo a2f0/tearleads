@@ -157,6 +157,11 @@ fn random_queries_and_results_roundtrip_through_both_codecs() {
         assert_eq!(decoded.rows_affected, rows_affected);
         assert_eq!(decoded.rows.len(), rows.len());
         for (decoded_row, row) in decoded.rows.iter().zip(&rows) {
+            assert!(
+                decoded.rows[0]
+                    .columns
+                    .shares_names_with(&decoded_row.columns)
+            );
             for (column, cell) in columns.iter().zip(row) {
                 assert_eq!(decoded_row.columns.get(column), Some(cell));
             }
