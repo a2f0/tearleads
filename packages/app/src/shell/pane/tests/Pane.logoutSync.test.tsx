@@ -33,6 +33,7 @@ import {
 } from "../../../../test/helpers/msw/server";
 import { flattenPaneStatusText } from "../../../../test/helpers/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 afterEach(async () => {
   cleanup();
@@ -107,6 +108,8 @@ test(
       "Primary bootstrap did not provision exactly one self contact.",
       DUAL_PANE_TEST_TIMEOUT_MS,
     );
+    // The row above is local. Its remote identity comes with the bootstrap.
+    await waitForPersonalBootstrap();
     await expectAppRuntimeSettled();
     expect(
       (await readPaneExplorerDocumentIdentity(primaryPane, "You")).documentId,
