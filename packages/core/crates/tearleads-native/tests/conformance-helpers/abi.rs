@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use tearleads_native::{
     tearleads_native_abi_version, tearleads_native_core_version, tearleads_native_dispatch_rpc,
@@ -38,13 +38,11 @@ pub(crate) struct TempDir(PathBuf);
 
 impl TempDir {
     pub(crate) fn new(prefix: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "tearleads-abi-conf-{prefix}-{}-{nanos}-{seq}",
-            std::process::id()
+            "tearleads-abi-conf-{prefix}-{}-{}-{}",
+            std::process::id(),
+            UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos(),
+            TEMP_SEQ.fetch_add(1, Ordering::Relaxed),
         ));
         fs::create_dir_all(&dir).expect("create conformance temp dir");
         Self(dir)

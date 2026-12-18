@@ -7,14 +7,7 @@ use std::net::TcpStream;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tearleads_proto::engine::v1::{
-    GetSyncStatusRequest, GetSyncStatusResponse, HostEffect, RealtimeState, SendHttpEffect,
-    SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest,
-    SyncDeliverHttpResponseResponse, SyncHttpHeader, SyncHttpMethod, SyncOnTimerRequest,
-    SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest,
-    SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse, SyncStatus,
-    SyncWorkflowResult, host_effect, send_web_socket_effect,
-};
+use tearleads_proto::engine::v1 as pb;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
@@ -22,15 +15,45 @@ use crate::conformance_abi::NativeEngineHandle;
 
 pub(crate) struct BlackBoxSyncDriver {
     pub(crate) engine: NativeEngineHandle,
+    api_origin: String,
     http: ureq::Agent,
     pub(crate) ws: Option<WebSocket<MaybeTlsStream<TcpStream>>>,
     timers: BTreeMap<u64, Instant>,
     pub(crate) invalidated_slices: BTreeSet<String>,
-    pub(crate) observed_workflows: Vec<SyncWorkflowResult>,
+    observed_workflows: BTreeMap<u64, pb::SyncWorkflowResult>,
+}
+
+fn workflow_request_id(wf: &pb::SyncWorkflowResult) -> Option<u64> {
+    match &wf.result {
+        Some(pb::sync_workflow_result::Result::RemoteWorkflow(r)) => r.request_id,
+        Some(pb::sync_workflow_result::Result::DocumentPullPage(r)) => Some(r.request_id),
+        Some(pb::sync_workflow_result::Result::PurgeProofFetch(r)) => Some(r.request_id),
+        Some(pb::sync_workflow_result::Result::DocumentAttachmentsList(r)) => Some(r.request_id),
+        Some(pb::sync_workflow_result::Result::ContainerProjectionsQuery(r)) => Some(r.request_id),
+        None => None,
+    }
+}
+
+fn url_matches_origin(url: &str, expected_origin: &str) -> bool {
+    let origin = expected_origin.trim_end_matches('/');
+    url == origin
+        || url
+            .strip_prefix(origin)
+            .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('?'))
+}
+
+fn apply_headers<B>(
+    mut builder: ureq::RequestBuilder<B>,
+    headers: &[pb::SyncHttpHeader],
+) -> ureq::RequestBuilder<B> {
+    for header in headers {
+        builder = builder.header(header.name.as_str(), header.value.as_str());
+    }
+    builder
 }
 
 impl BlackBoxSyncDriver {
-    pub(crate) fn new(engine: NativeEngineHandle) -> Self {
+    pub(crate) fn new(engine: NativeEngineHandle, api_origin: String) -> Self {
         let cfg = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
@@ -38,35 +61,60 @@ impl BlackBoxSyncDriver {
             .build();
         Self {
             engine,
+            api_origin,
             http: ureq::Agent::new_with_config(cfg),
             ws: None,
             timers: BTreeMap::new(),
             invalidated_slices: BTreeSet::new(),
-            observed_workflows: Vec::new(),
+            observed_workflows: BTreeMap::new(),
         }
     }
 
-    pub(crate) fn status(&self) -> SyncStatus {
-        let mut resp: GetSyncStatusResponse = self.engine.call(
+    pub(crate) fn status(&self) -> pb::SyncStatus {
+        let mut resp: pb::GetSyncStatusResponse = self.engine.call(
             "tearleads.engine.v1.EngineSyncService/GetSyncStatus",
-            &GetSyncStatusRequest {},
+            &pb::GetSyncStatusRequest {},
         );
         resp.status.take().expect("SyncStatus")
     }
 
-    pub(crate) fn apply_status(&mut self, mut status: SyncStatus) -> SyncStatus {
-        if let Some(wf) = status.last_workflow_result.clone() {
-            self.observed_workflows.push(wf);
+    fn record_workflow(&mut self, status: &pb::SyncStatus) {
+        if let Some(wf) = status.last_workflow_result.as_ref()
+            && let Some(id) = workflow_request_id(wf)
+        {
+            self.observed_workflows.insert(id, wf.clone());
         }
+    }
+
+    pub(crate) fn run_workflow_status(
+        &mut self,
+        started: pb::SyncStatus,
+        timeout: Duration,
+    ) -> pb::SyncWorkflowResult {
+        let workflow_id = started
+            .active_foreground_workflow_ids
+            .last()
+            .copied()
+            .or_else(|| {
+                started
+                    .last_workflow_result
+                    .as_ref()
+                    .and_then(workflow_request_id)
+            })
+            .expect("initiating workflow response must carry a workflow id");
+        self.apply_status(started);
+        self.wait_for_workflow(workflow_id, timeout)
+    }
+
+    pub(crate) fn apply_status(&mut self, mut status: pb::SyncStatus) -> pb::SyncStatus {
+        self.record_workflow(&status);
         let mut queue = std::mem::take(&mut status.effects);
         let mut latest = status;
         while !queue.is_empty() {
             let batch = std::mem::take(&mut queue);
             for effect in batch {
                 if let Some(mut next) = self.execute_effect(effect) {
-                    if let Some(wf) = next.last_workflow_result.clone() {
-                        self.observed_workflows.push(wf);
-                    }
+                    self.record_workflow(&next);
                     queue.extend(std::mem::take(&mut next.effects));
                     latest = next;
                 }
@@ -75,64 +123,66 @@ impl BlackBoxSyncDriver {
         latest
     }
 
-    fn execute_effect(&mut self, mut effect: HostEffect) -> Option<SyncStatus> {
+    fn deliver_ws_close(&mut self, code: u32) -> Option<pb::SyncStatus> {
+        self.ws = None;
+        let mut resp: pb::SyncOnWsCloseResponse = self.engine.call(
+            "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
+            &pb::SyncOnWsCloseRequest { code: Some(code) },
+        );
+        resp.status.take()
+    }
+
+    fn execute_effect(&mut self, mut effect: pb::HostEffect) -> Option<pb::SyncStatus> {
         match effect.effect.take()? {
-            host_effect::Effect::SendHttp(http_eff) => Some(self.run_http_effect(&http_eff)),
-            host_effect::Effect::ConnectWebSocket(ws_eff) => {
+            pb::host_effect::Effect::SendHttp(http_eff) => Some(self.run_http_effect(&http_eff)),
+            pb::host_effect::Effect::ConnectWebSocket(ws_eff) => {
                 self.close_ws();
                 let (mut socket, _) = tungstenite::connect(&ws_eff.url).expect("connect WS");
                 set_ws_nonblocking(&mut socket);
                 self.ws = Some(socket);
-                let mut resp: SyncOnWsOpenResponse = self.engine.call(
+                let mut resp: pb::SyncOnWsOpenResponse = self.engine.call(
                     "tearleads.engine.v1.EngineSyncService/SyncOnWsOpen",
-                    &SyncOnWsOpenRequest {},
+                    &pb::SyncOnWsOpenRequest {},
                 );
                 resp.status.take()
             }
-            host_effect::Effect::SendWebSocket(mut send_eff) => {
-                if let (Some(sock), Some(frame)) = (self.ws.as_mut(), send_eff.frame.take()) {
-                    let msg = match frame {
-                        send_web_socket_effect::Frame::Text(t) => Message::Text(t.into()),
-                        send_web_socket_effect::Frame::Binary(b) => Message::Binary(b.into()),
-                    };
-                    if let Err(err) = sock.send(msg)
-                        && !is_would_block(&err)
-                    {
-                        self.ws = None;
-                        let mut resp: SyncOnWsCloseResponse = self.engine.call(
-                            "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
-                            &SyncOnWsCloseRequest { code: Some(1006) },
-                        );
-                        return resp.status.take();
-                    }
+            pb::host_effect::Effect::SendWebSocket(mut send_eff) => {
+                let frame = send_eff.frame.take()?;
+                let Some(sock) = self.ws.as_mut() else {
+                    return self.deliver_ws_close(1006);
+                };
+                let msg = match frame {
+                    pb::send_web_socket_effect::Frame::Text(t) => Message::Text(t.into()),
+                    pb::send_web_socket_effect::Frame::Binary(b) => Message::Binary(b.into()),
+                };
+                if let Err(err) = sock.send(msg)
+                    && !is_would_block(&err)
+                {
+                    return self.deliver_ws_close(1006);
                 }
                 None
             }
-            host_effect::Effect::CloseWebSocket(_) => {
+            pb::host_effect::Effect::CloseWebSocket(_) => {
                 let had_ws = self.ws.is_some();
                 self.close_ws();
                 if had_ws {
-                    let mut resp: SyncOnWsCloseResponse = self.engine.call(
-                        "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
-                        &SyncOnWsCloseRequest { code: Some(1000) },
-                    );
-                    resp.status.take()
+                    self.deliver_ws_close(1000)
                 } else {
                     None
                 }
             }
-            host_effect::Effect::ScheduleTimer(t) => {
+            pb::host_effect::Effect::ScheduleTimer(t) => {
                 self.timers.insert(
                     t.timer_id,
                     Instant::now() + Duration::from_millis(t.delay_ms),
                 );
                 None
             }
-            host_effect::Effect::CancelTimer(t) => {
+            pb::host_effect::Effect::CancelTimer(t) => {
                 self.timers.remove(&t.timer_id);
                 None
             }
-            host_effect::Effect::InvalidateSlices(inv) => {
+            pb::host_effect::Effect::InvalidateSlices(inv) => {
                 for key in inv.slice_keys {
                     self.invalidated_slices.insert(key);
                 }
@@ -143,51 +193,47 @@ impl BlackBoxSyncDriver {
 
     fn dispatch_http(
         &self,
-        req: &SendHttpEffect,
+        req: &pb::SendHttpEffect,
     ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-        let method = SyncHttpMethod::try_from(req.method).expect("valid SyncHttpMethod");
+        let method = pb::SyncHttpMethod::try_from(req.method).expect("valid SyncHttpMethod");
         let body = req.body.as_deref().unwrap_or_default();
         match method {
-            SyncHttpMethod::Get => {
-                let mut b = self.http.get(&req.url);
-                for h in &req.headers {
-                    b = b.header(h.name.as_str(), h.value.as_str());
-                }
-                b.call()
+            pb::SyncHttpMethod::Get => apply_headers(self.http.get(&req.url), &req.headers).call(),
+            pb::SyncHttpMethod::Delete if body.is_empty() => {
+                apply_headers(self.http.delete(&req.url), &req.headers).call()
             }
-            SyncHttpMethod::Delete => {
-                let mut b = self.http.delete(&req.url);
-                for h in &req.headers {
-                    b = b.header(h.name.as_str(), h.value.as_str());
-                }
-                b.call()
+            pb::SyncHttpMethod::Delete => {
+                apply_headers(self.http.delete(&req.url).force_send_body(), &req.headers).send(body)
             }
-            SyncHttpMethod::Post => {
-                let mut b = self.http.post(&req.url);
-                for h in &req.headers {
-                    b = b.header(h.name.as_str(), h.value.as_str());
-                }
-                b.send(body)
+            pb::SyncHttpMethod::Post => {
+                apply_headers(self.http.post(&req.url), &req.headers).send(body)
             }
-            SyncHttpMethod::Put => {
-                let mut b = self.http.put(&req.url);
-                for h in &req.headers {
-                    b = b.header(h.name.as_str(), h.value.as_str());
-                }
-                b.send(body)
+            pb::SyncHttpMethod::Put => {
+                apply_headers(self.http.put(&req.url), &req.headers).send(body)
             }
-            SyncHttpMethod::Patch => {
-                let mut b = self.http.patch(&req.url);
-                for h in &req.headers {
-                    b = b.header(h.name.as_str(), h.value.as_str());
-                }
-                b.send(body)
+            pb::SyncHttpMethod::Patch => {
+                apply_headers(self.http.patch(&req.url), &req.headers).send(body)
             }
-            SyncHttpMethod::Unspecified => panic!("unspecified HTTP method"),
+            pb::SyncHttpMethod::Unspecified => panic!("unspecified HTTP method"),
         }
     }
 
-    fn run_http_effect(&self, req: &SendHttpEffect) -> SyncStatus {
+    fn run_http_effect(&self, req: &pb::SendHttpEffect) -> pb::SyncStatus {
+        let has_auth = req
+            .headers
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("authorization"));
+        if has_auth && !url_matches_origin(&req.url, &self.api_origin) {
+            let mut delivered: pb::SyncDeliverHttpErrorResponse = self.engine.call(
+                "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpError",
+                &pb::SyncDeliverHttpErrorRequest {
+                    request_id: req.request_id,
+                    message: "Refused cross-origin Authorization header".to_owned(),
+                    response_rejected: true,
+                },
+            );
+            return delivered.status.take().expect("SyncStatus");
+        }
         match self.dispatch_http(req) {
             Ok(response) => {
                 let status_code = u32::from(response.status().as_u16());
@@ -195,7 +241,7 @@ impl BlackBoxSyncDriver {
                     .headers()
                     .iter()
                     .filter_map(|(k, v)| {
-                        v.to_str().ok().map(|s| SyncHttpHeader {
+                        v.to_str().ok().map(|s| pb::SyncHttpHeader {
                             name: k.as_str().to_owned(),
                             value: s.to_owned(),
                         })
@@ -207,9 +253,9 @@ impl BlackBoxSyncDriver {
                     .into_reader()
                     .read_to_end(&mut resp_body)
                     .expect("read HTTP body");
-                let mut delivered: SyncDeliverHttpResponseResponse = self.engine.call(
+                let mut delivered: pb::SyncDeliverHttpResponseResponse = self.engine.call(
                     "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
-                    &SyncDeliverHttpResponseRequest {
+                    &pb::SyncDeliverHttpResponseRequest {
                         request_id: req.request_id,
                         status: status_code,
                         headers,
@@ -219,9 +265,9 @@ impl BlackBoxSyncDriver {
                 delivered.status.take().expect("SyncStatus")
             }
             Err(err) => {
-                let mut delivered: SyncDeliverHttpErrorResponse = self.engine.call(
+                let mut delivered: pb::SyncDeliverHttpErrorResponse = self.engine.call(
                     "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpError",
-                    &SyncDeliverHttpErrorRequest {
+                    &pb::SyncDeliverHttpErrorRequest {
                         request_id: req.request_id,
                         message: err.to_string(),
                         response_rejected: false,
@@ -241,9 +287,9 @@ impl BlackBoxSyncDriver {
             .collect();
         for timer_id in due {
             self.timers.remove(&timer_id);
-            let mut resp: SyncOnTimerResponse = self.engine.call(
+            let mut resp: pb::SyncOnTimerResponse = self.engine.call(
                 "tearleads.engine.v1.EngineSyncService/SyncOnTimer",
-                &SyncOnTimerRequest { timer_id },
+                &pb::SyncOnTimerRequest { timer_id },
             );
             if let Some(status) = resp.status.take() {
                 self.apply_status(status);
@@ -277,48 +323,44 @@ impl BlackBoxSyncDriver {
             }
         }
         for text in incoming {
-            let mut resp: SyncOnWsFrameResponse = self.engine.call(
+            let mut resp: pb::SyncOnWsFrameResponse = self.engine.call(
                 "tearleads.engine.v1.EngineSyncService/SyncOnWsFrame",
-                &SyncOnWsFrameRequest { text },
+                &pb::SyncOnWsFrameRequest { text },
             );
             if let Some(status) = resp.status.take() {
                 self.apply_status(status);
             }
         }
-        if let Some(code) = closed_code {
-            self.ws = None;
-            let mut resp: SyncOnWsCloseResponse = self.engine.call(
-                "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
-                &SyncOnWsCloseRequest { code: Some(code) },
-            );
-            if let Some(status) = resp.status.take() {
-                self.apply_status(status);
-            }
+        if let Some(code) = closed_code
+            && let Some(status) = self.deliver_ws_close(code)
+        {
+            self.apply_status(status);
         }
     }
 
     pub(crate) fn wait_for_workflow(
         &mut self,
-        start_idx: usize,
+        workflow_id: u64,
         timeout: Duration,
-    ) -> SyncWorkflowResult {
+    ) -> pb::SyncWorkflowResult {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
-            if let Some(wf) = self.observed_workflows.get(start_idx) {
-                return wf.clone();
+            if let Some(wf) = self.observed_workflows.remove(&workflow_id) {
+                return wf;
             }
             self.poll_ws_and_timers();
             thread::sleep(Duration::from_millis(15));
         }
-        panic!("timed out waiting for workflow result at index {start_idx}");
+        panic!("timed out waiting for workflow result id={workflow_id}");
     }
 
-    pub(crate) fn wait_for_realtime_ready(&mut self, timeout: Duration) -> SyncStatus {
+    pub(crate) fn wait_for_realtime_ready(&mut self, timeout: Duration) -> pb::SyncStatus {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             self.poll_ws_and_timers();
             let status = self.status();
-            if status.realtime_state == i32::from(RealtimeState::Acknowledged) && status.tree_ready
+            if status.realtime_state == i32::from(pb::RealtimeState::Acknowledged)
+                && status.tree_ready
             {
                 return status;
             }

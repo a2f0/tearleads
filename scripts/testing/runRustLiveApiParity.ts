@@ -31,12 +31,6 @@ async function runCheckedCommand(
   }
 }
 
-function nativeSharedLibraryFileName(): string {
-  if (process.platform === "darwin") return "libtearleads_native.dylib";
-  if (process.platform === "win32") return "tearleads_native.dll";
-  return "libtearleads_native.so";
-}
-
 async function prepareWorkspaceDependencies(): Promise<void> {
   const coreWasm = join(
     REPO_ROOT,
@@ -59,20 +53,13 @@ async function prepareWorkspaceDependencies(): Promise<void> {
       "build @tearleads/core",
     );
   }
-  const nativeLib = join(
-    REPO_ROOT,
-    "packages",
-    "core",
-    "target",
-    "release-native",
-    nativeSharedLibraryFileName(),
+  // Always ensure packages/core/pkg/native/<lib> is up to date (incremental
+  // cargo build is a fast no-op when fresh) so TS conformance never runs
+  // against a stale or missing native library.
+  await runCheckedCommand(
+    ["bun", "run", "--cwd", "packages/core", "build:native"],
+    "build tearleads-native shared library",
   );
-  if (!existsSync(nativeLib)) {
-    await runCheckedCommand(
-      ["bun", "run", "--cwd", "packages/core", "build:native"],
-      "build tearleads-native shared library",
-    );
-  }
   // Always ensure sqlite3mc wasm (SHA-256 cached) and rebuild @tearleads/client-sdk
   // fresh so packages/api never silently runs against stale SDK dist output.
   await runCheckedCommand(
@@ -268,6 +255,10 @@ async function runLiveApiSuites(
     const exitCode = await tsProc.exited;
     if (exitCode !== 0) return exitCode;
     if (tsProc.signalCode !== null) return 1;
+  } else {
+    console.log(
+      "Skipping TS protoLiveApiConformance.test.ts because Cargo test filter arguments were provided.",
+    );
   }
   return 0;
 }

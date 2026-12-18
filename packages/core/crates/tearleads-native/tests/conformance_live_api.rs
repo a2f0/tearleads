@@ -27,15 +27,7 @@ use std::time::Duration;
 use conformance_abi::{NativeEngineHandle, STATUS_OK, TempDir};
 use driver::BlackBoxSyncDriver;
 use serde_json::Value;
-use tearleads_proto::engine::v1::{
-    InstallBlobKeyRequest, InstallBlobKeyResponse, MigrateSchemaRequest, MigrateSchemaResponse,
-    RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse,
-    RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest, RemoteOrgWorkflowResponse,
-    SyncInitRequest, SyncInitResponse, SyncLifecycle, SyncLogoutRequest, SyncLogoutResponse,
-    SyncRequestCrawlRequest, SyncRequestCrawlResponse, SyncStepRequest, SyncStepResponse,
-    SyncWorkflowResult, TakeRemoteWorkflowResultRequest, TakeRemoteWorkflowResultResponse,
-    sync_workflow_result,
-};
+use tearleads_proto::engine::v1 as pb;
 use zeroize::Zeroizing;
 
 struct ProvisionedAlice {
@@ -137,9 +129,9 @@ fn load_alice_provision() -> ProvisionedAlice {
     }
 }
 
-fn extract_remote_workflow_json(wf: &SyncWorkflowResult) -> (u64, Value) {
+fn extract_remote_workflow_json(wf: &pb::SyncWorkflowResult) -> (u64, Value) {
     match &wf.result {
-        Some(sync_workflow_result::Result::RemoteWorkflow(res)) => {
+        Some(pb::sync_workflow_result::Result::RemoteWorkflow(res)) => {
             assert!(res.ok, "remote workflow failed: {:?}", res.error);
             let data: Value =
                 serde_json::from_str(res.data_json.as_deref().unwrap_or("{}")).expect("parse JSON");
@@ -151,20 +143,21 @@ fn extract_remote_workflow_json(wf: &SyncWorkflowResult) -> (u64, Value) {
 
 fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice) {
     let claim_token = "conformance-login-claim-nonce-0123456789";
-    let login_idx = driver.observed_workflows.len();
-    let mut login_req = RemoteAuthWorkflowRequest::default();
-    login_req.operation = i32::from(RemoteAuthWorkflowOperation::Login);
+    let mut login_req = pb::RemoteAuthWorkflowRequest::default();
+    login_req.operation = i32::from(pb::RemoteAuthWorkflowOperation::Login);
     login_req.claim_token = Some(claim_token.to_owned());
     login_req.user_id = Some(alice.user_id.clone());
     login_req.signing_public_key = Some(alice.signing_pk.clone());
     login_req.signing_secret_key = Some(alice.signing_sk.to_vec());
     login_req.install_session = Some(true);
-    let mut login_start: RemoteAuthWorkflowResponse = driver.engine.call(
+    let mut login_start: pb::RemoteAuthWorkflowResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
         &login_req,
     );
-    driver.apply_status(login_start.status.take().expect("login status"));
-    let login_wf = driver.wait_for_workflow(login_idx, Duration::from_secs(10));
+    let login_wf = driver.run_workflow_status(
+        login_start.status.take().expect("login status"),
+        Duration::from_secs(10),
+    );
     let (workflow_id, redacted) = extract_remote_workflow_json(&login_wf);
     assert_eq!(redacted["authenticated"], Value::Bool(true));
     assert!(
@@ -172,9 +165,9 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
         "token must be redacted from SyncStatus"
     );
 
-    let claimed: TakeRemoteWorkflowResultResponse = driver.engine.call(
+    let claimed: pb::TakeRemoteWorkflowResultResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/TakeRemoteWorkflowResult",
-        &TakeRemoteWorkflowResultRequest {
+        &pb::TakeRemoteWorkflowResultRequest {
             workflow_id,
             claim_token: claim_token.to_owned(),
         },
@@ -197,9 +190,9 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
     );
     assert_ne!(unredacted["token"].as_str().unwrap_or_default(), "");
 
-    let replayed: TakeRemoteWorkflowResultResponse = driver.engine.call(
+    let replayed: pb::TakeRemoteWorkflowResultResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/TakeRemoteWorkflowResult",
-        &TakeRemoteWorkflowResultRequest {
+        &pb::TakeRemoteWorkflowResultRequest {
             workflow_id,
             claim_token: claim_token.to_owned(),
         },
@@ -212,79 +205,79 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
 }
 
 fn verify_devices_and_org_workflows(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice) {
-    let ds_idx = driver.observed_workflows.len();
-    let mut ds_req = RemoteAuthWorkflowRequest::default();
-    ds_req.operation = i32::from(RemoteAuthWorkflowOperation::DeviceStateRead);
+    let mut ds_req = pb::RemoteAuthWorkflowRequest::default();
+    ds_req.operation = i32::from(pb::RemoteAuthWorkflowOperation::DeviceStateRead);
     ds_req.user_id = Some(alice.user_id.clone());
     ds_req.signing_public_key = Some(alice.root_signing_pk.clone());
     ds_req.recovery_public_key = Some(alice.root_recovery_pk.clone());
     ds_req.self_pin_root = true;
-    let mut device_state_started: RemoteAuthWorkflowResponse = driver.engine.call(
+    let mut device_state_started: pb::RemoteAuthWorkflowResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
         &ds_req,
     );
-    driver.apply_status(
+    let ds_wf = driver.run_workflow_status(
         device_state_started
             .status
             .take()
             .expect("deviceStateRead status"),
+        Duration::from_secs(10),
     );
-    let _ =
-        extract_remote_workflow_json(&driver.wait_for_workflow(ds_idx, Duration::from_secs(10)));
+    let _ = extract_remote_workflow_json(&ds_wf);
 
-    let dev_idx = driver.observed_workflows.len();
-    let mut dev_req = RemoteAuthWorkflowRequest::default();
-    dev_req.operation = i32::from(RemoteAuthWorkflowOperation::ListDevices);
+    let mut dev_req = pb::RemoteAuthWorkflowRequest::default();
+    dev_req.operation = i32::from(pb::RemoteAuthWorkflowOperation::ListDevices);
     dev_req.user_id = Some(alice.user_id.clone());
     dev_req.signing_public_key = Some(alice.root_signing_pk.clone());
     dev_req.recovery_public_key = Some(alice.root_recovery_pk.clone());
     dev_req.unwrap_secret_key = Some(alice.enc_sk.to_vec());
-    let mut list_dev: RemoteAuthWorkflowResponse = driver.engine.call(
+    let mut list_dev: pb::RemoteAuthWorkflowResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
         &dev_req,
     );
-    driver.apply_status(list_dev.status.take().expect("listDevices status"));
-    let (_, devices_json) =
-        extract_remote_workflow_json(&driver.wait_for_workflow(dev_idx, Duration::from_secs(10)));
+    let dev_wf = driver.run_workflow_status(
+        list_dev.status.take().expect("listDevices status"),
+        Duration::from_secs(10),
+    );
+    let (_, devices_json) = extract_remote_workflow_json(&dev_wf);
     assert!(
         devices_json["devices"]
             .as_array()
             .is_some_and(|a| a.len() >= 2)
     );
 
-    let orgs_idx = driver.observed_workflows.len();
-    let mut orgs_req = RemoteOrgWorkflowRequest::default();
-    orgs_req.operation = i32::from(RemoteOrgWorkflowOperation::ListUserOrganizations);
-    let mut list_orgs: RemoteOrgWorkflowResponse = driver.engine.call(
+    let mut orgs_req = pb::RemoteOrgWorkflowRequest::default();
+    orgs_req.operation = i32::from(pb::RemoteOrgWorkflowOperation::ListUserOrganizations);
+    let mut list_orgs: pb::RemoteOrgWorkflowResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
         &orgs_req,
     );
-    driver.apply_status(
+    let orgs_wf = driver.run_workflow_status(
         list_orgs
             .status
             .take()
             .expect("listUserOrganizations status"),
+        Duration::from_secs(10),
     );
-    let (_, orgs_json) =
-        extract_remote_workflow_json(&driver.wait_for_workflow(orgs_idx, Duration::from_secs(10)));
+    let (_, orgs_json) = extract_remote_workflow_json(&orgs_wf);
     assert!(orgs_json["memberships"].as_array().is_some_and(|items| {
         items
             .iter()
             .any(|o| o["organizationId"].as_str() == Some(alice.organization_id.as_str()))
     }));
 
-    let rm_idx = driver.observed_workflows.len();
-    let mut rm_req = RemoteOrgWorkflowRequest::default();
-    rm_req.operation = i32::from(RemoteOrgWorkflowOperation::SyncReadModel);
+    let mut rm_req = pb::RemoteOrgWorkflowRequest::default();
+    rm_req.operation = i32::from(pb::RemoteOrgWorkflowOperation::SyncReadModel);
     rm_req.organization_id = Some(alice.organization_id.clone());
     rm_req.requester_user_id = Some(alice.user_id.clone());
-    let mut sync_rm: RemoteOrgWorkflowResponse = driver.engine.call(
+    let mut sync_rm: pb::RemoteOrgWorkflowResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
         &rm_req,
     );
-    driver.apply_status(sync_rm.status.take().expect("syncReadModel status"));
-    let _ =
-        extract_remote_workflow_json(&driver.wait_for_workflow(rm_idx, Duration::from_secs(10)));
+    let rm_wf = driver.run_workflow_status(
+        sync_rm.status.take().expect("syncReadModel status"),
+        Duration::from_secs(10),
+    );
+    let _ = extract_remote_workflow_json(&rm_wf);
     assert!(!driver.invalidated_slices.is_empty());
 }
 
@@ -299,23 +292,23 @@ fn live_api_black_box_c_abi_auth_ws_org_and_sync() {
         &dir.path().join("blobs"),
         None,
     );
-    let _: MigrateSchemaResponse = engine.call(
+    let _: pb::MigrateSchemaResponse = engine.call(
         "tearleads.engine.v1.EngineSystemService/MigrateSchema",
-        &MigrateSchemaRequest {},
+        &pb::MigrateSchemaRequest {},
     );
-    let _: InstallBlobKeyResponse = engine.call(
+    let _: pb::InstallBlobKeyResponse = engine.call(
         "tearleads.engine.v1.EngineSystemService/InstallBlobKey",
-        &InstallBlobKeyRequest {
+        &pb::InstallBlobKeyRequest {
             blob_key: vec![0x52_u8; 32],
             blob_namespace: "live-conformance-ns".to_owned(),
             allow_local_seeding: false,
         },
     );
 
-    let mut driver = BlackBoxSyncDriver::new(engine);
-    let mut init: SyncInitResponse = driver.engine.call(
+    let mut driver = BlackBoxSyncDriver::new(engine, alice.api_origin.clone());
+    let mut init: pb::SyncInitResponse = driver.engine.call(
         "tearleads.engine.v1.EngineSyncService/SyncInit",
-        &SyncInitRequest {
+        &pb::SyncInitRequest {
             api_origin: alice.api_origin.clone(),
             app_kind: Some("note".to_owned()),
             user_id: alice.user_id.clone(),
@@ -323,18 +316,18 @@ fn live_api_black_box_c_abi_auth_ws_org_and_sync() {
         },
     );
     let init_status = driver.apply_status(init.status.take().expect("SyncInit status"));
-    assert_eq!(init_status.lifecycle, i32::from(SyncLifecycle::Active));
+    assert_eq!(init_status.lifecycle, i32::from(pb::SyncLifecycle::Active));
 
     run_login_and_claim(&mut driver, &alice);
 
-    let mut crawl: SyncRequestCrawlResponse = driver.engine.call(
+    let mut crawl: pb::SyncRequestCrawlResponse = driver.engine.call(
         "tearleads.engine.v1.EngineSyncService/SyncRequestCrawl",
-        &SyncRequestCrawlRequest::default(),
+        &pb::SyncRequestCrawlRequest::default(),
     );
     driver.apply_status(crawl.status.take().expect("crawl status"));
-    let mut stepped: SyncStepResponse = driver.engine.call(
+    let mut stepped: pb::SyncStepResponse = driver.engine.call(
         "tearleads.engine.v1.EngineSyncService/SyncStep",
-        &SyncStepRequest {},
+        &pb::SyncStepRequest {},
     );
     driver.apply_status(stepped.status.take().expect("step status"));
 
@@ -344,14 +337,17 @@ fn live_api_black_box_c_abi_auth_ws_org_and_sync() {
 
     verify_devices_and_org_workflows(&mut driver, &alice);
 
-    let mut logout: SyncLogoutResponse = driver.engine.call(
+    let mut logout: pb::SyncLogoutResponse = driver.engine.call(
         "tearleads.engine.v1.EngineSyncService/SyncLogout",
-        &SyncLogoutRequest {
+        &pb::SyncLogoutRequest {
             revoke_session: Some(true),
         },
     );
     let after_logout = driver.apply_status(logout.status.take().expect("logout status"));
-    assert_eq!(after_logout.lifecycle, i32::from(SyncLifecycle::LoggedOut));
+    assert_eq!(
+        after_logout.lifecycle,
+        i32::from(pb::SyncLifecycle::LoggedOut)
+    );
     assert!(driver.ws.is_none());
     assert_eq!(driver.engine.close(), STATUS_OK);
 }

@@ -344,8 +344,7 @@ fields as opaque JSON without mutating key names or schema structure:
      (also exercised by `bun run --cwd packages/core check:oss-billing`).
    - TypeScript/Bun WASM ↔ Native Protobuf parity conformance:
      [`protoConformance.test.ts`](../../packages/core/src/protoConformance.test.ts)
-     (`bun run --cwd packages/core test:ts` and
-     `bun run --cwd packages/core check:oss-proto`).
+     (`bun run --cwd packages/core test:ts`).
    - Live-API 7-effect black-box conformance (Rust C ABI + TypeScript
      `NativeEngineHost` against `@tearleads/api`):
      [`conformance_live_api.rs`](../../packages/core/crates/tearleads-native/tests/conformance_live_api.rs)

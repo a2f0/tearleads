@@ -236,7 +236,9 @@ function restoreAndVerifyStreamingArchive(
   });
   for (let idx = 0; idx < chunks.length; idx += 1) {
     const chunk = chunks[idx];
-    if (!chunk) continue;
+    if (!chunk) {
+      throw new Error(`Missing backup export chunk at index ${idx}`);
+    }
     dstClients.backup.appendBackupRestoreChunk({
       chunkIndex: idx,
       data: chunk,
