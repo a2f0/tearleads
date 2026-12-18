@@ -4,7 +4,6 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
-  statfsSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,51 +21,6 @@ import {
   DeviceStorageClosedError,
   type DeviceStorageIdentity,
 } from "./engineDeviceTypes";
-
-const SHARED_MEMORY_DIRECTORY = "/dev/shm";
-/** A whole run's vaults stay far below this; a container's default 64 MiB does not qualify. */
-const SHARED_MEMORY_MIN_FREE_BYTES = 512 * 1024 * 1024;
-
-/**
- * The engine syncs its database file to disk on every commit. On a Linux CI
- * runner's disk that costs as much as leaving the WASM host saves, and a
- * vault never has to outlive its test process, so on Linux vaults go on the
- * memory-backed `/dev/shm` when it has room. Everywhere else they go in the
- * temporary directory.
- */
-export function chooseVaultRoot(input: {
-  readonly platform: string;
-  readonly sharedMemoryFreeBytes: number | null;
-  readonly temporaryDirectory: string;
-}): string {
-  const roomy =
-    input.sharedMemoryFreeBytes !== null &&
-    input.sharedMemoryFreeBytes >= SHARED_MEMORY_MIN_FREE_BYTES;
-  return input.platform === "linux" && roomy
-    ? SHARED_MEMORY_DIRECTORY
-    : input.temporaryDirectory;
-}
-
-function sharedMemoryFreeBytes(): number | null {
-  try {
-    const { bavail, bsize } = statfsSync(SHARED_MEMORY_DIRECTORY);
-    return bavail * bsize;
-  } catch {
-    return null;
-  }
-}
-
-/** The directory this process creates its vaults in. */
-export function vaultRoot(): string {
-  return realpathSync(
-    chooseVaultRoot({
-      platform: process.platform,
-      sharedMemoryFreeBytes:
-        process.platform === "linux" ? sharedMemoryFreeBytes() : null,
-      temporaryDirectory: tmpdir(),
-    }),
-  );
-}
 
 /** A vault directory is named for the process that owns it. */
 const VAULT_DIRECTORY = /^tearleads-bob-and-alice-(\d+)-/u;
@@ -93,7 +47,7 @@ function sweepStaleVaults(root: string): void {
   sweptStaleVaults = true;
   for (const name of readdirSync(root)) {
     const pid = Number(VAULT_DIRECTORY.exec(name)?.[1]);
-    if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) continue;
+    if (!Number.isSafeInteger(pid) || pid === process.pid) continue;
     if (!isProcessGone(pid)) continue;
     try {
       rmSync(join(root, name), { force: true, recursive: true });
@@ -118,8 +72,8 @@ function toRecords(rows: ReadonlyArray<unknown>): Record<string, unknown>[] {
 
 /**
  * One install on `tearleads-native`: a ChaCha20-encrypted SQLite file and a
- * blob directory in a directory of its own under `vaultRoot`, which a
- * restart reopens and `destroy` removes once the engine has closed.
+ * blob directory in a temporary directory of its own, which a restart
+ * reopens and `destroy` removes once the engine has closed.
  *
  * The engine owns the only connection the native library will open on that
  * file, so the harness reaches its rows through a second native connection
@@ -132,7 +86,7 @@ function toRecords(rows: ReadonlyArray<unknown>): Record<string, unknown>[] {
 export function createNativeDeviceBacking(
   identity: DeviceStorageIdentity,
 ): DeviceBacking & { readonly directory: string } {
-  const root = vaultRoot();
+  const root = realpathSync(tmpdir());
   sweepStaleVaults(root);
   const directory = mkdtempSync(
     join(root, `tearleads-bob-and-alice-${process.pid}-`),
