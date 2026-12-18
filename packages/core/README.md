@@ -356,6 +356,9 @@ reports crate/function attribution), and `fuzz` (`opt-level = 2`, `debug = 1`,
 for `cargo-bolero` / `libFuzzer`.
 
 See [Rust core architecture](../../docs/developer/rust-architecture.md) for the
-workspace topology and
+workspace topology,
 [Rust repository standards](../../docs/developer/rust-standards.md) for the lint
-policy, WASM binary hygiene rules, and Protobuf canonicalization rule.
+policy, WASM binary hygiene rules, and Protobuf canonicalization rule, and
+[Core host runtime & binary ABI contract](../../docs/developer/core-host-runtime-contract.md)
+for the cross-language C ABI v6 / WASM, schema options, OSS isolation, and
+7-effect sync driver specification.

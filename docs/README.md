@@ -30,7 +30,8 @@ shared terms.
   [effective access](./glossary/access.md#effective-access).
 - [Rust core architecture](developer/rust-architecture.md): the multi-crate Rust
   workspace, WASM and native host topologies, and TS-to-Rust bridge singletons;
-  see also [Rust, WASM, and Protobuf standards](developer/rust-standards.md)
+  see also [Rust, WASM, and Protobuf standards](developer/rust-standards.md),
+  [Core host runtime & binary ABI contract](developer/core-host-runtime-contract.md),
   and [`packages/core/README.md`](../packages/core/README.md).
 - [Client SDK](developer/client-sdk.md): the SDK's public API and runtime,
   including
