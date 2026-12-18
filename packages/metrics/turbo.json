@@ -23,11 +23,11 @@
       ]
     },
     "build": {
+      "cache": false,
       "env": [
         "PUBLIC_ENVIRONMENT",
         "REVIEWS_SUMMARY_PATH",
-        "REVIEWS_SUMMARY_MAX_AGE_HOURS",
-        "REVIEWS_SUMMARY_SHA256"
+        "REVIEWS_SUMMARY_MAX_AGE_HOURS"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",

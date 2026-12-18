@@ -43,6 +43,7 @@ REPO_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd
 
 SKIP_TERRAFORM=false
 WITHOUT_REVIEWS=false
+VERIFIED_SUMMARY=""
 
 usage() {
   cat <<USAGE
@@ -68,6 +69,15 @@ while [[ $# -gt 0 ]]; do
       WITHOUT_REVIEWS=true
       shift
       ;;
+    --verified-reviews-summary)
+      shift
+      if [[ $# -eq 0 || -z "$1" ]]; then
+        echo "ERROR: --verified-reviews-summary requires a path." >&2
+        exit 1
+      fi
+      VERIFIED_SUMMARY="$1"
+      shift
+      ;;
     -h | --help)
       usage
       exit 0
@@ -87,8 +97,8 @@ if ! git -c core.fsmonitor=false -C "$REPO_ROOT" --git-dir=.git rev-parse --veri
   exit 1
 fi
 
-if [[ "$WITHOUT_REVIEWS" == false ]]; then
-  "${REPO_ROOT}/packages/metrics/scripts/checkReviewsSummary.sh" --preflight
+if [[ "$WITHOUT_REVIEWS" == false && -z "$VERIFIED_SUMMARY" ]]; then
+  VERIFIED_SUMMARY="$("${REPO_ROOT}/packages/metrics/scripts/checkReviewsSummary.sh" --print-path)"
 fi
 
 # shellcheck source=scripts/lib/stepTimings.sh
@@ -123,7 +133,11 @@ step_timings_run "api-verify" "${REPO_ROOT}/packages/api/scripts/verifyApi.sh" "
 
 METRICS_ARGS=()
 if [[ "$SKIP_TERRAFORM" == true ]]; then METRICS_ARGS+=(--skip-terraform); fi
-if [[ "$WITHOUT_REVIEWS" == true ]]; then METRICS_ARGS+=(--without-reviews); fi
+if [[ "$WITHOUT_REVIEWS" == true ]]; then
+  METRICS_ARGS+=(--without-reviews)
+elif [[ -n "$VERIFIED_SUMMARY" ]]; then
+  METRICS_ARGS+=(--verified-reviews-summary "$VERIFIED_SUMMARY")
+fi
 if [[ "$SKIP_TERRAFORM" == true ]]; then
   step_timings_run "website" "${REPO_ROOT}/scripts/deploy/deploy${TIER_PASCAL}Website.sh" --skip-terraform
 else

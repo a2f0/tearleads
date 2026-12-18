@@ -59,6 +59,24 @@ describe("reviews summary loader and static view", () => {
       }),
     ).toThrow(/not listed in repositories/);
     expect(() =>
+      parseReviewsSummary({
+        ...summary,
+        daily: [{ ...summary.daily[0], date: "2026-02-30" }],
+      }),
+    ).toThrow(/Invalid YYYY-MM-DD date/);
+    expect(() =>
+      parseReviewsSummary({
+        ...summary,
+        daily: [summary.daily[0], summary.daily[0]],
+      }),
+    ).toThrow(/strictly ascending and unique/);
+    expect(() =>
+      parseReviewsSummary({
+        ...summary,
+        daily: [...summary.daily].reverse(),
+      }),
+    ).toThrow(/strictly ascending and unique/);
+    expect(() =>
       parseReviewsSummary({ ...summary, generatedAt: "Dec 18, 2026" }),
     ).toThrow(/UTC ISO-8601/);
     expect(() =>

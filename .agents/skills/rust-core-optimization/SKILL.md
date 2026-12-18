@@ -218,7 +218,9 @@ After the optimization PR merges and the checkout is reset to clean `main`
    `packages/metrics/data/apiSurface.json` via `ship-pr` as
    `chore(metrics): record <NNN> <slug>`.
 4. Once the metrics PR merges and the checkout is reset to clean `main`,
-   publish the updated metrics site when deployment is authorized:
+   publish the updated metrics site when deployment is authorized (refresh the
+   external reviews summary via matrix's `bun run reviews:report` first, or
+   pass `--without-reviews`):
 
    ```sh
    bun run agent:run --label deploy-metrics-staging -- \

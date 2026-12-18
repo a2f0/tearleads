@@ -213,6 +213,27 @@ test("deployEverything and uploadAllReleases preflight reviews summary and forwa
       expectedArgs,
       expectedArgs,
     ]);
+
+    // When a fresh summary exists, both staging and production receive the
+    // single preflighted --verified-reviews-summary path so aging past 36h
+    // between steps never aborts production after staging or store uploads.
+    const verifiedRun = await runOrchestratorHarness({
+      source,
+      destRel,
+      withSummary: true,
+    });
+    expect(verifiedRun.exitCode, verifiedRun.stderr).toBe(0);
+    const verifiedTierCalls = verifiedRun.calls.filter(
+      (call) =>
+        call.startsWith("deployStaging.sh|") ||
+        call.startsWith("deployProduction.sh|"),
+    );
+    for (const call of verifiedTierCalls) {
+      expect(call.split("|")[2]).toContain("--verified-reviews-summary ");
+      expect(call.split("|")[2]).toContain(
+        "/matrix-artifacts/reviews/summary.json",
+      );
+    }
   }
 });
 

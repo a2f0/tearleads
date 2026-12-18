@@ -45,8 +45,9 @@ done
 
 cd "$REPO_ROOT"
 
+VERIFIED_SUMMARY=""
 if [[ "$WITHOUT_REVIEWS" == false ]]; then
-  "$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh" --preflight
+  VERIFIED_SUMMARY="$("$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh" --print-path)"
 fi
 
 # shellcheck source=scripts/lib/stepTimings.sh
@@ -58,7 +59,11 @@ echo "=== Tearleads Everything Deployment ==="
 echo ""
 
 TIER_ARGS=()
-if [[ "$WITHOUT_REVIEWS" == true ]]; then TIER_ARGS+=(--without-reviews); fi
+if [[ "$WITHOUT_REVIEWS" == true ]]; then
+  TIER_ARGS+=(--without-reviews)
+else
+  TIER_ARGS+=(--verified-reviews-summary "$VERIFIED_SUMMARY")
+fi
 
 step_timings_run "deploy-staging" "$SCRIPT_DIR/deployStaging.sh" "${TIER_ARGS[@]+"${TIER_ARGS[@]}"}"
 step_timings_run "ios-staging" "$SCRIPT_DIR/../release/uploadIosStagingRelease.sh"

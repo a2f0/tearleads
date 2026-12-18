@@ -236,14 +236,38 @@ function parseGroup(raw: unknown, index: number): ReviewGroupSummary {
   };
 }
 
+function isRealCalendarDate(date: string): boolean {
+  if (!DATE_PATTERN.test(date)) return false;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return (
+    Number.isFinite(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === date
+  );
+}
+
 function parseDay(raw: unknown, index: number): ReviewDaySummary {
   const label = `daily[${index}]`;
   const obj = expectExactObject(raw, DAY_KEYS, label);
   const { date } = obj;
-  if (typeof date !== "string" || !DATE_PATTERN.test(date)) {
+  if (typeof date !== "string" || !isRealCalendarDate(date)) {
     throw new Error(`Invalid YYYY-MM-DD date in ${label}`);
   }
   return { date, ...parseRunCounts(obj, label) };
+}
+
+function parseDailySeries(raw: unknown): ReviewDaySummary[] {
+  if (!Array.isArray(raw)) throw new Error("Expected array for daily");
+  const parsed = raw.map((item, idx) => parseDay(item, idx));
+  for (let i = 1; i < parsed.length; i += 1) {
+    const prev = parsed[i - 1]?.date ?? "";
+    const curr = parsed[i]?.date ?? "";
+    if (curr <= prev) {
+      throw new Error(
+        `daily dates must be strictly ascending and unique (${prev} -> ${curr})`,
+      );
+    }
+  }
+  return parsed;
 }
 
 function parseRound(raw: unknown, index: number): ReviewRoundBucket {
@@ -388,7 +412,6 @@ export function parseReviewsSummary(raw: unknown): ReviewsSummary {
   }
   const allowedRepos = new Set(parsedRepos);
   if (!Array.isArray(groups)) throw new Error("Expected array for groups");
-  if (!Array.isArray(daily)) throw new Error("Expected array for daily");
   if (!Array.isArray(blockingByRound)) {
     throw new Error("Expected array for blockingByRound");
   }
@@ -404,7 +427,7 @@ export function parseReviewsSummary(raw: unknown): ReviewsSummary {
     agentToolVersionCoverage: parseCoverage(agentToolVersionCoverage),
     totals: parseTotals(totals),
     groups: groups.map((item, idx) => parseGroup(item, idx)),
-    daily: daily.map((item, idx) => parseDay(item, idx)),
+    daily: parseDailySeries(daily),
     failuresByReason: expectCountMap(
       failuresByReason,
       "failuresByReason",

@@ -130,10 +130,10 @@ function renderKpis(summary: ReviewsSummary): string {
     ],
     [
       "Freshness",
+      "Latest event",
       summary.newestEventAt
-        ? `Through ${formatIsoDate(summary.newestEventAt)}`
+        ? formatIsoDate(summary.newestEventAt)
         : "No events",
-      formatIsoDate(summary.generatedAt),
       `Generated ${summary.generatedAt.slice(0, 16).replace("T", " ")} UTC · ${covText}`,
     ],
   ];
@@ -350,7 +350,7 @@ export function renderReviewsView(summary: ReviewsSummary | undefined): string {
     ],
     [
       `Recent reviewed pull requests (${formatNumber(summary.recentPrs.length)})`,
-      "Public repositories managed by matrix only; no private repos, branch names, or machine IDs.",
+      "Public repositories included in this report; branch names and machine IDs are omitted.",
       renderRecentPrsTable(summary.recentPrs),
     ],
   ];

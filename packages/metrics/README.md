@@ -65,8 +65,7 @@ The static engineering, performance, and API surface metrics site at
   directories for `matrix-artifacts/reviews/summary.json`. CI builds leave
   `REVIEWS_SUMMARY_PATH` unset so they omit the tab cleanly. Deployment scripts
   fail closed when the summary is missing, malformed, or older than 36 hours
-  (`REVIEWS_SUMMARY_MAX_AGE_HOURS`; 35 hours at full-tier preflight) unless
-  `--without-reviews` is passed.
+  (`REVIEWS_SUMMARY_MAX_AGE_HOURS`) unless `--without-reviews` is passed.
 
 The Codebase Lines tab's module filters (every module by default) redraw its
 totals and charts for the chosen modules. Below the per-module breakdown, a bar

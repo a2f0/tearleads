@@ -322,6 +322,37 @@ test("deployMetrics fails closed on missing or stale reviews summary unless --wi
   expect(explicitMissing.exitCode).toBe(1);
   expect(explicitMissing.stderr).toContain("Reviews summary not found");
   expect(explicitMissing.calls).toEqual([]);
+
+  // --verified-reviews-summary trusts an orchestrator's earlier freshness check even if age crossed 36h,
+  // while still schema-validating the file before building.
+  const preflightedStale = await runMetricsScript(
+    "scripts/deploy/deployProductionMetrics.sh",
+    [
+      "--skip-terraform",
+      "--verified-reviews-summary",
+      "matrix-artifacts/reviews/summary.json",
+    ],
+    "",
+    "",
+    "stale-generated-at",
+  );
+  expect(preflightedStale.exitCode, preflightedStale.stderr).toBe(0);
+  expect(preflightedStale.calls).toContain("bun|run build|production");
+
+  const preflightedMalformed = await runMetricsScript(
+    "scripts/deploy/deployProductionMetrics.sh",
+    [
+      "--skip-terraform",
+      "--verified-reviews-summary",
+      "matrix-artifacts/reviews/summary.json",
+    ],
+    "",
+    "",
+    "malformed",
+  );
+  expect(preflightedMalformed.exitCode).toBe(1);
+  expect(preflightedMalformed.stderr).toContain("Unexpected field");
+  expect(preflightedMalformed.calls).toEqual([]);
 });
 
 test("destroyMetrics enforces production teardown guard and tears down domain before Worker", async () => {

@@ -56,8 +56,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+VERIFIED_SUMMARY=""
 if [[ "$WITHOUT_REVIEWS" == false ]]; then
-  "$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh" --preflight
+  VERIFIED_SUMMARY="$("$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh" --print-path)"
 fi
 
 BUILD_NUMBERS=()
@@ -107,7 +108,11 @@ echo "=== Tearleads Full Release ==="
 echo ""
 
 DEPLOY_ARGS=(--skip-terraform)
-if [[ "$WITHOUT_REVIEWS" == true ]]; then DEPLOY_ARGS+=(--without-reviews); fi
+if [[ "$WITHOUT_REVIEWS" == true ]]; then
+  DEPLOY_ARGS+=(--without-reviews)
+else
+  DEPLOY_ARGS+=(--verified-reviews-summary "$VERIFIED_SUMMARY")
+fi
 
 # Staging store uploads are intentionally separate:
 # uploadIosStagingRelease.sh and uploadAndroidStagingRelease.sh.
