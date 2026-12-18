@@ -17,7 +17,7 @@ import {
 } from "../src/persistentLocking";
 import { persistentSahPoolStorageForDbName } from "../src/sahPoolStorage";
 import {
-  closeAndPause,
+  closeAndRemovePool,
   type Database,
   installEncryptedPool,
   openEncrypted,
@@ -216,7 +216,7 @@ test("reads of cached pages touch no access handle once the lock is held", async
       write: 0,
     });
   } finally {
-    closeAndPause(perStatement, pool.poolUtil);
+    await closeAndRemovePool(s, perStatement, pool);
     await deleteDatabase(held);
   }
 });
@@ -258,7 +258,7 @@ test("a commit keeps the journal file instead of creating and deleting it", asyn
       write: 14,
     });
   } finally {
-    closeAndPause(perStatement, pool.poolUtil);
+    await closeAndRemovePool(s, perStatement, pool);
     await deleteDatabase(held);
   }
 });

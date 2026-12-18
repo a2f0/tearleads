@@ -19,6 +19,7 @@ const SETTLED_DOCUMENTS = 6;
 // its page is closed (a save is about 90 storage writes and four flushes),
 // and under the 500 results one search returns.
 const BURST_DOCUMENTS = 450;
+const ACKNOWLEDGED_BEFORE_CLOSE = 3;
 
 function execOnPage(
   page: Page,
@@ -46,38 +47,34 @@ function burstText(index: number): string {
 }
 
 /**
- * Starts the burst of saves on the leader without waiting for them, so the
- * page can be closed while its worker is still writing. Returns nothing; the
- * page counts the saves the worker has acknowledged.
+ * Starts the burst of saves on the leader and returns as soon as the worker
+ * has acknowledged `ACKNOWLEDGED_BEFORE_CLOSE` of them, with the rest still
+ * queued, so the page can be closed while its worker is writing. Fails on
+ * the first save the worker refuses.
  */
 async function startBurst(page: Page): Promise<void> {
   const commands = Array.from({ length: BURST_DOCUMENTS }, (_, index) =>
     saveCommand(`doc-burst-${index}`, burstText(index)),
   );
-  await page.evaluate((cmds) => {
-    const api = Reflect.get(globalThis, "__tearleadsRustEngineFixture") as {
-      execute(command: Record<string, unknown>): Promise<unknown>;
-    };
-    let acknowledged = 0;
-    Reflect.set(globalThis, "__burstAcknowledged", () => acknowledged);
-    for (const cmd of cmds) {
-      void api.execute(cmd).then(
-        () => {
-          acknowledged += 1;
-        },
-        () => undefined,
-      );
-    }
-  }, commands);
-}
-
-function burstAcknowledged(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const read = Reflect.get(globalThis, "__burstAcknowledged") as
-      | (() => number)
-      | undefined;
-    return read ? read() : 0;
-  });
+  await page.evaluate(
+    ({ cmds, wanted }) => {
+      const api = Reflect.get(globalThis, "__tearleadsRustEngineFixture") as {
+        execute(command: Record<string, unknown>): Promise<unknown>;
+      };
+      return new Promise<void>((resolve, reject) => {
+        let acknowledged = 0;
+        for (const cmd of cmds) {
+          api.execute(cmd).then(() => {
+            acknowledged += 1;
+            if (acknowledged === wanted) {
+              resolve();
+            }
+          }, reject);
+        }
+      });
+    },
+    { cmds: commands, wanted: ACKNOWLEDGED_BEFORE_CLOSE },
+  );
 }
 
 test("a leader tab closed while its worker is writing hands over a consistent database", {
@@ -112,16 +109,6 @@ test("a leader tab closed while its worker is writing hands over a consistent da
     // burst. The page never asks the worker to close its database: the
     // browser ends the worker wherever it is.
     await startBurst(pageA);
-    let acknowledged = 0;
-    await expect
-      .poll(
-        async () => {
-          acknowledged = await burstAcknowledged(pageA);
-          return acknowledged;
-        },
-        { timeout: 15_000 },
-      )
-      .toBeGreaterThanOrEqual(3);
     await pageA.close();
 
     await expect(pageB.locator("output")).toHaveText("Rust engine leader", {
@@ -138,7 +125,7 @@ test("a leader tab closed while its worker is writing hands over a consistent da
     const settled = ids.filter((id) => id.startsWith("doc-settled-"));
     const burst = ids.filter((id) => id.startsWith("doc-burst-"));
     expect(settled).toHaveLength(SETTLED_DOCUMENTS);
-    expect(burst.length).toBeGreaterThanOrEqual(acknowledged);
+    expect(burst.length).toBeGreaterThanOrEqual(ACKNOWLEDGED_BEFORE_CLOSE);
     // The worker was ended before it finished, so this is a handover from a
     // worker that never closed its database.
     expect(burst.length).toBeLessThan(BURST_DOCUMENTS);
