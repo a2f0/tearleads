@@ -72,6 +72,19 @@ function buildWasmCargoEnv(): NodeJS.ProcessEnv {
   };
 }
 
+/** Writes `rewrite` of the module at `inputPath` to `outputPath`, which it returns. */
+async function rewriteWasm(
+  inputPath: string,
+  outputPath: string,
+  rewrite: (bytes: Uint8Array) => Uint8Array,
+): Promise<string> {
+  await writeFile(
+    outputPath,
+    rewrite(new Uint8Array(await readFile(inputPath))),
+  );
+  return outputPath;
+}
+
 async function buildSymbolizedWasm(
   workDir: string,
   target: WasmProfileTarget,
@@ -106,15 +119,14 @@ async function buildSymbolizedWasm(
   );
   const stem = target.artifact.replace(/\.wasm$/, "");
   const symbolizedPath = join(workDir, `${stem}.named.wasm`);
-  let optimizerInput = rawWasm;
-  if (target.ordersFunctions) {
-    // Match buildEngineWasm.sh; the original names are put back below.
-    optimizerInput = join(workDir, `${stem}.ordered.wasm`);
-    await writeFile(
-      optimizerInput,
-      rewriteFunctionNamesForOrdering(new Uint8Array(await readFile(rawWasm))),
-    );
-  }
+  // Match buildEngineWasm.sh; the original names are put back below.
+  const optimizerInput = target.ordersFunctions
+    ? await rewriteWasm(
+        rawWasm,
+        join(workDir, `${stem}.ordered.wasm`),
+        rewriteFunctionNamesForOrdering,
+      )
+    : rawWasm;
   runOrThrow(
     "wasm-opt",
     [
@@ -137,10 +149,7 @@ async function buildSymbolizedWasm(
     PKG_ROOT,
   );
   if (target.ordersFunctions) {
-    await writeFile(
-      symbolizedPath,
-      restoreFunctionNames(new Uint8Array(await readFile(symbolizedPath))),
-    );
+    await rewriteWasm(symbolizedPath, symbolizedPath, restoreFunctionNames);
   }
   const strippedPath = join(workDir, `${stem}.stripped.wasm`);
   runOrThrow(

@@ -106,6 +106,16 @@ describe("functionOrderGroup", () => {
     ).toBe("core::ops::function::FnOnce::call_once");
   });
 
+  it("reads the implementation's own trait through nested projections", () => {
+    expect(functionOrderGroup("<Foo as Trait<<A as B>::C>>::run")).toBe(
+      "Trait<<A as B>::C>::run",
+    );
+    expect(functionOrderGroup("<Box<<A as B>::C>>::run")).toBe(
+      "Box<<A as B>::C>>::run",
+    );
+    expect(functionOrderGroup("<fn() -> u8 as Trait>::run")).toBe("Trait::run");
+  });
+
   it("keeps inherent methods and free functions beside their module", () => {
     expect(functionOrderGroup("<alloc::vec::Vec>::push")).toBe(
       "alloc::vec::Vec>::push",

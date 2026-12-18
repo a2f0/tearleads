@@ -30,7 +30,7 @@ import {
 /** Separates a sort key from the original name. No Rust symbol contains it. */
 const ORDER_KEY_SEPARATOR = "\t";
 const NAME_SUBSECTION_FUNCTIONS = 1;
-const TRAIT_IMPL = /^<(.*) as (.*?)>::(.*)$/;
+const AS = " as ";
 
 /** Returns the name a function had before its sort key was prepended. */
 function stripFunctionOrderKey(name: string): string {
@@ -44,11 +44,44 @@ function stripFunctionOrderKey(name: string): string {
  * that inherent methods sit beside their module's free functions.
  */
 export function functionOrderGroup(demangled: string): string {
-  const traitImpl = TRAIT_IMPL.exec(demangled);
-  if (traitImpl) {
-    return `${traitImpl[2]}::${traitImpl[3]}`;
+  return traitMethod(demangled) ?? demangled.replace(/^[<&]+/, "");
+}
+
+/**
+ * Returns `Trait::method` for `<Type as Trait>::method`, or `null`. The
+ * ` as ` and the `>` that closes the implementation are the ones directly
+ * inside the leading `<`, so type arguments and nested projections such as
+ * `<Box<<A as B>::C> as Trait<D>>::method` do not mislead it.
+ */
+function traitMethod(demangled: string): string | null {
+  if (!demangled.startsWith("<")) return null;
+  const { close, trait } = scanImplementation(demangled);
+  if (trait < 0 || !demangled.startsWith("::", close + 1)) return null;
+  return `${demangled.slice(trait, close)}${demangled.slice(close + 1)}`;
+}
+
+/**
+ * Finds the `>` that closes the leading `<` and where the trait path starts,
+ * each `-1` when absent. The `>` of a `->` closes nothing.
+ */
+function scanImplementation(demangled: string): {
+  readonly close: number;
+  readonly trait: number;
+} {
+  let depth = 0;
+  let trait = -1;
+  for (let i = 0; i < demangled.length; i += 1) {
+    const char = demangled[i];
+    if (char === "<") {
+      depth += 1;
+    } else if (char === ">" && demangled[i - 1] !== "-") {
+      depth -= 1;
+      if (depth === 0) return { close: i, trait };
+    } else if (depth === 1 && demangled.startsWith(AS, i)) {
+      trait = i + AS.length;
+    }
   }
-  return demangled.replace(/^[<&]+/, "");
+  return { close: -1, trait: -1 };
 }
 
 function padded(value: number): string {
@@ -195,11 +228,12 @@ function renameInNameSection(
 /** Returns a copy of `bytes` with every function name passed through `rename`. */
 function renameAllFunctions(
   bytes: Uint8Array,
+  sections: readonly WasmSection[],
   rename: RenameFunction,
 ): Renamed {
   const parts: Uint8Array[] = [bytes.subarray(0, WASM_MAGIC.length)];
   let changed = 0;
-  for (const section of readSections(bytes)) {
+  for (const section of sections) {
     const renamed =
       section.id === 0 ? renameInNameSection(bytes, section, rename) : null;
     if (renamed === null) {
@@ -234,7 +268,7 @@ export function rewriteFunctionNamesForOrdering(bytes: Uint8Array): Uint8Array {
     ? parseCodeBodySizes(bytes, codeSection.payloadStart, codeSection.end)
     : [];
 
-  const renamed = renameAllFunctions(bytes, (index, name) => {
+  const renamed = renameAllFunctions(bytes, sections, (index, name) => {
     const local = index - importedFunctions;
     if (local < 0) return name;
     const key = functionOrderKey(
@@ -257,7 +291,7 @@ export function rewriteFunctionNamesForOrdering(bytes: Uint8Array): Uint8Array {
  * {@link rewriteFunctionNamesForOrdering}, for tools that read symbols.
  */
 export function restoreFunctionNames(bytes: Uint8Array): Uint8Array {
-  return renameAllFunctions(bytes, (_index, name) =>
+  return renameAllFunctions(bytes, readSections(bytes), (_index, name) =>
     stripFunctionOrderKey(name),
   ).bytes;
 }
