@@ -12,18 +12,20 @@ let wasmEngineHostReason: string | null = null;
  * Keeps every device one scenario file opens on the WASM engine host instead
  * of `tearleads-native`. Call it once at the top of the file with what the
  * scenario needs that the native host cannot give it; the next file runs on
- * native again. Nothing else selects the WASM host, and a missing native
+ * native again. Inside a `describe` it covers that block alone. Nothing else selects the WASM host, and a missing native
  * library fails the device's open rather than falling back to it.
  */
 export function keepWasmEngineHost(reason: string): void {
   if (reason.trim().length === 0) {
     throw new Error("keepWasmEngineHost needs the reason native cannot run");
   }
+  let enclosing: string | null = null;
   beforeAll(() => {
+    enclosing = wasmEngineHostReason;
     wasmEngineHostReason = reason;
   });
   afterAll(() => {
-    wasmEngineHostReason = null;
+    wasmEngineHostReason = enclosing;
   });
 }
 

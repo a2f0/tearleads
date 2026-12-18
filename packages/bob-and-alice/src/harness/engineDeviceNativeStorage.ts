@@ -36,10 +36,11 @@ function isProcessGone(pid: number): boolean {
 }
 
 /**
- * Disposing a device removes its vault, but Bun's test runner ends a process
- * without running its exit handlers, so a device no scenario disposed leaves
- * its vault behind. The next process to open a device removes the vaults of
- * processes that are gone; a live process's vaults are never touched.
+ * Disposing a device removes its vault once its engine has closed. Bun's
+ * test runner ends a process without running its exit handlers, so a device
+ * no scenario disposed, or whose engine was still closing, leaves its vault
+ * behind. The next process to open a device removes the vaults of processes
+ * that are gone; a live process's vaults are never touched.
  */
 function sweepStaleVaults(root: string): void {
   if (sweptStaleVaults) return;
@@ -72,7 +73,7 @@ function toRecords(rows: ReadonlyArray<unknown>): Record<string, unknown>[] {
 /**
  * One install on `tearleads-native`: a ChaCha20-encrypted SQLite file and a
  * blob directory in a temporary directory of its own, which a restart
- * reopens and `destroy` removes.
+ * reopens and `destroy` removes once the engine has closed.
  *
  * The engine owns the only connection the native library will open on that
  * file, so the harness reaches its rows through a second native connection
@@ -95,7 +96,19 @@ export function createNativeDeviceBacking(
   mkdirSync(blobDirectory);
   const databaseKey = crypto.getRandomValues(new Uint8Array(32));
   let attachment: NativeSqliteDatabase | null = null;
-  let destroyed = false;
+  let closed = false;
+  let removed = false;
+
+  const assertOpen = (): void => {
+    if (closed) {
+      throw new DeviceStorageClosedError(`${identity.databaseId} is closed`);
+    }
+  };
+  const close = (): void => {
+    closed = true;
+    attachment?.close();
+    attachment = null;
+  };
 
   const attached = (): NativeSqliteDatabase => {
     if (attachment) return attachment;
@@ -125,9 +138,7 @@ export function createNativeDeviceBacking(
     statement: string,
     bind: ReadonlyArray<DeviceSqlBinding>,
   ): ReadonlyArray<unknown> => {
-    if (destroyed) {
-      throw new DeviceStorageClosedError(`${identity.databaseId} is destroyed`);
-    }
+    assertOpen();
     try {
       return attached().exec({ bind, sql: statement }).rows;
     } catch (error) {
@@ -151,23 +162,30 @@ export function createNativeDeviceBacking(
   };
 
   return {
+    close,
     directory,
     destroy() {
-      if (destroyed) return;
-      destroyed = true;
-      attachment?.close();
-      attachment = null;
+      close();
+      if (removed) return;
+      removed = true;
       rmSync(directory, { force: true, recursive: true });
     },
     engineHost: "native",
-    openEngineHost: async () =>
-      openNativePersistentEngine(databaseFile, databaseKey, blobDirectory, {
-        blobEncryption: {
-          key: identity.blobKey,
-          namespace: identity.databaseId,
+    async openEngineHost() {
+      assertOpen();
+      return openNativePersistentEngine(
+        databaseFile,
+        databaseKey,
+        blobDirectory,
+        {
+          blobEncryption: {
+            key: identity.blobKey,
+            namespace: identity.databaseId,
+          },
+          runtimePeerSeed: identity.runtimePeerSeed,
         },
-        runtimePeerSeed: identity.runtimePeerSeed,
-      }),
+      );
+    },
     sql,
   };
 }

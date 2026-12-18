@@ -14,10 +14,10 @@ function text(value: unknown, column: string): string {
 }
 
 /** The install's queued updates of `documentId`, oldest first. */
-export function readQueuedDocumentUpdates(
+export async function readQueuedDocumentUpdates(
   sql: DeviceSql,
   documentId: string,
-): QueuedDocumentUpdate[] {
+): Promise<QueuedDocumentUpdate[]> {
   const rows = sql.all(
     `SELECT h.update_data AS updateData, h.origin AS origin,
             h.partial_start_version_vector AS startVersion,
@@ -43,11 +43,11 @@ export function readQueuedDocumentUpdates(
  * update id, as a modified client relaying another writer's operations
  * could. A reused update id would collide with the writer's own send.
  */
-export function queueRelayedDocumentUpdate(
+export async function queueRelayedDocumentUpdate(
   sql: DeviceSql,
   documentId: string,
   update: QueuedDocumentUpdate,
-): void {
+): Promise<void> {
   const [{ localId } = {}] = sql.all(
     `SELECT local_id AS localId FROM documents
       WHERE app_kind = 'documents' AND document_id = ?`,

@@ -440,9 +440,7 @@ export class Device {
    * This install's queued updates of `documentId`, oldest first: what its
    * next sync would send. Reads only.
    */
-  async queuedDocumentUpdates(
-    documentId: string,
-  ): Promise<QueuedDocumentUpdate[]> {
+  queuedDocumentUpdates(documentId: string): Promise<QueuedDocumentUpdate[]> {
     return readQueuedDocumentUpdates(this.storage.sql, documentId);
   }
 
@@ -451,11 +449,11 @@ export class Device {
    * `update` for `documentId` in this install's own outbox under a fresh
    * update id, so the engine signs it as this user's on the next sync.
    */
-  async relayQueuedUpdate(
+  relayQueuedUpdate(
     documentId: string,
     update: QueuedDocumentUpdate,
   ): Promise<void> {
-    queueRelayedDocumentUpdate(this.storage.sql, documentId, update);
+    return queueRelayedDocumentUpdate(this.storage.sql, documentId, update);
   }
 
   /** Waits until every queued local write and sync pass has settled. */
@@ -486,8 +484,10 @@ export class Device {
     this.retired = true;
     this.unsubscribeRuntime();
     this.sdk.dispose();
-    void this.engine.close().catch(() => undefined);
+    // The engine keeps its files open until its queued work has drained.
+    const closing = this.engine.close().catch(() => undefined);
     this.storage.transport.dispose();
-    this.storage.destroy();
+    this.storage.close();
+    void closing.finally(() => this.storage.destroy());
   }
 }

@@ -42,8 +42,8 @@ export interface ForgeryInterceptorState {
 export type DeviceSqlBinding = string | number | null;
 
 /**
- * Thrown by `DeviceSql` once an install's storage is destroyed, and on native
- * while no engine holds its database: a restart's gap, or a disposed device.
+ * Thrown once an install's storage is closed, and by `DeviceSql` on native
+ * while no engine holds its database: a restart's gap.
  */
 export class DeviceStorageClosedError extends Error {
   override readonly name = "DeviceStorageClosedError";
@@ -74,7 +74,12 @@ export interface DeviceBacking {
   readonly sql: DeviceSql;
   /** Opens an engine host over this install's database and blobs. */
   openEngineHost(): Promise<DirectEngineHost>;
-  /** Closes the raw SQL handle and removes what the install kept. */
+  /** Closes the raw SQL handle; no engine host opens over it again. */
+  close(): void;
+  /**
+   * Closes the storage and removes what the install kept. Call it once the
+   * engine host has closed: until then the host still has the files open.
+   */
   destroy(): void;
 }
 

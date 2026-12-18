@@ -89,16 +89,7 @@ function createMemoryEngineBlobStore(
   };
 }
 
-function createBunDeviceSql(
-  database: Database,
-  isDestroyed: () => boolean,
-): DeviceSql {
-  const open = (): Database => {
-    if (isDestroyed()) {
-      throw new DeviceStorageClosedError("device storage is destroyed");
-    }
-    return database;
-  };
+function createBunDeviceSql(open: () => Database): DeviceSql {
   return {
     all(statement, bind = []) {
       const rows: Record<string, unknown>[] = [];
@@ -135,12 +126,20 @@ export function createWasmDeviceBacking(
 ): DeviceBacking {
   const db = new Database(":memory:");
   const blobs = new Map<string, Uint8Array>();
-  let destroyed = false;
+  let closed = false;
+  const open = (): Database => {
+    if (closed) {
+      throw new DeviceStorageClosedError(`${identity.databaseId} is closed`);
+    }
+    return db;
+  };
+  const close = (): void => {
+    closed = true;
+    db.close();
+  };
   return {
-    destroy() {
-      destroyed = true;
-      db.close();
-    },
+    close,
+    destroy: close,
     engineHost: "wasm",
     openEngineHost: async () =>
       createEngineWasmHost({
@@ -149,10 +148,10 @@ export function createWasmDeviceBacking(
           namespace: identity.databaseId,
         },
         blobs: createMemoryEngineBlobStore(blobs),
-        database: createBunSqliteAdapter(db),
+        database: createBunSqliteAdapter(open()),
         runtimePeerSeed: identity.runtimePeerSeed,
         wasmModule: await loadEngineWasmModule(),
       }),
-    sql: createBunDeviceSql(db, () => destroyed),
+    sql: createBunDeviceSql(open),
   };
 }

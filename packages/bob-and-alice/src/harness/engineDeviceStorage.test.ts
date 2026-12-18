@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { DirectEngineHost } from "@tearleads/client-sdk";
 import { NATIVE_LIBRARY_PATH_ENV } from "@tearleads/core/native";
 import { createNativeDeviceBacking } from "./engineDeviceNativeStorage";
 import {
@@ -48,9 +49,15 @@ async function expectSharedRowsAndRestart(engineHost: "native" | "wasm") {
     `${engineHost}-install`,
     (upstream) => new DeviceTransport(upstream),
   );
+  const hosts: DirectEngineHost[] = [];
+  const openHost = async () => {
+    const host = await storage.openEngineHost();
+    hosts.push(host);
+    return host;
+  };
   try {
     expect(storage.engineHost).toBe(engineHost);
-    const first = await storage.openEngineHost();
+    const first = await openHost();
     first.migrateSchema();
     expect(incidentOperations(storage.sql)).toEqual([]);
 
@@ -69,15 +76,25 @@ async function expectSharedRowsAndRestart(engineHost: "native" | "wasm") {
     // A restart closes the engine and reopens it over what the install kept.
     first.writeBlob("blob-1", new Uint8Array([1, 2, 3]));
     first.close?.();
-    const second = await storage.openEngineHost();
+    const second = await openHost();
     second.migrateSchema();
     expect(second.listSecurityIncidents().map((row) => row.operation)).toEqual([
       "harness forged this",
     ]);
     expect(second.readBlob("blob-1")).toEqual(new Uint8Array([1, 2, 3]));
     expect(incidentOperations(storage.sql)).toEqual(["harness forged this"]);
-    second.close?.();
+
+    // A disposed device's storage closes at once: nothing reads it or opens
+    // an engine over it again, whatever its engine is still doing.
+    storage.close();
+    expect(() => incidentOperations(storage.sql)).toThrow(
+      DeviceStorageClosedError,
+    );
+    await expect(storage.openEngineHost()).rejects.toThrow(
+      DeviceStorageClosedError,
+    );
   } finally {
+    for (const host of hosts) host.close?.();
     storage.transport.dispose();
     storage.destroy();
   }
@@ -90,9 +107,10 @@ test("a device's storage runs on tearleads-native unless a file opts out", async
 test("a native install keeps an encrypted vault of its own and removes it", async () => {
   const one = createNativeDeviceBacking(identity("one"));
   const two = createNativeDeviceBacking(identity("two"));
+  let host: DirectEngineHost | null = null;
   try {
     expect(one.directory).not.toBe(two.directory);
-    const host = await one.openEngineHost();
+    host = await one.openEngineHost();
     host.migrateSchema();
     host.recordSecurityIncident(INCIDENT);
 
@@ -109,6 +127,7 @@ test("a native install keeps an encrypted vault of its own and removes it", asyn
     host.close?.();
     expect(() => incidentOperations(one.sql)).toThrow(DeviceStorageClosedError);
   } finally {
+    host?.close?.();
     one.destroy();
     two.destroy();
   }
@@ -174,6 +193,18 @@ describe("a scenario file that keeps the WASM engine host", () => {
 
   test("opens its devices on WASM over the same harness SQL", async () => {
     await expectSharedRowsAndRestart("wasm");
+  });
+
+  describe("a block inside it that opts in again", () => {
+    keepWasmEngineHost("this test exercises a nested opt-in");
+
+    test("runs on WASM", () => {
+      expect(engineHostForNewDevices()).toBe("wasm");
+    });
+  });
+
+  test("stays on WASM after that block", () => {
+    expect(engineHostForNewDevices()).toBe("wasm");
   });
 
   test("a reason is required", () => {
