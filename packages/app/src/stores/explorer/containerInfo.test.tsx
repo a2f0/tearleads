@@ -117,9 +117,16 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
   expect(offlineInfo.remoteInfo).toBeNull();
 });
 
-test("useExplorerContainerInfoLoader never waits for the organization's groups", async () => {
+/**
+ * Renders the loader over a synced container whose projection is missing and
+ * whose organization read model never answers, as on a freshly paired device.
+ * `methods` has every command the loader sent.
+ */
+function renderLoaderWhileReadModelSyncs() {
+  const methods: Array<string | undefined> = [];
   const engineClient = {
     dispatch: async (command: { readonly method?: string }) => {
+      methods.push(command.method);
       if (command.method === "getContainer") {
         return {
           container: {
@@ -145,7 +152,6 @@ test("useExplorerContainerInfoLoader never waits for the organization's groups",
           },
         };
       }
-      // The read model is still syncing, as on a freshly paired device.
       return new Promise(() => {});
     },
     onSyncStatus: () => () => {},
@@ -174,19 +180,32 @@ test("useExplorerContainerInfoLoader never waits for the organization's groups",
   const view = renderHook(() =>
     useExplorerContainerInfoLoader({ appData, nodes: [SAMPLE_NODE] }),
   );
+  /** Loads the info and tells how the load ended, if it ended in a second. */
+  const load = (onGroupsLoading: Parameters<typeof view.result.current>[1]) =>
+    Promise.race([
+      view.result.current("container-1", onGroupsLoading).then(
+        () => "loaded",
+        (error: unknown) => (error as Error).message,
+      ),
+      Bun.sleep(1_000).then(() => "still waiting"),
+    ]);
+  return { load, methods };
+}
 
+test("useExplorerContainerInfoLoader never waits for the organization's groups", async () => {
+  const { load, methods } = renderLoaderWhileReadModelSyncs();
   // It answers, here with the missing projection, while the groups still load.
   const loadingGroups: Array<Promise<unknown>> = [];
-  const answer = view.result
-    .current("container-1", (groups) => {
-      loadingGroups.push(groups);
-    })
-    .then(
-      () => "loaded",
-      (error: unknown) => (error as Error).message,
-    );
-  expect(
-    await Promise.race([answer, Bun.sleep(1_000).then(() => "still waiting")]),
-  ).toBe("Container info could not be loaded.");
+  const answer = await load((groups) => {
+    loadingGroups.push(groups);
+  });
+  expect(answer).toBe("Container info could not be loaded.");
   expect(loadingGroups).toHaveLength(1);
+  expect(methods).toContain("getOrgReadModel");
+});
+
+test("useExplorerContainerInfoLoader loads no groups for a caller that has them", async () => {
+  const { load, methods } = renderLoaderWhileReadModelSyncs();
+  expect(await load(null)).toBe("Container info could not be loaded.");
+  expect(methods).toEqual(["getContainer", "syncQueryContainerProjections"]);
 });
