@@ -119,8 +119,10 @@ When a pass's pull requests have merged:
 3. Once that merges, publish from the updated `main` with
    `scripts/deploy/deployProductionMetrics.sh --skip-terraform`, plus
    `scripts/deploy/deployStagingMetrics.sh --skip-terraform` while staging
-   runs, and check the live Codebase Lines tab shows the passes and the API
-   Surface tab shows the latest commit day.
+   runs (requires a fresh external reviews summary from matrix's
+   `bun run reviews:report`, or pass `--without-reviews`), and check the live
+   Codebase Lines tab shows the passes and the API Surface tab shows the latest
+   commit day.
 
 ## Deployment
 

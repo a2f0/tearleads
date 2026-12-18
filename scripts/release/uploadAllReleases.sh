@@ -16,10 +16,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+REPO_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd -P)"
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0")
+Usage: $(basename "$0") [--without-reviews]
 
 Runs, in order:
   1. scripts/release/uploadIosRelease.sh
@@ -31,12 +32,18 @@ Reports the iOS build number and Android version code from steps 1-2, plus a
 per-step timing summary, once every step succeeds.
 
 Options:
-  -h, --help    Show this help and exit.
+  --without-reviews  Deploy metrics without the optional external agent-reviews summary.
+  -h, --help         Show this help and exit.
 EOF
 }
 
+WITHOUT_REVIEWS=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --without-reviews)
+      WITHOUT_REVIEWS=true
+      shift
+      ;;
     -h | --help)
       usage
       exit 0
@@ -48,6 +55,10 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$WITHOUT_REVIEWS" == false ]]; then
+  "$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh"
+fi
 
 BUILD_NUMBERS=()
 CAPTURE_FILES=()
@@ -95,12 +106,15 @@ print_build_number_summary() {
 echo "=== Tearleads Full Release ==="
 echo ""
 
+DEPLOY_ARGS=(--skip-terraform)
+if [[ "$WITHOUT_REVIEWS" == true ]]; then DEPLOY_ARGS+=(--without-reviews); fi
+
 # Staging store uploads are intentionally separate:
 # uploadIosStagingRelease.sh and uploadAndroidStagingRelease.sh.
 run_upload_step "ios" "$SCRIPT_DIR/uploadIosRelease.sh"
 run_upload_step "android" "$SCRIPT_DIR/uploadAndroidRelease.sh"
-step_timings_run "staging" "$SCRIPT_DIR/../deploy/deployStaging.sh" --skip-terraform
-step_timings_run "production" "$SCRIPT_DIR/../deploy/deployProduction.sh" --skip-terraform
+step_timings_run "staging" "$SCRIPT_DIR/../deploy/deployStaging.sh" "${DEPLOY_ARGS[@]}"
+step_timings_run "production" "$SCRIPT_DIR/../deploy/deployProduction.sh" "${DEPLOY_ARGS[@]}"
 
 echo "=== Release finished ==="
 echo "All steps succeeded."

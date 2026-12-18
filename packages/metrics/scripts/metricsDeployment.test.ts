@@ -12,13 +12,25 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
+const fixtureSummary = JSON.parse(
+  await Bun.file(
+    resolve(repoRoot, "packages/metrics/src/fixtures/reviewsSummary.json"),
+  ).text(),
+) as Record<string, unknown>;
+
+type ReviewsSummaryMode =
+  | "fresh"
+  | "missing"
+  | "stale"
+  | "stale-generated-at"
+  | "malformed";
 
 async function runMetricsScript(
   script: string,
   args: readonly string[] = [],
   failure = "",
   teardownAuthorization = "",
-  reviewsSummaryMode: "fresh" | "missing" | "stale" = "fresh",
+  reviewsSummaryMode: ReviewsSummaryMode = "fresh",
   extraEnv: Record<string, string> = {},
 ) {
   const matrix = await realpath(
@@ -39,13 +51,15 @@ async function runMetricsScript(
         "matrix-artifacts/reviews/summary.json",
       );
       await mkdir(dirname(summaryPath), { recursive: true });
-      await Bun.write(
-        summaryPath,
-        JSON.stringify({
-          schemaVersion: 1,
-          generatedAt: new Date().toISOString(),
-        }),
-      );
+      const generatedAt =
+        reviewsSummaryMode === "stale-generated-at"
+          ? new Date(Date.now() - 48 * 3_600_000).toISOString()
+          : new Date().toISOString();
+      const payload =
+        reviewsSummaryMode === "malformed"
+          ? '{"schemaVersion":1,"extraField":true}'
+          : JSON.stringify({ ...fixtureSummary, generatedAt });
+      await Bun.write(summaryPath, payload);
       if (reviewsSummaryMode === "stale") {
         const old = new Date(Date.now() - 48 * 3_600_000);
         await utimes(summaryPath, old, old);
@@ -53,6 +67,9 @@ async function runMetricsScript(
     }
     for (const path of [
       "packages/metrics/scripts/checkReviewsSummary.sh",
+      "packages/metrics/scripts/validateReviewsSummary.ts",
+      "packages/metrics/src/reviews.ts",
+      "packages/metrics/src/reviewsTypes.ts",
       "packages/metrics/scripts/deployMetrics.sh",
       "packages/metrics/scripts/destroyMetrics.sh",
       "scripts/deploy/deployStagingMetrics.sh",
@@ -92,6 +109,7 @@ async function runMetricsScript(
       resolve(root, "bin/bun"),
       [
         "#!/bin/sh",
+        'case "$1" in *validateReviewsSummary.ts) exec "$REAL_BUN" "$@" ;; esac',
         '[ "$CLOUDFLARE_API_TOKEN" = fixture-token ] || exit 11',
         '[ "$CLOUDFLARE_ACCOUNT_ID" = fixture-account ] || exit 12',
         'printf "bun|%s|%s\\n" "$*" "$PUBLIC_ENVIRONMENT" >> "$METRICS_TEST_LOG"',
@@ -116,6 +134,7 @@ async function runMetricsScript(
         cwd: matrix,
         env: {
           PATH: `${root}/bin:/usr/bin:/bin`,
+          REAL_BUN: process.execPath,
           METRICS_TEST_LOG: log,
           METRICS_REVIEWS_ENV_LOG: reviewsEnvLog,
           METRICS_TEST_FAILURE: failure,
@@ -266,6 +285,43 @@ test("deployMetrics fails closed on missing or stale reviews summary unless --wi
   expect(relRun.seenReviewsSummaryPath).toBe(
     `${relRun.matrix}/matrix-artifacts/reviews/summary.json`,
   );
+
+  // Fresh mtime with stale generatedAt fails closed during preflight before secrets or build.
+  const staleGeneratedAt = await runMetricsScript(
+    "scripts/deploy/deployProductionMetrics.sh",
+    ["--skip-terraform"],
+    "",
+    "",
+    "stale-generated-at",
+  );
+  expect(staleGeneratedAt.exitCode).toBe(1);
+  expect(staleGeneratedAt.stderr).toContain("is stale");
+  expect(staleGeneratedAt.calls).toEqual([]);
+
+  // Malformed summary JSON fails closed during preflight before secrets or build.
+  const malformed = await runMetricsScript(
+    "scripts/deploy/deployProductionMetrics.sh",
+    ["--skip-terraform"],
+    "",
+    "",
+    "malformed",
+  );
+  expect(malformed.exitCode).toBe(1);
+  expect(malformed.stderr).toContain("Unexpected field");
+  expect(malformed.calls).toEqual([]);
+
+  // Explicit MATRIX_ARTIFACTS_DIR without a summary fails closed instead of falling back to sibling store.
+  const explicitMissing = await runMetricsScript(
+    "scripts/deploy/deployProductionMetrics.sh",
+    ["--skip-terraform"],
+    "",
+    "",
+    "fresh",
+    { MATRIX_ARTIFACTS_DIR: "/nonexistent-matrix-artifacts-dir" },
+  );
+  expect(explicitMissing.exitCode).toBe(1);
+  expect(explicitMissing.stderr).toContain("Reviews summary not found");
+  expect(explicitMissing.calls).toEqual([]);
 });
 
 test("destroyMetrics enforces production teardown guard and tears down domain before Worker", async () => {

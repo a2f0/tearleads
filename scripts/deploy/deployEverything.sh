@@ -13,18 +13,24 @@ REPO_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd -P)"
 
 usage() {
   cat <<USAGE
-Usage: $(basename "$0")
+Usage: $(basename "$0") [--without-reviews]
 
 Deploys and publishes every staging target before promoting the same release
 to production. Terraform, Workers, and both native stores are included.
 
 Options:
-  -h, --help    Show this help and exit.
+  --without-reviews  Deploy metrics without the optional external agent-reviews summary.
+  -h, --help         Show this help and exit.
 USAGE
 }
 
+WITHOUT_REVIEWS=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --without-reviews)
+      WITHOUT_REVIEWS=true
+      shift
+      ;;
     -h | --help)
       usage
       exit 0
@@ -39,6 +45,10 @@ done
 
 cd "$REPO_ROOT"
 
+if [[ "$WITHOUT_REVIEWS" == false ]]; then
+  "$REPO_ROOT/packages/metrics/scripts/checkReviewsSummary.sh"
+fi
+
 # shellcheck source=scripts/lib/stepTimings.sh
 # shellcheck disable=SC1091
 . "$REPO_ROOT/scripts/lib/stepTimings.sh"
@@ -47,11 +57,14 @@ step_timings_reset
 echo "=== Tearleads Everything Deployment ==="
 echo ""
 
-step_timings_run "deploy-staging" "$SCRIPT_DIR/deployStaging.sh"
+TIER_ARGS=()
+if [[ "$WITHOUT_REVIEWS" == true ]]; then TIER_ARGS+=(--without-reviews); fi
+
+step_timings_run "deploy-staging" "$SCRIPT_DIR/deployStaging.sh" "${TIER_ARGS[@]+"${TIER_ARGS[@]}"}"
 step_timings_run "ios-staging" "$SCRIPT_DIR/../release/uploadIosStagingRelease.sh"
 step_timings_run "android-staging" "$SCRIPT_DIR/../release/uploadAndroidStagingRelease.sh"
 
-step_timings_run "deploy-production" "$SCRIPT_DIR/deployProduction.sh"
+step_timings_run "deploy-production" "$SCRIPT_DIR/deployProduction.sh" "${TIER_ARGS[@]+"${TIER_ARGS[@]}"}"
 step_timings_run "ios-production" "$SCRIPT_DIR/../release/uploadIosRelease.sh"
 step_timings_run "android-production" "$SCRIPT_DIR/../release/uploadAndroidRelease.sh"
 

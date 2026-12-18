@@ -57,6 +57,13 @@ function environmentValue(name: string): string | undefined {
   return process.env[name];
 }
 
+const repoRoot = resolve(import.meta.dir, "../../..");
+const fixtureSummary = JSON.parse(
+  await Bun.file(
+    resolve(repoRoot, "packages/metrics/src/fixtures/reviewsSummary.json"),
+  ).text(),
+) as Record<string, unknown>;
+
 async function writeExecutable(path: string, source: string) {
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, source);
@@ -84,16 +91,15 @@ for (const fixture of fixtures) {
           resolve(root, "scripts/lib/deployTier.sh"),
         );
         await chmod(resolve(root, "scripts/lib/deployTier.sh"), 0o755);
-        await mkdir(resolve(root, "packages/metrics/scripts"), {
-          recursive: true,
-        });
-        await cp(
-          resolve(
-            dirname(fixture.sourceScript),
-            "../../packages/metrics/scripts/checkReviewsSummary.sh",
-          ),
-          resolve(root, "packages/metrics/scripts/checkReviewsSummary.sh"),
-        );
+        for (const rel of [
+          "packages/metrics/scripts/checkReviewsSummary.sh",
+          "packages/metrics/scripts/validateReviewsSummary.ts",
+          "packages/metrics/src/reviews.ts",
+          "packages/metrics/src/reviewsTypes.ts",
+        ]) {
+          await mkdir(dirname(resolve(root, rel)), { recursive: true });
+          await cp(resolve(repoRoot, rel), resolve(root, rel));
+        }
         await chmod(
           resolve(root, "packages/metrics/scripts/checkReviewsSummary.sh"),
           0o755,
@@ -106,7 +112,7 @@ for (const fixture of fixtures) {
         await Bun.write(
           summaryPath,
           JSON.stringify({
-            schemaVersion: 1,
+            ...fixtureSummary,
             generatedAt: new Date().toISOString(),
           }),
         );

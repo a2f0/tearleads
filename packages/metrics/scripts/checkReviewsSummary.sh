@@ -27,6 +27,7 @@ resolve_reviews_summary() {
       printf '%s\n' "$candidate"
       return 0
     fi
+    return 1
   fi
   for candidate in \
     "$REPO_ROOT/../matrix-artifacts/reviews/summary.json" \
@@ -80,6 +81,7 @@ if (( AGE_SECONDS > MAX_AGE_SECONDS )); then
   echo "ERROR: Reviews summary '$SUMMARY_FILE' is stale (${AGE_HOURS}h old; max ${MAX_AGE_HOURS}h). Refresh with matrix 'bun run reviews:report' or pass --without-reviews." >&2
   exit 1
 fi
+bun "$REPO_ROOT/packages/metrics/scripts/validateReviewsSummary.ts" "$SUMMARY_FILE" "$MAX_AGE_HOURS"
 if [[ "$PRINT_PATH" == true ]]; then
   printf '%s\n' "$SUMMARY_FILE"
 fi
