@@ -2360,7 +2360,9 @@ dependencies = [
  "tearleads-client",
  "tearleads-core",
  "tearleads-ffi",
+ "tearleads-native",
  "tearleads-proto",
+ "tearleads-sim",
  "tearleads-sqlite",
  "tearleads-viewmodels",
 ]

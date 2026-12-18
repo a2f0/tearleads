@@ -14,20 +14,29 @@ path = "src/main.rs"
 
 [features]
 default = ["billing"]
-billing = ["tearleads-client/billing", "tearleads-ffi/billing", "tearleads-proto/billing"]
+billing = [
+    "tearleads-client/billing",
+    "tearleads-ffi/billing",
+    "tearleads-native/billing",
+    "tearleads-proto/billing",
+    "tearleads-sim/billing",
+]
 
 [dependencies]
 serde_json.workspace = true
 tearleads-client = { path = "../tearleads-client", default-features = false }
 tearleads-core = { path = "../tearleads-core" }
 tearleads-ffi = { path = "../tearleads-ffi", default-features = false }
+tearleads-native = { path = "../tearleads-native", default-features = false }
 tearleads-proto = { path = "../tearleads-proto", default-features = false }
+tearleads-sim = { path = "../tearleads-sim", default-features = false }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 tearleads-viewmodels = { path = "../tearleads-viewmodels" }
 
 # Mirrors `[workspace.lints]` except `unsafe_code = "deny"` so the isolated
-# `GlobalAlloc` forwarding shim in `alloc_tracker.rs` can use `#[allow(unsafe_code)]`
-# without relaxing `unsafe_code = "forbid"` on any production crate.
+# `GlobalAlloc` forwarding shim in `alloc_tracker.rs` and the `tearleads-native`
+# C ABI caller in `native_engine.rs` can use `#[allow(unsafe_code)]` without
+# relaxing `unsafe_code = "forbid"` on any production crate.
 [lints.rust]
 unsafe_code = "deny"
 missing_debug_implementations = "warn"

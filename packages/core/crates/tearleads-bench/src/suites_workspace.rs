@@ -25,7 +25,7 @@ use tearleads_sqlite::{NativeSqliteConnection, RowMode};
 use tearleads_viewmodels::slice::SliceId;
 use tearleads_viewmodels::store::ViewModelSession;
 
-use crate::runner::{BenchCase, BenchCaseMeta, BenchSuiteGroup, SuiteBuilder};
+use crate::bench_case::{BenchCase, BenchCaseMeta, BenchSuiteGroup, SuiteBuilder};
 
 /// Protobuf wire tag for `RpcResponse.payload` (field 1, length-delimited = `(1 << 3) | 2`).
 const RPC_RESPONSE_PAYLOAD_TAG: u8 = 0x0a;

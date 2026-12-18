@@ -19,11 +19,7 @@ use tearleads_core::transparency::{
 };
 use tearleads_ffi::native_crypto::NativeBulkCrypto;
 
-use crate::runner::{BenchCase, BenchCaseMeta, BenchSuiteGroup, SuiteBuilder};
-
-const fn meta(id: &'static str, iterations: u32) -> BenchCaseMeta {
-    BenchCaseMeta { id, iterations }
-}
+use crate::bench_case::{BenchCase, BenchCaseMeta, BenchSuiteGroup, SuiteBuilder, meta};
 
 const PQC_CASES: &[BenchCaseMeta] = &[
     meta("pqc.ml-dsa-87.keygen", 10),

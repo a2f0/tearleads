@@ -29,7 +29,7 @@ options, and 7-effect host runtime specification, see
 | Delivery boundaries | [`tearleads-cli`](../../packages/core/crates/tearleads-cli/README.md) | `forbid` | Standalone zero-Bun native Rust `tearleads` CLI binary over `tearleads-host` and `tearleads-engine` |
 | Verification & perf | [`tearleads-sim`](../../packages/core/crates/tearleads-sim/) | `forbid` | Seeded deterministic multi-device and dishonest-API sync simulator asserting TLA+ safety invariants |
 | Verification & perf | [`tearleads-fuzz`](../../packages/core/crates/tearleads-fuzz/) | `forbid` | Bolero property/fuzz harnesses, Lean 4 backup-anchor/UTF-16, sync-adoption/fold, and HTTP-slot vector replays, and Kani proof harnesses |
-| Verification & perf | [`tearleads-bench`](../../packages/core/crates/tearleads-bench/) | `deny` | Native microbenchmarks and counting-allocator heap/peak-memory profiler |
+| Verification & perf | [`tearleads-bench`](../../packages/core/crates/tearleads-bench/) | `deny` | Native microbenchmarks, from core primitives to the engine command bus and document sync, and counting-allocator heap/peak-memory profiler |
 
 ## Four host topologies
 
