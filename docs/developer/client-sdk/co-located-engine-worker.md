@@ -239,10 +239,11 @@ From the moment either gets its turn until it ends, new workflows wait, so stead
 reads cannot hold it off and nothing starts only to be cut off. A workflow counts
 as in flight until its secret result, such as a session token, has been claimed.
 A sign-out waits only for such work that has begun, not for work that still waits
-for requests to end, because the sign-out ends them itself. Once the engine has
-accepted a sign-out, by `syncLogout` or the `logout` workflow, the worker aborts
-the `fetch` of every request the engine cancelled before it sends
+for requests to end, because the sign-out ends them itself. The worker aborts
+the `fetch` of every request a sign-out cancels before it sends
 `POST /auth/logout`, so none of them holds a connection that request needs.
+`syncLogout` does so as it begins. The `logout` workflow does so once the
+engine has accepted it, since the engine can still refuse that one.
 
 ### Adding a workflow
 

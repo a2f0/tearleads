@@ -45,6 +45,7 @@ export async function readSettledStatus(
 ): Promise<EngineWasmSyncStatus | "renewing" | null> {
   const deadline = Date.now() + waitMs;
   while (true) {
+    if (signal?.aborted) return "renewing";
     // Watch first, so a renewal that settles during the read is not missed. The
     // status seen may be older than the read, so only a new read is trusted.
     const watch = watchForSettledRenewal(

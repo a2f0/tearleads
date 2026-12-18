@@ -118,6 +118,31 @@ describe("waitForHttpSlotFree", () => {
     expect(wait.isFinished()).toBe(true);
   });
 
+  test("a read whose read model is busy tries once nothing is in flight", async () => {
+    const wait = watchWait(
+      new Error(
+        "[sync_http_busy] another sync HTTP operation is already in flight for the same read model",
+      ),
+      "concurrent",
+    );
+    const idle = {
+      activeHttpRequestIds: [],
+      authenticated: true,
+      pendingHttpRequestId: null,
+    };
+    // Nothing is in flight, but the session is still being renewed.
+    wait.emit({ ...idle, sessionStanding: "renewing" });
+    await Bun.sleep(0);
+    expect(wait.isFinished()).toBe(false);
+    wait.emit({
+      ...idle,
+      canStartForegroundConcurrent: true,
+      sessionStanding: "usable",
+    });
+    await Bun.sleep(0);
+    expect(wait.isFinished()).toBe(true);
+  });
+
   test("a read whose read model is busy still tries again without a status", async () => {
     const wait = watchWait(
       new Error(

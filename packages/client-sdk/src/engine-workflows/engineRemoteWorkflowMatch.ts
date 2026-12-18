@@ -127,17 +127,16 @@ function requestsInFlight(status: EngineWasmSyncStatus): ReadonlyArray<number> {
 
 /**
  * Tells of each status in turn whether a request has ended since the one
- * before. The first status has none before it, so it counts only when it shows
- * nothing in flight.
+ * before, or none is in flight at all. The first status has none before it, so
+ * it counts only when it shows nothing in flight.
  */
 function watchForEndedRequest(): (status: EngineWasmSyncStatus) => boolean {
   let before: ReadonlyArray<number> | null = null;
   return (status) => {
     const now = requestsInFlight(status);
     const ended =
-      before === null
-        ? now.length === 0
-        : before.some((requestId) => !now.includes(requestId));
+      now.length === 0 ||
+      (before?.some((requestId) => !now.includes(requestId)) ?? false);
     before = now;
     return ended;
   };
