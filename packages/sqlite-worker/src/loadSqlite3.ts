@@ -365,9 +365,15 @@ export async function initDatabase(
 
   return runWithBunFetchLock(async () => {
     const db = await openDatabaseForMode(s, options.dbName, persistence);
-    db.exec(`PRAGMA cipher='${options.cipher}'`);
-    db.exec(`PRAGMA key='${options.key}'`);
-    if (persistence === "opfs-sahpool") holdPersistentDatabaseLock(db);
+    try {
+      db.exec(`PRAGMA cipher='${options.cipher}'`);
+      db.exec(`PRAGMA key='${options.key}'`);
+      if (persistence === "opfs-sahpool") holdPersistentDatabaseLock(db);
+    } catch (error) {
+      // The caller never gets `db`, so release its pool's access handles here.
+      await closeDatabase(db);
+      throw error;
+    }
     return db;
   });
 }

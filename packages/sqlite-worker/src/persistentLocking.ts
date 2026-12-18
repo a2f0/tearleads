@@ -31,19 +31,9 @@ export const PERSISTENT_JOURNAL_SIZE_LIMIT_BYTES = 1_048_576;
  * by a worker that died mid-transaction is, by this or any later connection,
  * whatever its locking mode.
  *
- * Fails, closing `db`, rather than leave the connection in the slower mode
- * unnoticed.
+ * Fails rather than leave the connection in the slower mode unnoticed.
  */
 export function holdPersistentDatabaseLock(db: Database): void {
-  try {
-    applyPersistentLocking(db);
-  } catch (error) {
-    db.close();
-    throw error;
-  }
-}
-
-function applyPersistentLocking(db: Database): void {
   const mode = db.selectValue("PRAGMA locking_mode=EXCLUSIVE");
   if (mode !== "exclusive") {
     throw new Error(

@@ -8,6 +8,7 @@ import {
   closeDatabase,
   deleteDatabase,
   initDatabase,
+  installSahPoolVfsWithRetry,
   loadSqlite3,
 } from "../src/loadSqlite3";
 import {
@@ -124,30 +125,55 @@ test("a persistent connection holds its lock and bounds its journal; a memory on
   }
 });
 
-test("a connection that cannot hold its lock is closed, not returned", () => {
-  let closed = 0;
-  const refusing = {
-    close: () => {
-      closed += 1;
-    },
-    selectValue: () => "normal",
-  } as unknown as Database;
+test("a connection that SQLite will not let hold its lock is refused", () => {
+  const refusing = { selectValue: () => "normal" } as unknown as Database;
   expect(() => holdPersistentDatabaseLock(refusing)).toThrow(
     "exclusive locking mode",
   );
-  expect(closed).toBe(1);
-
   const unbounded = {
-    close: () => {
-      closed += 1;
-    },
     selectValue: (sql: string) =>
       sql.includes("locking_mode") ? "exclusive" : -1,
   } as unknown as Database;
   expect(() => holdPersistentDatabaseLock(unbounded)).toThrow(
     "journal size limit",
   );
-  expect(closed).toBe(2);
+});
+
+test("a connection that fails to open releases its pool's access handles", async () => {
+  installOpfsMemoryShim();
+  const s = await loadSqlite3();
+  const dbName = uniqueDbName("open-fails");
+  const options = persistentOptions(dbName);
+  // Make this SQLite answer the locking pragma as one that refused it would.
+  const prototype = s.oo1.DB.prototype;
+  const originalSelectValue: unknown = Reflect.get(prototype, "selectValue");
+  Reflect.set(prototype, "selectValue", () => "normal");
+  let failure = "";
+  try {
+    await initDatabase(options);
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error);
+  } finally {
+    Reflect.set(prototype, "selectValue", originalSelectValue);
+  }
+  expect(failure).toContain("exclusive locking mode");
+
+  // Another worker can take the directory at once: nothing holds its files.
+  const { directory } = persistentSahPoolStorageForDbName(dbName);
+  const other = await installSahPoolVfsWithRetry(s, {
+    directory,
+    totalBudgetMs: 0,
+    vfsName: `other-worker-${crypto.randomUUID()}`,
+  });
+  await other.removeVfs();
+
+  // And this worker opens the database again.
+  const db = await initDatabase(options);
+  try {
+    expect(db.selectValue("PRAGMA locking_mode")).toBe("exclusive");
+  } finally {
+    await deleteDatabase(db);
+  }
 });
 
 test("reads of cached pages touch no access handle once the lock is held", async () => {

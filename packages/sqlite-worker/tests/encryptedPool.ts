@@ -2,6 +2,7 @@
 // codec over the in-memory OPFS shim, below `initDatabase`, so a test can open
 // several pools ("workers") in one process and read the pool's files.
 import type { Sqlite3Static } from "@tearleads/sqlite-instance";
+import { destroyCipherVfs } from "../src/cipherVfs";
 import { installSahPoolVfsWithRetry } from "../src/loadSqlite3";
 import { persistentSahPoolStorageForDbName } from "../src/sahPoolStorage";
 import type { OpfsTreeSnapshot } from "./opfsMemoryShim";
@@ -95,6 +96,27 @@ export function closeAndPause(
     // already closing down
   }
   poolUtil.pauseVfs();
+}
+
+/**
+ * Closes `db` and unregisters its pool and cipher wrapper from the shared
+ * SQLite instance, for a test that opens many pools. Removes the pool's files.
+ */
+export async function closeAndRemovePool(
+  s: Sqlite3Static,
+  db: Database | null,
+  pool: EncryptedPool,
+): Promise<void> {
+  try {
+    db?.close();
+  } catch {
+    // already closing down
+  }
+  try {
+    destroyCipherVfs(s, pool.cipherVfsName);
+  } finally {
+    await pool.poolUtil.removeVfs();
+  }
 }
 
 /** Where the SAHPool keeps a file's SQLite bytes, after its own header. */

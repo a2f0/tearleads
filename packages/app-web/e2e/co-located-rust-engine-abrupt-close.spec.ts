@@ -15,7 +15,10 @@ interface FixtureResult {
 
 const CONTAINER_ID = "ctr-abrupt-1";
 const SETTLED_DOCUMENTS = 6;
-const BURST_DOCUMENTS = 150;
+// Far more saves than a worker finishes in the fraction of a second before
+// its page is closed (a save is about 90 storage writes and four flushes),
+// and under the 500 results one search returns.
+const BURST_DOCUMENTS = 450;
 
 function execOnPage(
   page: Page,
@@ -109,10 +112,16 @@ test("a leader tab closed while its worker is writing hands over a consistent da
     // burst. The page never asks the worker to close its database: the
     // browser ends the worker wherever it is.
     await startBurst(pageA);
+    let acknowledged = 0;
     await expect
-      .poll(() => burstAcknowledged(pageA), { timeout: 15_000 })
+      .poll(
+        async () => {
+          acknowledged = await burstAcknowledged(pageA);
+          return acknowledged;
+        },
+        { timeout: 15_000 },
+      )
       .toBeGreaterThanOrEqual(3);
-    const acknowledged = await burstAcknowledged(pageA);
     await pageA.close();
 
     await expect(pageB.locator("output")).toHaveText("Rust engine leader", {

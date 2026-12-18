@@ -8,7 +8,7 @@ import type { Sqlite3Static } from "@tearleads/sqlite-instance";
 import { loadSqlite3 } from "../src/loadSqlite3";
 import { holdPersistentDatabaseLock } from "../src/persistentLocking";
 import {
-  closeAndPause,
+  closeAndRemovePool,
   type Database,
   installEncryptedPool,
   openEncrypted,
@@ -94,29 +94,42 @@ async function everyCrashPointRecovers(
   };
 
   const pool = await installEncryptedPool(s, dbName);
-  const writer = open(s, pool, dbName, writerMode);
-  writer.exec("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)");
-  writer.exec("CREATE TABLE progress(n INTEGER NOT NULL)");
-  writer.exec("INSERT INTO progress VALUES (0)");
-  recording = true;
-  for (let n = 1; n <= transactions; n += 1) {
-    runTransaction(writer, n);
-    finishedAt.push(crashPoints.length);
+  let writer: Database | null = null;
+  try {
+    writer = open(s, pool, dbName, writerMode);
+    writer.exec("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)");
+    writer.exec("CREATE TABLE progress(n INTEGER NOT NULL)");
+    writer.exec("INSERT INTO progress VALUES (0)");
+    recording = true;
+    for (let n = 1; n <= transactions; n += 1) {
+      runTransaction(writer, n);
+      finishedAt.push(crashPoints.length);
+    }
+    recording = false;
+    opfsInstrumentation.onCall = null;
+    // The writer is still open: every snapshot is of a worker that vanished.
+    crashPoints.push(snapshotOpfsTree(root));
+    expect(crashPoints.length).toBeGreaterThan(transactions * 10);
+    await recoverFromEach(s, dbName, readerMode, crashPoints, finishedAt);
+  } finally {
+    opfsInstrumentation.onCall = null;
+    await closeAndRemovePool(s, writer, pool);
   }
-  recording = false;
-  opfsInstrumentation.onCall = null;
-  // The writer is never closed: every snapshot is of a worker that vanished.
-  crashPoints.push(snapshotOpfsTree(root));
-  expect(crashPoints.length).toBeGreaterThan(transactions * 10);
+}
 
-  let probe = 0;
+async function recoverFromEach(
+  s: Sqlite3Static,
+  dbName: string,
+  readerMode: LockingMode,
+  crashPoints: readonly OpfsTreeSnapshot[],
+  finishedAt: readonly number[],
+): Promise<void> {
   for (const [index, snapshot] of crashPoints.entries()) {
-    probe += 1;
     mountOpfsSnapshot(snapshot);
     const probePool = await installEncryptedPool(
       s,
       dbName,
-      `crash-${writerMode}-${readerMode}-${probe}-${crypto.randomUUID()}`,
+      `crash-probe-${crypto.randomUUID()}`,
     );
     let reader: Database | null = null;
     try {
@@ -131,10 +144,9 @@ async function everyCrashPointRecovers(
       runTransaction(reader, shown + 1);
       expect(committedTransactions(reader)).toBe(shown + 1);
     } finally {
-      closeAndPause(reader, probePool.poolUtil);
+      await closeAndRemovePool(s, reader, probePool);
     }
   }
-  closeAndPause(writer, pool.poolUtil);
 }
 
 test("a worker holding its lock dies mid-write; the next lock holder recovers", async () => {
