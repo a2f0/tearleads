@@ -2,7 +2,7 @@
 
 Part of the [protocol specification](../protocol-specification.md)
 (`draft-tearleads-protocol-00`). Normative keywords follow `TLP-01`
-([foundations.md](./foundations.md#status-and-normative-conventions)).
+([tlp-01-foundations.md](./tlp-01-foundations.md#status-and-normative-conventions)).
 
 ## Container Access And KEK Protocol
 
@@ -326,8 +326,8 @@ deriving descendant container or document access):
 
 The normative link-set, write-verification, DEK-rotation, pagination,
 checkpoint, and conflict rules live in
-[TLP-04: Document Link-Set & E2EE Sync Protocol](./document-sync.md) (with
-extended client sync scheduling notes in
+[TLP-04: Document Link-Set & E2EE Sync Protocol](./tlp-04-document-sync.md)
+(with extended client sync scheduling notes in
 [document-link-and-sync-protocol.md](../sync/document-link-and-sync-protocol.md)).
 
 ## Security Considerations And Conformance

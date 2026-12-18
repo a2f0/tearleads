@@ -2,8 +2,8 @@
 
 Part of the [protocol specification](../protocol-specification.md)
 (`draft-tearleads-protocol-00`). Normative keywords follow `TLP-01`
-([foundations.md](./foundations.md#status-and-normative-conventions)). Extended
-client sync scheduling and implementation notes live in
+([tlp-01-foundations.md](./tlp-01-foundations.md#status-and-normative-conventions)).
+Extended client sync scheduling and implementation notes live in
 [document-link-and-sync-protocol.md](../sync/document-link-and-sync-protocol.md).
 
 ## Document Link-Set Mutations

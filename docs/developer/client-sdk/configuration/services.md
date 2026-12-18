@@ -181,7 +181,7 @@ abandoned while keeping the stage for later reconciliation. With each version,
 the engine also sends the document's processed cursor when that version covers
 the frontier recorded with it, so an update this device voided does not refuse
 the bind. See the
-[document version precondition](../../../protocol-specification/blobs.md#document-version-precondition).
+[document version precondition](../../../protocol-specification/tlp-05-blobs.md#document-version-precondition).
 
 Attachment detach likewise carries `documentVersionVector` (holding none of the
 caller's unsent ops) and the processed cursor. The API refuses the detach with

@@ -2,7 +2,7 @@
 
 Part of the [protocol specification](../protocol-specification.md)
 (`draft-tearleads-protocol-00`). Normative keywords follow `TLP-01`
-([foundations.md](./foundations.md#status-and-normative-conventions)).
+([tlp-01-foundations.md](./tlp-01-foundations.md#status-and-normative-conventions)).
 
 ## Delete And Purge Semantics
 
@@ -80,7 +80,7 @@ only, never authority for encryption targets or access proofs (`TLP-06-R05`):
 | --- | --- | --- |
 | **Schema / syntax error** | Uncoded `400` validation error | Reject before persistence; clients **MUST NOT** infer recovery from uncoded `error` text |
 | **Coded semantic `400`** | Exact `400 organization_read_model_cursor_invalid` or `400 document_sync_content_key_epoch_ahead` | Follow exact coded recovery: restart cursor pagination (`TLP-02-R07`) or refresh projection once (`TLP-04-R13`); unknown `400` codes are terminal |
-| **Auth / authority refusal** | `401` (`session_refresh_required`, `two_factor_required`, `two_factor_invalid`), `429` (`two_factor_locked`), `403` (`organization_two_factor_required` or signer/session mismatch), or `403`/`404` (`organization_presentation_access_denied`) | Fail closed; refresh session only on exact `401 session_refresh_required`; keep local org copy on `403 organization_two_factor_required`; hide/purge local presentation projection only on exact `403`/`404 organization_presentation_access_denied` ([`TLP-02-R07`](./identity-and-policy.md#session-and-read-model-error-codes-tlp-02-r07)) |
+| **Auth / authority refusal** | `401` (`session_refresh_required`, `two_factor_required`, `two_factor_invalid`), `429` (`two_factor_locked`), `403` (`organization_two_factor_required` or signer/session mismatch), or `403`/`404` (`organization_presentation_access_denied`) | Fail closed; refresh session only on exact `401 session_refresh_required`; keep local org copy on `403 organization_two_factor_required`; hide/purge local presentation projection only on exact `403`/`404 organization_presentation_access_denied` ([`TLP-02-R07`](./tlp-02-identity-and-policy.md#session-and-read-model-error-codes-tlp-02-r07)) |
 | **Coded permanent absence** | Exact `404 container_not_found`, `404 document_not_found`, or `404 multipart_blob_stage_not_found` | Sole authority for anti-resurrection fences, local teardown / purge-proof fetch, or stage replacement; bare `404` **MUST** fail closed without destructive action |
 | **Coded conflict** | Exact `409` codes in `TLP-02` – `TLP-05` (stale state, carried rekeys, peer ownership, uncommitted dependencies, version preconditions, expired stage) | Follow exact coded recovery (replan, rebase onto fresh peer or relay missing ops per [peer ownership](../sync/peer-ownership.md#billing-purge-recovery), adopt on exact `*_manifest_already_exists`); missing or unknown codes are terminal |
 | **Cryptographic / checkpoint failure** | Local `KeyingVerificationError` (tampered signature, hash, chain, rollback, fork, or mismatched acknowledgement) | Refuse material, do not cache or decrypt, and append typed code + object refs to local security-incident ledger |
