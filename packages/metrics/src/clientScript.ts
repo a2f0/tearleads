@@ -139,9 +139,11 @@ function inspectorAndDimensionWiring(): string {
   const inspector = document.getElementById("cp-inspector");
   const inspectorPanes = inspector ? [...inspector.querySelectorAll("[data-insp-cp]")] : [];
   const checkpointKeys = inspectorPanes.map(pane => pane.dataset.inspCp);
+  let pickedCheckpoint = null;
 
   const selectCheckpoint = cpKey => {
     if (!inspector || !checkpointKeys.includes(cpKey)) return;
+    pickedCheckpoint = cpKey;
     inspector.dataset.activeCp = cpKey;
     for (const pane of inspectorPanes) pane.hidden = pane.dataset.inspCp !== cpKey;
     for (const chip of document.querySelectorAll(".cp-chip")) chip.classList.toggle("is-active", chip.dataset.selectCp === cpKey);
@@ -271,7 +273,7 @@ function codebaseFilterAndHashWiring(): string {
     radio.addEventListener("change", () => {
       dispatchTip({ type: "dismiss" });
       if (!radio.classList.contains("tab-radio")) return;
-      const hash = tabHashFor(radio.id, inspector?.dataset.activeCp || null);
+      const hash = tabHashFor(radio.id, pickedCheckpoint);
       if (hash) history.replaceState(null, "", hash);
     });
   }

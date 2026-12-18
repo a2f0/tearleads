@@ -344,18 +344,13 @@ export function resolveHashRoute(
 
 export function tabHashFor(
   tabId: string,
-  activeCheckpoint: string | null,
+  pickedCheckpoint: string | null,
 ): string | null {
-  if (tabId === "tab-epochs") {
-    return activeCheckpoint ? `#${activeCheckpoint}` : "#epochs";
+  if (!tabId.startsWith("tab-")) return null;
+  const section = tabId.slice(4);
+  if (section === "epochs") {
+    return pickedCheckpoint ? `#${pickedCheckpoint}` : "#epochs";
   }
-  if (
-    tabId === "tab-core" ||
-    tabId === "tab-codebase" ||
-    tabId === "tab-api" ||
-    tabId === "tab-reviews"
-  ) {
-    return `#${tabId.slice(4)}`;
-  }
-  return null;
+  const route = resolveHashRoute(`#${section}`, []);
+  return route && route.section === section ? `#${section}` : null;
 }
