@@ -46,8 +46,9 @@ restate the table locally with `unsafe_code = "deny"`:
     (`tearleads-proto`, `tearleads-core`, `tearleads-client`,
     `tearleads-viewmodels`, `tearleads-engine`, `tearleads-ffi`,
     `tearleads-host`, `tearleads-cli`, `tearleads-sim`, `tearleads-fuzz`).
-    Foreign C/WASM ABI boundaries and the non-shipping `GlobalAlloc` benchmark
-    shim are isolated strictly inside the remaining 5 crates
+    Foreign C/WASM ABI boundaries, and the non-shipping benchmark crate's
+    `GlobalAlloc` shim and C ABI caller, are isolated strictly inside the
+    remaining 5 crates
     (`tearleads-sqlite`, `tearleads-native`, `tearleads-wasm`,
     `tearleads-engine-wasm`, and `tearleads-bench`, each `unsafe_code = "deny"`
     with narrow `#[allow(unsafe_code)]` blocks and `// SAFETY:` comments).

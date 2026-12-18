@@ -1,15 +1,25 @@
 //! Native Rust microbenchmark and heap-allocation profiler binary for `@tearleads/core`.
 
 mod alloc_tracker;
+mod bench_case;
+mod engine_fixture;
+mod native_engine;
+mod rpc_envelope;
 mod runner;
 mod suites_core;
+mod suites_engine;
+mod suites_engine_edit;
+mod suites_engine_edit_structured;
+mod suites_engine_native;
+mod suites_engine_read;
+mod suites_engine_sync;
 mod suites_workspace;
 
 use std::io::{self, Write as _};
 use std::process::ExitCode;
 
 use crate::alloc_tracker::CountingAllocator;
-use crate::runner::BenchSuiteGroup;
+use crate::bench_case::BenchSuiteGroup;
 
 #[global_allocator]
 static GLOBAL_ALLOC: CountingAllocator = CountingAllocator;
@@ -17,6 +27,7 @@ static GLOBAL_ALLOC: CountingAllocator = CountingAllocator;
 fn all_suite_groups() -> Vec<BenchSuiteGroup> {
     let mut groups = suites_core::core_suite_groups();
     groups.extend(suites_workspace::workspace_suite_groups());
+    groups.extend(suites_engine::engine_suite_groups());
     groups
 }
 

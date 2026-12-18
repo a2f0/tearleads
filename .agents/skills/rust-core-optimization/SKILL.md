@@ -20,7 +20,8 @@ Keep byte-identical copies of this skill under
    all pure crates (`tearleads-proto`, `tearleads-core`, `tearleads-client`,
    `tearleads-viewmodels`, `tearleads-ffi`). Only narrow, documented `unsafe`
    blocks inside `tearleads-sqlite`, `tearleads-native`, `tearleads-wasm`, and
-   the non-shipping `tearleads-bench` allocator shim are allowed.
+   the non-shipping `tearleads-bench` (its allocator shim and its caller of the
+   `tearleads-native` C ABI, `native_engine.rs`) are allowed.
 2. **Secret isolation and zeroization**: Rust `Drop` zeroizers in
    `tearleads-proto`, linear-memory wipes in `tearleads-wasm` /
    `wasmRuntime.ts`, `readUnknownFields: false`, `detachBytesFields` for every
@@ -65,9 +66,30 @@ What each command measures:
   `tearleads-bench` under `--profile release-native` (`opt-level = 3`),
   reporting median/p95 latency (`ns`/`us`/`ms`) plus per-operation heap churn
   (`Allocs/op`, `Alloc B/op`, `Peak Live B`) across `pqc`, `hash`, `envelope`,
-  `canonical`, `transparency`, `rpc`, `client`, `viewmodels`, and `sqlite`.
-  Supports `--list`, `--filter <substr>`, `--samples <n>`, `--json`, and
-  `--duration-ms <ms>`.
+  `canonical`, `transparency`, `rpc`, `client`, `viewmodels`, `sqlite`, and
+  `engine`. Supports `--list`, `--filter <substr>`, `--samples <n>`, `--json`,
+  and `--duration-ms <ms>`.
+  - The `engine` suite drives `tearleads-engine` through the C ABI a native
+    host calls (`tearleads_native_engine_proto_call`, `callRawProto` in
+    `nativeEngine.ts`) on an in-memory `NativeSqliteConnection`:
+    `engine.schema.*` (the full schema migration, cold and repeated),
+    `engine.native.*` (the fixed cost of one round trip), `engine.edit.*`
+    (session keystrokes, field and row edits, and `SaveDocument`, through the
+    Loro commit, the projector, and the FTS5, contact, and calendar indexes),
+    `engine.read.*` (listings, FTS5 search, `ReadDocument`), and
+    `engine.slice.*` (`GetSliceSnapshot`).
+  - `engine.sync.*` times one `SyncEngine::step` on a `tearleads-sim` device
+    (an on-disk `ChaCha20` SQLite database). The step includes the simulator's
+    in-process server, and its lane executor calls the production push, pull,
+    and apply functions with keys it already holds, so it leaves out the key
+    recovery and projection verification of `DefaultSyncLaneExecutor`.
+  - A case that writes rebuilds its workspace for every sample batch, in an
+    untimed phase, because a write costs more the more history its document
+    has. Such a case measures the first writes to a fresh document unless its
+    name says otherwise, as
+    `engine.edit.note-splice-immediate-after-200-edits` does. Timings on a
+    shared machine are noisy; `Allocs/op` and `Peak Live B` are the same on
+    every run.
 - `bun run perf:rust-core -- --ffi-profile --native`: reports WASM cold-init
   (`compileMs` + `instantiateMs`) and decomposes `callCoreRpc` latency into
   `Dispatch+Rust` vs `JS Wrapper` across 7 representative tiny/medium/large
@@ -95,6 +117,13 @@ sample "$!" 5 -f /tmp/pqc-sign.sample.txt
 # Cross-platform `samply` or Linux `perf`:
 samply record "$BENCH_BIN" --filter canonical.serialize --duration-ms 5000
 ```
+
+An `engine` case that writes spends part of a `--duration-ms` run in untimed
+setup (rebuilding its workspace, authoring the edit it will upload), and
+`sample` records that too. Read such a profile under its
+`<… as tearleads_bench::bench_case::PhasedOp>::run` frame, which only the
+timed operation runs under. `tearleads_native_engine_proto_call` and
+`SyncEngine::step` are not enough to select it: the setup calls them too.
 
 You can also profile Rust unit tests directly with
 `cargo test --profile profiling --no-run` in `packages/core` and launch the
