@@ -342,7 +342,9 @@ async function mergeOrganizationGroups(
       setDraftShareGroupId: runtime.setDraftShareGroupId,
     });
   } catch (error) {
-    if (isCurrentRequest(runtime, requestId)) {
+    // Live names make this load's failure irrelevant.
+    const superseded = runtime.organizationGroupsRef.current !== null;
+    if (!superseded && isCurrentRequest(runtime, requestId)) {
       runtime.organizationGroupsRef.setLoadError(unknownErrorMessage(error));
     }
   }

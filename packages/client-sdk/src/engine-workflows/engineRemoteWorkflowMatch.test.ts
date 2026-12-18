@@ -91,7 +91,10 @@ function queryResult(requestId: number, ok: boolean): QueryResult {
       };
 }
 
-function awaitQuery(client: EngineClient): Promise<QueryResult> {
+function awaitQuery(
+  client: EngineClient,
+  signal?: AbortSignal,
+): Promise<QueryResult> {
   return dispatchAndAwaitWorkflowResult<QueryResult>({
     client,
     command: {
@@ -102,6 +105,7 @@ function awaitQuery(client: EngineClient): Promise<QueryResult> {
       workflow.kind === "containerProjectionsQuery" &&
       (expectedId === null || workflow.requestId === expectedId),
     operationLabel: "syncQueryContainerProjections",
+    signal,
     timeoutMs: 200,
   });
 }
@@ -174,6 +178,21 @@ describe("dispatchAndAwaitWorkflowResult", () => {
       lastWorkflowResult: queryResult(5, false),
     });
     expect(await Promise.all(waiting)).toEqual(cancelled);
+  });
+
+  test("a caller that gave up takes no result", async () => {
+    const unnamed = { pendingHttpRequestId: null };
+    const { client, emit } = scriptedClient([unnamed, unnamed]);
+    const gaveUp = new AbortController();
+    const first = awaitQuery(client, gaveUp.signal);
+    first.catch(() => undefined);
+    const second = awaitQuery(client);
+    await Bun.sleep(5);
+    // The result arrives before the first caller's rejection is delivered.
+    gaveUp.abort();
+    emit({ lastWorkflowResult: queryResult(5, true) });
+    expect(await second).toEqual(queryResult(5, true));
+    await expect(first).rejects.toThrow("aborted");
   });
 
   test("gives one result to one caller, even within a single status", async () => {

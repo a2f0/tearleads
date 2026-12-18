@@ -368,14 +368,18 @@ export function awaitWorkflowCompletion<
     readonly reject: (error: Error) => void;
     readonly resolve: (result: TResult) => void;
   }) => void;
+  /** Called at once when the wait ends, however it ends. */
+  readonly onSettled: () => void;
   readonly operationLabel: string;
   readonly signal?: AbortSignal | undefined;
   readonly timeoutMs: number;
 }): Promise<TResult> {
-  const { onAbandoned, onReady, operationLabel, signal, timeoutMs } = input;
+  const { onAbandoned, onReady, onSettled, operationLabel, signal, timeoutMs } =
+    input;
   return new Promise<TResult>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const cleanup = () => {
+      onSettled();
       if (timer !== null) clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
     };

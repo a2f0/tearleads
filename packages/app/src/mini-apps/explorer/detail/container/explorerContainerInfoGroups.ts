@@ -14,8 +14,8 @@ const EMPTY_ORGANIZATION_GROUPS: ReadonlyArray<OrganizationGroupSummary> = [];
 
 /**
  * Keeps the info's group names in step with the organization's live projection.
- * `loadError` is a failed load of the names, for as long as no live names stand
- * in for them.
+ * Returns the live names, in an object that stays the same, and a failed load of
+ * the names for as long as no live names stand in for them.
  */
 export function useContainerInfoOrganizationGroups(params: {
   readonly containerId: string;
@@ -56,5 +56,5 @@ export function useContainerInfoOrganizationGroups(params: {
     params.setContainerInfo,
     params.setDraftShareGroupId,
   ]);
-  return { live, loadError: groups === null ? loadError : null };
+  return [live, groups === null ? loadError : null] as const;
 }

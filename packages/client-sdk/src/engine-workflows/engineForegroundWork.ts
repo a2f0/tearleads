@@ -86,9 +86,14 @@ export async function interruptWhenSettled<T>(
     if (signal?.aborted) throw new Error(ABORTED);
     const running = work();
     state.running = running;
-    return await running;
+    try {
+      return await running;
+    } finally {
+      // Only work that began clears this, so that a caller which gave up while
+      // queued leaves the work before it marked as running.
+      state.running = null;
+    }
   } finally {
-    state.running = null;
     done.resolve();
   }
 }

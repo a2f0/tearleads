@@ -442,3 +442,11 @@ test("live group names clear an earlier failure to load them", async () => {
   await waitFor(() => expect(groupNames()).toEqual(["Admins", "Authors"]));
   expect(view.result.current.containerInfoError).toBeNull();
 });
+
+test("a failure that live group names made irrelevant never shows later", async () => {
+  const { loads, view } = renderInfo(readModel());
+  await waitFor(() => expect(loads).toHaveLength(1));
+  await act(async () => loads[0]?.reject(new Error("groups unavailable")));
+  view.rerender({ projection: null, reloadToken: "rev-1" });
+  expect(view.result.current.containerInfoError).toBeNull();
+});

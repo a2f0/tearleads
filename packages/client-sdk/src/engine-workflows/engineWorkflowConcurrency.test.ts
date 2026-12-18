@@ -385,3 +385,17 @@ test("an attempt never begins for a caller that already gave up", async () => {
   await expect(attempt).rejects.toThrow("aborted");
   expect(began).toBe(false);
 });
+
+test("giving up leaves running interrupting work protected from a sign-out", async () => {
+  const engine = syncingEngine();
+  const offline = await hold(engine, enqueueClientWorkflow);
+  const caller = new AbortController();
+  const start = await hold(engine, runEngineSyncStart, caller.signal);
+  caller.abort();
+  await expect(start.done).rejects.toThrow("aborted");
+
+  const { done: leaving } = await begin(() => signOut(engine), 20);
+  expect(engine.dispatched).toEqual([]);
+  await offline.release();
+  await settle(engine, "logout", leaving);
+});

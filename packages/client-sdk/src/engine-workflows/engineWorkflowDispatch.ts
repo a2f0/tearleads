@@ -121,16 +121,21 @@ async function runWorkflowAttempt<
       bufferedStatuses.push(status);
       return;
     }
-    const settle = waiting;
     const result = findMatchingResult(status, workflowId, consumed, match);
     if (result) {
-      waiting = null;
-      settle.resolve(take(result));
+      waiting.resolve(take(result));
     } else if (wasDroppedByLogout(status, workflowId)) {
-      waiting = null;
-      settle.reject(workflowDroppedError(operationLabel));
+      waiting.reject(workflowDroppedError(operationLabel));
     }
   });
+  // Runs at once when the wait ends, so that a caller which gave up takes no
+  // result that arrives right after.
+  let listening = true;
+  const stopListening = () => {
+    waiting = null;
+    if (listening) unsubscribe();
+    listening = false;
+  };
 
   try {
     const response = await client.dispatch(command);
@@ -160,14 +165,14 @@ async function runWorkflowAttempt<
       onReady: (settle) => {
         waiting = settle;
       },
+      onSettled: stopListening,
       operationLabel,
       signal,
       timeoutMs,
     });
     return await finish(completed);
   } finally {
-    waiting = null;
-    unsubscribe();
+    stopListening();
   }
 }
 
