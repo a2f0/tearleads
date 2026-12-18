@@ -43,6 +43,12 @@ const UTF8_ENCODER = new TextEncoder();
 const MAX_U32 = 0xffff_ffff;
 const MIN_I64 = -(2n ** 63n);
 const MAX_I64 = 2n ** 63n - 1n;
+const MAX_U64 = 2n ** 64n - 1n;
+
+/** A view of exactly `bytes`, never of the buffer around it. */
+function viewOf(bytes: Uint8Array): DataView {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
 
 /** Bounds-checked cursor over one received frame. */
 export class FrameReader {
@@ -51,7 +57,7 @@ export class FrameReader {
 
   /** Starts reading `bytes` after checking the leading version byte. */
   constructor(private readonly frame: Uint8Array) {
-    this.view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+    this.view = viewOf(frame);
     if (this.u8() !== HOST_FRAME_VERSION) {
       throw new Error("unsupported frame version");
     }
@@ -140,7 +146,7 @@ export class FrameWriter {
     ) => new Uint8Array(byteLength),
   ) {
     this.buffer = this.allocate(Math.max(capacity, 16));
-    this.view = new DataView(this.buffer.buffer, this.buffer.byteOffset);
+    this.view = viewOf(this.buffer);
     this.u8(HOST_FRAME_VERSION);
   }
 
@@ -155,7 +161,7 @@ export class FrameWriter {
       grown.set(this.buffer.subarray(0, this.length));
       this.buffer.fill(0);
       this.buffer = grown;
-      this.view = new DataView(grown.buffer, grown.byteOffset);
+      this.view = viewOf(grown);
     }
     const start = this.length;
     this.length = needed;
@@ -176,6 +182,9 @@ export class FrameWriter {
   }
 
   u64(value: bigint): void {
+    if (value < 0n || value > MAX_U64) {
+      throw new Error(`count ${value} does not fit in 64 bits`);
+    }
     const at = this.reserve(8);
     this.view.setBigUint64(at, value, true);
   }

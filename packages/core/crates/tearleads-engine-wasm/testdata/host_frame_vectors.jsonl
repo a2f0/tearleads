@@ -41,7 +41,8 @@
 {"expect":"invalid","name":"sqlRequest: NaN real","kind":"sqlRequest","hex":"010900000053454c454354203f310100000002000000000000f87f"}
 {"expect":"invalid","name":"sqlRequest: infinite real","kind":"sqlRequest","hex":"010900000053454c454354203f310100000002000000000000f07f"}
 {"expect":"invalid","name":"sqlRequest: negative infinite real","kind":"sqlRequest","hex":"010900000053454c454354203f310100000002000000000000f0ff"}
-{"expect":"invalid","name":"sqlRequest: sql length past end","kind":"sqlRequest","hex":"010900000053454c454354203100000000"}
+{"expect":"invalid","name":"sqlRequest: sql length past end","kind":"sqlRequest","hex":"010900000053454c4543542031"}
+{"expect":"invalid","name":"sqlRequest: sql length swallows the binding count","kind":"sqlRequest","hex":"010900000053454c454354203100000000"}
 {"expect":"invalid","name":"sqlRequest: sql length 0xffffffff","kind":"sqlRequest","hex":"01ffffffff53454c454354203100000000"}
 {"expect":"invalid","name":"sqlRequest: binding count past end","kind":"sqlRequest","hex":"010800000053454c45435420310200000000"}
 {"expect":"invalid","name":"sqlRequest: binding count 0xffffffff","kind":"sqlRequest","hex":"010800000053454c4543542031ffffffff"}
@@ -61,7 +62,8 @@
 {"expect":"invalid","name":"sqlResponse: rows without columns","kind":"sqlResponse","hex":"010000000000000000000000000001000000"}
 {"expect":"invalid","name":"sqlResponse: row count past end","kind":"sqlResponse","hex":"010000000000000000000100000001000000610200000000"}
 {"expect":"invalid","name":"sqlResponse: row count 0xffffffff","kind":"sqlResponse","hex":"01000000000000000000010000000100000061ffffffff00"}
-{"expect":"invalid","name":"sqlResponse: row and column counts overflow","kind":"sqlResponse","hex":"010000000000000000000000010000000100"}
+{"expect":"invalid","name":"sqlResponse: cell count overflows 32 bits","kind":"sqlResponse","hex":"0100000000000000000002000000000000000000000000000080"}
+{"expect":"invalid","name":"sqlResponse: cell count past end","kind":"sqlResponse","hex":"01000000000000000000020000000100000061010000006202000000000000"}
 {"expect":"invalid","name":"sqlResponse: unknown cell tag 5","kind":"sqlResponse","hex":"010000000000000000000100000001000000610100000005"}
 {"expect":"invalid","name":"sqlResponse: NaN cell","kind":"sqlResponse","hex":"010000000000000000000100000001000000610100000002000000000000f87f"}
 {"expect":"invalid","name":"sqlResponse: infinite cell","kind":"sqlResponse","hex":"010000000000000000000100000001000000610100000002000000000000f07f"}

@@ -112,6 +112,11 @@ describe("host frame writer and reader", () => {
         /does not fit in 64 bits/,
       );
     }
+    for (const value of [-1n, 2n ** 64n]) {
+      expect(() => FrameWriter.build(16, (w) => w.u64(value))).toThrow(
+        /does not fit in 64 bits/,
+      );
+    }
     for (const value of [-1, 2 ** 32, 1.5, Number.NaN]) {
       expect(() => FrameWriter.build(16, (w) => w.u32(value))).toThrow(
         /exceeds u32/,
@@ -269,12 +274,51 @@ describe("host frame ops", () => {
       expect(response.ok ? "" : response.message).toMatch(message);
       expect(response.ok ? -1 : response.status).toBe(SQL_STATUS.io);
     }
+    const columnless = decodeSqlResponseFrame(
+      executeHostSqlFrame(rowsDatabase([], [[]]), SELECT),
+    );
+    expect(columnless.ok ? "" : columnless.message).toBe(
+      "host SQL rows have no columns",
+    );
     const ragged = decodeSqlResponseFrame(
       executeHostSqlFrame(rowsDatabase(["a", "b"], [[1]]), SELECT),
     );
     expect(ragged.ok ? "" : ragged.message).toBe(
       "host SQL row width 1 disagrees with 2 columns",
     );
+  });
+
+  test("a binding count larger than the frame is refused before any binding is read", () => {
+    const frame = encodeSqlRequestFrame("SELECT 1").slice();
+    new DataView(frame.buffer).setUint32(frame.length - 4, 0xffff_ffff, true);
+    const response = decodeSqlResponseFrame(
+      executeHostSqlFrame(rowsDatabase([], []), frame),
+    );
+    expect(response.ok ? "" : response.message).toBe(
+      "malformed host SQL request frame: frame binding count exceeds frame size",
+    );
+  });
+
+  test("a frame built in part of a larger buffer stays inside its part", () => {
+    const arena = new Uint8Array(64).fill(0xee);
+    const frame = FrameWriter.build(
+      16,
+      (writer) => writer.u32(7),
+      () => arena.subarray(8, 24),
+    );
+    expect([...frame]).toEqual([1, 7, 0, 0, 0]);
+    expect(() =>
+      FrameWriter.build(
+        16,
+        (writer) => {
+          writer.f64(1.5);
+          writer.f64(2.5);
+        },
+        () => arena.subarray(8, 24),
+      ),
+    ).toThrow();
+    expect(arena.subarray(24).every((byte) => byte === 0xee)).toBe(true);
+    expect(arena.subarray(0, 8).every((byte) => byte === 0xee)).toBe(true);
   });
 
   test("locked databases report busy and typed-array cells cross as blobs", () => {

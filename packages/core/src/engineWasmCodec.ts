@@ -109,6 +109,10 @@ function decodeSqlRequest(requestBytes: Uint8Array): {
     const reader = new FrameReader(requestBytes);
     const sql = reader.text();
     const count = reader.u32();
+    // Every binding carries at least its 1-byte tag.
+    if (count > reader.remaining) {
+      throw new Error("frame binding count exceeds frame size");
+    }
     const bindings: EngineWasmBindScalar[] = [];
     for (let i = 0; i < count; i += 1) {
       bindings.push(readBinding(reader));
@@ -210,6 +214,9 @@ function writeSqlResult(
   writer.u32(columnNames.length);
   for (const name of columnNames) {
     writer.text(name);
+  }
+  if (columnNames.length === 0 && resultRows.length > 0) {
+    throw new Error("host SQL rows have no columns");
   }
   writer.u32(resultRows.length);
   for (const row of resultRows) {

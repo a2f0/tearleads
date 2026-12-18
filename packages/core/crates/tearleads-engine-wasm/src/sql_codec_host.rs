@@ -54,6 +54,9 @@ pub(crate) fn encode_sql_ok_response(
     for column in columns {
         put_bytes(&mut out, column.as_bytes())?;
     }
+    if columns.is_empty() && !rows.is_empty() {
+        return Err("rows have no columns");
+    }
     put_count(&mut out, rows.len())?;
     for row in rows {
         if row.len() != columns.len() {
