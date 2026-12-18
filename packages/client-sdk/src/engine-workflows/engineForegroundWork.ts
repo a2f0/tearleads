@@ -6,6 +6,8 @@ interface ForegroundWork {
   readonly inFlight: Set<Promise<unknown>>;
   /** Settles once no interrupting work is waiting or running. */
   interrupting: Promise<void> | null;
+  /** Interrupting work that has begun, which even a sign-out waits for. */
+  running: Promise<unknown> | null;
 }
 
 const ABORTED = "Remote engine workflow aborted.";
@@ -16,7 +18,7 @@ const enqueueStart = createClientQueue();
 function workOf(client: EngineClient): ForegroundWork {
   let work = workByClient.get(client);
   if (!work) {
-    work = { inFlight: new Set(), interrupting: null };
+    work = { inFlight: new Set(), interrupting: null, running: null };
     workByClient.set(client, work);
   }
   return work;
@@ -26,19 +28,28 @@ function workOf(client: EngineClient): ForegroundWork {
  * Runs one attempt at a workflow, counting it as in flight until it ends. A
  * caller that was refused and waits to try again is not in flight. The attempt
  * begins only once no interrupting work is waiting or running, because that work
- * would cut it off.
+ * would cut it off. A sign-out `preempts`: it passes work that still waits for
+ * requests to end, since it ends them itself.
  */
 export async function trackForegroundWork<T>(
   client: EngineClient,
   attempt: () => Promise<T>,
   signal?: AbortSignal | undefined,
+  preempts = false,
 ): Promise<T> {
   const work = workOf(client);
-  while (work.interrupting) {
-    await raceWithAbort(work.interrupting, signal);
+  for (
+    let barrier = preempts ? work.running : work.interrupting;
+    barrier;
+    barrier = preempts ? work.running : work.interrupting
+  ) {
+    await raceWithAbort(
+      barrier.catch(() => undefined),
+      signal,
+    );
   }
   if (signal?.aborted) throw new Error(ABORTED);
-  // Nothing may be awaited between the check above and this.
+  // Nothing may be awaited between the loop above and this.
   const running = attempt().finally(() => {
     work.inFlight.delete(running);
   });
@@ -73,8 +84,11 @@ export async function interruptWhenSettled<T>(
       await raceWithAbort(Promise.allSettled(state.inFlight), signal);
     }
     if (signal?.aborted) throw new Error(ABORTED);
-    return await work();
+    const running = work();
+    state.running = running;
+    return await running;
   } finally {
+    state.running = null;
     done.resolve();
   }
 }

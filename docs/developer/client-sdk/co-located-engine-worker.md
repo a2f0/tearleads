@@ -222,6 +222,8 @@ off requests in flight runs between workflows instead:
 From the moment either gets its turn until it ends, new workflows wait, so steady
 reads cannot hold it off and nothing starts only to be cut off. A workflow counts
 as in flight until its secret result, such as a session token, has been claimed.
+A sign-out waits only for such work that has begun, not for work that still waits
+for requests to end, because the sign-out ends them itself.
 
 ### Adding a workflow
 

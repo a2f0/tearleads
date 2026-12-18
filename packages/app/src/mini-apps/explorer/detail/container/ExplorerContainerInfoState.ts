@@ -147,13 +147,12 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
   const containerInfoRef = useRef<ContainerInfo | null>(null);
   const loadContainerInfoRef = useRef(loadContainerInfo);
   loadContainerInfoRef.current = loadContainerInfo;
-  const organizationGroupsRef = useContainerInfoOrganizationGroups({
+  const organizationGroups = useContainerInfoOrganizationGroups({
     containerId,
     containerInfoRef,
     projection: organizationReadModelProjection,
     revision: organizationReadModelRevision,
     setContainerInfo: setScopedContainerInfo,
-    setContainerInfoError,
     setDraftShareGroupId,
   });
   const requestIdRef = useRef(0);
@@ -168,7 +167,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
           isMountedRef,
           loadContainerInfo: (requestedContainerId, onGroupsLoading) =>
             loadContainerInfoRef.current(requestedContainerId, onGroupsLoading),
-          organizationGroupsRef,
+          organizationGroupsRef: organizationGroups.live,
           requestIdRef,
           setContainerInfo: setScopedContainerInfo,
           setContainerInfoError,
@@ -190,7 +189,9 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
 
   return {
     containerInfo: hasCurrentPresentationScope ? containerInfo : null,
-    containerInfoError: hasCurrentPresentationScope ? containerInfoError : null,
+    containerInfoError: hasCurrentPresentationScope
+      ? (containerInfoError ?? organizationGroups.loadError)
+      : null,
     draftShareAccessLevel: hasCurrentPresentationScope
       ? draftShareAccessLevel
       : DEFAULT_SHARE_ACCESS_LEVEL,

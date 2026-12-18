@@ -99,30 +99,36 @@ async function runWorkflowAttempt<
     readonly reject: (error: Error) => void;
     readonly resolve: (result: TResult) => void;
   } | null = null;
-  const accept = async (
-    result: TResult,
-  ): Promise<WorkflowOutcome<TResult, TLocal>> => {
+  // Marks the result as taken at once, so that no other caller takes it from
+  // the same status.
+  const take = (result: TResult): TResult => {
     recordConsumedWorkflowRequestId(
       consumedRequestIdsByClient,
       client,
       result.requestId,
     );
-    return {
-      kind: "result",
-      result: input.collect ? await input.collect(result) : result,
-    };
+    return result;
   };
+  const finish = async (
+    result: TResult,
+  ): Promise<WorkflowOutcome<TResult, TLocal>> => ({
+    kind: "result",
+    result: input.collect ? await input.collect(result) : result,
+  });
 
   const unsubscribe = client.onSyncStatus((status) => {
     if (!waiting) {
       bufferedStatuses.push(status);
       return;
     }
+    const settle = waiting;
     const result = findMatchingResult(status, workflowId, consumed, match);
     if (result) {
-      waiting.resolve(result);
+      waiting = null;
+      settle.resolve(take(result));
     } else if (wasDroppedByLogout(status, workflowId)) {
-      waiting.reject(workflowDroppedError(operationLabel));
+      waiting = null;
+      settle.reject(workflowDroppedError(operationLabel));
     }
   });
 
@@ -142,7 +148,7 @@ async function runWorkflowAttempt<
         ? findMatchingResult(start.status, null, consumed, match)
         : null) ??
       findMatchingBufferedResult(bufferedStatuses, startedId, consumed, match);
-    if (early) return await accept(early);
+    if (early) return await finish(take(early));
     if (wasDroppedWhileStarting(bufferedStatuses, startedId)) {
       throw workflowDroppedError(operationLabel);
     }
@@ -158,7 +164,7 @@ async function runWorkflowAttempt<
       signal,
       timeoutMs,
     });
-    return await accept(completed);
+    return await finish(completed);
   } finally {
     waiting = null;
     unsubscribe();
@@ -188,6 +194,7 @@ export async function dispatchWorkflow<
         client,
         () => runWorkflowAttempt(input, Math.max(1, deadline - Date.now())),
         signal,
+        policy === "preempt",
       );
     } catch (error: unknown) {
       if (!isEngineSyncHttpBusyError(error) || Date.now() >= deadline) {

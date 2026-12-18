@@ -175,4 +175,21 @@ describe("dispatchAndAwaitWorkflowResult", () => {
     });
     expect(await Promise.all(waiting)).toEqual(cancelled);
   });
+
+  test("gives one result to one caller, even within a single status", async () => {
+    // Neither start names its workflow, so each caller takes any result.
+    const unnamed = { pendingHttpRequestId: null };
+    const { client, emit } = scriptedClient([unnamed, unnamed]);
+    const taken: QueryResult[] = [];
+    const callers = [awaitQuery(client), awaitQuery(client)].map((caller) =>
+      caller.then((result) => taken.push(result)),
+    );
+    await Bun.sleep(5);
+    emit({ lastWorkflowResult: queryResult(5, true) });
+    await Bun.sleep(5);
+    expect(taken).toEqual([queryResult(5, true)]);
+    emit({ lastWorkflowResult: queryResult(6, true) });
+    await Promise.all(callers);
+    expect(taken).toEqual([queryResult(5, true), queryResult(6, true)]);
+  });
 });

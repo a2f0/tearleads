@@ -47,4 +47,11 @@ test("a command's policy follows the operation it names", () => {
   expect(policy("remoteBillingWorkflow", { action: "startTrial" })).toBe(
     "exclusive",
   );
+  // An operation that only a newer engine knows must not run beside others.
+  expect(policy("remoteAuthWorkflow", { operation: "notYetKnown" })).toBe(
+    "exclusive",
+  );
+  expect(policy("remoteBillingWorkflow", { action: "toString" })).toBe(
+    "exclusive",
+  );
 });

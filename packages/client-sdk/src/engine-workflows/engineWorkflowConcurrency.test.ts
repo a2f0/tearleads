@@ -4,7 +4,10 @@ import type {
   EngineWasmSyncWorkflowResult,
 } from "@tearleads/core/engine-wasm";
 import type { EngineClient, EngineClientCommand } from "../engine";
-import { runEngineSyncStart } from "./engineForegroundWork";
+import {
+  runEngineSyncStart,
+  trackForegroundWork,
+} from "./engineForegroundWork";
 import {
   enqueueClientWorkflow,
   runEngineRemoteAuthWorkflow,
@@ -114,66 +117,114 @@ function syncingEngine() {
   };
 }
 
-const login = (client: EngineClient) =>
-  runEngineRemoteAuthWorkflow(client, {
+type Engine = ReturnType<typeof syncingEngine>;
+
+const login = (engine: Engine) =>
+  runEngineRemoteAuthWorkflow(engine.client, {
     claimToken: "claim-login-0123456789",
     operation: "login",
   } as unknown as Parameters<typeof runEngineRemoteAuthWorkflow>[1]);
-const listSessions = (client: EngineClient) =>
-  runEngineRemoteAuthWorkflow(client, { operation: "listSessions" });
+const listSessions = (engine: Engine, signal?: AbortSignal) =>
+  runEngineRemoteAuthWorkflow(
+    engine.client,
+    { operation: "listSessions" },
+    { signal },
+  );
+const signOut = (engine: Engine) =>
+  runEngineRemoteAuthWorkflow(engine.client, { operation: "logout" });
+
+/**
+ * Starts `run` and gives it time to reach the engine, or to be held back. The
+ * promise comes wrapped, since awaiting it bare would wait for the work itself.
+ */
+async function begin<T>(run: () => Promise<T>, waitMs = 5) {
+  const done = run();
+  done.catch(() => undefined);
+  await Bun.sleep(waitMs);
+  return { done };
+}
+
+/** Lets the workflow of `operation` that is in flight end, and awaits `caller`. */
+async function settle<T>(
+  engine: Engine,
+  operation: string,
+  caller: Promise<T>,
+) {
+  await Bun.sleep(5);
+  engine.settle(operation);
+  return caller;
+}
+
+/** Interrupting work that has its turn and stays in progress until `release`. */
+async function hold(
+  engine: Engine,
+  lane: typeof enqueueClientWorkflow,
+  signal?: AbortSignal,
+) {
+  const gate = Promise.withResolvers<void>();
+  const { done } = await begin(() =>
+    lane(engine.client, () => gate.promise, signal),
+  );
+  return {
+    done,
+    release() {
+      gate.resolve();
+      return done;
+    },
+  };
+}
+
+/** Interrupting work that records whether it ran. */
+function flagged(engine: Engine, lane: typeof enqueueClientWorkflow) {
+  const state = { ran: false, seen: [] as string[] };
+  const done = lane(engine.client, async () => {
+    state.ran = true;
+    state.seen = [...engine.dispatched];
+  });
+  return { done, state };
+}
 
 describe("workflows while background sync runs", () => {
   test("a read does not queue behind a workflow that waits for its turn", async () => {
     const engine = syncingEngine();
-    const waiting = login(engine.client);
-    await Bun.sleep(5);
-    const reads = [listSessions(engine.client), listSessions(engine.client)];
-    await Bun.sleep(5);
-    engine.settle("listSessions");
+    const { done: waiting } = await begin(() => login(engine));
+    const reads = [listSessions(engine), listSessions(engine)];
+    await settle(engine, "listSessions", Promise.resolve());
     engine.settle("listSessions");
     await Promise.all(reads);
 
     engine.finishSync();
-    await Bun.sleep(5);
-    engine.settle("login");
-    expect(await waiting).toEqual({ operation: "login", token: "token-1" });
+    expect(await settle(engine, "login", waiting)).toEqual({
+      operation: "login",
+      token: "token-1",
+    });
   });
 
   test("a sign-out does not queue either", async () => {
     const engine = syncingEngine();
-    const waiting = login(engine.client);
-    waiting.catch(() => undefined);
-    const signOut = runEngineRemoteAuthWorkflow(engine.client, {
+    const { done: waiting } = await begin(() => login(engine), 0);
+    expect(await settle(engine, "logout", signOut(engine))).toEqual({
       operation: "logout",
     });
-    await Bun.sleep(5);
-    engine.settle("logout");
-    expect(await signOut).toEqual({ operation: "logout" });
     engine.finishSync();
-    await Bun.sleep(5);
-    engine.settle("login");
-    await waiting;
+    await settle(engine, "login", waiting);
   });
 
   test("exclusive workflows still take turns", async () => {
     const engine = syncingEngine();
     engine.finishSync();
-    const first = login(engine.client);
-    const second = login(engine.client);
-    await Bun.sleep(5);
+    const first = login(engine);
+    const { done: second } = await begin(() => login(engine));
     expect(engine.dispatched).toEqual(["login"]);
     engine.settle("login");
     await first;
-    await Bun.sleep(5);
-    engine.settle("login");
-    await second;
+    await settle(engine, "login", second);
     expect(engine.dispatched).toEqual(["login", "login"]);
   });
 
   test("a caller that missed its cancellation ends when sync logs out", async () => {
     const engine = syncingEngine();
-    const read = listSessions(engine.client);
-    await Bun.sleep(5);
+    const { done: read } = await begin(() => listSessions(engine));
     engine.logOut();
     await expect(read).rejects.toThrow("sync logged out");
   });
@@ -182,29 +233,27 @@ describe("workflows while background sync runs", () => {
 describe("work that interrupts the engine", () => {
   test("starting sync ignores a workflow that is only waiting", async () => {
     const engine = syncingEngine();
-    const waiting = login(engine.client);
-    await Bun.sleep(5);
-    let started = false;
-    await runEngineSyncStart(engine.client, async () => {
-      started = true;
-    });
-    expect(started).toBe(true);
+    const { done: waiting } = await begin(() => login(engine));
+    const start = flagged(engine, runEngineSyncStart);
+    await start.done;
+    expect(start.state.ran).toBe(true);
     engine.finishSync();
-    await Bun.sleep(5);
-    engine.settle("login");
-    await waiting;
+    await settle(engine, "login", waiting);
   });
 
   test("starting sync waits until a sign-in in flight has its token", async () => {
     const engine = syncingEngine();
     engine.finishSync();
-    const signIn = login(engine.client);
+    const signIn = login(engine);
     let started = false;
-    const starting = runEngineSyncStart(engine.client, async () => {
-      started = true;
-      engine.replaceRuntime();
-    });
-    await Bun.sleep(20);
+    const { done: starting } = await begin(
+      () =>
+        runEngineSyncStart(engine.client, async () => {
+          started = true;
+          engine.replaceRuntime();
+        }),
+      20,
+    );
     expect(started).toBe(false);
     engine.settle("login");
     expect(await signIn).toEqual({ operation: "login", token: "token-1" });
@@ -214,23 +263,18 @@ describe("work that interrupts the engine", () => {
 
   test("going offline waits for a read in flight", async () => {
     const engine = syncingEngine();
-    const read = listSessions(engine.client);
-    await Bun.sleep(5);
-    let offline = false;
-    const goingOffline = enqueueClientWorkflow(engine.client, async () => {
-      offline = true;
-    });
+    const { done: read } = await begin(() => listSessions(engine));
+    const offline = flagged(engine, enqueueClientWorkflow);
     await Bun.sleep(20);
-    expect(offline).toBe(false);
+    expect(offline.state.ran).toBe(false);
     engine.settle("listSessions");
-    await Promise.all([read, goingOffline]);
-    expect(offline).toBe(true);
+    await Promise.all([read, offline.done]);
+    expect(offline.state.ran).toBe(true);
   });
 
   test("going offline and starting sync never overlap", async () => {
     const engine = syncingEngine();
-    const read = listSessions(engine.client);
-    await Bun.sleep(5);
+    const { done: read } = await begin(() => listSessions(engine));
     const order: string[] = [];
     const step = (name: string) => async () => {
       order.push(`${name} began`);
@@ -251,91 +295,93 @@ describe("work that interrupts the engine", () => {
       "start ended",
     ]);
   });
+
+  test("giving up leaves the interrupting work before it protected", async () => {
+    const engine = syncingEngine();
+    const offline = await hold(engine, enqueueClientWorkflow);
+    const caller = new AbortController();
+    const start = await hold(engine, runEngineSyncStart, caller.signal);
+    caller.abort();
+    await expect(start.done).rejects.toThrow("aborted");
+
+    const { done: read } = await begin(() => listSessions(engine), 20);
+    expect(engine.dispatched).toEqual([]);
+    await offline.release();
+    await settle(engine, "listSessions", read);
+  });
 });
 
 describe("work that starts while the engine is being interrupted", () => {
   test("a read waits for a sync start that is already running", async () => {
     const engine = syncingEngine();
-    const starting = Promise.withResolvers<void>();
-    const start = runEngineSyncStart(engine.client, () => starting.promise);
-    await Bun.sleep(5);
-    const read = listSessions(engine.client);
-    await Bun.sleep(20);
+    const start = await hold(engine, runEngineSyncStart);
+    const { done: read } = await begin(() => listSessions(engine), 20);
     expect(engine.dispatched).toEqual([]);
-    starting.resolve();
-    await start;
-    await Bun.sleep(5);
-    engine.settle("listSessions");
-    await read;
+    await start.release();
+    await settle(engine, "listSessions", read);
   });
 
   test("steady reads cannot keep the device from going offline", async () => {
     const engine = syncingEngine();
-    const first = listSessions(engine.client);
-    await Bun.sleep(5);
-    const dispatchedWhenOffline: string[][] = [];
-    const goingOffline = enqueueClientWorkflow(engine.client, async () => {
-      dispatchedWhenOffline.push([...engine.dispatched]);
-    });
+    const { done: first } = await begin(() => listSessions(engine));
+    const offline = flagged(engine, enqueueClientWorkflow);
     await Bun.sleep(5);
     // Arrives while going offline is waiting, so it waits in turn.
-    const second = listSessions(engine.client);
-    await Bun.sleep(5);
+    const { done: second } = await begin(() => listSessions(engine));
     engine.settle("listSessions");
-    await Promise.all([first, goingOffline]);
-    expect(dispatchedWhenOffline).toEqual([["listSessions"]]);
-    await Bun.sleep(5);
-    engine.settle("listSessions");
-    await second;
+    await Promise.all([first, offline.done]);
+    expect(offline.state.seen).toEqual(["listSessions"]);
+    await settle(engine, "listSessions", second);
   });
 
   test("an aborted caller never starts once interrupting work ends", async () => {
     const engine = syncingEngine();
-    const offline = Promise.withResolvers<void>();
-    const goingOffline = enqueueClientWorkflow(
-      engine.client,
-      () => offline.promise,
-    );
-    await Bun.sleep(5);
+    const offline = await hold(engine, enqueueClientWorkflow);
     const caller = new AbortController();
-    const read = runEngineRemoteAuthWorkflow(
-      engine.client,
-      { operation: "listSessions" },
-      { signal: caller.signal },
-    );
+    const read = listSessions(engine, caller.signal);
     caller.abort();
     await expect(read).rejects.toThrow("aborted");
-    offline.resolve();
-    await goingOffline;
+    await offline.release();
     await Bun.sleep(5);
     expect(engine.dispatched).toEqual([]);
   });
+
+  test("a sign-out passes interrupting work that waits for a stuck request", async () => {
+    const engine = syncingEngine();
+    const { done: stuck } = await begin(() => listSessions(engine));
+    const offline = flagged(engine, enqueueClientWorkflow);
+    await Bun.sleep(5);
+    const { done: leaving } = await begin(() => signOut(engine));
+    expect(engine.dispatched).toEqual(["listSessions", "logout"]);
+    expect(offline.state.ran).toBe(false);
+    engine.settle("logout");
+    engine.settle("listSessions");
+    await Promise.all([leaving, stuck, offline.done]);
+    expect(offline.state.ran).toBe(true);
+  });
+
+  test("a sign-out waits for interrupting work that is already running", async () => {
+    const engine = syncingEngine();
+    const start = await hold(engine, runEngineSyncStart);
+    const { done: leaving } = await begin(() => signOut(engine), 20);
+    expect(engine.dispatched).toEqual([]);
+    await start.release();
+    await settle(engine, "logout", leaving);
+  });
 });
 
-test("interrupting work that gives up leaves the work before it protected", async () => {
+test("an attempt never begins for a caller that already gave up", async () => {
   const engine = syncingEngine();
-  const offline = Promise.withResolvers<void>();
-  const goingOffline = enqueueClientWorkflow(
-    engine.client,
-    () => offline.promise,
-  );
-  await Bun.sleep(5);
   const caller = new AbortController();
-  const start = runEngineSyncStart(
+  caller.abort();
+  let began = false;
+  const attempt = trackForegroundWork(
     engine.client,
-    async () => {},
+    async () => {
+      began = true;
+    },
     caller.signal,
   );
-  await Bun.sleep(5);
-  caller.abort();
-  await expect(start).rejects.toThrow("aborted");
-
-  const read = listSessions(engine.client);
-  await Bun.sleep(20);
-  expect(engine.dispatched).toEqual([]);
-  offline.resolve();
-  await goingOffline;
-  await Bun.sleep(5);
-  engine.settle("listSessions");
-  await read;
+  await expect(attempt).rejects.toThrow("aborted");
+  expect(began).toBe(false);
 });

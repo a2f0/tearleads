@@ -249,8 +249,8 @@ export function isBlockingContainerInfoReload(
 export interface LiveOrganizationGroups {
   /** The names, or `null` while there is no projection. */
   current: ReadonlyArray<OrganizationGroupSummary> | null;
-  /** Whether the error on screen is a failed load of group names. */
-  loadFailed: boolean;
+  /** Records that loading the names failed, or `null` when a load begins. */
+  readonly setLoadError: (error: string | null) => void;
 }
 
 type GroupsLoading = Promise<ReadonlyArray<OrganizationGroupSummary>>;
@@ -318,8 +318,8 @@ async function loadInfoWithKnownGroups(
 }
 
 /**
- * Adds group names to the info on screen once they arrive. A failure is reported
- * beside the info, which stays usable without them.
+ * Adds group names to the info on screen once they arrive. A failure is recorded
+ * for the panel to report beside the info, which stays usable without them.
  */
 async function mergeOrganizationGroups(
   runtime: ContainerInfoReloadRuntime,
@@ -342,11 +342,8 @@ async function mergeOrganizationGroups(
       setDraftShareGroupId: runtime.setDraftShareGroupId,
     });
   } catch (error) {
-    // Live names make this load's failure irrelevant.
-    const superseded = runtime.organizationGroupsRef.current !== null;
-    if (!superseded && isCurrentRequest(runtime, requestId)) {
-      runtime.organizationGroupsRef.loadFailed = true;
-      runtime.setContainerInfoError(unknownErrorMessage(error));
+    if (isCurrentRequest(runtime, requestId)) {
+      runtime.organizationGroupsRef.setLoadError(unknownErrorMessage(error));
     }
   }
 }
@@ -376,7 +373,7 @@ export async function reloadExplorerContainerInfo(
       ? "quiet"
       : "blocking";
   runtime.dispatchReload({ mode: reloadMode, requestId, type: "start" });
-  runtime.organizationGroupsRef.loadFailed = false;
+  runtime.organizationGroupsRef.setLoadError(null);
   runtime.setContainerInfoError(null);
   if (options.resetDrafts) {
     resetContainerInfoState(runtime);
