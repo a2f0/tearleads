@@ -46,7 +46,7 @@ options, and 7-effect host runtime specification, see
    `tearleads-engine`, `sqlite3.wasm` (`opfs-sahpool`), all 10 live
    SQLite-backed ViewModel slices, and a `TLB2` dual-pack OPFS blob store.
    Wired into `app-web` (precached in the service worker and served with
-   `Cache-Control: no-cache`) and Electrobun worker fallbacks via
+   `Cache-Control: no-cache`) and Capacitor's non-native browser dev shell via
    `AppHostConfig.createEngineClient`. See
    [Co-located browser Rust engine worker](client-sdk/co-located-engine-worker.md).
 3. **Native C ABI v6 (`tearleads-native` — `@tearleads/core/native`)**: built
