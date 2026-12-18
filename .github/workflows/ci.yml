@@ -228,8 +228,9 @@ jobs:
         run: bun run --cwd packages/app-web build
 
   # One runner per long suite: sharing two Turbo slots serialized them into a
-  # 40-55 minute job. The API and app suites split further into Bun shards so
-  # no shard holds the critical path.
+  # 40-55 minute job. The API, app, and bob-and-alice suites split further into
+  # Bun shards so no shard holds the critical path. The client SDK suite is
+  # short enough to run whole: a second runner only repeated its setup.
   # Each API shard keeps the default two workers: four PGlite workers on one
   # runner pushed a near-limit test past Bun's 5 s timeout. chaos-monkey runs
   # whole on its own runner for the same reason: in Build and test its four
@@ -254,8 +255,7 @@ jobs:
           - { suite: app 1/3, filter: app, args: --shard=1/3 }
           - { suite: app 2/3, filter: app, args: --shard=2/3 }
           - { suite: app 3/3, filter: app, args: --shard=3/3 }
-          - { suite: client-sdk 1/2, filter: "@tearleads/client-sdk", args: --shard=1/2 }
-          - { suite: client-sdk 2/2, filter: "@tearleads/client-sdk", args: --shard=2/2 }
+          - { suite: client-sdk, filter: "@tearleads/client-sdk" }
           - { suite: bob-and-alice 1/2, filter: "@tearleads/bob-and-alice", args: --shard=1/2 }
           - { suite: bob-and-alice 2/2, filter: "@tearleads/bob-and-alice", args: --shard=2/2 }
           - { suite: chaos-monkey, filter: "@tearleads/chaos-monkey" }
