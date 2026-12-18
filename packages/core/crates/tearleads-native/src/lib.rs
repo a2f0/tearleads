@@ -23,6 +23,10 @@ mod keychain_windows;
 mod sqlite_abi;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use tungstenite as _;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use ureq as _;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use core_abi::{
