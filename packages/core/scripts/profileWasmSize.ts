@@ -9,6 +9,10 @@ import {
   type WasmSizeReport,
 } from "./wasmBinaryInspect";
 import {
+  restoreFunctionNames,
+  rewriteFunctionNamesForOrdering,
+} from "./wasmFunctionOrder";
+import {
   type ProfileWasmCliOptions,
   parseProfileWasmArgs,
   WASM_PROFILE_TARGETS,
@@ -68,6 +72,19 @@ function buildWasmCargoEnv(): NodeJS.ProcessEnv {
   };
 }
 
+/** Writes `rewrite` of the module at `inputPath` to `outputPath`, which it returns. */
+async function rewriteWasm(
+  inputPath: string,
+  outputPath: string,
+  rewrite: (bytes: Uint8Array) => Uint8Array,
+): Promise<string> {
+  await writeFile(
+    outputPath,
+    rewrite(new Uint8Array(await readFile(inputPath))),
+  );
+  return outputPath;
+}
+
 async function buildSymbolizedWasm(
   workDir: string,
   target: WasmProfileTarget,
@@ -102,6 +119,14 @@ async function buildSymbolizedWasm(
   );
   const stem = target.artifact.replace(/\.wasm$/, "");
   const symbolizedPath = join(workDir, `${stem}.named.wasm`);
+  // Match buildEngineWasm.sh; the original names are put back below.
+  const optimizerInput = target.ordersFunctions
+    ? await rewriteWasm(
+        rawWasm,
+        join(workDir, `${stem}.ordered.wasm`),
+        rewriteFunctionNamesForOrdering,
+      )
+    : rawWasm;
   runOrThrow(
     "wasm-opt",
     [
@@ -109,7 +134,7 @@ async function buildSymbolizedWasm(
       "--converge",
       "--one-caller-inline-max-function-size=10",
       "--merge-similar-functions",
-      // Match buildEngineWasm.sh: name-prefix grouping improves gzip 32 KiB window locality (~86 KiB win).
+      // Match buildEngineWasm.sh: grouping by name improves gzip 32 KiB window locality.
       "--reorder-functions-by-name",
       "--strip-producers",
       "--debuginfo",
@@ -117,12 +142,15 @@ async function buildSymbolizedWasm(
       "--enable-bulk-memory",
       "--enable-bulk-memory-opt",
       "--enable-nontrapping-float-to-int",
-      rawWasm,
+      optimizerInput,
       "-o",
       symbolizedPath,
     ],
     PKG_ROOT,
   );
+  if (target.ordersFunctions) {
+    await rewriteWasm(symbolizedPath, symbolizedPath, restoreFunctionNames);
+  }
   const strippedPath = join(workDir, `${stem}.stripped.wasm`);
   runOrThrow(
     "wasm-opt",

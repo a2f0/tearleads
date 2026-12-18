@@ -20,6 +20,19 @@ export const SECTION_NAMES = [
   "data-count",
 ] as const;
 
+/** Encodes an unsigned 32-bit integer as LEB128. */
+export function encodeVarUint32(value: number): number[] {
+  const out: number[] = [];
+  let remaining = value >>> 0;
+  do {
+    let byte = remaining & 0x7f;
+    remaining >>>= 7;
+    if (remaining !== 0) byte |= 0x80;
+    out.push(byte);
+  } while (remaining !== 0);
+  return out;
+}
+
 export class BinaryReader {
   private offset: number;
   private readonly end: number;
