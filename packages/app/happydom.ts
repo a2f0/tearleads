@@ -108,21 +108,22 @@ function assertBuiltWorkspaceDepsFresh(): void {
 // back to the WASM engine, so without it they would fail one file at a time.
 // turbo's `test` task builds it (`@tearleads/core#build`); a raw `bun test`
 // on a checkout that never built core does not.
+function missingNativeCoreLibraryMessage(): string {
+  return [
+    `The native @tearleads/core library is missing (${resolveNativeLibraryPath()}).`,
+    "The app test suite runs its engine tests on it and does not fall back to",
+    "the WASM engine.",
+    "",
+    "Build it:",
+    "  bun run --filter='@tearleads/core' build",
+  ].join("\n");
+}
+
 function assertNativeCoreLibraryBuilt(): void {
-  if (isNativeLibraryAvailable()) {
-    return;
+  if (!isNativeLibraryAvailable()) {
+    console.error(missingNativeCoreLibraryMessage());
+    process.exit(1);
   }
-  console.error(
-    [
-      `The native @tearleads/core library is missing (${resolveNativeLibraryPath()}).`,
-      "The app test suite runs its engine tests on it and does not fall back to",
-      "the WASM engine.",
-      "",
-      "Build it:",
-      "  bun run --filter='@tearleads/core' build",
-    ].join("\n"),
-  );
-  process.exit(1);
 }
 
 assertBuiltWorkspaceDepsFresh();
