@@ -81,7 +81,7 @@ mod connection {
         #[allow(unsafe_code)]
         fn drop(&mut self) {
             if !self.0.is_null() {
-                // SAFETY: `self.0` is an owned statement handle from `sqlite3_prepare_v2`.
+                // SAFETY: `self.0` is an owned statement handle from `sqlite3_prepare_v3`.
                 unsafe {
                     let _ = ffi::sqlite3_finalize(self.0);
                 }

@@ -6,7 +6,7 @@ use std::ptr;
 use serde_json::{Map, Number, Value};
 
 use crate::error::{NativeSqliteError, classify_sqlite_error};
-use crate::stmt_cache::is_blank_tail;
+use crate::stmt_cache::{is_blank_tail, prepare_flags};
 use crate::storage_port::read_column_names;
 use crate::{NativeSqliteConnection, RawStmt, ffi};
 
@@ -73,6 +73,12 @@ impl NativeSqliteConnection {
 
             let mut stmt_ptr: *mut ffi::sqlite3_stmt = ptr::null_mut();
             let mut tail_ptr: *const c_char = ptr::null();
+            // Only the first statement can be the whole of `sql` and be kept.
+            let flags = if cursor == c_sql.as_ptr() {
+                prepare_flags(sql)
+            } else {
+                0
+            };
             // SAFETY: `db` is valid, `cursor` points into `c_sql` with `remaining_i32`
             // bytes remaining before the trailing NUL terminator.
             let rc = unsafe {
@@ -80,7 +86,7 @@ impl NativeSqliteConnection {
                     db,
                     cursor,
                     remaining_i32,
-                    0,
+                    flags,
                     &raw mut stmt_ptr,
                     &raw mut tail_ptr,
                 )

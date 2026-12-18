@@ -16,7 +16,7 @@
 //! Callers must read the column count and names only after the first step,
 //! since both are stale until that re-prepare.
 
-use std::ffi::{CString, c_char, c_int};
+use std::ffi::{CString, c_char, c_int, c_uint};
 use std::ptr;
 
 use crate::error::{NativeSqliteError, classify_sqlite_error};
@@ -238,6 +238,16 @@ pub(crate) fn release_bindings(stmt: *mut ffi::sqlite3_stmt) -> c_int {
     ffi::SQLITE_OK
 }
 
+/// `sqlite3_prepare_v3` flags for the first statement of `sql`: persistent
+/// when the statement may end up in the cache.
+pub(crate) fn prepare_flags(sql: &str) -> c_uint {
+    if is_cacheable_sql(sql) {
+        ffi::SQLITE_PREPARE_PERSISTENT
+    } else {
+        0
+    }
+}
+
 /// Whether `sql` starts with a verb in [`CACHEABLE_VERBS`] and is short
 /// enough to keep as a key. SQL that starts with a comment is not cached.
 fn is_cacheable_sql(sql: &str) -> bool {
@@ -277,11 +287,7 @@ fn prepare_first(
     let sql_len = c_int::try_from(sql.len()).map_err(|_| {
         NativeSqliteError::InvalidInput("SQL statement exceeds size limit.".to_owned())
     })?;
-    let flags = if is_cacheable_sql(sql) {
-        ffi::SQLITE_PREPARE_PERSISTENT
-    } else {
-        0
-    };
+    let flags = prepare_flags(sql);
     let mut stmt_ptr: *mut ffi::sqlite3_stmt = ptr::null_mut();
     let mut tail_ptr: *const c_char = ptr::null();
     // SAFETY: `db` is an open connection, `c_sql` is NUL-terminated and holds
