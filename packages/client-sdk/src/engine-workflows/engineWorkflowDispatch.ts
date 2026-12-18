@@ -1,0 +1,211 @@
+import type { EngineWasmSyncWorkflowResult } from "@tearleads/core/engine-wasm";
+import type {
+  EngineClient,
+  EngineClientCommand,
+  EngineWasmSyncStatus,
+} from "../engine";
+import { workflowPolicyOf } from "../engine";
+import { trackForegroundWork } from "./engineForegroundWork";
+import {
+  awaitWorkflowCompletion,
+  extractStartedWorkflowId,
+  findMatchingBufferedResult,
+  findMatchingResult,
+  isEngineSyncHttpBusyError,
+  type MatchingWorkflowPredicate,
+  recordConsumedWorkflowRequestId,
+  scheduleAbandonedSecretCleanup,
+  waitForHttpSlotFree,
+  wasDroppedByLogout,
+  wasDroppedWhileStarting,
+  workflowDroppedError,
+} from "./engineRemoteWorkflowMatch";
+
+const DEFAULT_WORKFLOW_TIMEOUT_MS = 30_000;
+
+const consumedRequestIdsByClient = new WeakMap<EngineClient, Set<number>>();
+
+type EngineResponse = Awaited<ReturnType<EngineClient["dispatch"]>>;
+
+/** What the engine's reply to a workflow command says about the workflow. */
+export type WorkflowStart<TLocal> =
+  | { readonly kind: "local"; readonly value: TLocal }
+  | { readonly kind: "started"; readonly status: EngineWasmSyncStatus };
+
+export type WorkflowOutcome<TResult, TLocal> =
+  | { readonly kind: "local"; readonly value: TLocal }
+  | { readonly kind: "result"; readonly result: TResult };
+
+export interface WorkflowDispatch<
+  TResult extends EngineWasmSyncWorkflowResult,
+  TLocal,
+> {
+  readonly claimToken?: string | undefined;
+  /**
+   * Collects what the engine still holds for a result, such as a session token.
+   * The workflow counts as in flight until this ends, because replacing the
+   * engine's sync runtime would discard it.
+   */
+  readonly collect?: ((result: TResult) => Promise<TResult>) | undefined;
+  readonly client: EngineClient;
+  readonly command: EngineClientCommand;
+  readonly match: MatchingWorkflowPredicate<TResult>;
+  readonly operationLabel: string;
+  /** Reads the engine's reply, or returns `null` if it is not one to expect. */
+  readonly readStart: (
+    response: EngineResponse,
+  ) => WorkflowStart<TLocal> | null;
+  readonly signal?: AbortSignal | undefined;
+  readonly timeoutMs?: number | undefined;
+}
+
+/** The ids this client's callers already took, shared by attempts that overlap. */
+function consumedRequestIdsOf(client: EngineClient): Set<number> {
+  let consumed = consumedRequestIdsByClient.get(client);
+  if (!consumed) {
+    consumed = new Set();
+    consumedRequestIdsByClient.set(client, consumed);
+  }
+  return consumed;
+}
+
+function abandonWorkflow(
+  client: EngineClient,
+  workflowId: number,
+  claimToken: string | undefined,
+): void {
+  recordConsumedWorkflowRequestId(
+    consumedRequestIdsByClient,
+    client,
+    workflowId,
+  );
+  if (claimToken) {
+    scheduleAbandonedSecretCleanup(client, workflowId, claimToken);
+  }
+}
+
+async function runWorkflowAttempt<
+  TResult extends EngineWasmSyncWorkflowResult,
+  TLocal,
+>(
+  input: WorkflowDispatch<TResult, TLocal>,
+  timeoutMs: number,
+): Promise<WorkflowOutcome<TResult, TLocal>> {
+  const { claimToken, client, command, match, operationLabel, signal } = input;
+  const consumed = consumedRequestIdsOf(client);
+  const bufferedStatuses: EngineWasmSyncStatus[] = [];
+  let workflowId: number | null = null;
+  let waiting: {
+    readonly reject: (error: Error) => void;
+    readonly resolve: (result: TResult) => void;
+  } | null = null;
+  // Marks the result as taken at once, so that no other caller takes it from
+  // the same status.
+  const take = (result: TResult): TResult => {
+    recordConsumedWorkflowRequestId(
+      consumedRequestIdsByClient,
+      client,
+      result.requestId,
+    );
+    return result;
+  };
+  const finish = async (
+    result: TResult,
+  ): Promise<WorkflowOutcome<TResult, TLocal>> => ({
+    kind: "result",
+    result: input.collect ? await input.collect(result) : result,
+  });
+
+  const unsubscribe = client.onSyncStatus((status) => {
+    if (!waiting) {
+      bufferedStatuses.push(status);
+      return;
+    }
+    const result = findMatchingResult(status, workflowId, consumed, match);
+    if (result) {
+      waiting.resolve(take(result));
+    } else if (wasDroppedByLogout(status, workflowId)) {
+      waiting.reject(workflowDroppedError(operationLabel));
+    }
+  });
+  // Runs at once when the wait ends, so that a caller which gave up takes no
+  // result that arrives right after.
+  let listening = true;
+  const stopListening = () => {
+    waiting = null;
+    if (listening) unsubscribe();
+    listening = false;
+  };
+
+  try {
+    const response = await client.dispatch(command);
+    const start = input.readStart(response);
+    if (!start) {
+      throw new Error(
+        `Unexpected response kind '${response.kind}' for '${operationLabel}'.`,
+      );
+    }
+    if (start.kind === "local") return start;
+    const startedId = extractStartedWorkflowId(start.status);
+    workflowId = startedId;
+    const early =
+      (startedId === null
+        ? findMatchingResult(start.status, null, consumed, match)
+        : null) ??
+      findMatchingBufferedResult(bufferedStatuses, startedId, consumed, match);
+    if (early) return await finish(take(early));
+    if (wasDroppedWhileStarting(bufferedStatuses, startedId)) {
+      throw workflowDroppedError(operationLabel);
+    }
+    const completed = await awaitWorkflowCompletion<TResult>({
+      onAbandoned:
+        startedId === null
+          ? undefined
+          : () => abandonWorkflow(client, startedId, claimToken),
+      onReady: (settle) => {
+        waiting = settle;
+      },
+      onSettled: stopListening,
+      operationLabel,
+      signal,
+      timeoutMs,
+    });
+    return await finish(completed);
+  } finally {
+    stopListening();
+  }
+}
+
+/**
+ * Dispatches a workflow, trying again while the engine is too busy for it, and
+ * waits for its result.
+ */
+export async function dispatchWorkflow<
+  TResult extends EngineWasmSyncWorkflowResult,
+  TLocal,
+>(
+  input: WorkflowDispatch<TResult, TLocal>,
+): Promise<WorkflowOutcome<TResult, TLocal>> {
+  const { client, command, operationLabel, signal } = input;
+  const policy = workflowPolicyOf(command);
+  const deadline =
+    Date.now() + (input.timeoutMs ?? DEFAULT_WORKFLOW_TIMEOUT_MS);
+  while (true) {
+    if (signal?.aborted) {
+      throw new Error(`Remote workflow '${operationLabel}' aborted.`);
+    }
+    try {
+      return await trackForegroundWork(
+        client,
+        () => runWorkflowAttempt(input, Math.max(1, deadline - Date.now())),
+        signal,
+        policy === "preempt",
+      );
+    } catch (error: unknown) {
+      if (!isEngineSyncHttpBusyError(error) || Date.now() >= deadline) {
+        throw error;
+      }
+      await waitForHttpSlotFree(client, signal, error, policy);
+    }
+  }
+}

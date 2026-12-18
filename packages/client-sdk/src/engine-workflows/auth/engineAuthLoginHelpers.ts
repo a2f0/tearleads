@@ -10,10 +10,10 @@ import {
 } from "../../data/documents/documentConstants";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { runEngineSyncStart } from "../engineForegroundWork";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
-  enqueueClientWorkflow,
   generateEngineClaimToken,
   readNonEmptyString,
   readRecordField,
@@ -369,7 +369,7 @@ export async function ensureRootLoginDeviceEnrolled(input: {
       return;
     }
     const enrolledDeviceId = enrolled?.deviceId ?? null;
-    await enqueueClientWorkflow(input.client, async () => {
+    await runEngineSyncStart(input.client, async () => {
       await input.client.dispatch({
         config: {
           apiOrigin,

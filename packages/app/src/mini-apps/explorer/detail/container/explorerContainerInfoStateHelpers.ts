@@ -1,15 +1,14 @@
 import type {
   ContainerInfo,
   ContainerShareAccessLevel,
-  OrganizationDirectoryAndGroups,
   OrganizationDirectoryUser,
   OrganizationGroupSummary,
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef } from "react";
+import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 
 export const DEFAULT_SHARE_ACCESS_LEVEL: ContainerShareAccessLevel = "write";
-const EMPTY_ORGANIZATION_GROUPS: ReadonlyArray<OrganizationGroupSummary> = [];
 
 export type ExplorerContainerInfoGrant = NonNullable<
   ContainerInfo["remoteInfo"]
@@ -108,7 +107,7 @@ export function getContainerInfoShareableUsers(
   );
 }
 
-function replaceContainerInfoOrganizationGroups(
+export function replaceContainerInfoOrganizationGroups(
   info: ContainerInfo,
   groups: ReadonlyArray<OrganizationGroupSummary>,
 ): ContainerInfo {
@@ -145,7 +144,7 @@ export function useMountedRef() {
   return isMountedRef;
 }
 
-function commitContainerInfo(params: {
+export function commitContainerInfo(params: {
   containerId: string;
   containerInfoRef: { current: ContainerInfo | null };
   info: ContainerInfo;
@@ -197,46 +196,6 @@ export function useContainerInfoAutoReload(params: {
   ]);
 }
 
-export function useContainerInfoOrganizationGroups(params: {
-  readonly containerId: string;
-  readonly containerInfoRef: { current: ContainerInfo | null };
-  readonly projection?: OrganizationDirectoryAndGroups | null | undefined;
-  readonly revision: number;
-  readonly setContainerInfo: (info: ContainerInfo) => void;
-  readonly setDraftShareGroupId: (updater: (current: string) => string) => void;
-}) {
-  const groups =
-    params.revision > 0
-      ? (params.projection?.groups ?? EMPTY_ORGANIZATION_GROUPS)
-      : null;
-  const groupsRef = useRef<ReadonlyArray<OrganizationGroupSummary> | null>(
-    groups,
-  );
-  groupsRef.current = groups;
-  useEffect(() => {
-    if (groups === null || !params.containerInfoRef.current) {
-      return;
-    }
-    commitContainerInfo({
-      containerId: params.containerId,
-      containerInfoRef: params.containerInfoRef,
-      info: replaceContainerInfoOrganizationGroups(
-        params.containerInfoRef.current,
-        groups,
-      ),
-      setContainerInfo: params.setContainerInfo,
-      setDraftShareGroupId: params.setDraftShareGroupId,
-    });
-  }, [
-    groups,
-    params.containerId,
-    params.containerInfoRef,
-    params.setContainerInfo,
-    params.setDraftShareGroupId,
-  ]);
-  return groupsRef;
-}
-
 export type ContainerInfoReloadMode = "blocking" | "quiet";
 
 export type ContainerInfoReloadState =
@@ -286,15 +245,23 @@ export function isBlockingContainerInfoReload(
   return state.status === "loading" && state.mode === "blocking";
 }
 
+/** Group names from the organization's live projection. */
+export interface LiveOrganizationGroups {
+  /** The names, or `null` while there is no projection. */
+  current: ReadonlyArray<OrganizationGroupSummary> | null;
+  /** Records that loading the names failed, or `null` when a load begins. */
+  readonly setLoadError: (error: string | null) => void;
+}
+
+type GroupsLoading = Promise<ReadonlyArray<OrganizationGroupSummary>>;
+
 interface ContainerInfoReloadRuntime {
   readonly containerId: string;
   readonly containerInfoRef: { current: ContainerInfo | null };
   readonly dispatchReload: (event: ContainerInfoReloadEvent) => void;
   readonly isMountedRef: { current: boolean };
-  readonly loadContainerInfo: (containerId: string) => Promise<ContainerInfo>;
-  readonly organizationGroupsRef: {
-    current: ReadonlyArray<OrganizationGroupSummary> | null;
-  };
+  readonly loadContainerInfo: LoadContainerInfo;
+  readonly organizationGroupsRef: LiveOrganizationGroups;
   readonly requestIdRef: { current: number };
   readonly setContainerInfo: (info: ContainerInfo | null) => void;
   readonly setContainerInfoError: (error: string | null) => void;
@@ -322,6 +289,67 @@ function resetContainerInfoState(runtime: ContainerInfoReloadRuntime): void {
   runtime.setPanelError(null);
 }
 
+/**
+ * Loads the container info. While group names are still on their way it carries
+ * the ones already on screen, so that a refresh does not blank them.
+ */
+async function loadInfoWithKnownGroups(
+  runtime: ContainerInfoReloadRuntime,
+): Promise<{
+  readonly groupsLoading: GroupsLoading | null;
+  readonly info: ContainerInfo;
+}> {
+  const shown = runtime.containerInfoRef.current?.remoteInfo?.groups;
+  const pending: { groups: GroupsLoading | null } = { groups: null };
+  const info = await runtime.loadContainerInfo(
+    runtime.containerId,
+    (groups) => {
+      pending.groups = groups;
+      // A superseded reload never looks at them again.
+      void groups.catch(() => undefined);
+    },
+  );
+  const live = runtime.organizationGroupsRef.current;
+  const groups = live ?? (pending.groups ? shown : null);
+  return {
+    groupsLoading: pending.groups,
+    info: groups ? replaceContainerInfoOrganizationGroups(info, groups) : info,
+  };
+}
+
+/**
+ * Adds group names to the info on screen once they arrive. A failure is recorded
+ * for the panel to report beside the info, which stays usable without them.
+ */
+async function mergeOrganizationGroups(
+  runtime: ContainerInfoReloadRuntime,
+  requestId: number,
+  groupsLoading: GroupsLoading,
+): Promise<void> {
+  try {
+    const groups = await groupsLoading;
+    const info = runtime.containerInfoRef.current;
+    // The organization's live projection has newer names than this load.
+    const superseded = runtime.organizationGroupsRef.current !== null;
+    if (superseded || !info || !isCurrentRequest(runtime, requestId)) {
+      return;
+    }
+    commitContainerInfo({
+      containerId: runtime.containerId,
+      containerInfoRef: runtime.containerInfoRef,
+      info: replaceContainerInfoOrganizationGroups(info, groups),
+      setContainerInfo: runtime.setContainerInfo,
+      setDraftShareGroupId: runtime.setDraftShareGroupId,
+    });
+  } catch (error) {
+    // Live names make this load's failure irrelevant.
+    const superseded = runtime.organizationGroupsRef.current !== null;
+    if (!superseded && isCurrentRequest(runtime, requestId)) {
+      runtime.organizationGroupsRef.setLoadError(unknownErrorMessage(error));
+    }
+  }
+}
+
 export async function reloadExplorerContainerInfo(
   runtime: ContainerInfoReloadRuntime,
   options: ReloadExplorerContainerInfoOptions,
@@ -347,6 +375,7 @@ export async function reloadExplorerContainerInfo(
       ? "quiet"
       : "blocking";
   runtime.dispatchReload({ mode: reloadMode, requestId, type: "start" });
+  runtime.organizationGroupsRef.setLoadError(null);
   runtime.setContainerInfoError(null);
   if (options.resetDrafts) {
     resetContainerInfoState(runtime);
@@ -356,17 +385,14 @@ export async function reloadExplorerContainerInfo(
     commitInfo(optimisticInfo, { optimisticGrant: options.optimisticGrant });
   }
   try {
-    const loadedInfo = await runtime.loadContainerInfo(runtime.containerId);
+    const { groupsLoading, info } = await loadInfoWithKnownGroups(runtime);
     if (!isCurrentRequest(runtime, requestId)) {
       return;
     }
-    const groups = runtime.organizationGroupsRef.current;
-    commitInfo(
-      groups
-        ? replaceContainerInfoOrganizationGroups(loadedInfo, groups)
-        : loadedInfo,
-      options,
-    );
+    commitInfo(info, options);
+    if (groupsLoading) {
+      void mergeOrganizationGroups(runtime, requestId, groupsLoading);
+    }
   } catch (error) {
     if (!isCurrentRequest(runtime, requestId)) {
       return;

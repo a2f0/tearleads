@@ -28,6 +28,8 @@ const SAMPLE_NODE: ContainerNode = {
   syncState: syncedContainerDocumentObjectSyncState,
 };
 
+const ignoreGroups = () => {};
+
 test("useExplorerContainerInfoLoader keeps callback identity when auth/state objects rotate without mode changes", async () => {
   const dispatched: Array<{
     readonly method?: string;
@@ -96,7 +98,7 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
   view.rerender({ isAuthenticated: true, online: true });
   expect(view.result.current).toBe(initialLoader);
 
-  const firstInfo = await view.result.current("container-1");
+  const firstInfo = await view.result.current("container-1", ignoreGroups);
   expect(firstInfo).toEqual({
     local: {
       createdAt: "2026-05-18T10:00:00.000Z",
@@ -111,6 +113,80 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
   // Going offline updates the loader identity and stays local-only.
   view.rerender({ isAuthenticated: true, online: false });
   expect(view.result.current).not.toBe(initialLoader);
-  const offlineInfo = await view.result.current("container-1");
+  const offlineInfo = await view.result.current("container-1", ignoreGroups);
   expect(offlineInfo.remoteInfo).toBeNull();
+});
+
+test("useExplorerContainerInfoLoader never waits for the organization's groups", async () => {
+  const engineClient = {
+    dispatch: async (command: { readonly method?: string }) => {
+      if (command.method === "getContainer") {
+        return {
+          container: {
+            id: "container-1",
+            metadataDocumentId: "metadata-1",
+            organizationId: "org-1",
+            parentId: "root",
+          },
+          kind: "container",
+        };
+      }
+      if (command.method === "syncQueryContainerProjections") {
+        return {
+          kind: "syncStatus",
+          status: {
+            effects: [],
+            lastWorkflowResult: {
+              kind: "containerProjectionsQuery",
+              ok: true,
+              requestId: 1,
+              results: [],
+            },
+          },
+        };
+      }
+      // The read model is still syncing, as on a freshly paired device.
+      return new Promise(() => {});
+    },
+    onSyncStatus: () => () => {},
+  } as unknown as EngineClient;
+  activeSpies.push(
+    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
+      {} as ReturnType<typeof TearleadsProvider.useTearleads>,
+    ),
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      engineClient,
+    ),
+  );
+  const appData = {
+    auth: {
+      authToken: "token",
+      isAuthenticated: true,
+      organizationId: "org-1",
+      userId: "user-1",
+    },
+    state: {
+      containerId: "root",
+      domainScope: createDomainScope(),
+      online: true,
+    },
+  } as unknown as Pick<TearleadsProvider.RuntimeSnapshot, "auth" | "state">;
+  const view = renderHook(() =>
+    useExplorerContainerInfoLoader({ appData, nodes: [SAMPLE_NODE] }),
+  );
+
+  // It answers, here with the missing projection, while the groups still load.
+  const loadingGroups: Array<Promise<unknown>> = [];
+  const answer = view.result
+    .current("container-1", (groups) => {
+      loadingGroups.push(groups);
+    })
+    .then(
+      () => "loaded",
+      (error: unknown) => (error as Error).message,
+    );
+  expect(
+    await Promise.race([answer, Bun.sleep(1_000).then(() => "still waiting")]),
+  ).toBe("Container info could not be loaded.");
+  expect(loadingGroups).toHaveLength(1);
 });

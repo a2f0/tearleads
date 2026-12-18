@@ -9,6 +9,7 @@ import {
   type EngineLiveSyncSessionTarget,
   enqueueClientWorkflow,
   type LiveSyncSigner,
+  runEngineSyncStart,
   transitionEngineLiveSyncState,
 } from "@tearleads/client-sdk/engine-workflows";
 import type { MutableRefObject } from "react";
@@ -80,7 +81,7 @@ async function runStartEffect(
 ): Promise<void> {
   refs.syncStartedClientRef.current = client;
   try {
-    const started = await enqueueClientWorkflow(client, async () => {
+    const started = await runEngineSyncStart(client, async () => {
       if (!isRunnerActiveFor(refs, client, effect.generation)) return false;
       await client.dispatch({
         config: {

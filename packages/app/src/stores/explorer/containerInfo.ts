@@ -34,6 +34,18 @@ import {
   useTearleads,
 } from "../../providers/sdk/TearleadsProvider";
 
+/**
+ * Loads what Get Info shows about a container. Group names can take much longer
+ * than the rest, so `onGroupsLoading` receives them on their own and the result
+ * does not wait for them.
+ */
+export type LoadContainerInfo = (
+  containerId: string,
+  onGroupsLoading: (
+    groups: Promise<ReadonlyArray<OrganizationGroupSummary>>,
+  ) => void,
+) => Promise<ContainerInfo>;
+
 type ParsedContainerProjection = ReturnType<
   typeof ContainerWriterProjectionResponseSchema.parse
 >;
@@ -159,7 +171,6 @@ function buildContainerInfoSyncCursors(
 
 function formatContainerInfoFromProjection(input: {
   readonly containerId: string;
-  readonly groups: ReadonlyArray<OrganizationGroupSummary>;
   readonly local: {
     readonly createdAt: string | null;
     readonly updatedAt: string | null;
@@ -167,7 +178,7 @@ function formatContainerInfoFromProjection(input: {
   readonly parentId: string | null;
   readonly projection: ParsedContainerProjection;
 }): ContainerInfo {
-  const { containerId, groups, local, parentId, projection } = input;
+  const { containerId, local, parentId, projection } = input;
   if (projection.path.length !== projection.containerKeks.length) {
     throw new Error("Container projection path and KEKs are inconsistent");
   }
@@ -241,7 +252,7 @@ function formatContainerInfoFromProjection(input: {
     remoteInfo: {
       grantRows,
       grants: sortGrants(targetState.directGrants),
-      groups: [...groups],
+      groups: [],
       security,
       syncCursors: buildContainerInfoSyncCursors(containerId, parentId),
     },
@@ -330,6 +341,7 @@ async function loadEngineContainerInfo(input: {
   readonly engineClient: EngineClient;
   readonly fallbackParentId: string | null;
   readonly isAuthenticated: boolean;
+  readonly onGroupsLoading: Parameters<LoadContainerInfo>[1];
   readonly online: boolean;
   readonly organizationId: string | null;
   readonly remoteInfoMode: "if-synced" | "never";
@@ -354,16 +366,16 @@ async function loadEngineContainerInfo(input: {
   if (remoteInfoMode !== "if-synced" || !hasSyncedContainer) {
     return { local, remoteInfo: null };
   }
-  const [projection, groups] = await Promise.all([
-    queryContainerProjectionForInfo(engineClient, containerId),
-    loadOrganizationGroupsForEngineContainer(input),
-  ]);
+  input.onGroupsLoading(loadOrganizationGroupsForEngineContainer(input));
+  const projection = await queryContainerProjectionForInfo(
+    engineClient,
+    containerId,
+  );
   if (!projection) {
     throw new Error("Container info could not be loaded.");
   }
   return formatContainerInfoFromProjection({
     containerId,
-    groups,
     local,
     parentId,
     projection,
@@ -373,7 +385,7 @@ async function loadEngineContainerInfo(input: {
 export function useExplorerContainerInfoLoader(input: {
   readonly appData: Pick<RuntimeSnapshot, "auth" | "state">;
   readonly nodes: ReadonlyArray<ContainerNode>;
-}): (containerId: string) => Promise<ContainerInfo> {
+}): LoadContainerInfo {
   const { appData, nodes } = input;
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
@@ -386,8 +398,8 @@ export function useExplorerContainerInfoLoader(input: {
   const { isAuthenticated, organizationId, userId } = appData.auth;
   const { online } = appData.state;
 
-  return useCallback(
-    async (containerId: string) => {
+  return useCallback<LoadContainerInfo>(
+    async (containerId, onGroupsLoading) => {
       if (!engineClient) {
         return {
           local: { createdAt: null, updatedAt: null },
@@ -402,6 +414,7 @@ export function useExplorerContainerInfoLoader(input: {
         engineClient,
         fallbackParentId: node?.parentId ?? null,
         isAuthenticated,
+        onGroupsLoading,
         online,
         organizationId,
         remoteInfoMode,

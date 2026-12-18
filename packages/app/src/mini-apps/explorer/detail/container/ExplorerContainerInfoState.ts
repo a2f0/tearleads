@@ -13,7 +13,9 @@ import {
   useState,
 } from "react";
 import { runAfterBusyPaint } from "../../../../components/mini-app/MiniAppLayout";
+import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import { EXPLORER_LABELS } from "../../labels";
+import { useContainerInfoOrganizationGroups } from "./explorerContainerInfoGroups";
 import {
   DEFAULT_SHARE_ACCESS_LEVEL,
   type ExplorerShareScope,
@@ -24,7 +26,6 @@ import {
   reloadExplorerContainerInfo,
   transitionContainerInfoReload,
   useContainerInfoAutoReload,
-  useContainerInfoOrganizationGroups,
   useMountedRef,
   useShareScopeGuard,
 } from "./explorerContainerInfoStateHelpers";
@@ -75,7 +76,7 @@ export interface ExplorerContainerInfoUserShareRequest {
 
 interface ExplorerContainerInfoParams {
   containerId: string;
-  loadContainerInfo: (containerId: string) => Promise<ContainerInfo>;
+  loadContainerInfo: LoadContainerInfo;
   organizationReadModelProjection?:
     | OrganizationDirectoryAndGroups
     | null
@@ -146,7 +147,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
   const containerInfoRef = useRef<ContainerInfo | null>(null);
   const loadContainerInfoRef = useRef(loadContainerInfo);
   loadContainerInfoRef.current = loadContainerInfo;
-  const organizationGroupsRef = useContainerInfoOrganizationGroups({
+  const [liveGroups, groupsError] = useContainerInfoOrganizationGroups({
     containerId,
     containerInfoRef,
     projection: organizationReadModelProjection,
@@ -164,9 +165,9 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
           containerInfoRef,
           dispatchReload,
           isMountedRef,
-          loadContainerInfo: (requestedContainerId) =>
-            loadContainerInfoRef.current(requestedContainerId),
-          organizationGroupsRef,
+          loadContainerInfo: (requestedContainerId, onGroupsLoading) =>
+            loadContainerInfoRef.current(requestedContainerId, onGroupsLoading),
+          organizationGroupsRef: liveGroups,
           requestIdRef,
           setContainerInfo: setScopedContainerInfo,
           setContainerInfoError,
@@ -188,7 +189,9 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
 
   return {
     containerInfo: hasCurrentPresentationScope ? containerInfo : null,
-    containerInfoError: hasCurrentPresentationScope ? containerInfoError : null,
+    containerInfoError: hasCurrentPresentationScope
+      ? (containerInfoError ?? groupsError)
+      : null,
     draftShareAccessLevel: hasCurrentPresentationScope
       ? draftShareAccessLevel
       : DEFAULT_SHARE_ACCESS_LEVEL,

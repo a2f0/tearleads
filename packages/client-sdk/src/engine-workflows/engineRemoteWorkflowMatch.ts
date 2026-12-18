@@ -1,6 +1,10 @@
 import type { EngineWasmSyncWorkflowResult } from "@tearleads/core/engine-wasm";
 import { errorMessage as unknownErrorMessage } from "../data/shared/errorMessage";
-import type { EngineClient, EngineWasmSyncStatus } from "../engine";
+import type {
+  EngineClient,
+  EngineWasmSyncStatus,
+  EngineWorkflowPolicy,
+} from "../engine";
 
 const BUSY_RETRY_FALLBACK_MS = 25;
 /** A renewal can back off for a minute, and a status announces its end. */
@@ -72,11 +76,33 @@ export function generateEngineClaimToken(): string {
   return token;
 }
 
-/** Waits until the workflow that `busyError` refused is worth another try. */
+/** Whether a workflow that found the engine busy could start now. */
+function couldStart(
+  status: EngineWasmSyncStatus,
+  policy: EngineWorkflowPolicy,
+): boolean {
+  if (status.sessionStanding === "renewing") return false;
+  // The engine answers the two questions below for a signed-in device only.
+  if (status.authenticated === false) {
+    return status.pendingHttpRequestId === null;
+  }
+  const admitted =
+    policy === "exclusive"
+      ? status.canStartExclusive
+      : status.canStartForegroundConcurrent;
+  return admitted ?? status.pendingHttpRequestId === null;
+}
+
+/**
+ * Waits until the workflow that `busyError` refused is worth another try. The
+ * fallback timer also keeps an exclusive workflow's claim to the next turn, which
+ * the engine drops once nobody asks for it.
+ */
 export function waitForHttpSlotFree(
   client: EngineClient,
   signal: AbortSignal | undefined,
   busyError?: unknown,
+  policy: EngineWorkflowPolicy = "exclusive",
 ): Promise<void> {
   const fallbackMs = unknownErrorMessage(busyError).includes(
     "the session is being renewed",
@@ -103,12 +129,7 @@ export function waitForHttpSlotFree(
     const onAbort = () => finish(new Error("Remote engine workflow aborted."));
     signal?.addEventListener("abort", onAbort, { once: true });
     unsubscribe = client.onSyncStatus((status) => {
-      if (
-        status.pendingHttpRequestId === null &&
-        status.sessionStanding !== "renewing"
-      ) {
-        finish();
-      }
+      if (couldStart(status, policy)) finish();
     });
     timer = setTimeout(() => finish(), fallbackMs);
   });
@@ -188,6 +209,62 @@ function workflowResults(
   return status.lastWorkflowResult
     ? [status.lastWorkflowResult, ...cancelled]
     : cancelled;
+}
+
+function isWorkflowInFlight(
+  status: EngineWasmSyncStatus,
+  workflowId: number,
+): boolean {
+  const workflows = status.activeForegroundWorkflowIds ?? [];
+  const requests = status.activeHttpRequestIds ?? [status.pendingHttpRequestId];
+  return workflows.includes(workflowId) || requests.includes(workflowId);
+}
+
+/**
+ * Whether a sign-out dropped the awaited workflow. Its result normally says so;
+ * this covers a caller that missed that one status.
+ */
+export function wasDroppedByLogout(
+  status: EngineWasmSyncStatus,
+  workflowId: number | null,
+): boolean {
+  return (
+    workflowId !== null &&
+    status.lifecycle === "logged_out" &&
+    !isWorkflowInFlight(status, workflowId)
+  );
+}
+
+/**
+ * Whether sync logged out, among the statuses that arrived before the engine's
+ * reply, after one of them had shown the workflow in flight. An earlier status
+ * may predate the workflow, so it proves nothing.
+ */
+export function wasDroppedWhileStarting(
+  statuses: ReadonlyArray<EngineWasmSyncStatus>,
+  workflowId: number | null,
+): boolean {
+  if (workflowId === null) return false;
+  const seen = statuses.findIndex((status) =>
+    isWorkflowInFlight(status, workflowId),
+  );
+  return (
+    seen >= 0 &&
+    statuses.slice(seen + 1).some((s) => wasDroppedByLogout(s, workflowId))
+  );
+}
+
+export function workflowDroppedError(
+  operation: string,
+): EngineRemoteWorkflowError {
+  return new EngineRemoteWorkflowError(
+    "sync logged out while request was in flight",
+    {
+      errorCode: "logout_cancelled_outcome_unknown",
+      operation,
+      serverMayHaveCommitted: true,
+    },
+  );
 }
 
 /** Finds the result of the awaited workflow in `status`, if it carries one. */
@@ -276,10 +353,7 @@ export function scheduleAbandonedSecretCleanup(
       stop();
       return;
     }
-    const active = status.activeForegroundWorkflowIds ?? [
-      status.pendingHttpRequestId,
-    ];
-    if (!active.includes(workflowId)) {
+    if (!isWorkflowInFlight(status, workflowId)) {
       drain();
       stop();
     }
@@ -294,24 +368,22 @@ export function awaitWorkflowCompletion<
   TResult extends EngineWasmSyncWorkflowResult,
 >(input: {
   readonly onAbandoned?: (() => void) | undefined;
-  readonly onResolveReady: (resolve: (result: TResult) => void) => void;
+  readonly onReady: (settle: {
+    readonly reject: (error: Error) => void;
+    readonly resolve: (result: TResult) => void;
+  }) => void;
+  /** Called at once when the wait ends, however it ends. */
+  readonly onSettled: () => void;
   readonly operationLabel: string;
   readonly signal?: AbortSignal | undefined;
   readonly timeoutMs: number;
-  readonly unsubscribe: () => void;
 }): Promise<TResult> {
-  const {
-    onAbandoned,
-    onResolveReady,
-    operationLabel,
-    signal,
-    timeoutMs,
-    unsubscribe,
-  } = input;
+  const { onAbandoned, onReady, onSettled, operationLabel, signal, timeoutMs } =
+    input;
   return new Promise<TResult>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const cleanup = () => {
-      unsubscribe();
+      onSettled();
       if (timer !== null) clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
     };
@@ -334,9 +406,15 @@ export function awaitWorkflowCompletion<
         ),
       );
     }, timeoutMs);
-    onResolveReady((result) => {
-      cleanup();
-      resolve(result);
+    onReady({
+      reject: (error) => {
+        cleanup();
+        reject(error);
+      },
+      resolve: (result) => {
+        cleanup();
+        resolve(result);
+      },
     });
   });
 }

@@ -61,6 +61,13 @@ does not strand new work behind self-rearming stores. Failed self-rearming
 document lanes wait one second independently; healthy document lanes continue.
 A queued structural retry retains the phase barrier during its backoff.
 
+**Foreground workflows.** These phases order background passes only. A read that
+a user waits for runs beside whichever pass is in flight, so opening a panel
+does not wait for sync to finish, and the phases do not wait for the read. A change
+that must run alone holds new passes back until the pass in flight has settled,
+then runs, and the phases go on from where they were. See
+[workflow policies](../developer/client-sdk/co-located-engine-worker.md#workflow-policies).
+
 ## Contents
 
 - [Structural phase](./client-sync-ordering/structural-phase.md)

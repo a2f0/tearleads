@@ -84,7 +84,7 @@
               },
               {
                 "name": "useContainerInfoOrganizationGroups",
-                "stableResult": true
+                "stableResult": [0]
               },
               { "name": "useLatestImporter", "stableResult": true },
               { "name": "useMountedRef", "stableResult": true }

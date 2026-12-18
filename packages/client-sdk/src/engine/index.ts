@@ -17,6 +17,10 @@ export type {
   EngineWasmSyncStatus,
 } from "./engineClientTypes";
 export {
+  type EngineWorkflowPolicy,
+  workflowPolicyOf,
+} from "./engineWorkflowPolicy";
+export {
   type CreateRemoteEngineTransportOptions,
   createRemoteEngineTransport,
   deriveRemoteEngineBlobKey,

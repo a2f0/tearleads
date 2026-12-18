@@ -168,12 +168,14 @@ export {
   runEngineReplaceAttachment,
   runEngineRestoreDocumentContent,
 } from "./documents/engineDocumentStoreOps";
+export { raceWithAbort } from "./engineClientQueue";
 export {
   type EngineDocumentWriteProbe,
   hasPendingEngineDocumentWrites,
   registerEngineDocumentWriteProbe,
   unregisterEngineDocumentWriteProbe,
 } from "./engineDocumentWritesRegistry";
+export { runEngineSyncStart } from "./engineForegroundWork";
 export {
   buildLiveSyncTarget,
   buildSyncCredentialsPayload,
@@ -207,7 +209,6 @@ export {
   enqueueClientWorkflow,
   generateEngineClaimToken,
   isPlainRecord,
-  raceWithAbort,
   readNonEmptyString,
   readRecordField,
   runEngineRemoteAuthWorkflow,
@@ -217,6 +218,7 @@ export {
   runEngineRemoteRootBillingAdmin,
   runEngineSyncPullDocumentPage,
   runTypedRemoteWorkflow,
+  runWithPolicy,
 } from "./engineRemoteWorkflow";
 export {
   awaitWorkflowCompletion,

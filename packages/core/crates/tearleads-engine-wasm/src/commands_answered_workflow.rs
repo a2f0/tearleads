@@ -75,6 +75,18 @@ impl fmt::Debug for AnsweredWorkflowOpState {
     }
 }
 
+/// How often the next request will have gone out. Only a repeat of the request
+/// that was `asked` carries the count on; another request starts a fresh one.
+pub(crate) fn attempts_for(asked: [u8; 32], next: [u8; 32], attempts: u32) -> u32 {
+    if next == asked { attempts } else { 1 }
+}
+
+/// Whether a workflow with these answers may discard them and start over.
+/// Starting over would repeat a request that changed the server.
+pub(crate) fn may_start_over(answers: &[RecordedHttpStep]) -> bool {
+    !answers.iter().any(|answer| answer.mutating)
+}
+
 enum AnsweredRun {
     Asks(HttpRequest),
     Finished(Value),
@@ -210,6 +222,7 @@ impl WasmSyncRuntime {
                 st.server_may_have_committed(),
             ));
         }
+        let asked = st.request_digest;
         let (mut workflow, attempts) = st.add_answer(response);
         match self.run_answered_workflow(host, &mut workflow, Some(workflow_id), effects) {
             AnsweredRun::Finished(result) => Some(result),
@@ -218,6 +231,7 @@ impl WasmSyncRuntime {
             ),
             AnsweredRun::Asks(request) => {
                 let request_id = self.driver.alloc_request_id();
+                let attempts = attempts_for(asked, http_request_digest(&request), attempts);
                 let op = workflow.ask((workflow_id, request_id), &request, attempts);
                 self.schedule_remote_http(op, request, effects);
                 None
@@ -233,8 +247,9 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> AnsweredRun {
         loop {
-            let overtaken =
-                self.trust_epoch() != st.asked_at_epoch && st.restarts < MAX_VERIFIED_READ_RESTARTS;
+            let overtaken = self.trust_epoch() != st.asked_at_epoch
+                && st.restarts < MAX_VERIFIED_READ_RESTARTS
+                && may_start_over(&st.answers);
             let Some(outcome) = self.run_once(host, st, overtaken) else {
                 // Another operation verified something newer than these answers.
                 st.restarts += 1;

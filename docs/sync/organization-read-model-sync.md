@@ -263,6 +263,14 @@ purges the organization's projection; an uncoded or unknown failure does not. A
 warm client discards its cursor for a fresh snapshot only on
 `400 organization_read_model_cursor_invalid`.
 
+At most one pass over an organization's feed is in flight, whether background
+sync started it or a user's action did. Two would race on the cursor, and the
+older answer could land last. The engine refuses the second until the first
+settles (`PerOrgReadModelExclusivity` in
+[`SyncHttpSlotConcurrency.tla`](../../formal/tla/document-sync/SyncHttpSlotConcurrency.md)),
+and callers in one client share a pass that is already running. Passes over
+different organizations may overlap.
+
 ## Realtime behavior
 
 WebSocket messages are [content-free hints](../developer/api/realtime-hints.md).

@@ -3,13 +3,16 @@ import type {
   EngineWasmSyncStatus,
   EngineWasmSyncWorkflowResult,
 } from "@tearleads/core/engine-wasm";
-import type { EngineClient } from "../engine";
+import type { EngineClient, EngineWorkflowPolicy } from "../engine";
 import { dispatchAndAwaitWorkflowResult } from "./engineRemoteWorkflow";
-import { waitForHttpSlotFree } from "./engineRemoteWorkflowMatch";
+import {
+  waitForHttpSlotFree,
+  wasDroppedWhileStarting,
+} from "./engineRemoteWorkflowMatch";
 
 const RENEWING = new Error("[sync_http_busy] the session is being renewed");
 
-function watchWait(busyError: Error) {
+function watchWait(busyError: Error, policy?: EngineWorkflowPolicy) {
   let listener: (status: EngineWasmSyncStatus) => void = () => {};
   const client = {
     onSyncStatus(next: typeof listener) {
@@ -18,9 +21,11 @@ function watchWait(busyError: Error) {
     },
   } as unknown as EngineClient;
   let finished = false;
-  const done = waitForHttpSlotFree(client, undefined, busyError).then(() => {
-    finished = true;
-  });
+  const done = waitForHttpSlotFree(client, undefined, busyError, policy).then(
+    () => {
+      finished = true;
+    },
+  );
   return {
     done,
     emit: (status: Partial<EngineWasmSyncStatus>) =>
@@ -37,6 +42,42 @@ describe("waitForHttpSlotFree", () => {
     expect(wait.isFinished()).toBe(false);
     wait.emit({ pendingHttpRequestId: null, sessionStanding: "usable" });
     await wait.done;
+  });
+
+  test("wakes each workflow once its own kind of slot is free", async () => {
+    // Background sync went straight on after the renewal, so a request is always
+    // in flight. The refusal leaves a second to wait if no status wakes it.
+    const beside = {
+      canStartExclusive: false,
+      canStartForegroundConcurrent: true,
+      pendingHttpRequestId: 7,
+      sessionStanding: "usable",
+    } as const;
+    const read = watchWait(RENEWING, "concurrent");
+    const exclusive = watchWait(RENEWING, "exclusive");
+    read.emit({ ...beside, canStartForegroundConcurrent: false });
+    await Bun.sleep(5);
+    expect(read.isFinished()).toBe(false);
+    read.emit(beside);
+    exclusive.emit(beside);
+    await Bun.sleep(5);
+    expect(read.isFinished()).toBe(true);
+    expect(exclusive.isFinished()).toBe(false);
+    exclusive.emit({ ...beside, canStartExclusive: true });
+    await Bun.sleep(5);
+    expect(exclusive.isFinished()).toBe(true);
+  });
+
+  test("a signed-out device goes by whether any request is in flight", async () => {
+    // The engine reports that nothing can start while nobody is signed in.
+    const signedOut = { authenticated: false, canStartExclusive: false };
+    const wait = watchWait(new Error("[sync_http_busy] already in flight"));
+    wait.emit({ ...signedOut, pendingHttpRequestId: 7 });
+    await Bun.sleep(0);
+    expect(wait.isFinished()).toBe(false);
+    wait.emit({ ...signedOut, pendingHttpRequestId: null });
+    await Bun.sleep(0);
+    expect(wait.isFinished()).toBe(true);
   });
 
   test("still retries soon when only another request is in the way", async () => {
@@ -62,7 +103,10 @@ function queryResult(requestId: number, ok: boolean): QueryResult {
       };
 }
 
-function awaitQuery(client: EngineClient): Promise<QueryResult> {
+function awaitQuery(
+  client: EngineClient,
+  signal?: AbortSignal,
+): Promise<QueryResult> {
   return dispatchAndAwaitWorkflowResult<QueryResult>({
     client,
     command: {
@@ -73,6 +117,7 @@ function awaitQuery(client: EngineClient): Promise<QueryResult> {
       workflow.kind === "containerProjectionsQuery" &&
       (expectedId === null || workflow.requestId === expectedId),
     operationLabel: "syncQueryContainerProjections",
+    signal,
     timeoutMs: 200,
   });
 }
@@ -102,6 +147,27 @@ function scriptedClient(
   return { client, emit };
 }
 
+describe("wasDroppedWhileStarting", () => {
+  const status = (lifecycle: string, ids: ReadonlyArray<number>) =>
+    ({
+      activeForegroundWorkflowIds: ids,
+      activeHttpRequestIds: ids,
+      lifecycle,
+    }) as unknown as EngineWasmSyncStatus;
+
+  test("sees a sign-out that followed the workflow's start", () => {
+    const statuses = [status("active", [4]), status("logged_out", [])];
+    expect(wasDroppedWhileStarting(statuses, 4)).toBe(true);
+    expect(wasDroppedWhileStarting(statuses, null)).toBe(false);
+  });
+
+  test("ignores a signed-out status from before the workflow", () => {
+    // A sign-in starts while signed out, and is then seen in flight.
+    const statuses = [status("logged_out", []), status("logged_out", [4])];
+    expect(wasDroppedWhileStarting(statuses, 4)).toBe(false);
+  });
+});
+
 describe("dispatchAndAwaitWorkflowResult", () => {
   test("takes a cached answer while background sync has a request in flight", async () => {
     const answer = queryResult(9, true);
@@ -124,5 +190,37 @@ describe("dispatchAndAwaitWorkflowResult", () => {
       lastWorkflowResult: queryResult(5, false),
     });
     expect(await Promise.all(waiting)).toEqual(cancelled);
+  });
+
+  test("a caller that gave up takes no result", async () => {
+    const unnamed = { pendingHttpRequestId: null };
+    const { client, emit } = scriptedClient([unnamed, unnamed]);
+    const gaveUp = new AbortController();
+    const first = awaitQuery(client, gaveUp.signal);
+    first.catch(() => undefined);
+    const second = awaitQuery(client);
+    await Bun.sleep(5);
+    // The result arrives before the first caller's rejection is delivered.
+    gaveUp.abort();
+    emit({ lastWorkflowResult: queryResult(5, true) });
+    expect(await second).toEqual(queryResult(5, true));
+    await expect(first).rejects.toThrow("aborted");
+  });
+
+  test("gives one result to one caller, even within a single status", async () => {
+    // Neither start names its workflow, so each caller takes any result.
+    const unnamed = { pendingHttpRequestId: null };
+    const { client, emit } = scriptedClient([unnamed, unnamed]);
+    const taken: QueryResult[] = [];
+    const callers = [awaitQuery(client), awaitQuery(client)].map((caller) =>
+      caller.then((result) => taken.push(result)),
+    );
+    await Bun.sleep(5);
+    emit({ lastWorkflowResult: queryResult(5, true) });
+    await Bun.sleep(5);
+    expect(taken).toEqual([queryResult(5, true)]);
+    emit({ lastWorkflowResult: queryResult(6, true) });
+    await Promise.all(callers);
+    expect(taken).toEqual([queryResult(5, true), queryResult(6, true)]);
   });
 });
