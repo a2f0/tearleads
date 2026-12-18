@@ -49,6 +49,7 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_limit,
     validate_opt_non_empty,
 };
+use crate::read_transaction::ReadTransaction;
 
 const CONTAINER_CRUD_SLICES: &[SliceId] = &[
     SliceId::Explorer,
@@ -129,6 +130,7 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
         request: GetContainerRequest,
     ) -> Result<GetContainerResponse, Self::Error> {
         let id = require_non_empty(&request.id, "id")?;
+        let _read = ReadTransaction::begin(self.host);
         let mut storage = HostStoragePort::new(self.host);
         let found = get_container(&mut storage, id)
             .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
