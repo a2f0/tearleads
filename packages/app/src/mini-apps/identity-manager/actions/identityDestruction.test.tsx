@@ -72,6 +72,12 @@ async function renderDestruction(failure: "sqlite" | "blobs") {
           : {}),
         onSyncError: (listener) => client.onSyncError(listener),
         onSyncStatus: (listener) => client.onSyncStatus(listener),
+        ...(client.onSyncTrace
+          ? {
+              onSyncTrace: (listener) =>
+                client.onSyncTrace?.(listener) ?? (() => {}),
+            }
+          : {}),
         refreshSlice: (slice, params) => client.refreshSlice(slice, params),
         subscribe: (slice, listener, params) =>
           client.subscribe(slice, listener, params),

@@ -248,6 +248,10 @@ export type CoLocatedRustEnginePushEvent =
   | {
       readonly event: "syncError";
       readonly message: string;
+    }
+  | {
+      readonly event: "syncTrace";
+      readonly message: string;
     };
 
 export type CoLocatedRustEngineWorkerMessage =
@@ -274,7 +278,7 @@ export function isCoLocatedRustEnginePushEvent(
   if (event === "syncStatus") {
     return isPlainRecord(prop(data, "status"));
   }
-  if (event === "syncError") {
+  if (event === "syncError" || event === "syncTrace") {
     return typeof prop(data, "message") === "string";
   }
   return false;

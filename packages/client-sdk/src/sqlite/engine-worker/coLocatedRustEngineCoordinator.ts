@@ -28,6 +28,7 @@ import {
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import {
   CoLocatedRustPushEventHub,
+  createCoordinatorWorkerPushHandlers,
   dirtySlicesForRustCommand,
   pickCoLocatedPushHandlers,
 } from "./coLocatedRustPushHub";
@@ -111,13 +112,11 @@ class CoLocatedRustEngineCoordinatorImpl
           this.dispatchEvent({ reason, type: "WORKER_FAILED" });
         }
       },
-      {
-        onHttpMetric: (event) => this.pushHub.emitHttpMetric(event),
-        onInvalidateSlices: (sliceKeys) =>
-          this.broadcastAndEmitInvalidation(sliceKeys),
-        onSyncError: (message) => this.pushHub.emitSyncError(message),
-        onSyncStatus: (status) => this.broadcastAndEmitSyncStatus(status),
-      },
+      createCoordinatorWorkerPushHandlers(
+        this.pushHub,
+        (sliceKeys) => this.broadcastAndEmitInvalidation(sliceKeys),
+        (status) => this.broadcastAndEmitSyncStatus(status),
+      ),
       openTimeoutMs,
     );
     this.crossTab = this.createCrossTabChannel(channelName);

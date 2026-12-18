@@ -92,6 +92,7 @@ export interface EngineClient {
   onHttpMetric?(listener: (event: EngineHttpMetricEvent) => void): () => void;
   onSyncStatus(listener: (status: EngineWasmSyncStatus) => void): () => void;
   onSyncError(listener: (message: string) => void): () => void;
+  onSyncTrace?(listener: (message: string) => void): () => void;
   deleteDatabase?(): Promise<void>;
   close(): Promise<void>;
   terminateNow?(): void;

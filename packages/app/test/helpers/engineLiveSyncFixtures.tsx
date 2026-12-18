@@ -25,6 +25,7 @@ export function makeLiveSyncFixture(options?: {
 }) {
   const dispatched: EngineClientCommand[] = [];
   let emitSyncError: ((message: string) => void) | undefined;
+  let emitSyncTrace: ((message: string) => void) | undefined;
   const loggedErrors: string[] = [];
   let startAttempts = 0;
 
@@ -69,6 +70,12 @@ export function makeLiveSyncFixture(options?: {
         emitSyncError = undefined;
       };
     },
+    onSyncTrace(listener) {
+      emitSyncTrace = listener;
+      return () => {
+        emitSyncTrace = undefined;
+      };
+    },
   };
 
   const signingKeyPair = generateSigningSeedAndKeyPair();
@@ -102,6 +109,7 @@ export function makeLiveSyncFixture(options?: {
     baseInput,
     dispatched,
     emitError: (msg: string) => emitSyncError?.(msg),
+    emitTrace: (msg: string) => emitSyncTrace?.(msg),
     kemKeyPair,
     loggedErrors,
     signingKeyPair,

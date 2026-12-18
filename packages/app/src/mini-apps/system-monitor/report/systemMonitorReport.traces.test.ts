@@ -79,6 +79,7 @@ test("report retains WebSocket lifecycle and resync telemetry while omitting per
     burstLine,
     "WebSocket: ignored unrecognized frames count=5",
     "WebSocket: disconnected reason=closed code=1006 clean=false",
+    "WebSocket: connect failed reason=open-failed",
     `WebSocket: document_update_created document=${docId} container=${containerId} updates=2`,
     "WebSocket: resync_required container=PRIVATE-CONTAINER",
     "PRIVATE: WebSocket: connected containers=12 generation=1",
@@ -91,6 +92,7 @@ test("report retains WebSocket lifecycle and resync telemetry while omitting per
   expect(report).toContain(
     "WebSocket: disconnected reason=closed code=1006 clean=false",
   );
+  expect(report).toContain("WebSocket: connect failed reason=open-failed");
   expect(report).not.toContain(docId);
   expect(report).not.toContain("PRIVATE");
   expect(report).toContain(

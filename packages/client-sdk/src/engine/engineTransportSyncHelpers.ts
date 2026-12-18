@@ -46,6 +46,10 @@ export function createTransportSyncRunner(
         syncNetwork.onSyncStatus?.(status);
         pushHub.emitSyncStatus(status);
       },
+      onSyncTrace: (message) => {
+        syncNetwork.onSyncTrace?.(message);
+        pushHub.emitSyncTrace(message);
+      },
     },
   );
 }
