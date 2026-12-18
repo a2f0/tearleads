@@ -7,11 +7,11 @@ import type {
 } from "app/host/AppHostConfig";
 import {
   INITIAL_NETWORK_PATH_STATE,
+  isCapacitorNetworkConnected,
   type NetworkPathEvent,
   type NetworkPathState,
   transitionNetworkPathState,
 } from "./capacitorHostConnectionState";
-import { isCapacitorNetworkConnected } from "./capacitorNetworkStatus";
 
 /**
  * Reports the native boundaries past which a connection cannot be trusted.
@@ -25,8 +25,12 @@ import { isCapacitorNetworkConnected } from "./capacitorNetworkStatus";
  * bandwidth changes) with an identical `{ connected, connectionType }` payload,
  * so Android deduplicates unchanged paths through
  * {@link transitionNetworkPathState} (trading same-transport AP/VPN refreshes
- * for avoiding continuous reconnect storms). On iOS, `Reachability` only fires
- * on real reachability transitions, so every reachable change refreshes.
+ * for avoiding continuous reconnect storms, and accepting at most one refresh
+ * when cold-start Android internet validation completes). On iOS,
+ * `@capacitor/network`'s `Reachability` observer only fires on reachability
+ * transitions, so every reachable change refreshes. Offline transitions are
+ * ignored on both platforms because the network status source already takes
+ * sync offline.
  */
 export const subscribeCapacitorHostConnection: SubscribeHostConnectionFn = (
   listener,

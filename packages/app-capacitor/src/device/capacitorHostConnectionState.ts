@@ -1,5 +1,16 @@
 import type { ConnectionStatus, ConnectionType } from "@capacitor/network";
-import { isCapacitorNetworkConnected } from "./capacitorNetworkStatus";
+
+// @capacitor/network derives `connected` from NET_CAPABILITY_VALIDATED — Android's
+// active internet-validation probe — so it reports false on networks Android has
+// not validated (captive portals, some VPN / corporate / regional networks) and
+// during the window before validation completes at cold start, even while the
+// device has a working connection. Treat any active network
+// (connectionType !== "none", set from the transport regardless of validation)
+// as connected; a network with no real internet surfaces later as a sync
+// failure rather than a false offline state.
+export function isCapacitorNetworkConnected(status: ConnectionStatus): boolean {
+  return status.connected || status.connectionType !== "none";
+}
 
 export type NetworkPathState =
   | { readonly status: "unknown" }

@@ -26,8 +26,7 @@ const fixture: {
   removed: 0,
 };
 
-function addAppListener(event: "pause" | "resume", listener: () => void) {
-  fixture.listeners[event] = listener;
+function makeHandle() {
   return Promise.resolve({
     remove: () => {
       fixture.removed += 1;
@@ -36,17 +35,22 @@ function addAppListener(event: "pause" | "resume", listener: () => void) {
   });
 }
 
+function addAppListener(event: "pause" | "resume", listener: () => void) {
+  fixture.listeners[event] = listener;
+  return makeHandle();
+}
+
 function addNetworkListener(
   event: "networkStatusChange",
   listener: (status: ConnectionStatus) => void,
 ) {
   fixture.listeners[event] = listener;
-  return Promise.resolve({
-    remove: () => {
-      fixture.removed += 1;
-      return Promise.resolve();
-    },
-  });
+  return makeHandle();
+}
+
+async function flushAsync(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
 }
 
 mock.module("@capacitor/app", () => ({ App: { addListener: addAppListener } }));
@@ -212,11 +216,25 @@ test("transitionNetworkPathState covers every state and event transition", () =>
       name: "online(wifi, validated -> unvalidated) updates without emitting",
     },
     {
+      emitPathChanged: false,
+      event: { connection: WIFI_UNVALIDATED, type: "changed" },
+      expectedState: onlineWifiUnvalidated,
+      from: onlineWifiUnvalidated,
+      name: "online(wifi, unvalidated) deduplicates identical broadcast",
+    },
+    {
       emitPathChanged: true,
       event: { connection: WIFI_VALIDATED, type: "changed" },
       expectedState: onlineWifiValidated,
       from: onlineWifiUnvalidated,
       name: "online(wifi, unvalidated -> validated) emits path-changed",
+    },
+    {
+      emitPathChanged: true,
+      event: { connection: UNKNOWN_CONNECTED, type: "changed" },
+      expectedState: onlineUnknownTransport,
+      from: onlineWifiValidated,
+      name: "online(wifi -> unknown transport) emits path-changed",
     },
     {
       emitPathChanged: true,
@@ -248,7 +266,7 @@ test("reports native pause, resume, and real transport changes on Android", asyn
   const unsubscribe = subscribeCapacitorHostConnection((event) => {
     events.push(event);
   });
-  await Promise.resolve();
+  await flushAsync();
 
   fixture.listeners.pause?.();
   fixture.listeners.resume?.();
@@ -258,7 +276,7 @@ test("reports native pause, resume, and real transport changes on Android", asyn
   unsubscribe();
   fixture.listeners.pause?.();
   fixture.listeners.networkStatusChange?.(WIFI_VALIDATED);
-  await Promise.resolve();
+  await flushAsync();
   expect(events).toHaveLength(3);
   expect(fixture.removed).toBe(3);
 });
@@ -268,7 +286,7 @@ test("ignores repeated Android capability updates on the same path", async () =>
   const unsubscribe = subscribeCapacitorHostConnection((event) => {
     events.push(event);
   });
-  await Promise.resolve();
+  await flushAsync();
 
   fixture.listeners.networkStatusChange?.(WIFI_VALIDATED);
   fixture.listeners.networkStatusChange?.(WIFI_VALIDATED);
@@ -287,7 +305,7 @@ test("ignores offline drops and emits path-changed when connectivity returns", a
   const unsubscribe = subscribeCapacitorHostConnection((event) => {
     events.push(event);
   });
-  await Promise.resolve();
+  await flushAsync();
 
   fixture.listeners.networkStatusChange?.(OFFLINE);
   fixture.listeners.networkStatusChange?.(OFFLINE);
@@ -305,7 +323,7 @@ test("emits path-changed when an unvalidated Android network becomes validated",
   const unsubscribe = subscribeCapacitorHostConnection((event) => {
     events.push(event);
   });
-  await Promise.resolve();
+  await flushAsync();
 
   // Repeated unvalidated Wi-Fi broadcasts stay silent.
   fixture.listeners.networkStatusChange?.(WIFI_UNVALIDATED);
@@ -340,7 +358,7 @@ test("fails open before initial getStatus resolves and ignores stale seed", asyn
 
   // Late initial seed with stale wifi must not overwrite cellular.
   resolveInitialStatus?.(WIFI_VALIDATED);
-  await Promise.resolve();
+  await flushAsync();
 
   // Subsequent identical cellular broadcast stays deduplicated.
   fixture.listeners.networkStatusChange?.(CELLULAR_VALIDATED);
@@ -358,7 +376,7 @@ test("fails open once and deduplicates subsequent repeats when getStatus rejects
   const unsubscribe = subscribeCapacitorHostConnection((event) => {
     events.push(event);
   });
-  await Promise.resolve();
+  await flushAsync();
 
   fixture.listeners.networkStatusChange?.(WIFI_VALIDATED);
   fixture.listeners.networkStatusChange?.(WIFI_VALIDATED);
