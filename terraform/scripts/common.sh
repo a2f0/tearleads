@@ -174,3 +174,21 @@ tier_demo_hostname() {
     *) echo "ERROR: Unknown deployment tier: $1" >&2; return 1 ;;
   esac
 }
+
+# Load production Cloudflare credentials and run a Terraform stack action; keep init output off stdout for `output`.
+run_prod_cloudflare_stack() {
+  local stack_dir="$1" action="$2"
+  shift 2
+  load_secrets_env prod
+  export_tf_state_env
+  validate_cloudflare_env
+  if [[ "$action" == init ]]; then
+    terraform -chdir="$stack_dir" init -input=false -reconfigure "$@"
+    return
+  fi
+  terraform -chdir="$stack_dir" init -input=false -reconfigure >&2
+  case "$action" in
+    plan | apply) set -- -input=false "$@" ;;
+  esac
+  terraform -chdir="$stack_dir" "$action" "$@"
+}

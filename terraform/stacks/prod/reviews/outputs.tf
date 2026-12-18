@@ -7,7 +7,7 @@ output "bucket" {
 }
 
 output "uploader_connection" {
-  description = "Bucket-scoped write credentials for machines uploading review events via agent-tool reviews sync"
+  description = "Bucket-scoped R2 Item Write (read/write/delete) credentials for machines uploading review events via agent-tool reviews sync"
   sensitive   = true
   value = {
     bucket            = module.reviews.connection.bucket

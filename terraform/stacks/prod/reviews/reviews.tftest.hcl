@@ -27,3 +27,14 @@ run "private_reviews_bucket" {
     error_message = "Private reviews stack must expose uploader and reader R2 connections without a public domain."
   }
 }
+
+run "distinct_uploader_and_reader_tokens" {
+  command = apply
+  assert {
+    condition = (
+      output.uploader_connection.access_key_id != output.reader_connection.access_key_id &&
+      output.uploader_connection.secret_access_key != output.reader_connection.secret_access_key
+    )
+    error_message = "Uploader and reader outputs must wire to distinct bucket-scoped tokens."
+  }
+}
