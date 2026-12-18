@@ -12,15 +12,16 @@
  * grouped whatever its type arguments are, and each group is laid out by
  * signature and then by size. Only the order changes: no function body does.
  *
- * Each rewritten name is `<key>\t<original name>`, so symbol reports recover
- * the original with {@link stripFunctionOrderKey}. The shipped module carries
- * no name section either way.
+ * Each rewritten name is `<key>\t<original name>`, so a symbol report puts the
+ * original names back with {@link restoreFunctionNames}. The shipped module
+ * carries no name section either way.
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { demangleSymbolName } from "./rustSymbolDemangle";
 import {
   BinaryReader,
+  encodeVarUint32,
   parseCodeBodySizes,
   parseImportFunctionCount,
   WASM_MAGIC,
@@ -29,10 +30,10 @@ import {
 /** Separates a sort key from the original name. No Rust symbol contains it. */
 const ORDER_KEY_SEPARATOR = "\t";
 const NAME_SUBSECTION_FUNCTIONS = 1;
-const TRAIT_IMPL = /^<(.*) as ([^>]*)>::(.*)$/;
+const TRAIT_IMPL = /^<(.*) as (.*?)>::(.*)$/;
 
 /** Returns the name a function had before its sort key was prepended. */
-export function stripFunctionOrderKey(name: string): string {
+function stripFunctionOrderKey(name: string): string {
   const separator = name.lastIndexOf(ORDER_KEY_SEPARATOR);
   return separator < 0 ? name : name.slice(separator + 1);
 }
@@ -62,18 +63,6 @@ export function functionOrderKey(
 ): string {
   const group = functionOrderGroup(demangleSymbolName(rawName));
   return `${group}|${padded(typeIndex)}|${padded(bodyBytes)}`;
-}
-
-export function encodeVarUint32(value: number): number[] {
-  const out: number[] = [];
-  let remaining = value >>> 0;
-  do {
-    let byte = remaining & 0x7f;
-    remaining >>>= 7;
-    if (remaining !== 0) byte |= 0x80;
-    out.push(byte);
-  } while (remaining !== 0);
-  return out;
 }
 
 function concat(parts: readonly Uint8Array[]): Uint8Array {
@@ -132,58 +121,55 @@ function readTypeIndices(
   return indices;
 }
 
-interface DefinedFunctions {
-  readonly importedFunctions: number;
-  readonly typeIndices: readonly number[];
-  readonly bodySizes: readonly number[];
+/** Maps a function's index and current name to its new name. */
+type RenameFunction = (index: number, name: string) => string;
+
+interface Renamed {
+  readonly bytes: Uint8Array;
+  /** How many function names changed. */
+  readonly changed: number;
 }
 
-function rewriteFunctionNames(
+function renameFunctions(
   bytes: Uint8Array,
   start: number,
   end: number,
-  functions: DefinedFunctions,
-): Uint8Array {
+  rename: RenameFunction,
+): Renamed {
   const reader = new BinaryReader(bytes, start, end);
   const encoder = new TextEncoder();
   const count = reader.readVarUint32();
   const parts: Uint8Array[] = [new Uint8Array(encodeVarUint32(count))];
+  let changed = 0;
   for (let i = 0; i < count; i += 1) {
     const index = reader.readVarUint32();
-    const rawName = reader.readString();
-    const local = index - functions.importedFunctions;
-    const name =
-      local < 0
-        ? rawName
-        : `${functionOrderKey(
-            rawName,
-            functions.typeIndices[local] ?? 0,
-            functions.bodySizes[local] ?? 0,
-          )}${ORDER_KEY_SEPARATOR}${rawName}`;
+    const name = reader.readString();
+    const renamed = rename(index, name);
+    if (renamed !== name) changed += 1;
     parts.push(
       new Uint8Array(encodeVarUint32(index)),
-      ...withLength(encoder.encode(name)),
+      ...withLength(encoder.encode(renamed)),
     );
   }
-  return concat(parts);
+  return { bytes: concat(parts), changed };
 }
 
 /**
  * Rewrites the payload of a `name` custom section, or returns `null` when the
- * custom section is not the name section or names no functions.
+ * custom section is not the name section or has no function names.
  */
-function rewriteNameSection(
+function renameInNameSection(
   bytes: Uint8Array,
   section: WasmSection,
-  functions: DefinedFunctions,
-): Uint8Array | null {
+  rename: RenameFunction,
+): Renamed | null {
   const reader = new BinaryReader(bytes, section.payloadStart, section.end);
   const customNameStart = reader.position;
   if (reader.readString() !== "name") return null;
   const parts: Uint8Array[] = [
     bytes.subarray(customNameStart, reader.position),
   ];
-  let rewritten = false;
+  let changed: number | null = null;
   while (reader.remaining > 0) {
     const subsectionStart = reader.position;
     const id = reader.readByte();
@@ -194,20 +180,41 @@ function rewriteNameSection(
       parts.push(bytes.subarray(subsectionStart, reader.position));
       continue;
     }
-    rewritten = true;
-    parts.push(
-      new Uint8Array([id]),
-      ...withLength(
-        rewriteFunctionNames(bytes, payloadStart, reader.position, functions),
-      ),
+    const renamed = renameFunctions(
+      bytes,
+      payloadStart,
+      reader.position,
+      rename,
     );
+    changed = (changed ?? 0) + renamed.changed;
+    parts.push(new Uint8Array([id]), ...withLength(renamed.bytes));
   }
-  return rewritten ? concat(parts) : null;
+  return changed === null ? null : { bytes: concat(parts), changed };
+}
+
+/** Returns a copy of `bytes` with every function name passed through `rename`. */
+function renameAllFunctions(
+  bytes: Uint8Array,
+  rename: RenameFunction,
+): Renamed {
+  const parts: Uint8Array[] = [bytes.subarray(0, WASM_MAGIC.length)];
+  let changed = 0;
+  for (const section of readSections(bytes)) {
+    const renamed =
+      section.id === 0 ? renameInNameSection(bytes, section, rename) : null;
+    if (renamed === null) {
+      parts.push(bytes.subarray(section.start, section.end));
+      continue;
+    }
+    changed += renamed.changed;
+    parts.push(new Uint8Array([0]), ...withLength(renamed.bytes));
+  }
+  return { bytes: concat(parts), changed };
 }
 
 /**
  * Returns a copy of `bytes` whose defined functions are named by sort key.
- * Throws when the module names no functions, because the layout would then
+ * Throws when the module names none of them, because the layout would then
  * silently fall back to an arbitrary order.
  */
 export function rewriteFunctionNamesForOrdering(bytes: Uint8Array): Uint8Array {
@@ -215,38 +222,44 @@ export function rewriteFunctionNamesForOrdering(bytes: Uint8Array): Uint8Array {
   const find = (id: number) => sections.find((section) => section.id === id);
   const importSection = find(2);
   const codeSection = find(10);
-  const functions: DefinedFunctions = {
-    importedFunctions: importSection
-      ? parseImportFunctionCount(
-          bytes,
-          importSection.payloadStart,
-          importSection.end,
-        )
-      : 0,
-    typeIndices: readTypeIndices(bytes, find(3)),
-    bodySizes: codeSection
-      ? parseCodeBodySizes(bytes, codeSection.payloadStart, codeSection.end)
-      : [],
-  };
+  const importedFunctions = importSection
+    ? parseImportFunctionCount(
+        bytes,
+        importSection.payloadStart,
+        importSection.end,
+      )
+    : 0;
+  const typeIndices = readTypeIndices(bytes, find(3));
+  const bodySizes = codeSection
+    ? parseCodeBodySizes(bytes, codeSection.payloadStart, codeSection.end)
+    : [];
 
-  const parts: Uint8Array[] = [bytes.subarray(0, WASM_MAGIC.length)];
-  let rewritten = false;
-  for (const section of sections) {
-    const payload =
-      section.id === 0 ? rewriteNameSection(bytes, section, functions) : null;
-    if (payload === null) {
-      parts.push(bytes.subarray(section.start, section.end));
-      continue;
-    }
-    rewritten = true;
-    parts.push(new Uint8Array([0]), ...withLength(payload));
-  }
-  if (!rewritten) {
+  const renamed = renameAllFunctions(bytes, (index, name) => {
+    const local = index - importedFunctions;
+    if (local < 0) return name;
+    const key = functionOrderKey(
+      name,
+      typeIndices[local] ?? 0,
+      bodySizes[local] ?? 0,
+    );
+    return `${key}${ORDER_KEY_SEPARATOR}${name}`;
+  });
+  if (renamed.changed === 0) {
     throw new Error(
-      "WASM module has no function names; build it with its name section to order its functions",
+      "WASM module names none of its functions; build it with its name section to order them",
     );
   }
-  return concat(parts);
+  return renamed.bytes;
+}
+
+/**
+ * Returns a copy of `bytes` whose functions have the names they had before
+ * {@link rewriteFunctionNamesForOrdering}, for tools that read symbols.
+ */
+export function restoreFunctionNames(bytes: Uint8Array): Uint8Array {
+  return renameAllFunctions(bytes, (_index, name) =>
+    stripFunctionOrderKey(name),
+  ).bytes;
 }
 
 function main(args: readonly string[]) {

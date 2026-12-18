@@ -8,7 +8,10 @@ import {
   type WasmSizeDiff,
   type WasmSizeReport,
 } from "./wasmBinaryInspect";
-import { rewriteFunctionNamesForOrdering } from "./wasmFunctionOrder";
+import {
+  restoreFunctionNames,
+  rewriteFunctionNamesForOrdering,
+} from "./wasmFunctionOrder";
 import {
   type ProfileWasmCliOptions,
   parseProfileWasmArgs,
@@ -105,7 +108,7 @@ async function buildSymbolizedWasm(
   const symbolizedPath = join(workDir, `${stem}.named.wasm`);
   let optimizerInput = rawWasm;
   if (target.ordersFunctions) {
-    // Match buildEngineWasm.sh; inspectWasmBinary reads the original names back.
+    // Match buildEngineWasm.sh; the original names are put back below.
     optimizerInput = join(workDir, `${stem}.ordered.wasm`);
     await writeFile(
       optimizerInput,
@@ -133,6 +136,12 @@ async function buildSymbolizedWasm(
     ],
     PKG_ROOT,
   );
+  if (target.ordersFunctions) {
+    await writeFile(
+      symbolizedPath,
+      restoreFunctionNames(new Uint8Array(await readFile(symbolizedPath))),
+    );
+  }
   const strippedPath = join(workDir, `${stem}.stripped.wasm`);
   runOrThrow(
     "wasm-opt",

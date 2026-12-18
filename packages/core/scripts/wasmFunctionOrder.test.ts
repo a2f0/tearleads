@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import { inspectWasmBinary } from "./wasmBinaryInspect";
 import {
-  encodeVarUint32,
   functionOrderGroup,
   functionOrderKey,
+  restoreFunctionNames,
   rewriteFunctionNamesForOrdering,
-  stripFunctionOrderKey,
 } from "./wasmFunctionOrder";
 import {
   BinaryReader,
+  encodeVarUint32,
   parseFunctionNameSubsection,
   WASM_MAGIC,
 } from "./wasmSectionReader";
@@ -93,6 +93,17 @@ describe("functionOrderGroup", () => {
         "<tearleads_proto::v1::Beta as prost::message::Message>::merge_field",
       ),
     ).toBe("prost::message::Message::merge_field");
+  });
+
+  it("groups implementations of a trait that has type arguments", () => {
+    expect(functionOrderGroup("<Foo as core::convert::From<Bar>>::from")).toBe(
+      "core::convert::From<Bar>::from",
+    );
+    expect(
+      functionOrderGroup(
+        "<<Foo as Trait>::run::{{closure#0}} as core::ops::function::FnOnce>::call_once",
+      ),
+    ).toBe("core::ops::function::FnOnce::call_once");
   });
 
   it("keeps inherent methods and free functions beside their module", () => {
@@ -180,16 +191,13 @@ describe("rewriteFunctionNamesForOrdering", () => {
     );
   });
 
-  it("lets symbol reports read the original names back", () => {
-    const before = inspectWasmBinary(input, { topFunctions: 10 });
-    const after = inspectWasmBinary(output, { topFunctions: 10 });
-    expect(before.topFunctions.map((entry) => entry.name)).toContain(
+  it("lets symbol reports read the original names", () => {
+    const report = inspectWasmBinary(restoreFunctionNames(output), {
+      topFunctions: 10,
+    });
+    expect(report.topFunctions.map((entry) => entry.name)).toContain(
       "<tearleads_proto::v1::Beta as prost::message::Message>::merge_field",
     );
-    expect(
-      after.topFunctions.map((entry) => [entry.index, entry.name]),
-    ).toEqual(before.topFunctions.map((entry) => [entry.index, entry.name]));
-    expect(after.crateGroups).toEqual(before.crateGroups);
   });
 
   it("keeps the other name subsections", () => {
@@ -206,7 +214,15 @@ describe("rewriteFunctionNamesForOrdering", () => {
       rewriteFunctionNamesForOrdering(
         buildWasm([SMALL_BODY], section(0, [...text("producers"), 0])),
       ),
-    ).toThrow(/no function names/);
+    ).toThrow(/names none of its functions/);
+  });
+
+  it("refuses a module that names only imported functions", () => {
+    expect(() =>
+      rewriteFunctionNamesForOrdering(
+        buildWasm([SMALL_BODY], nameSection(new Map([[0, "log"]]))),
+      ),
+    ).toThrow(/names none of its functions/);
   });
 
   it("refuses input that is not a WebAssembly binary", () => {
@@ -216,13 +232,21 @@ describe("rewriteFunctionNamesForOrdering", () => {
   });
 });
 
-describe("stripFunctionOrderKey", () => {
-  it("returns names without a key unchanged", () => {
-    expect(stripFunctionOrderKey("tearleads_engine_alloc")).toBe(
-      "tearleads_engine_alloc",
-    );
-    expect(stripFunctionOrderKey(`a|1|2\t${MERGE_FIELD_A}`)).toBe(
-      MERGE_FIELD_A,
-    );
+describe("restoreFunctionNames", () => {
+  const names = new Map([
+    [0, "log"],
+    [1, MERGE_FIELD_A],
+    [2, "tearleads_engine_alloc"],
+  ]);
+  const input = buildWasm([SMALL_BODY, LARGE_BODY], nameSection(names));
+
+  it("undoes the rewrite byte for byte", () => {
+    expect(
+      restoreFunctionNames(rewriteFunctionNamesForOrdering(input)),
+    ).toEqual(input);
+  });
+
+  it("leaves a module without keys unchanged", () => {
+    expect(restoreFunctionNames(input)).toEqual(input);
   });
 });

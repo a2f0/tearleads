@@ -7,23 +7,12 @@ import {
   diffWasmSizeReports,
   inspectWasmBinary,
 } from "./wasmBinaryInspect";
+import { encodeVarUint32 } from "./wasmSectionReader";
 import { parseProfileWasmArgs } from "./wasmSizeCliArgs";
 import {
   formatWasmSizeTextReport,
   parseWasmBaselineReport,
 } from "./wasmSizeReportFormat";
-
-function encodeVarUint32(value: number): number[] {
-  const out: number[] = [];
-  let remaining = value >>> 0;
-  do {
-    let byte = remaining & 0x7f;
-    remaining >>>= 7;
-    if (remaining !== 0) byte |= 0x80;
-    out.push(byte);
-  } while (remaining !== 0);
-  return out;
-}
 
 function encodeString(value: string): number[] {
   const bytes = Array.from(new TextEncoder().encode(value));

@@ -3,7 +3,6 @@
  * section parser for `@tearleads/core` WASM size attribution and diffs.
  */
 import { classifyCrateGroup, demangleSymbolName } from "./rustSymbolDemangle";
-import { stripFunctionOrderKey } from "./wasmFunctionOrder";
 import {
   BinaryReader,
   parseCodeBodySizes,
@@ -246,7 +245,7 @@ export function inspectWasmBinary(
         parsed.functionNames.get(globalIndex) ??
         parsed.exportNames.get(globalIndex) ??
         `func[${globalIndex}]`;
-      const name = demangleSymbolName(stripFunctionOrderKey(rawName));
+      const name = demangleSymbolName(rawName);
       return {
         index: globalIndex,
         name,
