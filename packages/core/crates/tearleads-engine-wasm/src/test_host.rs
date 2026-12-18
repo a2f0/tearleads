@@ -157,19 +157,44 @@ pub(crate) fn call_cmd(
     }
 }
 
+/// A host that can fail the statements matching a needle, records every
+/// statement it is asked to run, and says whether its SQLite locks per
+/// statement.
 pub(crate) struct FaultySqlHost {
     pub(crate) inner: NativeCallbackHost,
     pub(crate) fail_matching: Cell<Option<&'static str>>,
+    pub(crate) statements: RefCell<Vec<String>>,
+    pub(crate) locks_per_statement: Cell<bool>,
+}
+
+impl FaultySqlHost {
+    pub(crate) fn open_memory() -> Result<Self, Box<dyn std::error::Error>> {
+        Ok(Self {
+            inner: NativeCallbackHost::open_memory()?,
+            fail_matching: Cell::new(None),
+            statements: RefCell::new(Vec::new()),
+            locks_per_statement: Cell::new(false),
+        })
+    }
 }
 
 impl EngineHostCallbacks for FaultySqlHost {
     fn sql_exec(&self, request: &[u8]) -> Vec<u8> {
-        if let Some(needle) = self.fail_matching.get()
-            && decode_sql_request(request).is_ok_and(|query| query.sql.contains(needle))
-        {
-            return encode_sql_error_response(&PortError::Io("injected sql fault".to_owned()));
+        if let Ok(query) = decode_sql_request(request) {
+            let failing = self
+                .fail_matching
+                .get()
+                .is_some_and(|needle| query.sql.contains(needle));
+            self.statements.borrow_mut().push(query.sql);
+            if failing {
+                return encode_sql_error_response(&PortError::Io("injected sql fault".to_owned()));
+            }
         }
         self.inner.sql_exec(request)
+    }
+
+    fn locks_per_statement(&self) -> bool {
+        self.locks_per_statement.get()
     }
 
     fn blob_op(&self, request: &[u8]) -> Vec<u8> {

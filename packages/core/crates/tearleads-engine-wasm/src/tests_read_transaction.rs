@@ -1,8 +1,6 @@
 //! Read commands on a host whose SQLite locks per statement: one transaction
 //! around each command, the same answers, and no transaction left open.
 
-use std::cell::{Cell, RefCell};
-
 use tearleads_client::ports::{PortError, SqlQuery, StoragePort as _};
 use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1::{
@@ -11,11 +9,9 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
 
-use crate::host_bridge::EngineHostCallbacks;
 use crate::proto_dispatch::dispatch_engine_proto_with_state;
 use crate::session_state::WasmEngineState;
-use crate::sql_codec_host::{decode_sql_request, encode_sql_error_response};
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::FaultySqlHost;
 
 type TestRes<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -23,49 +19,8 @@ const CONTAINERS: &str = "tearleads.engine.v1.EngineContainerService";
 const DOCUMENTS: &str = "tearleads.engine.v1.EngineDocumentService";
 const QUERIES: &str = "tearleads.engine.v1.EngineQueryService";
 
-/// A host that records each statement, can fail one, and says whether its
-/// SQLite locks per statement.
-struct RecordingHost {
-    inner: NativeCallbackHost,
-    locks_per_statement: Cell<bool>,
-    statements: RefCell<Vec<String>>,
-    fail_matching: Cell<Option<&'static str>>,
-}
-
-impl EngineHostCallbacks for RecordingHost {
-    fn sql_exec(&self, request: &[u8]) -> Vec<u8> {
-        if let Ok(query) = decode_sql_request(request) {
-            let failing = self
-                .fail_matching
-                .get()
-                .is_some_and(|needle| query.sql.contains(needle));
-            self.statements.borrow_mut().push(query.sql);
-            if failing {
-                return encode_sql_error_response(&PortError::Io("injected sql fault".to_owned()));
-            }
-        }
-        self.inner.sql_exec(request)
-    }
-
-    fn blob_op(&self, request: &[u8]) -> Vec<u8> {
-        self.inner.blob_op(request)
-    }
-
-    fn now_ms(&self) -> u64 {
-        self.inner.now_ms()
-    }
-
-    fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
-        self.inner.fill_random(dst)
-    }
-
-    fn locks_per_statement(&self) -> bool {
-        self.locks_per_statement.get()
-    }
-}
-
 struct Harness {
-    host: RecordingHost,
+    host: FaultySqlHost,
     state: WasmEngineState,
 }
 
@@ -73,12 +28,7 @@ impl Harness {
     /// A migrated database holding one container and three notes.
     fn seeded() -> TestRes<Self> {
         let mut h = Self {
-            host: RecordingHost {
-                inner: NativeCallbackHost::open_memory()?,
-                locks_per_statement: Cell::new(false),
-                statements: RefCell::new(Vec::new()),
-                fail_matching: Cell::new(None),
-            },
+            host: FaultySqlHost::open_memory()?,
             state: WasmEngineState::new(),
         };
         h.ok(

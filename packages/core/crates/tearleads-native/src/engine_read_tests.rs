@@ -13,9 +13,10 @@ use tearleads_proto::engine::v1::{
 
 use super::engine_proto_tests::call_native_proto_ok;
 use super::{
-    call_proto, open_persistent_handle, read_text_doc, save_text_doc, temp_dir, upsert_container,
+    call_proto, open_memory_handle, open_persistent_handle, read_text_doc, save_text_doc, temp_dir,
+    upsert_container,
 };
-use crate::{tearleads_native_engine_close, tearleads_native_engine_open_memory};
+use crate::tearleads_native_engine_close;
 
 /// What the read commands show, without the timestamps a run stamps.
 #[derive(Debug, PartialEq, Eq)]
@@ -89,13 +90,7 @@ fn read_view(handle: u64) -> ReadView {
 #[test]
 #[allow(unsafe_code)]
 fn file_backed_reads_match_memory_and_leave_no_transaction_open() {
-    let mut memory = 0_u64;
-    let mut err_ptr = 0_u64;
-    let mut err_len = 0_u64;
-    let rc = unsafe {
-        tearleads_native_engine_open_memory(&raw mut memory, &raw mut err_ptr, &raw mut err_len)
-    };
-    assert_eq!(rc, 0);
+    let memory = open_memory_handle();
     seed(memory);
     let expected = read_view(memory);
     assert_eq!(expected.listed, ["rdoc-0", "rdoc-1", "rdoc-2"]);

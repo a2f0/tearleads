@@ -64,6 +64,19 @@ fn temp_dir(prefix: &str) -> PathBuf {
 }
 
 #[allow(unsafe_code)]
+fn open_memory_handle() -> u64 {
+    let mut handle = 0_u64;
+    let mut err_ptr = 0_u64;
+    let mut err_len = 0_u64;
+    let rc = unsafe {
+        tearleads_native_engine_open_memory(&raw mut handle, &raw mut err_ptr, &raw mut err_len)
+    };
+    assert_eq!(rc, 0);
+    assert_ne!(handle, 0);
+    handle
+}
+
+#[allow(unsafe_code)]
 fn open_persistent_handle(db_str: &str, key: &[u8; 32], blob_str: &str) -> u64 {
     let mut handle = 0_u64;
     let mut err_ptr = 0_u64;
@@ -140,14 +153,7 @@ fn read_text_doc(handle: u64, local_id: &str) -> String {
 #[test]
 #[allow(unsafe_code)]
 fn native_engine_memory_round_trip_and_close_guard() {
-    let mut handle = 0_u64;
-    let mut err_ptr = 0_u64;
-    let mut err_len = 0_u64;
-    let rc = unsafe {
-        tearleads_native_engine_open_memory(&raw mut handle, &raw mut err_ptr, &raw mut err_len)
-    };
-    assert_eq!(rc, 0);
-    assert_ne!(handle, 0);
+    let handle = open_memory_handle();
 
     let ver: GetVersionResponse = call_proto(
         handle,
@@ -271,17 +277,8 @@ fn native_engine_persistent_encrypts_sqlite_and_disk_blobs_across_reopen() {
     let _ = fs::remove_dir_all(&root);
 }
 
-#[allow(unsafe_code)]
 fn open_seeded_memory_handle(blob_key: &[u8; 32]) -> u64 {
-    let mut handle = 0_u64;
-    let mut err_ptr = 0_u64;
-    let mut err_len = 0_u64;
-    assert_eq!(
-        unsafe {
-            tearleads_native_engine_open_memory(&raw mut handle, &raw mut err_ptr, &raw mut err_len)
-        },
-        0
-    );
+    let handle = open_memory_handle();
     let _ = call_native_proto_ok(
         handle,
         "tearleads.engine.v1.EngineSystemService/MigrateSchema",

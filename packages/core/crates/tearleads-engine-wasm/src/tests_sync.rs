@@ -1,5 +1,3 @@
-use std::cell::Cell;
-
 use serde_json::{Value, json};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
@@ -282,10 +280,7 @@ fn step_driven_sync_drives_ws_ticket_paginated_crawl_ack_reconnect_and_logout()
 
 fn setup_faulty_sync_host() -> Result<(FaultySqlHost, WasmEngineState), Box<dyn std::error::Error>>
 {
-    let host = FaultySqlHost {
-        inner: NativeCallbackHost::open_memory()?,
-        fail_matching: Cell::new(None),
-    };
+    let host = FaultySqlHost::open_memory()?;
     let mut state = WasmEngineState::new();
     let _ = call_stateful(&host, &mut state, "migrateSchema", &json!({}))?;
     let _ = call_stateful(
