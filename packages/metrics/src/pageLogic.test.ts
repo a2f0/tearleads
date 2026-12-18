@@ -155,11 +155,21 @@ describe("pageLogic state machine & pure helpers", () => {
   });
 
   test("resolves section and checkpoint hash routes and filter summaries", () => {
+    expect(resolveHashRoute("#epochs", ["e4/000-baseline"])).toEqual({
+      section: "epochs",
+      checkpointKey: null,
+    });
+    expect(resolveHashRoute("#core", ["e4/000-baseline"])).toEqual({
+      section: "core",
+    });
     expect(resolveHashRoute("#codebase", ["e4/000-baseline"])).toEqual({
       section: "codebase",
     });
     expect(resolveHashRoute("#api", ["e4/000-baseline"])).toEqual({
       section: "api",
+    });
+    expect(resolveHashRoute("#reviews", ["e4/000-baseline"])).toEqual({
+      section: "reviews",
     });
     expect(resolveHashRoute("#e4/000-baseline", ["e4/000-baseline"])).toEqual({
       section: "epochs",
@@ -195,6 +205,12 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(runtime.formatShortIsoDate("2026-12-01")).toBe("Dec 1, 2026");
     expect(runtime.resolveHashRoute("#codebase", [])).toEqual({
       section: "codebase",
+    });
+    expect(runtime.resolveHashRoute("#core", [])).toEqual({
+      section: "core",
+    });
+    expect(runtime.resolveHashRoute("#reviews", [])).toEqual({
+      section: "reviews",
     });
     expect(
       runtime.largestDaysChart(

@@ -258,15 +258,22 @@ function codebaseFilterAndHashWiring(): string {
   const openHash = () => {
     const route = resolveHashRoute(location.hash, checkpointKeys);
     if (!route) return;
-    if (route.section === "codebase" || route.section === "api") {
-      document.getElementById("tab-" + route.section).checked = true;
+    if (route.section !== "epochs") {
+      const tab = document.getElementById("tab-" + route.section);
+      if (tab) tab.checked = true;
       return;
     }
-    document.getElementById("tab-epochs").checked = true;
+    const epochsTab = document.getElementById("tab-epochs");
+    if (epochsTab) epochsTab.checked = true;
     if (route.checkpointKey) selectCheckpoint(route.checkpointKey);
   };
   for (const radio of document.querySelectorAll(".tab-radio, .scope-radio")) {
-    radio.addEventListener("change", () => dispatchTip({ type: "dismiss" }));
+    radio.addEventListener("change", () => {
+      dispatchTip({ type: "dismiss" });
+      if (radio.classList.contains("tab-radio") && radio.checked && radio.id.startsWith("tab-")) {
+        history.replaceState(null, "", "#" + radio.id.slice(4));
+      }
+    });
   }
   addEventListener("hashchange", openHash);
   openHash();`;
