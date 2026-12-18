@@ -39,6 +39,7 @@ use crate::proto_documents_mutations::{
     handle_purge_document, handle_relink_document, handle_restore_document_content,
     handle_save_document,
 };
+use crate::read_transaction::ReadTransaction;
 
 const DELETE_DOCUMENT_SLICES: &[SliceId] = &[
     SliceId::Explorer,
@@ -75,8 +76,10 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         request: ReadDocumentRequest,
     ) -> Result<ReadDocumentResponse, Self::Error> {
         let local_id = require_non_empty(&request.local_id, "localId")?;
+        let read = ReadTransaction::begin(self.host);
         let out =
             read_document_core(self.host, local_id).map_err(EngineProtoError::from_cmd_err)?;
+        drop(read);
         let fields = out
             .fields
             .into_iter()
@@ -128,6 +131,7 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         request: ListDocumentsRequest,
     ) -> Result<ListDocumentsResponse, Self::Error> {
         let container_id = require_non_empty(&request.container_id, "containerId")?;
+        let _read = ReadTransaction::begin(self.host);
         let mut storage = HostStoragePort::new(self.host);
         let docs = list_document_projections_in_container(&mut storage, container_id)
             .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;

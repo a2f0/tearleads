@@ -122,6 +122,7 @@ mod proto_sync_helpers;
 mod proto_sync_status;
 mod proto_system;
 mod proto_vfs;
+mod read_transaction;
 mod remote_operations;
 mod remote_secrets;
 mod remote_tape;
@@ -247,6 +248,8 @@ mod tests_query_edge_cases;
 mod tests_query_ops;
 #[cfg(test)]
 mod tests_query_ops_extra;
+#[cfg(test)]
+mod tests_read_transaction;
 #[cfg(test)]
 mod tests_remote;
 #[cfg(test)]

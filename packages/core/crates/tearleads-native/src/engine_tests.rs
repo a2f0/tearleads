@@ -25,6 +25,8 @@ use crate::{
 
 #[path = "engine_proto_tests.rs"]
 mod engine_proto_tests;
+#[path = "engine_read_tests.rs"]
+mod engine_read_tests;
 
 use engine_proto_tests::call_native_proto_ok;
 
