@@ -64,4 +64,12 @@ export const METADATA_LISTING_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "liveness", name: "Converges" },
     why: "An edit whose hint was lost while disconnected or closed is found only by the re-list that follows an acknowledged connection.",
   },
+  {
+    id: "metadata-listing-reads-clean-empty-metadata",
+    module: METADATA_LISTING_MODULE,
+    config: METADATA_LISTING_CONFIG,
+    constants: { SkipCleanEmptyMetadata: "FALSE" },
+    expect: { kind: "invariant", name: "CleanEmptySkipsRead" },
+    why: "Re-enqueuing metadata sync on an already-hydrated empty container (remoteVer = 0) because committed_version is unset owes a redundant read on every listing touch.",
+  },
 ];

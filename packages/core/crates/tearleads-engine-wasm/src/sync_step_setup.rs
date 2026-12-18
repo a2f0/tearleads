@@ -12,7 +12,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
-use crate::sync_effects::{EffectWebSocketPort, StepHttpPort};
+use crate::sync_effects::{CancelledLiveSync, EffectWebSocketPort, StepHttpPort};
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
@@ -27,12 +27,27 @@ impl WasmSyncRuntime {
         let cold_start = self.executor.is_none();
         // Cancel any mid-pass live sync op so it restarts cleanly under the new
         // executor instead of mixing cached KEKs/rejected bindings across swaps.
-        if let Some((is_att, local_id, document_id)) = self.driver.cancel_inflight_live_sync() {
-            if is_att {
+        match self.driver.cancel_inflight_live_sync() {
+            Some(CancelledLiveSync::Attachment {
+                local_id,
+                document_id,
+            }) => {
                 self.engine.request_attachment_sync(local_id, document_id);
-            } else {
+            }
+            Some(CancelledLiveSync::MetadataDocument {
+                container_id,
+                document_id,
+            }) => {
+                self.engine
+                    .request_metadata_document_sync(container_id, document_id);
+            }
+            Some(CancelledLiveSync::Document {
+                local_id,
+                document_id,
+            }) => {
                 self.engine.request_document_sync(local_id, document_id);
             }
+            None => {}
         }
         if let Some(prev) = self.executor.as_ref() {
             executor.carry_over_caches_from(prev);

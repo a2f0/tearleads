@@ -29,15 +29,14 @@ impl WasmSyncRuntime {
             if let Ok(Some(ctr)) =
                 tearleads_client::repos::containers::get_container(&mut storage, cid)
                 && let Some(meta_id) = ctr.metadata_document_id
-                && (ctr.display_name.is_none()
-                    || tearleads_client::repos::documents::get_document(
-                        &mut storage,
-                        tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
-                        cid,
-                    )
-                    .ok()
-                    .flatten()
-                    .is_none_or(|d| d.committed_version.is_none()))
+                && tearleads_client::repos::documents::get_document(
+                    &mut storage,
+                    tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
+                    cid,
+                )
+                .ok()
+                .flatten()
+                .is_none_or(|d| d.snapshot_end_version.is_empty())
             {
                 self.engine
                     .request_metadata_document_sync(cid.clone(), meta_id);

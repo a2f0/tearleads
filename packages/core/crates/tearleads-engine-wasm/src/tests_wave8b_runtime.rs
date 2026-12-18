@@ -40,7 +40,7 @@ fn call_raw(
     serde_json::from_slice(&dispatch_engine_command_with_state(host, state, &req)).unwrap()
 }
 
-fn seed_container(host: &NativeCallbackHost, cid: &str, parent: Option<&str>) {
+pub(crate) fn seed_container(host: &NativeCallbackHost, cid: &str, parent: Option<&str>) {
     upsert_container(
         &mut HostStoragePort::new(host),
         &ContainerRecord {
@@ -62,7 +62,7 @@ fn seed_container(host: &NativeCallbackHost, cid: &str, parent: Option<&str>) {
     .unwrap();
 }
 
-fn seed_doc_row(host: &NativeCallbackHost, local_id: &str, doc_id: &str, snap_vv: &str) {
+pub(crate) fn seed_doc_row(host: &NativeCallbackHost, local_id: &str, doc_id: &str, snap_vv: &str) {
     let _ = upsert_document(
         &mut HostStoragePort::new(host),
         &DocumentRecord {
@@ -88,7 +88,7 @@ fn seed_doc_row(host: &NativeCallbackHost, local_id: &str, doc_id: &str, snap_vv
     .unwrap();
 }
 
-fn init_authed_sync(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+pub(crate) fn init_authed_sync(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     let now_ms = host.now_ms();
     let _ = call_ok(host, state, "migrateSchema", &json!({}));
     let _ = call_ok(
@@ -126,7 +126,26 @@ fn init_authed_sync(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     );
 }
 
-fn acknowledge_ws(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
+pub(crate) fn send_known_containers_ack(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    send_text: &str,
+) -> Value {
+    let decl: Value = serde_json::from_str(send_text).unwrap();
+    let ack = json!({
+        "type": "known_containers_ack",
+        "declarationId": decl["declarationId"],
+        "containerIds": decl["containerIds"],
+    });
+    call_ok(
+        host,
+        state,
+        "syncOnWsFrame",
+        &json!({ "text": serde_json::to_string(&ack).unwrap() }),
+    )
+}
+
+pub(crate) fn acknowledge_ws(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
     let find_ws = |v: &Value| {
         v["effects"]
             .as_array()
@@ -179,18 +198,7 @@ fn acknowledge_ws(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Val
         );
         find_ws(&done).unwrap_or_else(|| panic!("no sendWebSocket: done={done} open={open}"))
     };
-    let decl: Value = serde_json::from_str(&send_text).unwrap();
-    let ack = json!({
-        "type": "known_containers_ack",
-        "declarationId": decl["declarationId"],
-        "containerIds": decl["containerIds"],
-    });
-    call_ok(
-        host,
-        state,
-        "syncOnWsFrame",
-        &json!({ "text": serde_json::to_string(&ack).unwrap() }),
-    )
+    send_known_containers_ack(host, state, &send_text)
 }
 
 #[test]

@@ -166,6 +166,7 @@ builds on those rules for the policy that every remote workflow declares:
 | `local_answer_needs_no_slot`, `read_request_follows_slot_rules` | A read waits only once it has a request, and then by the slot rules |
 | `exclusive_workflow_runs_alone` | A workflow that replays its requests goes on, even for its first step, only while nothing else is in flight |
 | `signed_out_workflow_never_waits_for_session` | Work that sends no session never waits for one to be renewed |
+| `non_foreground_count_positive_iff`, `background_implies_non_foreground_count_positive`, `foreground_only_zero_non_foreground_count` | `active_http_request_ids.len() - active_foreground_workflow_ids.len()` is positive iff a non-foreground operation is active; every background pass is counted in that surplus, while foreground-only work (such as `syncDataUsage`) contributes zero |
 
 That waiting work does get its turn is a liveness claim, which
 [`SyncHttpSlotConcurrency.tla`](../tla/document-sync/SyncHttpSlotConcurrency.md)
