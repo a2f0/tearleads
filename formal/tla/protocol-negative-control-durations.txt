@@ -5,6 +5,7 @@
 105 stage-promotion-reuses-blob-id
 66 document-listing-forgets-durable-debt
 65 stage-cleanup-strands-fenced-claims
+16 http-slot-sign-out-waits-for-sync
 5 content-key-commitment-aead-failure-holds
 5 document-lane-forgets-durable-request
 5 document-listing-drops-closed-store-hint
@@ -107,6 +108,7 @@
 2 http-slot-drain-lease-never-expires
 2 http-slot-exclusive-without-drain
 2 http-slot-foreground-shares-background-slot
+2 http-slot-local-work-waits-for-slot
 2 http-slot-retry-does-not-renew-lease
 2 identity-chain-always-refuses
 2 identity-chain-demands-current-signer
