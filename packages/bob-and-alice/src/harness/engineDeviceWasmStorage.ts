@@ -134,6 +134,7 @@ export function createWasmDeviceBacking(
     return db;
   };
   const close = (): void => {
+    if (closed) return;
     closed = true;
     db.close();
   };

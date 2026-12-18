@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DirectEngineHost } from "@tearleads/client-sdk";
 import { NATIVE_LIBRARY_PATH_ENV } from "@tearleads/core/native";
 import { readDeviceRows, readSecurityIncidentsFromDb } from "./engineDeviceDb";
-import { createNativeDeviceBacking } from "./engineDeviceNativeStorage";
+import {
+  chooseVaultRoot,
+  createNativeDeviceBacking,
+  vaultRoot,
+} from "./engineDeviceNativeStorage";
 import {
   createDeviceStorage,
   engineHostForNewDevices,
@@ -134,6 +137,7 @@ test("a native install keeps an encrypted vault of its own and removes it", asyn
   let host: DirectEngineHost | null = null;
   try {
     expect(one.directory).not.toBe(two.directory);
+    expect(dirname(one.directory)).toBe(vaultRoot());
     host = await one.openEngineHost();
     host.migrateSchema();
     host.recordSecurityIncident(INCIDENT);
@@ -194,8 +198,25 @@ test("a missing native library fails the open instead of falling back", () => {
   expect(output).not.toContain("opened");
 });
 
+test("vaults go on shared memory only on Linux and only when it has room", () => {
+  const megabytes = (count: number) => count * 1024 * 1024;
+  const choose = (platform: string, sharedMemoryFreeBytes: number | null) =>
+    chooseVaultRoot({
+      platform,
+      sharedMemoryFreeBytes,
+      temporaryDirectory: "/tmp/elsewhere",
+    });
+  expect(choose("linux", megabytes(8_000))).toBe("/dev/shm");
+  expect(choose("linux", megabytes(512))).toBe("/dev/shm");
+  // A container's default shared memory is 64 MiB.
+  expect(choose("linux", megabytes(64))).toBe("/tmp/elsewhere");
+  expect(choose("linux", null)).toBe("/tmp/elsewhere");
+  expect(choose("darwin", megabytes(8_000))).toBe("/tmp/elsewhere");
+  expect(choose("win32", null)).toBe("/tmp/elsewhere");
+});
+
 test("the next process removes the vaults of processes that are gone", () => {
-  const root = realpathSync(tmpdir());
+  const root = vaultRoot();
   const gone = openInstallInAnotherProcess();
   expect(gone.output).toContain("opened");
   const stale = join(root, `tearleads-bob-and-alice-${gone.pid}-stale`);

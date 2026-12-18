@@ -70,13 +70,18 @@ can only do and observe what a deployed client could.
 Every device runs the engine in `tearleads-native`, the library
 `@tearleads/core` builds into `packages/core/pkg/native`, loaded in-process.
 Its database is a ChaCha20-encrypted SQLite file and its blobs are files, in
-a temporary directory of the device's own, named for the test process: a
+a directory of the device's own, named for the test process: a
 restart reopens them, and disposing the device removes them once its engine
 has closed. A device no scenario disposed, or whose engine was still closing
 when the run ended, leaves its directory behind, since Bun's test runner ends
 a process without running its exit handlers; the next process to open a
 device removes the directories of processes that are gone. A device fails to
 open when the library is missing; nothing falls back to another host.
+
+The directories go in the temporary directory, except on Linux, where they
+go on the memory-backed `/dev/shm` when it has at least 512 MiB free. The
+engine syncs its database file to disk on every commit, and on a CI runner's
+disk that costs as much as leaving the WASM host saves.
 
 The engine holds the only connection the native library opens on a device's
 database file. The harness reads what a device stored, and forges or relays
