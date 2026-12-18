@@ -81,6 +81,9 @@ command, so they can be found and stopped.
    the user chose, so add one only when the user names it, and ship that
    addition in its own PR before the files it allows.
    Open the PR using the open-pr skill, or update the existing PR as needed.
+   Do not write review round counts or verdicts into the PR body by hand: `pr open`
+   appends the structured review summary block from the local review ledger and
+   `pr merge` refreshes it in place after confirming `MERGED`.
 5. Allow configured review bots time to respond, then use
    `agent-tool pr threads list` to fetch review threads and all comments. Follow repository policy for feedback: fix valid findings,
    reply with `pr threads reply <comment-id>` (body file or stdin), and use
