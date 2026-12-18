@@ -1,0 +1,86 @@
+{"kind":"meta","version":1,"about":"Golden vectors for the host_sql_exec and host_blob_op binary frames, one JSON object per line. Checked by tests_sql_codec_vectors.rs and engineWasmFrameVectors.test.ts: every codec must encode each valid value to exactly its hex, decode that hex back to the value, and reject every invalid frame. Both suites also derive invalid frames from each valid one and must reject them unless the result is itself a valid vector of the same kind: every strict prefix, the frame followed by a 00 byte, and the frame with its version byte replaced by 00, 02, and ff. Values: null, {i: decimal i64}, {r: big-endian hex of the f64 bits}, {s: text}, {b: hex}."}
+{"expect":"valid","name":"sql request: no bindings","kind":"sqlRequest","hex":"010800000053454c454354203100000000","sql":"SELECT 1","bindings":[]}
+{"expect":"valid","name":"sql request: empty statement","kind":"sqlRequest","hex":"010000000000000000","sql":"","bindings":[]}
+{"expect":"valid","name":"sql request: every value kind","kind":"sqlRequest","hex":"0139000000494e5345525420494e544f20742028612c20622c20632c20642c2065292056414c55455320283f312c203f322c203f332c203f342c203f35290500000000012a00000000000000020000000000000a40030a000000636166c3a920f09f9a8004040000000001feff","sql":"INSERT INTO t (a, b, c, d, e) VALUES (?1, ?2, ?3, ?4, ?5)","bindings":[null,{"i":"42"},{"r":"400a000000000000"},{"s":"café 🚀"},{"b":"0001feff"}]}
+{"expect":"valid","name":"sql request: integer extremes","kind":"sqlRequest","hex":"011d00000053454c454354203f312c203f322c203f332c203f342c203f352c203f360600000001000000000000008001ffffffffffffff7f01010000000000200001ffffffffffffdfff01000000000000000001ffffffffffffffff","sql":"SELECT ?1, ?2, ?3, ?4, ?5, ?6","bindings":[{"i":"-9223372036854775808"},{"i":"9223372036854775807"},{"i":"9007199254740993"},{"i":"-9007199254740993"},{"i":"0"},{"i":"-1"}]}
+{"expect":"valid","name":"sql request: real extremes","kind":"sqlRequest","hex":"011500000053454c454354203f312c203f322c203f332c203f340400000002000000000000e0bf029c7500883ce4377e020100000000000000020000000000000840","sql":"SELECT ?1, ?2, ?3, ?4","bindings":[{"r":"bfe0000000000000"},{"r":"7e37e43c8800759c"},{"r":"0000000000000001"},{"r":"4008000000000000"}]}
+{"expect":"valid","name":"sql request: empty text and blob","kind":"sqlRequest","hex":"010d00000053454c454354203f312c203f320200000003000000000400000000","sql":"SELECT ?1, ?2","bindings":[{"s":""},{"b":""}]}
+{"expect":"valid","name":"sql request: text with nul and multibyte sql","kind":"sqlRequest","hex":"011c00000053454c4543542027c3bc272c203f31202d2d20e697a5e69cace8aa9e010000000303000000610062","sql":"SELECT 'ü', ?1 -- 日本語","bindings":[{"s":"a\u0000b"}]}
+{"expect":"valid","name":"sql response: no columns","kind":"sqlResponse","hex":"010000000000000000000000000000000000","result":{"rowsAffected":"0","columns":[],"rows":[]}}
+{"expect":"valid","name":"sql response: rows affected only","kind":"sqlResponse","hex":"010003000000000000000000000000000000","result":{"rowsAffected":"3","columns":[],"rows":[]}}
+{"expect":"valid","name":"sql response: u64 rows affected","kind":"sqlResponse","hex":"0100ffffffffffff1f000000000000000000","result":{"rowsAffected":"9007199254740991","columns":[],"rows":[]}}
+{"expect":"valid","name":"sql response: columns without rows","kind":"sqlResponse","hex":"0100000000000000000002000000020000006964040000006e616d6500000000","result":{"rowsAffected":"0","columns":["id","name"],"rows":[]}}
+{"expect":"valid","name":"sql response: every value kind","kind":"sqlResponse","hex":"0100000000000000000005000000010000006101000000620100000063010000006401000000650200000000010700000000000000020000000000000a40030a000000636166c3a920f09f9a8004040000000001feff01ffffffffffffdfff01ffffffffffffff7f02000000000000e0bf03000000000400000000","result":{"rowsAffected":"0","columns":["a","b","c","d","e"],"rows":[[null,{"i":"7"},{"r":"400a000000000000"},{"s":"café 🚀"},{"b":"0001feff"}],[{"i":"-9007199254740993"},{"i":"9223372036854775807"},{"r":"bfe0000000000000"},{"s":""},{"b":""}]]}}
+{"expect":"valid","name":"sql response: duplicate column names","kind":"sqlResponse","hex":"01000000000000000000020000000100000078010000007801000000010100000000000000010200000000000000","result":{"rowsAffected":"0","columns":["x","x"],"rows":[[{"i":"1"},{"i":"2"}]]}}
+{"expect":"valid","name":"sql response: multibyte column name","kind":"sqlResponse","hex":"0100000000000000000001000000060000006e61c3af7665010000000302000000c3bc","result":{"rowsAffected":"0","columns":["naïve"],"rows":[[{"s":"ü"}]]}}
+{"expect":"valid","name":"sql response: whole-number real","kind":"sqlResponse","hex":"0100000000000000000001000000010000006601000000020000000000000840","result":{"rowsAffected":"0","columns":["f"],"rows":[[{"r":"4008000000000000"}]]},"hostNormalizes":true}
+{"expect":"valid","name":"sql response: busy error \"SQLITE_BUSY: database is locked\"","kind":"sqlResponse","hex":"01011f00000053514c4954455f425553593a206461746162617365206973206c6f636b6564","error":{"status":"busy","message":"SQLITE_BUSY: database is locked"}}
+{"expect":"valid","name":"sql response: io error \"no such table: missing\"","kind":"sqlResponse","hex":"0102160000006e6f2073756368207461626c653a206d697373696e67","error":{"status":"io","message":"no such table: missing"}}
+{"expect":"valid","name":"sql response: io error \"\"","kind":"sqlResponse","hex":"010200000000","error":{"status":"io","message":""}}
+{"expect":"valid","name":"sql response: io error \"échec ✗\"","kind":"sqlResponse","hex":"01020a000000c3a96368656320e29c97","error":{"status":"io","message":"échec ✗"}}
+{"expect":"valid","name":"sql response: unavailable error \"storage is closed\"","kind":"sqlResponse","hex":"01031100000073746f7261676520697320636c6f736564","error":{"status":"unavailable","message":"storage is closed"}}
+{"expect":"valid","name":"sql response: invalidInput error \"bad binding\"","kind":"sqlResponse","hex":"01040b0000006261642062696e64696e67","error":{"status":"invalidInput","message":"bad binding"}}
+{"expect":"valid","name":"sql response: cryptoFailed error \"page authentication failed\"","kind":"sqlResponse","hex":"01051a000000706167652061757468656e7469636174696f6e206661696c6564","error":{"status":"cryptoFailed","message":"page authentication failed"}}
+{"expect":"valid","name":"blob request: read","kind":"blobRequest","hex":"01000a000000626c6f622f6b65792d31","op":"read","key":"blob/key-1"}
+{"expect":"valid","name":"blob request: delete","kind":"blobRequest","hex":"01020a000000626c6f622f6b65792d31","op":"delete","key":"blob/key-1"}
+{"expect":"valid","name":"blob request: write","kind":"blobRequest","hex":"01010a000000626c6f622f6b65792d310500000000ff10807f","op":"write","key":"blob/key-1","data":"00ff10807f"}
+{"expect":"valid","name":"blob request: write empty data","kind":"blobRequest","hex":"0101010000006b00000000","op":"write","key":"k","data":""}
+{"expect":"valid","name":"blob request: read empty key","kind":"blobRequest","hex":"010000000000","op":"read","key":""}
+{"expect":"valid","name":"blob request: write multibyte key","kind":"blobRequest","hex":"01010d000000d0bad0bbd18ed1872ff09f94910100000001","op":"write","key":"ключ/🔑","data":"01"}
+{"expect":"valid","name":"blob response: ok","kind":"blobResponse","hex":"0100","reply":"ok"}
+{"expect":"valid","name":"blob response: data","kind":"blobResponse","hex":"01010500000000ff10807f","reply":"data","data":"00ff10807f"}
+{"expect":"valid","name":"blob response: empty data","kind":"blobResponse","hex":"010100000000","reply":"data","data":""}
+{"expect":"valid","name":"blob response: not found","kind":"blobResponse","hex":"0102","reply":"notFound"}
+{"expect":"valid","name":"blob response: error","kind":"blobResponse","hex":"01031200000071756f746120657863656564656420e29c97","reply":"error","message":"quota exceeded ✗"}
+{"expect":"invalid","name":"sqlRequest: empty frame","kind":"sqlRequest","hex":""}
+{"expect":"invalid","name":"sqlResponse: empty frame","kind":"sqlResponse","hex":""}
+{"expect":"invalid","name":"blobRequest: empty frame","kind":"blobRequest","hex":""}
+{"expect":"invalid","name":"blobResponse: empty frame","kind":"blobResponse","hex":""}
+{"expect":"invalid","name":"sqlRequest: unknown value tag 5","kind":"sqlRequest","hex":"010900000053454c454354203f310100000005"}
+{"expect":"invalid","name":"sqlRequest: unknown value tag 255","kind":"sqlRequest","hex":"010900000053454c454354203f3101000000ff0100000000000000"}
+{"expect":"invalid","name":"sqlRequest: NaN real","kind":"sqlRequest","hex":"010900000053454c454354203f310100000002000000000000f87f"}
+{"expect":"invalid","name":"sqlRequest: infinite real","kind":"sqlRequest","hex":"010900000053454c454354203f310100000002000000000000f07f"}
+{"expect":"invalid","name":"sqlRequest: negative infinite real","kind":"sqlRequest","hex":"010900000053454c454354203f310100000002000000000000f0ff"}
+{"expect":"invalid","name":"sqlRequest: sql length past end","kind":"sqlRequest","hex":"010900000053454c454354203100000000"}
+{"expect":"invalid","name":"sqlRequest: sql length 0xffffffff","kind":"sqlRequest","hex":"01ffffffff53454c454354203100000000"}
+{"expect":"invalid","name":"sqlRequest: binding count past end","kind":"sqlRequest","hex":"010800000053454c45435420310200000000"}
+{"expect":"invalid","name":"sqlRequest: binding count 0xffffffff","kind":"sqlRequest","hex":"010800000053454c4543542031ffffffff"}
+{"expect":"invalid","name":"sqlRequest: binding count short by one","kind":"sqlRequest","hex":"010800000053454c4543542031010000000000"}
+{"expect":"invalid","name":"sqlRequest: sql is not UTF-8","kind":"sqlRequest","hex":"010300000053fffe00000000"}
+{"expect":"invalid","name":"sqlRequest: text binding is not UTF-8","kind":"sqlRequest","hex":"010900000053454c454354203f31010000000302000000c328"}
+{"expect":"invalid","name":"sqlRequest: text binding is a lone surrogate","kind":"sqlRequest","hex":"010900000053454c454354203f31010000000303000000eda080"}
+{"expect":"invalid","name":"sqlRequest: blob length past end","kind":"sqlRequest","hex":"010900000053454c454354203f310100000004030000000102"}
+{"expect":"invalid","name":"sqlRequest: blob length 0xffffffff","kind":"sqlRequest","hex":"010900000053454c454354203f310100000004ffffffff0102"}
+{"expect":"invalid","name":"sqlResponse: unknown status 6","kind":"sqlResponse","hex":"010604000000626f6f6d"}
+{"expect":"invalid","name":"sqlResponse: unknown status 255","kind":"sqlResponse","hex":"01ff04000000626f6f6d"}
+{"expect":"invalid","name":"sqlResponse: error message is not UTF-8","kind":"sqlResponse","hex":"010201000000ff"}
+{"expect":"invalid","name":"sqlResponse: error message length past end","kind":"sqlResponse","hex":"010205000000626f6f6d"}
+{"expect":"invalid","name":"sqlResponse: column count past end","kind":"sqlResponse","hex":"0100000000000000000003000000010000006100000000"}
+{"expect":"invalid","name":"sqlResponse: column count 0xffffffff","kind":"sqlResponse","hex":"01000000000000000000ffffffff"}
+{"expect":"invalid","name":"sqlResponse: column name is not UTF-8","kind":"sqlResponse","hex":"010000000000000000000100000001000000ff00000000"}
+{"expect":"invalid","name":"sqlResponse: rows without columns","kind":"sqlResponse","hex":"010000000000000000000000000001000000"}
+{"expect":"invalid","name":"sqlResponse: row count past end","kind":"sqlResponse","hex":"010000000000000000000100000001000000610200000000"}
+{"expect":"invalid","name":"sqlResponse: row count 0xffffffff","kind":"sqlResponse","hex":"01000000000000000000010000000100000061ffffffff00"}
+{"expect":"invalid","name":"sqlResponse: row and column counts overflow","kind":"sqlResponse","hex":"010000000000000000000000010000000100"}
+{"expect":"invalid","name":"sqlResponse: unknown cell tag 5","kind":"sqlResponse","hex":"010000000000000000000100000001000000610100000005"}
+{"expect":"invalid","name":"sqlResponse: NaN cell","kind":"sqlResponse","hex":"010000000000000000000100000001000000610100000002000000000000f87f"}
+{"expect":"invalid","name":"sqlResponse: infinite cell","kind":"sqlResponse","hex":"010000000000000000000100000001000000610100000002000000000000f07f"}
+{"expect":"invalid","name":"sqlResponse: text cell is not UTF-8","kind":"sqlResponse","hex":"01000000000000000000010000000100000061010000000302000000c080"}
+{"expect":"invalid","name":"sqlResponse: blob cell length past end","kind":"sqlResponse","hex":"0100000000000000000001000000010000006101000000040400000001"}
+{"expect":"invalid","name":"sqlResponse: extra cell","kind":"sqlResponse","hex":"01000000000000000000010000000100000061010000000000"}
+{"expect":"invalid","name":"blobRequest: unknown op 3","kind":"blobRequest","hex":"0103030000006b6579"}
+{"expect":"invalid","name":"blobRequest: unknown op 255","kind":"blobRequest","hex":"01ff030000006b6579"}
+{"expect":"invalid","name":"blobRequest: read with data","kind":"blobRequest","hex":"0100030000006b6579020000000102"}
+{"expect":"invalid","name":"blobRequest: delete with data","kind":"blobRequest","hex":"0102030000006b6579020000000102"}
+{"expect":"invalid","name":"blobRequest: write without data","kind":"blobRequest","hex":"0101030000006b6579"}
+{"expect":"invalid","name":"blobRequest: key is not UTF-8","kind":"blobRequest","hex":"010002000000fffe"}
+{"expect":"invalid","name":"blobRequest: key length past end","kind":"blobRequest","hex":"0100040000006b6579"}
+{"expect":"invalid","name":"blobRequest: key length 0xffffffff","kind":"blobRequest","hex":"0100ffffffff6b6579"}
+{"expect":"invalid","name":"blobRequest: data length past end","kind":"blobRequest","hex":"0101030000006b6579030000000102"}
+{"expect":"invalid","name":"blobResponse: unknown status 4","kind":"blobResponse","hex":"0104"}
+{"expect":"invalid","name":"blobResponse: unknown status 255","kind":"blobResponse","hex":"01ff0100000001"}
+{"expect":"invalid","name":"blobResponse: ok with payload","kind":"blobResponse","hex":"01000100000001"}
+{"expect":"invalid","name":"blobResponse: not found with payload","kind":"blobResponse","hex":"01020100000001"}
+{"expect":"invalid","name":"blobResponse: data length past end","kind":"blobResponse","hex":"0101030000000102"}
+{"expect":"invalid","name":"blobResponse: data length 0xffffffff","kind":"blobResponse","hex":"0101ffffffff0102"}
+{"expect":"invalid","name":"blobResponse: error message is not UTF-8","kind":"blobResponse","hex":"010301000000ff"}

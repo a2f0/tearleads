@@ -1,7 +1,8 @@
 import {
   decodeUtf8,
-  executeHostBlobJson,
-  executeHostSqlJson,
+  executeHostBlobFrame,
+  executeHostSqlFrame,
+  runWipedHostFrameOp,
 } from "./engineWasmCodec";
 import {
   assertAllowedImports,
@@ -145,20 +146,16 @@ export class EngineWasmHostImpl {
     }
   }
 
-  private handleHostJsonOp(
+  private handleHostFrameOp(
     reqPtr: number,
     reqLen: number,
     exec: (req: Uint8Array) => Uint8Array,
   ): number {
-    const req = readWasmMemorySlice(this.getExports(), reqPtr, reqLen);
-    let resp: Uint8Array | null = null;
-    try {
-      resp = exec(req);
-      return this.writeBufferToWasm(resp);
-    } finally {
-      req.fill(0);
-      resp?.fill(0);
-    }
+    return runWipedHostFrameOp(
+      readWasmMemorySlice(this.getExports(), reqPtr, reqLen),
+      exec,
+      (resp) => this.writeBufferToWasm(resp),
+    );
   }
 
   private buildImports(): WebAssembly.Imports {
@@ -171,8 +168,8 @@ export class EngineWasmHostImpl {
     return {
       tearleads_host: {
         host_blob_op: (reqPtr: number, reqLen: number): number =>
-          this.handleHostJsonOp(reqPtr, reqLen, (req) =>
-            executeHostBlobJson(this.options.blobs, req),
+          this.handleHostFrameOp(reqPtr, reqLen, (req) =>
+            executeHostBlobFrame(this.options.blobs, req),
           ),
         host_last_len: (): number => {
           const len = this.lastHostLen >>> 0;
@@ -183,8 +180,8 @@ export class EngineWasmHostImpl {
         host_random_bytes: (dstPtr: number, dstLen: number): number =>
           this.fillRandomSlice(dstPtr, dstLen) ? 0 : 1,
         host_sql_exec: (reqPtr: number, reqLen: number): number =>
-          this.handleHostJsonOp(reqPtr, reqLen, (req) =>
-            executeHostSqlJson(this.options.database, req),
+          this.handleHostFrameOp(reqPtr, reqLen, (req) =>
+            executeHostSqlFrame(this.options.database, req),
           ),
       },
       wasi_snapshot_preview1: wasi.imports,

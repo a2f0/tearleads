@@ -2,17 +2,19 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{PortError, SqlQuery, StoragePort};
+use tearleads_client::ports::{PortError, SqlValue, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
 };
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::commands::{dispatch_engine_command, dispatch_engine_command_with_state};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
-use crate::sql_codec::{decode_sql_value, encode_sql_value};
+use crate::sql_codec_host::{
+    HostBlobReply, HostBlobRequest, decode_blob_request, decode_sql_request, encode_blob_response,
+    encode_sql_error_response, encode_sql_ok_response,
+};
 
 pub(crate) struct NativeCallbackHost {
     pub(crate) db: RefCell<NativeSqliteConnection>,
@@ -38,114 +40,56 @@ impl NativeCallbackHost {
 }
 
 impl EngineHostCallbacks for NativeCallbackHost {
-    fn sql_exec(&self, request_json: &[u8]) -> Vec<u8> {
-        let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(request_json) else {
-            return json!({"ok": false, "kind": "invalid_input", "message": "bad json"})
-                .to_string()
-                .into_bytes();
-        };
-        let sql = obj
-            .get("sql")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let raw_binds = obj
-            .get("bindings")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        let mut bindings = Vec::with_capacity(raw_binds.len());
-        for b in raw_binds {
-            match decode_sql_value(b) {
-                Ok(v) => bindings.push(v),
-                Err(e) => {
-                    return json!({"ok": false, "kind": "invalid_input", "message": e.to_string()})
-                        .to_string()
-                        .into_bytes();
-                }
+    fn sql_exec(&self, request: &[u8]) -> Vec<u8> {
+        let query = match decode_sql_request(request) {
+            Ok(query) => query,
+            Err(reason) => {
+                return encode_sql_error_response(&PortError::InvalidInput(reason.to_owned()));
             }
-        }
-        let res = self.db.borrow_mut().exec(&SqlQuery { sql, bindings });
-        match res {
+        };
+        match self.db.borrow_mut().exec(&query) {
             Ok(out) => {
                 let columns: Vec<String> = out
                     .rows
                     .first()
                     .map(|r| r.columns.keys().cloned().collect())
                     .unwrap_or_default();
-                let mut rows = Vec::with_capacity(out.rows.len());
-                for r in &out.rows {
-                    let vals: Vec<Value> = columns
-                        .iter()
-                        .map(|c| {
-                            r.columns
-                                .get(c)
-                                .and_then(|v| encode_sql_value(v).ok())
-                                .unwrap_or(Value::Null)
-                        })
-                        .collect();
-                    rows.push(Value::Array(vals));
-                }
-                json!({
-                    "ok": true,
-                    "columns": columns,
-                    "rows": rows,
-                    "rowsAffected": out.rows_affected,
-                })
-                .to_string()
-                .into_bytes()
+                let rows: Vec<Vec<SqlValue>> = out
+                    .rows
+                    .iter()
+                    .map(|r| {
+                        columns
+                            .iter()
+                            .map(|c| r.columns.get(c).cloned().unwrap_or(SqlValue::Null))
+                            .collect()
+                    })
+                    .collect();
+                encode_sql_ok_response(&columns, &rows, out.rows_affected).unwrap_or_else(
+                    |reason| encode_sql_error_response(&PortError::Io(reason.to_owned())),
+                )
             }
-            Err(err) => {
-                let kind = match err {
-                    PortError::Busy(_) => "busy",
-                    PortError::Unavailable(_) => "unavailable",
-                    PortError::InvalidInput(_) => "invalid_input",
-                    PortError::CryptoFailed(_) => "crypto_failed",
-                    PortError::Io(_) | PortError::Network(_) => "io",
-                };
-                json!({"ok": false, "kind": kind, "message": err.to_string()})
-                    .to_string()
-                    .into_bytes()
-            }
+            Err(err) => encode_sql_error_response(&err),
         }
     }
 
-    fn blob_op(&self, request_json: &[u8]) -> Vec<u8> {
-        let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(request_json) else {
-            return json!({"ok": false, "message": "bad blob json"})
-                .to_string()
-                .into_bytes();
+    fn blob_op(&self, request: &[u8]) -> Vec<u8> {
+        let reply = match decode_blob_request(request) {
+            Ok(HostBlobRequest::Read(key)) => self
+                .blobs
+                .borrow()
+                .get(&key)
+                .map_or(HostBlobReply::NotFound, |b| HostBlobReply::Data(b.clone())),
+            Ok(HostBlobRequest::Write(key, bytes)) => {
+                let _ = self.blobs.borrow_mut().insert(key, bytes);
+                HostBlobReply::Done
+            }
+            Ok(HostBlobRequest::Delete(key)) => {
+                let _ = self.blobs.borrow_mut().remove(&key);
+                HostBlobReply::Done
+            }
+            Err(reason) => HostBlobReply::Failed(reason.to_owned()),
         };
-        let op = obj.get("op").and_then(Value::as_str).unwrap_or("");
-        let key = obj.get("key").and_then(Value::as_str).unwrap_or("");
-        match op {
-            "read" => {
-                let data = self
-                    .blobs
-                    .borrow()
-                    .get(key)
-                    .map_or(Value::Null, |b| Value::String(encode_canonical_base64(b)));
-                json!({"ok": true, "data": data}).to_string().into_bytes()
-            }
-            "write" => {
-                let b64 = obj.get("data").and_then(Value::as_str).unwrap_or("");
-                match decode_canonical_base64(b64) {
-                    Some(bytes) => {
-                        self.blobs.borrow_mut().insert(key.to_owned(), bytes);
-                        json!({"ok": true}).to_string().into_bytes()
-                    }
-                    None => json!({"ok": false, "message": "bad base64"})
-                        .to_string()
-                        .into_bytes(),
-                }
-            }
-            "delete" => {
-                let _ = self.blobs.borrow_mut().remove(key);
-                json!({"ok": true}).to_string().into_bytes()
-            }
-            _ => json!({"ok": false, "message": "unknown blob op"})
-                .to_string()
-                .into_bytes(),
-        }
+        encode_blob_response(&reply)
     }
 
     fn now_ms(&self) -> u64 {
@@ -219,19 +163,17 @@ pub(crate) struct FaultySqlHost {
 }
 
 impl EngineHostCallbacks for FaultySqlHost {
-    fn sql_exec(&self, request_json: &[u8]) -> Vec<u8> {
+    fn sql_exec(&self, request: &[u8]) -> Vec<u8> {
         if let Some(needle) = self.fail_matching.get()
-            && std::str::from_utf8(request_json).is_ok_and(|s| s.contains(needle))
+            && decode_sql_request(request).is_ok_and(|query| query.sql.contains(needle))
         {
-            return json!({"ok": false, "kind": "storage", "message": "injected sql fault"})
-                .to_string()
-                .into_bytes();
+            return encode_sql_error_response(&PortError::Io("injected sql fault".to_owned()));
         }
-        self.inner.sql_exec(request_json)
+        self.inner.sql_exec(request)
     }
 
-    fn blob_op(&self, request_json: &[u8]) -> Vec<u8> {
-        self.inner.blob_op(request_json)
+    fn blob_op(&self, request: &[u8]) -> Vec<u8> {
+        self.inner.blob_op(request)
     }
 
     fn now_ms(&self) -> u64 {

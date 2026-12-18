@@ -10,7 +10,12 @@ import {
   createMemoryBlobStore,
   ENGINE_WASM_PATH,
 } from "./engineWasm.testUtils";
-import { decodeUtf8, encodeUtf8, executeHostSqlJson } from "./engineWasmCodec";
+import { executeHostSqlFrame } from "./engineWasmCodec";
+import {
+  decodeSqlResponseFrame,
+  encodeSqlRequestFrame,
+  type FrameSqlValue,
+} from "./engineWasmFrame.testUtils";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { TearleadsCoreError } from "./rpc";
 
@@ -335,57 +340,56 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
           }
         },
       };
-      const exec = (sql: string, bindings: unknown[] = []) =>
-        JSON.parse(
-          decodeUtf8(
-            executeHostSqlJson(
-              adapter,
-              encodeUtf8(JSON.stringify({ bindings, sql })),
-            ),
-          ),
+      const exec = (sql: string, bindings: FrameSqlValue[] = []) => {
+        const response = decodeSqlResponseFrame(
+          executeHostSqlFrame(adapter, encodeSqlRequestFrame(sql, bindings)),
         );
+        if (!response.ok) {
+          throw new Error(response.message);
+        }
+        return response;
+      };
 
       expect(
         exec("CREATE TABLE nums (id INTEGER PRIMARY KEY, f REAL, big INTEGER)")
-          .ok,
-      ).toBe(true);
+          .rows,
+      ).toEqual([]);
       expect(
         exec("INSERT INTO nums (id, f, big) VALUES (?1, ?2, ?3)", [
-          { t: "i", v: "1" },
+          { t: "i", v: 1n },
           { t: "r", v: 3.25 },
-          { t: "i", v: "9007199254740993" },
+          { t: "i", v: 9007199254740993n },
         ]).rowsAffected,
-      ).toBe(1);
+      ).toBe(1n);
       expect(
         exec("INSERT INTO nums (id, f, big) VALUES (?1, ?2, ?3)", [
-          { t: "i", v: "2" },
+          { t: "i", v: 2n },
           { t: "r", v: 3.0 },
-          { t: "i", v: "-9007199254740993" },
+          { t: "i", v: -9007199254740993n },
         ]).rowsAffected,
-      ).toBe(1);
+      ).toBe(1n);
 
       // Even when db.changes(false) holds the previous DML count (1), SELECT, WITH ... SELECT,
       // SAVEPOINT/RELEASE, and PRAGMA report rowsAffected = 0 via changes(true) delta.
       const selected = exec("SELECT id, f, big FROM nums ORDER BY id ASC");
-      expect(selected.ok).toBe(true);
-      expect(selected.rowsAffected).toBe(0);
+      expect(selected.rowsAffected).toBe(0n);
       expect(
         exec("WITH cte AS (SELECT id FROM nums) SELECT id FROM cte")
           .rowsAffected,
-      ).toBe(0);
-      expect(exec("SAVEPOINT sp_test").rowsAffected).toBe(0);
-      expect(exec("RELEASE SAVEPOINT sp_test").rowsAffected).toBe(0);
-      expect(exec("PRAGMA user_version").rowsAffected).toBe(0);
+      ).toBe(0n);
+      expect(exec("SAVEPOINT sp_test").rowsAffected).toBe(0n);
+      expect(exec("RELEASE SAVEPOINT sp_test").rowsAffected).toBe(0n);
+      expect(exec("PRAGMA user_version").rowsAffected).toBe(0n);
       expect(selected.rows).toEqual([
         [
-          { t: "i", v: "1" },
+          { t: "i", v: 1n },
           { t: "r", v: 3.25 },
-          { t: "i", v: "9007199254740993" },
+          { t: "i", v: 9007199254740993n },
         ],
         [
-          { t: "i", v: "2" },
-          { t: "i", v: "3" },
-          { t: "i", v: "-9007199254740993" },
+          { t: "i", v: 2n },
+          { t: "i", v: 3n },
+          { t: "i", v: -9007199254740993n },
         ],
       ]);
     } finally {

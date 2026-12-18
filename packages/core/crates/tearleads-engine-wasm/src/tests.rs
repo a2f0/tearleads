@@ -1,5 +1,5 @@
 use serde_json::json;
-use tearleads_client::ports::{PortError, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::schema::all_tables;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -8,7 +8,6 @@ use tearleads_engine::crdt::{decode_version_vector, derive_peer_id};
 use tearleads_engine::sync::hex_lower;
 
 use crate::commands_documents::derive_record_peer_id;
-use crate::sql_codec::{decode_sql_value, encode_sql_value};
 use crate::test_host::{NativeCallbackHost, call_cmd, call_cmd_raw};
 
 pub(crate) fn test_blob_key_b64() -> String {
@@ -234,25 +233,6 @@ fn assert_blob_read_and_delete_roundtrip(
     );
     assert_eq!(call_cmd(host, "deleteBlob", &params)?["deleted"], true);
     assert!(call_cmd(host, "readBlob", &params)?["dataBase64"].is_null());
-    Ok(())
-}
-
-#[test]
-fn sql_codec_roundtrips_i64_extremes_and_binary_blobs_losslessly() -> Result<(), PortError> {
-    for val in [
-        SqlValue::Null,
-        SqlValue::Integer(i64::MIN),
-        SqlValue::Integer(i64::MAX),
-        SqlValue::Integer(9_007_199_254_740_993),
-        SqlValue::Real(3.25),
-        SqlValue::Text("café 🚀".to_owned()),
-        SqlValue::Blob(vec![0, 1, 254, 255]),
-    ] {
-        let encoded = encode_sql_value(&val)?;
-        let decoded = decode_sql_value(&encoded)?;
-        assert_eq!(decoded, val);
-    }
-    assert!(encode_sql_value(&SqlValue::Real(f64::NAN)).is_err());
     Ok(())
 }
 

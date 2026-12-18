@@ -1,204 +1,214 @@
-//! Typed JSON wire codec between Rust `StoragePort`/`BlobStorePort`
-//! and the synchronous browser Dedicated Worker JS host (`sqlite3.wasm` + blobs).
+//! Engine side of the binary frame codec between Rust
+//! `StoragePort`/`BlobStorePort` and the synchronous browser Dedicated Worker
+//! JS host (`sqlite3.wasm` + blobs). The host side is
+//! `packages/core/src/engineWasmCodec.ts`; the layout is specified in
+//! `docs/developer/core-host-runtime-contract.md`.
 //!
-//! 64-bit SQLite integers are serialized as decimal strings (`{"t":"i","v":"123"}`)
-//! so `i64` values never lose precision across ECMAScript `Number`, and SQLite
-//! blobs cross as canonical padded base64 (`{"t":"b","v":"..."}`). Whole-number
-//! SQLite `REAL` values returned by `oo1.DB.exec()` as ECMAScript numbers
-//! normalize to `"i"` (matching Tearleads' 76-table schema and `.tbu` JSON
-//! numeric semantics).
+//! Request encoders size the frame first and allocate it once, so a request
+//! carrying bindings or blob plaintext is never left behind in a reallocated
+//! buffer; callers zeroize the request and response they hold.
 
-use serde_json::{Map, Value, json};
-use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlRow, SqlValue};
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlRow};
 use tearleads_engine::blobs::BlobError;
+use zeroize::Zeroize as _;
 
-/// Encodes one [`SqlValue`] into its lossless typed JSON representation.
-pub(crate) fn encode_sql_value(val: &SqlValue) -> Result<Value, PortError> {
-    match val {
-        SqlValue::Null => Ok(Value::Null),
-        SqlValue::Integer(n) => Ok(json!({ "t": "i", "v": n.to_string() })),
-        SqlValue::Real(f) => {
-            if !f.is_finite() {
-                return Err(PortError::InvalidInput(
-                    "SQL real binding must be finite".to_owned(),
-                ));
-            }
-            Ok(json!({ "t": "r", "v": f }))
-        }
-        SqlValue::Text(s) => Ok(json!({ "t": "s", "v": s })),
-        SqlValue::Blob(bytes) => Ok(json!({ "t": "b", "v": encode_canonical_base64(bytes) })),
-    }
+use crate::host_frame::{
+    BLOB_OP_DELETE, BLOB_OP_READ, BLOB_OP_WRITE, BLOB_STATUS_DATA, BLOB_STATUS_ERROR,
+    BLOB_STATUS_NOT_FOUND, BLOB_STATUS_OK, FrameError, FrameReader, HOST_FRAME_VERSION,
+    SQL_STATUS_BUSY, SQL_STATUS_CRYPTO_FAILED, SQL_STATUS_INVALID_INPUT, SQL_STATUS_IO,
+    SQL_STATUS_OK, SQL_STATUS_UNAVAILABLE, grow, prefixed_len, put_bytes, put_count, put_sql_value,
+    sql_value_len,
+};
+
+/// One synchronous blob host operation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum BlobRequest<'a> {
+    /// Reads the bytes stored under the key.
+    Read,
+    /// Stores these bytes under the key.
+    Write(&'a [u8]),
+    /// Removes the key.
+    Delete,
 }
 
-/// Decodes one lossless typed JSON value returned by the host SQLite shim into [`SqlValue`].
-pub(crate) fn decode_sql_value(val: &Value) -> Result<SqlValue, PortError> {
-    if val.is_null() {
-        return Ok(SqlValue::Null);
+/// Appends a frame body to `out` with `fill`, wiping what was written if it
+/// fails so a rejected request never leaves bindings or plaintext behind.
+pub(crate) fn fill_frame(
+    out: &mut Vec<u8>,
+    fill: impl FnOnce(&mut Vec<u8>) -> Result<(), FrameError>,
+) -> Result<(), FrameError> {
+    out.push(HOST_FRAME_VERSION);
+    let filled = fill(out);
+    if filled.is_err() {
+        out.as_mut_slice().zeroize();
     }
-    let Some(obj) = val.as_object() else {
-        return Err(PortError::Io(
-            "host SQL response value must be null or a typed object".to_owned(),
-        ));
-    };
-    let tag = obj.get("t").and_then(Value::as_str).unwrap_or("");
-    let inner = obj.get("v");
-    match tag {
-        "i" => {
-            let parsed = inner
-                .and_then(Value::as_str)
-                .and_then(|s| s.parse::<i64>().ok())
-                .or_else(|| inner.and_then(Value::as_i64))
-                .ok_or_else(|| PortError::Io("invalid host SQL integer value".to_owned()))?;
-            Ok(SqlValue::Integer(parsed))
-        }
-        "r" => {
-            let f = inner
-                .and_then(Value::as_f64)
-                .filter(|v| v.is_finite())
-                .ok_or_else(|| PortError::Io("invalid host SQL real value".to_owned()))?;
-            Ok(SqlValue::Real(f))
-        }
-        "s" => {
-            let s = inner
-                .and_then(Value::as_str)
-                .ok_or_else(|| PortError::Io("invalid host SQL text value".to_owned()))?;
-            Ok(SqlValue::Text(s.to_owned()))
-        }
-        "b" => {
-            let b64 = inner
-                .and_then(Value::as_str)
-                .ok_or_else(|| PortError::Io("invalid host SQL blob base64".to_owned()))?;
-            let bytes = decode_canonical_base64(b64).ok_or_else(|| {
-                PortError::Io("host SQL blob was not canonical base64".to_owned())
-            })?;
-            Ok(SqlValue::Blob(bytes))
-        }
-        other => Err(PortError::Io(format!(
-            "unknown host SQL value tag '{other}'"
-        ))),
-    }
+    filled
 }
 
-/// Encodes a [`SqlQuery`] as UTF-8 JSON bytes for `host_sql_exec`.
+/// Builds a frame in one allocation of exactly `size` bytes, so no partial
+/// copy of it is left behind by a growing buffer.
+fn build_frame(
+    size: usize,
+    fill: impl FnOnce(&mut Vec<u8>) -> Result<(), FrameError>,
+) -> Result<Vec<u8>, FrameError> {
+    let mut out = Vec::with_capacity(size);
+    fill_frame(&mut out, fill)?;
+    Ok(out)
+}
+
+fn sql_request_frame(query: &SqlQuery) -> Result<Vec<u8>, FrameError> {
+    let mut size = grow(prefixed_len(query.sql.len())?, 5)?;
+    for binding in &query.bindings {
+        size = grow(size, sql_value_len(binding)?)?;
+    }
+    build_frame(size, |out| {
+        put_bytes(out, query.sql.as_bytes())?;
+        put_count(out, query.bindings.len())?;
+        query
+            .bindings
+            .iter()
+            .try_for_each(|binding| put_sql_value(out, binding))
+    })
+}
+
+/// Encodes a [`SqlQuery`] as one `host_sql_exec` request frame.
 pub(crate) fn encode_sql_request(query: &SqlQuery) -> Result<Vec<u8>, PortError> {
-    let mut bindings = Vec::with_capacity(query.bindings.len());
-    for b in &query.bindings {
-        bindings.push(encode_sql_value(b)?);
-    }
-    let payload = json!({
-        "sql": query.sql,
-        "bindings": bindings,
-    });
-    serde_json::to_vec(&payload)
-        .map_err(|err| PortError::InvalidInput(format!("failed to encode SQL request: {err}")))
+    sql_request_frame(query).map_err(|reason| PortError::InvalidInput(reason.to_owned()))
 }
 
-/// Decodes a UTF-8 JSON response from `host_sql_exec` into [`SqlQueryResult`] or [`PortError`].
-pub(crate) fn decode_sql_response(bytes: &[u8]) -> Result<SqlQueryResult, PortError> {
-    let parsed: Value = serde_json::from_slice(bytes)
-        .map_err(|err| PortError::Io(format!("malformed host SQL JSON response: {err}")))?;
-    let Some(obj) = parsed.as_object() else {
-        return Err(PortError::Io(
-            "host SQL response must be a JSON object".to_owned(),
-        ));
-    };
-    if obj.get("ok").and_then(Value::as_bool) != Some(true) {
-        let kind = obj.get("kind").and_then(Value::as_str).unwrap_or("io");
-        let msg = obj
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("host SQL execution failed")
-            .to_owned();
-        return Err(match kind {
-            "busy" => PortError::Busy(msg),
-            "unavailable" => PortError::Unavailable(msg),
-            "invalid_input" => PortError::InvalidInput(msg),
-            "crypto_failed" => PortError::CryptoFailed(msg),
-            _ => PortError::Io(msg),
-        });
+fn sql_response_rows(reader: &mut FrameReader<'_>) -> Result<SqlQueryResult, FrameError> {
+    let rows_affected = reader.u64()?;
+    let column_count = reader.count()?;
+    // Every column name carries a 4-byte length and every cell a 1-byte tag,
+    // so counts larger than the bytes left cannot be honest.
+    if column_count > reader.remaining() / 4 {
+        return Err("frame column count exceeds frame size");
     }
-    let columns: Vec<String> = obj
-        .get("columns")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .map(|v| {
-                    v.as_str().map(str::to_owned).ok_or_else(|| {
-                        PortError::Io("host SQL column name must be string".to_owned())
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
-
-    let raw_rows = obj
-        .get("rows")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let mut rows = Vec::with_capacity(raw_rows.len());
-    for raw_row in raw_rows {
-        let Some(cells) = raw_row.as_array() else {
-            return Err(PortError::Io("host SQL row must be an array".to_owned()));
-        };
-        if cells.len() != columns.len() {
-            return Err(PortError::Io(format!(
-                "host SQL row width {} disagrees with {} columns",
-                cells.len(),
-                columns.len()
-            )));
-        }
-        let mut row_map = tearleads_core::canonical::StringMap::new();
-        for (col_name, cell) in columns.iter().zip(cells.iter()) {
-            let _ = row_map.insert(col_name.clone(), decode_sql_value(cell)?);
-        }
-        rows.push(SqlRow { columns: row_map });
+    let mut columns = Vec::with_capacity(column_count);
+    for _ in 0..column_count {
+        columns.push(reader.text()?.to_owned());
     }
-    let rows_affected = obj.get("rowsAffected").and_then(Value::as_u64).unwrap_or(0);
+    let row_count = reader.count()?;
+    if column_count == 0 && row_count != 0 {
+        return Err("frame has rows without columns");
+    }
+    let cell_count = row_count
+        .checked_mul(column_count)
+        .ok_or("frame cell count overflows")?;
+    if cell_count > reader.remaining() {
+        return Err("frame cell count exceeds frame size");
+    }
+    let mut rows = Vec::with_capacity(row_count);
+    for _ in 0..row_count {
+        let mut row = tearleads_core::canonical::StringMap::new();
+        for column in &columns {
+            let _ = row.insert(column.clone(), reader.sql_value()?);
+        }
+        rows.push(SqlRow { columns: row });
+    }
+    reader.finish()?;
     Ok(SqlQueryResult {
         rows,
         rows_affected,
     })
 }
 
-/// Encodes a synchronous blob host operation (`read`, `write`, `delete`).
-pub(crate) fn encode_blob_request(
-    op: &str,
-    key: Option<&str>,
-    data: Option<&[u8]>,
-) -> Result<Vec<u8>, BlobError> {
-    let mut obj = Map::new();
-    obj.insert("op".to_owned(), Value::String(op.to_owned()));
-    if let Some(k) = key {
-        obj.insert("key".to_owned(), Value::String(k.to_owned()));
+fn sql_response_frame(bytes: &[u8]) -> Result<Result<SqlQueryResult, PortError>, FrameError> {
+    let mut reader = FrameReader::open(bytes)?;
+    let status = reader.u8()?;
+    if status == SQL_STATUS_OK {
+        return sql_response_rows(&mut reader).map(Ok);
     }
-    if let Some(bytes) = data {
-        obj.insert(
-            "data".to_owned(),
-            Value::String(encode_canonical_base64(bytes)),
-        );
-    }
-    serde_json::to_vec(&Value::Object(obj))
-        .map_err(|err| BlobError::Io(format!("failed to encode blob request: {err}")))
+    let kind: fn(String) -> PortError = match status {
+        SQL_STATUS_BUSY => PortError::Busy,
+        SQL_STATUS_IO => PortError::Io,
+        SQL_STATUS_UNAVAILABLE => PortError::Unavailable,
+        SQL_STATUS_INVALID_INPUT => PortError::InvalidInput,
+        SQL_STATUS_CRYPTO_FAILED => PortError::CryptoFailed,
+        _ => return Err("unknown SQL response status"),
+    };
+    let message = reader.text()?;
+    reader.finish()?;
+    Ok(Err(kind(message.to_owned())))
 }
 
-/// Decodes a host blob response JSON envelope.
-pub(crate) fn decode_blob_response(bytes: &[u8]) -> Result<Map<String, Value>, BlobError> {
-    let parsed: Value = serde_json::from_slice(bytes)
-        .map_err(|err| BlobError::Io(format!("malformed host blob JSON response: {err}")))?;
-    let Value::Object(obj) = parsed else {
-        return Err(BlobError::Io(
-            "host blob response must be a JSON object".to_owned(),
-        ));
-    };
-    if obj.get("ok").and_then(Value::as_bool) != Some(true) {
-        let msg = obj
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("host blob operation failed")
-            .to_owned();
-        return Err(BlobError::Io(msg));
+/// Decodes one `host_sql_exec` response frame into [`SqlQueryResult`] or the
+/// [`PortError`] the host reported.
+pub(crate) fn decode_sql_response(bytes: &[u8]) -> Result<SqlQueryResult, PortError> {
+    sql_response_frame(bytes)
+        .map_err(|reason| PortError::Io(format!("malformed host SQL response frame: {reason}")))?
+}
+
+fn blob_request_frame(request: BlobRequest<'_>, key: &str) -> Result<Vec<u8>, FrameError> {
+    let mut size = grow(prefixed_len(key.len())?, 2)?;
+    if let BlobRequest::Write(data) = request {
+        size = grow(size, prefixed_len(data.len())?)?;
     }
-    Ok(obj)
+    build_frame(size, |out| {
+        out.push(match request {
+            BlobRequest::Read => BLOB_OP_READ,
+            BlobRequest::Write(_) => BLOB_OP_WRITE,
+            BlobRequest::Delete => BLOB_OP_DELETE,
+        });
+        put_bytes(out, key.as_bytes())?;
+        match request {
+            BlobRequest::Write(data) => put_bytes(out, data),
+            BlobRequest::Read | BlobRequest::Delete => Ok(()),
+        }
+    })
+}
+
+/// Encodes one `host_blob_op` request frame for `key`.
+pub(crate) fn encode_blob_request(
+    request: BlobRequest<'_>,
+    key: &str,
+) -> Result<Vec<u8>, BlobError> {
+    blob_request_frame(request, key)
+        .map_err(|reason| BlobError::Io(format!("failed to encode blob request: {reason}")))
+}
+
+/// What a well-formed `host_blob_op` response frame carries.
+enum BlobReply<'a> {
+    Done,
+    Data(&'a [u8]),
+    NotFound,
+    Failed(&'a str),
+}
+
+fn blob_response_frame(bytes: &[u8]) -> Result<BlobReply<'_>, FrameError> {
+    let mut reader = FrameReader::open(bytes)?;
+    let reply = match reader.u8()? {
+        BLOB_STATUS_OK => BlobReply::Done,
+        BLOB_STATUS_DATA => BlobReply::Data(reader.bytes()?),
+        BLOB_STATUS_NOT_FOUND => BlobReply::NotFound,
+        BLOB_STATUS_ERROR => BlobReply::Failed(reader.text()?),
+        _ => return Err("unknown blob response status"),
+    };
+    reader.finish()?;
+    Ok(reply)
+}
+
+fn malformed_blob_response(reason: FrameError) -> BlobError {
+    BlobError::Io(format!("malformed host blob response frame: {reason}"))
+}
+
+/// Decodes the response to a [`BlobRequest::Read`]: the stored bytes, or
+/// `None` when the key is absent.
+pub(crate) fn decode_blob_read_response(bytes: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
+    match blob_response_frame(bytes).map_err(malformed_blob_response)? {
+        BlobReply::Data(data) => Ok(Some(data.to_vec())),
+        BlobReply::NotFound => Ok(None),
+        BlobReply::Failed(message) => Err(BlobError::Io(message.to_owned())),
+        BlobReply::Done => Err(malformed_blob_response("read response carries no data")),
+    }
+}
+
+/// Decodes the response to a [`BlobRequest::Write`] or [`BlobRequest::Delete`].
+pub(crate) fn decode_blob_ack_response(bytes: &[u8]) -> Result<(), BlobError> {
+    match blob_response_frame(bytes).map_err(malformed_blob_response)? {
+        BlobReply::Done => Ok(()),
+        BlobReply::Failed(message) => Err(BlobError::Io(message.to_owned())),
+        BlobReply::Data(_) => Err(malformed_blob_response("unexpected data in response")),
+        BlobReply::NotFound => Err(malformed_blob_response("unexpected not-found response")),
+    }
 }

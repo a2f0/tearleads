@@ -30,12 +30,15 @@ struct NativeEngineHost {
 }
 
 impl EngineHostCallbacks for NativeEngineHost {
-    fn sql_exec(&self, _request_json: &[u8]) -> Vec<u8> {
-        br#"{"ok":false,"kind":"io","message":"native host uses exec_sql_direct"}"#.to_vec()
+    // Unreachable: this host overrides every `*_direct` method, so no
+    // `host_sql_exec` or `host_blob_op` frame is ever built. An empty
+    // response is a malformed frame, which decodes to an I/O error.
+    fn sql_exec(&self, _request: &[u8]) -> Vec<u8> {
+        Vec::new()
     }
 
-    fn blob_op(&self, _request_json: &[u8]) -> Vec<u8> {
-        br#"{"ok":false,"message":"native host uses *_blob_direct"}"#.to_vec()
+    fn blob_op(&self, _request: &[u8]) -> Vec<u8> {
+        Vec::new()
     }
 
     fn now_ms(&self) -> u64 {

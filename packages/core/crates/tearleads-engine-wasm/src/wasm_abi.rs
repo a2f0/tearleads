@@ -23,13 +23,13 @@ thread_local! {
 #[allow(unsafe_code)]
 #[link(wasm_import_module = "tearleads_host")]
 unsafe extern "C" {
-    /// Executes one SQL JSON request on the co-located `sqlite3.wasm` handle.
-    /// Host allocates the UTF-8 JSON response via `tearleads_engine_alloc`,
+    /// Executes one SQL request frame on the co-located `sqlite3.wasm` handle.
+    /// Host allocates the response frame via `tearleads_engine_alloc`,
     /// records its length for `host_last_len`, and returns the pointer.
     fn host_sql_exec(req_ptr: *const u8, req_len: usize) -> *mut u8;
 
-    /// Executes one synchronous blob JSON request in the Dedicated Worker.
-    /// Host allocates the UTF-8 JSON response via `tearleads_engine_alloc`,
+    /// Executes one synchronous blob request frame in the Dedicated Worker.
+    /// Host allocates the response frame via `tearleads_engine_alloc`,
     /// records its length for `host_last_len`, and returns the pointer.
     fn host_blob_op(req_ptr: *const u8, req_len: usize) -> *mut u8;
 
@@ -63,17 +63,17 @@ impl WasmWorkerHost {
 
 impl EngineHostCallbacks for WasmWorkerHost {
     #[allow(unsafe_code)]
-    fn sql_exec(&self, request_json: &[u8]) -> Vec<u8> {
-        // SAFETY: `request_json` is valid for `request_json.len()` bytes for the call duration.
-        let resp_ptr = unsafe { host_sql_exec(request_json.as_ptr(), request_json.len()) };
+    fn sql_exec(&self, request: &[u8]) -> Vec<u8> {
+        // SAFETY: `request` is valid for `request.len()` bytes for the call duration.
+        let resp_ptr = unsafe { host_sql_exec(request.as_ptr(), request.len()) };
         let resp_len = unsafe { host_last_len() };
         Self::take_host_buffer(resp_ptr, resp_len)
     }
 
     #[allow(unsafe_code)]
-    fn blob_op(&self, request_json: &[u8]) -> Vec<u8> {
-        // SAFETY: `request_json` is valid for `request_json.len()` bytes for the call duration.
-        let resp_ptr = unsafe { host_blob_op(request_json.as_ptr(), request_json.len()) };
+    fn blob_op(&self, request: &[u8]) -> Vec<u8> {
+        // SAFETY: `request` is valid for `request.len()` bytes for the call duration.
+        let resp_ptr = unsafe { host_blob_op(request.as_ptr(), request.len()) };
         let resp_len = unsafe { host_last_len() };
         Self::take_host_buffer(resp_ptr, resp_len)
     }
