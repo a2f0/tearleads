@@ -7,6 +7,13 @@ use super::history_types::{
 };
 use super::{RepoError, exec_sql, req_text};
 
+fn scope_bindings(app_kind: &str, local_id: &str) -> Vec<SqlValue> {
+    vec![
+        SqlValue::Text(app_kind.to_owned()),
+        SqlValue::Text(local_id.to_owned()),
+    ]
+}
+
 /// Fetches a `document_history_checkpoints` row by `(app_kind, local_id)`.
 ///
 /// # Errors
@@ -21,10 +28,7 @@ pub fn get_history_checkpoint<S: StoragePort + ?Sized>(
         r#"SELECT app_kind, local_id, snapshot, end_version_vector, revision, updated_at
            FROM "document_history_checkpoints"
            WHERE app_kind = ?1 AND local_id = ?2"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
+        scope_bindings(app_kind, local_id),
     )?;
     let Some(row) = res.rows.first() else {
         return Ok(None);
@@ -56,10 +60,7 @@ pub fn list_history_tail_updates<S: StoragePort + ?Sized>(
            FROM "document_history_updates"
            WHERE app_kind = ?1 AND local_id = ?2 AND origin <> 'outbox'
            ORDER BY created_at ASC, rowid ASC"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
+        scope_bindings(app_kind, local_id),
     )?;
     res.rows.iter().map(decode_history_update).collect()
 }
@@ -121,10 +122,7 @@ pub fn list_queued_history_updates<S: StoragePort + ?Sized>(
            FROM "document_history_updates"
            WHERE app_kind = ?1 AND local_id = ?2 AND update_id IS NOT NULL
            ORDER BY created_at ASC, rowid ASC"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
+        scope_bindings(app_kind, local_id),
     )?;
     res.rows.iter().map(decode_history_update).collect()
 }
@@ -149,10 +147,7 @@ pub fn has_queued_history_updates<S: StoragePort + ?Sized>(
         r#"SELECT 1 FROM "document_history_updates"
            WHERE app_kind = ?1 AND local_id = ?2 AND update_id IS NOT NULL
            LIMIT 1"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
+        scope_bindings(app_kind, local_id),
     )?;
     Ok(!res.rows.is_empty())
 }
