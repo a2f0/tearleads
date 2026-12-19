@@ -1,14 +1,12 @@
 import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
+import type { CoLocatedRustEngineCommand as EngineClientCommand } from "./coLocatedRustCommandTypes";
+import type { CoLocatedRustEngineResultPayload as EngineClientCommandResult } from "./coLocatedRustEngineProtocol";
 import {
   dropSignedOutWork,
   needsActiveSyncSessionUpdate,
   normalizeActiveSyncConfig,
-} from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
-import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import type {
-  EngineClientCommand,
-  EngineClientCommandResult,
-} from "./engineClientTypes";
+} from "./coLocatedRustSyncDispatch";
+import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 export type SyncRemoteCommand = Extract<
   EngineClientCommand,

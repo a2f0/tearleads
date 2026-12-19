@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { realSqliteWasmBackend } from "./coLocatedEngine.testUtils";
+import { dispatchEngineRequest } from "./coLocatedRustEngine.testUtils";
 import {
   type CoLocatedSyncWebSocketLike,
   createCoLocatedRustEngineWorkerHost,
@@ -152,18 +153,19 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
     try {
       expect(
         (
-          await host.dispatch({
+          await dispatchEngineRequest(host, {
             id: 1,
             method: "open",
             options: TEST_OPEN_OPTIONS,
           })
         ).ok,
       ).toBe(true);
-      expect((await host.dispatch({ id: 2, method: "migrateSchema" })).ok).toBe(
-        true,
-      );
+      expect(
+        (await dispatchEngineRequest(host, { id: 2, method: "migrateSchema" }))
+          .ok,
+      ).toBe(true);
 
-      const started = await host.dispatch({
+      const started = await dispatchEngineRequest(host, {
         config: {
           apiOrigin: "https://api.tearleads.com",
           appKind: "documents",
@@ -194,7 +196,7 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
       await flushAsyncTicks();
 
       // While parent-lane fetch is stalled over the network, local UI save/read/search execute immediately!
-      const saved = await host.dispatch({
+      const saved = await dispatchEngineRequest(host, {
         id: 4,
         method: "saveDocument",
         params: {
@@ -204,7 +206,7 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
         },
       });
       expect(saved.ok).toBe(true);
-      const search = await host.dispatch({
+      const search = await dispatchEngineRequest(host, {
         id: 5,
         method: "searchDocuments",
         query: "immediately",
@@ -253,7 +255,7 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
       await flushAsyncTicks(20);
 
       // Container persisted into SQLite, InvalidateSlices fired, and known_containers was sent over WS!
-      const containers = await host.dispatch({
+      const containers = await dispatchEngineRequest(host, {
         id: 6,
         method: "listContainers",
         organizationId: "org-1",
@@ -281,7 +283,10 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
       );
       await flushAsyncTicks();
 
-      const status = await host.dispatch({ id: 7, method: "syncStatus" });
+      const status = await dispatchEngineRequest(host, {
+        id: 7,
+        method: "syncStatus",
+      });
       expect(status.ok).toBe(true);
       if (!status.ok || status.payload.kind !== "syncStatus") {
         throw new Error("expected syncStatus");
@@ -290,7 +295,9 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
       expect(status.payload.status.treeReady).toBe(true);
 
       // Closing the worker aborts the pending document-lane fetch and closes the WebSocket.
-      expect((await host.dispatch({ id: 8, method: "close" })).ok).toBe(true);
+      expect(
+        (await dispatchEngineRequest(host, { id: 8, method: "close" })).ok,
+      ).toBe(true);
       expect(abortedSignals.length).toBeGreaterThanOrEqual(1);
       expect(sockets[0]?.closedWith?.code).toBe(1000);
     } finally {
@@ -325,19 +332,20 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
     try {
       expect(
         (
-          await host.dispatch({
+          await dispatchEngineRequest(host, {
             id: 1,
             method: "open",
             options: TEST_OPEN_OPTIONS,
           })
         ).ok,
       ).toBe(true);
-      expect((await host.dispatch({ id: 2, method: "migrateSchema" })).ok).toBe(
-        true,
-      );
+      expect(
+        (await dispatchEngineRequest(host, { id: 2, method: "migrateSchema" }))
+          .ok,
+      ).toBe(true);
       expect(
         (
-          await host.dispatch({
+          await dispatchEngineRequest(host, {
             config: {
               apiOrigin: "https://api.example.test",
               deviceId: "dev-oversized",
@@ -354,7 +362,10 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
         ).ok,
       ).toBe(true);
       await flushAsyncTicks(20);
-      const after = await host.dispatch({ id: 4, method: "syncStatus" });
+      const after = await dispatchEngineRequest(host, {
+        id: 4,
+        method: "syncStatus",
+      });
       expect(after.ok).toBe(true);
       if (!after.ok || after.payload.kind !== "syncStatus") {
         throw new Error("expected syncStatus");
@@ -409,19 +420,20 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
     try {
       expect(
         (
-          await host.dispatch({
+          await dispatchEngineRequest(host, {
             id: 1,
             method: "open",
             options: TEST_OPEN_OPTIONS,
           })
         ).ok,
       ).toBe(true);
-      expect((await host.dispatch({ id: 2, method: "migrateSchema" })).ok).toBe(
-        true,
-      );
+      expect(
+        (await dispatchEngineRequest(host, { id: 2, method: "migrateSchema" }))
+          .ok,
+      ).toBe(true);
       expect(
         (
-          await host.dispatch({
+          await dispatchEngineRequest(host, {
             config: {
               apiOrigin: "https://api.example.test",
               deviceId: "dev-bin",
@@ -451,7 +463,10 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
       expect(syncErrors.length).toBe(1);
 
       // syncLogout aborts the stalled crawl fetch immediately and dispatches POST /auth/logout.
-      const loggedOut = await host.dispatch({ id: 4, method: "syncLogout" });
+      const loggedOut = await dispatchEngineRequest(host, {
+        id: 4,
+        method: "syncLogout",
+      });
       expect(loggedOut.ok).toBe(true);
       await flushAsyncTicks();
       expect(

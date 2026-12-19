@@ -5,6 +5,7 @@ import {
   type EngineSliceId,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
+import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import type {
@@ -24,7 +25,6 @@ import {
   type EngineInvalidationBatcher,
   extractCommandSyncStatus,
 } from "./engineTransportSyncHelpers";
-import { dispatchAsyncRustEngineCommand } from "./remoteEngineDispatch";
 
 export { deriveLocalEngineBlobKey as deriveRemoteEngineBlobKey };
 

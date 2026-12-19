@@ -52,7 +52,7 @@ export function assertWellFormedString(
  * structured-clone boundaries like `postMessage` or IndexedDB) and would be
  * cleared when the response buffer is zeroed below.
  */
-function detachBytesFields(value: unknown): void {
+export function detachBytesFields(value: unknown): void {
   if (typeof value !== "object" || value === null) {
     return;
   }
@@ -167,7 +167,11 @@ export async function callCoreRpcAsync<
     return decodeRpcResponse(method, responseSchema, responseBytes);
   } finally {
     payload.fill(0);
-    envelope.fill(0);
+    // A transport that moved the envelope to another thread leaves a detached
+    // view here: it holds no bytes, and `fill` throws on it.
+    if (envelope.byteLength > 0) {
+      envelope.fill(0);
+    }
     responseBytes?.fill(0);
   }
 }

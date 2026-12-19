@@ -46,7 +46,7 @@ function renderEnvironmentSection(
     "",
     "Browser OPFS-SAHPool (`chacha20`) benchmark for the co-located Rust engine",
     "Dedicated Worker (`/engine-worker.js`: `tearleads_engine_wasm.wasm` +",
-    "`sqlite3.wasm` OPFS-SAHPool + synchronous OPFS blob pack, coarse JSON RPC).",
+    "`sqlite3.wasm` OPFS-SAHPool + synchronous OPFS blob pack, binary Protobuf frames).",
     "",
     "## Environment & Configuration",
     "",

@@ -11,6 +11,8 @@ import type {
 } from "./coLocatedRustEngineQueryProtocol";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
+type ApplySyncStatus = (status: EngineWasmSyncStatus) => void;
+
 export type QueryOrSyncDispatchResult =
   | CoLocatedRustEngineQueryResultPayload
   | { readonly kind: "syncStatus"; readonly status: EngineWasmSyncStatus };
@@ -242,15 +244,12 @@ function dispatchExtraSyncCommand<M extends DispatchMode>(
   request: SyncExtraCommand,
   chain: ModeChain<M>,
   finish: QueryFinisher<M>,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
+  applyStatus: ApplySyncStatus,
 ): ModeValue<M, QueryOrSyncDispatchResult> {
   const wrapStatus = (
     status: EngineWasmSyncStatus,
   ): QueryOrSyncDispatchResult => {
-    if (!isClosed?.()) {
-      syncRunner?.applyStatus(status);
-    }
+    applyStatus(status);
     return { kind: "syncStatus", status };
   };
   switch (request.method) {
@@ -306,8 +305,7 @@ function dispatchQueryOrSyncShared<M extends DispatchMode>(
   request: CoLocatedRustEngineQueryCommand,
   chain: ModeChain<M>,
   finish: QueryFinisher<M>,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
+  applyStatus: ApplySyncStatus,
 ): ModeValue<M, QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "syncRequestDocumentSync":
@@ -321,8 +319,7 @@ function dispatchQueryOrSyncShared<M extends DispatchMode>(
         request,
         chain,
         finish,
-        syncRunner,
-        isClosed,
+        applyStatus,
       );
     default:
       return dispatchLocalQuery(engine, request, finish);
@@ -339,22 +336,20 @@ export function dispatchQueryOrSyncExtraCommand(
     request,
     chainSync,
     finishSync,
-    syncRunner,
+    (status) => syncRunner?.applyStatus(status),
   );
 }
 
 export function dispatchAsyncQueryOrSyncExtraShared(
   engine: AsyncEngineHost,
   request: CoLocatedRustEngineQueryCommand,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
+  applyStatus: ApplySyncStatus,
 ): Promise<QueryOrSyncDispatchResult> {
   return dispatchQueryOrSyncShared<"async">(
     engine,
     request,
     chainAsync,
     finishAsync,
-    syncRunner,
-    isClosed,
+    applyStatus,
   );
 }

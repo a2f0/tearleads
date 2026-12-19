@@ -1,10 +1,8 @@
 import { createAsyncEngineBillingProtoMethods } from "@tearleads/core/engine-billing";
 import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
-import type { CoLocatedRustEngineWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowProtocol";
-import { dropSignedOutWork } from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
-import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import type { EngineClientCommandResult } from "./engineClientTypes";
-import { kickActiveAsyncSyncAfterWrite } from "./remoteEngineSessionDispatch";
+import type { EngineDispatchSync } from "./coLocatedRustDispatchSync";
+import type { CoLocatedRustEngineResultPayload as EngineClientCommandResult } from "./coLocatedRustEngineProtocol";
+import type { CoLocatedRustEngineWorkflowCommand } from "./coLocatedRustEngineWorkflowProtocol";
 
 type AsyncBackupStreamCommand = Extract<
   CoLocatedRustEngineWorkflowCommand,
@@ -107,11 +105,11 @@ type AsyncRemoteWorkflowCommand = Extract<
 async function dispatchAsyncRemoteWorkflowCommand(
   engine: AsyncEngineHost,
   command: AsyncRemoteWorkflowCommand,
-  applyIfOpen: (
-    status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
-  ) => void,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
+  sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
+  const applyIfOpen = (
+    status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
+  ) => sync.applyStatus(status);
   switch (command.method) {
     case "remoteContainerMutation": {
       const status = await engine.remoteContainerMutation(command.input);
@@ -121,7 +119,7 @@ async function dispatchAsyncRemoteWorkflowCommand(
     case "remoteAuthWorkflow": {
       const status = await engine.remoteAuthWorkflow(command.input);
       if (command.input.operation === "logout") {
-        dropSignedOutWork(syncRunner);
+        sync.dropSignedOutWork();
       }
       applyIfOpen(status);
       return { kind: "syncStatus", status };
@@ -209,11 +207,7 @@ async function dispatchAsyncPolicyOrKeyCommand(
 async function dispatchAsyncProjectionAndRemoteCommand(
   engine: AsyncEngineHost,
   command: AsyncProjectionAndRemoteCommand,
-  applyIfOpen: (
-    status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
-  ) => void,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
+  sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "remoteContainerMutation":
@@ -223,12 +217,7 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "remoteBillingWorkflow":
     case "remoteRootBillingAdmin":
     case "takeRemoteWorkflowResult":
-      return dispatchAsyncRemoteWorkflowCommand(
-        engine,
-        command,
-        applyIfOpen,
-        syncRunner,
-      );
+      return dispatchAsyncRemoteWorkflowCommand(engine, command, sync);
     case "getPolicyJournalStatus":
     case "abandonPolicyJournal":
     case "discardUnreadablePolicyJournal":
@@ -238,7 +227,7 @@ async function dispatchAsyncProjectionAndRemoteCommand(
       const result = await engine.setContainerPrimaryDocument(
         pickPrimaryDocParams(command.params),
       );
-      await kickActiveAsyncSyncAfterWrite(engine, syncRunner, isClosed);
+      await sync.kickAfterWrite();
       return {
         kind: "containerPrimaryDocumentUpdated",
         result,
@@ -306,16 +295,8 @@ async function dispatchAsyncProjectionAndRemoteCommand(
 export async function dispatchAsyncWorkflowCommand(
   engine: AsyncEngineHost,
   command: CoLocatedRustEngineWorkflowCommand,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
+  sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
-  const applyIfOpen = (
-    status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
-  ) => {
-    if (!isClosed?.()) {
-      syncRunner?.applyStatus(status);
-    }
-  };
   switch (command.method) {
     case "beginBackupExport":
     case "readBackupExportChunk":
@@ -326,12 +307,6 @@ export async function dispatchAsyncWorkflowCommand(
     case "abortBackupSession":
       return dispatchAsyncBackupStreamCommand(engine, command);
     default:
-      return dispatchAsyncProjectionAndRemoteCommand(
-        engine,
-        command,
-        applyIfOpen,
-        syncRunner,
-        isClosed,
-      );
+      return dispatchAsyncProjectionAndRemoteCommand(engine, command, sync);
   }
 }

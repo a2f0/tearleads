@@ -1,11 +1,13 @@
 import type {
   ClosableEngineBlobStore,
-  CoLocatedRustEngineRequest,
-  CoLocatedRustEngineResponse,
-  CoLocatedRustEngineWorkerMessage,
   CoLocatedRustEngineWorkerState,
-} from "./coLocatedRustEngineProtocol";
+} from "./coLocatedRustEngineWorkerMachine";
 import type { CoLocatedSyncNetworkOptions } from "./coLocatedRustSyncRunner";
+import type {
+  CoLocatedRustWorkerMessage,
+  CoLocatedRustWorkerRequest,
+  CoLocatedRustWorkerResponse,
+} from "./coLocatedRustWorkerProtocol";
 import type {
   CoLocatedDatabaseBackend,
   CoLocatedEngineOpenOptions,
@@ -21,7 +23,7 @@ export interface CoLocatedRustEngineWorkerScope {
     listener: (event: MessageEvent<unknown>) => void,
   ): void;
   postMessage(
-    message: CoLocatedRustEngineWorkerMessage,
+    message: CoLocatedRustWorkerMessage,
     transfer?: Transferable[],
   ): void;
 }
@@ -62,8 +64,8 @@ export interface CreateCoLocatedRustEngineWorkerHostOptions {
 export interface CoLocatedRustEngineWorkerHost {
   readonly state: CoLocatedRustEngineWorkerState;
   dispatch(
-    request: CoLocatedRustEngineRequest,
-  ): Promise<CoLocatedRustEngineResponse>;
+    request: CoLocatedRustWorkerRequest,
+  ): Promise<CoLocatedRustWorkerResponse>;
   attach(scope: CoLocatedRustEngineWorkerScope): () => void;
   dispose(): void;
 }

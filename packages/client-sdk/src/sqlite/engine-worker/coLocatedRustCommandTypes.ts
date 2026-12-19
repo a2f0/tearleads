@@ -1,0 +1,21 @@
+import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import type { CoLocatedRustEngineRequest } from "./coLocatedRustEngineProtocol";
+import type { EngineHttpMetricEvent } from "./coLocatedRustSyncHttp";
+
+type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
+
+/** An engine command: any request but opening, closing, or deleting. */
+export type CoLocatedRustEngineCommand = OmitId<
+  Exclude<
+    CoLocatedRustEngineRequest,
+    { readonly method: "open" | "close" | "delete" }
+  >
+>;
+
+export interface CoLocatedRustWorkerPushHandlers {
+  readonly onHttpMetric?: (event: EngineHttpMetricEvent) => void;
+  readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
+  readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
+  readonly onSyncError?: (message: string) => void;
+  readonly onSyncTrace?: (message: string) => void;
+}

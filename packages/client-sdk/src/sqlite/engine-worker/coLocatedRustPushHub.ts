@@ -3,12 +3,12 @@ import {
   dirtyEngineSlicesForMethod,
   type EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
-import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
-import type { EngineHttpMetricEvent } from "./coLocatedRustSyncHttp";
 import type {
   CoLocatedRustEngineCommand,
   CoLocatedRustWorkerPushHandlers,
-} from "./coLocatedRustWorkerClient";
+} from "./coLocatedRustCommandTypes";
+import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
+import type { EngineHttpMetricEvent } from "./coLocatedRustSyncHttp";
 
 function extractSessionDirtyHints(
   command: Extract<

@@ -16,9 +16,19 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   [`coLocatedRustEngineValidators.ts`](coLocatedRustEngineValidators.ts),
   [`coLocatedRustEngineExtraValidators.ts`](coLocatedRustEngineExtraValidators.ts),
   & [`coLocatedRustEngineWorkerMachine.ts`](coLocatedRustEngineWorkerMachine.ts):
-  coarse command/response protocol (covering domain workflows, sync control, and
-  all 10 live ViewModel slices), payload validation, and explicit
-  `status`-tagged lifecycle state machine for the Rust engine worker host.
+  the command and result types of the coordinator (covering domain workflows,
+  sync control, and all 10 live ViewModel slices), the shape checks applied to a
+  command a follower tab forwards, and the explicit `status`-tagged lifecycle
+  state machine for the Rust engine worker host.
+- [`coLocatedRustWorkerProtocol.ts`](coLocatedRustWorkerProtocol.ts),
+  [`coLocatedRustWorkerValidators.ts`](coLocatedRustWorkerValidators.ts),
+  [`coLocatedRustRawRpcPolicy.ts`](coLocatedRustRawRpcPolicy.ts), &
+  [`coLocatedRustWorkerCommandRunner.ts`](coLocatedRustWorkerCommandRunner.ts):
+  what crosses the worker boundary. The worker reads lifecycle and sync control
+  messages as structured values; every other engine call is an encoded
+  `RpcRequest` frame that the leader tab's command runner encodes, the worker
+  hands to the engine after checking the method it names, and the tab decodes
+  ([worker protocol](../../../../../docs/developer/client-sdk/co-located-engine-worker.md#worker-protocol)).
 - [`coLocatedRustPushHub.ts`](coLocatedRustPushHub.ts) &
   [`localEngineBlobKey.ts`](localEngineBlobKey.ts): slice-invalidation push hub
   and shared HKDF-SHA-256 per-scope blob key derivation
@@ -28,18 +38,23 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   [`coLocatedRustSyncHttp.ts`](coLocatedRustSyncHttp.ts): async `fetch`,
   `WebSocket`, and timer effect runner driving `tearleads-engine-wasm`'s
   step-driven `WasmSyncRuntime` without blocking local SQLite UI commands.
-- [`coLocatedRustEngineWorker.ts`](coLocatedRustEngineWorker.ts),
-  [`coLocatedRustEngineDispatch.ts`](coLocatedRustEngineDispatch.ts), &
-  [`coLocatedRustEngineExtraDispatch.ts`](coLocatedRustEngineExtraDispatch.ts):
+- [`coLocatedRustEngineWorker.ts`](coLocatedRustEngineWorker.ts) &
+  [`coLocatedRustEngineDispatch.ts`](coLocatedRustEngineDispatch.ts):
   worker-side host co-locating `@tearleads/core/engine-wasm` directly with
-  `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) and synchronous blob storage. `tearleads-engine-wasm`
+  `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) and synchronous blob storage.
+  [`coLocatedRustEngineExtraDispatch.ts`](coLocatedRustEngineExtraDispatch.ts)
+  and the dispatchers beside it run a command over a typed host; the direct
+  transport uses them in-process, and the worker bundle does not include them.
+  `tearleads-engine-wasm`
   installs the 32-byte blob encryption key once on open (zeroized on `dispose()`)
   and wraps `EngineWasmBlobStore` inside Tearleads' v2 chunked AES-256-GCM
   `EncryptedBlobStore` bound to `(scopeKey, storageKey)` so plaintext bytes never
   reach durable blob storage. `open` requires explicit `persistence` (`"memory"`
   or `"opfs-sahpool"`), and persistent opens require an explicit `blobs`
   store/factory, `deleteBlobs` (or a clearable static store), and
-  `runtimePeerSeed`. `deleteBlobs(scopeKey, persistence)` also runs for explicit
+  `runtimePeerSeed`. The tab stamps the seed from its open options into the
+  writes it encodes, so pass the seed there rather than only to the worker
+  host. `deleteBlobs(scopeKey, persistence)` also runs for explicit
   `delete({ options })` targets (after any active database and blob handles close).
 - [`coLocatedSqliteWasmBackend.ts`](coLocatedSqliteWasmBackend.ts) &
   [`sqliteStatementCache.ts`](sqliteStatementCache.ts): the production

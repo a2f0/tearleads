@@ -7,18 +7,19 @@ import {
   TestLockManager,
   waitUntil,
 } from "./coLocatedEngine.testUtils";
+import { postedCopy } from "./coLocatedRustEngine.testUtils";
 import {
   type CoLocatedRustDedicatedWorker,
   createCoLocatedRustEngineCoordinator,
 } from "./coLocatedRustEngineCoordinator";
-import type {
-  CoLocatedRustEngineRequest,
-  CoLocatedRustEngineWorkerMessage,
-} from "./coLocatedRustEngineProtocol";
 import {
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
 } from "./coLocatedRustEngineWorker";
+import type {
+  CoLocatedRustWorkerMessage,
+  CoLocatedRustWorkerRequest,
+} from "./coLocatedRustWorkerProtocol";
 import type {
   CoLocatedDatabaseBackend,
   CoLocatedEngineOpenOptions,
@@ -56,10 +57,14 @@ class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
       addEventListener: (_type, listener) => {
         this.workerListeners.add(listener);
       },
-      postMessage: (message: CoLocatedRustEngineWorkerMessage) => {
+      postMessage: (
+        posted: CoLocatedRustWorkerMessage,
+        transfer?: Transferable[],
+      ) => {
         if (this.terminated) {
           return;
         }
+        const message = postedCopy(posted, transfer);
         queueMicrotask(() => {
           if (!this.terminated) {
             const event = new MessageEvent("message", { data: message });
@@ -101,10 +106,14 @@ class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
     }
   }
 
-  postMessage(request: CoLocatedRustEngineRequest): void {
+  postMessage(
+    posted: CoLocatedRustWorkerRequest,
+    transfer?: Transferable[],
+  ): void {
     if (this.terminated) {
       return;
     }
+    const request = postedCopy(posted, transfer);
     queueMicrotask(() => {
       if (!this.terminated) {
         const event = new MessageEvent("message", { data: request });
@@ -115,7 +124,7 @@ class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
     });
   }
 
-  emitPushEvent(event: CoLocatedRustEngineWorkerMessage): void {
+  emitPushEvent(event: CoLocatedRustWorkerMessage): void {
     if (this.terminated) {
       return;
     }

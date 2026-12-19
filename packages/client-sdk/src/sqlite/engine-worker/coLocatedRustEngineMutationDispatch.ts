@@ -251,18 +251,13 @@ export function dispatchAsyncMutationEngineShared(
   engine: AsyncEngineHost,
   request: CoLocatedRustEngineMutationCommand,
   kickAsyncSync: () => Promise<void>,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
+  applyStatus: (status: EngineWasmSyncStatus) => void,
 ): Promise<MutationDispatchResult> {
   return dispatchMutationShared<"async">(engine, request, {
     chain: async (val, next) => next(await val),
     map: async (val, wrap) => wrap(await val),
     kick: kickAsyncSync,
     noop: Promise.resolve(),
-    applyStatus: (status) => {
-      if (!isClosed?.()) {
-        syncRunner?.applyStatus(status);
-      }
-    },
+    applyStatus,
   });
 }

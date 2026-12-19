@@ -4,6 +4,8 @@ import type {
   EngineWasmSyncMethods,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
+import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
+import { dispatchEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngine.testUtils";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import { dispatchRustSyncCommand } from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
@@ -18,7 +20,6 @@ import {
   rpcOk,
 } from "./engineProtoWire.testUtils";
 import { extractCommandSyncStatus } from "./engineTransportSyncHelpers";
-import { dispatchAsyncRustEngineCommand } from "./remoteEngineDispatch";
 import {
   createRemoteEngineTransport,
   type RemoteEngineChannel,
@@ -425,7 +426,7 @@ describe("non-native transport seeding gate, sync-status extraction, and restore
       });
       const host = registerCoLocatedRustEngineWorker(makeScope());
       try {
-        return await host.dispatch({
+        return await dispatchEngineRequest(host, {
           id: 1,
           method: "seedLocalSyncRefusals",
           params: SAMPLE_REFUSALS_PARAMS,

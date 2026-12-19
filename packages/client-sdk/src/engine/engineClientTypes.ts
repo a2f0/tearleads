@@ -11,12 +11,12 @@ import type {
   EngineWasmSyncMethods,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
-import type { CoLocatedRustEngineResultPayload } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
-import type { EngineHttpMetricEvent } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
 import type {
   CoLocatedRustEngineCommand,
   CoLocatedRustWorkerPushHandlers,
-} from "../sqlite/engine-worker/coLocatedRustWorkerClient";
+} from "../sqlite/engine-worker/coLocatedRustCommandTypes";
+import type { CoLocatedRustEngineResultPayload } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
+import type { EngineHttpMetricEvent } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
 
 export type {
   EngineHttpMetricEvent,

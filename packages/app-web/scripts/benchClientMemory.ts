@@ -1,6 +1,5 @@
 export interface WorkerLifecycleReply {
   readonly kind: string;
-  readonly tableCount?: number;
 }
 
 export function readWorkerLifecycleKind(
@@ -20,14 +19,6 @@ export function readWorkerLifecycleKind(
   const kind = Reflect.get(payload, "kind");
   if (typeof kind !== "string") {
     return null;
-  }
-  if (kind === "migrated") {
-    const result = Reflect.get(payload, "result");
-    const tableCount =
-      typeof result === "object" && result !== null
-        ? Reflect.get(result, "tableCount")
-        : undefined;
-    return typeof tableCount === "number" ? { kind, tableCount } : { kind };
   }
   return { kind };
 }

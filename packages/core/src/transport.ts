@@ -30,7 +30,9 @@ export interface CoreWasmTransport {
  * zeroes `requestBytes` after `dispatch` settles and zeroes the returned
  * response buffer after copying decoded fields. Implementations must not
  * retain references to `requestBytes` after resolving and must resolve to a
- * freshly owned `Uint8Array`.
+ * freshly owned `Uint8Array`. An implementation may instead transfer
+ * `requestBytes` to another thread, which leaves nothing here to zero; the
+ * receiver then zeroes it.
  */
 export interface CoreAsyncTransport {
   readonly dispatch: (requestBytes: Uint8Array) => Promise<Uint8Array>;

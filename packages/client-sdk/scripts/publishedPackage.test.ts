@@ -85,6 +85,24 @@ test("the co-located Rust engine worker ships as one self-contained module", () 
   );
 });
 
+// The tab encodes engine calls and the worker forwards them, so the worker
+// carries the sync client it uses itself and no other generated client. The
+// bundler drops the rest only because nothing the worker imports reaches it.
+test("the engine worker bundles no client for the calls it forwards", () => {
+  const engineWorker = readOutput("sqlite/engine-worker.js");
+  expect(engineWorker).toContain("EngineSyncService/SyncDeliverHttpResponse");
+  const forwarded = [
+    "EngineDocumentService/SaveDocument",
+    "EngineContainerService/UpsertContainer",
+    "EngineQueryService/",
+    "EngineOrgService/",
+    "EngineBackupService/",
+    "EngineDocumentSessionService/",
+  ];
+  expect(forwarded.filter((name) => engineWorker.includes(name))).toEqual([]);
+  expect(Buffer.byteLength(engineWorker)).toBeLessThan(520_000);
+});
+
 // Workspace packages ship compiled under internal/, so a module reaches only
 // its own files and the npm dependencies the manifest declares.
 test("every module and declaration imports only its own files or a dependency", () => {

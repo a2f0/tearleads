@@ -59,17 +59,9 @@ describe("createWebEngineClient", () => {
               ? { kind: "closed" }
               : method === "delete"
                 ? { kind: "deleted" }
-                : method === "version"
-                  ? {
-                      info: {
-                        registeredKinds: ["note"],
-                        schemaVersion: 25,
-                        tableCount: 74,
-                        version: "0.1.0",
-                      },
-                      kind: "version",
-                    }
-                  : { kind: "void" };
+                : // Every engine call arrives as an encoded frame; an empty
+                  // response message decodes for each of them.
+                  { bytes: new Uint8Array([0x0a, 0x00]), kind: "rawProto" };
         queueMicrotask(() => {
           for (const listener of this.listeners) {
             listener(

@@ -1,31 +1,38 @@
-import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import type {
+  CoLocatedRustEngineCommand,
+  CoLocatedRustWorkerPushHandlers,
+} from "./coLocatedRustCommandTypes";
 import {
   type CoLocatedRustEnginePushEvent,
-  type CoLocatedRustEngineRequest,
-  type CoLocatedRustEngineResponse,
   type CoLocatedRustEngineResultPayload,
   isCoLocatedRustEnginePushEvent,
 } from "./coLocatedRustEngineProtocol";
-import { isPlainRecord, prop } from "./coLocatedRustEngineValidators";
-import type { EngineHttpMetricEvent } from "./coLocatedRustSyncHttp";
+import {
+  type CoLocatedRustWorkerCommandRunner,
+  CoLocatedRustWorkerRequestTimeout,
+  createCoLocatedRustWorkerCommandRunner,
+  wipeRawProtoResponse,
+} from "./coLocatedRustWorkerCommandRunner";
+import {
+  type CoLocatedRustWorkerRequest,
+  type CoLocatedRustWorkerResultPayload,
+  isCoLocatedRustWorkerResponse,
+  zeroFrame,
+} from "./coLocatedRustWorkerProtocol";
 import {
   type CoLocatedEngineOpenOptions,
   stripBlobKeyFromOpenOptions,
 } from "./protocol";
 
-type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
-
-export type CoLocatedRustEngineCommand = OmitId<
-  Exclude<
-    CoLocatedRustEngineRequest,
-    { readonly method: "open" | "close" | "delete" }
-  >
->;
+export type {
+  CoLocatedRustEngineCommand,
+  CoLocatedRustWorkerPushHandlers,
+} from "./coLocatedRustCommandTypes";
 
 /** Minimal Dedicated Worker surface for the co-located Rust engine worker. */
 export interface CoLocatedRustDedicatedWorker {
   postMessage(
-    message: CoLocatedRustEngineRequest,
+    message: CoLocatedRustWorkerRequest,
     transfer?: Transferable[],
   ): void;
   addEventListener(
@@ -41,14 +48,6 @@ export interface CoLocatedRustDedicatedWorker {
   terminate(): void;
 }
 
-export interface CoLocatedRustWorkerPushHandlers {
-  readonly onHttpMetric?: (event: EngineHttpMetricEvent) => void;
-  readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
-  readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
-  readonly onSyncError?: (message: string) => void;
-  readonly onSyncTrace?: (message: string) => void;
-}
-
 export type CoLocatedRustWorkerClientStatus =
   | "idle"
   | "opening"
@@ -59,6 +58,8 @@ export type CoLocatedRustWorkerClientStatus =
 interface ActiveWorkerBinding {
   readonly worker: CoLocatedRustDedicatedWorker;
   readonly generation: number;
+  /** Encodes this worker's commands and decodes its answers, in the tab. */
+  readonly commands: CoLocatedRustWorkerCommandRunner;
   readonly messageListener: (event: MessageEvent<unknown>) => void;
   readonly errorListener: (event: Event) => void;
 }
@@ -74,26 +75,19 @@ type WorkerClientState =
     } & ActiveWorkerBinding);
 
 interface PendingWorkerRequest {
-  readonly resolve: (payload: CoLocatedRustEngineResultPayload) => void;
+  readonly resolve: (payload: CoLocatedRustWorkerResultPayload) => void;
   readonly reject: (error: Error) => void;
   readonly timeoutId: ReturnType<typeof setTimeout>;
 }
 
-function isRustEngineResponse(
-  data: unknown,
-): data is CoLocatedRustEngineResponse {
-  if (!isPlainRecord(data)) {
-    return false;
-  }
-  const id = prop(data, "id");
-  const ok = prop(data, "ok");
-  if (typeof id !== "number" || typeof ok !== "boolean") {
-    return false;
-  }
-  if (ok) {
-    return isPlainRecord(prop(data, "payload"));
-  }
-  return typeof prop(data, "error") === "string";
+/** The whole buffer of `bytes`, when posting can move it instead of copying. */
+function transferableBuffer(bytes: Uint8Array | undefined): Transferable[] {
+  return bytes !== undefined &&
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+    ? [bytes.buffer]
+    : [];
 }
 
 function describeError(error: unknown): string {
@@ -124,7 +118,14 @@ export class CoLocatedRustWorkerClient {
     private readonly pushHandlers: CoLocatedRustWorkerPushHandlers,
     private readonly openTimeoutMs: number = commandTimeoutMs,
   ) {
-    this.sanitizedOpenOptions = stripBlobKeyFromOpenOptions(openOptions);
+    const sanitized = stripBlobKeyFromOpenOptions(openOptions);
+    // The tab stamps the peer seed into the frames it encodes and the worker
+    // into the sync credentials it installs, so both must hold the same one.
+    // An in-memory database may be opened without a seed; give it one here.
+    this.sanitizedOpenOptions =
+      sanitized.persistence === "memory" && !sanitized.runtimePeerSeed
+        ? { ...sanitized, runtimePeerSeed: crypto.randomUUID() }
+        : sanitized;
     this.blobKeyCopy = openOptions.blobKey ? openOptions.blobKey.slice() : null;
   }
 
@@ -161,17 +162,21 @@ export class CoLocatedRustWorkerClient {
         this.state.status === "idle" ||
         this.state.generation !== generation
       ) {
+        // An answer from a worker this client has let go of.
+        wipeRawProtoResponse(event.data);
         return;
       }
       if (isCoLocatedRustEnginePushEvent(event.data)) {
         this.handlePushEvent(event.data);
         return;
       }
-      if (!isRustEngineResponse(event.data)) {
+      if (!isCoLocatedRustWorkerResponse(event.data)) {
         return;
       }
       const pending = this.pending.get(event.data.id);
       if (!pending) {
+        // Nobody waits for this answer any more (the call timed out).
+        wipeRawProtoResponse(event.data);
         return;
       }
       clearTimeout(pending.timeoutId);
@@ -199,7 +204,24 @@ export class CoLocatedRustWorkerClient {
       this.onFailure(message);
     };
 
+    const commands = createCoLocatedRustWorkerCommandRunner({
+      runtimePeerSeed: this.sanitizedOpenOptions.runtimePeerSeed,
+      send: (request) => {
+        if (
+          (this.state.status !== "opening" && this.state.status !== "ready") ||
+          this.state.generation !== generation
+        ) {
+          return Promise.reject(
+            new Error("Co-located Rust engine worker is not ready."),
+          );
+        }
+        const id = this.nextRequestId;
+        this.nextRequestId += 1;
+        return this.sendRequest(worker, { ...request, id });
+      },
+    });
     this.state = {
+      commands,
       errorListener,
       generation,
       messageListener,
@@ -209,7 +231,7 @@ export class CoLocatedRustWorkerClient {
     worker.addEventListener("message", messageListener);
     worker.addEventListener("error", errorListener);
 
-    void this.openAndMigrate(worker, generation, onReady);
+    void this.openAndMigrate(worker, generation, commands, onReady);
   }
 
   runCommand(
@@ -220,9 +242,7 @@ export class CoLocatedRustWorkerClient {
         new Error("Co-located Rust engine worker is not ready."),
       );
     }
-    const id = this.nextRequestId;
-    this.nextRequestId += 1;
-    return this.sendRequest(this.state.worker, { ...command, id });
+    return this.state.commands.run(command);
   }
 
   async deleteDatabase(): Promise<void> {
@@ -232,6 +252,7 @@ export class CoLocatedRustWorkerClient {
     // Transition out of `opening` before sending `delete` so an in-flight
     // `openAndMigrate` skips `migrateSchema` once `open` settles.
     const binding: ActiveWorkerBinding = {
+      commands: this.state.commands,
       errorListener: this.state.errorListener,
       generation: this.state.generation,
       messageListener: this.state.messageListener,
@@ -269,6 +290,7 @@ export class CoLocatedRustWorkerClient {
       return this.state.stopPromise;
     }
     const binding: ActiveWorkerBinding = {
+      commands: this.state.commands,
       errorListener: this.state.errorListener,
       generation: this.state.generation,
       messageListener: this.state.messageListener,
@@ -329,6 +351,7 @@ export class CoLocatedRustWorkerClient {
   private async openAndMigrate(
     worker: CoLocatedRustDedicatedWorker,
     generation: number,
+    commands: CoLocatedRustWorkerCommandRunner,
     onReady: () => void,
   ): Promise<void> {
     try {
@@ -345,12 +368,7 @@ export class CoLocatedRustWorkerClient {
       if (!this.isOpeningGeneration(generation)) {
         return;
       }
-      const migrateId = this.nextRequestId;
-      this.nextRequestId += 1;
-      await this.sendRequest(worker, {
-        id: migrateId,
-        method: "migrateSchema",
-      });
+      await commands.run({ method: "migrateSchema" });
       if (
         this.state.status !== "opening" ||
         this.state.generation !== generation
@@ -358,6 +376,7 @@ export class CoLocatedRustWorkerClient {
         return;
       }
       this.state = {
+        commands: this.state.commands,
         errorListener: this.state.errorListener,
         generation: this.state.generation,
         messageListener: this.state.messageListener,
@@ -375,31 +394,26 @@ export class CoLocatedRustWorkerClient {
 
   private sendRequest(
     worker: CoLocatedRustDedicatedWorker,
-    request: CoLocatedRustEngineRequest,
-  ): Promise<CoLocatedRustEngineResultPayload> {
+    request: CoLocatedRustWorkerRequest,
+  ): Promise<CoLocatedRustWorkerResultPayload> {
     const timeoutMs =
       request.method === "open" ? this.openTimeoutMs : this.commandTimeoutMs;
-    return new Promise<CoLocatedRustEngineResultPayload>((resolve, reject) => {
+    return new Promise<CoLocatedRustWorkerResultPayload>((resolve, reject) => {
       const timeoutId = setTimeout(() => {
         this.pending.delete(request.id);
         reject(
-          new Error(
-            `Co-located Rust engine command "${request.method}" timed out after ${timeoutMs}ms.`,
-          ),
+          new CoLocatedRustWorkerRequestTimeout(request.method, timeoutMs),
         );
       }, timeoutMs);
 
       this.pending.set(request.id, { reject, resolve, timeoutId });
+      const frame = request.method === "rawProto" ? request.bytes : undefined;
       try {
-        const blobKey =
-          request.method === "open" ? request.options.blobKey : undefined;
-        if (
-          blobKey !== undefined &&
-          blobKey.buffer instanceof ArrayBuffer &&
-          blobKey.byteOffset === 0 &&
-          blobKey.byteLength === blobKey.buffer.byteLength
-        ) {
-          worker.postMessage(request, [blobKey.buffer]);
+        const transfer = transferableBuffer(
+          request.method === "open" ? request.options.blobKey : frame,
+        );
+        if (transfer.length > 0) {
+          worker.postMessage(request, transfer);
         } else {
           worker.postMessage(request);
         }
@@ -407,6 +421,10 @@ export class CoLocatedRustWorkerClient {
         clearTimeout(timeoutId);
         this.pending.delete(request.id);
         reject(new Error(describeError(error)));
+      } finally {
+        // A transferred frame is already gone from this thread; one that was
+        // copied, or never posted, is zeroed here.
+        zeroFrame(frame);
       }
     });
   }

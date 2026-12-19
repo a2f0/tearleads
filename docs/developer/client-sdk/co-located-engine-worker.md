@@ -27,8 +27,74 @@ Moving the Rust engine into the same Dedicated Worker that holds the OPFS
 - `TransactionLease` contention and `SharedWorker` relays;
 - `SharedArrayBuffer` / COOP / COEP cross-origin isolation requirements.
 
-Instead, the main thread sends coarse JSON commands (`open`, projections,
-document writes, search, backup/restore, sync control) and receives push events.
+Instead, each engine call crosses the worker boundary once, as the encoded
+Protobuf request the engine reads and the encoded response it writes
+([worker protocol](#worker-protocol)), and the worker pushes sync events back.
+
+## Worker protocol
+
+The leader tab encodes a command into `tearleads.core.v1.RpcRequest` frames
+and decodes the `RpcResponse` frames, with the same generated clients and
+mappers the native bridges use
+([`coLocatedRustWorkerCommandRunner.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustWorkerCommandRunner.ts)).
+The worker passes a frame to `tearleads_engine_proto_call` and posts the
+answer back without decoding either, so it does not bundle those clients and
+mappers, and no message is encoded or decoded twice. Both buffers are
+transferred, not copied.
+
+The worker reads only these messages as structured values
+([`coLocatedRustWorkerProtocol.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustWorkerProtocol.ts)):
+
+| Message | Why the worker handles it |
+| --- | --- |
+| `open`, `close`, `delete` | It owns the SQLite connection, the blob store, and the engine instance, and installs the blob key. |
+| `syncStart`, `syncSetSession`, `syncInstallCredentials`, `syncNow`, `syncStatus`, `syncLogout`, `syncSetOnline` | Its effect runner takes part: it remembers the active configuration and session, and aborts requests before a sign-out or going offline. |
+| `syncKick` | Steps sync after a local write, when sync is running. The tab sends it after the write's frame and does not wait for the answer. |
+| `rawProto` | One encoded request for the engine. |
+
+The worker decodes one thing in a frame's answer: the `SyncStatus` of a call
+whose effects its runner must carry out (a sync step, a remote workflow, a
+delete or purge that went remote). It reads that one field and leaves the rest
+of the message to the tab. The tab decodes the same status for its caller, so
+those calls, each of which starts a network request, are the one place a
+message is decoded on both sides.
+
+### What a frame cannot do
+
+The engine's lifecycle and its sync runtime stay with the worker. Before a
+frame reaches the engine, the worker reads the method it names and refuses
+some of them
+([`coLocatedRustRawRpcPolicy.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustRawRpcPolicy.ts)):
+
+- `InstallBlobKey` and `ClearSession`, which only `open` and `close` call;
+- the sync control calls (`SyncInit`, `SyncSetSession`,
+  `SyncInstallCredentials`, `SyncRequestCrawl`, `SyncSetOnline`,
+  `SyncLogout`), which would leave the effect runner out of step with the
+  engine;
+- the effect answers (`SyncDeliverHttpResponse`, `SyncDeliverHttpError`,
+  `SyncOnWsOpen`, `SyncOnWsFrame`, `SyncOnWsClose`, `SyncOnTimer`), which
+  only the runner's own `fetch`, `WebSocket`, and timers may produce;
+- any other method of the sync, system, remote workflow, or billing service
+  that has no rule, so a call added to one of them later is refused until it
+  is given one;
+- the local seed calls, unless the worker was started with
+  `allowLocalSeeding`;
+- a frame that is not exactly one method followed by at most one payload.
+  Protobuf keeps the last of two `method` fields, so any other form could
+  name one method to the worker and run another in the engine.
+
+A frame can therefore do nothing a structured command could not.
+
+### Frames and secrets
+
+A frame can hold key material, so neither side keeps one:
+
+- The tab transfers each request to the worker and zeroes any it could only
+  copy or could not post. The worker zeroes the request once the engine has
+  run it, or once it has refused it.
+- The worker transfers each answer to the tab and zeroes any it could only
+  copy or could not post. The tab zeroes the answer once it is decoded, and
+  zeroes one that arrives after its call timed out.
 
 ## Static assets to serve
 
@@ -73,9 +139,13 @@ coordinate tabs on the same origin:
 
 - Tabs contend for a Web Lock named after `dbName` (matching `opfs-sahpool`
   isolation). Only the lock holder spawns `/engine-worker.js`.
-- Follower tabs proxy coarse commands to the leader over `BroadcastChannel`; the
-  channel boundary validates scopes and rejects forged lifecycle commands or
-  cross-scope conflicts.
+- Follower tabs proxy commands to the leader over `BroadcastChannel` as
+  structured values, never as frames; the channel boundary validates each
+  command's shape and scope and rejects forged lifecycle commands or
+  cross-scope conflicts. Only the leader's own page can reach its worker, so
+  the leader encodes a follower's command after that check, and the
+  [frame rules](#what-a-frame-cannot-do) then apply to it as to the leader's
+  own.
 - When the leader tab closes, the next waiting tab acquires the lock, spawns a
   fresh worker, and fires `onLeaderChange`.
 
@@ -149,7 +219,9 @@ and `getSliceSnapshot` across all 10 canonical ViewModel slices (`runtime`,
   and purge local vault storage cleanly.
 - Three transports feed the same `EngineClient` contract:
   - [`createWorkerEngineTransport`](../../../packages/client-sdk/src/engine/workerEngineTransport.ts)
-    for `/engine-worker.js` via `createBrowserRustEngineCoordinator`.
+    for `/engine-worker.js` via `createBrowserRustEngineCoordinator`, which
+    sends the worker the same binary Protobuf frames
+    ([worker protocol](#worker-protocol)).
   - [`createDirectEngineTransport`](../../../packages/client-sdk/src/engine/directEngineTransport.ts)
     for in-process `NativeEngineHost` or `EngineWasmHost` handles.
   - [`createRemoteEngineTransport`](../../../packages/client-sdk/src/engine/remoteEngineTransport.ts)

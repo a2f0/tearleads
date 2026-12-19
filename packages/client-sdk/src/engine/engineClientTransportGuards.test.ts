@@ -8,6 +8,7 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
+import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
 import { kickActiveSyncAfterWrite } from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
 import {
   MAX_SYNC_HTTP_BLOB_BODY_BYTES,
@@ -20,7 +21,6 @@ import {
   createEngineClient,
   createRemoteEngineTransport,
 } from "./index";
-import { kickActiveAsyncSyncAfterWrite } from "./remoteEngineSessionDispatch";
 
 function activeSyncStatus(): EngineWasmSyncStatus {
   return {
@@ -88,7 +88,11 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
       },
     } as unknown as AsyncEngineHost;
     await expect(
-      kickActiveAsyncSyncAfterWrite(failingAsyncEngine, runner, () => false),
+      createRunnerDispatchSync(
+        failingAsyncEngine,
+        runner,
+        () => false,
+      ).kickAfterWrite(),
     ).resolves.toBeUndefined();
 
     expect(reported).toEqual([

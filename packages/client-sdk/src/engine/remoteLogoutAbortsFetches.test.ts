@@ -4,9 +4,10 @@ import type {
   EngineRemoteAuthWorkflowInput,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
+import { dispatchAsyncWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustAsyncWorkflowDispatch";
+import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
 import { dispatchWorkflowEngineCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowDispatch";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import { dispatchAsyncWorkflowCommand } from "./remoteEngineWorkflowDispatch";
 
 const SYNC_CONFIG = {
   apiOrigin: "https://api.example",
@@ -94,7 +95,7 @@ const dispatchers: ReadonlyArray<readonly [string, Dispatch]> = [
             remoteAuthWorkflow(input),
         } as unknown as AsyncEngineHost,
         { input: { operation }, method: "remoteAuthWorkflow" },
-        runner,
+        createRunnerDispatchSync({} as unknown as AsyncEngineHost, runner),
       ),
   ],
 ];
