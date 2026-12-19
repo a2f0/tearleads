@@ -129,7 +129,7 @@ export function mapDigestDocumentFoldersResponse(
   res: DigestDocumentFoldersResponse,
 ): EngineDocumentFolderDigests {
   return {
-    containerSync: res.containerSync,
+    containerDigest: res.containerDigest,
     folders: res.folders.map((digest) => ({
       containerId: digest.containerId ?? null,
       content: digest.content,

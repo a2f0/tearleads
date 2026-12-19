@@ -69,7 +69,7 @@ export function useExplorerViewProjectionSync(params: {
     const applyFromView = () => {
       const {
         containers,
-        containerSync,
+        containerDigest,
         documentFolders,
         documentSummariesByContainerId,
       } = view.getSnapshot();
@@ -84,7 +84,7 @@ export function useExplorerViewProjectionSync(params: {
         activeSummaries,
         documentFolders,
         containers,
-        containerSync,
+        containerDigest,
       ];
       if (
         shown.some((value, index) => value !== lastShownRef.current?.[index])

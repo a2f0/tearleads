@@ -19,13 +19,15 @@ afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close();
 });
 
-function staticContainerStore(): ContainerContentsStore {
-  const snapshot: ContainerContentsSnapshot = { nodes: [], ready: true };
+const READY: ContainerContentsSnapshot = { nodes: [], ready: true };
+
+/** A store that never tells of a change. */
+function silentContainerStore(getSnapshot = () => READY) {
   const store: Pick<
     ContainerContentsStore,
     "getSnapshot" | "subscribe" | "updateRuntime"
   > = {
-    getSnapshot: () => snapshot,
+    getSnapshot,
     subscribe: () => () => undefined,
     updateRuntime: () => undefined,
   };
@@ -67,7 +69,7 @@ async function openView() {
       },
     },
   });
-  const view = createEngineLocalProjectionView(counted, staticContainerStore());
+  const view = createEngineLocalProjectionView(counted, silentContainerStore());
   // Has the engine report a change, though no document changed.
   const reportChange = (displayName: string) =>
     client.dispatch({
@@ -155,6 +157,20 @@ test("a change elsewhere leaves the rows alone and is published once", async () 
   expect(reads).not.toContain("listAllDocuments");
 });
 
+test("a view shows containers that loaded before anyone followed it", async () => {
+  const { client } = await openView();
+  let loaded: ContainerContentsSnapshot = { nodes: [], ready: false };
+  const view = createEngineLocalProjectionView(
+    client,
+    silentContainerStore(() => loaded),
+  );
+  loaded = READY;
+  const seen: boolean[] = [];
+  closers.push(view.subscribe(() => seen.push(view.getSnapshot().ready)));
+  await waitFor(() => expect(seen).toContain(true));
+  expect(seen).not.toContain(false);
+});
+
 test("a failed read loses no other container's rows", async () => {
   const { client, failOnce, held, view } = await openView();
   await saveNotes(client, ROOT, 2);
@@ -217,9 +233,9 @@ test("another change to a folder that already waits to sync is published", async
     );
     await reportChange("Renamed folder");
     await waitFor(() =>
-      expect(seen.has(view.getSnapshot().containerSync)).toBe(false),
+      expect(seen.has(view.getSnapshot().containerDigest)).toBe(false),
     );
-    seen.add(view.getSnapshot().containerSync);
+    seen.add(view.getSnapshot().containerDigest);
   }
 });
 

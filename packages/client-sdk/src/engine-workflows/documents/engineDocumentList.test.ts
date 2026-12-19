@@ -169,6 +169,24 @@ test("an open list reads again only what changed", async () => {
   expect(await list.read()).toEqual([]);
 });
 
+test("calls during a read share the one that follows it", async () => {
+  const engine = holding(notes(3));
+  const list = createEngineDocumentList(engine.client);
+  const waiting: ReturnType<typeof list.read>[] = [];
+  engine.onPage(() => {
+    if (waiting.length > 0) return;
+    engine.documents.set("late", note("late", 9));
+    waiting.push(list.read(), list.read(), list.read());
+  });
+  expect(await list.read()).toHaveLength(3);
+  const [first, ...others] = await Promise.all(waiting);
+  expect(first).toHaveLength(4);
+  expect(others).toEqual([first, first]);
+  expect(
+    engine.commands().filter(({ method }) => method === "digestDocuments"),
+  ).toHaveLength(2);
+});
+
 test("a failed read keeps what the list held, and the next one catches up", async () => {
   const engine = holding(notes(10));
   const list = createEngineDocumentList(engine.client);

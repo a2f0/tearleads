@@ -55,8 +55,11 @@ export interface DocumentFolderFingerprints {
 export interface LocalProjectionSnapshot {
   ready: boolean;
   containers: ReadonlyArray<ContainerNode>;
-  /** Changes with what of the containers themselves waits or failed to sync. */
-  containerSync?: string;
+  /**
+   * Changes with what a container's row shows and `containers` does not carry:
+   * the server's times, and what waits to sync or failed to.
+   */
+  containerDigest?: string;
   /**
    * Every container that holds documents, and under `null` the documents that
    * no container holds. A linked document counts in each of its containers. A
@@ -72,7 +75,7 @@ export interface LocalProjectionSnapshot {
     string,
     ReadonlyArray<DocumentSummary>
   >;
-  /** Not filled by the engine's view, and read by nothing. */
+  /** Read by nothing. It can go once the test harness no longer sets it. */
   linkedContainerIdsByDocumentId?: ReadonlyMap<string, ReadonlyArray<string>>;
 }
 

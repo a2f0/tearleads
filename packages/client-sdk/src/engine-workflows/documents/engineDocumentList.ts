@@ -187,6 +187,7 @@ export function createEngineDocumentList(
   let held: ReadonlyMap<string, HeldShard> = new Map();
   let documents: ReadonlyArray<DocumentSummary> = [];
   let last: Promise<unknown> = Promise.resolve();
+  let next: Promise<ReadonlyArray<DocumentSummary>> | null = null;
 
   const read = async () => {
     const digests = await digestDocuments(client, filter);
@@ -212,32 +213,39 @@ export function createEngineDocumentList(
     return documents;
   };
 
+  const startNext = () => {
+    next = null;
+    return read();
+  };
   return {
     read() {
-      // One read at a time: each one starts from what the last one held.
-      const result = last.then(read, read);
-      last = result;
-      return result;
+      // One read at a time: each one starts from what the last one held. Calls
+      // that wait for the same turn share it, because it starts after them all.
+      if (next === null) {
+        next = last.then(startNext, startNext);
+        last = next;
+      }
+      return next;
     },
   };
 }
 
 /**
  * The fingerprints of each container's documents, by container ID, and one of
- * what of the containers themselves waits to sync.
+ * the containers themselves.
  */
 export async function digestEngineDocumentFolders(
   client: EngineClient,
 ): Promise<{
-  readonly containerSync: string;
+  readonly containerDigest: string;
   readonly folders: ReadonlyMap<string | null, EngineDocumentFolderDigest>;
 }> {
   const response = await client.dispatch({ method: "digestDocumentFolders" });
   if (response.kind !== "documentFolderDigests") {
-    return { containerSync: "", folders: new Map() };
+    return { containerDigest: "", folders: new Map() };
   }
   return {
-    containerSync: response.containerSync,
+    containerDigest: response.containerDigest,
     folders: new Map(
       response.folders.map((folder) => [folder.containerId, folder]),
     ),

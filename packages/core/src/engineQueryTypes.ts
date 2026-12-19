@@ -104,8 +104,11 @@ export interface EngineDocumentFolderDigest {
 }
 
 export interface EngineDocumentFolderDigests {
-  /** Changes with what of the containers themselves waits or failed to sync. */
-  readonly containerSync: string;
+  /**
+   * Changes with the server's times of any container, and with what of the
+   * containers themselves waits to sync or failed to.
+   */
+  readonly containerDigest: string;
   readonly folders: ReadonlyArray<EngineDocumentFolderDigest>;
 }
 

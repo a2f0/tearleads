@@ -46,7 +46,7 @@ async function readChanges(
   const heldFolders = held.documentFolders ?? NO_FOLDERS;
   const heldRows = held.documentSummariesByContainerId;
   const read = await digestEngineDocumentFolders(client);
-  const { containerSync } = read;
+  const { containerDigest } = read;
   const sameFolders = areFoldersEqual(heldFolders, read.folders);
   const rows = new Map<string, ReadonlyArray<DocumentSummary>>(heldRows);
   for (const [containerId, list] of Array.from(opened)) {
@@ -59,11 +59,11 @@ async function readChanges(
   const sameRows = Array.from(rows).every(
     ([containerId, documents]) => heldRows.get(containerId) === documents,
   );
-  if (sameFolders && sameRows && containerSync === held.containerSync) {
+  if (sameFolders && sameRows && containerDigest === held.containerDigest) {
     return null;
   }
   return {
-    containerSync,
+    containerDigest,
     documentFolders: sameFolders ? heldFolders : read.folders,
     documentSummariesByContainerId: sameRows ? heldRows : rows,
   };
@@ -124,9 +124,12 @@ export function createEngineLocalProjectionView(
   };
 
   const follow = () => {
+    // The store can have loaded while nobody followed this view.
+    const { nodes, ready } = containerStore.getSnapshot();
+    snapshot = { ...snapshot, containers: nodes, ready };
     const stopStore = containerStore.subscribe(() => {
-      const { nodes, ready } = containerStore.getSnapshot();
-      publish({ containers: nodes, ready });
+      const current = containerStore.getSnapshot();
+      publish({ containers: current.nodes, ready: current.ready });
       void refreshDocuments();
     });
     const stopExplorer = client.subscribe("explorer", () => {

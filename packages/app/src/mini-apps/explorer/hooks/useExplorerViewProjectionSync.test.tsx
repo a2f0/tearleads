@@ -261,7 +261,9 @@ test("a change that leaves the active rows alone still has the windows read agai
   expect(mergeDocumentSummaries).toHaveBeenCalledTimes(3);
   act(() => publish({ containers: [] }));
   expect(mergeDocumentSummaries).toHaveBeenCalledTimes(4);
-  act(() => publish({ containerSync: "a folder has one more change queued" }));
+  act(() =>
+    publish({ containerDigest: "a folder has one more change queued" }),
+  );
   expect(mergeDocumentSummaries).toHaveBeenCalledTimes(5);
   // Nothing new.
   act(() => publish({}));

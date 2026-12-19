@@ -28,7 +28,7 @@ use crate::commands_contacts::{
     load_contact_documents,
 };
 use crate::commands_document_digests::{
-    digest_container_sync, digest_document_folders, digest_documents,
+    digest_containers, digest_document_folders, digest_documents,
 };
 use crate::commands_pending_writes::list_pending_writes_core;
 use crate::commands_queries::{
@@ -123,11 +123,11 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         let mut storage = HostStoragePort::new(self.host);
         let folders =
             digest_document_folders(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
-        let container_sync =
-            digest_container_sync(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
+        let container_digest =
+            digest_containers(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
         Ok(DigestDocumentFoldersResponse {
             folders,
-            container_sync,
+            container_digest,
         })
     }
 

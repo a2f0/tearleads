@@ -192,7 +192,7 @@ fn a_folder_fingerprint_follows_what_waits_to_sync() -> TestRes<()> {
 }
 
 #[test]
-fn what_waits_of_a_container_has_its_own_fingerprint() -> TestRes<()> {
+fn the_containers_themselves_have_one_fingerprint() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     let root = boot_root(&mut h, "root-d", "org-d")?.container_id;
     let _ = create_child(&mut h, &root, "org-d", "other-d", "Other", true)?;
@@ -208,6 +208,7 @@ fn what_waits_of_a_container_has_its_own_fingerprint() -> TestRes<()> {
         )
     };
     let steps = [
+        "UPDATE containers SET server_updated_at = '2030-01-01' WHERE id = 'other-d'".to_owned(),
         queued("first"),
         // The folder was pending already, and stays so.
         queued("second"),
@@ -222,14 +223,17 @@ fn what_waits_of_a_container_has_its_own_fingerprint() -> TestRes<()> {
         let before = read(&mut h)?;
         sql(&h, &statement)?;
         let after = read(&mut h)?;
-        assert_ne!(before.container_sync, after.container_sync, "{statement}");
+        assert_ne!(
+            before.container_digest, after.container_digest,
+            "{statement}"
+        );
         assert_eq!(before.folders, after.folders, "{statement}");
         assert_eq!(after, read(&mut h)?);
     }
     // A waiting document is not a waiting container.
     let before = read(&mut h)?;
     save(&mut h, "other-d", "note-02", "note")?;
-    assert_eq!(before.container_sync, read(&mut h)?.container_sync);
+    assert_eq!(before.container_digest, read(&mut h)?.container_digest);
     Ok(())
 }
 

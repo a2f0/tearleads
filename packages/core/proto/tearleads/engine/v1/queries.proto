@@ -158,9 +158,9 @@ message DocumentFolderDigest {
 
 message DigestDocumentFoldersResponse {
   repeated DocumentFolderDigest folders = 1;
-  // Changes with what of the containers themselves waits to sync, and with what
-  // failed to.
-  string container_sync = 2;
+  // Changes with the server's times of any container, and with what of the
+  // containers themselves waits to sync or failed to.
+  string container_digest = 2;
 }
 
 message LoadDocumentSummaryRequest {
