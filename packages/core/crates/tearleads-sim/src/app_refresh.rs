@@ -54,15 +54,17 @@ impl AppDevice {
         Ok(queues.sync_status.unwrap_or_default())
     }
 
-    /// The folders that have a server document, which holds their name.
+    /// The folders that have a server document, which holds their name. The app
+    /// leaves out the one that holds the organization's own documents.
     fn synced_folders(&mut self) -> Result<Vec<pb::ContainerSummary>, SimError> {
         let mut listed: pb::ListContainersResponse = self.call(
             rpc!(Container, ListContainers),
             &pb::ListContainersRequest::default(),
         )?;
-        listed
-            .containers
-            .retain(|folder| folder.metadata_document_id.is_some());
+        listed.containers.retain(|folder| {
+            folder.metadata_document_id.is_some()
+                && folder.system_slot.as_deref() != Some("sys_v1_organization_metadata")
+        });
         Ok(listed.containers)
     }
 
@@ -91,13 +93,13 @@ impl AppWorld {
         let confirmed = |status: &pb::SyncStatus| status.root_listing_confirmed_generation;
         let before = confirmed(&self.device(device)?.sync_status()?);
         self.device(device)?.refresh_tree()?;
-        self.deliver_until(LISTING_WAIT_MS, |world| {
+        self.wait_until(LISTING_WAIT_MS, |world| {
             Ok(!world.device(device)?.is_refreshing_tree()?)
         })?;
         if confirmed(&self.device(device)?.sync_status()?) <= before {
             self.device(device)?.crawl(None, false)?;
         }
-        self.deliver_until(NAMES_WAIT_MS, |world| {
+        self.wait_until(NAMES_WAIT_MS, |world| {
             Ok(!world.device(device)?.is_naming_folders()?)
         })?;
         for folder in self.device(device)?.synced_folders()? {

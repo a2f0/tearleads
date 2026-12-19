@@ -301,27 +301,42 @@ impl AppWorld {
     /// # Errors
     /// Returns [`SimError`] if a device fails or the world never goes quiet.
     pub fn settle(&mut self) -> Result<(), SimError> {
-        self.deliver_until(SETTLE_HORIZON_MS, |_| Ok(false))
+        let deadline = self.clock.cluster_ms().saturating_add(SETTLE_HORIZON_MS);
+        self.deliver_until(deadline, |_| Ok(false)).map(|_| ())
+    }
+
+    /// Delivers until `is_done`, and for `limit_ms` at most, as code that waits
+    /// with a timeout does.
+    pub(crate) fn wait_until(
+        &mut self,
+        limit_ms: u64,
+        is_done: impl FnMut(&mut Self) -> Result<bool, SimError>,
+    ) -> Result<(), SimError> {
+        let deadline = self.clock.cluster_ms().saturating_add(limit_ms);
+        if !self.deliver_until(deadline, is_done)? {
+            self.clock
+                .advance(deadline.saturating_sub(self.clock.cluster_ms()));
+        }
+        Ok(())
     }
 
     /// Delivers until `is_done`, or until nothing is on its way and no timer is
-    /// due within `horizon_ms`.
-    pub(crate) fn deliver_until(
+    /// due by `deadline`. Reports whether it is done.
+    fn deliver_until(
         &mut self,
-        horizon_ms: u64,
+        deadline: u64,
         mut is_done: impl FnMut(&mut Self) -> Result<bool, SimError>,
-    ) -> Result<(), SimError> {
-        let deadline = self.clock.cluster_ms().saturating_add(horizon_ms);
+    ) -> Result<bool, SimError> {
         for _ in 0..MAX_DELIVERIES {
             if is_done(self)? {
-                return Ok(());
+                return Ok(true);
             }
             if self.deliver_round()? {
                 continue;
             }
             let due = self.devices.iter().filter_map(AppDevice::next_timer_due);
             let Some(due) = due.min().filter(|due| *due <= deadline) else {
-                return Ok(());
+                return Ok(false);
             };
             self.clock
                 .advance(due.saturating_sub(self.clock.cluster_ms()));
