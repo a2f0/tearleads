@@ -1,4 +1,8 @@
 export {
+  EngineLostError,
+  isEngineLostError,
+} from "../sqlite/engine-worker/engineLostError";
+export {
   DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS,
   type EngineRegisterOutcome,
   type LogoutRemoteViaEngineOptions,

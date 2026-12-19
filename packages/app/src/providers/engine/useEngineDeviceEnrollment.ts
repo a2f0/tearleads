@@ -1,8 +1,13 @@
 import type { EngineClient } from "@tearleads/client-sdk";
-import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
+import {
+  isEngineLostError,
+  resolveCanonicalApiOrigin,
+} from "@tearleads/client-sdk/engine-workflows";
 import type { EngineDeviceEnrollmentSummary } from "@tearleads/core/engine-wasm";
 import { useEffect, useState } from "react";
 import { subscribeEngineSliceUpdates } from "./useEngineSlice";
+
+const LOST_ENGINE_RETRY_MS = 250;
 
 export interface EngineDeviceEnrollmentState {
   readonly enrollment: EngineDeviceEnrollmentSummary | null;
@@ -63,9 +68,11 @@ export function useEngineDeviceEnrollment(input: {
     }
     let cancelled = false;
     let requestTag = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
     const load = () => {
       const tag = ++requestTag;
+      clearTimeout(retryTimer);
       void engineClient
         .dispatch({
           identityTrustDomain: apiOrigin,
@@ -83,8 +90,14 @@ export function useEngineDeviceEnrollment(input: {
               : { enrollment: next, loaded: true, scopeKey },
           );
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (cancelled || tag !== requestTag) return;
+          if (isEngineLostError(error)) {
+            // This says nothing about the device. Taken for an install without
+            // one, a removed device would sign with the root key of the page.
+            retryTimer = setTimeout(load, LOST_ENGINE_RETRY_MS);
+            return;
+          }
           setScoped((prev) =>
             prev.scopeKey === scopeKey &&
             prev.loaded &&
@@ -101,9 +114,12 @@ export function useEngineDeviceEnrollment(input: {
       "runtime",
       load,
     );
+    const unsubscribeRestart = engineClient.onEngineRestart?.(load);
     return () => {
       cancelled = true;
+      clearTimeout(retryTimer);
       unsubscribe();
+      unsubscribeRestart?.();
     };
   }, [active, apiOrigin, engineClient, scopeKey, userId]);
 
