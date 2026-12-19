@@ -18,7 +18,13 @@ type HeldDocument = Extract<
 
 function note(localId: string, minute: number, title = localId): HeldDocument {
   const time = new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
-  return { documentKind: "note", localId, title, updatedAt: time };
+  return {
+    documentId: null,
+    documentKind: "note",
+    localId,
+    title,
+    updatedAt: time,
+  };
 }
 
 function notes(count: number): HeldDocument[] {
@@ -214,7 +220,7 @@ test("calls during a read share the one that follows it", async () => {
   expect(await list.read()).toHaveLength(3);
   const [first, ...others] = await Promise.all(waiting);
   expect(first).toHaveLength(4);
-  expect(others).toEqual([first, first]);
+  expect(others.map((rows) => rows === first)).toEqual([true, true]);
   expect(
     engine.commands().filter(({ method }) => method === "digestDocuments"),
   ).toHaveLength(2);

@@ -105,10 +105,12 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
   expect(engine.findDocumentSummary("missing-id")).toBeNull();
 
   // Fingerprints count the same documents, by folder and by shard.
+  const folders = engine.digestDocumentFolders();
   expect(
-    engine
-      .digestDocumentFolders()
-      .map(({ containerId, documentCount }) => [containerId, documentCount]),
+    folders.map(({ containerId, documentCount }) => [
+      containerId,
+      documentCount,
+    ]),
   ).toEqual(
     [
       [root, 3],
