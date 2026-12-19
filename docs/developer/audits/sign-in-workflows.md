@@ -130,9 +130,10 @@ These cases are still open, and each needs a change in the engine:
   recovered, or restart with a stored session. Only `enrollDevice` refreshes the
   stored keys, and it needs root keys. Nothing they receive says that the keys
   changed, so they do not look.
-- **A removal whose answer was lost** leaves the marker ahead of the stored keys
-  on the install that sent it. `flushPersonalOrgRotation` then does nothing until
-  a sign-in with root keys brings the new key.
+- **A removal whose answer never arrived**, because the connection broke or the
+  app closed, leaves no trace on the install that sent it. The engine writes its
+  marker before the request, but undoes every write of a step that waits for an
+  answer. Nothing rotates until a sign-in with root keys brings the new key.
 - **Shared organizations never rotate.** Nothing starts it. Starting it showed
   that an administrator cannot rotate what another one has signed, and that a
   failed read counts as nothing to do.
