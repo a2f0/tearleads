@@ -1,4 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import {
+  afterEach,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import {
   generateKemSeedAndKeyPair,
   generateSigningKeyPair,
@@ -10,6 +17,8 @@ import type {
   EngineClientCommand,
   EngineWasmSyncStatus,
 } from "../../engine";
+import type { Tearleads } from "../../Tearleads";
+import { enqueueClientWorkflow } from "../engineRemoteWorkflow";
 import { removeEngineDevice } from "./engineDevicesAndTwoFactor";
 import { bindEngineKeyRotation } from "./engineKeyRotation";
 
@@ -203,17 +212,34 @@ describe("bindEngineKeyRotation", () => {
     expect(errors).toHaveLength(2);
   });
 
-  test("a retry that comes due after signing out sends nothing", async () => {
-    const { engine, tearleads } = follow(20);
-    engine.local.keyEpochCount = 2;
-    engine.refuseNext(1);
-    engine.emit(CONNECTED);
-    await until(() => engine.rotations().length === 1);
-    // The engine has not said yet that it is signed out.
-    tearleads.session.logout();
-    await until(() => engine.reads() === 2);
+  /** A check has failed once, and its retry is due in 20 ms. */
+  async function followAfterFailure() {
+    const followed = follow(20);
+    const errors: unknown[] = [];
+    followed.tearleads.logError = (message) => void errors.push(message);
+    followed.engine.local.keyEpochCount = 2;
+    followed.engine.refuseNext(1);
+    followed.engine.emit(CONNECTED);
+    await until(() => errors.length === 1);
+    return followed;
+  }
+
+  test("a retry is not lost if its timer fires too early", async () => {
+    const { engine } = await followAfterFailure();
+    const now = performance.now.bind(performance);
+    const clock = spyOn(performance, "now").mockImplementation(
+      () => now() - 15,
+    );
+    cleanups.push(() => clock.mockRestore());
+    await until(() => engine.rotations().length === 2);
+  });
+
+  test("a retry does not wait for a wall clock that was set back", async () => {
+    const { engine } = await followAfterFailure();
+    setSystemTime(Date.now() - 60 * 60_000);
+    cleanups.push(() => setSystemTime());
     await settle();
-    expect(engine.rotations()).toHaveLength(1);
+    expect(engine.rotations()).toHaveLength(2);
   });
 
   for (const [change, signIn] of [
@@ -221,6 +247,18 @@ describe("bindEngineKeyRotation", () => {
     ["the same user signs in again", ALICE],
     ["another user signs in", "bob"],
   ] as const) {
+    const changeSignIn = ({ session }: Tearleads) => {
+      session.logout();
+      if (signIn === null) return;
+      session.setContext({
+        authToken: "another token",
+        defaultOrganizationId: PERSONAL,
+        isAuthenticated: true,
+        organizationId: PERSONAL,
+        userId: signIn,
+      });
+    };
+
     test(`a check sends nothing if ${change} while it reads`, async () => {
       const { engine, tearleads } = follow(1_000);
       const read = Promise.withResolvers<void>();
@@ -228,19 +266,39 @@ describe("bindEngineKeyRotation", () => {
       engine.local.read = read.promise;
       engine.emit(CONNECTED);
       await until(() => engine.reads() === 1);
-      tearleads.session.logout();
-      if (signIn !== null) {
-        tearleads.session.setContext({
-          authToken: "another token",
-          defaultOrganizationId: PERSONAL,
-          isAuthenticated: true,
-          organizationId: PERSONAL,
-          userId: signIn,
-        });
-      }
+      changeSignIn(tearleads);
       read.resolve();
       await settle();
       expect(engine.rotations()).toEqual([]);
+    });
+
+    test(`a queued request is not sent if ${change}`, async () => {
+      const { engine, tearleads } = follow(1_000);
+      const errors: unknown[] = [];
+      tearleads.logError = (message) => void errors.push(message);
+      const earlier = Promise.withResolvers<void>();
+      const ahead = enqueueClientWorkflow(engine.client, () => earlier.promise);
+      engine.local.keyEpochCount = 2;
+      engine.emit(CONNECTED);
+      // Once for the check, and once for the request's actor.
+      await until(() => engine.reads() === 2);
+      await settle();
+      changeSignIn(tearleads);
+      earlier.resolve();
+      await ahead;
+      await settle();
+      expect(engine.rotations()).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+
+    // The same user's retry still has to run.
+    if (signIn === ALICE) continue;
+    test(`a retry sends nothing if ${change} before it is due`, async () => {
+      const { engine, tearleads } = await followAfterFailure();
+      // The engine has not said yet that its user is gone.
+      changeSignIn(tearleads);
+      await settle();
+      expect(engine.rotations()).toHaveLength(1);
     });
   }
 

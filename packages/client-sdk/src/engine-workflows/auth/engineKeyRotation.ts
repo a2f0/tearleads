@@ -88,9 +88,11 @@ export function bindEngineKeyRotation(
   };
   const dispatch = (event: EngineKeyRotationEvent) => {
     const previous = state;
-    const now = Date.now();
+    // Every wait is within this page, so a changed wall clock must not move it.
+    const now = performance.now();
     state = transitionEngineKeyRotation(previous, event, now, timing);
-    if (state === previous) return;
+    // A timer may fire a moment early; the check is still due, so wait again.
+    if (state === previous && event.type !== "time-passed") return;
     clearTimeout(timer);
     const nextAt = nextKeyRotationCheckAt(state, timing);
     if (nextAt !== null) {

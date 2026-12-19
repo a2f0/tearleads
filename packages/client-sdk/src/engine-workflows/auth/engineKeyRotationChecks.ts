@@ -33,6 +33,32 @@ async function readOwnKeyEpochCount(
 }
 
 /**
+ * Runs `work` while `userId` stays signed in, with a signal that aborts once
+ * that ends. Returns null if it ended, or was over before.
+ */
+async function whileSignedIn<T>(
+  { session }: Tearleads,
+  userId: string,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T | null> {
+  const ended = new AbortController();
+  const endIfChanged = () => {
+    // Signing out keeps the user's ID, and a check can start after it.
+    if (!session.isAuthenticated || session.userId !== userId) ended.abort();
+  };
+  const unsubscribe = session.subscribe(endIfChanged);
+  try {
+    endIfChanged();
+    return ended.signal.aborted ? null : await work(ended.signal);
+  } catch (error) {
+    if (ended.signal.aborted) return null;
+    throw error;
+  } finally {
+    unsubscribe();
+  }
+}
+
+/**
  * Returns the function that runs one check. It reads local state first, and
  * sends nothing if this install knows of no new key, or if this host has
  * checked the groups against the newest one already. The engine does the rest:
@@ -44,27 +70,26 @@ export function createKeyRotationChecker(
   const { apiBaseUrl, client, tearleads } = context;
   let lastChecked: string | null = null;
   return async ({ organizationId, userId }) => {
-    const sameSignIn = tearleads.session.captureSignIn();
-    const keyEpochCount = (await readOwnKeyEpochCount(context, userId)) ?? 1;
-    const basis = `${userId}:${organizationId}:${keyEpochCount}`;
-    if (
-      keyEpochCount <= 1 ||
-      basis === lastChecked ||
-      !sameSignIn() ||
-      // Signing out keeps the user's ID, and a retry can come due after it.
-      !tearleads.session.isAuthenticated ||
-      tearleads.session.userId !== userId ||
-      // Without them the request below would end before it is sent.
-      !resolveRootPublicKeys(tearleads.identity)
-    ) {
-      return "skipped";
-    }
-    await flushEnginePersonalOrgRotation(client, tearleads, {
-      apiBaseUrl,
-      organizationId,
-      userId,
+    const outcome = await whileSignedIn(tearleads, userId, async (signal) => {
+      const keyEpochCount = (await readOwnKeyEpochCount(context, userId)) ?? 1;
+      const basis = `${userId}:${organizationId}:${keyEpochCount}`;
+      if (
+        keyEpochCount <= 1 ||
+        basis === lastChecked ||
+        // Without them the request below would end before it is sent.
+        !resolveRootPublicKeys(tearleads.identity)
+      ) {
+        return "skipped";
+      }
+      await flushEnginePersonalOrgRotation(client, tearleads, {
+        apiBaseUrl,
+        organizationId,
+        signal,
+        userId,
+      });
+      lastChecked = basis;
+      return "checked";
     });
-    lastChecked = basis;
-    return "checked";
+    return outcome ?? "skipped";
   };
 }
