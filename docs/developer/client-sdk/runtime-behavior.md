@@ -217,9 +217,10 @@ returns the group's local members and at most 32 rows of its history, read the
 same way as the [organization's](#organization-policy-history). Pass
 `policyHistory.nextBeforeVersion` to load the next older page; null marks
 genesis. The version before the oldest displayed row makes that row's membership
-diff accurate. Without an answer from the server, `policyHistory` is null and the
-members stay. Older-page calls return `members: null` and do not reload the
-member list.
+diff accurate. Without a session or an answer from the server, `policyHistory` is
+null and the members stay. They also stay when the history is refused, with the
+reason in `policyHistoryError`. Older-page calls return `members: null`, do not
+reload the member list, and reject when they fail.
 
 ## API Request Counts
 

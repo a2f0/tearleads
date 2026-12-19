@@ -264,10 +264,31 @@ impl Server {
         })
     }
 
+    /// Whether the newest directory no longer names a group.
+    fn is_deleted(&self, group_id: &str) -> bool {
+        let newest = self.directories.last().unwrap();
+        let directory = parse_organization_authority_descriptor(newest).unwrap();
+        !directory
+            .group_heads
+            .iter()
+            .any(|head| head.principal_id == group_id)
+    }
+
     fn answer(&mut self, path: &str) -> Result<Value, SyncError> {
         self.asked.push(path.to_owned());
         if self.asked.len() > self.answers {
             return Err(PortError::Network("connection lost".to_owned()).into());
+        }
+        if let Some(group) = path.strip_prefix("/principals/group/")
+            && self.is_deleted(group.split('/').next().unwrap())
+        {
+            return Err(SyncError::HttpStatus {
+                status: 403,
+                code: None,
+                message: "Principal policy access denied".to_owned(),
+                retry_after_ms: None,
+                body: None,
+            });
         }
         Ok(if path.starts_with("/organizations/") {
             self.directory_page(path)

@@ -9,13 +9,13 @@
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
-use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_step::{PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource};
 use crate::sync::SyncError;
 use crate::sync::verified_read::{
-    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep,
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, is_rollback_refusal,
 };
 
 /// Which of its verified heads a history should reach.
@@ -72,7 +72,7 @@ impl CaughtUpHistoryRead {
                     Reach::Cited => None,
                     Reach::Newest => Some(summary.head.version),
                 },
-                Err(err) if is_rollback(err) => Some(0),
+                Err(err) if is_rollback_refusal(err) => Some(0),
                 _ => return result,
             };
             if let Some(reached) = reached
@@ -125,11 +125,6 @@ pub(super) fn newer_checkpoint<S: StoragePort + ?Sized>(
         }) if u64::try_from(pinned).is_ok_and(|pinned| pinned > version) => Some(state_hash),
         _ => None,
     })
-}
-
-fn is_rollback(err: &SyncError) -> bool {
-    matches!(err, SyncError::Keying(refusal)
-        if refusal.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::Rollback))
 }
 
 /// Whether a verified history includes the state with `state_hash`.

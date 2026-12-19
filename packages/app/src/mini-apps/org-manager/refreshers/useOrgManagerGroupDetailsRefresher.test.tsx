@@ -66,6 +66,7 @@ function DetailProbe(input: {
   >["loadGroupPresentationDetails"];
   setMembers: Dispatch<SetStateAction<OrganizationGroupMembers | null>>;
   markSettled?: (groupId: string | null) => void;
+  setError?: Dispatch<SetStateAction<string | null>>;
 }) {
   const beginRequest = useOrgManagerRequestGuard("org-a");
   const refresh = useOrgManagerGroupDetailsRefresher({
@@ -77,7 +78,7 @@ function DetailProbe(input: {
     orgManagerActions: {
       loadGroupPresentationDetails: input.loadDetails,
     } as ReturnType<typeof useOrgManagerActions>,
-    setError: () => {},
+    setError: input.setError ?? (() => undefined),
     setGroupPolicyHistory: () => {},
     setMembers: input.setMembers,
   });
@@ -170,3 +171,32 @@ test.each(["group-a", "group-b"])(
     expect(settled).toEqual([groupId]);
   },
 );
+
+test("a refused history is reported beside the members", async () => {
+  const updates: Array<OrganizationGroupMembers | null> = [];
+  const errors: Array<string | null> = [];
+  const captured: { actions: DetailActions | null } = { actions: null };
+  render(
+    <DetailProbe
+      capture={(next) => {
+        captured.actions = next;
+      }}
+      loadDetails={() =>
+        Promise.resolve({
+          members: projectedMembers,
+          policyHistory: null,
+          policyHistoryError: "history refused",
+        })
+      }
+      setError={(next) => {
+        errors.push(typeof next === "function" ? next(null) : next);
+      }}
+      setMembers={(next) => {
+        updates.push(typeof next === "function" ? next(null) : next);
+      }}
+    />,
+  );
+  await captured.actions?.refresh("group-a");
+  expect(updates).toEqual([projectedMembers]);
+  expect(errors.at(-1)).toBe("history refused");
+});

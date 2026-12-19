@@ -5,6 +5,7 @@ import type {
   OrganizationProfile,
   Organizations,
 } from "../../client";
+import { errorMessage } from "../../data/shared/errorMessage";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
@@ -295,12 +296,17 @@ function createEngineOrgUsageAndHistoryActions(
         return { members: null, policyHistory };
       }
       const readModel = await fetchEngineOrgReadModel(client, scope);
-      return {
-        members: readModel
-          ? projectEngineGroupMembers(readModel, groupId)
-          : null,
-        policyHistory: await loadEngineGroupPolicyHistory(history),
-      };
+      const members = readModel
+        ? projectEngineGroupMembers(readModel, groupId)
+        : null;
+      try {
+        const policyHistory = await loadEngineGroupPolicyHistory(history);
+        return { members, policyHistory };
+      } catch (error: unknown) {
+        // The members are held here, so the history's failure is not theirs.
+        const policyHistoryError = errorMessage(error);
+        return { members, policyHistory: null, policyHistoryError };
+      }
     },
     loadLocalDataUsage,
     loadPolicyHistory: (beforeVersion) =>

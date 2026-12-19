@@ -321,6 +321,25 @@ fn a_head_that_the_checkpoint_does_not_descend_from_is_refused() {
 }
 
 #[test]
+fn a_deleted_group_past_its_cited_head_leaves_out_group_details() {
+    let mut world = World::with_team();
+    world.commit("delete", &GroupCommitChange::Delete);
+    let mut server = world.server();
+    let dir = TempTestDir::new("history-page-deleted");
+    let mut device = new_device(&dir);
+    server.sync_checkpoint(&mut device, TEAM);
+
+    // This page names Team from before that checkpoint, and the server answers
+    // for a deleted group only up to the heads that a page names.
+    let page = server.read(&mut device, world.read(Some(4))).unwrap();
+    assert!(server.asked.last().unwrap().contains(TEAM));
+    assert_eq!(versions(&page), [3, 2, 1]);
+    for entry in page["entries"].as_array().unwrap() {
+        assert_eq!(entry["groupChanges"], Value::Null);
+    }
+}
+
+#[test]
 fn a_group_held_whole_is_shown_without_asking_the_server() {
     let mut world = World::with_team();
     let mut server = world.server();

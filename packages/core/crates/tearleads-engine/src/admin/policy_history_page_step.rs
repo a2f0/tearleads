@@ -164,8 +164,7 @@ impl PolicyHistoryPageReadStep {
         Ok((HistoryOf::Principal, step))
     }
 
-    /// The newest page without what the server did not answer. An older page
-    /// fails instead, so that it can be asked for again.
+    /// The page without what the server did not answer.
     fn without_answer(&self, phase: Phase) -> Result<Progress, SyncError> {
         let window = match phase {
             Phase::AwaitDirectories(window) => *window,
@@ -363,11 +362,19 @@ impl VerifiedReadStep for PolicyHistoryPageReadStep {
     ) -> Result<Progress, SyncError> {
         let phase = std::mem::replace(&mut self.phase, Phase::Start);
         let incoming = match incoming {
+            // An older page fails instead, so that it can be asked for again.
             Some(Err(err)) if is_unanswered(&err) => {
                 return match self.read.before_version {
                     None => self.without_answer(phase),
                     Some(_) => Err(err),
                 };
+            }
+            // The server keeps a deleted group's own history to itself, so asking
+            // again would not help.
+            Some(Err(SyncError::HttpStatus { status: 403, .. }))
+                if matches!(phase, Phase::Groups(..)) =>
+            {
+                return self.without_answer(phase);
             }
             answered => answered,
         };

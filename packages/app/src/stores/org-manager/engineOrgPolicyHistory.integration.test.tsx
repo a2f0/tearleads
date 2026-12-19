@@ -8,6 +8,7 @@ import type { EngineOrgReadModelResult } from "@tearleads/core/engine-wasm";
 import {
   createTestTearleads,
   createWorkflowTransportHarness,
+  makeBaseSyncStatus,
   makeOrgReadModelStateFixture,
   makeOrgReadModelUserFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
@@ -94,6 +95,7 @@ async function withHistory(
     actions: ReturnType<typeof createEngineOrgManagerActions>,
     asked: WorkflowInput[],
   ) => Promise<void>,
+  hasSession = true,
 ): Promise<void> {
   const tearleads = await createTestTearleads({
     authenticated: true,
@@ -102,10 +104,17 @@ async function withHistory(
   });
   const asked: WorkflowInput[] = [];
   const { client } = createWorkflowTransportHarness({
-    onCommand: (command) =>
-      command.method === "getOrgReadModel"
-        ? { kind: "orgReadModel", readModel: READ_MODEL }
-        : { kind: "closed" },
+    onCommand: (command) => {
+      if (command.method === "getOrgReadModel") {
+        return { kind: "orgReadModel", readModel: READ_MODEL };
+      }
+      return command.method === "syncStatus"
+        ? {
+            kind: "syncStatus",
+            status: makeBaseSyncStatus({ authenticated: hasSession }),
+          }
+        : { kind: "closed" };
+    },
     onWorkflow: (_kind, operation, input) => {
       if (operation !== "loadPolicyHistoryPage") return { data: {}, ok: true };
       asked.push(input);
@@ -198,14 +207,32 @@ test("a history the server did not answer for leaves the members on screen", () 
     },
   ));
 
+test("without a session the members stay and the server is not asked", () =>
+  withHistory(
+    () => new Error("sync session required"),
+    async (actions, asked) => {
+      expect(await actions.loadPolicyHistory()).toBeNull();
+      const team = await actions.loadGroupPresentationDetails("grp-team");
+      expect(team.members?.members).toHaveLength(1);
+      expect(team.policyHistory).toBeNull();
+      expect(team.policyHistoryError).toBeUndefined();
+      expect(asked).toEqual([]);
+    },
+    false,
+  ));
+
 test("a refused history is an error, not an absent one", () =>
   withHistory(
     () => new Error("keying verification refused"),
     async (actions) => {
       const refused = "keying verification refused";
       await expect(actions.loadPolicyHistory()).rejects.toThrow(refused);
+      const team = await actions.loadGroupPresentationDetails("grp-team");
+      expect(team.members?.members).toHaveLength(1);
+      expect(team.policyHistory).toBeNull();
+      expect(team.policyHistoryError).toBe(refused);
       await expect(
-        actions.loadGroupPresentationDetails("grp-team"),
+        actions.loadGroupPresentationDetails("grp-team", 2),
       ).rejects.toThrow(refused);
     },
   ));

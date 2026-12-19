@@ -5,7 +5,10 @@ import type {
 } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
+import {
+  ensureAuthenticatedEngineSyncSession,
+  isEngineSyncAuthenticated,
+} from "../auth/engineAuthSessionHelpers";
 import { runEngineRemoteOrgWorkflow } from "../engineRemoteWorkflow";
 import { loadOrSyncOrgReadModel } from "./engineOrgMutationEnv";
 import {
@@ -44,6 +47,8 @@ async function openPolicyHistoryReader({
   if (online) {
     await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
   }
+  // Without a session, as offline since sign-in, there is no server to ask.
+  if (!(await isEngineSyncAuthenticated(client))) return null;
   // A new organization can be opened before its first read-model sync.
   const readModel = await loadOrSyncOrgReadModel(
     client,
