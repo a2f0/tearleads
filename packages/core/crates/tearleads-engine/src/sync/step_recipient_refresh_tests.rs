@@ -204,9 +204,12 @@ fn rekey_of_a_folder_that_changes(below_asked: bool) {
         read.or_else(|| asks_below(request).then(|| encode_container_query_response(&[&below])))
             .inspect(|_| changed.set(true))
     };
-    let answer = |body: &Value| match below_asked && !changed.get() {
-        true => needs_a_key_below(body),
-        false => stop(body),
+    let answer = |body: &Value| {
+        if below_asked && !changed.get() {
+            needs_a_key_below(body)
+        } else {
+            stop(body)
+        }
     };
     let signers = team.lane.signer_public_keys().clone();
     let meanwhile = |storage: &mut NativeSqliteConnection| {
