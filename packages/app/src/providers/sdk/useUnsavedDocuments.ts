@@ -3,8 +3,9 @@ import {
   readEngineUnsavedDocuments,
   subscribeEngineUnsavedDocuments,
 } from "@tearleads/client-sdk/engine-workflows";
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback } from "react";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
+import { useTearleadsExternalValue } from "./useTearleadsSubscription";
 
 /** Whether an open document holds changes that are not stored on this device. */
 export function useUnsavedDocuments(): EngineUnsavedDocuments {
@@ -16,7 +17,7 @@ export function useUnsavedDocuments(): EngineUnsavedDocuments {
         : () => undefined,
     [engineClient],
   );
-  return useSyncExternalStore(subscribe, () =>
+  return useTearleadsExternalValue(subscribe, () =>
     readEngineUnsavedDocuments(engineClient),
   );
 }

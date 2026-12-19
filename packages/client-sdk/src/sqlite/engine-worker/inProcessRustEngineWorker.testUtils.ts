@@ -49,18 +49,18 @@ export function createSharedDatabaseBackend(): CoLocatedDatabaseBackend {
   };
 }
 
+type MessageListener = (event: MessageEvent<unknown>) => void;
+
 /** The real engine in this process, behind the worker's message port. */
 export class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
   terminated = false;
   private readonly host;
   private readonly detach: () => void;
-  private readonly workerListeners = new Set<
-    (event: MessageEvent<unknown>) => void
-  >();
-  private readonly hostMessageListeners = new Set<
-    (event: MessageEvent<unknown>) => void
-  >();
-  private readonly errorListeners = new Set<(event: Event) => void>();
+  private readonly workerListeners = new Set<MessageListener>();
+  private readonly listeners = {
+    error: new Set<MessageListener>(),
+    message: new Set<MessageListener>(),
+  };
 
   constructor(
     wasmModule: WebAssembly.Module,
@@ -80,94 +80,63 @@ export class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
       postMessage: (
         posted: CoLocatedRustWorkerMessage,
         transfer?: Transferable[],
-      ) => {
-        if (this.terminated) {
-          return;
-        }
-        const message = postedCopy(posted, transfer);
-        queueMicrotask(() => {
-          if (!this.terminated) {
-            const event = new MessageEvent("message", { data: message });
-            for (const fn of this.hostMessageListeners) {
-              fn(event);
-            }
-          }
-        });
-      },
+      ) => this.deliver(posted, transfer, this.listeners.message),
       removeEventListener: (_type, listener) => {
         this.workerListeners.delete(listener);
       },
     });
   }
 
-  addEventListener(
-    type: "message" | "error",
-    listener:
-      | ((event: MessageEvent<unknown>) => void)
-      | ((event: Event) => void),
+  /** Hands over a copy in a later turn, unless the worker has ended by then. */
+  private deliver<T extends object>(
+    posted: T,
+    transfer: Transferable[] | undefined,
+    listeners: ReadonlySet<MessageListener>,
   ): void {
-    if (type === "message") {
-      this.hostMessageListeners.add(
-        listener as (event: MessageEvent<unknown>) => void,
-      );
-    } else {
-      this.errorListeners.add(listener as (event: Event) => void);
-    }
+    if (this.terminated) return;
+    const data = postedCopy(posted, transfer);
+    queueMicrotask(() => {
+      if (this.terminated) return;
+      const event = new MessageEvent("message", { data });
+      for (const listener of listeners) listener(event);
+    });
+  }
+
+  addEventListener(type: "error" | "message", listener: MessageListener): void {
+    this.listeners[type].add(listener);
+  }
+
+  removeEventListener(
+    type: "error" | "message",
+    listener: MessageListener,
+  ): void {
+    this.listeners[type].delete(listener);
   }
 
   /** The browser reports the worker as broken. Nothing more is answered. */
   crash(): void {
     this.terminated = true;
-    for (const fn of [...this.errorListeners]) fn(new Event("error"));
-  }
-
-  removeEventListener(
-    type: "message" | "error",
-    listener:
-      | ((event: MessageEvent<unknown>) => void)
-      | ((event: Event) => void),
-  ): void {
-    if (type === "message") {
-      this.hostMessageListeners.delete(
-        listener as (event: MessageEvent<unknown>) => void,
-      );
-    } else {
-      this.errorListeners.delete(listener as (event: Event) => void);
-    }
+    const event = new MessageEvent("error");
+    for (const listener of [...this.listeners.error]) listener(event);
   }
 
   postMessage(
     posted: CoLocatedRustWorkerRequest,
     transfer?: Transferable[],
   ): void {
-    if (this.terminated) {
-      return;
-    }
-    const request = postedCopy(posted, transfer);
-    queueMicrotask(() => {
-      if (!this.terminated) {
-        const event = new MessageEvent("message", { data: request });
-        for (const fn of this.workerListeners) {
-          fn(event);
-        }
-      }
-    });
+    this.deliver(posted, transfer, this.workerListeners);
   }
 
-  emitPushEvent(event: CoLocatedRustWorkerMessage): void {
-    if (this.terminated) {
-      return;
-    }
-    const msg = new MessageEvent("message", { data: event });
-    for (const fn of this.hostMessageListeners) {
-      fn(msg);
-    }
+  emitPushEvent(data: CoLocatedRustWorkerMessage): void {
+    if (this.terminated) return;
+    const event = new MessageEvent("message", { data });
+    for (const listener of this.listeners.message) listener(event);
   }
 
   terminate(): void {
     this.terminated = true;
     this.detach();
-    this.hostMessageListeners.clear();
+    this.listeners.message.clear();
     this.host.dispose();
   }
 }

@@ -1,4 +1,8 @@
+import { ApiClient } from "@tearleads/api-client";
 import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
+import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
+import { createDocumentProjectorRegistry } from "../../data/documents/documentKindRegistry";
+import { createDomainScope } from "../../data/shared/domainScope";
 import type {
   EngineClient,
   EngineClientCommand,
@@ -262,23 +266,33 @@ export class ReplaceableEngine {
   }
 }
 
+/** What a signed-out page gives its document stores. */
 export function makeDocumentsRuntime(): DocumentsRuntime {
+  const ignore = () => undefined;
   return {
-    auth: {
-      isAuthenticated: false,
-      organizationId: "org-1",
-      rootContainerId: "c-1",
-      userId: "user-1",
-    },
+    apiClient: new ApiClient("https://api.test"),
+    auth: { isAuthenticated: false, organizationId: "org-1", userId: "user-1" },
     crypto: {
-      artifactSigner: null,
       encapsulationKeyPair: null,
       signingFingerprint: "fp-1",
       signingKeyPair: null,
-      userEncryptionSecretKeys: [],
     },
-    infra: { blobStore: null, dbStatus: "ready", execSql: async () => [] },
-    state: { containerId: "c-1", domainScope: "scope-1", online: false },
-    util: { log: () => undefined, logError: () => undefined },
-  } as unknown as DocumentsRuntime;
+    infra: {
+      blobStore: createMemoryBlobStore(),
+      dbStatus: "ready",
+      documentProjectors: createDocumentProjectorRegistry(),
+      execSql: async () => [],
+    },
+    state: {
+      containerId: "c-1",
+      domainScope: createDomainScope(),
+      events: [],
+      online: false,
+    },
+    util: {
+      log: ignore,
+      logError: ignore,
+      reportSecurityIncident: async () => undefined,
+    },
+  };
 }

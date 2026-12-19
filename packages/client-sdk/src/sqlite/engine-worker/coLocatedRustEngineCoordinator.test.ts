@@ -14,13 +14,19 @@ import {
 } from "./inProcessRustEngineWorker.testUtils";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
 
+/** What the tabs of one browser share, and the engine they start. */
+async function browserParts() {
+  return {
+    blobs: createInMemoryEngineBlobStore(),
+    hub: new LocalBroadcastHub(),
+    locks: new TestLockManager(),
+    wasmModule: await compileEngineWasm(),
+  };
+}
+
 describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", () => {
   test("elects one leader, forwards follower commands, fans out invalidations, and fails over cleanly", async () => {
-    const wasmModule = await compileEngineWasm();
-    const locks = new TestLockManager();
-    const hub = new LocalBroadcastHub();
-    const sharedBlobs = createInMemoryEngineBlobStore();
-
+    const { blobs: sharedBlobs, hub, locks, wasmModule } = await browserParts();
     const sharedPersistentBackend = createSharedDatabaseBackend();
 
     const openOptions: CoLocatedEngineOpenOptions = {
@@ -144,10 +150,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
   });
 
   test("rejects forged cross-tab lifecycle and worker-only commands, fans out push events, and handles deleteDatabase", async () => {
-    const wasmModule = await compileEngineWasm();
-    const locks = new TestLockManager();
-    const hub = new LocalBroadcastHub();
-    const blobs = createInMemoryEngineBlobStore();
+    const { blobs, hub, locks, wasmModule } = await browserParts();
     const openOptions: CoLocatedEngineOpenOptions = {
       cipher: "chacha20",
       dbName: "rust-coord-sec",
