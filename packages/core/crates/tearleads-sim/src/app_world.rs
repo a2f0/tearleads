@@ -35,7 +35,7 @@ const MAX_DELIVERIES: usize = 10_000;
 /// Devices of one user, the server they sync with, and the folders it holds.
 pub struct AppWorld {
     server: Arc<Mutex<SimServer>>,
-    /// Only deliveries move it.
+    /// Only deliveries and timed waits move it.
     clock: SimClock,
     devices: Vec<AppDevice>,
     folders: Vec<SeededContainer>,
