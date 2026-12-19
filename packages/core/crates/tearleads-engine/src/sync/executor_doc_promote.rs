@@ -183,7 +183,7 @@ where
     R: RngPort + ?Sized,
 {
     let (ctr_proj, used_primed) = if allow_cached_projection
-        && let Some(cached) = exec.get_verified_container_projection(doc_spec.container_id)
+        && let Some(cached) = exec.cached_container_projection(storage, doc_spec.container_id)?
     {
         (cached.clone(), true)
     } else {

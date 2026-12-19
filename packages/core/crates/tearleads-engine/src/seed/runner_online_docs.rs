@@ -16,6 +16,7 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 use crate::sync::SyncError;
 use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
 use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::fetch_single_container_projection;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
@@ -29,7 +30,6 @@ use super::documents::{
     PreparedAttachment, SeedDocument, continuity_seed_tag, prepare_continuity_attachments,
     with_continuity_avatar,
 };
-use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
 use super::runner_online_attachments::{
     resume_existing_doc_vacant_attachments, upload_vacant_seed_attachments,
@@ -342,10 +342,11 @@ where
         {
             cached.clone()
         } else {
-            fetch_verified_container_projection(
+            fetch_single_container_projection(
+                storage,
                 sync_client,
-                &recovered.linked_container_id,
                 held_citations,
+                &recovered.linked_container_id,
                 &input.mutation_ctx,
             )?
         };

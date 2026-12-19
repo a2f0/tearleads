@@ -193,10 +193,6 @@ impl DefaultSyncLaneExecutor {
         }
     }
 
-    pub(super) fn get_verified_container_projection(&self, container_id: &str) -> Option<&Value> {
-        self.verified_container_projections.get(container_id)
-    }
-
     pub(super) fn insert_verified_container_projection(
         &mut self,
         container_id: String,

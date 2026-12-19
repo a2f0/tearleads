@@ -1,6 +1,8 @@
 //! Container `move`, replay-adopted `move`, `recite`, and best-effort
 //! `recite_held_descendants` HTTP workflows.
 
+use std::borrow::Cow;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
@@ -67,18 +69,10 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    verify_container_writer_projection(
-        source_projection,
-        &[],
-        ctx.signer_public_keys,
-        ctx.group_policies,
-    )?;
-    verify_container_writer_projection(
-        dest_projection,
-        &[],
-        ctx.signer_public_keys,
-        ctx.group_policies,
-    )?;
+    let source_projection =
+        &*ctx.accept_held(storage, client, held, Cow::Borrowed(source_projection))?;
+    let dest_projection =
+        &*ctx.accept_held(storage, client, held, Cow::Borrowed(dest_projection))?;
     let outcome = build_container_move_plan(
         crypto,
         rng,
@@ -135,20 +129,9 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let source = fetch_single_container_projection(
-        client,
-        held,
-        container_id,
-        ctx.signer_public_keys,
-        ctx.group_policies,
-    )?;
-    let dest = fetch_single_container_projection(
-        client,
-        held,
-        destination_parent_id,
-        ctx.signer_public_keys,
-        ctx.group_policies,
-    )?;
+    let source = fetch_single_container_projection(storage, client, held, container_id, ctx)?;
+    let dest =
+        fetch_single_container_projection(storage, client, held, destination_parent_id, ctx)?;
     move_container(
         storage, client, crypto, rng, held, &source, &dest, true, ctx, known_keks,
     )

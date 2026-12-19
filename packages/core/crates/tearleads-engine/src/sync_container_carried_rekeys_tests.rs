@@ -118,6 +118,7 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
     }
 
     verify_carried_rekey_guards(
+        &mut db,
         &mut client,
         &mut rng,
         &mut held,
@@ -181,6 +182,7 @@ fn build_three_level_children(
 
 #[allow(clippy::too_many_arguments)]
 fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
     client: &mut crate::sync::http::SyncHttpClient<'_, H, FixedClock>,
     rng: &mut TestRng,
     held: &mut HeldProjectionCitations,
@@ -213,6 +215,7 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
         .map(|i| format!("ctr-d-{i}"))
         .collect();
     let cap_err = plan_carried_descendant_rekeys(
+        db,
         client,
         crypto,
         rng,
@@ -226,42 +229,25 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
     assert!(matches!(cap_err, SyncError::ContainerCarriedRekeyLimit));
 
     // Unrelated non-descendant & cross-org descendant MUST be refused!
-    let other_root = make_root_plan(rng, "org-1", "ctr-unrelated", alice);
-    let mut http_unrel = DynamicMockHttp::new(move |_| {
-        encode_container_query_response(&[&other_root.writer_projection])
-    });
-    let mut c_unrel = authed_mock_client(&mut http_unrel, clock);
-    assert!(matches!(
-        plan_carried_descendant_rekeys(
-            &mut c_unrel,
+    for (required, organization, message) in [
+        ("ctr-unrelated", "org-1", "does not sit below"),
+        ("ctr-mid", "org-other", "organization"),
+    ] {
+        let served = make_root_plan(rng, organization, required, alice).writer_projection;
+        let mut http = DynamicMockHttp::new(move |_| encode_container_query_response(&[&served]));
+        let refused = plan_carried_descendant_rekeys(
+            db,
+            &mut authed_mock_client(&mut http, clock),
             crypto,
             rng,
             held,
             &primary_plan,
-            &["ctr-unrelated".to_owned()],
+            &[required.to_owned()],
             ctx,
             known_keks,
-        ),
-        Err(SyncError::Protocol(msg)) if msg.contains("does not sit below")
-    ));
-
-    let cross_org_mid = make_root_plan(rng, "org-other", "ctr-mid", alice).writer_projection;
-    let mut http_xorg =
-        DynamicMockHttp::new(move |_| encode_container_query_response(&[&cross_org_mid]));
-    let mut c_xorg = authed_mock_client(&mut http_xorg, clock);
-    assert!(matches!(
-        plan_carried_descendant_rekeys(
-            &mut c_xorg,
-            crypto,
-            rng,
-            held,
-            &primary_plan,
-            &["ctr-mid".to_owned()],
-            ctx,
-            known_keks,
-        ),
-        Err(SyncError::Protocol(msg)) if msg.contains("organization")
-    ));
+        );
+        assert!(matches!(refused, Err(SyncError::Protocol(msg)) if msg.contains(message)));
+    }
 
     let deep =
         rebase_on_deepest_ancestor(leaf_proj, &[root_proj.clone(), mid_proj.clone()]).unwrap();
@@ -403,6 +389,7 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
     {
         let mut c = authed_mock_client(&mut http_403, &clock);
         let err = plan_carried_descendant_rekeys(
+            &mut db,
             &mut c,
             &crypto,
             &mut rng,

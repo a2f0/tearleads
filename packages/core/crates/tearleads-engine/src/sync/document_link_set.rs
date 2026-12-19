@@ -324,7 +324,9 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if use_cache && let Some(cached) = exec.get_verified_container_projection(target_container_id) {
+    if use_cache
+        && let Some(cached) = exec.cached_container_projection(storage, target_container_id)?
+    {
         return Ok(cached.clone());
     }
     fetch_and_verify_container_projection(exec, storage, client, held, target_container_id, now_iso)

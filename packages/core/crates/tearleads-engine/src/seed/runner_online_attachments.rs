@@ -17,11 +17,11 @@ use crate::sync::attachments::{
     upload_and_bind_document_attachment,
 };
 use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::fetch_single_container_projection;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::documents::{PreparedAttachment, SeedDocument, prepare_continuity_attachments};
-use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::runner_online::SeedContinuityOnlineInput;
 use super::runner_online_attachments_reconcile::{
     BindAttemptState, advance_bind_state_after_refusal, bind_exhausted_err,
@@ -77,10 +77,11 @@ where
         cached.clone()
     } else {
         let mut held = HeldProjectionCitations::default();
-        fetch_verified_container_projection(
+        fetch_single_container_projection(
+            storage,
             sync_client,
-            target_container_id,
             &mut held,
+            target_container_id,
             &input.mutation_ctx,
         )?
     };
@@ -362,7 +363,7 @@ fn run_single_bind_attempt<S, B, H, C, R, K>(
     pending: PendingAttachmentRecord,
     document_id: &str,
     container_id: &str,
-    state: &BindAttemptState,
+    state: &mut BindAttemptState,
     input: &SeedContinuityOnlineInput<'_>,
     timestamp_iso: &str,
 ) -> Result<(AttachmentUploadOutcome, bool), SyncError>
@@ -374,7 +375,7 @@ where
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut refresh_held = HeldProjectionCitations::default();
+    let mut access_is_stale = false;
     let mut hit_document_changed = false;
     let outcome = upload_and_bind_document_attachment(
         storage,
@@ -396,25 +397,9 @@ where
             carried_document_sync: None,
             now_iso: timestamp_iso,
         },
-        |client| {
-            let fresh_proj = fetch_verified_container_projection(
-                client,
-                container_id,
-                &mut refresh_held,
-                &input.mutation_ctx,
-            )
-            .map_err(|err| match err {
-                SeedError::Sync(s) => s,
-                other => SyncError::Protocol(other.to_string()),
-            })?;
-            build_attachment_access_material(
-                input.organization_id,
-                document_id,
-                &state.doc_mh,
-                container_id,
-                &fresh_proj,
-            )
-            .map_err(|err| SyncError::Protocol(err.to_string()))
+        |_client| {
+            access_is_stale = true;
+            Err(SyncError::protocol("the container has changed"))
         },
         |_client, force_sync| {
             if force_sync {
@@ -426,8 +411,28 @@ where
                 processed_through_update_id: state.cursor.clone(),
             }))
         },
-    )?;
-    Ok((outcome, hit_document_changed))
+    );
+    if access_is_stale {
+        // The uploader has borrowed the database, and the container must be
+        // compared with its checkpoint. The next attempt resumes the upload.
+        let fresh_proj = fetch_single_container_projection(
+            storage,
+            sync_client,
+            &mut HeldProjectionCitations::default(),
+            container_id,
+            &input.mutation_ctx,
+        )?;
+        state.access = build_attachment_access_material(
+            input.organization_id,
+            document_id,
+            &state.doc_mh,
+            container_id,
+            &fresh_proj,
+        )
+        .map_err(|err| SyncError::Protocol(err.to_string()))?;
+        return Ok((AttachmentUploadOutcome::StageUnavailableRecovered, false));
+    }
+    Ok((outcome?, hit_document_changed))
 }
 
 fn collect_held_attachment_slots<S, H, K>(

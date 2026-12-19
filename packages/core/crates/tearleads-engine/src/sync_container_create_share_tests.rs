@@ -260,7 +260,7 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
     let clock = FixedClock(2_000);
 
     assert_tampered_share_ack_refused(
-        &mut db,
+        &mut open_chacha_db(&dir, "tampered.db", 3),
         &mut rng,
         &mut held,
         &clock,

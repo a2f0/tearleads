@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 
+use serde_json::json;
 use tearleads_client::ports::HttpRequest;
 use tearleads_core::canonical::StringMap;
 
@@ -19,7 +20,7 @@ use crate::crdt::document_shape::{
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, authed_mock_client, make_root_plan,
+    DynamicMockHttp, UserActor, authed_mock_client, make_root_plan, status_resp,
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
@@ -188,6 +189,59 @@ fn bind_refusal_pulls_unrelated_peer_edit_and_retries_bind_without_restaging() {
             "Receipt (Peer Annotated)".to_owned()
         ))
     );
+}
+
+/// The server says that the container has changed. What it then sends is either
+/// the same container or another one with its id.
+#[test]
+fn stale_access_retries_the_bind_only_for_the_container_already_verified() {
+    for (same, seed) in [(true, 221), (false, 222)] {
+        let dir = TempTestDir::new("seed-stale-access");
+        let mut rng = TestRng(seed);
+        let clock = FixedClock(1_775_001_600_000);
+        let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
+        let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
+        let other = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
+        let served = if same { &root } else { &other };
+        let mut on_first_bind = Some(served.writer_projection.clone());
+        let srv = RefCell::new(RaceMockServer::new(root.writer_projection.clone()));
+        let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
+            if req.url.ends_with("/attachment-bindings")
+                && let Some(next) = on_first_bind.take()
+            {
+                let mut st = srv.borrow_mut();
+                st.bind_posts += 1;
+                st.projections.insert("ctr-root".to_owned(), next);
+                let code = "attachment_access_state_stale";
+                return status_resp(409, &json!({ "code": code, "error": "changed" }));
+            }
+            handle_race_mock_http(req, &srv)
+        });
+        let mut db = open_chacha_db(&dir, "d.db", 223);
+        seed_container(&mut db, "ctr-root", "org-1", None, true);
+        let seeded = run_recovery_online(
+            &mut db,
+            &mut MemoryBlobStore::new(),
+            &mut authed_mock_client(&mut http, &clock),
+            &mut rng,
+            &clock,
+            &mut build_mini_online_source(),
+            &mut HeldProjectionCitations::default(),
+            &alice,
+            &root.writer_projection,
+            &[73_u8; 32],
+        );
+        assert_eq!(srv.borrow().blob_stages, 1);
+        if same {
+            assert_eq!(seeded.unwrap().attachments_uploaded, 1);
+            assert_eq!(srv.borrow().bind_posts, 2);
+        } else {
+            let refused = seeded.unwrap_err().to_string();
+            assert!(refused.contains("checkpoint"), "{refused}");
+            assert_eq!(srv.borrow().bind_posts, 1);
+        }
+        assert_eq!(count_pending_rows(&mut db), 0);
+    }
 }
 
 #[test]

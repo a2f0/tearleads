@@ -2,6 +2,7 @@
 //! `rekey_container`, `revoke_container`) with ack correlation and
 //! savepoint-atomic SQLite persistence.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use serde_json::Value;
@@ -12,6 +13,10 @@ use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use super::super::executor_trust::cache_verified_container_projection;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
+use super::super::step_projection_checkpoints::{
+    accept_container_projection, advance_document_manifest_checkpoint,
+    container_projection_is_current,
+};
 use super::super::ws_codec::percent_encode_query_value;
 use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::{
@@ -23,12 +28,13 @@ use super::ancestor_repair::{
 };
 use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::carried_rekeys::submit_rotation_carrying_descendants;
+use super::plan_helpers::read_projection_leaf;
 use super::plan_rekey::{
     ContainerRotationPlan, ContainerRotationPlanInput, build_container_rekey_plan,
 };
 use super::plan_revoke::build_container_revoke_plan;
 use super::plan_share::{ContainerShareRecipient, build_container_share_plan};
-use super::projection_verify::verify_container_writer_projection;
+use super::projection_verify::verify_document_writer_projection;
 use super::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, ContainerMutationAck, ContainerMutationPlanHead,
     ContainerRotationAck, classify_container_mutation_http_error,
@@ -71,6 +77,60 @@ impl ContainerMutationContext<'_> {
             known_keks,
             signed_at: self.now_iso,
         }
+    }
+
+    /// See [`accept_container_projection`].
+    pub(crate) fn accept<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        projection: &Value,
+    ) -> Result<(), SyncError> {
+        accept_container_projection(
+            storage,
+            projection,
+            self.signer_public_keys,
+            self.group_policies,
+            self.now_iso,
+        )
+    }
+
+    /// [`Self::accept`] for a document and the containers it is linked to, whose
+    /// keys its next key is wrapped to.
+    pub(crate) fn accept_document<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        projection: &Value,
+    ) -> Result<(), SyncError> {
+        verify_document_writer_projection(
+            projection,
+            self.signer_public_keys,
+            self.group_policies,
+        )?;
+        advance_document_manifest_checkpoint(storage, projection, self.now_iso)
+    }
+
+    /// Accepts a projection the caller already held. If this device has moved
+    /// past it since, that is not the server's doing, so this asks the server
+    /// once more and accepts only that answer.
+    pub(super) fn accept_held<'p, S, H, K>(
+        &self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        held: &mut HeldProjectionCitations,
+        projection: Cow<'p, Value>,
+    ) -> Result<Cow<'p, Value>, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+    {
+        if !container_projection_is_current(storage, &projection)? {
+            let container_id = read_projection_leaf(&projection)?.container_id;
+            return fetch_single_container_projection(storage, client, held, container_id, self)
+                .map(Cow::Owned);
+        }
+        self.accept(storage, &projection)?;
+        Ok(projection)
     }
 }
 
@@ -165,7 +225,7 @@ where
             ctx,
             known_keks,
         )?;
-        let leaf_cid = super::plan_helpers::read_projection_leaf(&projection)?.container_id;
+        let leaf_cid = read_projection_leaf(&projection)?.container_id;
         if leaf_cid != container_id {
             return Err(SyncError::Protocol(format!(
                 "share_container target {container_id} disagrees with projection leaf {leaf_cid}"
@@ -220,13 +280,8 @@ where
                 && attempt == ShareAttempt::Initial =>
             {
                 attempt = ShareAttempt::AfterAncestor409;
-                current_projection = fetch_single_container_projection(
-                    client,
-                    held,
-                    container_id,
-                    ctx.signer_public_keys,
-                    ctx.group_policies,
-                )?;
+                current_projection =
+                    fetch_single_container_projection(storage, client, held, container_id, ctx)?;
             }
             Err(err) => return Err(err),
         }
@@ -260,12 +315,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    verify_container_writer_projection(
-        projection,
-        &[],
-        ctx.signer_public_keys,
-        ctx.group_policies,
-    )?;
+    let projection = &*ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
     let input = ctx.rotation_input(projection, keyring_entries_override, known_keks);
     let plan = build_container_rekey_plan(crypto, rng, &input)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
@@ -302,17 +352,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    verify_container_writer_projection(
-        projection,
-        &[],
-        ctx.signer_public_keys,
-        ctx.group_policies,
-    )?;
-    super::super::step_projection_checkpoints::enforce_container_projection_checkpoint(
-        storage,
-        projection,
-        ctx.now_iso,
-    )?;
+    let projection = &*ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
     let input = ctx.rotation_input(projection, None, known_keks);
     let plan = build_container_revoke_plan(crypto, rng, &input, subject_type, subject_id)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
@@ -342,6 +382,7 @@ where
     R: RngPort + ?Sized,
 {
     let submitted = submit_rotation_carrying_descendants(
+        storage,
         client,
         crypto,
         rng,

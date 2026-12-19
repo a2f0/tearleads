@@ -6,6 +6,7 @@ use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, P
 use crate::admin::policy_types::SignedPrincipalPolicyOutput;
 use crate::admin_policy_history_tests::wire_state;
 use crate::auth_device_enrollment_tests::StatefulDeviceChainHttp;
+use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_transport_tests::json_resp;
 
 pub(crate) const ORIGIN: &str = "https://api.tearleads.test";
@@ -23,6 +24,8 @@ pub(crate) struct StatefulPersonalOrgHttp {
     pub(crate) members_entries: Vec<(Value, Value, Value, Value, Value)>,
     pub(crate) fail_commits_with_503: bool,
     pub(crate) commit_count: usize,
+    /// What the server answers when it is asked for a container.
+    pub(crate) container: Value,
 }
 
 impl StatefulPersonalOrgHttp {
@@ -48,6 +51,7 @@ impl StatefulPersonalOrgHttp {
             members_entries: vec![pack(members)],
             fail_commits_with_503: false,
             commit_count: 0,
+            container: Value::Null,
         }
     }
 
@@ -133,6 +137,9 @@ impl HttpPort for StatefulPersonalOrgHttp {
                     &Self::policy_page("group", MEMBER_GRP, &self.members_entries),
                 ));
             }
+        }
+        if base == "/containers/writer-projections/query" {
+            return Ok(encode_container_query_response(&[&self.container]));
         }
         if request.method == HttpMethod::Put && base.ends_with("/policy-commit") {
             if self.fail_commits_with_503 {

@@ -170,13 +170,25 @@ pub(crate) fn share_container_with_writer(
     recipient: &UserActor,
     signed_at: &str,
 ) -> (Value, String) {
+    share_container_at(rng, owner_proj, owner, recipient, "write", signed_at)
+}
+
+/// [`share_container_with_writer`] at any access level.
+pub(crate) fn share_container_at(
+    rng: &mut SplitMixRng,
+    owner_proj: &Value,
+    owner: &UserActor,
+    recipient: &UserActor,
+    access_level: &str,
+    signed_at: &str,
+) -> (Value, String) {
     let plan = build_container_share_plan(
         &PureRustBulkCrypto,
         rng,
         owner_proj,
         &ContainerShareRecipient::User {
             target: &recipient.target,
-            access_level: "write",
+            access_level,
         },
         &owner.author,
         &owner.caller_keys(),

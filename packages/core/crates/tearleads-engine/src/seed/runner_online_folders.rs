@@ -9,6 +9,7 @@ use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
+use crate::sync::mutations::fetch_single_container_projection;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
@@ -18,7 +19,6 @@ use super::container_metadata::{
 };
 use super::deterministic::{seed_folder_id, seed_local_id};
 use super::documents::ContinuityFolder;
-use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::roster::RosterProvisioningContext;
 use super::roster_commit::grant_folder_groups_with_policy_commit;
 use super::roster_rematerialize::RosterRematContext;
@@ -256,10 +256,11 @@ where
         let proj = if let Some(cached) = input.container_projections.get(&folder_id).cloned() {
             cached
         } else {
-            let fetched = fetch_verified_container_projection(
+            let fetched = fetch_single_container_projection(
+                storage,
                 sync_client,
-                &folder_id,
                 held_citations,
+                &folder_id,
                 &input.mutation_ctx,
             )?;
             input

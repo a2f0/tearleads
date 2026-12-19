@@ -86,7 +86,7 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
     );
 
     verify_inaccessible_ancestor_refusal_and_fallback(
-        &mut db,
+        &mut open_chacha_db(&dir, "bob.db", 3),
         &mut rng,
         &mut held,
         &clock,

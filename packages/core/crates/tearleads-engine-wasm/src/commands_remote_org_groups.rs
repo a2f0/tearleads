@@ -20,9 +20,9 @@ use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, PrincipalSigne
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::mutations::{CallerUnwrapKeys, verify_container_writer_projection};
+use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
-use tearleads_engine::sync::step_projection_checkpoints::enforce_container_projection_checkpoint;
+use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 use tearleads_engine::sync::warm_missing_projection_device_signers;
 
 use crate::commands_remote_containers::{
@@ -180,8 +180,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
     // Whoever signs for a container's key knows it. The server could pass off a
     // container of anyone else the caller trusts as the organization's.
     signers.retain(|signer, _| directory.administrators.contains(&signer.writer_user_id));
-    verify_container_writer_projection(projection, &[], &signers, &group_policies)?;
-    enforce_container_projection_checkpoint(storage, projection, now_iso)?;
+    accept_container_projection(storage, projection, &signers, &group_policies, now_iso)?;
     seal_group_name(
         &PureRustBulkCrypto,
         rng,

@@ -37,7 +37,7 @@ pub(super) const MAX_HISTORY_CHAIN_STEPS: usize = 1024 + MAX_CONTAINER_PATH_LENG
 /// # Errors
 /// Returns [`SyncError::Crypto`], [`SyncError::Keying`], or [`SyncError::Protocol`]
 /// if any signature, signer access, transition, or KEK level binding fails.
-pub fn verify_container_writer_projection(
+pub(crate) fn verify_container_writer_projection(
     projection: &Value,
     extra_history: &[Value],
     signer_public_keys: &super::super::WriterKeyMap,

@@ -218,6 +218,8 @@ mod step_projection_race_tests;
 mod step_repair;
 mod step_repair_carried;
 mod step_repair_post;
+#[cfg(test)]
+mod step_repair_stale_tests;
 /// Mid-session self device-chain and key-epoch refresh sub-machine.
 pub mod step_self_keys;
 #[cfg(test)]

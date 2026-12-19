@@ -13,9 +13,10 @@ use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use super::SyncError;
 use super::document_stale_heal_support::req_field;
+use super::mutations::{GroupPrincipalPolicyRef, verify_container_writer_projection};
 use super::step_projection::ProjectionTarget;
+use super::{SyncError, WriterKeyMap};
 
 const MAX_CHECKPOINT_LINEAGE_STEPS: usize = 2048;
 
@@ -187,7 +188,7 @@ fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
+pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc_projection: &Value,
     now_iso: &str,
@@ -255,8 +256,51 @@ fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
     })
 }
 
+/// Verifies a container the server sent and refuses it if this device has
+/// already verified a newer state, or another history, of any container on its
+/// path.
+///
+/// Signatures alone do not show that: an older state is signed too, and still
+/// lists members who have left. Call this before any of the container's keys is
+/// opened, wrapped or rotated.
+///
+/// # Errors
+/// Returns [`SyncError`] if verification or the checkpoint comparison fails.
+pub fn accept_container_projection<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+    signer_public_keys: &WriterKeyMap,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    verify_container_writer_projection(projection, &[], signer_public_keys, group_policies)?;
+    enforce_container_projection_checkpoint(storage, projection, now_iso)
+}
+
+/// Whether a verified projection is still no older than what this device has
+/// verified since. A cached one can fall behind without the server being at
+/// fault.
+pub(super) fn container_projection_is_current<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+) -> Result<bool, SyncError> {
+    let path = projection.get("path").and_then(Value::as_array);
+    for state in path.into_iter().flatten().filter_map(|b| b.get("state")) {
+        let checkpoint = get_access_manifest_checkpoint(
+            storage,
+            "container",
+            req_field(state, "organizationId", "container path bundle.state")?,
+            req_field(state, "containerId", "container path bundle.state")?,
+        )?;
+        if checkpoint.map(|c| c.epoch) > state.get("epoch").and_then(Value::as_i64) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Enforces monotonic `access_manifest_checkpoints` for a single cryptographically
-/// verified container writer projection (e.g. during grant revocation).
+/// verified container writer projection. Prefer [`accept_container_projection`].
 ///
 /// # Errors
 /// Returns [`SyncError::Keying`] on checkpoint rollback/equivocation or

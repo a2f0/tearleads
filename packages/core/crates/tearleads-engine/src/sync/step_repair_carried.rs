@@ -1,11 +1,10 @@
 //! Carried descendant rekey planning, ack persistence, and inaccessible-level
 //! error classification helpers for [`super::step_repair::RepairDocumentAncestorsStep`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
-use zeroize::Zeroizing;
 
 use super::executor_peer_collect::collect_missing_projection_signer_users;
 use super::executor_peer_warmup::PeerChainWarmupStep;
@@ -13,16 +12,13 @@ use super::mutations::UserEncryptionTarget;
 use super::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
 use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
 use super::mutations::ancestor_repair::is_rekey_inaccessible_error;
-use super::mutations::carried_rekeys::rebase_on_deepest_ancestor;
-use super::mutations::projection_verify::verify_container_writer_projection;
+use super::mutations::carried_rekeys::{plan_served_descendant_rekeys, validate_descendant_ids};
 use super::mutations::wire_types::{
     ContainerMutationAck, ContainerMutationPlanHead, ContainerRotationAck,
-    MAX_ROTATION_CONTAINER_REKEYS, classify_container_mutation_http_error,
-    parse_descendant_rekeys_required,
+    classify_container_mutation_http_error, parse_descendant_rekeys_required,
 };
 use super::mutations::{
     ContainerRotationPlan, ContainerRotationPlanInput, build_container_rekey_plan,
-    read_projection_leaf,
 };
 use super::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
@@ -41,93 +37,23 @@ pub(super) enum InaccessiblePolicy {
     Refuse,
 }
 
-pub(super) fn validate_descendant_ids(required_ids: &[String]) -> Result<Vec<String>, SyncError> {
-    let mut seen = BTreeSet::new();
-    let mut unique = Vec::with_capacity(required_ids.len());
-    for id in required_ids {
-        if id.is_empty() {
-            return Err(SyncError::protocol(
-                "requiredContainerIds contains empty container ID",
-            ));
-        }
-        if seen.insert(id.clone()) {
-            unique.push(id.clone());
-        }
-    }
-    if unique.len() > MAX_ROTATION_CONTAINER_REKEYS {
-        return Err(SyncError::ContainerCarriedRekeyLimit);
-    }
-    Ok(unique)
-}
-
 pub(super) fn plan_carried_rekeys_local<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     primary_plan: &ContainerRotationPlan,
     unique_ids: &[String],
     served_by_id: &BTreeMap<String, Value>,
 ) -> Result<Vec<ContainerRotationPlan>, SyncError> {
-    let primary_org_id = &primary_plan.head.organization_id;
     let ctx = deps.exec.mutation_context(deps.env.now_iso);
-    let mut speculative_paths: Vec<Value> = vec![primary_plan.writer_projection.clone()];
-    let mut known_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>> =
-        deps.exec.known_container_keks().clone();
-    let _ = known_keks.insert(
-        primary_plan.container_key_epoch_id.clone(),
-        primary_plan.container_kek.clone(),
-    );
-    let mut planned = Vec::with_capacity(unique_ids.len());
-    for container_id in unique_ids {
-        let served = served_by_id.get(container_id).ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "missing served writer projection for required descendant {container_id}"
-            ))
-        })?;
-        verify_container_writer_projection(
-            served,
-            &[],
-            ctx.signer_public_keys,
-            ctx.group_policies,
-        )?;
-        let served_leaf = read_projection_leaf(served)?;
-        if served_leaf.container_id != container_id {
-            return Err(SyncError::Protocol(format!(
-                "served descendant projection containerId {} disagreed with requested {container_id}",
-                served_leaf.container_id
-            )));
-        }
-        if served_leaf.organization_id != primary_org_id {
-            return Err(SyncError::Protocol(format!(
-                "descendant {container_id} belongs to organization {}, expected {primary_org_id}",
-                served_leaf.organization_id
-            )));
-        }
-        let rebased = rebase_on_deepest_ancestor(served, &speculative_paths).ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "required descendant {container_id} does not sit below the rotated container"
-            ))
-        })?;
-        let rekey_plan = build_container_rekey_plan(
-            deps.crypto,
-            deps.rng,
-            &ContainerRotationPlanInput {
-                projection: &rebased,
-                keyring_entries_override: None,
-                author: ctx.author,
-                caller_keys: ctx.caller_keys,
-                user_targets: ctx.user_targets,
-                group_policies: ctx.group_policies,
-                known_keks: &known_keks,
-                signed_at: ctx.now_iso,
-            },
-        )?;
-        let _ = known_keks.insert(
-            rekey_plan.container_key_epoch_id.clone(),
-            rekey_plan.container_kek.clone(),
-        );
-        speculative_paths.push(rekey_plan.writer_projection.clone());
-        planned.push(rekey_plan);
-    }
-    Ok(planned)
+    plan_served_descendant_rekeys(
+        deps.storage,
+        deps.crypto,
+        deps.rng,
+        primary_plan,
+        unique_ids,
+        served_by_id,
+        &ctx,
+        deps.exec.known_container_keks(),
+    )
 }
 
 pub(super) fn commit_rotation_ack<P: StepPorts>(

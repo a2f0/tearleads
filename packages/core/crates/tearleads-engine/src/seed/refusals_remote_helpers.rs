@@ -16,9 +16,8 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 use crate::sync::SyncError;
 use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{ContainerMutationContext, verify_container_writer_projection};
-use crate::sync::projections::query_container_writer_projections;
-use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
+use crate::sync::mutations::{ContainerMutationContext, fetch_single_container_projection};
+use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::container_metadata::{
@@ -58,53 +57,6 @@ pub(super) fn find_trash_container_id<S: StoragePort + ?Sized>(
         })
 }
 
-pub(super) fn fetch_verified_container_projection<H, K>(
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    container_id: &str,
-    held_citations: &mut HeldProjectionCitations,
-    mutation_ctx: &ContainerMutationContext<'_>,
-) -> Result<Value, SeedError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let ids = vec![container_id.to_owned()];
-    let batch = query_container_writer_projections(sync_client, &ids, false, held_citations)?;
-    for item in batch.results {
-        match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id: cid,
-                projection,
-                ..
-            } if cid == container_id => {
-                verify_container_writer_projection(
-                    &projection,
-                    &[],
-                    mutation_ctx.signer_public_keys,
-                    mutation_ctx.group_policies,
-                )?;
-                return Ok(projection);
-            }
-            DecodedContainerProjectionItem::Failure {
-                container_id: cid,
-                failure,
-            } if cid == container_id => {
-                return Err(SeedError::Sync(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                }));
-            }
-            _ => {}
-        }
-    }
-    Err(SeedError::Sync(SyncError::Protocol(format!(
-        "container writer projection query omitted {container_id}"
-    ))))
-}
-
 /// Ensures a deterministic remote refusal folder exists: reuses any existing
 /// local container (or recovers from a `409` conflict on a fresh DB) by
 /// fetching and cryptographically verifying its writer projection rather than
@@ -136,10 +88,11 @@ where
         desired_name.to_owned()
     };
     if let Some(existing) = get_container(storage, folder_id)? {
-        let proj = fetch_verified_container_projection(
+        let proj = fetch_single_container_projection(
+            storage,
             sync_client,
-            folder_id,
             held_citations,
+            folder_id,
             mutation_ctx,
         )?;
         let target_name = existing.display_name.as_deref().unwrap_or(&display_name);

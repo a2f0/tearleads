@@ -238,7 +238,7 @@ where
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
     let mut plan_state = RekeyPlanState {
-        projections_by_id: fetch_verified_projections(client, held, &ids, &ctx)?,
+        projections_by_id: fetch_verified_projections(storage, client, held, &ids, &ctx)?,
         authored_paths: Vec::new(),
         temp_keks: StringMap::new(),
         heads: Vec::new(),
@@ -351,7 +351,7 @@ where
                 {
                     return Err(error);
                 }
-                let fetched = fetch_verified_projections(client, held, &missing, ctx)?;
+                let fetched = fetch_verified_projections(storage, client, held, &missing, ctx)?;
                 plan_state.projections_by_id.extend(fetched);
                 plan_rekeys_for_ids(crypto, rng, ctx, &missing, plan_state)?;
                 round += 1;

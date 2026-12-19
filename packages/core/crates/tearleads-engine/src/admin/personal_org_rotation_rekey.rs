@@ -24,7 +24,7 @@ use super::policy_snapshot::parse_snapshot_from_summary;
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerMutationPlanHead, ContainerRotationPlanInput,
-    build_container_rekey_plan, rebase_on_deepest_ancestor, verify_container_writer_projection,
+    build_container_rekey_plan, rebase_on_deepest_ancestor,
 };
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
@@ -37,13 +37,15 @@ pub(super) struct RekeyPlanState {
     pub(super) requests: Vec<Value>,
 }
 
-pub(super) fn fetch_verified_projections<H, K>(
+pub(super) fn fetch_verified_projections<S, H, K>(
+    storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<BTreeMap<String, Value>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
@@ -59,12 +61,7 @@ where
                 projection,
                 ..
             } => {
-                verify_container_writer_projection(
-                    &projection,
-                    &[],
-                    ctx.signer_public_keys,
-                    ctx.group_policies,
-                )?;
+                ctx.accept(storage, &projection)?;
                 let _ = out.insert(container_id, projection);
             }
             DecodedContainerProjectionItem::Failure { failure, .. } => {

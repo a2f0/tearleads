@@ -53,6 +53,8 @@ mod admin_org_read_model_tests;
 #[cfg(test)]
 mod admin_personal_org_rotation_fixtures;
 #[cfg(test)]
+mod admin_personal_org_rotation_stale_tests;
+#[cfg(test)]
 mod admin_personal_org_rotation_tests;
 #[cfg(test)]
 mod admin_policy_history_security_tests;
@@ -166,6 +168,10 @@ mod sync_container_repair_tests;
 mod sync_container_replay_security_tests;
 #[cfg(test)]
 mod sync_container_security_tests;
+#[cfg(test)]
+mod sync_container_stale_projection_helpers;
+#[cfg(test)]
+mod sync_container_stale_projection_tests;
 #[cfg(test)]
 mod sync_container_test_helpers;
 #[cfg(test)]

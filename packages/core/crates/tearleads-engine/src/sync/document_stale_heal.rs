@@ -315,11 +315,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    verify_document_writer_projection(
-        &initial_doc_projection,
-        ctx.signer_public_keys,
-        ctx.group_policies,
-    )?;
+    ctx.accept_document(storage, &initial_doc_projection)?;
     let mut doc_projection = initial_doc_projection;
     let mut repaired_containers = Vec::new();
     let mut pass = PushHealPass::Initial;
@@ -385,13 +381,8 @@ where
         ) && pass == PushHealPass::Initial
         {
             pass = PushHealPass::After409Repair;
-            let refreshed = fetch_single_document_projection(
-                client,
-                held,
-                document_id,
-                ctx.signer_public_keys,
-                ctx.group_policies,
-            )?;
+            let refreshed =
+                fetch_single_document_projection(storage, client, held, document_id, ctx)?;
             doc_projection = repair_and_refresh_document_projection(
                 storage,
                 client,

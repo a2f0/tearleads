@@ -119,22 +119,17 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let cached_source = allow_cached
-        .then(|| {
-            ports
-                .exec
-                .get_verified_container_projection(&intent.subject_id)
-                .cloned()
-        })
-        .flatten();
-    let cached_dest = allow_cached
-        .then(|| {
-            ports
-                .exec
-                .get_verified_container_projection(&intent.target_container_id)
-                .cloned()
-        })
-        .flatten();
+    let mut cached = |container_id: &str| -> Result<Option<Value>, SyncError> {
+        if !allow_cached {
+            return Ok(None);
+        }
+        let found = ports
+            .exec
+            .cached_container_projection(ports.storage, container_id)?;
+        Ok(found.cloned())
+    };
+    let cached_source = cached(&intent.subject_id)?;
+    let cached_dest = cached(&intent.target_container_id)?;
     let used_primed = cached_source.is_some() || cached_dest.is_some();
     let (source_proj, dest_proj) = match (cached_source, cached_dest) {
         (Some(s), Some(d)) => (s, d),

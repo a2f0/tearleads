@@ -28,8 +28,7 @@ use super::http::SyncHttpClient;
 use super::mutations::ancestor_repair::{
     first_stale_document_container, repair_document_ancestors_standalone,
 };
-use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
-use super::mutations::projection_verify::verify_document_writer_projection;
+use super::mutations::author::ContainerMutationAuthor;
 use super::mutations::workflows::ContainerMutationContext;
 use super::projections::{
     query_document_writer_projections, verify_signed_document_content_key_bundle,
@@ -194,13 +193,18 @@ pub(super) fn seal_and_sign_healed_bundle<C: BulkCryptoPort + ?Sized, R: RngPort
     })
 }
 
-pub(super) fn fetch_single_document_projection<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+pub(super) fn fetch_single_document_projection<S, H, K>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     document_id: &str,
-    signer_public_keys: &super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-) -> Result<Value, SyncError> {
+    ctx: &ContainerMutationContext<'_>,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     let ids = vec![document_id.to_owned()];
     let batch = query_document_writer_projections(client, &ids, held)?;
     for item in batch.results {
@@ -209,7 +213,7 @@ pub(super) fn fetch_single_document_projection<H: HttpPort + ?Sized, K: ClockPor
                 document_id: did,
                 projection,
             } if did == document_id => {
-                verify_document_writer_projection(&projection, signer_public_keys, group_policies)?;
+                ctx.accept_document(storage, &projection)?;
                 return Ok(projection);
             }
             DecodedDocumentProjectionItem::Failure {
@@ -313,13 +317,7 @@ where
         return Ok(current_projection);
     }
     repaired_containers.extend(newly);
-    fetch_single_document_projection(
-        client,
-        held,
-        document_id,
-        ctx.signer_public_keys,
-        ctx.group_policies,
-    )
+    fetch_single_document_projection(storage, client, held, document_id, ctx)
 }
 
 pub(super) fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncError> {

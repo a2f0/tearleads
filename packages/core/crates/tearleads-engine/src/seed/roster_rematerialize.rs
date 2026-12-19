@@ -16,14 +16,13 @@ use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    build_container_rekey_plan, build_container_share_plan,
+    build_container_rekey_plan, build_container_share_plan, fetch_single_container_projection,
     parse_and_verify_container_mutation_ack, persist_acknowledged_container_mutations_atomically,
     rebase_on_deepest_ancestor, speculative_projection_from_rotation_plan,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
-use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::roster::RosterProvisioningContext;
 use super::roster_commit::commit_group_policy_with_org_successor;
 
@@ -179,10 +178,11 @@ where
         let proj = if let Some(cached) = remat.container_projections.get(&grant.container_id) {
             cached.clone()
         } else {
-            fetch_verified_container_projection(
+            fetch_single_container_projection(
+                remat.storage,
                 remat.sync_client,
-                &grant.container_id,
                 remat.held,
+                &grant.container_id,
                 &verify_ctx,
             )?
         };
@@ -358,10 +358,11 @@ where
         if let Some((ep_id, kek)) = &item.minted_kek {
             let _ = remat.known_keks.insert(ep_id.clone(), kek.clone());
         }
-        let refreshed = fetch_verified_container_projection(
+        let refreshed = fetch_single_container_projection(
+            remat.storage,
             remat.sync_client,
-            &item.container_id,
             remat.held,
+            &item.container_id,
             &verify_ctx,
         )?;
         let _ = remat

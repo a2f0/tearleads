@@ -29,7 +29,9 @@ Verifier rules are fail-closed:
 - lower version/epoch than the local checkpoint is rollback;
 - same version/epoch with a different hash is equivocation;
 - higher version/epoch is accepted only when the returned signed chain or
- predecessor proof extends the local checkpoint.
+ predecessor proof extends the local checkpoint;
+- a container is compared with its checkpoint before any of its keys is opened,
+ wrapped or rotated, not when the server's answer to the write is stored.
 
 Stronger, as optional hardening:
 
