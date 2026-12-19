@@ -48,7 +48,8 @@ impl WasmSyncRuntime {
         let mut released = 0;
         for birth in held {
             if released == MAX_RELEASES_PER_PASS {
-                next_pass_at = Some(now_ms);
+                // A pass that is due now could run in this same turn.
+                next_pass_at = Some(now_ms.saturating_add(1));
                 break;
             }
             // A time that cannot be read, or lies in the future, says nothing

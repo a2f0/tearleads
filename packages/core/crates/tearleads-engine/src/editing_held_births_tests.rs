@@ -2,15 +2,17 @@
 
 use tearleads_client::repos::documents::{get_document, list_held_births, upsert_document};
 use tearleads_client::repos::history::{
-    HistoryUpdateState, PartialVersionRange, list_queued_history_updates,
+    DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, SettledTailOrigin,
+    append_history_updates, list_queued_history_updates, settle_queued_history_update,
 };
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::crdt::document_shape::{
-    DocumentAttachment, list_document_attachments, read_document_text,
+    DocumentAttachment, list_document_attachments, read_document_text, set_document_text,
 };
 use crate::crdt::{
-    create_document_with_peer_id, decode_base64, empty_version_vector, import_updates,
+    create_document_with_peer_id, decode_base64, empty_version_vector, encode_base64,
+    encode_version_vector, export_updates_since, import_updates,
 };
 use crate::editing::{
     DOCUMENTS_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager,
@@ -126,6 +128,73 @@ fn an_abandoned_import_is_queued_with_the_text_typed_since() -> TestResult {
     assert_eq!(queued_up_to, current, "the open session knows of it");
     type_text(&mut mgr, &mut conn, &mut rng, "another remark")?;
     assert_second_update_follows_the_first(&mut conn)
+}
+
+/// Another device changes the released document before this open session hears
+/// of either. The session's next update must not carry that change: the server
+/// has it, and refuses it from anybody but its writer.
+#[test]
+fn an_edit_after_the_release_does_not_send_what_another_device_wrote() -> TestResult {
+    let dir = TempTestDir::new("held-birth-remote-edit");
+    let mut conn = open_chacha_db(&dir, "remote.db", 0x26);
+    let mut rng = TestRng(15);
+    let mut mgr = DocumentSessionManager::new();
+    let _ = mgr.open_session(&mut conn, &mut rng, &import_options(LOCAL_ID))?;
+    assert!(release_held_birth(
+        &mut conn,
+        &mut rng,
+        DOCUMENTS_APP_KIND,
+        LOCAL_ID
+    )?);
+    let birth = list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, LOCAL_ID)?.remove(0);
+    let elsewhere = create_document_with_peer_id(222)?;
+    let sent = decode_base64(&birth.update_data)?;
+    import_updates(&elsewhere, &[sent.as_slice()])?;
+    let before = encode_version_vector(&elsewhere);
+    set_document_text(&elsewhere, "report, read")?;
+    let change = export_updates_since(&elsewhere, Some(&before))?;
+    let after = encode_version_vector(&elsewhere);
+    assert!(settle_queued_history_update(
+        &mut conn,
+        DOCUMENTS_APP_KIND,
+        LOCAL_ID,
+        &birth.id
+    )?);
+    append_history_updates(
+        &mut conn,
+        &[DocumentHistoryUpdate {
+            id: "remote:change".to_owned(),
+            app_kind: DOCUMENTS_APP_KIND.to_owned(),
+            local_id: LOCAL_ID.to_owned(),
+            update_data: encode_base64(&change),
+            created_at: TYPED_AT.to_owned(),
+            state: HistoryUpdateState::SettledTail {
+                origin: SettledTailOrigin::Remote,
+                rekey_count: 0,
+            },
+        }],
+    )?;
+    // As a pull stores it: what this device queued last stays as it was.
+    let mut record = get_document(&mut conn, DOCUMENTS_APP_KIND, LOCAL_ID)?.ok_or("missing")?;
+    record.document_id = Some("document-1".to_owned());
+    record.committed_version = Some(after.clone());
+    record.snapshot_end_version.clone_from(&after);
+    assert!(upsert_document(&mut conn, &record)?);
+
+    assert_eq!(mgr.sync_refresh_all(&mut conn).len(), 0);
+    type_text(&mut mgr, &mut conn, &mut rng, "report, read and signed")?;
+
+    let queued = list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, LOCAL_ID)?;
+    assert_eq!(queued.len(), 1);
+    let HistoryUpdateState::QueuedLocal {
+        partial: Some(ref range),
+        ..
+    } = queued[0].state
+    else {
+        return Err("not a queued edit with a range".into());
+    };
+    assert_eq!(range.start_version_vector, after);
+    Ok(())
 }
 
 #[test]

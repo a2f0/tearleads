@@ -6,14 +6,18 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::editing::MAX_BIRTH_HOLD_MS;
+use tearleads_proto::engine::v1::{SyncOnTimerRequest, SyncOnTimerResponse};
 
 use crate::WasmEngineState;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::test_host::NativeCallbackHost;
+use crate::tests_http_slots::timer;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{LiveActor, call_ok, deliver_http_json, find_http_effect};
 use crate::tests_mutations::ROOT_ID;
+use crate::tests_proto_dispatch::ProtoHarness;
+use crate::tests_proto_sync_unwrap::sync_rpc;
 
 fn setup() -> (NativeCallbackHost, WasmEngineState, LiveActor) {
     let (host, mut state, actor) = setup_authed_engine(true);
@@ -227,7 +231,27 @@ fn one_pass_releases_so_many_and_asks_for_the_next() {
         .filter(|copy| queued(&host, &format!("doc-import-{copy}")) == 1)
         .count();
     assert_eq!(released + queued(&host, "doc-import"), 256);
-    assert_eq!(next_pass_at(&mut state), Some(host.now_ms()));
+    // Not now, or the rest would follow in this same turn.
+    assert_eq!(next_pass_at(&mut state), Some(host.now_ms() + 1));
+}
+
+/// Nothing but the timer runs, and the importing tab still shows the document.
+#[test]
+fn an_open_document_knows_of_its_release_by_the_timer() {
+    let (host, mut state, _) = setup();
+    open_import(&host, &mut state, "doc-import");
+    let planned = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (timer_id, delay_ms) = timer(&planned);
+    host.advance_ms(delay_ms.max(MAX_BIRTH_HOLD_MS));
+    let mut engine = ProtoHarness { host, state };
+
+    let request = SyncOnTimerRequest { timer_id };
+    let _: SyncOnTimerResponse = engine.call(&sync_rpc("SyncOnTimer"), &request).unwrap();
+
+    assert_eq!(queued(&engine.host, "doc-import"), 1);
+    let session = engine.state.editing_sessions.get("doc-import").unwrap();
+    let (_, queued_up_to, current) = session.persistence_fingerprint();
+    assert_eq!(queued_up_to, current);
 }
 
 #[test]

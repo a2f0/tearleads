@@ -397,7 +397,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         let (rt, blob_enc) = split_sync(self.state)?;
         let (effects, workflow) = rt.on_timer(self.host, blob_enc, request.timer_id);
         let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
-        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, false);
+        finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, true);
         Ok(SyncOnTimerResponse { status })
     }
 
