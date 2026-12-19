@@ -90,7 +90,7 @@
   <text x="38" y="352" class="name">tearleads-wasm</text>
   <text x="38" y="370" class="mono">wasm32-unknown</text>
   <text x="38" y="388" class="meta">0 host imports (no engine)</text>
-  <text x="38" y="404" class="meta">≤ 600 KB gzip</text>
+  <text x="38" y="404" class="meta">≤ 540 KB gzip</text>
   <text x="38" y="424" class="meta">6 tearleads_wasm_*</text>
   <text x="38" y="440" class="meta">exports (Protobuf)</text>
   <text x="38" y="464" class="klabel">JS SDK, browser,</text>
