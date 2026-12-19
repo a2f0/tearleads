@@ -169,8 +169,35 @@ test("a view shows containers that loaded before anyone followed it", async () =
   loaded = READY;
   const seen: boolean[] = [];
   closers.push(view.subscribe(() => seen.push(view.getSnapshot().ready)));
+  // Not while it subscribes.
+  expect(seen).toEqual([]);
   await waitFor(() => expect(seen).toContain(true));
   expect(seen).not.toContain(false);
+});
+
+test("only the containers that were active last keep their rows", async () => {
+  const { client, held, reads, reportChange, view } = await openView();
+  await saveNotes(client, FOLDER, 2);
+  view.setActiveContainer(FOLDER);
+  closers.push(view.subscribe(() => undefined));
+  for (const id of ["second", "third", "fourth"]) view.setActiveContainer(id);
+  await waitFor(() => expect(held("fourth")).toEqual([]));
+  expect(held(FOLDER)).toHaveLength(2);
+
+  // Active again, so the second one is the oldest now.
+  view.setActiveContainer(FOLDER);
+  view.setActiveContainer("fifth");
+  await waitFor(() => expect(held("fifth")).toEqual([]));
+  await waitFor(() => expect(held("second")).toBeUndefined());
+  expect(held(FOLDER)).toHaveLength(2);
+
+  reads.length = 0;
+  await reportChange("Renamed folder");
+  await waitFor(() =>
+    expect(reads.filter((method) => method === "digestDocuments")).toHaveLength(
+      4,
+    ),
+  );
 });
 
 test("a failed read holds back only its own container", async () => {

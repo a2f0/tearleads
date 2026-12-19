@@ -131,6 +131,25 @@ test("a document that is saved between two pages is still listed", async () => {
   expect(new Set(listed).size).toBe(6_000);
 });
 
+test("documents that arrive after the count still fit the page", async () => {
+  const engine = holding(notes(6_000));
+  let arrived = 0;
+  engine.onPage(() => {
+    arrived += 1;
+    for (let index = 0; index < 100; index += 1) {
+      const id = `new-${arrived}-${String(index).padStart(2, "0")}`;
+      engine.documents.set(id, note(id, 10_000));
+    }
+  });
+  await listEngineAllDocuments(engine.client);
+  const offsets = engine
+    .commands()
+    .flatMap((command) =>
+      command.method === "listAllDocuments" ? [command.options?.offset] : [],
+    );
+  expect(offsets.filter((offset) => offset)).toEqual([]);
+});
+
 test("documents that share one shard are listed past the first page", async () => {
   const held = Array.from({ length: 4_100 }, (_, index) =>
     note(`${index}-same`, index),

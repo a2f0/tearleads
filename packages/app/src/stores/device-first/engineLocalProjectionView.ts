@@ -21,6 +21,12 @@ type DocumentFolders = ReadonlyMap<string | null, DocumentFolderFingerprints>;
 
 const NO_FOLDERS: DocumentFolders = new Map();
 
+/**
+ * How many containers keep their rows. Each costs a query after every change,
+ * and Explorer windows side by side show about this many.
+ */
+const MAX_OPENED = 4;
+
 function areFoldersEqual(
   left: DocumentFolders,
   right: DocumentFolders,
@@ -39,15 +45,18 @@ async function readOpenedRows(
   opened: ReadonlyMap<string, EngineDocumentList>,
   heldRows: DocumentRows,
 ): Promise<DocumentRows> {
-  const changed = new Map<string, ReadonlyArray<DocumentSummary>>();
+  const rows = new Map<string, ReadonlyArray<DocumentSummary>>();
   for (const [containerId, list] of Array.from(opened)) {
     // A container whose read fails keeps its rows until the next pass.
-    const documents = await list.read().catch(() => null);
-    if (documents && documents !== heldRows.get(containerId)) {
-      changed.set(containerId, documents);
-    }
+    const documents = await list
+      .read()
+      .catch(() => heldRows.get(containerId) ?? null);
+    if (documents) rows.set(containerId, documents);
   }
-  return changed.size === 0 ? heldRows : new Map([...heldRows, ...changed]);
+  const isSame =
+    rows.size === heldRows.size &&
+    Array.from(rows).every(([id, documents]) => heldRows.get(id) === documents);
+  return isSame ? heldRows : rows;
 }
 
 /** What changed since `held`, or null. */
@@ -86,7 +95,7 @@ export function createEngineLocalProjectionView(
   };
   const listeners = new Set<() => void>();
   // Two Explorer windows can show two containers, so one that stops being
-  // active keeps following its documents.
+  // active keeps following its documents. The one that was active last is last.
   const opened = new Map<string, EngineDocumentList>();
   let stopFollowing: (() => void) | null = null;
   let loading = DIRECTORY_IDLE;
@@ -124,18 +133,24 @@ export function createEngineLocalProjectionView(
     }
   };
 
+  const takeContainers = () => {
+    const { nodes, ready } = containerStore.getSnapshot();
+    const isSame = nodes === snapshot.containers && ready === snapshot.ready;
+    if (!isSame) snapshot = { ...snapshot, containers: nodes, ready };
+    return !isSame;
+  };
+
   const follow = () => {
     const refresh = () => {
-      const { nodes, ready } = containerStore.getSnapshot();
-      if (nodes !== snapshot.containers || ready !== snapshot.ready) {
-        publish({ containers: nodes, ready });
-      }
+      if (takeContainers()) notify();
       void refreshDocuments();
     };
     const stopStore = containerStore.subscribe(refresh);
     const stopExplorer = client.subscribe("explorer", refresh);
-    // The store can have loaded while nobody followed this view.
-    refresh();
+    // The store can have loaded while nobody followed this view. The end of the
+    // pass tells of it, because a listener is not called while it subscribes.
+    takeContainers();
+    void refreshDocuments();
     return () => {
       stopStore();
       stopExplorer();
@@ -145,11 +160,16 @@ export function createEngineLocalProjectionView(
   return {
     getSnapshot: () => snapshot,
     setActiveContainer(containerId) {
-      if (containerId === null || opened.has(containerId)) return;
+      if (containerId === null) return;
+      const held = opened.get(containerId);
+      opened.delete(containerId);
       opened.set(
         containerId,
-        createEngineDocumentList(client, { containerId }),
+        held ?? createEngineDocumentList(client, { containerId }),
       );
+      if (held) return;
+      const [oldest] = opened.keys();
+      if (opened.size > MAX_OPENED && oldest) opened.delete(oldest);
       if (stopFollowing) void refreshDocuments();
     },
     subscribe(listener) {

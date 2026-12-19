@@ -1,8 +1,9 @@
 //! Fingerprints of documents (`digestDocuments`, `digestDocumentFolders`). A
 //! caller that holds a list's rows compares them and reads again only what
 //! changed, however long the list is. Both run after every change in the
-//! engine, so they sort nothing: SQLite hands over the rows of a group in the
-//! order of its tables, and another order at worst has rows read once more.
+//! engine, so the long texts are not sorted: SQLite hands over the rows of a
+//! group in the order of its tables, and another order at worst has rows read
+//! once more.
 
 use std::hash::{DefaultHasher, Hasher as _};
 
@@ -90,7 +91,8 @@ pub(crate) fn digest_documents<S: StoragePort + ?Sized>(
 }
 
 /// Fingerprints which documents every container holds, and which no container
-/// does. A linked document counts in each of its containers.
+/// does. A linked document counts in each of its containers. Sorted, because a
+/// document that moves away and stays linked is still the same member.
 #[inline(never)]
 pub(crate) fn digest_document_folders<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -102,7 +104,8 @@ pub(crate) fn digest_document_folders<S: StoragePort + ?Sized>(
                 "{places} SELECT container_id, COUNT(*) AS total, \
                  json_group_array(local_id) AS members, \
                  json_group_array(document_id) AS remote_ids \
-                 FROM place WHERE document_kind <> ?1 GROUP BY 1 ORDER BY 1"
+                 FROM (SELECT * FROM place ORDER BY container_id, local_id) \
+                 WHERE document_kind <> ?1 GROUP BY 1 ORDER BY 1"
             ),
             bindings: vec![SqlValue::Text(
                 ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),

@@ -174,6 +174,20 @@ fn a_linked_document_counts_in_each_folder_that_holds_it() -> TestRes<()> {
     assert_eq!(changed(&before, &folder(&mut h, &root)?), [false; 2]);
     assert_eq!(shards(&mut h, Some("other-d"), None)?.len(), 1);
 
+    // It moves to the other folder and stays linked here: nothing left or came.
+    save(&mut h, &root, "note-02", "note")?;
+    let before = folder(&mut h, &root)?;
+    let move_to = |id: &str| {
+        format!("UPDATE document_projection SET container_id = '{id}' WHERE local_id = 'note-01'")
+    };
+    sql(&h, &move_to("other-d"))?;
+    assert_eq!(changed(&before, &folder(&mut h, &root)?), [false; 2]);
+    sql(&h, &move_to(&root))?;
+    sql(
+        &h,
+        "DELETE FROM document_projection WHERE local_id = 'note-02'",
+    )?;
+
     // A link names the document by either ID, and both at once count once.
     sql(
         &h,

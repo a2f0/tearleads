@@ -58,8 +58,8 @@ export interface LocalProjectionSnapshot {
    */
   documentFolders?: ReadonlyMap<string | null, DocumentFolderFingerprints>;
   /**
-   * All documents of each container that was active in this view. A container
-   * that never was has no entry, which does not mean that it is empty: ask
+   * All documents of each container that was active last in this view. Any
+   * other has no entry, which does not mean that it is empty: ask
    * `documentFolders`.
    */
   documentSummariesByContainerId: ReadonlyMap<

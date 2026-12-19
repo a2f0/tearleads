@@ -10,6 +10,12 @@ import { mapEngineDocumentSummary } from "./engineDocumentQueryMappers";
 /** The most documents the engine returns at once. */
 const MAX_PAGE_SIZE = 2_000;
 
+/**
+ * How many counted documents to ask for at once. The rest of the page is for
+ * those that arrive after the count: a second page could miss one that moves.
+ */
+const MAX_COUNTED = 1_800;
+
 /** How often to read the same documents before giving up. */
 const MAX_READS = 5;
 
@@ -57,14 +63,14 @@ function shardOf(localId: string): string {
   return Array.from(localId).slice(-2).join("");
 }
 
-/** Puts as many shards into each read as one page can hold. */
+/** Puts as many shards into each read as one page can hold, with room. */
 function* pagesOfShards(
   digests: ReadonlyArray<EngineDocumentShardDigest>,
 ): Generator<string[]> {
   let page: string[] = [];
   let count = 0;
   for (const { documentCount, shard } of digests) {
-    if (page.length > 0 && count + documentCount > MAX_PAGE_SIZE) {
+    if (page.length > 0 && count + documentCount > MAX_COUNTED) {
       yield page;
       page = [];
       count = 0;

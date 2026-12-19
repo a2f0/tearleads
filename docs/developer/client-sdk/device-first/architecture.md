@@ -33,7 +33,7 @@ interface LocalProjectionSnapshot {
 ```
 
 Every container that holds documents has fingerprints in `documentFolders`,
-and only the containers that were active have rows in
+and only the few containers that were active last have rows in
 `documentSummariesByContainerId`. A consumer compares the fingerprint it needs
 and never lists documents to find out:
 
@@ -47,7 +47,7 @@ The view calls its listeners after every change too, also one that moved none of
 these. Explorer then reads its item windows and Recovery again, and Notes asks its
 own list for what changed.
 
-A container without rows was not opened. It can still hold documents.
+A container without rows can still hold documents.
 
 A list that shows every document of a kind, such as Notes, holds its rows in
 [`createEngineDocumentList`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentList.ts).
