@@ -14,8 +14,8 @@ use tearleads_core::hash::sha256_bytes;
 
 pub use super::group_commit_containers::{GrantedContainers, MemberEnrolment};
 use super::group_commit_containers::{GroupSuccessor, granted_containers};
-pub use super::group_commit_directory::directory_group_policies;
 use super::group_commit_directory::{Directory, load_directory_group};
+pub use super::group_commit_directory::{DirectoryGroups, directory_group_policies};
 use super::policy_journal::AuthoredPrincipalMutation;
 use super::policy_mutations::{
     AddGroupMemberInput, CurrentPrincipalPolicySnapshot, GroupPolicyUpdateContext,

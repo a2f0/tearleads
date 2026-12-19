@@ -31,7 +31,12 @@ impl Groups {
     /// Why the engine refuses to create a group when the server answered with
     /// `path` for the metadata container.
     fn refusal_for(&mut self, path: &[&ContainerFixture]) -> String {
-        let answered = self.ask("createGroup", &create(path));
+        self.refusal(&create(path))
+    }
+
+    /// Why the engine refuses to create a group as `change` asks.
+    fn refusal(&mut self, change: &Value) -> String {
+        let answered = self.ask("createGroup", change);
         let result = &answered["lastWorkflowResult"];
         assert_eq!(answered["activeHttpRequestIds"], json!([]), "{answered}");
         assert_eq!(result["ok"], false, "{answered}");
@@ -71,6 +76,33 @@ fn a_name_is_not_sealed_under_a_key_that_no_trusted_signer_vouches_for() {
     let slot = metadata_slot(ORG_ID);
     let forged = groups.container_by(&gen_keys(0xA1), ORG_ID, None, Some(&slot));
     let error = groups.refusal_for(&[&forged]);
+    assert!(error.contains("missing trusted"), "{error}");
+}
+
+#[test]
+fn a_name_is_not_sealed_under_the_key_of_a_signer_who_never_was_an_admin() {
+    let mut groups = Groups::new();
+    let mut bob = live_actor(&groups.fx.bob, ORG_ID);
+    BOB_ID.clone_into(&mut bob.author.signer_user_id);
+    BOB_ID.clone_into(&mut bob.target.user_id);
+    let replaced = build_container_fixture_impl(
+        &mut HostRng::new(&groups.host),
+        ORG_ID,
+        CONTAINER_ID,
+        None,
+        Some(&metadata_slot(ORG_ID)),
+        &bob,
+        Some(&live_actor(&groups.fx.alice, ORG_ID)),
+    );
+    let mut change = create(&[&replaced]);
+    // Alice knows Bob's key, as she does that of anyone she shared with.
+    change["signerPublicKeys"] = json!([{
+        "userId": BOB_ID,
+        "deviceId": bob.author.signer_device_id,
+        "keyFingerprint": bob.signer_fp,
+        "publicKeyBase64": encode_canonical_base64(&bob.author.signer_public_key),
+    }]);
+    let error = groups.refusal(&change);
     assert!(error.contains("missing trusted"), "{error}");
 }
 

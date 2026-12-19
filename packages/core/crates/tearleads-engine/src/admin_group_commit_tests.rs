@@ -358,8 +358,9 @@ fn holds_key(keys: &CallerUnwrapKeys, group_id: &str, key_epoch: u64, hash: &str
 fn the_directory_opens_every_group_key_the_caller_holds() {
     let mut org = granted_organization();
     let mut keys = org.alice.caller_keys();
-    let groups =
-        directory_group_policies(&mut org.storage, ORG, &org.state_hash, &mut keys).unwrap();
+    let groups = directory_group_policies(&mut org.storage, ORG, &org.state_hash, &mut keys)
+        .unwrap()
+        .policies;
     assert_eq!(groups.len(), 3);
     // Alice is in Admins and in Members, but not in Team.
     for (group_id, held) in [(ADMINS, true), (MEMBERS, true), (TEAM, false)] {

@@ -9,7 +9,7 @@ use tearleads_core::hash::hkdf_sha256;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
-use crate::admin::group_commit::GroupCommitChange;
+use crate::admin::group_commit::{GroupCommitChange, directory_group_policies};
 use crate::admin::group_metadata::{
     GroupMetadataKey, current_group_metadata_key, decrypt_group_metadata, encrypt_group_metadata,
     open_group_name,
@@ -17,7 +17,9 @@ use crate::admin::group_metadata::{
 use crate::admin::policy_history::VerifiedPrincipalHistorySummary;
 use crate::admin::policy_mutations::compute_authored_policy_head;
 use crate::admin::policy_snapshot::load_cached_group_policy;
-use crate::admin_group_commit_fixtures::{CONTAINER, ORG, Organization, TEAM, request_of};
+use crate::admin_group_commit_fixtures::{
+    ADMINS, ALICE, BOB, CONTAINER, ORG, Organization, TEAM, no_caller_keys, request_of,
+};
 use crate::blobs::PureRustBulkCrypto;
 use crate::test_support::TestRng;
 
@@ -308,5 +310,31 @@ fn new_names_use_the_current_key_of_the_last_container() {
                 .to_string()
                 .contains("container key is unavailable")
         );
+    }
+}
+
+/// The last container may carry the signature of an admin who has since left.
+#[test]
+fn former_admins_still_vouch_for_the_container() {
+    let mut org = Organization::new();
+    let administrators = |org: &mut Organization| {
+        directory_group_policies(
+            &mut org.storage,
+            ORG,
+            &org.state_hash,
+            &mut no_caller_keys(),
+        )
+        .unwrap()
+        .administrators
+    };
+    assert!(!administrators(&mut org).contains(BOB));
+    let removal = GroupCommitChange::RemoveUser {
+        user_id: BOB.to_owned(),
+    };
+    for change in [org.bob.addition(), removal] {
+        let commit = org.author("admins", ADMINS, &change).unwrap();
+        org.apply(&commit);
+        let known = administrators(&mut org);
+        assert!(known.contains(BOB) && known.contains(ALICE));
     }
 }

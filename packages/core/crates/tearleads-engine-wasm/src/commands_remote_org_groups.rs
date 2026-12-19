@@ -154,13 +154,14 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
     now_iso: &str,
 ) -> Result<String, SyncError> {
     let organization_id = &spec.scope.organization_id;
+    let directory = directory_group_policies(
+        storage,
+        organization_id,
+        &spec.organization_state_hash,
+        caller_keys,
+    )?;
     let group_policies = merge_group_policies(
-        &directory_group_policies(
-            storage,
-            organization_id,
-            &spec.organization_state_hash,
-            caller_keys,
-        )?,
+        &directory.policies,
         executor.map(DefaultSyncLaneExecutor::group_policies),
     );
     let mut signers = merge_signer_public_keys(
@@ -175,6 +176,9 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         &mut Vec::new(),
         now_iso,
     )?;
+    // Whoever signs for a container's key knows it. The server could pass off a
+    // container of anyone else the caller trusts as the organization's.
+    signers.retain(|signer, _| directory.administrators.contains(&signer.writer_user_id));
     verify_container_writer_projection(projection, &[], &signers, &group_policies)?;
     enforce_container_projection_checkpoint(storage, projection, now_iso)?;
     seal_group_name(

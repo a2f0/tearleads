@@ -1,5 +1,7 @@
 //! The organization directory a group commit builds on, read from the cache.
 
+use std::collections::BTreeSet;
+
 use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::StringMap;
 
@@ -36,8 +38,17 @@ fn load_descriptor<S: StoragePort + ?Sized>(
     Ok((organization, descriptor))
 }
 
-/// Every group in an organization's directory, to verify containers against. The
-/// keys that `caller_keys` open are filed beside them, to open those containers.
+/// The groups in an organization's directory, to verify containers against.
+#[derive(Debug)]
+pub struct DirectoryGroups {
+    /// Each group's policy, by its ID.
+    pub policies: StringMap<GroupPrincipalPolicyRef>,
+    /// Everyone who is in the Admins group or once was.
+    pub administrators: BTreeSet<String>,
+}
+
+/// Reads every group in an organization's directory. The keys that
+/// `caller_keys` open are filed beside them, to open containers.
 ///
 /// # Errors
 /// Returns [`SyncError`] if the organization's policy is not cached under
@@ -47,11 +58,21 @@ pub fn directory_group_policies<S: StoragePort + ?Sized>(
     organization_id: &str,
     state_hash: &str,
     caller_keys: &mut CallerUnwrapKeys,
-) -> Result<StringMap<GroupPrincipalPolicyRef>, SyncError> {
+) -> Result<DirectoryGroups, SyncError> {
     let (_, descriptor) = load_descriptor(storage, organization_id, state_hash)?;
     let mut policies = StringMap::new();
     add_directory_groups(storage, &descriptor, &mut policies, caller_keys)?;
-    Ok(policies)
+    let mut administrators = BTreeSet::new();
+    if let Some(admins) = policies.get(&descriptor.admin_group_id) {
+        administrators.extend(admins.member_user_ids.iter().cloned());
+        for head in &admins.historical_heads {
+            administrators.extend(head.member_user_ids.iter().cloned());
+        }
+    }
+    Ok(DirectoryGroups {
+        policies,
+        administrators,
+    })
 }
 
 /// Adds the groups that `policies` lacks, and files the keys they open.
