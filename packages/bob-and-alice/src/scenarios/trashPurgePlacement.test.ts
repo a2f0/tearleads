@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
-import { heldSummary, World } from "../harness/world";
+import { heldSummary, type SharedDocument, World } from "../harness/world";
 import {
   committedLinks,
   moveDocument,
@@ -89,12 +89,18 @@ test("a document moved to where the user may not read it does not stop the rest"
   const shared = await world.createFolder(alice, world.root(alice), "Shared");
   const folder = await world.createFolder(alice, shared, "Folder");
   await world.shareWithGroup(alice, shared, group, "admin");
-  const hidden = await world.createDocument(alice, folder, "hidden");
-  const doomed = await world.createDocument(alice, folder, "doomed");
-  await phone.holdFolder(folder.id);
-  for (const document of [hidden, doomed]) {
-    expect(await readText(phone, world.documentRef(document))).not.toBeNull();
+  const ids: [localId: string, document: SharedDocument][] = [];
+  for (const text of ["one", "two"]) {
+    const document = await world.createDocument(alice, folder, text);
+    await phone.holdFolder(folder.id);
+    expect(await readText(phone, world.documentRef(document))).toBe(text);
+    ids.push([(await heldSummary(phone, document)).id, document]);
   }
+  // The phone deletes in this order, so the hidden one comes first.
+  ids.sort(([a], [b]) => (a < b ? -1 : 1));
+  const [hidden, doomed] = ids.map(([, document]) => document);
+  if (!hidden || !doomed) throw new Error("Expected two documents");
+  const kept = await readText(laptop, world.documentRef(hidden));
   await phone.idle();
   withholdMoves(phone);
   await moveDocument(world, laptop, hidden, folder, home);
@@ -105,8 +111,9 @@ test("a document moved to where the user may not read it does not stop the rest"
   );
   expect(result).toBe(false);
   expect(requests).toContain(purged(doomed));
-  await expectGone(laptop, doomed);
-  expect(await readText(laptop, world.documentRef(hidden))).toBe("hidden");
+  for (const device of [phone, laptop]) await expectGone(device, doomed);
+  expect(kept).not.toBeNull();
+  expect(await readText(laptop, world.documentRef(hidden))).toBe(kept);
 }, 240_000);
 
 test("a folder that another device restored keeps its documents", async () => {
