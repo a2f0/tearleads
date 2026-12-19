@@ -80,7 +80,10 @@ adding an update. The mechanism is the one
 - Each launch. A launch lists only the lanes whose containers moved or that an
   earlier launch left owed, from their saved watermarks, so a settled one lists
   no document
-  ([restart and reconnect](./request-budgets.md#restart-and-reconnect)). The
+  ([restart and reconnect](./request-budgets.md#restart-and-reconnect)). It also
+  asks again for every read still owed
+  ([`enqueue_owed_document_reads`](../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs)),
+  except where the last sync failed: that record waits for another trigger. The
   TypeScript runtime listed every lane's heads once a launch, which also
   noticed a record whose cursor or head had fallen behind a row it was served
   before. The Rust engine has no such probe: that record is read when its

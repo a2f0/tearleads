@@ -426,6 +426,39 @@ pub fn request_container_metadata_revalidation<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Deletes revalidations of metadata documents that no container names any more.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn forget_unheld_container_metadata_revalidations<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<u64, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"DELETE FROM "container_metadata_revalidations"
+           WHERE NOT EXISTS (
+             SELECT 1 FROM "containers" c
+             WHERE c.metadata_document_id = container_metadata_revalidations.document_id
+           )"#,
+        Vec::new(),
+    )?;
+    Ok(res.rows_affected)
+}
+
+/// Reads the pending revalidation of one metadata document, if any.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn find_container_metadata_revalidation<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document_id: &str,
+) -> Result<Option<ContainerMetadataRevalidation>, RepoError> {
+    let sql = r#"SELECT document_id, advertised_update_count, revision, requested_at
+                 FROM "container_metadata_revalidations" WHERE document_id = ?1"#;
+    let res = exec_sql(storage, sql, vec![SqlValue::Text(document_id.to_owned())])?;
+    res.rows.first().map(parse_meta_reval).transpose()
+}
+
 /// Lists all pending `container_metadata_revalidations`, ordered by `document_id ASC`.
 ///
 /// # Errors
