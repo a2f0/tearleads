@@ -85,8 +85,13 @@ impl AppNetwork {
                 // The app drops a frame for a socket that is not open.
                 if let Some(Frame::Text(text)) = &send.frame
                     && self.socket.state() == WebSocketState::Open
+                    && self
+                        .socket
+                        .send(WebSocketFrame::Text(text.clone()))
+                        .is_err()
                 {
-                    self.socket.send(WebSocketFrame::Text(text.clone()))?;
+                    // Nor does it report a failed send: the close follows.
+                    self.lose_socket();
                 }
             }
             Effect::CloseWebSocket(_) => self.socket.close(None, None),

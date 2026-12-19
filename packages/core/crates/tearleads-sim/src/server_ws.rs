@@ -247,7 +247,9 @@ impl SimServer {
             _ => return,
         };
         let revision = (kind == "known_containers"
-            && frame.get("organizationMembershipsRevision").is_some())
+            && frame
+                .get("organizationMembershipsRevision")
+                .is_some_and(Value::is_string))
         .then(|| self.accounts.get(&session.user_id))
         .flatten()
         .map(SimAccount::memberships_revision);

@@ -12,13 +12,11 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::read_artifact;
+use tearleads_engine::sync::device_chain::USER_DEVICE_CHAIN_PAGE_LIMIT;
 use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
 
 use crate::server_http::json_response;
 use crate::server_types::SimServer;
-
-/// Most links one `GET /auth/device-states/:userId` page carries.
-const DEVICE_CHAIN_PAGE: usize = 50;
 
 /// Device chain of one user.
 #[derive(Debug, Clone, Default)]
@@ -151,7 +149,7 @@ fn list_device_states(srv: &SimServer, subject: &str, query: &str) -> HttpRespon
         .links
         .iter()
         .skip(after)
-        .take(DEVICE_CHAIN_PAGE)
+        .take(USER_DEVICE_CHAIN_PAGE_LIMIT)
         .collect();
     json_response(200, &json!({ "head": account.chain.head, "links": links }))
 }
@@ -193,4 +191,30 @@ fn device_state_hash(state: &Value) -> Result<String, SyncError> {
         UserDeviceState::normalize_signed(value).and_then(|(state, _)| state.hash())
     })??;
     Ok(hex_lower(&hash))
+}
+
+#[cfg(test)]
+#[allow(clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_chain_is_paged_like_the_api() {
+        let mut srv = SimServer::default();
+        srv.register_account("ada", "org", &[1], &[2]);
+        if let Some(account) = srv.accounts.get_mut("ada") {
+            account.chain.links = (1..=70)
+                .map(|version| json!({ "state": { "version": version } }))
+                .collect();
+        }
+        let page = |query: &str| {
+            let response = list_device_states(&srv, "ada", query);
+            let body: Value = serde_json::from_slice(&response.body).unwrap_or_default();
+            let links = body["links"].as_array().cloned().unwrap_or_default();
+            (links.len(), links[0]["state"]["version"].clone())
+        };
+        // Devices take a page of fewer than 64 links for the last one.
+        assert_eq!(page(""), (64, json!(1)));
+        assert_eq!(page("afterVersion=64"), (6, json!(65)));
+    }
 }

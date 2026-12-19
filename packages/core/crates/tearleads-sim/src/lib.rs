@@ -8,6 +8,8 @@ mod adversarial_realtime_tests;
 #[cfg(test)]
 mod adversarial_tests;
 #[cfg(test)]
+mod app_device_tests;
+#[cfg(test)]
 mod app_scenario_fixture;
 #[cfg(test)]
 mod app_scenario_tests;

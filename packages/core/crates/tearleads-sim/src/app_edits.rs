@@ -38,21 +38,24 @@ impl AppDevice {
             commit_mode: pb::DocumentSessionCommitMode::Immediate.into(),
             user_id,
         });
-        let _: pb::ApplyDocumentSessionEditResponse = self.call(
+        let edited = self.call::<_, pb::ApplyDocumentSessionEditResponse>(
             rpc!(DocumentSession, ApplyDocumentSessionEdit),
             &pb::ApplyDocumentSessionEditRequest {
                 local_id: local_id.to_owned(),
                 operation: Some(operation),
                 encryption: None,
             },
-        )?;
-        let _: pb::CloseDocumentSessionResponse = self.call(
+        );
+        // A refused edit must not leave its session open.
+        let closed = self.call::<_, pb::CloseDocumentSessionResponse>(
             rpc!(DocumentSession, CloseDocumentSession),
             &pb::CloseDocumentSessionRequest {
                 local_id: local_id.to_owned(),
                 discard_unsaved: false,
             },
-        )?;
+        );
+        edited?;
+        closed?;
         self.step()
     }
 
