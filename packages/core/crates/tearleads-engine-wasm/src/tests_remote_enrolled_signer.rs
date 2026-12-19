@@ -20,10 +20,12 @@ use crate::commands_enrolled_signer::add_enrolled_user_keys;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
+use crate::tests_live_sync_fixtures::find_http_effect;
 use crate::tests_remote_auth_ops::call_ok;
 use crate::tests_remote_mutations_fixtures::{
     ActorFixture, build_root_projection, build_share_command_params,
 };
+use crate::tests_remote_org_removed_device::go_live;
 use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
 };
@@ -71,6 +73,23 @@ impl Install {
 
     fn call(&mut self, operation: &str, params: &Value) -> Value {
         call_ok(&self.host, &mut self.state, operation, params)
+    }
+
+    /// Removes another device of the user.
+    fn remove(&mut self, server: &mut MockAuthServer, keys: &RootKeys, device_id: &str) {
+        let started = self.call(
+            "remoteAuthWorkflow",
+            &json!({
+                "operation": "removeDevice",
+                "userId": TEST_USER_ID,
+                "targetDeviceId": device_id,
+                "rootSigningPublicKeyBase64": keys.verify,
+                "rootRecoveryPublicKeyBase64": keys.encap,
+                "actor": { "kind": "enrolledDevice" },
+            }),
+        );
+        let removed = drive_workflow(&self.host, &mut self.state, server, started);
+        assert_eq!(removed["lastWorkflowResult"]["ok"], true, "{removed}");
     }
 
     /// Asks the enrolled device to sign a request to leave an organization.
@@ -142,19 +161,7 @@ fn a_removed_device_signs_nothing_and_stays_scrubbed() {
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let mut phone = Install::enroll(&mut server, &keys);
     let mut laptop = Install::enroll(&mut server, &keys);
-    let started = laptop.call(
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "removeDevice",
-            "userId": TEST_USER_ID,
-            "targetDeviceId": phone.row().device_id,
-            "rootSigningPublicKeyBase64": keys.verify,
-            "rootRecoveryPublicKeyBase64": keys.encap,
-            "actor": { "kind": "enrolledDevice" },
-        }),
-    );
-    let removed = drive_workflow(&laptop.host, &mut laptop.state, &mut server, started);
-    assert_eq!(removed["lastWorkflowResult"]["ok"], true, "{removed}");
+    laptop.remove(&mut server, &keys, &phone.row().device_id);
     phone.see_head(&server, &keys);
 
     for _ in 0..2 {
@@ -174,6 +181,46 @@ fn a_removed_device_signs_nothing_and_stays_scrubbed() {
     assert_eq!(server.leave_requests.len(), 0);
     assert_eq!(phone.row().status, DeviceEnrollmentStatus::Removed);
     assert_eq!(phone.incidents(), 0, "a removal is no attack");
+}
+
+/// Live sync signs by itself what was changed before, such as a new folder.
+#[test]
+fn live_sync_signs_nothing_once_the_device_is_found_removed() {
+    const ROOT_ID: &str = "10000000-0000-4000-8000-000000000001";
+    for removed in [false, true] {
+        let keys = RootKeys::new();
+        let mut server = MockAuthServer::new(TEST_USER_ID);
+        let mut phone = Install::enroll(&mut server, &keys);
+        go_live(&phone.host, &mut phone.state);
+        let root = json!({
+            "id": ROOT_ID, "organizationId": "org-1", "displayName": "Root",
+            "effectiveAccessLevel": "admin", "serverCreatedAt": NOW_ISO,
+        });
+        let _ = phone.call("upsertContainer", &root);
+        let mut laptop = Install::enroll(&mut server, &keys);
+        if removed {
+            laptop.remove(&mut server, &keys, &phone.row().device_id);
+        }
+        phone.see_head(&server, &keys);
+
+        let mut status = phone.ask_to_leave();
+        let folder = json!({
+            "parentId": ROOT_ID, "organizationId": "org-1", "name": "Trips",
+            "runtimePeerSeed": "seed",
+        });
+        let _ = phone.call("createChildContainer", &folder);
+        while status["lastWorkflowResult"].is_null() {
+            let id = status["pendingHttpRequestId"].as_u64().unwrap();
+            status = answer_request(&phone.host, &mut phone.state, &mut server, &status, id);
+        }
+        assert_eq!(status["lastWorkflowResult"]["ok"], !removed, "{status}");
+        // The first request for a folder reads what its parent is signed with.
+        let next = find_http_effect(&status).map(|(_, _, url, _)| url);
+        let reads = next.is_some_and(|url| url.ends_with("/writer-projections/query"));
+        assert_eq!(reads, !removed, "{status}");
+        let executor = &phone.state.sync.as_ref().unwrap().executor;
+        assert_eq!(executor.is_some(), !removed, "live sync holds the keys");
+    }
 }
 
 #[test]

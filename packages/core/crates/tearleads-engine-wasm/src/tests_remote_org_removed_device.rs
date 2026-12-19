@@ -55,7 +55,7 @@ fn remove_from_a_phone(
 }
 
 /// Starts sync on `host` with the keys of its stored enrollment.
-fn go_live(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+pub(crate) fn go_live(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     start_sync(host, state, TEST_USER_ID, &enrollment(host).device_id, true);
     let _ = call_ok(
         host,
@@ -117,6 +117,7 @@ fn a_removed_device_remembers_its_removal_after_failing_to_create_an_organizatio
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let keys = RootKeys::new();
     let (host, mut state) = enroll_root(&mut server, &keys);
+    go_live(&host, &mut state);
     let _ = remove_from_a_phone(&mut server, &keys, &host);
 
     // This server asks for the new key, which is how the device hears of it. The API
@@ -128,6 +129,8 @@ fn a_removed_device_remembers_its_removal_after_failing_to_create_an_organizatio
     let row = enrollment(&host);
     assert_eq!(row.status, DeviceEnrollmentStatus::Removed);
     assert_eq!(row.key_epoch_secrets, "[]");
+    let executor = &state.sync.as_ref().unwrap().executor;
+    assert!(executor.is_none(), "live sync holds no keys");
 
     let again = create_organization(&host, &mut state, &mut server);
     assert_eq!(again["data"]["code"], "device_removed", "{again}");

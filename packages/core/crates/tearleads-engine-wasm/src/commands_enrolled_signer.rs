@@ -270,6 +270,7 @@ impl WasmSyncRuntime {
             }
             Ok(Some(_)) => SyncError::protocol(OTHER_DEVICE),
             Ok(None) => {
+                refresh_live_executor_enrollment_keys(host, self);
                 // The page shows what this device may do from its enrollment.
                 invalidate_slices = vec!["runtime", "system-monitor"];
                 SyncError::protocol(REMOVED)
