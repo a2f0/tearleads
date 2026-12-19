@@ -85,7 +85,7 @@ async function rewriteWasm(
   await writeFile(path, rewrite(new Uint8Array(await readFile(path))));
 }
 
-/** Orders functions as buildEngineWasm.sh does, keeping their own names. */
+/** Orders functions as both WASM builds do, keeping their own names. */
 async function orderFunctions(path: string): Promise<void> {
   await rewriteWasm(path, nameFunctionsByPosition);
   runOrThrow(
@@ -156,7 +156,7 @@ async function buildSymbolizedWasm(
     ],
     PKG_ROOT,
   );
-  if (target.ordersFunctions) await orderFunctions(symbolizedPath);
+  await orderFunctions(symbolizedPath);
   const strippedPath = join(workDir, `${stem}.stripped.wasm`);
   runOrThrow(
     "wasm-opt",

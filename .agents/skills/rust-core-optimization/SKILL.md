@@ -32,7 +32,7 @@ Keep byte-identical copies of this skill under
    transparency, and keying verifier must preserve exact test-vector parity
    with `@tearleads/crypto` and alignment with `formal/lean/` theorems.
 4. **WASM gzip budget**: `packages/core/scripts/buildWasm.sh` enforces
-   `TEARLEADS_WASM_MAX_GZIP_BYTES` (default `600000` B via `gzip -c`). Never
+   `TEARLEADS_WASM_MAX_GZIP_BYTES` (default `540000` B via `gzip -c`). Never
    raise the ceiling to hide avoidable bloat.
 5. **Supply-chain hygiene**: `bun run --cwd packages/core lint:rust:deny` must
    stay green with zero unnecessary third-party crates and zero committed

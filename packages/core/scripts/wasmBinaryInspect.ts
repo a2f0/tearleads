@@ -68,7 +68,7 @@ export interface WasmSizeDiff {
 }
 
 /** Default gzip ceiling matching `TEARLEADS_WASM_MAX_GZIP_BYTES` in `scripts/buildWasm.sh`. */
-export const DEFAULT_WASM_GZIP_BUDGET_BYTES = 600_000;
+export const DEFAULT_WASM_GZIP_BUDGET_BYTES = 540_000;
 
 /**
  * Default gzip ceiling matching `TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES` in
