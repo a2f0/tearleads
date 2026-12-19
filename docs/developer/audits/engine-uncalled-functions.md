@@ -177,7 +177,9 @@ organization from the start". The engine writes the notes
 ([`sync_memberships.rs:100`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_memberships.rs))
 and nothing acts on them. It does not have to: folders of a paused organization
 are not listed, so their positions do not move, and resuming lists the root
-folders without a position. The notes are dead data and can go as well.
+folders without a position. The notes are dead data and can go as well, but not
+with this one function: the table, the pause state and the `resumeResets` field
+that the engine reports carry them too.
 
 ### Index backfill
 

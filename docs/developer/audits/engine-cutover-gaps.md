@@ -85,7 +85,7 @@ document out of a folder, and held back a removal it could not prove.
 Now the engine applies the list as it is. `apply_document_lane_tombstones`
 ([`containers_docs.rs:199`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs))
 unlinks every document the page says was removed, and
-`reconcile_discovered_item_links` (`:274`) replaces a document's folders with
+`reconcile_discovered_item_links` (`:240`) replaces a document's folders with
 the ones the page names. The functions that hold back a removal were ported
 ([`container_reconcile.rs:103`](../../../packages/core/crates/tearleads-client/src/repos/container_reconcile.rs)),
 but only tests call them.
