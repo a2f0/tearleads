@@ -179,8 +179,8 @@ The reconciliation service owns discovery scheduling; registered document stores
 own encrypted content sync and attachment hydration. Hint-driven reconciliation
 passes `force` and `documentId` to the content puller, and hints merge their
 targets into one trailing pass that revalidates only the named registered
-stores. A full force without a target, which is Rebuild Sync State
-(`reconcileNow`), revalidates every registered store. The catch-up after an
+stores. Rebuild Sync State (`reconcileNow`) runs Refresh and then syncs every
+document the device holds, open or not. The catch-up after an
 acknowledged connection (`reconcileAcknowledgedConnection`), and Explorer's
 Refresh (`catchUpNow`), list the owed lanes and force nothing: a listed
 document the device's processed cursor does not cover is owed a read
