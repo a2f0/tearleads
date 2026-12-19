@@ -83,7 +83,10 @@ hands back what it has not reached, and the caller starts the next run with that
 - What is moved into a selected folder after the start is not deleted. The folder
   is then kept, because it is not empty.
 - What is moved out of the selection on this device after the start is kept too,
-  even if the move is not sent yet and no signed path shows it.
+  even if the move is not sent yet and no signed path shows it. This also holds
+  during a run, until the request that deletes the item is sent
+  ([`sync/purge_run.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_run.rs)).
+- What the user may no longer read or change is kept, and the rest is deleted.
 - Each item is tried once. What a run kept is not tried again by the next one, so
   it cannot use up the requests of the items after it.
 - A document or folder that is already gone when its turn comes is skipped. A

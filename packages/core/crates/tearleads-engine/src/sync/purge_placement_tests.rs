@@ -38,7 +38,7 @@ fn a_folder_that_was_taken_out_keeps_a_document_that_is_also_in_the_selection() 
         .split_links(&head(&["restored", "doomed"]))
         .unwrap();
     assert_eq!(links.inside.len(), 2);
-    assert!(links.outside.is_empty());
+    assert_eq!(links.outside, Vec::<String>::new());
 
     let mut left = all;
     assert!(left.remove("restored"));

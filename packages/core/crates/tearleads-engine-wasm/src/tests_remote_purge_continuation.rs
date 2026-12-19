@@ -15,37 +15,37 @@ use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED};
-use crate::tests_live_sync_fixtures::{call_cmd, call_ok};
+use crate::tests_live_sync_fixtures::{call_cmd, call_ok, deliver_http_json, find_http_effect};
 use crate::tests_mutations::ROOT_ID;
-use crate::tests_remote_purge::{CHILD, PARENT, PurgeMock, TRASH};
+use crate::tests_remote_purge::{CHILD, Meanwhile, PARENT, PurgeMock, TRASH, drive_purge_tape};
 use crate::tests_remote_purge_fixtures::TrashPurgeProjections;
 use crate::tests_remote_purge_placement::{
-    HOME, SIGNED_TRASH, engine_with_trash_tree, forbidden, not_found, run_purge, serving,
+    HOME, SIGNED_TRASH, engine_with_trash_tree, failing, forbidden, not_found, serving,
     shown_folder, signed_with,
 };
 
 /// A Trash with documents that cannot be deleted, each for two requests, before
 /// others that can. Two of the latter are in every one: `l-only` and `l-shared`.
-struct LargeTrash {
-    host: NativeCallbackHost,
-    state: WasmEngineState,
+pub(crate) struct LargeTrash {
+    pub(crate) host: NativeCallbackHost,
+    pub(crate) state: WasmEngineState,
     projs: TrashPurgeProjections,
     others: Value,
     proof: RefCell<Option<Value>>,
     /// Whether the server still has `l-shared` in `CHILD` as well as in `KEEP`.
-    shared_is_linked: bool,
+    pub(crate) shared_is_linked: bool,
 }
 
 fn kept_id(n: usize) -> String {
     format!("30000000-0000-4000-8000-000000001{n:03}")
 }
 
-fn doomed_id(n: usize) -> String {
+pub(crate) fn doomed_id(n: usize) -> String {
     format!("30000000-0000-4000-8000-000000002{n:03}")
 }
 
 impl LargeTrash {
-    fn with(kept: usize, doomed: usize) -> Self {
+    pub(crate) fn with(kept: usize, doomed: usize) -> Self {
         let (host, mut state, actor) = engine_with_trash_tree();
         let doomed: Vec<String> = (0..doomed).map(doomed_id).collect();
         let projs = signed_with(&host, &actor, SIGNED_TRASH, &doomed);
@@ -81,22 +81,56 @@ impl LargeTrash {
     }
 
     fn run(&mut self, continuation: &Value) -> (Value, Vec<String>) {
+        self.run_with(continuation, None, None)
+    }
+
+    /// A run in which the server refuses to change `forbidden`, or to show the folder
+    /// `CHILD` if it is that, while the user does `meanwhile` on this device.
+    pub(crate) fn run_with(
+        &mut self,
+        continuation: &Value,
+        forbidden: Option<&str>,
+        meanwhile: Option<&Meanwhile<'_>>,
+    ) -> (Value, Vec<String>) {
         let shared_proj = if self.shared_is_linked {
             &self.projs.shared_proj
         } else {
             &self.projs.shared_after
         };
+        let unreadable = failing(
+            "containerId",
+            CHILD,
+            &json!({ "status": 403, "error": "Forbidden" }),
+        );
         let mock = PurgeMock {
             others: &self.others,
             shared_proj,
+            child_ctr_batch: if forbidden == Some(CHILD) {
+                &unreadable
+            } else {
+                &self.projs.child_ctr_batch
+            },
+            forbidden_contains: forbidden,
+            meanwhile,
             ..serving(&self.projs, &self.proof)
         };
         let mut input = json!({ "trashContainerId": TRASH });
         if !continuation.is_null() {
             input["continuation"] = continuation.clone();
         }
-        let (result, ops) = run_purge(&self.host, &mut self.state, "emptyTrash", &input, &mock);
+        let start =
+            call_ok(&self.host, &mut self.state, "emptyTrash", &input)["syncStatus"].clone();
+        let (mut end, ops) = drive_purge_tape(&self.host, &mut self.state, start, &mock);
+        let result = end["lastWorkflowResult"].clone();
         assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+        // The sync of what is not sent goes on by itself. Let its request end, as
+        // the SDK does before the next run.
+        for _ in 0..20 {
+            let Some((request, ..)) = find_http_effect(&end) else {
+                break;
+            };
+            end = deliver_http_json(&self.host, &mut self.state, request, 503, &json!({}));
+        }
         (result["data"].clone(), ops)
     }
 
@@ -114,17 +148,17 @@ impl LargeTrash {
         runs
     }
 
-    fn is_shown(&self, local_id: &str) -> bool {
+    pub(crate) fn is_shown(&self, local_id: &str) -> bool {
         shown_folder(&self.host, local_id).is_some()
     }
 
-    fn has_folder(&self, id: &str) -> bool {
+    pub(crate) fn has_folder(&self, id: &str) -> bool {
         let mut storage = HostStoragePort::new(&self.host);
         get_container(&mut storage, id).unwrap().is_some()
     }
 }
 
-fn save_in(
+pub(crate) fn save_in(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     folder: &str,
@@ -146,12 +180,12 @@ fn save_in(
 }
 
 /// Moves a document out of `CHILD` on this device, without sending the move.
-fn move_home(trash: &mut LargeTrash, local_id: &str) {
-    let saved_sync = trash.state.sync.take();
+pub(crate) fn move_home(host: &NativeCallbackHost, state: &mut WasmEngineState, local_id: &str) {
+    let saved_sync = state.sync.take();
     let input = json!({ "localId": local_id, "targetContainerId": HOME, "addContainerIds": [HOME], "removeContainerIds": [CHILD] });
-    let moved = call_ok(&trash.host, &mut trash.state, "relinkDocument", &input);
+    let moved = call_ok(host, state, "relinkDocument", &input);
     assert_eq!(moved["changed"], true);
-    trash.state.sync = saved_sync;
+    state.sync = saved_sync;
 }
 
 fn total(runs: &[(Value, Vec<String>)], field: &str) -> u64 {
@@ -271,8 +305,8 @@ fn what_this_device_takes_out_between_two_runs_is_kept() {
     save_in(&trash.host, &mut trash.state, CHILD, "c-unsent", None);
     let (first, _) = trash.run(&Value::Null);
     // The server still has all three in the Trash: none of the moves is sent.
-    move_home(&mut trash, "b-doomed-000");
-    move_home(&mut trash, "c-unsent");
+    move_home(&trash.host, &mut trash.state, "b-doomed-000");
+    move_home(&trash.host, &mut trash.state, "c-unsent");
     upsert_synced_ctr(
         &trash.host,
         &mut trash.state,

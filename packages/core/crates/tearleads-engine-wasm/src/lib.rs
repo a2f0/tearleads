@@ -306,6 +306,8 @@ mod tests_remote_purge_continuation;
 #[cfg(test)]
 mod tests_remote_purge_fixtures;
 #[cfg(test)]
+mod tests_remote_purge_meanwhile;
+#[cfg(test)]
 mod tests_remote_purge_placement;
 #[cfg(test)]
 mod tests_remote_reset;

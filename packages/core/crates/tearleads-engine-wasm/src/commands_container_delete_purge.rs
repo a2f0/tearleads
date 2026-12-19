@@ -17,6 +17,7 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
+use tearleads_engine::sync::purge_run::PurgeRun;
 use tearleads_engine::sync::purge_selection::PurgeSelection;
 
 use crate::commands_remote::RemoteTapeRawOutput;
@@ -48,7 +49,7 @@ pub(crate) enum ContainerDeletePurgeSpec {
         required_ancestor_id: Option<String>,
     },
     /// `purgeContainer`, or `emptyTrash` if it keeps its root.
-    PurgeTree(PurgeSelection),
+    PurgeTree(PurgeRun),
     PurgeDocument {
         local_id: String,
         document_id: String,
@@ -102,7 +103,7 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 "deletedAt": out.deleted_at,
             })
         }
-        ContainerDeletePurgeSpec::PurgeTree(selection) => {
+        ContainerDeletePurgeSpec::PurgeTree(run) => {
             let exec = require_executor(executor, spec.operation_name())?;
             let out = purge_container_tree_remote(
                 exec,
@@ -111,11 +112,11 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 &PureRustBulkCrypto,
                 rng,
                 held,
-                selection,
+                run,
                 MAX_REMOTE_WORKFLOW_STEPS,
                 now_iso,
             )?;
-            let left = out.not_reached.as_ref();
+            let left = out.not_reached.as_deref();
             json!({
                 "mode": "remote",
                 "rootContainerId": out.root_container_id,
@@ -380,7 +381,7 @@ pub(crate) fn purge_or_empty_trash_core<H: EngineHostCallbacks>(
         return Ok(PurgeContainerOutcome::Local(out));
     };
     let now_ms = host.now_ms();
-    let spec = ContainerDeletePurgeSpec::PurgeTree(selection);
+    let spec = ContainerDeletePurgeSpec::PurgeTree(PurgeRun::new(selection));
     let (effects, workflow) =
         start_delete_purge_tape_raw(host, state, spec, true, "purge/emptyTrash", now_ms)?;
     Ok(PurgeContainerOutcome::Remote { effects, workflow })

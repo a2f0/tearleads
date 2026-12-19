@@ -350,3 +350,8 @@ pub fn is_already_deleted_container_error(err: &SyncError) -> bool {
         } if c == "container_not_found"
     )
 }
+
+/// Whether the user lacks the access, as to something moved to another's folder.
+pub(super) const fn is_forbidden_error(err: &SyncError) -> bool {
+    matches!(err, SyncError::HttpStatus { status: 403, .. })
+}

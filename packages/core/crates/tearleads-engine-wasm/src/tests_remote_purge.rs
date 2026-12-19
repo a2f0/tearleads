@@ -61,7 +61,14 @@ pub(crate) struct PurgeMock<'a> {
     pub(crate) trash_ctr_batch: &'a Value,
     pub(crate) fail_delete_contains: Option<&'a str>,
     pub(crate) gone_delete_contains: Option<&'a str>,
+    /// Answers unlinks and deletions with this id in the address with 403.
+    pub(crate) forbidden_contains: Option<&'a str>,
+    /// What the user does on this device while the server purges or deletes at the
+    /// given address.
+    pub(crate) meanwhile: Option<&'a Meanwhile<'a>>,
 }
+
+pub(crate) type Meanwhile<'a> = dyn Fn(&NativeCallbackHost, &mut WasmEngineState, &str) + 'a;
 
 fn other_in<'a>(mock: &PurgeMock<'a>, text: &str) -> Option<(&'a str, &'a Value)> {
     let mut others = mock.others.as_object()?.iter();
@@ -105,9 +112,14 @@ pub(crate) fn drive_purge_tape(
             cur = deliver_http_json(host, state, req_id, 200, &json!([]));
         } else if method == "POST" && url.contains("/unlink") {
             mutating_order.push(format!("UNLINK:{url}"));
-            cur = deliver_http_json(host, state, req_id, 200, &json!({ "ok": true }));
+            let refused = mock.forbidden_contains.is_some_and(|s| url.contains(s));
+            let status = if refused { 403 } else { 200 };
+            cur = deliver_http_json(host, state, req_id, status, &json!({ "ok": !refused }));
         } else if method == "POST" && url.contains("/purge") {
             mutating_order.push(format!("PURGE:{url}"));
+            if let Some(edit) = mock.meanwhile {
+                edit(host, state, &url);
+            }
             let req_body = decode_send_http_body(&cur);
             let (document_id, proj) =
                 other_in(mock, &url).unwrap_or((mock.doc_only, mock.only_proj));
@@ -145,8 +157,13 @@ pub(crate) fn drive_purge_tape(
             };
         } else if method == "DELETE" && url.contains("/containers/") {
             mutating_order.push(format!("DELETE:{url}"));
+            if let Some(edit) = mock.meanwhile {
+                edit(host, state, &url);
+            }
             let (st, resp) = if mock.fail_delete_contains.is_some_and(|s| url.contains(s)) {
                 (500, json!({ "error": "crash" }))
+            } else if mock.forbidden_contains.is_some_and(|s| url.contains(s)) {
+                (403, json!({ "error": "Forbidden" }))
             } else if mock.gone_delete_contains.is_some_and(|s| url.contains(s)) {
                 (
                     404,
@@ -260,6 +277,8 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
             trash_ctr_batch: &projs.trash_ctr_batch,
             fail_delete_contains: Some(parent_f),
             gone_delete_contains: None,
+            forbidden_contains: None,
+            meanwhile: None,
         },
     );
     assert_eq!(fail_end["lastWorkflowResult"]["ok"], false);
@@ -291,6 +310,8 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         trash_ctr_batch: &projs.trash_ctr_batch,
         fail_delete_contains: None,
         gone_delete_contains: Some(child_f),
+        forbidden_contains: None,
+        meanwhile: None,
     };
     let _ = call_ok(
         &host,

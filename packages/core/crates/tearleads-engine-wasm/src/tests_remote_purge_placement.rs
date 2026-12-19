@@ -98,6 +98,8 @@ pub(crate) fn serving<'a>(
         trash_ctr_batch: &projs.trash_ctr_batch,
         fail_delete_contains: None,
         gone_delete_contains: None,
+        forbidden_contains: None,
+        meanwhile: None,
     }
 }
 
@@ -141,7 +143,7 @@ fn delete_from_trash(folder: &str) -> String {
 }
 
 /// The server's unsigned word that it is gone.
-fn failing(id_field: &str, id: &str, failure: &Value) -> Value {
+pub(crate) fn failing(id_field: &str, id: &str, failure: &Value) -> Value {
     json!({
         "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
         "results": [{ id_field: id, "failure": failure }],

@@ -7,7 +7,6 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
 
 use super::super::SyncError;
 use super::super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
@@ -19,18 +18,16 @@ use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::{
     DocumentPurgeOutcome, ExpectedPurgePlacement, settle_document_reported_gone,
 };
-use super::super::purge_selection::PurgeSelection;
+use super::super::purge_run::{PurgeRun, ShownDocument};
 use super::super::validate_path_segment;
 pub use super::delete_container_local::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
     delete_local_only_container, ensure_container_locally_empty, is_trash_container,
     purge_container_tree_local, purge_local_document_rows, selection_for_remote_purge,
 };
-use super::delete_container_local::{
-    local_container_content, still_selected, teardown_container_local,
-};
+use super::delete_container_local::{local_container_content, teardown_container_local};
 use super::wire_types::{
-    is_already_deleted_container_error, is_already_purged_or_missing_doc_error,
+    is_already_deleted_container_error, is_already_purged_or_missing_doc_error, is_forbidden_error,
 };
 
 /// Deletes a container on the server (`DELETE /containers/{id}`) and tears down
@@ -108,7 +105,8 @@ fn next_unlink(
 
 /// Deletes or unlinks one synced document as its verified head allows. Only
 /// signed links that are still `expected` are removed, and the document is
-/// purged only if it has no others and this device did not show it elsewhere.
+/// purged only if it has no others and this device does not show it elsewhere.
+/// One that this device takes out while the server answers is kept.
 #[allow(clippy::too_many_arguments)]
 fn purge_or_unlink_synced_doc<S, H, K, C, R>(
     exec: &mut DefaultSyncLaneExecutor,
@@ -117,9 +115,9 @@ fn purge_or_unlink_synced_doc<S, H, K, C, R>(
     crypto: &C,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
+    run: &PurgeRun,
     local_id: &str,
     document_id: &str,
-    expected: &ExpectedPurgePlacement,
     now_iso: &str,
 ) -> Result<DocPurgeDisposition, SyncError>
 where
@@ -129,10 +127,11 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let local_links = list_document_container_links(storage, document_id)?;
-    let shown_elsewhere = local_links.iter().any(|c| !expected.folders().contains(c));
+    let Some(mut shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
+        return Ok(DocPurgeDisposition::Kept);
+    };
     // Several links mean an unlink, which starts from a head this device holds.
-    let mut cached = if local_links.len() > 1 {
+    let mut cached = if shown.has_several_links {
         exec.cached_document_projection(storage, document_id)?
     } else {
         None
@@ -145,22 +144,27 @@ where
             None if reads == MAX_HEAD_READS => return Ok(DocPurgeDisposition::Kept),
             None => {
                 reads += 1;
-                match fetch_and_verify_document_projection(
+                let head = fetch_and_verify_document_projection(
                     exec,
                     storage,
                     client,
                     held,
                     document_id,
                     now_iso,
-                ) {
-                    // It was moved to where this user may not read it.
-                    Err(SyncError::HttpStatus { status: 403, .. }) => {
-                        return Ok(DocPurgeDisposition::Kept);
-                    }
-                    read => (read?, true),
-                }
+                )?;
+                (head, true)
             }
         };
+        if !unlinked
+            && let Some(now) = run.document_at(storage, client.requests_sent(), local_id)?
+        {
+            shown = now;
+        }
+        if shown.is_taken_out {
+            return Ok(DocPurgeDisposition::Kept);
+        }
+        let expected = shown.expected.as_ref();
+        let shown_elsewhere = shown.is_elsewhere;
         if let Some(folder) = next_unlink(expected, &current, shown_elsewhere)? {
             exec.insert_verified_doc_projection(document_id.to_owned(), current);
             let outcome = match mutate_document_link_set(
@@ -233,14 +237,14 @@ where
     }
 }
 
-/// Whether `err` means that the document or folder has changed since it was
-/// read, so that it is kept and the rest of the deletion goes on.
-fn is_changed_since_read(err: &SyncError) -> bool {
-    matches!(err, SyncError::HttpStatus { status: 409, .. })
+/// Whether `err` is about this document or folder alone: it has changed since it
+/// was read, or is out of reach. It is kept, and the rest of the deletion goes on.
+const fn keeps_one_item(err: &SyncError) -> bool {
+    is_forbidden_error(err) || matches!(err, SyncError::HttpStatus { status: 409, .. })
 }
 
-/// Deletes or unlinks one synced document. Keeps it if it changed meanwhile, or
-/// if the server only claims that it is gone.
+/// Deletes or unlinks one synced document. Keeps it if it changed meanwhile, if it
+/// is out of reach, or if the server only claims that it is gone.
 #[allow(clippy::too_many_arguments)]
 fn purge_synced_doc<S, H, K, C, R>(
     exec: &mut DefaultSyncLaneExecutor,
@@ -249,9 +253,9 @@ fn purge_synced_doc<S, H, K, C, R>(
     crypto: &C,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
+    run: &PurgeRun,
     local_id: &str,
     document_id: &str,
-    expected: &ExpectedPurgePlacement,
     now_iso: &str,
 ) -> Result<DocPurgeDisposition, SyncError>
 where
@@ -261,20 +265,20 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    match purge_or_unlink_synced_doc(
+    let result = match purge_or_unlink_synced_doc(
         exec,
         storage,
         client,
         crypto,
         rng,
         held,
+        run,
         local_id,
         document_id,
-        expected,
         now_iso,
     ) {
         Err(ref err) if is_already_purged_or_missing_doc_error(err) => {
-            let proven = settle_document_reported_gone(
+            settle_document_reported_gone(
                 exec,
                 storage,
                 client,
@@ -282,14 +286,19 @@ where
                 local_id,
                 document_id,
                 now_iso,
-            )?;
-            Ok(if proven {
-                DocPurgeDisposition::AlreadyPurged
-            } else {
-                DocPurgeDisposition::Kept
+            )
+            .map(|is_proven| {
+                if is_proven {
+                    DocPurgeDisposition::AlreadyPurged
+                } else {
+                    DocPurgeDisposition::Kept
+                }
             })
         }
-        Err(ref err) if is_changed_since_read(err) => Ok(DocPurgeDisposition::Kept),
+        result => result,
+    };
+    match result {
+        Err(ref err) if keeps_one_item(err) => Ok(DocPurgeDisposition::Kept),
         result => result,
     }
 }
@@ -303,7 +312,7 @@ fn purge_unsent_doc<S, H, K>(
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     local_id: &str,
-    expected: &ExpectedPurgePlacement,
+    shown: &ShownDocument,
     signed_places: &mut BTreeMap<String, bool>,
     now_iso: &str,
 ) -> Result<DocPurgeDisposition, SyncError>
@@ -312,14 +321,14 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let folder = get_document_projection(storage, local_id)?
-        .and_then(|shown| shown.container_id)
-        .unwrap_or_default();
+    let folder = shown.folder.clone().unwrap_or_default();
     let in_place = if let Some(known) = signed_places.get(&folder) {
         *known
     } else {
-        let known =
-            false_if_gone(expected.holds_folder(exec, storage, client, held, &folder, now_iso))?;
+        let holds = shown
+            .expected
+            .holds_folder(exec, storage, client, held, &folder, now_iso);
+        let known = false_if_out_of_reach(holds)?;
         let _ = signed_places.insert(folder, known);
         known
     };
@@ -330,11 +339,13 @@ where
     Ok(DocPurgeDisposition::Purged)
 }
 
-/// A folder that the server says is gone has no signed place left to check, and
-/// that answer is not signed, so nothing is deleted on it.
-fn false_if_gone(held: Result<bool, SyncError>) -> Result<bool, SyncError> {
+/// A folder that the server says is gone or not this user's has no signed place to
+/// check, and that answer is not signed, so nothing is deleted on it.
+fn false_if_out_of_reach(held: Result<bool, SyncError>) -> Result<bool, SyncError> {
     match held {
-        Err(ref err) if is_already_deleted_container_error(err) => Ok(false),
+        Err(ref err) if is_already_deleted_container_error(err) || is_forbidden_error(err) => {
+            Ok(false)
+        }
         held => held,
     }
 }
@@ -350,13 +361,13 @@ const ITEM_REQUESTS: usize = 8;
 /// subtree-only docs, then leaf-first `DELETE /containers/{id}`).
 ///
 /// Local rows only say what the user selected. A document or folder that has
-/// been moved out since, here or on another device, is kept and counted, and the
-/// rest is still deleted. One whose rows are gone was settled meanwhile and counts
+/// been moved out since, here or on another device, or to where the user may not
+/// go, is kept and counted, and the rest is still deleted. One whose rows are gone was settled meanwhile and counts
 /// as nothing.
 ///
 /// A run that comes near `max_requests` hands back what it has not reached.
 /// What it kept is not in there, so every run gets further and the last one ends.
-/// `selection` comes from [`selection_for_remote_purge`] or from an earlier run.
+/// Its selection comes from [`selection_for_remote_purge`] or from an earlier run.
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid target, HTTP refusal, crypto failure, or SQLite error.
@@ -368,7 +379,7 @@ pub fn purge_container_tree_remote<S, H, K, C, R>(
     crypto: &C,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
-    selection: &PurgeSelection,
+    run: &PurgeRun,
     max_requests: usize,
     now_iso: &str,
 ) -> Result<PurgeContainerOutcome, SyncError>
@@ -379,9 +390,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let selection = run.selection();
     let root_id = &selection.root_id;
-    let (expected, shown_documents) = still_selected(storage, selection)?;
-    let expected = &expected;
     let mut documents_left = Vec::new();
     let mut purged_document_count = 0_usize;
     let mut unlinked_document_count = 0_usize;
@@ -394,30 +404,31 @@ where
             documents_left.push(local_id.clone());
             continue;
         }
+        let Some(shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
+            continue;
+        };
         // It may have been sent since the user confirmed, so its row decides.
-        let disposition = match shown_documents.get(local_id) {
-            None if get_document_projection(storage, local_id)?.is_none() => continue,
-            None => DocPurgeDisposition::Kept,
-            Some(None) => purge_unsent_doc(
+        let disposition = match &shown.document_id {
+            None => purge_unsent_doc(
                 exec,
                 storage,
                 client,
                 held,
                 local_id,
-                expected,
+                &shown,
                 &mut signed_places,
                 now_iso,
             )?,
-            Some(Some(document_id)) => purge_synced_doc(
+            Some(document_id) => purge_synced_doc(
                 exec,
                 storage,
                 client,
                 crypto,
                 rng,
                 held,
+                run,
                 local_id,
                 document_id,
-                expected,
                 now_iso,
             )?,
         };
@@ -444,10 +455,11 @@ where
             continue;
         };
         let required_ancestor = selection.required_ancestor(folder);
+        let expected = run.place_at(storage, client.requests_sent())?;
         let is_deletable = expected.folders().contains(folder)
             && local_container_content(storage, folder)?.is_none();
         if is_deletable && !signed_places.contains_key(root_id) {
-            let known = false_if_gone(
+            let known = false_if_out_of_reach(
                 expected.root_is_in_signed_trash(exec, storage, client, held, now_iso),
             )?;
             let _ = signed_places.insert(root_id.clone(), known);
@@ -460,7 +472,7 @@ where
         } else {
             match delete_container_on_server(storage, client, folder, required_ancestor, now_iso) {
                 Ok(_) => true,
-                Err(ref err) if is_changed_since_read(err) => false,
+                Err(ref err) if keeps_one_item(err) => false,
                 Err(err) => return Err(err),
             }
         };
@@ -478,6 +490,8 @@ where
         kept_document_count,
         kept_container_ids,
         deleted_container_ids,
-        not_reached: selection.left_with(documents_left, folders_left),
+        not_reached: selection
+            .left_with(documents_left, folders_left)
+            .map(Box::new),
     })
 }
