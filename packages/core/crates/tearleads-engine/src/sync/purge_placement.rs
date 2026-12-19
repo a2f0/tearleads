@@ -103,6 +103,11 @@ impl ExpectedPurgePlacement {
         &self.folders
     }
 
+    /// The parent that the selected folder was selected under.
+    pub(super) fn root_parent_id(&self) -> Option<&str> {
+        self.root.as_ref()?.1.as_deref()
+    }
+
     /// Splits the links of a verified head. A folder counts as inside only if
     /// its signed path still runs through the selection, so a folder that was
     /// restored, or only listed here, keeps its documents.

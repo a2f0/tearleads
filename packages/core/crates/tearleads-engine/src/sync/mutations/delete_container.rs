@@ -26,7 +26,7 @@ use super::delete_container_local::{
 pub use super::delete_container_local::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
     delete_local_only_container, ensure_container_locally_empty, is_trash_container,
-    purge_container_tree_local, purge_local_document_rows, purge_requires_remote_sync,
+    placement_for_remote_purge, purge_container_tree_local, purge_local_document_rows,
 };
 use super::wire_types::{
     is_already_deleted_container_error, is_already_purged_or_missing_doc_error,
@@ -347,6 +347,10 @@ const ITEM_REQUESTS: usize = 8;
 /// Local rows only say what the user selected. A document or folder that has
 /// been moved out since is kept and counted, and the rest is still deleted.
 /// What is left when `max_requests` is near is kept too, for another run.
+/// `expected` comes from [`placement_for_remote_purge`] when the user confirmed:
+/// a replay that read it again could follow a move made since.
+///
+/// [`placement_for_remote_purge`]: super::placement_for_remote_purge
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid target, HTTP refusal, crypto failure, or SQLite error.
@@ -360,6 +364,7 @@ pub fn purge_container_tree_remote<S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     root_id: &str,
     keep_root: bool,
+    expected: &ExpectedPurgePlacement,
     max_requests: usize,
     now_iso: &str,
 ) -> Result<PurgeContainerOutcome, SyncError>
@@ -371,11 +376,7 @@ where
     R: RngPort + ?Sized,
 {
     let PurgeScope {
-        to_delete,
-        root_parent_id,
-        expected,
-        docs,
-        ..
+        to_delete, docs, ..
     } = collect_validated_purge_scope(storage, root_id, keep_root)?;
 
     let mut purged_document_count = 0_usize;
@@ -397,7 +398,7 @@ where
                 client,
                 held,
                 local_id,
-                &expected,
+                expected,
                 &mut signed_places,
                 now_iso,
             )?,
@@ -410,7 +411,7 @@ where
                 held,
                 local_id,
                 document_id,
-                &expected,
+                expected,
                 now_iso,
             )?,
         };
@@ -434,7 +435,7 @@ where
         }
         // The API refuses a folder that is no longer below this one.
         let required_ancestor = if ctr.id == root_id {
-            root_parent_id.as_deref()
+            expected.root_parent_id()
         } else {
             Some(root_id)
         };

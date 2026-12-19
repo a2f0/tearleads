@@ -57,7 +57,8 @@ Two things have no signed links to compare:
   folder is no longer below the expected one. A folder inside the Trash is deleted
   only once the Trash has been verified, by a document purged from it or by its
   own signed path. If a folder in the Trash was selected, its path is read again
-  for this.
+  for this. Empty folders inside a folder selected outside the Trash, which the
+  app does not offer, are deleted without this check.
 
 If the signed path that decides cannot be read, nothing is deleted on it, also
 when the server only says that the folder is gone.

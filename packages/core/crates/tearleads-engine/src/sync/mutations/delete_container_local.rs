@@ -58,7 +58,6 @@ pub(super) struct AffectedDocumentRow {
 
 pub(super) struct PurgeScope {
     pub(super) to_delete: Vec<ContainerRecord>,
-    pub(super) root_parent_id: Option<String>,
     root_is_synced: bool,
     pub(super) expected: ExpectedPurgePlacement,
     pub(super) docs: Vec<AffectedDocumentRow>,
@@ -305,31 +304,31 @@ pub(super) fn collect_validated_purge_scope<S: StoragePort + ?Sized>(
         to_delete,
         expected: ExpectedPurgePlacement::subtree(storage, &root, doc_scope)?,
         root_is_synced: root.server_created_at.is_some(),
-        root_parent_id: root.parent_id,
         docs,
     })
 }
 
-/// Returns `true` when purging `root_id` (with `keep_root`) touches at least
-/// one synced container or synced document requiring remote API calls, or takes
-/// anything out of a synced folder, whose signed place has to be checked.
+/// Returns the selection to check when purging `root_id` (with `keep_root`)
+/// touches at least one synced container or synced document requiring remote API
+/// calls, or takes anything out of a synced folder, whose signed place has to be
+/// checked. Returns `None` if nothing needs the API.
 ///
 /// # Errors
 /// Returns [`SyncError`] if `root_id` is missing or invalid (`keep_root` on non-Trash).
-pub fn purge_requires_remote_sync<S: StoragePort + ?Sized>(
+pub fn placement_for_remote_purge<S: StoragePort + ?Sized>(
     storage: &mut S,
     root_id: &str,
     keep_root: bool,
-) -> Result<bool, SyncError> {
+) -> Result<Option<ExpectedPurgePlacement>, SyncError> {
     let scope = collect_validated_purge_scope(storage, root_id, keep_root)?;
-    Ok(
-        (scope.root_is_synced && !(scope.docs.is_empty() && scope.to_delete.is_empty()))
-            || scope
-                .to_delete
-                .iter()
-                .any(|c| c.server_created_at.is_some())
-            || scope.docs.iter().any(|d| d.document_id.is_some()),
-    )
+    let is_remote = (scope.root_is_synced
+        && !(scope.docs.is_empty() && scope.to_delete.is_empty()))
+        || scope
+            .to_delete
+            .iter()
+            .any(|c| c.server_created_at.is_some())
+        || scope.docs.iter().any(|d| d.document_id.is_some());
+    Ok(is_remote.then_some(scope.expected))
 }
 
 /// Synchronously purges a strictly local-only container subtree (or local-only Trash contents).

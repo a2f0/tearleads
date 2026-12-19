@@ -98,7 +98,8 @@ selected folder [by its signed
 path](../../../sync/document-purge-verification.md#before-a-purge-is-signed). What
 was moved out elsewhere is kept: `purgeDocument` then resolves to `null`, and the
 other two to `false`. They also resolve to `false` if there is more to delete than
-one run can do, which is about 28 documents; call them again to go on.
+one run can do, which is about 28 documents; call them again to go on. Documents
+that were kept count towards that until this device has synced their folders.
 See [device-first.md](../device-first.md).
 
 ## Constructor Options

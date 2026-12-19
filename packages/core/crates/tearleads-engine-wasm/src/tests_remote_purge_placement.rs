@@ -20,7 +20,7 @@ use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::tests_live_sync_fixtures::call_ok;
+use crate::tests_live_sync_fixtures::{LiveActor, call_ok};
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_remote_purge::{
     CHILD, KEEP, ONLY, PARENT, PurgeMock, SHARED, TRASH, drive_purge_tape, setup_trash_tree,
@@ -32,9 +32,16 @@ const SIGNED_TRASH: (&str, bool) = (TRASH, true);
 /// An ordinary folder that the server lists with the Trash slot.
 const LISTED_AS_TRASH: (&str, bool) = (TRASH, false);
 
+fn engine_with_trash_tree() -> (NativeCallbackHost, WasmEngineState, LiveActor) {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let ids = [TRASH, KEEP, PARENT, CHILD, SHARED, ONLY];
+    setup_trash_tree(&host, &mut state, ids);
+    (host, state, actor)
+}
+
 fn signed_below(
     host: &NativeCallbackHost,
-    actor: &crate::tests_live_sync_fixtures::LiveActor,
+    actor: &LiveActor,
     (signed_trash, has_slot): (&str, bool),
 ) -> TrashPurgeProjections {
     let slot = derive_organization_trash_system_slot(ORG_ID);
@@ -90,9 +97,7 @@ fn empty_trash_of(
     signed_trash: (&str, bool),
     gone: Option<&Value>,
 ) -> (NativeCallbackHost, Value, Vec<String>) {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    let ids = [TRASH, KEEP, PARENT, CHILD, SHARED, ONLY];
-    setup_trash_tree(&host, &mut state, ids);
+    let (host, mut state, actor) = engine_with_trash_tree();
     for (did, links) in [SHARED, ONLY].into_iter().zip(local_links) {
         let mut storage = HostStoragePort::new(&host);
         replace_document_container_links(&mut storage, did, links, "2026-04-07T00:00:00.000Z")
@@ -123,31 +128,25 @@ fn delete_from_trash(folder: &str) -> String {
     format!("DELETE:https://api.example/containers/{folder}?requiredAncestorId={TRASH}")
 }
 
-fn not_found(document_id: &str) -> Value {
+/// The server's unsigned word that it is gone.
+fn reported_gone(id_field: &str, id: &str, code: &str) -> Value {
     json!({
         "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
-        "results": [{
-            "documentId": document_id,
-            "failure": { "status": 404, "code": "document_not_found", "error": "not found" },
-        }],
+        "results": [{ id_field: id, "failure": { "status": 404, "code": code, "error": "gone" } }],
     })
 }
 
+fn not_found(document_id: &str) -> Value {
+    reported_gone("documentId", document_id, "document_not_found")
+}
+
 fn folder_not_found(container_id: &str) -> Value {
-    json!({
-        "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
-        "results": [{
-            "containerId": container_id,
-            "failure": { "status": 404, "code": "container_not_found", "error": "not found" },
-        }],
-    })
+    reported_gone("containerId", container_id, "container_not_found")
 }
 
 #[test]
 fn a_document_whose_folder_is_reported_gone_does_not_stop_the_rest() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    let ids = [TRASH, KEEP, PARENT, CHILD, SHARED, ONLY];
-    setup_trash_tree(&host, &mut state, ids);
+    let (host, mut state, actor) = engine_with_trash_tree();
     let projs = signed_below(&host, &actor, SIGNED_TRASH);
     let gone_folder = folder_not_found(CHILD);
     let proof = RefCell::new(None);
@@ -201,12 +200,7 @@ fn a_folder_whose_signed_path_is_not_in_a_signed_trash_keeps_its_documents() {
 
 #[test]
 fn a_folder_that_left_the_parent_it_was_selected_under_keeps_its_documents() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    setup_trash_tree(
-        &host,
-        &mut state,
-        [TRASH, KEEP, PARENT, CHILD, SHARED, ONLY],
-    );
+    let (host, mut state, actor) = engine_with_trash_tree();
     // Shown in KEEP, which is not a Trash; its signed parent is another folder.
     upsert_synced_ctr(&host, &mut state, PARENT, Some(KEEP), "Parent", None);
     let projs = signed_below(&host, &actor, SIGNED_TRASH);
@@ -338,9 +332,7 @@ fn a_folder_inside_a_restored_folder_is_kept_whatever_this_device_cached() {
 
 #[test]
 fn a_document_that_stays_in_a_selected_folder_is_not_reported_as_taken_out() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    let ids = [TRASH, KEEP, PARENT, CHILD, SHARED, ONLY];
-    setup_trash_tree(&host, &mut state, ids);
+    let (host, mut state, actor) = engine_with_trash_tree();
     let projs = signed_below(&host, &actor, LISTED_AS_TRASH);
     let proof = RefCell::new(None);
     let mock = PurgeMock {
@@ -353,6 +345,54 @@ fn a_document_that_stays_in_a_selected_folder_is_not_reported_as_taken_out() {
     assert_eq!(result["data"]["unlinkedDocumentCount"], 0);
     assert_eq!(result["data"]["keptDocumentCount"], 2);
     assert_eq!(local_folders(&host, SHARED), [CHILD, KEEP]);
+}
+
+/// Starts `command`, makes `edit` while it waits for the server, and finishes it.
+fn purge_with_a_move_meanwhile(
+    (command, input): (&str, &Value),
+    signed_trash: (&str, bool),
+    edit: impl Fn(&NativeCallbackHost, &mut WasmEngineState),
+) -> (Value, Vec<String>) {
+    let (host, mut state, actor) = engine_with_trash_tree();
+    upsert_synced_ctr(&host, &mut state, HOME, Some(ROOT_ID), "Home", None);
+    show_only_in(&host, PARENT);
+    let start = call_ok(&host, &mut state, command, input)["syncStatus"].clone();
+    edit(&host, &mut state);
+    let projs = signed_below(&host, &actor, signed_trash);
+    let proof = RefCell::new(None);
+    let (end, ops) = drive_purge_tape(&host, &mut state, start, &serving(&projs, &proof));
+    assert_eq!(end["lastWorkflowResult"]["ok"], true, "{command}: {end}");
+    (end["lastWorkflowResult"]["data"].clone(), ops)
+}
+
+const HOME: &str = "20000000-0000-4000-8000-0000000000a2";
+
+fn show_only_in(host: &NativeCallbackHost, folder: &str) {
+    let mut storage = HostStoragePort::new(host);
+    let at = "2026-04-07T00:00:00.000Z";
+    replace_document_container_links(&mut storage, ONLY, &[folder], at).unwrap();
+}
+
+#[test]
+fn a_document_is_kept_where_this_and_another_device_moved_it_meanwhile() {
+    let input = json!({ "localId": "l-only", "documentId": ONLY });
+    let (data, ops) =
+        purge_with_a_move_meanwhile(("purgeDocument", &input), SIGNED_TRASH, |host, _| {
+            show_only_in(host, CHILD);
+        });
+    assert_eq!(ops, Vec::<String>::new());
+    assert_eq!(data["keptDocumentId"], ONLY);
+}
+
+#[test]
+fn a_folder_keeps_its_documents_where_this_and_another_device_moved_it_meanwhile() {
+    let input = json!({ "containerId": PARENT });
+    let (data, ops) =
+        purge_with_a_move_meanwhile(("purgeContainer", &input), (HOME, false), |host, state| {
+            upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
+        });
+    assert_eq!(ops, Vec::<String>::new());
+    assert_eq!(data["purgedDocumentCount"], 0);
 }
 
 #[test]
@@ -378,12 +418,7 @@ fn an_unproven_not_found_answer_keeps_the_local_copy() {
 /// The proof brings the folders' signed heads; `edit` changes what this device
 /// has verified of them before.
 fn empty_trash_after_its_folder_is_gone(edit: impl Fn(&mut AccessManifestCheckpoint)) -> Value {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    setup_trash_tree(
-        &host,
-        &mut state,
-        [TRASH, KEEP, PARENT, CHILD, SHARED, ONLY],
-    );
+    let (host, mut state, actor) = engine_with_trash_tree();
     let projs = signed_below(&host, &actor, SIGNED_TRASH);
     let proof = RefCell::new(None);
     let mock = PurgeMock {
