@@ -150,8 +150,7 @@ durable rollback and conflict checks all run. A stored bundle is evidence bytes,
 never a verification result, and a server-supplied hash or marker never becomes
 a client trust anchor. Policy evidence sources and current heads, keys and key
 material always travel; a directory payload travels unless the request cites it
-(below). Stored rows carry a SHA-256 digest of their exact JSON; a mismatched
-row is dropped instead of cited.
+(below).
 
 A head the device authored is stored the same way when its mutation is
 acknowledged: every container mutation, document create, link and unlink,
@@ -159,15 +158,17 @@ recitation, registration and `POST /organizations` acknowledgement names the
 `bundleDigest` of the bundle a projection would serve for the new head, and the
 SDK stores the bundle it builds from its own signed plan only when that bundle
 has exactly this digest, inside the transaction that advances the head's
-checkpoint. Such a row holds the bytes a projection would serve; citing it is
-still only a request to omit them, and the refilled projection is verified
-from scratch. A projection that took held bundles and fails verification on a
-bundle's own bytes drops those rows and reports the read as unavailable, so
-the next read fetches them from the server and its verification decides; a
-stored row never refuses a device permanently. KEK levels are stored only
-from verified projections: seeding an authored level would add a walk of the
-level's manifest history to every server mutation, which costs more than the
-bytes it saves.
+checkpoint. Such a row holds the bytes a projection would serve. The engine does
+not cite from the table: it reads a stored container bundle only to re-cite the
+descendants of a folder whose access changed, when the bundle is the one the
+device has pinned
+([`load_pinned_container_bundle`](../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)).
+When a projection that used held citations fails verification, the engine drops
+those citations, so the next read fetches the bytes from the server and its
+verification decides; a held citation never refuses a device permanently. KEK
+levels are stored only from verified projections: seeding an authored level
+would add a walk of the level's manifest history to every server mutation, which
+costs more than the bytes it saves.
 
 Verified bundles are stored inside the transaction that advances, or for a move
 destination re-validates, the projection's checkpoints. They commit only under
@@ -175,14 +176,14 @@ that transaction's generation and lease guard, and no cache write outlives the
 verification or holds the database after it settles. The table keeps at most
 1,024 bundles
 ([`MAX_VERIFIED_MANIFEST_BUNDLES`](../../packages/core/crates/tearleads-client/src/repos/verified_manifests.rs))
-and evicts the least recently verified first; eviction and an organization's
-remote reset only remove citations. The API cannot skip loading a cited
-manifest: its own KEK verification consumes the same states, and the policy
-evidence it serves must cover every bundle the device re-verifies. Citation
-saves response bytes, not server work. The [manifest history
-model](../../formal/tla/container-keying/ManifestHistory.md) checks that citing
-only held bytes and omitting only cited hashes keep every honest read available
-under any eviction.
+and evicts the least recently verified first. No read depends on a row; the
+engine only skips re-citing a descendant whose path lacks one. The API cannot
+skip loading a cited manifest: its own KEK verification consumes the same
+states, and the policy evidence it serves must cover every bundle the device
+re-verifies. Citation saves response bytes, not server work. The [manifest
+history model](../../formal/tla/container-keying/ManifestHistory.md) checks that
+citing only held bytes and omitting only cited hashes keep every honest read
+available under any eviction.
 
 ### Directory payload citations
 

@@ -133,7 +133,6 @@ export {
 } from "./protocol";
 export {
   completeServedAccessManifestBundle,
-  isServedAccessManifestBundleWireResponse,
   type ServedAccessManifestBundleWireResponse,
   ServedAccessManifestBundleWireResponseSchema,
   type ServedManifestState,
