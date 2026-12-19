@@ -26,6 +26,58 @@ fn an_open_app_is_not_opened_twice() -> Result<(), SimError> {
 }
 
 #[test]
+fn an_app_that_does_not_sync_yet_still_works() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0023)?;
+    let note = app.note.clone();
+    app.expect_silent_phone("write before sync starts", |app| {
+        let phone = app.device(PHONE);
+        phone.close();
+        phone.open()?;
+        phone.write_text(&note, "Market\nmilk")?;
+        phone.go_offline()?;
+        phone.go_online()
+    })?;
+    assert_eq!(app.titles(PHONE), ["Books", "Market"]);
+    assert_eq!(app.queued_updates(PHONE, &note), 1);
+    Ok(())
+}
+
+#[test]
+fn sync_started_offline_waits_for_the_network() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0024)?;
+    app.expect_silent_phone("open the app offline", |app| {
+        let phone = app.device(PHONE);
+        phone.go_offline()?;
+        phone.close();
+        phone.open()?;
+        phone.start_sync()
+    })?;
+    let runtime = app.device(PHONE).slice(pb::RuntimeSliceParams {})?.state;
+    assert!(!runtime.sync_initialized);
+
+    app.device(PHONE).go_online()?;
+    app.world.settle()?;
+    app.expect_healthy(PHONE);
+    Ok(())
+}
+
+#[test]
+fn timers_fire_in_the_order_they_are_due() -> Result<(), SimError> {
+    let server = Arc::new(Mutex::new(SimServer::default()));
+    let clock = SimClock::new_root(0);
+    let mut network = AppNetwork::new(PHONE, &server, &clock);
+    for (timer_id, delay_ms) in [(1, 20), (2, 10)] {
+        let timer = pb::ScheduleTimerEffect { timer_id, delay_ms };
+        network.execute(Effect::ScheduleTimer(timer))?;
+    }
+    clock.advance(30);
+    for expected in [2, 1] {
+        assert!(matches!(network.next_arrival(), Some(Arrival::Timer(id)) if id == expected));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_refused_edit_leaves_no_session_open() -> Result<(), SimError> {
     let mut app = Fixture::settled(0xA991_0021)?;
     let note = app.note.clone();

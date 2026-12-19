@@ -141,8 +141,8 @@ impl AppNetwork {
             return Some(Arrival::SocketFrame(text));
         }
         let now = self.clock.cluster_ms();
-        let due = self.timers.iter().find(|(_, due)| **due <= now);
-        let timer = due.map(|(id, _)| *id)?;
+        let next = self.timers.iter().min_by_key(|(id, due)| (**due, **id));
+        let timer = next.filter(|(_, due)| **due <= now).map(|(id, _)| *id)?;
         self.timers.remove(&timer);
         Some(Arrival::Timer(timer))
     }

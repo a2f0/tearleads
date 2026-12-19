@@ -141,7 +141,8 @@ fn list_device_states(srv: &SimServer, subject: &str, query: &str) -> HttpRespon
         return not_found();
     };
     let after = query
-        .strip_prefix("afterVersion=")
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("afterVersion="))
         .and_then(|version| version.parse().ok())
         .unwrap_or(0);
     let links: Vec<&Value> = account
@@ -216,5 +217,6 @@ mod tests {
         // Devices take a page of fewer than 64 links for the last one.
         assert_eq!(page(""), (64, json!(1)));
         assert_eq!(page("afterVersion=64"), (6, json!(65)));
+        assert_eq!(page("other=1&afterVersion=69"), (1, json!(70)));
     }
 }

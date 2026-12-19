@@ -44,6 +44,22 @@ pub(crate) struct AppUser {
     pub(crate) root_keys: RootKeyMaterial,
 }
 
+/// Whether an open app syncs, as in the app's `engineLiveSyncMachine.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LiveSync {
+    /// Nobody signed in since the app opened.
+    Stopped,
+    /// Signed in without a network. Sync starts when the network is back.
+    Waiting,
+    Running,
+}
+
+/// The app while it is open.
+struct OpenApp {
+    engine: AppEngine,
+    sync: LiveSync,
+}
+
 /// One install of the app, with the network it is connected to.
 pub struct AppDevice {
     name: String,
@@ -58,8 +74,10 @@ pub struct AppDevice {
     pub(crate) peer_seed: String,
     session: pb::SyncSetSessionRequest,
     network: AppNetwork,
+    /// Whether the device has a network, which it knows also while closed.
+    online: bool,
     /// `None` while the app is closed.
-    engine: Option<AppEngine>,
+    app: Option<OpenApp>,
 }
 
 impl std::fmt::Debug for AppDevice {
@@ -109,7 +127,8 @@ impl AppDevice {
             database_key,
             blobs,
             network: AppNetwork::new(name, server, clock),
-            engine: None,
+            online: true,
+            app: None,
         };
         device.open()?;
         device.enroll()?;
@@ -124,9 +143,9 @@ impl AppDevice {
             issued_at_ms: self.session.issued_at_ms,
             login_ws_ticket: None,
         })?;
-        let engine = self.engine.as_mut().ok_or_else(closed)?;
+        let app = self.app.as_mut().ok_or_else(closed)?;
         enroll_user_device(
-            engine.host.database()?,
+            app.engine.host.database()?,
             &mut client,
             &PureRustBulkCrypto,
             &mut self.rng,
@@ -141,8 +160,9 @@ impl AppDevice {
 
     /// The device's enrollment as the app stored it.
     pub(crate) fn enrollment(&mut self) -> Result<UserDeviceEnrollment, SimError> {
-        let engine = self.engine.as_mut().ok_or_else(closed)?;
-        get_user_device_enrollment(engine.host.database()?, SIM_API_ORIGIN, &self.user.user_id)?
+        let app = self.app.as_mut().ok_or_else(closed)?;
+        let database = app.engine.host.database()?;
+        get_user_device_enrollment(database, SIM_API_ORIGIN, &self.user.user_id)?
             .ok_or_else(|| SimError::Internal(format!("{} is not enrolled", self.name)))
     }
 
@@ -162,10 +182,8 @@ impl AppDevice {
         Req: Message,
         Resp: Message + Default,
     {
-        self.engine
-            .as_mut()
-            .ok_or_else(closed)?
-            .call(method, request)
+        let app = self.app.as_mut().ok_or_else(closed)?;
+        app.engine.call(method, request)
     }
 
     /// Sends one request of the sync runtime and executes the effects it
@@ -189,12 +207,29 @@ impl AppDevice {
         Ok(status)
     }
 
-    /// Starts sync the way the app does once it is signed in: the session
-    /// first, then the credentials of the enrolled device.
+    /// Signs in, which starts sync. Like the app, a device without a network
+    /// starts it only when [`Self::go_online`] brings the network back.
     ///
     /// # Errors
-    /// Returns [`SimError`] if the engine refuses a step.
+    /// Returns [`SimError`] if the app is closed or the engine refuses a step.
     pub fn start_sync(&mut self) -> Result<(), SimError> {
+        let app = self.app.as_mut().ok_or_else(closed)?;
+        match (app.sync, self.online) {
+            (LiveSync::Running, _) => Ok(()),
+            (LiveSync::Stopped | LiveSync::Waiting, false) => {
+                app.sync = LiveSync::Waiting;
+                Ok(())
+            }
+            (LiveSync::Stopped | LiveSync::Waiting, true) => {
+                app.sync = LiveSync::Running;
+                self.run_sync()
+            }
+        }
+    }
+
+    /// Starts the engine's sync runtime in the app's order: the session first,
+    /// then the credentials of the enrolled device.
+    fn run_sync(&mut self) -> Result<(), SimError> {
         let device_id = self.enrollment()?.device_id;
         self.sync_call(
             rpc!(Sync, SyncInit),
@@ -238,8 +273,15 @@ impl AppDevice {
         Ok(credentials)
     }
 
-    /// Steps sync, as the app does after every local write.
+    fn live_sync(&self) -> Option<LiveSync> {
+        self.app.as_ref().map(|app| app.sync)
+    }
+
+    /// Steps sync if it runs, as the app does after every local write.
     pub(crate) fn step(&mut self) -> Result<(), SimError> {
+        if self.live_sync() != Some(LiveSync::Running) {
+            return Ok(());
+        }
         self.sync_call(rpc!(Sync, SyncStep), &pb::SyncStepRequest {})
             .map(|_| ())
     }
@@ -259,8 +301,8 @@ impl AppDevice {
         self.step()
     }
 
-    /// Loses the connection, and tells the engine as the browser's offline
-    /// event does, if the app is open.
+    /// Loses the connection, and tells a running sync as the browser's offline
+    /// event does.
     ///
     /// # Errors
     /// Returns [`SimError`] if the engine refuses.
@@ -270,10 +312,12 @@ impl AppDevice {
             .partitioned_devices
             .insert(self.name.clone());
         self.network.cut();
-        self.tell_online(false)
+        self.online = false;
+        self.tell_online()
     }
 
-    /// Restores the connection, and tells the engine if the app is open.
+    /// Restores the connection, and tells a running sync or starts a waiting
+    /// one.
     ///
     /// # Errors
     /// Returns [`SimError`] if the engine refuses.
@@ -282,18 +326,22 @@ impl AppDevice {
             .faults
             .partitioned_devices
             .remove(&self.name);
-        self.tell_online(true)
+        self.online = true;
+        self.tell_online()
     }
 
-    fn tell_online(&mut self, online: bool) -> Result<(), SimError> {
-        if self.engine.is_none() {
-            return Ok(());
+    fn tell_online(&mut self) -> Result<(), SimError> {
+        match self.live_sync() {
+            None | Some(LiveSync::Stopped) => Ok(()),
+            Some(LiveSync::Waiting) => self.start_sync(),
+            Some(LiveSync::Running) => {
+                let online = pb::SyncSetOnlineRequest {
+                    online: self.online,
+                };
+                self.sync_call(rpc!(Sync, SyncSetOnline), &online)
+                    .map(|_| ())
+            }
         }
-        self.sync_call(
-            rpc!(Sync, SyncSetOnline),
-            &pb::SyncSetOnlineRequest { online },
-        )
-        .map(|_| ())
     }
 
     /// Loses the realtime socket while the app stays online, as a restart of
@@ -307,7 +355,7 @@ impl AppDevice {
     /// still on their way are gone.
     pub fn close(&mut self) {
         self.network.stop();
-        self.engine = None;
+        self.app = None;
     }
 
     /// Opens the app on the database it last used. Sync starts again with
@@ -316,13 +364,21 @@ impl AppDevice {
     /// # Errors
     /// Returns [`SimError`] if the app is open or the database does not open.
     pub fn open(&mut self) -> Result<(), SimError> {
-        self.engine = Some(open_engine(
+        if self.app.is_some() {
+            let message = format!("the app is already open on {}", self.name);
+            return Err(SimError::Internal(message));
+        }
+        let engine = open_engine(
             &self.database,
             &self.database_key,
             &self.blobs,
             &self.clock,
             self.rng.fork(),
-        )?);
+        )?;
+        self.app = Some(OpenApp {
+            engine,
+            sync: LiveSync::Stopped,
+        });
         Ok(())
     }
 

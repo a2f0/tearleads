@@ -120,15 +120,18 @@ fn an_offline_queue_drains_on_reconnect() -> Result<(), SimError> {
     assert_eq!(app.titles(LAPTOP), ["Films", "Groceries"]);
     assert_eq!(app.text(LAPTOP, &note), "Groceries\nmilk\neggs\nflour");
 
-    // The queue is in the database, so it outlives the app that filled it.
-    app.device(PHONE).go_offline()?;
-    app.device(PHONE).write_text(&note, "Shop\nmilk")?;
-    app.device(PHONE).close();
-    app.device(PHONE).go_online()?;
-    app.device(PHONE).open()?;
+    // The queue is in the database, so it outlives the app that filled it, and
+    // an app opened offline sends it once the network is back.
+    app.expect_silent_phone("open the app offline", |app| {
+        app.device(PHONE).go_offline()?;
+        app.device(PHONE).write_text(&note, "Shop\nmilk")?;
+        app.device(PHONE).close();
+        app.device(PHONE).open()?;
+        app.device(PHONE).start_sync()
+    })?;
     assert_eq!(app.queued_updates(PHONE, &note), 1);
     app.expect_requests(
-        "open the app again",
+        "go online after a restart",
         &[(
             PHONE,
             // What it verified was in memory, so it reads the note's writers
@@ -139,7 +142,7 @@ fn an_offline_queue_drains_on_reconnect() -> Result<(), SimError> {
                 .exactly(DOCUMENT_PROJECTION, 1)
                 .exactly(DOCUMENT_SYNC, 1),
         )],
-        |app| app.device(PHONE).start_sync(),
+        |app| app.device(PHONE).go_online(),
     )?;
     assert_eq!(app.queued_updates(PHONE, &note), 0);
     assert_eq!(app.titles(LAPTOP), ["Films", "Shop"]);
