@@ -326,14 +326,55 @@ impl RepairDocumentAncestorsStep {
                     && !required_ids.is_empty()
                 {
                     let unique_ids = validate_descendant_ids(&required_ids)?;
-                    let req = build_descendant_batch_request(deps, &unique_ids)?;
-                    self.phase = RepairPhase::AwaitCarriedDescendantProjections { ctx, unique_ids };
-                    return Ok(Some(req));
+                    return self.query_descendants(deps, ctx, unique_ids).map(Some);
                 }
                 let classified = classify_container_mutation_http_error(err);
                 handle_rekey_error(classified, ctx.inaccessible_policy, ctx.stale_level_id)?;
                 Ok(None)
             }
+        }
+    }
+
+    fn query_descendants<P: StepPorts>(
+        &mut self,
+        deps: &StepRuntimeDeps<'_, P>,
+        ctx: Box<RekeyContext>,
+        unique_ids: Vec<String>,
+    ) -> Result<HttpRequest, SyncError> {
+        let req = build_descendant_batch_request(deps, &unique_ids)?;
+        self.rollback.query_sent();
+        self.phase = RepairPhase::AwaitCarriedDescendantProjections { ctx, unique_ids };
+        Ok(req)
+    }
+
+    pub(super) fn submit_carried_rekey<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        ctx: Box<RekeyContext>,
+        unique_ids: Vec<String>,
+        served_by_id: &BTreeMap<String, Value>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let planned = build_carried_rekey_request(
+            deps,
+            &ctx.endpoint,
+            &ctx.primary_plan,
+            &unique_ids,
+            served_by_id,
+            ctx.stale_level_id.clone(),
+            ctx.inaccessible_policy,
+        );
+        // Planning moved the checkpoints of the folders it accepted.
+        deps.exec.note_trust_commit();
+        match planned {
+            Ok(Some((carried_plans, req))) => {
+                self.phase = RepairPhase::AwaitCarriedRekeyPost { ctx, carried_plans };
+                Ok(Some(req))
+            }
+            Ok(None) => Ok(None),
+            Err(err) if self.rollback.excuses(&err) => {
+                self.query_descendants(deps, ctx, unique_ids).map(Some)
+            }
+            Err(err) => Err(err),
         }
     }
 

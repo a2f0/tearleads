@@ -237,7 +237,10 @@ fn cache_policy_evidence_directories(held: &mut HeldProjectionCitations, project
 impl DefaultSyncLaneExecutor {
     /// The cached projection of a container, unless this device has verified a
     /// newer state since: its keys may belong to someone who has left.
-    pub(super) fn cached_container_projection<S: StoragePort + ?Sized>(
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if the checkpoints cannot be read.
+    pub fn cached_container_projection<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
         container_id: &str,

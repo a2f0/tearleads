@@ -19,9 +19,10 @@ use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair_carried::{
-    InaccessiblePolicy, build_carried_rekey_request, build_primary_rekey_request,
-    collect_missing_direct_grant_user_targets, decode_descendant_batch_response,
+    InaccessiblePolicy, build_primary_rekey_request, collect_missing_direct_grant_user_targets,
+    decode_descendant_batch_response,
 };
+use super::verified_read::RollbackCheck;
 
 pub(super) struct TargetRepairState {
     pub(super) container_id: String,
@@ -90,6 +91,8 @@ pub(super) struct RepairDocumentAncestorsStep {
     visited_targets: BTreeSet<String>,
     pub(super) warmed_target_users: BTreeSet<String>,
     repaired_containers: Vec<String>,
+    /// Judges the folders that a rekey carries. Other steps fetch the rest.
+    pub(super) rollback: RollbackCheck,
     pub(super) phase: RepairPhase,
 }
 
@@ -118,12 +121,25 @@ impl RepairDocumentAncestorsStep {
             visited_targets: BTreeSet::new(),
             warmed_target_users: BTreeSet::new(),
             repaired_containers: Vec::new(),
+            rollback: RollbackCheck::new(),
             phase: RepairPhase::NextTarget,
         }
     }
 
-    #[inline(never)]
     pub(super) fn step<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<SyncStepProgress<Value>, SyncError> {
+        self.rollback.resume(deps.exec.trust_commit_epoch());
+        let progress = self.advance(deps, incoming, warmed_users);
+        self.rollback.pause(deps.exec.trust_commit_epoch());
+        progress
+    }
+
+    #[inline(never)]
+    fn advance<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
@@ -222,7 +238,7 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(()) => {
-                self.submit_carried_rekey(deps, ctx, &unique_ids, &served_by_id)
+                self.submit_carried_rekey(deps, ctx, unique_ids, &served_by_id)
             }
         }
     }
@@ -247,7 +263,7 @@ impl RepairDocumentAncestorsStep {
             };
             return Ok(None);
         }
-        self.submit_carried_rekey(deps, ctx, &unique_ids, &served_by_id)
+        self.submit_carried_rekey(deps, ctx, unique_ids, &served_by_id)
     }
 
     pub(super) fn step_refresh_target<P: StepPorts>(
@@ -463,29 +479,6 @@ impl RepairDocumentAncestorsStep {
             endpoint,
             primary_plan: Box::new(plan),
         }));
-        Ok(Some(req))
-    }
-
-    fn submit_carried_rekey<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        ctx: Box<RekeyContext>,
-        unique_ids: &[String],
-        served_by_id: &BTreeMap<String, Value>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        let Some((carried_plans, req)) = build_carried_rekey_request(
-            deps,
-            &ctx.endpoint,
-            &ctx.primary_plan,
-            unique_ids,
-            served_by_id,
-            ctx.stale_level_id.clone(),
-            ctx.inaccessible_policy,
-        )?
-        else {
-            return Ok(None);
-        };
-        self.phase = RepairPhase::AwaitCarriedRekeyPost { ctx, carried_plans };
         Ok(Some(req))
     }
 }

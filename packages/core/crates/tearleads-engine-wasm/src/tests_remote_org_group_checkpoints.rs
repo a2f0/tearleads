@@ -1,9 +1,13 @@
 //! Which state of a container a group change may give a key of. An older one is
 //! signed as well, and still admits people who have left.
 
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
 use tearleads_client::repos::incidents::list_security_incidents;
 
 use super::*;
+use crate::tests_wave8b_runtime::init_authed_sync;
 
 impl Groups {
     /// The refusal to a change whose containers the server answered with the
@@ -53,4 +57,41 @@ fn no_key_is_wrapped_for_a_container_older_than_the_one_verified() {
         );
         assert_eq!(incidents, 1, "{operation}");
     }
+}
+
+/// The page names groups and shares with them from what this query returns.
+#[test]
+fn a_kept_container_behind_the_one_verified_is_asked_for_again() {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    init_authed_sync(&host, &mut state);
+    let leaf = json!({ "organizationId": ORG_ID, "containerId": "ctr-kept", "epoch": 1 });
+    let kept = json!({ "containerId": "ctr-kept", "path": [{ "state": leaf }] });
+    let sync = state.sync.as_mut().unwrap();
+    sync.executor
+        .as_mut()
+        .unwrap()
+        .prime_verified_container_projection("ctr-kept".to_owned(), kept.clone());
+    let query = json!({ "containerIds": ["ctr-kept"] });
+
+    let found = call_ok(&host, &mut state, "syncQueryContainerProjections", &query);
+    assert_eq!(found["effects"], json!([]), "{found}");
+    let results = &found["lastWorkflowResult"]["results"];
+    assert_eq!(results[0]["projection"], kept, "{found}");
+
+    let _ = advance_access_manifest_checkpoint(
+        &mut HostStoragePort::new(&host),
+        &AccessManifestCheckpoint {
+            object_kind: "container".to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            object_id: "ctr-kept".to_owned(),
+            epoch: 2,
+            manifest_hash: "e".repeat(64),
+            updated_at: "2026-04-07T00:00:04.000Z".to_owned(),
+        },
+    )
+    .unwrap();
+    let asked = call_ok(&host, &mut state, "syncQueryContainerProjections", &query);
+    let (_, _, url, _) = first_http(&asked);
+    assert!(url.ends_with("/writer-projections/query"), "{url}");
 }

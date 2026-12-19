@@ -46,7 +46,9 @@ transparency log.
   the same for everything it caches, and drops a cached container or document
   once a container it names has moved on. A copy that the client itself held for
   too long is fetched again first; a served state that is older, or of another
-  history, is refused, and the app records a security incident.
+  history, is refused, and the app records a security incident. One that came
+  beside the answer to another query is only left out, and judged when it is
+  asked for by itself.
 - **Containers a device has not seen:** With no checkpoint there is nothing to
   compare. The server can then serve an older state of a container, or a
   different root with the same id signed by anyone whose identity the device has

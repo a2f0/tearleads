@@ -157,7 +157,7 @@ impl CliSyncSession {
             Ok(_) => {
                 let proj = match self
                     .executor
-                    .cached_verified_container_projection(&ctr.id)
+                    .cached_container_projection(storage, &ctr.id)?
                     .cloned()
                 {
                     Some(cached) => cached,
