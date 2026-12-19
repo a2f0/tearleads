@@ -59,7 +59,10 @@ impl AppDevice {
         open.app_kind = Some(APP_KIND.to_owned());
         let opened: pb::OpenDocumentSessionResponse =
             self.call(rpc!(DocumentSession, OpenDocumentSession), &open)?;
-        let worked = work(self, opened.snapshot.unwrap_or_default());
+        let worked = opened
+            .snapshot
+            .ok_or_else(|| SimError::Internal(format!("no snapshot of {local_id}")))
+            .and_then(|document| work(self, document));
         let closed = self.call::<_, pb::CloseDocumentSessionResponse>(
             rpc!(DocumentSession, CloseDocumentSession),
             &pb::CloseDocumentSessionRequest {
