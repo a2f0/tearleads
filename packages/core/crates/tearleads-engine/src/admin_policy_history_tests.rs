@@ -372,7 +372,6 @@ fn assert_org_policy_history_and_diffs(
                 "reference": org1.head.to_json(),
                 "payload": {
                     "ciphertext": org1.request_json["encryptedPayload"]["ciphertext"],
-                    "createdAt": SIGNED_AT,
                 },
             }],
             "groups": [{ "head": g1.head.to_json(), "grant": "grant-grp" }],

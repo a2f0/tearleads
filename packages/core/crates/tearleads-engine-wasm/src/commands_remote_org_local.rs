@@ -8,6 +8,7 @@ use serde_json::Value;
 use serde_json::json;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_engine::admin::org_usage::PendingBlobDeletionsQuery;
+use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageRead;
 #[cfg(test)]
 use tearleads_engine::admin::policy_journal::DeviceSignerScope;
 use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
@@ -114,6 +115,7 @@ pub(crate) enum OrgWorkflowSpec {
         expected_references: Vec<PrincipalHeadRef>,
         stage_id: Option<String>,
     },
+    LoadPolicyHistoryPage(Box<PolicyHistoryPageRead>),
     ImportVerifiedUser {
         user_id: String,
         provenance: IdentityPinProvenance,

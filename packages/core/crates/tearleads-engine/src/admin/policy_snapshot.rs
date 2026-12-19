@@ -123,37 +123,41 @@ pub(super) fn parse_snapshot_from_summary(
 pub(super) fn parse_projection_entries(
     val: Option<&Value>,
 ) -> Result<Vec<PrincipalProjectionEntry>, SyncError> {
-    let arr = val
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("policy bundle missing currentProjection array"))?;
-    arr.iter()
-        .map(|m| {
-            let obj = req_obj(m, "projection")?;
-            Ok(PrincipalProjectionEntry {
-                user_id: req_non_empty_str(obj, "userId", "projection")?,
-                role: req_non_empty_str(obj, "role", "projection")?,
-                identity_bundle_fingerprint: req_non_empty_str(
-                    obj,
-                    "identityBundleFingerprint",
-                    "projection",
-                )?,
-            })
+    parse_entries(val, "currentProjection", |entry| {
+        let obj = req_obj(entry, "projection")?;
+        Ok(PrincipalProjectionEntry {
+            user_id: req_non_empty_str(obj, "userId", "projection")?,
+            role: req_non_empty_str(obj, "role", "projection")?,
+            identity_bundle_fingerprint: req_non_empty_str(
+                obj,
+                "identityBundleFingerprint",
+                "projection",
+            )?,
         })
-        .collect()
+    })
 }
 
-fn parse_grant_entries(val: Option<&Value>) -> Result<Vec<PrincipalGrantEntry>, SyncError> {
-    let arr = val
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("policy bundle missing currentGrants array"))?;
-    arr.iter()
-        .map(|g| {
-            let obj = req_obj(g, "grant")?;
-            Ok(PrincipalGrantEntry {
-                container_id: req_non_empty_str(obj, "containerId", "grant")?,
-                access_level: req_non_empty_str(obj, "accessLevel", "grant")?,
-            })
+pub(super) fn parse_grant_entries(
+    val: Option<&Value>,
+) -> Result<Vec<PrincipalGrantEntry>, SyncError> {
+    parse_entries(val, "currentGrants", |entry| {
+        let obj = req_obj(entry, "grant")?;
+        Ok(PrincipalGrantEntry {
+            container_id: req_non_empty_str(obj, "containerId", "grant")?,
+            access_level: req_non_empty_str(obj, "accessLevel", "grant")?,
         })
+    })
+}
+
+fn parse_entries<T>(
+    val: Option<&Value>,
+    field: &str,
+    parse: impl Fn(&Value) -> Result<T, SyncError>,
+) -> Result<Vec<T>, SyncError> {
+    val.and_then(Value::as_array)
+        .ok_or_else(|| SyncError::Protocol(format!("policy bundle missing {field} array")))?
+        .iter()
+        .map(parse)
         .collect()
 }
 

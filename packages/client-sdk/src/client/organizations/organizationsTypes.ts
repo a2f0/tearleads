@@ -194,6 +194,8 @@ export interface Organizations {
   ): Promise<{
     readonly members: OrganizationGroupMembers | null;
     readonly policyHistory: OrganizationGroupPolicyHistory | null;
+    /** Why the newest page failed to load. An older page rejects instead. */
+    readonly policyHistoryError?: string | undefined;
   }>;
   loadGroupContainers: (
     groupId: string,

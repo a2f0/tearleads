@@ -2,6 +2,10 @@
 
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_engine::admin::org_usage::PendingBlobDeletionsQuery;
+use tearleads_engine::admin::policy_history::{PolicyHistoryRead, PolicyHistorySource};
+use tearleads_engine::admin::policy_history_page_step::{
+    PolicyAuthorityHead, PolicyHistoryPageRead,
+};
 use tearleads_proto::engine::v1::{
     IdentityPinProvenance as ProtoPinProvenance, RemoteOrgWorkflowOperation,
     RemoteOrgWorkflowRequest,
@@ -197,6 +201,47 @@ fn decode_load_policy_history(
     })
 }
 
+fn decode_load_policy_history_page(
+    req: &RemoteOrgWorkflowRequest,
+) -> Result<OrgWorkflowSpec, EngineProtoError> {
+    let pinned_state_hash =
+        require_opt_non_empty(req.pinned_state_hash.as_deref(), "pinnedStateHash")?;
+    let history = PolicyHistoryRead {
+        organization_id: require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?
+            .to_owned(),
+        principal_type: require_opt_non_empty(req.principal_type.as_deref(), "principalType")?
+            .to_owned(),
+        principal_id: require_opt_non_empty(req.principal_id.as_deref(), "principalId")?.to_owned(),
+        source: PolicyHistorySource::Principal {
+            pinned_state_hash: Some(pinned_state_hash.to_owned()),
+            stage_id: None,
+        },
+        signers: decode_policy_signers_proto(&req.policy_signers)?,
+        external_authority: None,
+        expected_references: Vec::new(),
+        now_epoch_ms: 0,
+    };
+    let (group_id, state_hash) = (
+        req.authority_group_id.as_deref(),
+        req.authority_state_hash.as_deref(),
+    );
+    let authority = if group_id.is_none() && state_hash.is_none() {
+        None
+    } else {
+        Some(PolicyAuthorityHead {
+            group_id: require_opt_non_empty(group_id, "authorityGroupId")?.to_owned(),
+            state_hash: require_opt_non_empty(state_hash, "authorityStateHash")?.to_owned(),
+        })
+    };
+    Ok(OrgWorkflowSpec::LoadPolicyHistoryPage(Box::new(
+        PolicyHistoryPageRead {
+            history,
+            authority,
+            before_version: req.before_version,
+        },
+    )))
+}
+
 fn decode_import_verified_user(
     req: &RemoteOrgWorkflowRequest,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
@@ -370,6 +415,7 @@ pub(crate) fn decode_remote_org_workflow_request(
             }
         }
         RemoteOrgWorkflowOperation::LoadPolicyHistory => decode_load_policy_history(req)?,
+        RemoteOrgWorkflowOperation::LoadPolicyHistoryPage => decode_load_policy_history_page(req)?,
         RemoteOrgWorkflowOperation::ImportVerifiedUser => decode_import_verified_user(req)?,
         RemoteOrgWorkflowOperation::VerifyRosterRecipient => decode_verify_roster_recipient(req)?,
         RemoteOrgWorkflowOperation::FlushPersonalOrgRotation => {

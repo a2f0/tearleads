@@ -25,6 +25,7 @@ use crate::admin::policy_mutations::{
     build_initial_organization_policy, build_projection_member, compute_authored_policy_head,
 };
 use crate::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
+use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{TempTestDir, open_chacha_db};
 
@@ -142,6 +143,15 @@ impl User {
         }
     }
 
+    /// The key that checks what this user signed.
+    pub(crate) fn signer_key(&self) -> PrincipalPolicySignerKey {
+        PrincipalPolicySignerKey {
+            user_id: self.id.to_owned(),
+            signing_key_fingerprint: hex_lower(&sha256_bytes(&self.signing_public_key)),
+            signing_public_key: self.signing_public_key.clone(),
+        }
+    }
+
     pub(crate) fn caller_keys(&self) -> CallerUnwrapKeys {
         let mut keys = no_caller_keys();
         let _ = keys.user_secret_keys_by_fingerprint.insert(
@@ -196,7 +206,20 @@ pub(crate) struct Authoring<'a> {
 
 impl Organization {
     /// Alice's organization: she is its only admin and its only member.
+    ///
+    /// The recording gave Members a first state that names her a plain member,
+    /// which only a device that already holds the group accepts.
     pub(crate) fn new() -> Self {
+        Self::founded("member")
+    }
+
+    /// Alice's organization as registration founds it: she is an admin of
+    /// Members too, so that any device can verify the group from its first state.
+    pub(crate) fn registered() -> Self {
+        Self::founded("admin")
+    }
+
+    fn founded(role_in_members: &str) -> Self {
         let dir = TempTestDir::new("group-commit");
         let alice = User::new(ALICE, 1);
         let admin = alice.member("admin");
@@ -220,10 +243,10 @@ impl Organization {
             &InitialGroupPolicyInput {
                 group_id: MEMBERS,
                 payload_ciphertext: "members-payload",
-                initial_projection: &[alice.member("member")],
+                initial_projection: &[alice.member(role_in_members)],
                 initial_member_targets: &[alice.member_target()],
                 initial_grants: &[],
-                external_authority: Some(&admins.head),
+                external_authority: (role_in_members != "admin").then_some(&admins.head),
                 signed_at: SIGNED_AT,
             },
         )

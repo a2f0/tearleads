@@ -102,6 +102,7 @@ export const ENGINE_WORKFLOW_POLICIES: {
     listPendingBlobDeletions: "concurrent",
     listUserOrganizations: "concurrent",
     loadPolicyHistory: "concurrent",
+    loadPolicyHistoryPage: "concurrent",
     policyJournalRecover: "exclusive",
     provisionOrganization: "exclusive",
     removeUserFromGroup: "exclusive",

@@ -131,25 +131,35 @@ trailing refresh.
 
 ## Organization policy history
 
-Organization policy history details are derived in memory from the signed
-records of `GET /organizations/:organizationId/policy-history`, bound
-to the exact selected organization state hash. Historical directory payloads
-are checked against their signed hashes, and group membership/grant snapshots
-are verified against every referenced directory head. This read endpoint is
-available to current organization members, including non-admin members.
+`client.organizations.loadPolicyHistory(beforeVersion?)` returns at most 32 rows,
+newest first, each with its signer and what it changed. The Rust engine reads and
+verifies them
+([`policy_history_page_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs))
+at the organization state hash of the local read model. Sync may already have
+verified a newer head than that one: the history is then read up to the local
+[checkpoint](../../glossary/sync.md#checkpoint), and must still contain the head
+the read model names. The signed directory of
+each version comes from `GET /organizations/:organizationId/policy-history` and
+must be the one that version signed. The group versions it names come from the
+verified histories this device holds, and otherwise from the server, with
+[Admins](../../glossary/principals.md#organization-admins-group) first because
+the states of the other groups cite them. This read endpoint is available to
+current organization members, including non-admin members.
+
 `OrganizationPolicyHistoryEntry.groupChanges` describes group creation,
-deletion, membership, grants, and key rotation; `null` means the additional
-evidence is unavailable. The exported
+deletion, membership, grants, and key rotation; `null` means the server gave no
+answer about the groups. The exported
 [`OrganizationPolicyGroupChange`](../../../packages/client-sdk/src/workflows/organizations/policyHistory/policyHistoryTypes.ts)
-and `OrganizationPolicyGrantChange` types describe those details. Nothing is
-persisted: no database columns, decrypted name snapshots, or summaries. A memory
-cache reuses verified details at the same head within the current
-identity/database scope; access-generation changes invalidate cached entries.
-The app resolves current group names and roster profile names through local
-projections; missing or deleted names fall back to identifiers. Offline history
-retains its verified policy entries and reports unavailable group details
-explicitly. Authoritative access denial purges organization presentation through
-the access-revocation path.
+and `OrganizationPolicyGrantChange` types describe those details. They are
+derived on every read and not persisted; only the verified group histories behind
+them are. The app resolves current group names and roster profile names through
+local projections; missing or deleted names fall back to identifiers.
+
+Without an answer from the server, the newest page is `null`, or keeps its
+verified rows and reports unavailable group details. An older page fails instead,
+so that it can be asked for again. A history that fails verification is always an
+error. Authoritative access denial purges organization presentation through the
+access-revocation path.
 
 ## Retained folder recovery
 
@@ -228,15 +238,14 @@ and
 [`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs).
 
 `client.organizations.loadGroupPresentationDetails(groupId, beforeVersion?)`
-returns at most 32 group-history rows when private paged recovery is available.
-Pass `policyHistory.nextBeforeVersion` to load the next older page; null marks
-genesis. A separately authenticated predecessor makes the oldest displayed row's
-membership diff accurate. Pages check private index roots, exact projected heads,
-durable pins and runtime lifetime, including offline reads. A newer verified
-local prefix can answer an older selected history view without a freshness read.
-Older-page calls return `members: null` and do not reload the member list. Hosts
-lacking paged recovery keep complete histories for cursor-free calls and reject
-explicit cursors instead of silently ignoring them.
+returns the group's local members and at most 32 rows of its history, read the
+same way as the [organization's](#organization-policy-history). Pass
+`policyHistory.nextBeforeVersion` to load the next older page; null marks
+genesis. The version before the oldest displayed row makes that row's membership
+diff accurate. Without a session or an answer from the server, `policyHistory` is
+null and the members stay. They also stay when the history is refused, with the
+reason in `policyHistoryError`. Older-page calls return `members: null`, do not
+reload the member list, and reject when they fail.
 
 ## API Request Counts
 
