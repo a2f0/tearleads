@@ -27,6 +27,7 @@ const NO_FOLDERS: DocumentFolders = new Map();
  */
 const MAX_OPENED = 4;
 
+/** `identities` changes with everything else that a folder has here. */
 function areFoldersEqual(
   left: DocumentFolders,
   right: DocumentFolders,
@@ -168,7 +169,7 @@ export function createEngineLocalProjectionView(
         containerId,
         held ?? createEngineDocumentList(client, { containerId }),
       );
-      if (held) return;
+      if (snapshot.documentSummariesByContainerId.has(containerId)) return;
       const [oldest] = opened.keys();
       if (opened.size > MAX_OPENED && oldest) opened.delete(oldest);
       if (stopFollowing) void refreshDocuments();

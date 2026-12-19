@@ -5,7 +5,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher as _};
 
-use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 use tearleads_proto::engine::v1::{DocumentFolderDigest, DocumentShardDigest};
 

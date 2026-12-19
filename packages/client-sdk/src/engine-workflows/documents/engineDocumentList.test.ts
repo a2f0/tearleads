@@ -157,6 +157,19 @@ test("documents that arrive after the count still fit the page", async () => {
   expect(offsets.filter((offset) => offset)).toEqual([]);
 });
 
+test("a page names no more shards than SQLite takes", async () => {
+  const engine = holding(
+    Array.from({ length: 2_500 }, (_, index) =>
+      note(`note-${String.fromCodePoint(0x4e00 + index)}`, index),
+    ),
+  );
+  expect(await listEngineAllDocuments(engine.client)).toHaveLength(2_500);
+  for (const command of engine.commands()) {
+    if (command.method !== "listAllDocuments") continue;
+    expect(command.options?.shards?.length ?? 0).toBeLessThanOrEqual(400);
+  }
+});
+
 test("documents that share one shard are listed past the first page", async () => {
   const held = Array.from({ length: 4_100 }, (_, index) =>
     note(`${index}-same`, index),
@@ -174,18 +187,17 @@ test("documents that share one shard are listed past the first page", async () =
   expect(listed).toHaveLength(4_100);
   expect(listed[0]).toBe("0-same");
 
-  // New documents hide none of the others, so nothing is read twice.
-  engine.commands();
+  // As many come behind the place that is read next as move away from there.
+  pages = 0;
   engine.onPage(() => {
     pages += 1;
-    engine.documents.set(
-      `${pages}-new-same`,
-      note(`${pages}-new-same`, 20_000),
-    );
+    if (pages !== 2) return;
+    engine.documents.set("1-same", note("1-same", 20_000));
+    engine.documents.set("old-same", note("old-same", 0));
   });
-  const { length } = await listEngineAllDocuments(engine.client);
-  expect(length).toBeGreaterThanOrEqual(4_100);
-  expect(engine.commands()).toHaveLength(5);
+  const swapped = ids(await listEngineAllDocuments(engine.client));
+  expect(swapped).toHaveLength(4_101);
+  expect(new Set(swapped).size).toBe(4_101);
 
   // A list that cannot be complete is an error, not a shorter list.
   engine.onPage(() => {
@@ -262,9 +274,7 @@ test("a shard that changes between its pages is read again", async () => {
     if (pages !== 1) return;
     engine.documents.set("2099-same", note("2099-same", 2_099, "Renamed"));
   });
-  const titles = async () => (await list.read()).map(({ title }) => title);
-  await titles();
-  expect(await titles()).toContain("Renamed");
+  expect((await list.read()).map(({ title }) => title)).toContain("Renamed");
   engine.commands();
   await list.read();
   expect(engine.commands()).toHaveLength(1);

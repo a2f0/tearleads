@@ -16,6 +16,9 @@ const MAX_PAGE_SIZE = 2_000;
  */
 const MAX_COUNTED = 1_800;
 
+/** The most shards to name at once: each is a bound parameter in SQLite. */
+const MAX_SHARDS = 400;
+
 /** How often to read the same documents before giving up. */
 const MAX_READS = 5;
 
@@ -73,7 +76,9 @@ function* pagesOfShards(
   let page: string[] = [];
   let count = 0;
   for (const { documentCount, shard } of digests) {
-    if (page.length > 0 && count + documentCount > MAX_COUNTED) {
+    const isFull =
+      page.length === MAX_SHARDS || count + documentCount > MAX_COUNTED;
+    if (page.length > 0 && isFull) {
       yield page;
       page = [];
       count = 0;
@@ -85,31 +90,27 @@ function* pagesOfShards(
 }
 
 interface ShardsRead {
-  /**
-   * The fingerprint of each shard's documents, or null when the shard changed
-   * between two pages, so that no fingerprint stands for what was read.
-   */
-  readonly contents: ReadonlyMap<string, string | null>;
-  readonly rowsById: ReadonlyMap<string, DocumentSummary>;
+  /** The fingerprint of each shard's documents. */
+  readonly contents: ReadonlyMap<string, string>;
+  readonly rows: ReadonlyArray<DocumentSummary>;
 }
 
-/** Keeps a fingerprint only if every page came with the same one. */
-function addContents(
-  contents: Map<string, string | null>,
-  shards: ReadonlyArray<EngineDocumentShardDigest>,
-  isFirstPage: boolean,
-): void {
-  for (const { content, shard } of shards) {
-    const isSame = isFirstPage || contents.get(shard) === content;
-    contents.set(shard, isSame ? content : null);
+function areContentsEqual(
+  left: ShardsRead["contents"],
+  right: ShardsRead["contents"],
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [shard, content] of left) {
+    if (right.get(shard) !== content) return false;
   }
+  return true;
 }
 
 /**
  * One page holds the documents of some shards, unless documents arrived since
  * the shards were counted or a single shard is larger than a page. A save
  * between two such pages can move a document past the place that is read next.
- * Then there are fewer rows than the first page counted, and this returns null.
+ * Then the pages come with different fingerprints, and this returns null.
  */
 async function readShardsOnce(
   client: EngineClient,
@@ -117,25 +118,22 @@ async function readShardsOnce(
   shards: ReadonlyArray<string>,
   signal: AbortSignal | undefined,
 ): Promise<ShardsRead | null> {
-  const contents = new Map<string, string | null>();
-  const rowsById = new Map<string, DocumentSummary>();
-  let expected = 0;
-  for (let offset = 0; ; offset += MAX_PAGE_SIZE) {
+  let contents: ShardsRead["contents"] | null = null;
+  const rows: DocumentSummary[] = [];
+  for (;;) {
     signal?.throwIfAborted();
     const page = await listEngineDocumentPage(client, {
       ...filter,
       limit: MAX_PAGE_SIZE,
-      offset,
+      offset: rows.length,
       shards,
     });
-    if (offset === 0) expected = page.totalCount;
-    addContents(contents, page.shards, offset === 0);
-    for (const row of page.rows) rowsById.set(row.id, row);
-    if (
-      page.rows.length === 0 ||
-      offset + page.rows.length >= page.totalCount
-    ) {
-      return rowsById.size >= expected ? { contents, rowsById } : null;
+    const now = new Map(page.shards.map((held) => [held.shard, held.content]));
+    if (contents && !areContentsEqual(contents, now)) return null;
+    contents = now;
+    rows.push(...page.rows);
+    if (page.rows.length === 0 || rows.length >= page.totalCount) {
+      return { contents, rows };
     }
   }
 }
@@ -200,15 +198,15 @@ export async function listEngineAllDocuments(
   signal?.throwIfAborted();
   const documents: DocumentSummary[] = [];
   for (const shards of pagesOfShards(await digestDocuments(client, filter))) {
-    const { rowsById } = await readShards(client, filter, shards, signal);
-    for (const row of rowsById.values()) documents.push(row);
+    const { rows } = await readShards(client, filter, shards, signal);
+    for (const row of rows) documents.push(row);
   }
   return documents.sort(compareNewestFirst);
 }
 
 interface HeldShard {
-  /** The fingerprint of `documents`, or null to read them again next time. */
-  readonly content: string | null;
+  /** The fingerprint of `documents`. */
+  readonly content: string;
   readonly documents: DocumentSummary[];
 }
 
@@ -219,11 +217,11 @@ async function readByShard(
 ): Promise<ReadonlyMap<string, HeldShard>> {
   const read = new Map<string, HeldShard>();
   for (const shards of pagesOfShards(digests)) {
-    const { contents, rowsById } = await readShards(client, filter, shards);
+    const { contents, rows } = await readShards(client, filter, shards);
     for (const [shard, content] of contents) {
       read.set(shard, { content, documents: [] });
     }
-    for (const row of rowsById.values()) {
+    for (const row of rows) {
       read.get(shardOf(row.id))?.documents.push(row);
     }
   }

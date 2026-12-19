@@ -212,6 +212,9 @@ test("a failed read holds back only its own container", async () => {
   await waitFor(() => expect(held(ROOT)).toHaveLength(2));
   expect(held(FOLDER)).toBeUndefined();
   failing.clear();
+  // Whoever opens it again does not have to wait for a change.
+  view.setActiveContainer(FOLDER);
+  await waitFor(() => expect(held(FOLDER)).toHaveLength(1));
   await saveNote(client, FOLDER, 1, "Another");
   await waitFor(() => expect(held(FOLDER)).toHaveLength(2));
 
