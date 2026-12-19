@@ -22,8 +22,8 @@ const REFRESH_PRIORITY = 100;
 
 /**
  * Explorer's Refresh and, while Sync Lanes is shown, its Rebuild repair.
- * Refresh catches up as a reconnect does, so it costs one tree crawl when
- * nothing moved. Rebuild lists and revalidates everything, at a cost that
+ * Refresh catches up as a reconnect does, so it reads no document when
+ * nothing moved. Rebuild then syncs every listed document too, at a cost that
  * grows with the account, so it sits with the sync diagnostics instead of
  * beside Refresh. It is a toolbar action, which the windowed and the routed
  * shells both draw. Both share one run, so neither starts while either runs.

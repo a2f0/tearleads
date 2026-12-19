@@ -317,7 +317,7 @@ export function expectLifecycleReads(
         ![
           /^\/auth\/ws-ticket$/u,
           /^\/containers\/(parent-lanes|documents|writer-projections)\/query$/u,
-          /^\/documents\/writer-projections\/query$/u,
+          /^\/documents\/(pulls|writer-projections)\/query$/u,
           /^\/documents\/[^/]+\/sync$/u,
         ].some(
           (pattern) =>

@@ -57,9 +57,10 @@ membership changes, while content revalidation targets only the named document.
 The app filters known ordinary content hints out of discovery; their registered
 stores receive them directly. Hints routed to the reconciler still list their
 named containers. Hints queued during a listing collapse into one trailing
-listing, retaining the union of named documents. Rebuild Sync State and
-resync-required events force every registered document; Explorer's Refresh
-runs a reconnect's catch-up and forces none. Force is
+listing, retaining the union of named documents. Resync-required events force
+every registered document, and Rebuild Sync State syncs every document the
+device lists; Explorer's Refresh runs a reconnect's catch-up and forces none.
+Force is
 acknowledged only after successful reconciliation, so the lossy hint cannot be
 discarded by discovery suppression, temporary ineligibility, a transient request
 failure, or database loss mid-request. A fulfilled discovery that reports an

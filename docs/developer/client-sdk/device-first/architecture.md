@@ -179,8 +179,8 @@ The reconciliation service owns discovery scheduling; registered document stores
 own encrypted content sync and attachment hydration. Hint-driven reconciliation
 passes `force` and `documentId` to the content puller, and hints merge their
 targets into one trailing pass that revalidates only the named registered
-stores. A full force without a target, which is Rebuild Sync State
-(`reconcileNow`), revalidates every registered store. The catch-up after an
+stores. Rebuild Sync State (`reconcileNow`) runs Refresh and then syncs every
+document the device lists, open or not. The catch-up after an
 acknowledged connection (`reconcileAcknowledgedConnection`), and Explorer's
 Refresh (`catchUpNow`), list the owed lanes and force nothing: a listed
 document the device's processed cursor does not cover is owed a read
@@ -271,9 +271,7 @@ still the active container.
 
 Own remote-backed system containers and foreign organization metadata visible
 through `read`/`admin` membership are included in automatic sweeps; local-only
-slots and write-only foreign system shares are excluded. If the user explicitly
-opens a write-shared system folder, Rebuild Sync State still includes that
-active container so its registered document stores can retry.
+slots and write-only foreign system shares are excluded.
 Discovered system document bodies are pulled eagerly once per remote version
 because Contacts and organization-profile projections may have no document
 window that would open them lazily. The reconciler retains only the latest
@@ -281,12 +279,11 @@ observed version per container/document pair, so historical `updatedAt` values
 do not accumulate for its lifetime. Rebuild Sync State can retry the same
 version after a failed pull.
 
-A full or root refresh settles only after its tree crawl and document sweep.
-When a container or document listing request it depends on fails or hits its
-deadline, the refresh rejects instead of resolving as if nothing changed; the
-sweep still reconciles every known container before it does. The
-single-container `discoverContainerDocuments` keeps reporting an unavailable
-listing as `null`.
+A refresh settles after its folder listing and the names of the listed folders,
+which it waits for at most 2.5 seconds. It does not wait for the document
+listings and reads it asks for. When the folder listing fails, the refresh asks
+for one more crawl and resolves. The single-container
+`discoverContainerDocuments` keeps reporting an unavailable listing as `null`.
 
 A full sweep takes over the reconcile queue so each container is fetched once,
 then hands back each one it did not settle, after its retry backoff. One it

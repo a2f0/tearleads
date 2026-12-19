@@ -55,8 +55,8 @@ export function useExplorerInteractionState(params: {
  * isRefreshing) for the whole sweep in every window.
  *
  * Refresh is the catch-up a reconnect runs (`catchUpNow`): it recovers a
- * change whose realtime hint was lost, and costs one tree crawl on a quiet
- * tree. Rebuild (`reconcileNow`) lists and revalidates everything, at a
+ * change whose realtime hint was lost, and reads no document on a quiet
+ * tree. Rebuild (`reconcileNow`) then syncs every listed document too, at a
  * cost that grows with the account, so it is offered only as a repair in
  * Sync Lanes.
  *
