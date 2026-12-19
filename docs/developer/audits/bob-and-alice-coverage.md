@@ -39,7 +39,8 @@ a day after #4092 last refreshed the table.
 ## How the verdicts were given
 
 - `keep`: what the file asserts is the API's answer, or the file tests the
-  harness.
+  harness. `duplicateQueuedEdit` is the exception: it only lacks a simulator
+  test.
 - `speed up`: the file stays, but a cost specific to it could go without
   losing an assertion.
 - `retire`: named tests assert everything the file does.
@@ -120,7 +121,7 @@ check them before adding a simulator test for the same thing.
 | [`deviceSignIn`](../../../packages/bob-and-alice/src/scenarios/deviceSignIn.test.ts) | 33.6 | Each device has its own session and signs its own writes. An enrolled device shares, edits, rotates, and revokes. A removed one cannot sign in. | Sign-in, its refusal, accepted device signatures. | Live 01 signs in. The CLI persistent seed creates one folder signed by an enrolled device. Left out: sharing, editing, rotating, and revoking from that device, removal. |
 | [`attachmentAccess`](../../../packages/bob-and-alice/src/scenarios/attachmentAccess.test.ts) | 33.1 | Attachment bytes, history, secrecy after a revoke, removal, and a bind that races an edit. | The `409 attachment_document_changed` from a real race, the device signature. | Live 04 and sim `attachment_upload_stale_stage_reuse_hydration_and_detach`, where the refusals are injected. Left out: revocation, the race, the signature. |
 | [`deviceRemovalKeyIsolation`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalKeyIsolation.test.ts) | 28.5 | After a removal, folders, Admins, and direct shares wrap to the new key only. A surviving device rotates groups the remover could not. | Ended sessions, refused sign-in, stored key wraps. | None. |
-| [`realtimeHints`](../../../packages/bob-and-alice/src/scenarios/realtimeHints.test.ts) | 27.0 | Acknowledgements name only readable folders. Hints stop after a move or revoke. Ending a session closes the socket. | All of it. | Live 03 sees one hint. Sim `a_hint_reaches_peers_that_cover_the_folder` and `a_revoked_folder_hints_nobody` test the simulator's server. |
+| [`realtimeHints`](../../../packages/bob-and-alice/src/scenarios/realtimeHints.test.ts) | 27.0 | Acknowledgements name only readable folders. Hints stop after a move or revoke. Ending a session closes the socket. | All of it. | Live 03 sees a share hint and a document hint. Left out: which folders are acknowledged, hints that stop, the closed socket. Sim `a_hint_reaches_peers_that_cover_the_folder` and `a_revoked_folder_hints_nobody` test the simulator's server. |
 | [`devicePairing`](../../../packages/bob-and-alice/src/scenarios/devicePairing.test.ts) | 25.5 | Pairing without the recovery phrase, a third device paired by the second, removal, and recovery by phrase. | The pairing routes. | None. |
 | [`crossBoundaryMultiLink`](../../../packages/bob-and-alice/src/scenarios/crossBoundaryMultiLink.test.ts) | 25.4 | A member who sees one of two linked folders gets only public data about the other, and can still heal keys and attach. | The redaction. | None. |
 | [`concurrentFirstWriters`](../../../packages/bob-and-alice/src/scenarios/concurrentFirstWriters.test.ts) | 24.8 | Two writers race the first key repair after a revoke. Both edits survive and the removed reader sees neither. | The `409` from a real race. | None. |
@@ -200,7 +201,7 @@ No single test matches the whole file. Each assertion has its own:
 | [`groupPaths`](../../../packages/bob-and-alice/src/scenarios/groupPaths.test.ts) | 31.4 | Access lasts while any group grants it. | Access per group. | None. |
 | [`deviceFirstCatchUp`](../../../packages/bob-and-alice/src/scenarios/deviceFirstCatchUp.test.ts) | 31.0 | A settled reload syncs no note, and an edit syncs only that note. A boot cut short still owes its listing. Sharing is setup. | Little. | Sim `a_restart_reads_only_what_changed` is the closest overlap in this table. Left out: the owed listing after a `503`, a restart without an acknowledgement, another user's folder. |
 | [`sharedGroupAutoRotation`](../../../packages/bob-and-alice/src/scenarios/sharedGroupAutoRotation.test.ts) | 30.4 | After a member removes a phone, an admin's next refresh rotates the groups, and the old key stops working. | The phone's refused sign-in. | None. |
-| [`overlappingGrants`](../../../packages/bob-and-alice/src/scenarios/overlappingGrants.test.ts) | 30.1 | A direct grant outlives a group's, and an open editor becomes writable. | The refused edits. | Live 07. Left out: overlap, the open editor. |
+| [`overlappingGrants`](../../../packages/bob-and-alice/src/scenarios/overlappingGrants.test.ts) | 30.1 | A direct grant outlives a group's, and an open editor becomes writable. | The refused edits. | Live 07 overlaps two direct grants, one on the folder above. Left out: a group's grant, the refused edits, the open editor. |
 | [`documentDekKeyring`](../../../packages/bob-and-alice/src/scenarios/documentDekKeyring.test.ts) | 29.2 | A new device opens three key epochs without asking for the key log, and recovers from a damaged keyring. | The key log. | None. |
 | [`allVoidUnlink`](../../../packages/bob-and-alice/src/scenarios/allVoidUnlink.test.ts) | 18.5 | A reader that voided every update can still unlink the document. | Accepting the unlink. | None. |
 | [`retryAfterRestart`](../../../packages/bob-and-alice/src/scenarios/retryAfterRestart.test.ts) | 15.9 | A committed edit whose response was lost is sent again with the same IDs and appears once. Sharing is setup. | Accepting the resend. | Sim `an_offline_queue_drains_on_reconnect`, and `a_retried_upload_is_accepted_once` for the simulator's server. Left out: the lost response, the same IDs. |
@@ -212,7 +213,7 @@ No single test matches the whole file. Each assertion has its own:
 | [`falseSpanUpdate`](../../../packages/bob-and-alice/src/scenarios/falseSpanUpdate.test.ts) | 12.4 | Each reader voids a false update once and keeps syncing. Sharing is setup. | Storing the false update. | None. |
 | [`firstMemberAdd`](../../../packages/bob-and-alice/src/scenarios/firstMemberAdd.test.ts) | 10.8 | Adding a member sends no profile create and no profile read. | No `409` from provisioning. | None. |
 | [`adminsGroupRevoke`](../../../packages/bob-and-alice/src/scenarios/adminsGroupRevoke.test.ts) | 9.4 | Revoking an extra Admins grant rotates Admins and succeeds, and a refused revoke retires nothing. The test injects that refusal. | Accepting the combined commit. | None. |
-| [`staleDirectory`](../../../packages/bob-and-alice/src/scenarios/staleDirectory.test.ts) | not timed | A device with an old directory shares with the group as it is now, and removes a user without knowing of a new admin. | Accepting the commits. | None. |
+| [`staleDirectory`](../../../packages/bob-and-alice/src/scenarios/staleDirectory.test.ts) | not timed | A device with an old directory shares with the group as it is now, and removes a member from a group without knowing that they are now an admin. | Accepting the commits. | None. |
 
 ## Simulator features that would help
 
