@@ -319,6 +319,7 @@ fn wasm_partial_multipage_failure_evicts_citations_and_drains_roster_revalidatio
             .bundles
             .is_empty()
     );
+    assert!(has_slice(&after_fail, "contacts"));
     assert_roster_doc_crawl_drains(&host, &mut state, after_fail);
 }
 
