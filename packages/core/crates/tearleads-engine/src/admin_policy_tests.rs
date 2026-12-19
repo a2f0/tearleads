@@ -347,6 +347,7 @@ fn assert_org_directory_and_receipt(
             },
             admin_projection: &[alice_admin],
             admin_targets: &[alice.target(1)],
+            signer_encryption_secret_key: None,
             signed_at: SIGNED_AT,
         },
     )

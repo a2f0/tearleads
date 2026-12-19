@@ -1,7 +1,6 @@
-//! Verified device-chain trust resolution, policy summary snapshot parsing, and
-//! history loading helpers for [`super::personal_org_rotation`].
+//! Verified device-chain trust resolution and history loading helpers for [`super::personal_org_rotation`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
@@ -17,19 +16,15 @@ use super::policy_history::{
     fetch_and_verify_principal_policy_history,
 };
 use super::policy_mutations::{
-    CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, OrganizationAuthorityDescriptor,
-    PrincipalGrantEntry, PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalProjectionEntry,
-    parse_organization_authority_descriptor, unwrap_principal_secret_with_key,
+    MemberEncryptionTarget, OrganizationAuthorityDescriptor,
+    parse_organization_authority_descriptor,
 };
-use super::wire::{req_non_empty_str, req_obj, req_u64};
-use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
+use super::policy_snapshot::parse_snapshot_from_summary;
 use crate::sync::device_chain::{
     SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain,
 };
 use crate::sync::document_sync_wire::WriterKeyIdentity;
-use crate::sync::mutations::{
-    CallerUnwrapKeys, GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead, UserEncryptionTarget,
-};
+use crate::sync::mutations::UserEncryptionTarget;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::{SyncError, WriterKeyMap, f64_to_u64, hex_lower};
 
@@ -312,181 +307,4 @@ pub(super) fn build_ext_auth_json(summary: &VerifiedPrincipalHistorySummary) -> 
         "currentHead": summary.head.to_json(),
         "states": summary.authority_states,
     })
-}
-
-pub(super) fn parse_snapshot_from_summary(
-    summary: &VerifiedPrincipalHistorySummary,
-) -> Result<CurrentPrincipalPolicySnapshot, SyncError> {
-    let bundle = summary
-        .current_bundle
-        .as_ref()
-        .ok_or_else(|| SyncError::protocol("verified policy summary missing currentBundle"))?;
-    let payload_ciphertext = bundle
-        .pointer("/currentPayload/ciphertext")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("policy bundle missing currentPayload.ciphertext"))?
-        .to_owned();
-    Ok(CurrentPrincipalPolicySnapshot {
-        head: summary.head.clone(),
-        encapsulation_public_key: summary.encapsulation_public_key.clone(),
-        payload_ciphertext,
-        projection: parse_projection_entries(bundle.get("currentProjection"))?,
-        grants: parse_grant_entries(bundle.get("currentGrants"))?,
-        member_envelopes: parse_envelope_entries(bundle.get("currentMemberEnvelopes"))?,
-    })
-}
-
-fn parse_projection_entries(
-    val: Option<&Value>,
-) -> Result<Vec<PrincipalProjectionEntry>, SyncError> {
-    let arr = val
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("policy bundle missing currentProjection array"))?;
-    arr.iter()
-        .map(|m| {
-            let obj = req_obj(m, "projection")?;
-            Ok(PrincipalProjectionEntry {
-                user_id: req_non_empty_str(obj, "userId", "projection")?,
-                role: req_non_empty_str(obj, "role", "projection")?,
-                identity_bundle_fingerprint: req_non_empty_str(
-                    obj,
-                    "identityBundleFingerprint",
-                    "projection",
-                )?,
-            })
-        })
-        .collect()
-}
-
-fn parse_grant_entries(val: Option<&Value>) -> Result<Vec<PrincipalGrantEntry>, SyncError> {
-    let arr = val
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("policy bundle missing currentGrants array"))?;
-    arr.iter()
-        .map(|g| {
-            let obj = req_obj(g, "grant")?;
-            Ok(PrincipalGrantEntry {
-                container_id: req_non_empty_str(obj, "containerId", "grant")?,
-                access_level: req_non_empty_str(obj, "accessLevel", "grant")?,
-            })
-        })
-        .collect()
-}
-
-fn parse_envelope_entries(val: Option<&Value>) -> Result<Vec<PrincipalMemberEnvelope>, SyncError> {
-    let arr = val
-        .and_then(|v| {
-            v.get("envelopes")
-                .and_then(Value::as_array)
-                .or_else(|| v.as_array())
-        })
-        .ok_or_else(|| SyncError::protocol("policy bundle missing currentMemberEnvelopes"))?;
-    arr.iter()
-        .map(|e| {
-            let obj = req_obj(e, "envelope")?;
-            Ok(PrincipalMemberEnvelope {
-                user_id: req_non_empty_str(obj, "userId", "envelope")?,
-                user_device_state_hash: req_non_empty_str(obj, "userDeviceStateHash", "envelope")?,
-                user_key_epoch: req_u64(obj, "userKeyEpoch", "envelope")?,
-                member_key_fingerprint: req_non_empty_str(obj, "memberKeyFingerprint", "envelope")?,
-                kem_cipher_text: req_non_empty_str(obj, "kemCipherText", "envelope")?,
-                wrapped_key: req_non_empty_str(obj, "wrappedKey", "envelope")?,
-            })
-        })
-        .collect()
-}
-
-pub(super) fn build_group_policy_ref(
-    summary: &VerifiedPrincipalHistorySummary,
-    rotated_next: Option<(&PrincipalHeadRef, &str)>,
-) -> GroupPrincipalPolicyRef {
-    let mut historical_heads = Vec::new();
-    let mut seen = BTreeSet::new();
-    let (head, enc_pk) = if let Some((next_head, next_pk)) = rotated_next {
-        let _ = seen.insert(next_head.state_hash.clone());
-        let _ = seen.insert(summary.head.state_hash.clone());
-        historical_heads.push(HistoricalGroupPrincipalHead {
-            version: summary.head.version,
-            key_epoch: summary.head.key_epoch,
-            state_hash: summary.head.state_hash.clone(),
-            key_fingerprint: summary.head.key_fingerprint.clone(),
-            member_user_ids: summary.member_user_ids.clone(),
-        });
-        (next_head, next_pk.to_owned())
-    } else {
-        let _ = seen.insert(summary.head.state_hash.clone());
-        (&summary.head, summary.encapsulation_public_key.clone())
-    };
-    for entry in &summary.authority_states {
-        if let Some(h) = entry.get("head")
-            && let (Some(ver), Some(ep), Some(sh), Some(fp)) = (
-                h.get("version").and_then(Value::as_u64),
-                h.get("keyEpoch").and_then(Value::as_u64),
-                h.get("stateHash").and_then(Value::as_str),
-                h.get("keyFingerprint").and_then(Value::as_str),
-            )
-            && seen.insert(sh.to_owned())
-        {
-            let member_user_ids = entry
-                .get("projection")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|m| m.get("userId").and_then(Value::as_str).map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default();
-            historical_heads.push(HistoricalGroupPrincipalHead {
-                version: ver,
-                key_epoch: ep,
-                state_hash: sh.to_owned(),
-                key_fingerprint: fp.to_owned(),
-                member_user_ids,
-            });
-        }
-    }
-    GroupPrincipalPolicyRef {
-        principal_id: head.principal_id.clone(),
-        version: head.version,
-        key_epoch: head.key_epoch,
-        state_hash: head.state_hash.clone(),
-        key_fingerprint: head.key_fingerprint.clone(),
-        encapsulation_public_key_b64: enc_pk,
-        member_user_ids: summary.member_user_ids.clone(),
-        historical_heads,
-    }
-}
-
-pub(super) fn unwrap_group_secret_into_caller_keys(
-    snapshot: &CurrentPrincipalPolicySnapshot,
-    caller_keys: &mut CallerUnwrapKeys,
-) {
-    let ep_id = derive_principal_recipient_key_epoch_id(
-        "group",
-        &snapshot.head.principal_id,
-        snapshot.head.key_epoch,
-        &snapshot.head.state_hash,
-    );
-    if caller_keys
-        .group_secret_keys_by_epoch_id
-        .contains_key(&ep_id)
-    {
-        return;
-    }
-    for env in &snapshot.member_envelopes {
-        if let Some(sk) = caller_keys
-            .user_secret_keys_by_fingerprint
-            .get(&env.member_key_fingerprint)
-            && let Ok(group_sk) = unwrap_principal_secret_with_key(
-                &snapshot.member_envelopes,
-                sk,
-                &snapshot.encapsulation_public_key,
-            )
-        {
-            let _ = caller_keys
-                .group_secret_keys_by_epoch_id
-                .insert(ep_id, group_sk);
-            return;
-        }
-    }
 }

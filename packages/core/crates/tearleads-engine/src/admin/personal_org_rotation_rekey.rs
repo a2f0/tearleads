@@ -13,15 +13,14 @@ use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotation
 use super::personal_org_rotation_remat::{
     collect_member_targets, commit_rotated_group_with_rekeys, load_org_group_maps,
 };
-use super::personal_org_rotation_trust::{
-    ResolvedRotationTrust, ensure_member_targets_resolved, parse_snapshot_from_summary,
-};
+use super::personal_org_rotation_trust::{ResolvedRotationTrust, ensure_member_targets_resolved};
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_mutations::{
     GroupPolicyUpdateContext, OrgDirectorySuccessorInput, OrganizationAuthorityDescriptor,
     PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalSigner,
     build_organization_directory_successor_policy, build_rotate_group_key_policy,
 };
+use super::policy_snapshot::parse_snapshot_from_summary;
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerMutationPlanHead, ContainerRotationPlanInput,
@@ -242,6 +241,7 @@ where
             next_descriptor: &next_descriptor,
             admin_projection: &admins_snap.projection,
             admin_targets: &admin_targets,
+            signer_encryption_secret_key: None,
             signed_at: now_iso,
         },
     )?;

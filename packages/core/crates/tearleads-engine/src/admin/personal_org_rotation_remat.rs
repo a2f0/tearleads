@@ -15,8 +15,7 @@ use super::personal_org_rotation_rekey::{
     RekeyPlanState, fetch_verified_projections, plan_rekeys_for_ids,
 };
 use super::personal_org_rotation_trust::{
-    ResolvedRotationTrust, build_ext_auth_json, build_group_policy_ref, load_group_summary,
-    parse_snapshot_from_summary, unwrap_group_secret_into_caller_keys,
+    ResolvedRotationTrust, build_ext_auth_json, load_group_summary,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal::{
@@ -27,6 +26,10 @@ use super::policy_journal::{
 use super::policy_mutations::{
     MemberEncryptionTarget, OrganizationAuthorityDescriptor, PrincipalGrantEntry, PrincipalHeadRef,
     PrincipalProjectionEntry,
+};
+use super::policy_snapshot::{
+    NextGroupPolicy, build_group_policy_ref, parse_snapshot_from_summary,
+    unwrap_group_secret_into_caller_keys,
 };
 use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::mutations::{
@@ -112,8 +115,12 @@ where
     for (pid, summary) in &all_groups {
         let snap = parse_snapshot_from_summary(summary)?;
         unwrap_group_secret_into_caller_keys(&snap, &mut caller_keys);
-        let next_override =
-            (pid == &rotated_head.principal_id).then_some((rotated_head, next_enc_pk));
+        // A rotation changes no members, so the next policy keeps them.
+        let next_override = (pid == &rotated_head.principal_id).then_some(NextGroupPolicy {
+            head: rotated_head,
+            encapsulation_public_key: next_enc_pk,
+            member_user_ids: &summary.member_user_ids,
+        });
         let _ = group_policies.insert(pid.clone(), build_group_policy_ref(summary, next_override));
     }
     if let Some(sk) = new_group_sk {

@@ -276,15 +276,15 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
     })
 }
 
-struct PolicyCollectionRoots {
-    membership_root: String,
-    projection_root: String,
-    grant_root: String,
-    member_envelopes_root: String,
-    payload_ciphertext_hash: String,
+pub(super) struct PolicyCollectionRoots {
+    pub(super) membership_root: String,
+    pub(super) projection_root: String,
+    pub(super) grant_root: String,
+    pub(super) member_envelopes_root: String,
+    pub(super) payload_ciphertext_hash: String,
 }
 
-fn compute_policy_collection_roots(
+pub(super) fn compute_policy_collection_roots(
     projection_in: &[PrincipalProjectionEntry],
     grants_in: &[PrincipalGrantEntry],
     envelopes_in: &[PrincipalMemberEnvelope],
