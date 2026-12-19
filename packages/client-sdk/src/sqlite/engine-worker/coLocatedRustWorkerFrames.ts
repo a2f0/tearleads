@@ -1,4 +1,8 @@
-import { readRpcResponseSyncStatus } from "@tearleads/core/engine-wasm";
+import {
+  EngineWasmTrappedError,
+  type EngineWasmWorkerSyncMethods,
+  readRpcResponseSyncStatus,
+} from "@tearleads/core/engine-wasm";
 import {
   type CoLocatedRustRawRpcRule,
   coLocatedRustRawRpcRule,
@@ -73,6 +77,28 @@ export function applyRawProtoAnswer(
   } catch (error: unknown) {
     zeroFrame(answer);
     throw error;
+  }
+}
+
+/**
+ * Steps sync after a local write, when sync is running. A failed step is
+ * reported to the runner, except an engine trap, which the caller must see
+ * to tear the engine down.
+ */
+export function kickWorkerSync(
+  engine: Pick<EngineWasmWorkerSyncMethods, "syncStep">,
+  syncRunner: CoLocatedRustSyncEffectRunner,
+): void {
+  if (!syncRunner.isSyncActive()) {
+    return;
+  }
+  try {
+    syncRunner.applyStatus(engine.syncStep());
+  } catch (error: unknown) {
+    if (error instanceof EngineWasmTrappedError) {
+      throw error;
+    }
+    syncRunner.reportError(error);
   }
 }
 

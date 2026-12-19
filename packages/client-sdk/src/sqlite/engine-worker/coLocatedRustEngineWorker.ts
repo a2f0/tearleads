@@ -21,14 +21,12 @@ import {
   INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
   transitionCoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineWorkerMachine";
-import {
-  dispatchRustSyncCommand,
-  kickActiveSyncAfterWrite,
-} from "./coLocatedRustSyncDispatch";
+import { dispatchRustSyncCommand } from "./coLocatedRustSyncDispatch";
 import { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 import {
   admitRawProtoFrame,
   applyRawProtoAnswer,
+  kickWorkerSync,
   wipeRefusedFrame,
 } from "./coLocatedRustWorkerFrames";
 import {
@@ -384,8 +382,10 @@ class CoLocatedRustEngineWorkerHostImpl
       case "rawProto":
         return this.runRawProto(request);
       case "syncKick":
-        kickActiveSyncAfterWrite(this.requireOpen().engine, this.syncRunner);
-        return { kind: "syncKicked" };
+        return this.withTrapHandling(this.requireOpen(), (openState) => {
+          kickWorkerSync(openState.engine, this.syncRunner);
+          return { kind: "syncKicked" };
+        });
       default:
         return this.withTrapHandling(this.requireOpen(), (openState) =>
           dispatchRustSyncCommand(openState.engine, request, this.syncRunner),

@@ -106,6 +106,9 @@ function hasValidWorkerPayload(
     const signsOut = prop(data, "signsOut");
     return (
       bytes instanceof Uint8Array &&
+      // Shared memory could change between the worker's check of the method
+      // and the engine's read of it.
+      bytes.buffer instanceof ArrayBuffer &&
       bytes.byteLength > 0 &&
       bytes.byteLength <= MAX_ENGINE_WASM_REQUEST_BYTES &&
       (signsOut === undefined || signsOut === true)

@@ -162,6 +162,8 @@ export class CoLocatedRustWorkerClient {
         this.state.status === "idle" ||
         this.state.generation !== generation
       ) {
+        // An answer from a worker this client has let go of.
+        wipeRawProtoResponse(event.data);
         return;
       }
       if (isCoLocatedRustEnginePushEvent(event.data)) {

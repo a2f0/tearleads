@@ -78,6 +78,38 @@ async function openHost(
   return host;
 }
 
+const INVALID = (id: number): CoLocatedRustWorkerMessage => ({
+  error: "Invalid co-located Rust engine request payload.",
+  id,
+  ok: false,
+});
+
+/** What an open worker posts back for one message it is sent. */
+async function repliesToMessage(
+  data: unknown,
+): Promise<CoLocatedRustWorkerMessage[]> {
+  const host = await openHost();
+  const workerSide = new EventTarget();
+  const replies: CoLocatedRustWorkerMessage[] = [];
+  const detach = host.attach({
+    addEventListener(type, listener) {
+      workerSide.addEventListener(type, (event) => {
+        if (event instanceof MessageEvent) listener(event);
+      });
+    },
+    postMessage(message) {
+      replies.push(message);
+    },
+  });
+  try {
+    workerSide.dispatchEvent(new MessageEvent("message", { data }));
+    return replies;
+  } finally {
+    detach();
+    host.dispose();
+  }
+}
+
 describe("engine worker forwarded frames", () => {
   test("runs a frame, answers with a frame, and zeroes the request", async () => {
     const host = await openHost();
@@ -384,38 +416,25 @@ describe("engine worker forwarded frames", () => {
     }
   });
 
+  test("refuses a frame in shared memory, which could change after the check", async () => {
+    const frame = await frameOf((engine) => engine.version());
+    const shared = new Uint8Array(new SharedArrayBuffer(frame.byteLength));
+    shared.set(frame);
+    expect(
+      await repliesToMessage({ bytes: shared, id: 70, method: "rawProto" }),
+    ).toEqual([INVALID(70)]);
+  });
+
   test("zeroes the frame of a message it refuses to read", async () => {
-    const host = await openHost();
-    const workerSide = new EventTarget();
-    const replies: CoLocatedRustWorkerMessage[] = [];
-    const detach = host.attach({
-      addEventListener(type, listener) {
-        workerSide.addEventListener(type, (event) => {
-          if (event instanceof MessageEvent) listener(event);
-        });
-      },
-      postMessage(message) {
-        replies.push(message);
-      },
-    });
-    try {
-      const bytes = await frameOf((engine) => engine.version());
-      workerSide.dispatchEvent(
-        new MessageEvent("message", {
-          data: { bytes, id: 60, method: "rawProto", signsOut: "yes" },
-        }),
-      );
-      expect(replies).toEqual([
-        {
-          error: "Invalid co-located Rust engine request payload.",
-          id: 60,
-          ok: false,
-        },
-      ]);
-      expect(isZeroed(bytes)).toBe(true);
-    } finally {
-      detach();
-      host.dispose();
-    }
+    const bytes = await frameOf((engine) => engine.version());
+    expect(
+      await repliesToMessage({
+        bytes,
+        id: 60,
+        method: "rawProto",
+        signsOut: "yes",
+      }),
+    ).toEqual([INVALID(60)]);
+    expect(isZeroed(bytes)).toBe(true);
   });
 });
