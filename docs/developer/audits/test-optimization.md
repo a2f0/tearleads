@@ -53,7 +53,7 @@ Some of that cost is deliberate:
   recovered device. The same edits took eight dual-pane cases over a minute, at
   roughly 100-200 ms an upload; the simulator runs them without the app, and
   [`DualPaneProvider.recoveredNoteEditing.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.recoveredNoteEditing.test.tsx)
-  keeps one case of three.
+  keeps one case, with three backspaces.
 
 ## Techniques that work
 
