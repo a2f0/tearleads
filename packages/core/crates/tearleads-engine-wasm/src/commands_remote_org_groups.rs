@@ -20,9 +20,10 @@ use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, PrincipalSigne
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::mutations::CallerUnwrapKeys;
+use tearleads_engine::sync::mutations::{CallerUnwrapKeys, verify_container_writer_projection};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::step_projection_checkpoints::enforce_container_projection_checkpoint;
+use tearleads_engine::sync::warm_missing_projection_device_signers;
 
 use crate::commands_remote_containers::{
     merge_caller_keys, merge_group_policies, merge_signer_public_keys,
@@ -32,9 +33,7 @@ use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupCha
 use crate::commands_remote_org_remat::{
     persist_container_rewrite, plan_container_rewrite, submit_with_carried_retries,
 };
-use crate::commands_remote_org_remat_plan::{
-    RematClientPorts, RematMutationInputs, fetch_verified_projections_batch,
-};
+use crate::commands_remote_org_remat_plan::{RematClientPorts, RematMutationInputs};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::encode_sync_error_payload;
 use crate::sync_effects::StepHttpPort;
@@ -139,18 +138,18 @@ fn finish_commit<H: EngineHostCallbacks>(
 /// Seals the name of a new group with the current key of the organization's
 /// metadata container.
 ///
-/// The container is fetched and verified here. Anyone can wrap a key to the
-/// caller, so a key that no signed manifest names could be the server's own.
+/// `projection` is the server's answer, which nothing has verified yet. Anyone can
+/// wrap a key to the caller, so a key that no signed manifest names could be the
+/// server's own.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn seal_new_group_name<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
     executor: Option<&DefaultSyncLaneExecutor>,
     spec: &GroupCommitSpec,
-    (name, container_id): (&str, &String),
+    (name, projection): (&str, &Value),
     caller_keys: &mut CallerUnwrapKeys,
     now_iso: &str,
 ) -> Result<String, SyncError> {
@@ -168,17 +167,15 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         &spec.signer_public_keys,
         executor.map(DefaultSyncLaneExecutor::signer_public_keys),
     );
-    let verified = fetch_verified_projections_batch(
+    warm_missing_projection_device_signers(
         storage,
-        client,
-        held,
-        std::slice::from_ref(container_id),
+        client.as_sync_client_mut(),
+        &[projection],
         &mut signers,
         &mut Vec::new(),
-        &group_policies,
         now_iso,
     )?;
-    let projection = verified.get(container_id).unwrap_or(&Value::Null);
+    verify_container_writer_projection(projection, &[], &signers, &group_policies)?;
     enforce_container_projection_checkpoint(storage, projection, now_iso)?;
     seal_group_name(
         &PureRustBulkCrypto,
@@ -215,17 +212,16 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
         RequestedGroupChange::Edit(change) => change,
         RequestedGroupChange::Create {
             name,
-            metadata_container_id,
+            metadata_projection,
         } => {
             created = GroupCommitChange::Create {
                 payload_ciphertext: seal_new_group_name(
                     storage,
                     client,
                     rng,
-                    held,
                     executor.as_deref(),
                     spec,
-                    (name, metadata_container_id),
+                    (name, metadata_projection),
                     &mut caller_keys,
                     now_iso,
                 )?,

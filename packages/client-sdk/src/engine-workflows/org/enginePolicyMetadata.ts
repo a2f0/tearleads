@@ -23,7 +23,6 @@ export interface EngineOrgAuthorityDescriptor {
 
 /** The container whose key seals the names of an organization's groups. */
 export interface EngineOrgMetadataContainer {
-  readonly containerId: string;
   readonly projection: Readonly<Record<string, unknown>>;
 }
 
@@ -131,7 +130,7 @@ export async function loadEngineOrgMetadataContainer(
   if (entry?.kind !== "projection") {
     throw new Error("Group metadata container is unavailable");
   }
-  return { containerId: metaContainer.id, projection: entry.projection };
+  return { projection: entry.projection };
 }
 
 /**

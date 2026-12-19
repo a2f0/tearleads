@@ -15,6 +15,10 @@ use tearleads_engine::admin::policy_mutations::{
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{ContainerMutationAuthor, UserEncryptionTarget};
+use tearleads_engine::sync::projections_wire::{
+    DecodedContainerProjectionItem, HeldProjectionCitations,
+    decode_container_writer_projections_batch,
+};
 use zeroize::Zeroizing;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
@@ -274,19 +278,21 @@ impl Groups {
     }
 
     /// Asks for a change, and answers the engine when it reads the container.
-    fn ask_with_container(&mut self, operation: &str, change: &Value) -> Value {
-        let asked = self.ask(operation, change);
-        if !matches!(operation, "createGroup" | "setGrant") {
-            return asked;
-        }
+    fn ask_for_grant(&mut self) -> Value {
+        let asked = self.ask("setGrant", &write_grant());
         let answer = projection_batch(ORG_ID, &[&self.container]);
         let (id, ..) = first_http(&asked);
         deliver_json(&self.host, &mut self.state, id, 200, &answer)
     }
 
+    fn create(&mut self) -> Committed {
+        let change = create(&[&self.container]);
+        self.commit("createGroup", &change)
+    }
+
     /// Commits a change that the server accepts.
     fn commit(&mut self, operation: &str, change: &Value) -> Committed {
-        let (id, method, url, body) = first_http(&self.ask_with_container(operation, change));
+        let (id, method, url, body) = first_http(&self.ask(operation, change));
         let mut answer = json!({ "organizationPolicy": receipt(&body["organizationPolicy"]) });
         for name in ["memberPolicy", "groupPolicy"] {
             if body[name].is_object() {
@@ -327,8 +333,20 @@ struct Committed {
     data: Value,
 }
 
-fn create() -> Value {
-    json!({ "name": " Family Care ", "metadataContainerId": CONTAINER_ID })
+/// Asks for a new group, with `path` as the metadata container.
+fn create(path: &[&ContainerFixture]) -> Value {
+    let organization_id = path[0].proj_wire["organizationId"].as_str().unwrap();
+    let batch = decode_container_writer_projections_batch(
+        &projection_batch(organization_id, path),
+        &[CONTAINER_ID.to_owned()],
+        &HeldProjectionCitations::default(),
+    );
+    let DecodedContainerProjectionItem::Projection { projection, .. } =
+        batch.unwrap().results.remove(0)
+    else {
+        panic!("the server sent no projection");
+    };
+    json!({ "name": " Family Care ", "metadataProjection": projection })
 }
 
 fn add_bob() -> Value {
@@ -342,7 +360,7 @@ fn add_bob() -> Value {
 fn group_changes_are_authored_from_the_cached_policies() {
     let mut groups = Groups::new();
 
-    let created = groups.commit("createGroup", &create());
+    let created = groups.create();
     assert_eq!(created.method, "POST");
     let collection = format!("/organizations/{ORG_ID}/groups");
     assert!(created.url.ends_with(&collection), "{}", created.url);
@@ -392,7 +410,7 @@ fn a_refused_group_change_leaves_the_cached_policies_alone() {
     };
     for (status, outcome) in [(409, "initial_refusal"), (503, "outcome_unknown")] {
         let mut groups = Groups::new();
-        let _ = groups.commit("createGroup", &create());
+        let _ = groups.create();
         let before = cached(&groups);
         let (id, ..) = first_http(&groups.ask("addUserToGroup", &add_bob()));
         let refusal = json!({ "error": "no", "code": "principal_policy_conflict" });
@@ -407,8 +425,8 @@ fn a_refused_group_change_leaves_the_cached_policies_alone() {
 /// Asks to let the new group write to the container, up to the commit that
 /// the engine sends: its request id, its body, and the container before it.
 fn ask_for_grant(groups: &mut Groups) -> (u64, Value, Value) {
-    let _ = groups.commit("createGroup", &create());
-    let asked = groups.ask_with_container("setGrant", &write_grant());
+    let _ = groups.create();
+    let asked = groups.ask_for_grant();
     let (id, _, url, body) = first_http(&asked);
     assert!(url.ends_with("/policy-commit"), "{url}");
     (id, body, groups.container.bundle["state"].clone())
@@ -471,7 +489,7 @@ fn a_grant_needs_the_server_to_acknowledge_its_container() {
 fn a_group_change_needs_the_directory_it_was_asked_for() {
     let mut groups = Groups::new();
     groups.directory_hash = "a".repeat(64);
-    let refused = groups.ask("createGroup", &create());
+    let refused = groups.ask("createGroup", &create(&[&groups.container]));
     assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
     assert_eq!(refused["effects"], json!([]), "{refused}");
 }

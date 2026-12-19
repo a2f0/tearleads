@@ -95,7 +95,7 @@ function encodeGroupCommitChange(
   switch (change.operation) {
     case "createGroup":
       return {
-        metadataContainerId: change.metadataContainerId,
+        metadataProjectionJson: JSON.stringify(change.metadataProjection),
         name: change.name,
       };
     case "deleteGroup":

@@ -28,12 +28,10 @@ impl Groups {
         container(&self.host, CONTAINER_ID, parent, slot, &actor)
     }
 
-    /// Why the engine refuses to create a group when the server answers with
+    /// Why the engine refuses to create a group when the server answered with
     /// `path` for the metadata container.
-    fn refusal_for(&mut self, organization_id: &str, path: &[&ContainerFixture]) -> String {
-        let (id, ..) = first_http(&self.ask("createGroup", &create()));
-        let answer = projection_batch(organization_id, path);
-        let answered = deliver_json(&self.host, &mut self.state, id, 200, &answer);
+    fn refusal_for(&mut self, path: &[&ContainerFixture]) -> String {
+        let answered = self.ask("createGroup", &create(path));
         let result = &answered["lastWorkflowResult"];
         assert_eq!(answered["activeHttpRequestIds"], json!([]), "{answered}");
         assert_eq!(result["ok"], false, "{answered}");
@@ -44,7 +42,7 @@ impl Groups {
 #[test]
 fn a_new_name_is_sealed_under_the_metadata_container_key() {
     let mut groups = Groups::new();
-    let created = groups.commit("createGroup", &create());
+    let created = groups.create();
     let payload = &created.body["initialGroupPolicy"]["encryptedPayload"];
     let name = decrypt_group_metadata(
         &PureRustBulkCrypto,
@@ -72,7 +70,7 @@ fn a_name_is_not_sealed_under_a_key_that_no_trusted_signer_vouches_for() {
     let mut groups = Groups::new();
     let slot = metadata_slot(ORG_ID);
     let forged = groups.container_by(&gen_keys(0xA1), ORG_ID, None, Some(&slot));
-    let error = groups.refusal_for(ORG_ID, &[&forged]);
+    let error = groups.refusal_for(&[&forged]);
     assert!(error.contains("missing trusted"), "{error}");
 }
 
@@ -80,7 +78,7 @@ fn a_name_is_not_sealed_under_a_key_that_no_trusted_signer_vouches_for() {
 fn a_name_is_not_sealed_for_another_container_of_the_organization() {
     let mut groups = Groups::new();
     let shared = groups.container_by(&gen_keys(0x81), ORG_ID, None, None);
-    let error = groups.refusal_for(ORG_ID, &[&shared]);
+    let error = groups.refusal_for(&[&shared]);
     assert!(error.contains(NOT_METADATA), "{error}");
 }
 
@@ -89,7 +87,7 @@ fn a_name_is_not_sealed_for_the_readers_of_another_organization() {
     let mut groups = Groups::new();
     let slot = metadata_slot(OTHER_ORG);
     let other = groups.container_by(&gen_keys(0x81), OTHER_ORG, None, Some(&slot));
-    let error = groups.refusal_for(OTHER_ORG, &[&other]);
+    let error = groups.refusal_for(&[&other]);
     assert!(error.contains(NOT_METADATA), "{error}");
 
     // Below a root, another organization may claim any slot but its own.
@@ -99,7 +97,7 @@ fn a_name_is_not_sealed_for_the_readers_of_another_organization() {
     let slot = metadata_slot(ORG_ID);
     let above = Some(("parent", &parent));
     let child = groups.container_by(&gen_keys(0x81), OTHER_ORG, above, Some(&slot));
-    let error = groups.refusal_for(OTHER_ORG, &[&parent, &child]);
+    let error = groups.refusal_for(&[&parent, &child]);
     assert!(error.contains(NOT_METADATA), "{error}");
 }
 
@@ -125,6 +123,6 @@ fn a_name_is_not_sealed_under_a_key_the_container_has_moved_on_from() {
         Some(&metadata_slot(ORG_ID)),
         &live_actor(&groups.fx.alice, ORG_ID),
     );
-    let error = groups.refusal_for(ORG_ID, &[&current]);
+    let error = groups.refusal_for(&[&current]);
     assert!(error.contains("older than the local checkpoint"), "{error}");
 }

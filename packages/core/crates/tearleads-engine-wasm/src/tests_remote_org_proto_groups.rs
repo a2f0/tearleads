@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use serde_json::json;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
@@ -56,7 +57,7 @@ fn sample_commit() -> RemoteGroupCommit {
         container_id: Some("c-1".to_owned()),
         access_level: Some("write".to_owned()),
         name: Some("Family".to_owned()),
-        metadata_container_id: Some("container-metadata".to_owned()),
+        metadata_projection_json: Some(r#"{"containerKeks":[]}"#.to_owned()),
     }
 }
 
@@ -137,7 +138,7 @@ fn group_commit_decoder_preserves_every_field() {
         decode_commit(RemoteOrgWorkflowOperation::CreateGroup).change,
         RequestedGroupChange::Create {
             name: Zeroizing::new("Family".to_owned()),
-            metadata_container_id: "container-metadata".to_owned(),
+            metadata_projection: json!({ "containerKeks": [] }),
         }
     );
 }
@@ -165,10 +166,10 @@ fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
             c.name = None;
         }),
         (RemoteOrgWorkflowOperation::CreateGroup, |c| {
-            c.metadata_container_id = None;
+            c.metadata_projection_json = None;
         }),
         (RemoteOrgWorkflowOperation::CreateGroup, |c| {
-            c.metadata_container_id = Some(String::new());
+            c.metadata_projection_json = Some("[]".to_owned());
         }),
         (RemoteOrgWorkflowOperation::AddUserToGroup, |c| {
             c.user_id = None;

@@ -121,7 +121,7 @@ export async function createEngineOrganizationGroup(input: {
   const { groupHead, readModelApplied, response } =
     await commitEngineGroupChange({
       change: {
-        metadataContainerId: container.containerId,
+        metadataProjection: container.projection,
         name: input.name,
         operation: "createGroup",
       },
