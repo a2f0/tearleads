@@ -28,6 +28,7 @@ mod commands_containers_summary;
 mod commands_doc_lifecycle;
 mod commands_doc_mutations;
 mod commands_doc_relink_restore;
+mod commands_document_purge;
 mod commands_document_summaries;
 mod commands_documents;
 mod commands_org;
@@ -300,6 +301,8 @@ mod tests_remote_pairing_fixtures;
 mod tests_remote_pairing_recovery;
 #[cfg(test)]
 mod tests_remote_purge;
+#[cfg(test)]
+mod tests_remote_purge_continuation;
 #[cfg(test)]
 mod tests_remote_purge_fixtures;
 #[cfg(test)]

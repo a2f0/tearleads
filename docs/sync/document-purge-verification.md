@@ -42,7 +42,8 @@ the document's verified head, which must not be older than its own checkpoints
 - If the folder was shown in the Trash, the signed path runs through that Trash,
   and the Trash has its slot in its own signed state.
 
-If any of this fails, nothing is signed. The client sets the document's local
+If any of this fails, or the user may no longer read the document, nothing is
+signed. The client sets the document's local
 folders to the signed ones, unless a move made on this device is still to be
 sent, counts the document as kept, and goes on with the rest. An unlink is checked
 the same way against the exact head that it is signed for. The API refuses a purge
@@ -66,6 +67,27 @@ when the server only says that the folder is gone.
 The check runs for each document right before its own purge, not for all of them
 up front. If a deletion is interrupted, some documents may already be purged while
 others remain, but each of them was verified to be in the selection.
+
+### A deletion in several runs
+
+One run of the engine sends at most 64 requests, which is enough for about 28
+documents. What the user selected is read once, when the deletion starts
+([`sync/purge_selection.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_selection.rs)):
+the documents, the folders, and where they were. A run that has no requests left
+hands back what it has not reached, and the caller starts the next run with that
+([`engineContainerPurge.ts`](../../packages/client-sdk/src/engine-workflows/containers/engineContainerPurge.ts)).
+
+- Nothing about the deletion is stored. If the app closes between two runs, what
+  was purged is gone, the rest is still in the Trash, and emptying the Trash again
+  starts a new deletion.
+- What is moved into a selected folder after the start is not deleted. The folder
+  is then kept, because it is not empty.
+- What is moved out of the selection on this device after the start is kept too,
+  even if the move is not sent yet and no signed path shows it.
+- Each item is tried once. What a run kept is not tried again by the next one, so
+  it cannot use up the requests of the items after it.
+- A document or folder that is already gone when its turn comes is skipped. A
+  document that was sent in the meantime is purged on the server as well.
 
 [Principal](../glossary/principals.md#principal) dependencies use compact
 [`policyEvidence` sources](../principals/projection-policy-evidence.md) and

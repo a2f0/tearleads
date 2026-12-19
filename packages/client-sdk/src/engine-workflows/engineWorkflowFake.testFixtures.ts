@@ -4,15 +4,22 @@ import type {
 } from "@tearleads/core/engine-wasm";
 import type { EngineClient, EngineClientCommand } from "../engine";
 
+/** The commands that start a request. */
+const WORKFLOW_METHODS: ReadonlySet<string> = new Set([
+  "emptyTrash",
+  "remoteAuthWorkflow",
+  "syncQueryContainerProjections",
+]);
+
 /** The workflows in flight, by request ID. */
 type ActiveWorkflows = ReadonlyMap<number, string>;
 
 /**
- * A fake engine for tests of how workflows are dispatched. An auth workflow or
- * a container query starts a request, unless `refuses` gives an error for it,
- * and stays in flight until the test ends it. Any other command is answered
- * with the status alone. `describe` supplies the parts of every status that a
- * test is about.
+ * A fake engine for tests of how workflows are dispatched. An auth workflow, a
+ * container query or emptying the Trash starts a request, unless `refuses`
+ * gives an error for it, and stays in flight until the test ends it. Any other
+ * command is answered with the status alone. `describe` supplies the parts of
+ * every status that a test is about.
  */
 export function fakeWorkflowEngine(options: {
   readonly describe: (active: ActiveWorkflows) => Partial<EngineWasmSyncStatus>;
@@ -62,10 +69,7 @@ export function fakeWorkflowEngine(options: {
           ? command.input.operation
           : command.method;
       dispatched.push(operation);
-      if (
-        command.method !== "remoteAuthWorkflow" &&
-        command.method !== "syncQueryContainerProjections"
-      ) {
+      if (!WORKFLOW_METHODS.has(command.method)) {
         return Promise.resolve({ kind: "syncStatus", status: status() });
       }
       const refusal = options.refuses?.(operation, active);
@@ -73,10 +77,14 @@ export function fakeWorkflowEngine(options: {
       const requestId = nextId++;
       active.set(requestId, operation);
       const effects = [{ requestId, type: "sendHttp" }];
-      return Promise.resolve({
-        kind: "syncStatus",
-        status: status({ effects } as unknown as Partial<EngineWasmSyncStatus>),
-      });
+      const started = status({
+        effects,
+      } as unknown as Partial<EngineWasmSyncStatus>);
+      return Promise.resolve(
+        command.method === "emptyTrash"
+          ? { kind: "containerPurged", result: { syncStatus: started } }
+          : { kind: "syncStatus", status: started },
+      );
     },
     onSyncStatus(listener: (next: EngineWasmSyncStatus) => void) {
       listeners.add(listener);

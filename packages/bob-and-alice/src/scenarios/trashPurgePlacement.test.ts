@@ -77,6 +77,38 @@ test("a document deleted forever after another device took it out of Trash is ke
   expectNoSecurityIncidents(world);
 }, 240_000);
 
+test("a document moved to where the user may not read it does not stop the rest", async () => {
+  const setup = await setUpTrash();
+  const { alice, home, laptop, world } = setup;
+  const bob = await world.register("bob");
+  const [phone] = bob.devices;
+  if (!phone) throw new Error("Expected Bob's phone");
+  await world.addToOrganization(alice, bob);
+  const group = await world.createGroup(alice, "Admins of Shared");
+  await world.addToGroup(alice, group, bob);
+  const shared = await world.createFolder(alice, world.root(alice), "Shared");
+  const folder = await world.createFolder(alice, shared, "Folder");
+  await world.shareWithGroup(alice, shared, group, "admin");
+  const hidden = await world.createDocument(alice, folder, "hidden");
+  const doomed = await world.createDocument(alice, folder, "doomed");
+  await phone.holdFolder(folder.id);
+  for (const document of [hidden, doomed]) {
+    expect(await readText(phone, world.documentRef(document))).not.toBeNull();
+  }
+  await phone.idle();
+  withholdMoves(phone);
+  await moveDocument(world, laptop, hidden, folder, home);
+
+  const tree = await phone.tree();
+  const { requests, result } = await requestsOf(phone, () =>
+    tree.purgeContainer(folder.id),
+  );
+  expect(result).toBe(false);
+  expect(requests).toContain(purged(doomed));
+  await expectGone(laptop, doomed);
+  expect(await readText(laptop, world.documentRef(hidden))).toBe("hidden");
+}, 240_000);
+
 test("a folder that another device restored keeps its documents", async () => {
   const setup = await setUpTrash();
   const { alice, home, laptop, trash, world } = setup;

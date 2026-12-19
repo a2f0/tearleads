@@ -67,6 +67,20 @@ impl ExpectedPurgePlacement {
         })
     }
 
+    /// What [`Self::subtree`] read for an earlier run of the same deletion.
+    pub(super) const fn resumed(
+        root_id: String,
+        parent_id: Option<String>,
+        trash_id: Option<String>,
+        folders: BTreeSet<String>,
+    ) -> Self {
+        Self {
+            folders,
+            root: Some((root_id, parent_id)),
+            trash_id,
+        }
+    }
+
     /// One document, in the folders where this device shows it.
     ///
     /// # Errors
@@ -106,6 +120,11 @@ impl ExpectedPurgePlacement {
     /// The parent that the selected folder was selected under.
     pub(super) fn root_parent_id(&self) -> Option<&str> {
         self.root.as_ref()?.1.as_deref()
+    }
+
+    /// The Trash that the selection was shown in.
+    pub(super) fn trash_id(&self) -> Option<&str> {
+        self.trash_id.as_deref()
     }
 
     /// Splits the links of a verified head. A folder counts as inside only if

@@ -76,8 +76,8 @@ pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_c
 pub use self::delete_container::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
     delete_container_on_server, delete_local_only_container, ensure_container_locally_empty,
-    is_trash_container, placement_for_remote_purge, purge_container_tree_local,
-    purge_container_tree_remote, purge_local_document_rows,
+    is_trash_container, purge_container_tree_local, purge_container_tree_remote,
+    purge_local_document_rows, selection_for_remote_purge,
 };
 pub(super) use self::delete_container_local::is_trash_slot;
 pub use self::move_intent_replay::{ContainerMoveReplayOutcome, replay_container_move_intent};

@@ -241,6 +241,8 @@ interface ExplorerDocumentTrashActionsParams {
     documentId: string,
     sourceContainerId: string,
   ) => Promise<PurgeDocumentResult | null>;
+  /** Tells the user that a document was not deleted (the explorer banner). */
+  reportBackgroundError: (message: string | null) => void;
 }
 
 function useExplorerDeleteDocument(
@@ -312,6 +314,7 @@ function useExplorerPurgeDocument(
     | "explorer"
     | "onDocumentLinksChanged"
     | "purgeDocument"
+    | "reportBackgroundError"
   >,
 ) {
   const {
@@ -321,6 +324,7 @@ function useExplorerPurgeDocument(
     explorer,
     onDocumentLinksChanged,
     purgeDocument: purgeDocumentMutation,
+    reportBackgroundError,
   } = params;
   return useCallback(
     async (documentId: string, currentContainerId: string) => {
@@ -342,14 +346,18 @@ function useExplorerPurgeDocument(
           return null;
         }
 
+        reportBackgroundError(null);
         const purgedDocument = await purgeDocumentMutation(
           documentId,
           currentContainerId,
         );
+        // A document that was kept may be in another folder by now.
+        bumpDocumentListRevision();
+        onDocumentLinksChanged([currentContainerId]);
         if (purgedDocument) {
-          bumpDocumentListRevision();
-          onDocumentLinksChanged([currentContainerId]);
           selectSource(currentContainerId);
+        } else {
+          reportBackgroundError(EXPLORER_LABELS.purgeProgressPartialFailure);
         }
 
         return purgedDocument;
@@ -363,6 +371,7 @@ function useExplorerPurgeDocument(
       appData.util.logError,
       beginSelectionFollowUp,
       bumpDocumentListRevision,
+      reportBackgroundError,
       explorer.nodes,
       explorer.trashSystemSlot,
       onDocumentLinksChanged,

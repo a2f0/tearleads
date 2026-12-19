@@ -12,6 +12,7 @@ import type { ExplorerModelExplorer } from "./explorerModelTypes";
 import {
   resolveExplorerTrashDestination,
   useExplorerContainerTrashActions,
+  useExplorerDocumentTrashActions,
   useExplorerSelectionFollowUp,
 } from "./useExplorerContainerTrashActions";
 
@@ -305,4 +306,49 @@ test("a folder move that settles after the Explorer unmounted selects nothing", 
   await settle();
 
   expect(selected).toEqual([]);
+});
+
+const DELETED = {
+  documentId: "note-1",
+  purgedAt: "2026-12-19T00:00:00.000Z",
+  reclaimedBlobStorageKeys: [],
+};
+
+/** What the Explorer does, in order, when Delete Forever ends with `outcome`. */
+async function deleteForever(outcome: typeof DELETED | null) {
+  const steps: string[] = [];
+  const step = (name: string) => (detail?: unknown) => {
+    steps.push(detail === undefined ? name : `${name}: ${detail}`);
+  };
+  const { result } = renderHook(() =>
+    useExplorerDocumentTrashActions({
+      ...createHarness(),
+      beginSelectionFollowUp: () => step("select"),
+      bumpDocumentListRevision: step("read the list"),
+      moveDocument: async () => null,
+      onDocumentLinksChanged: step("links changed"),
+      purgeDocument: async () => outcome,
+      reportBackgroundError: step("report"),
+    }),
+  );
+  await act(() => result.current.purgeDocument("note", "viewer-trash"));
+  return steps;
+}
+
+test("a document that Delete Forever kept is reported, and its folder read again", async () => {
+  expect(await deleteForever(null)).toEqual([
+    "report: null",
+    "read the list",
+    "links changed: viewer-trash",
+    "report: Some items could not be permanently deleted.",
+  ]);
+});
+
+test("a document that Delete Forever deleted is not reported", async () => {
+  expect(await deleteForever(DELETED)).toEqual([
+    "report: null",
+    "read the list",
+    "links changed: viewer-trash",
+    "select: viewer-trash",
+  ]);
 });

@@ -162,6 +162,8 @@ pub mod projections_wire;
 pub mod purge;
 /// Checks that a document is still where the user chose to delete it.
 pub mod purge_placement;
+/// What a confirmed permanent deletion covers, across all of its runs.
+pub mod purge_selection;
 /// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
 pub mod realtime;
 mod realtime_hints;

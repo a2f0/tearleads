@@ -24,11 +24,13 @@ use tearleads_engine::sync::document_write::random_uuid_v4;
 use crate::commands::{opt_bool, opt_str, req_str};
 #[cfg(test)]
 use crate::commands_container_delete_purge::{
-    DeleteContainerOutcome, PurgeContainerOutcome, cmd_purge_document, delete_container_core,
+    DeleteContainerOutcome, PurgeContainerOutcome, delete_container_core,
     purge_or_empty_trash_core, remote_mode_status_json,
 };
 #[cfg(test)]
 use crate::commands_doc_relink_restore::{cmd_relink_document, cmd_restore_document_content};
+#[cfg(test)]
+use crate::commands_document_purge::cmd_purge_document;
 use crate::commands_documents::derive_record_peer_id;
 #[cfg(test)]
 use crate::commands_projection::encode_projection_container_node;
@@ -448,8 +450,10 @@ fn run_purge_or_empty_trash_json<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     root_id: &str,
     keep_root: bool,
+    params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    match purge_or_empty_trash_core(host, state, root_id, keep_root)? {
+    let continuation = opt_str(params, "continuation")?;
+    match purge_or_empty_trash_core(host, state, root_id, keep_root, continuation)? {
         PurgeContainerOutcome::Local(out) => Ok(json!({
             "mode": "local",
             "rootContainerId": out.root_container_id,
@@ -470,7 +474,7 @@ fn cmd_purge_container<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    run_purge_or_empty_trash_json(host, state, req_str(params, "containerId")?, false)
+    run_purge_or_empty_trash_json(host, state, req_str(params, "containerId")?, false, params)
 }
 
 #[cfg(test)]
@@ -480,5 +484,11 @@ fn cmd_empty_trash<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    run_purge_or_empty_trash_json(host, state, req_str(params, "trashContainerId")?, true)
+    run_purge_or_empty_trash_json(
+        host,
+        state,
+        req_str(params, "trashContainerId")?,
+        true,
+        params,
+    )
 }

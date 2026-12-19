@@ -1,0 +1,132 @@
+import { expect, test } from "bun:test";
+import type { EngineClient, EngineClientCommand } from "../../engine";
+import type {
+  PurgeOptions,
+  PurgeProgress,
+} from "../../stores/container-contents/types";
+import { fakeWorkflowEngine } from "../engineWorkflowFake.testFixtures";
+import { runEngineContainerPurge } from "./engineContainerPurge";
+
+type RunEnd = Readonly<Record<string, unknown>>;
+
+/** A run that purged `purged` documents and kept `kept`, with `left` to go. */
+function ran(purged: number, kept: number, left: number): RunEnd {
+  return {
+    data: {
+      continuation: left > 0 ? `${left} left` : null,
+      deletedContainerIds: [],
+      keptContainerIds: [],
+      keptDocumentCount: kept,
+      notReachedCount: left,
+      purgedDocumentCount: purged,
+      unlinkedDocumentCount: 0,
+    },
+    ok: true,
+  };
+}
+
+/** An engine whose runs end one after the other as `ends` says. */
+function engineWith(ends: readonly RunEnd[]) {
+  const fake = fakeWorkflowEngine({
+    describe: (active) => ({
+      canStartExclusive: active.size === 0,
+      canStartForegroundConcurrent: true,
+    }),
+  });
+  const pending = [...ends];
+  const continuations: (string | undefined)[] = [];
+  const steps: string[] = [];
+  const client: EngineClient = {
+    ...fake.client,
+    async dispatch(command: EngineClientCommand) {
+      const response = await fake.client.dispatch(command);
+      if (command.method === "emptyTrash") {
+        continuations.push(command.continuation);
+        steps.push("run");
+        const end = pending.shift();
+        if (!end) throw new Error("started a run that nothing was left for");
+        queueMicrotask(() =>
+          fake.end("emptyTrash", { kind: "containerDeletePurge", ...end }),
+        );
+      }
+      return response;
+    },
+  };
+  const progress: PurgeProgress[] = [];
+  const empty = (options?: PurgeOptions) =>
+    runEngineContainerPurge(
+      {
+        client,
+        refreshLocalContainers: async () => {
+          steps.push("refresh");
+        },
+      },
+      { method: "emptyTrash", trashContainerId: "trash" },
+      {
+        onProgress: (next) => {
+          progress.push(next);
+        },
+        ...options,
+      },
+    );
+  return { continuations, empty, progress, steps };
+}
+
+test("one deletion goes on until nothing is left", async () => {
+  const engine = engineWith([ran(28, 0, 42), ran(28, 0, 14), ran(14, 0, 0)]);
+  expect(await engine.empty()).toBe(true);
+  expect(engine.continuations).toEqual([undefined, "42 left", "14 left"]);
+  // What a run deleted is gone from the screen before the next one starts.
+  expect(engine.steps).toEqual([
+    "run",
+    "refresh",
+    "run",
+    "refresh",
+    "run",
+    "refresh",
+  ]);
+  expect(engine.progress).toEqual([
+    { completedCount: 28, failedCount: 0, totalCount: 70 },
+    { completedCount: 56, failedCount: 0, totalCount: 70 },
+    { completedCount: 70, failedCount: 0, totalCount: 70 },
+  ]);
+});
+
+test("something kept by an early run is still reported at the end", async () => {
+  // The first run deletes nothing, which does not stop the deletion.
+  const engine = engineWith([ran(0, 28, 10), ran(10, 0, 0)]);
+  expect(await engine.empty()).toBe(false);
+  expect(engine.continuations).toEqual([undefined, "10 left"]);
+  expect(engine.progress.at(-1)).toEqual({
+    completedCount: 10,
+    failedCount: 28,
+    totalCount: 38,
+  });
+});
+
+test("a deletion that gets no further ends", async () => {
+  const engine = engineWith([ran(0, 0, 10), ran(0, 0, 10)]);
+  expect(await engine.empty()).toBe(false);
+  expect(engine.continuations).toHaveLength(2);
+});
+
+test("a stopped deletion finishes its run and starts no other", async () => {
+  const engine = engineWith([ran(28, 0, 2)]);
+  const stop = new AbortController();
+  stop.abort();
+  expect(await engine.empty({ signal: stop.signal })).toBe(false);
+  // The progress lets the Explorer say how much is gone.
+  expect(engine.steps).toEqual(["run", "refresh"]);
+  expect(engine.progress).toEqual([
+    { completedCount: 28, failedCount: 0, totalCount: 30 },
+  ]);
+});
+
+test("a run that fails ends the deletion after what was done is shown", async () => {
+  const engine = engineWith([
+    ran(28, 0, 2),
+    { error: "lost", errorCode: "network_error", ok: false },
+  ]);
+  await expect(engine.empty()).rejects.toThrow();
+  expect(engine.steps).toEqual(["run", "refresh", "run"]);
+});

@@ -55,10 +55,17 @@ pub(crate) struct PurgeMock<'a> {
     pub(crate) doc_only: &'a str,
     pub(crate) shared_proj: &'a Value,
     pub(crate) only_proj: &'a Value,
+    /// The answers for further documents, by id.
+    pub(crate) others: &'a Value,
     pub(crate) child_ctr_batch: &'a Value,
     pub(crate) trash_ctr_batch: &'a Value,
     pub(crate) fail_delete_contains: Option<&'a str>,
     pub(crate) gone_delete_contains: Option<&'a str>,
+}
+
+fn other_in<'a>(mock: &PurgeMock<'a>, text: &str) -> Option<(&'a str, &'a Value)> {
+    let mut others = mock.others.as_object()?.iter();
+    others.find_map(|(id, answer)| text.contains(id).then_some((id.as_str(), answer)))
 }
 
 pub(crate) fn drive_purge_tape(
@@ -77,7 +84,9 @@ pub(crate) fn drive_purge_tape(
         };
         if method == "POST" && url.contains("/documents/writer-projections/query") {
             let body = decode_send_http_body(&cur);
-            let proj = if body.to_string().contains(mock.doc_shared) {
+            let proj = if let Some((_, other)) = other_in(mock, &body.to_string()) {
+                other
+            } else if body.to_string().contains(mock.doc_shared) {
                 mock.shared_proj
             } else {
                 mock.only_proj
@@ -100,9 +109,11 @@ pub(crate) fn drive_purge_tape(
         } else if method == "POST" && url.contains("/purge") {
             mutating_order.push(format!("PURGE:{url}"));
             let req_body = decode_send_http_body(&cur);
+            let (document_id, proj) =
+                other_in(mock, &url).unwrap_or((mock.doc_only, mock.only_proj));
             let batch = decode_document_writer_projections_batch(
-                mock.only_proj,
-                &[mock.doc_only.to_owned()],
+                proj,
+                &[document_id.to_owned()],
                 &HeldProjectionCitations::default(),
             )
             .unwrap();
@@ -113,12 +124,14 @@ pub(crate) fn drive_purge_tape(
                 panic!("missing decoded projection");
             };
             let proof = json!({
-                "documentId": mock.doc_only, "purgedAt": "2026-04-07T00:05:00.000Z",
+                "documentId": document_id, "purgedAt": "2026-04-07T00:05:00.000Z",
                 "purgeEvent": { "event": req_body["event"], "body": req_body["body"] },
                 "documentManifest": dec["documentManifest"],
             });
             cur = deliver_http_json(host, state, req_id, 200, &proof);
-            let _ = mock.proof.replace(Some(proof));
+            if document_id == mock.doc_only {
+                let _ = mock.proof.replace(Some(proof));
+            }
         } else if method == "GET" && url.contains("/purge") {
             cur = match mock.proof.borrow().as_ref() {
                 Some(proof) => deliver_http_json(host, state, req_id, 200, proof),
@@ -219,7 +232,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         &host,
         ORG_ID,
         [ROOT_ID, trash_id, parent_f, child_f, keep_f],
-        (doc_shared, doc_only),
+        (doc_shared, doc_only, &[]),
         Some(&derive_organization_trash_system_slot(ORG_ID)),
         &actor,
     );
@@ -242,6 +255,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
             doc_only,
             shared_proj: &projs.shared_proj,
             only_proj: &projs.only_proj,
+            others: &Value::Null,
             child_ctr_batch: &projs.child_ctr_batch,
             trash_ctr_batch: &projs.trash_ctr_batch,
             fail_delete_contains: Some(parent_f),
@@ -272,6 +286,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         doc_only,
         shared_proj: &projs.shared_after,
         only_proj: &gone_only,
+        others: &Value::Null,
         child_ctr_batch: &projs.child_ctr_batch,
         trash_ctr_batch: &projs.trash_ctr_batch,
         fail_delete_contains: None,
