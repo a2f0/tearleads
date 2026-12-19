@@ -165,20 +165,21 @@ fn what_this_device_takes_out_while_its_folder_is_checked_is_kept() {
     assert_eq!(data["keptContainerIds"], json!([CHILD, PARENT]));
 }
 
-#[test]
-fn a_document_in_two_selected_folders_stays_in_the_one_restored_during_its_unlink() {
+/// Empties a Trash with `SHARED` in two of its folders, `CHILD` and `KEEP`, while
+/// the user restores `restored` when the server is asked at `path`.
+fn empty_two_folders(restored: (&str, &str), path: &str) -> (NativeCallbackHost, Value, usize) {
     let (host, mut state, actor) = engine_with_trash_tree();
     add_home(&host, &mut state);
     upsert_synced_ctr(&host, &mut state, KEEP, Some(TRASH), "Keep", None);
     let slot = derive_organization_trash_system_slot(ORG_ID);
-    let path = [ROOT_ID, TRASH, PARENT, CHILD, KEEP];
+    let folders = [ROOT_ID, TRASH, PARENT, CHILD, KEEP];
     let documents = (SHARED, ONLY, &[][..]);
     let signed = (Some(slot.as_str()), true);
-    let projs = build_trash_purge_projections(&host, ORG_ID, path, documents, signed, &actor);
+    let projs = build_trash_purge_projections(&host, ORG_ID, folders, documents, signed, &actor);
     let proof = RefCell::new(None);
     let restore: &Meanwhile<'_> = &|host, state, url| {
-        if url.contains("/unlink") {
-            upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
+        if url.contains(SHARED) && url.contains(path) {
+            upsert_synced_ctr(host, state, restored.0, Some(HOME), restored.1, None);
         }
     };
     let mock = PurgeMock {
@@ -189,10 +190,37 @@ fn a_document_in_two_selected_folders_stays_in_the_one_restored_during_its_unlin
     let input = json!({ "trashContainerId": TRASH });
     let (result, ops) = run_purge(&host, &mut state, "emptyTrash", &input, &mock);
     assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
-    let asked: Vec<_> = ops.iter().filter(|op| op.contains(SHARED)).collect();
-    assert_eq!(asked.len(), 1, "{ops:?}");
-    assert_eq!(result["data"]["unlinkedDocumentCount"], 1);
+    let asked = ops.iter().filter(|op| op.contains(SHARED)).count();
+    (host, result["data"].clone(), asked)
+}
+
+#[test]
+fn a_document_in_two_selected_folders_stays_in_the_one_restored_during_its_unlink() {
+    let (host, data, asked) = empty_two_folders((PARENT, "Parent"), "/unlink");
+    assert_eq!(asked, 1);
+    assert_eq!(data["unlinkedDocumentCount"], 1);
     assert_eq!(shown_folder(&host, "l-shared").as_deref(), Some(CHILD));
+}
+
+#[test]
+fn a_document_is_not_taken_out_of_a_folder_restored_before_the_unlink_is_sent() {
+    // It would be taken out of KEEP first, and then purged from CHILD.
+    let (host, data, asked) = empty_two_folders((KEEP, "Keep"), "/attachments");
+    assert_eq!(asked, 1);
+    assert_eq!(data["unlinkedDocumentCount"], 1);
+    assert_eq!(shown_folder(&host, "l-shared").as_deref(), Some(KEEP));
+    assert_eq!(data["deletedContainerIds"], json!([CHILD, PARENT]));
+}
+
+#[test]
+fn a_checked_folder_that_is_gone_here_later_does_not_end_the_run() {
+    let mut trash = LargeTrash::with(0, 1);
+    save_in(&trash.host, &mut trash.state, CHILD, "a-unsent", None);
+    let (data, _) = run_with_an_edit(&mut trash, "/purge", |host, _| {
+        delete_containers_cascade(&mut HostStoragePort::new(host), &[CHILD]).unwrap();
+    });
+    assert_eq!(data["keptDocumentCount"], 0);
+    assert_eq!(data["keptContainerIds"], json!([]));
 }
 
 #[test]

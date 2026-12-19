@@ -354,7 +354,7 @@ pub fn mutate_document_link_set<'w, S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     document_id: &str,
     target_container_id: &str,
-    change: impl Into<DocumentLinkSetChange<'w>>,
+    change: impl Into<DocumentLinkSetChange<'w, S>>,
     now_iso: &str,
 ) -> Result<DocumentLinkSetOutcome, SyncError>
 where
@@ -384,7 +384,7 @@ where
             now_iso,
         )?;
         let parsed = parse_doc_link_state(&doc_proj)?;
-        if !change.is_wanted_for(&doc_proj)? {
+        if !change.is_wanted_for(storage, client.requests_sent(), &doc_proj)? {
             return Ok(unchanged_link_set(document_id, &parsed));
         }
         if let Some(idempotent) = check_idempotent_link_set(
@@ -421,6 +421,10 @@ where
             attempt > 1,
             now_iso,
         )?;
+        // Signing took reads, and the user goes on working meanwhile.
+        if !change.is_wanted_for(storage, client.requests_sent(), &doc_proj)? {
+            return Ok(unchanged_link_set(document_id, &parsed));
+        }
         match client.post_json(&path, Some(&sub.req_body), true) {
             Ok(_) => {
                 return commit_link_set_success(exec, storage, document_id, sub, now_iso);

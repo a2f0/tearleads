@@ -27,16 +27,17 @@ use super::http::SyncHttpClient;
 use super::mutations::author::ContainerMutationAuthor;
 use super::mutations::wraps::unwrap_container_kek_path_for_mutation;
 
-/// Whether a change is still called for by a verified head.
-type StillWanted<'a> = &'a dyn Fn(&Value) -> Result<bool, SyncError>;
+/// Whether a change is still called for by this device's rows, once so many
+/// requests were sent, and by a verified head.
+type StillWanted<'a, S> = &'a dyn Fn(&mut S, usize, &Value) -> Result<bool, SyncError>;
 
 /// A link change, with the condition that it is signed on.
-pub struct DocumentLinkSetChange<'a> {
+pub struct DocumentLinkSetChange<'a, S: ?Sized> {
     pub(super) op: DocumentLinkSetOp,
-    still_wanted: Option<StillWanted<'a>>,
+    still_wanted: Option<StillWanted<'a, S>>,
 }
 
-impl fmt::Debug for DocumentLinkSetChange<'_> {
+impl<S: ?Sized> fmt::Debug for DocumentLinkSetChange<'_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DocumentLinkSetChange")
             .field("op", &self.op)
@@ -44,13 +45,19 @@ impl fmt::Debug for DocumentLinkSetChange<'_> {
     }
 }
 
-impl DocumentLinkSetChange<'_> {
-    pub(super) fn is_wanted_for(&self, head: &Value) -> Result<bool, SyncError> {
-        self.still_wanted.map_or(Ok(true), |wanted| wanted(head))
+impl<S: ?Sized> DocumentLinkSetChange<'_, S> {
+    pub(super) fn is_wanted_for(
+        &self,
+        storage: &mut S,
+        requests: usize,
+        head: &Value,
+    ) -> Result<bool, SyncError> {
+        self.still_wanted
+            .map_or(Ok(true), |wanted| wanted(storage, requests, head))
     }
 }
 
-impl From<DocumentLinkSetOp> for DocumentLinkSetChange<'_> {
+impl<S: ?Sized> From<DocumentLinkSetOp> for DocumentLinkSetChange<'_, S> {
     fn from(op: DocumentLinkSetOp) -> Self {
         Self {
             op,
@@ -60,9 +67,13 @@ impl From<DocumentLinkSetOp> for DocumentLinkSetChange<'_> {
 }
 
 impl DocumentLinkSetOp {
-    /// Signs the change only for a head that `still_wanted` holds for. A refused
-    /// attempt is followed by one for a newer head.
-    pub(super) fn only_if(self, still_wanted: StillWanted<'_>) -> DocumentLinkSetChange<'_> {
+    /// Sends the change only for a head that `still_wanted` holds for, also after
+    /// the reads that signing it takes. A refused attempt is followed by one for a
+    /// newer head.
+    pub(super) fn only_if<S: ?Sized>(
+        self,
+        still_wanted: StillWanted<'_, S>,
+    ) -> DocumentLinkSetChange<'_, S> {
         DocumentLinkSetChange {
             op: self,
             still_wanted: Some(still_wanted),

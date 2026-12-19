@@ -21,6 +21,7 @@ use super::http::SyncHttpClient;
 use super::mutations::{is_trash_container, is_trash_slot};
 use super::projections_citations::HeldProjectionCitations;
 use super::purge::CommittedDocumentPurge;
+use super::purge_run::ShownFolder;
 use super::step_doc_purge::RecoverDocumentPurgeStep;
 use super::step_http::run_step_machine_blocking;
 use super::step_projection_checkpoints::record_keying_security_incident;
@@ -213,6 +214,7 @@ impl ExpectedPurgePlacement {
     /// Whether `folder` is still in the selection by its own signed path. This
     /// decides for what has no signed links: a document that was never sent. A
     /// selected folder that was never sent has no signed path and is in its place.
+    /// `shown` is how this device showed the folder.
     pub(super) fn holds_folder<S, H, K>(
         &self,
         exec: &mut DefaultSyncLaneExecutor,
@@ -220,6 +222,7 @@ impl ExpectedPurgePlacement {
         client: &mut SyncHttpClient<'_, H, K>,
         held: &mut HeldProjectionCitations,
         folder: &str,
+        shown: Option<ShownFolder>,
         now_iso: &str,
     ) -> Result<bool, SyncError>
     where
@@ -227,10 +230,10 @@ impl ExpectedPurgePlacement {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
-        let Some(container) = get_container(storage, folder)? else {
+        let Some(shown) = shown else {
             return Ok(false);
         };
-        if container.server_created_at.is_none() {
+        if !shown.is_sent {
             return Ok(self.root.as_ref().is_some_and(|(root, _)| root == folder));
         }
         let current =
@@ -246,6 +249,7 @@ impl ExpectedPurgePlacement {
         storage: &mut S,
         client: &mut SyncHttpClient<'_, H, K>,
         held: &mut HeldProjectionCitations,
+        shown_root: Option<ShownFolder>,
         now_iso: &str,
     ) -> Result<bool, SyncError>
     where
@@ -263,7 +267,7 @@ impl ExpectedPurgePlacement {
         {
             return Ok(self.holds_projection(known));
         }
-        self.holds_folder(exec, storage, client, held, root, now_iso)
+        self.holds_folder(exec, storage, client, held, root, shown_root, now_iso)
     }
 
     fn holds_projection(&self, container_projection: &Value) -> bool {

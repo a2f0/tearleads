@@ -178,7 +178,7 @@ fn a_refused_link_change_is_signed_again_only_if_it_is_still_wanted() {
             &mut HeldProjectionCitations::default(),
             &id,
             "ctr-other",
-            DocumentLinkSetOp::Link.only_if(&|_| Ok(wanted_again || !refused.get())),
+            DocumentLinkSetOp::Link.only_if(&|_, _, _| Ok(wanted_again || !refused.get())),
             NOW,
         );
         assert_eq!(outcome.unwrap().mutated, wanted_again);

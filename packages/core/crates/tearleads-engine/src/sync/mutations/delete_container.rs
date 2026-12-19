@@ -134,8 +134,14 @@ where
                 held,
                 document_id,
                 &folder,
-                DocumentLinkSetOp::Unlink
-                    .only_if(&|head| Ok(next_unlink(&shown, head)?.as_ref() == Some(&folder))),
+                DocumentLinkSetOp::Unlink.only_if(&|storage: &mut S, requests, head: &Value| {
+                    let shown = run.document_at(storage, requests, local_id)?;
+                    let next = match shown.filter(|shown| !shown.is_taken_out) {
+                        Some(shown) => next_unlink(&shown, head)?,
+                        None => None,
+                    };
+                    Ok(next.as_ref() == Some(&folder))
+                }),
                 now_iso,
             ) {
                 // The folder is gone, so the head that names it must be old.
@@ -266,9 +272,10 @@ where
     let in_place = if let Some(known) = signed_places.get(&folder) {
         *known
     } else {
+        let place = run.folder_at(storage, client.requests_sent(), &folder)?;
         let holds = shown
             .expected
-            .holds_folder(exec, storage, client, held, &folder, now_iso);
+            .holds_folder(exec, storage, client, held, &folder, place, now_iso);
         let known = false_if_out_of_reach(holds)?;
         let _ = signed_places.insert(folder, known);
         known
@@ -401,8 +408,9 @@ where
         };
         if shown.is_deletable && !signed_places.contains_key(root_id) {
             let expected = &selection.expected;
+            let place = run.folder_at(storage, client.requests_sent(), root_id)?;
             let known = false_if_out_of_reach(
-                expected.root_is_in_signed_trash(exec, storage, client, held, now_iso),
+                expected.root_is_in_signed_trash(exec, storage, client, held, place, now_iso),
             )?;
             let _ = signed_places.insert(root_id.clone(), known);
             let Some(now) = run.folder_at(storage, client.requests_sent(), folder)? else {
