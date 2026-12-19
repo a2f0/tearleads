@@ -35,15 +35,16 @@ const MAX_DELIVERIES: usize = 10_000;
 /// Devices of one user, the server they sync with, and the folders it holds.
 pub struct AppWorld {
     server: Arc<Mutex<SimServer>>,
-    /// Only [`Self::settle`] moves it.
+    /// Only deliveries and timed waits move it.
     clock: SimClock,
     devices: Vec<AppDevice>,
     folders: Vec<SeededContainer>,
+    user: AppUser,
     author: ContainerMutationAuthor,
     reader: UserEncryptionTarget,
     rng: SimRng,
     /// Dropped last, because it deletes the devices' databases.
-    _directory: TempSimDir,
+    directory: TempSimDir,
 }
 
 impl std::fmt::Debug for AppWorld {
@@ -76,17 +77,14 @@ impl AppWorld {
             &user.root_keys.signing_public_key,
             &user.root_keys.recovery_public_key,
         );
-        let mut devices = Vec::new();
-        for name in device_names {
-            devices.push(AppDevice::install(
-                name,
-                &user,
-                &server,
-                &clock,
-                rng.fork(),
-                directory.path().join(format!("{name}.db")),
-            )?);
-        }
+        let install = |name: &&str| {
+            let database = directory.path().join(format!("{name}.db"));
+            AppDevice::install(name, &user, &server, &clock, rng.fork(), database)
+        };
+        let mut devices = device_names
+            .iter()
+            .map(install)
+            .collect::<Result<Vec<_>, _>>()?;
         let first = devices
             .first_mut()
             .ok_or_else(|| SimError::Internal("a world needs a device".to_owned()))?;
@@ -96,13 +94,37 @@ impl AppWorld {
             clock,
             devices,
             folders: Vec::new(),
+            user,
             author,
             reader,
             rng,
-            _directory: directory,
+            directory,
         };
         world.publish_folder(None, "Home")?;
         Ok(world)
+    }
+
+    /// Installs the app on one more device and restores the user's identity
+    /// there from the root keys, which is what a recovery key holds. Like any
+    /// device it syncs only after [`AppDevice::start_sync`].
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if there is a device of that name, or if the database
+    /// or the enrollment fails. Its database then stays, so a second try needs
+    /// another name.
+    pub fn recover_device(&mut self, name: &str) -> Result<(), SimError> {
+        if self.device(name).is_ok() {
+            return Err(SimError::Internal(format!("{name} exists already")));
+        }
+        self.devices.push(AppDevice::install(
+            name,
+            &self.user,
+            &self.server,
+            &self.clock,
+            self.rng.fork(),
+            self.directory.path().join(format!("{name}.db")),
+        )?);
+        Ok(())
     }
 
     /// Publishes a folder in the root folder and returns its ID.
@@ -281,20 +303,44 @@ impl AppWorld {
     /// Returns [`SimError`] if a device fails or the world never goes quiet.
     pub fn settle(&mut self) -> Result<(), SimError> {
         let deadline = self.clock.cluster_ms().saturating_add(SETTLE_HORIZON_MS);
+        self.deliver_until(deadline, |_| Ok(false)).map(|_| ())
+    }
+
+    /// Delivers until `is_done`, and for `limit_ms` at most, as code that waits
+    /// with a timeout does.
+    pub(crate) fn wait_until(
+        &mut self,
+        limit_ms: u64,
+        mut is_done: impl FnMut(&mut Self) -> Result<bool, SimError>,
+    ) -> Result<(), SimError> {
+        let deadline = self.clock.cluster_ms().saturating_add(limit_ms);
+        let is_over = self.deliver_until(deadline, |world| {
+            Ok(is_done(world)? || world.clock.cluster_ms() >= deadline)
+        })?;
+        if !is_over {
+            self.clock
+                .advance(deadline.saturating_sub(self.clock.cluster_ms()));
+        }
+        Ok(())
+    }
+
+    /// Delivers until `is_done`, or until nothing is on its way and no timer is
+    /// due by `deadline`. Reports whether it is done.
+    fn deliver_until(
+        &mut self,
+        deadline: u64,
+        mut is_done: impl FnMut(&mut Self) -> Result<bool, SimError>,
+    ) -> Result<bool, SimError> {
         for _ in 0..MAX_DELIVERIES {
-            let mut delivered = false;
-            for device in &mut self.devices {
-                if device.deliver_next()? {
-                    delivered = true;
-                    self.clock.advance(1);
-                }
+            if is_done(self)? {
+                return Ok(true);
             }
-            if delivered {
+            if self.deliver_round()? {
                 continue;
             }
             let due = self.devices.iter().filter_map(AppDevice::next_timer_due);
             let Some(due) = due.min().filter(|due| *due <= deadline) else {
-                return Ok(());
+                return Ok(false);
             };
             self.clock
                 .advance(due.saturating_sub(self.clock.cluster_ms()));
@@ -302,6 +348,19 @@ impl AppWorld {
         Err(SimError::Internal(format!(
             "the world was not quiet after {MAX_DELIVERIES} rounds"
         )))
+    }
+
+    /// Delivers at most one thing to each device, and reports whether there was
+    /// any.
+    fn deliver_round(&mut self) -> Result<bool, SimError> {
+        let mut delivered = false;
+        for device in &mut self.devices {
+            if device.deliver_next()? {
+                delivered = true;
+                self.clock.advance(1);
+            }
+        }
+        Ok(delivered)
     }
 
     /// Marks the request log, for [`Self::check_requests`].

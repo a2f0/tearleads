@@ -70,6 +70,8 @@ pub(crate) fn handle_bind(
         .entry(doc_id.to_owned())
         .or_default()
         .insert(binding.slot_id.clone(), binding);
+    // A bind adds no update, so its hint names none.
+    srv.hint_document_update(doc_id, &[], device_id);
     json_response(201, &ack_json)
 }
 

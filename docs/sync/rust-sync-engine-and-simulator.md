@@ -150,6 +150,14 @@ let session = world.device("phone")?.slice(pb::DocumentSessionSliceParams {
 })?;
 ```
 
+`AppWorld::recover_device` adds a device later: it enrolls from the user's root
+keys, which is what a recovery key restores, and reads what the others wrote
+once `AppDevice::start_sync` runs. `AppDevice::attach_file` attaches a file as the
+app does, the bytes first and then the edit that names them, and `read_file`
+returns the bytes a device holds.
+`AppWorld::refresh` sends the commands of Explorer's Refresh button, each at the
+point where the app sends it, and settles.
+
 `AppDevice::slice` reads any of the ten slices through
 `EngineSliceService/GetSliceSnapshot` and returns the decoded state with its
 revision. `settle` delivers everything on its way in a fixed order on the
@@ -171,8 +179,9 @@ share:
   checked: not access, not signatures, not write headers. Sessions are opened
   without the sign-in exchange and never expire. Only a refusal by the device
   means anything here.
-- **Hints.** Only `document_update_created` is sent. A new folder, a move, or a
-  membership change reaches a device when it lists, not live.
+- **Hints.** Only `document_update_created` is sent, for an update and for a
+  file bound to a document. A folder or note that `AppWorld` adds, a move, a
+  detached file, or a membership change reaches a device when it lists, not live.
 - **Pull pages.** A page ends at 64 updates, never at a byte limit, and starts
   after `processedThroughUpdateId` without looking at version vectors.
 - **Projections.** Every manifest bundle is served in full, even one that the

@@ -193,12 +193,14 @@ impl SimServer {
                 .filter(|id| self.is_covered(id, &session.declared_containers))
                 .collect();
             if !container_ids.is_empty() {
-                let hint = json!({
+                let mut hint = json!({
                     "type": "document_update_created",
                     "containerIds": container_ids,
                     "documentId": document_id,
-                    "updateIds": update_ids,
                 });
+                if let Some(fields) = hint.as_object_mut().filter(|_| !update_ids.is_empty()) {
+                    fields.insert("updateIds".to_owned(), json!(update_ids));
+                }
                 hints.push((device_id.clone(), hint.to_string()));
             }
         }

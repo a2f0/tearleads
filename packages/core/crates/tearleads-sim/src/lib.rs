@@ -10,6 +10,10 @@ mod adversarial_tests;
 #[cfg(test)]
 mod app_device_tests;
 #[cfg(test)]
+mod app_recovery_tests;
+#[cfg(test)]
+mod app_refresh_tests;
+#[cfg(test)]
 mod app_scenario_fixture;
 #[cfg(test)]
 mod app_scenario_tests;
@@ -28,6 +32,7 @@ pub mod app_device;
 mod app_edits;
 mod app_host;
 mod app_network;
+mod app_refresh;
 mod app_rpc;
 mod app_seed;
 mod app_seed_document;
