@@ -126,6 +126,8 @@ fn expect_recovered_edits(
     let note = app.note.clone();
     let (first, edits) = texts.split_first().expect("a first text");
     app.device(LAPTOP).write_text(&note, first)?;
+    // The phone recovers what the server already has.
+    app.world.settle()?;
     app.world.recover_device(PHONE)?;
     app.device(PHONE).start_sync()?;
     app.world.settle()?;
