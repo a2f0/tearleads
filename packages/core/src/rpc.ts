@@ -77,7 +77,7 @@ export function detachBytesFields(value: unknown): void {
   }
 }
 
-function unwrapRpcResponsePayload(
+export function unwrapRpcResponsePayload(
   method: string,
   responseBytes: Uint8Array,
 ): Uint8Array {

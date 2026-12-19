@@ -291,7 +291,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
     }
   });
 
-  test("rejects forged cross-tab lifecycle commands, fans out push events, and handles deleteDatabase", async () => {
+  test("rejects forged cross-tab lifecycle and worker-only commands, fans out push events, and handles deleteDatabase", async () => {
     const wasmModule = await WebAssembly.compile(
       new Uint8Array(await readFile(ENGINE_WASM_PATH)),
     );
@@ -366,6 +366,9 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
         { method: "delete" },
         { method: "close" },
         { method: "open", options: openOptions },
+        // Frames and the sync kick exist only between a leader and its worker.
+        { bytes: new Uint8Array([0x0a, 1, 0x41]), method: "rawProto" },
+        { method: "syncKick" },
       ]) {
         attacker.postMessage({
           command: forged as unknown as Parameters<typeof tabA.execute>[0],

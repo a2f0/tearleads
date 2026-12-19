@@ -1,8 +1,11 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { create, toBinary } from "@bufbuild/protobuf";
+import { mapSliceRevisionsResponse } from "./engineProtoSliceMappers";
+import { listSliceRevisionsOverWire } from "./engineSliceRevisionsWire";
 import {
   type CoreAsyncTransport,
+  createEngineProtoClients,
   createEngineWasmHost,
   createEngineWasmWorkerHost,
   readRpcResponseSyncStatus,
@@ -18,6 +21,7 @@ import {
 } from "./generated/tearleads/core/v1/rpc_pb";
 import { PurgeContainerResponseSchema } from "./generated/tearleads/engine/v1/containers_pb";
 import { RemoteAuthWorkflowResponseSchema } from "./generated/tearleads/engine/v1/remote_pb";
+import { createEngineSliceServiceClient } from "./generated/tearleads/engine/v1/slices_client";
 import {
   SyncStepRequestSchema,
   SyncStepResponseSchema,
@@ -153,6 +157,89 @@ describe("createEngineWasmWorkerHost", () => {
       full.close();
     }
     expect(worker.host.state.status).toBe("disposed");
+  });
+});
+
+/** `ListSliceRevisionsResponse` holding one `{ slice, revision }` entry. */
+function revisionEntry(slice: string, revision: number): Uint8Array {
+  const name = [...new TextEncoder().encode(slice)];
+  const entry = [0x0a, name.length, ...name, 0x10, revision];
+  return new Uint8Array([0x0a, entry.length, ...entry]);
+}
+
+describe("listSliceRevisionsOverWire", () => {
+  test("reads what the generated client reads, after writes moved the revisions", async () => {
+    const { full, worker } = await openHosts();
+    try {
+      const transport = {
+        coreVersion: () => "",
+        dispatch: (bytes: Uint8Array) => worker.host.callRawProto(bytes),
+      };
+      const viaGeneratedClient = () =>
+        mapSliceRevisionsResponse(
+          createEngineSliceServiceClient(transport).listSliceRevisions({}),
+        );
+      const before = listSliceRevisionsOverWire(transport);
+      expect(before).toEqual(viaGeneratedClient());
+      expect(before.length).toBeGreaterThan(0);
+
+      const clients = createEngineProtoClients(transport);
+      clients.system.migrateSchema({});
+      clients.containers.upsertContainer({
+        displayName: "Revisions",
+        id: "ctr-revisions",
+        organizationId: "org-revisions",
+      });
+      const after = listSliceRevisionsOverWire(transport);
+      expect(after).toEqual(viaGeneratedClient());
+      expect(after).toEqual(worker.host.listSliceRevisions());
+      expect(after).not.toEqual(before);
+    } finally {
+      worker.close();
+      full.close();
+    }
+  });
+
+  test("zeroes both frames, and throws the engine's error", () => {
+    let request: Uint8Array | undefined;
+    const response = rpcPayload(revisionEntry("runtime", 7));
+    expect(
+      listSliceRevisionsOverWire({
+        coreVersion: () => "",
+        dispatch(bytes) {
+          request = bytes;
+          return response;
+        },
+      }),
+    ).toEqual([{ revision: 7, slice: "runtime" }]);
+    expect(request?.every((byte) => byte === 0)).toBe(true);
+    expect(response.every((byte) => byte === 0)).toBe(true);
+
+    const refused = toBinary(
+      RpcResponseSchema,
+      create(RpcResponseSchema, {
+        result: {
+          case: "error",
+          value: { code: ErrorCode.INTERNAL, message: "no revisions" },
+        },
+      }),
+    );
+    expect(() =>
+      listSliceRevisionsOverWire({
+        coreVersion: () => "",
+        dispatch: () => refused,
+      }),
+    ).toThrow("no revisions");
+  });
+
+  test("refuses a slice it does not know", () => {
+    const response = rpcPayload(revisionEntry("xyz", 1));
+    expect(() =>
+      listSliceRevisionsOverWire({
+        coreVersion: () => "",
+        dispatch: () => response,
+      }),
+    ).toThrow("Invalid engine slice id: xyz");
   });
 });
 
