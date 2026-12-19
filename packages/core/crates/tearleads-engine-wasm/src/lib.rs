@@ -66,6 +66,7 @@ mod commands_remote_org_policy_persist;
 mod commands_remote_org_remat;
 mod commands_remote_org_remat_plan;
 mod commands_remote_org_remat_targets;
+mod commands_remote_org_stored_key;
 mod commands_remote_recover_attachments;
 mod commands_remote_reset;
 mod commands_remote_root;
@@ -294,6 +295,8 @@ mod tests_remote_org_ops;
 mod tests_remote_org_proto;
 #[cfg(test)]
 mod tests_remote_org_proto_groups;
+#[cfg(test)]
+mod tests_remote_org_removed_device;
 #[cfg(test)]
 mod tests_remote_pairing_fixtures;
 #[cfg(test)]

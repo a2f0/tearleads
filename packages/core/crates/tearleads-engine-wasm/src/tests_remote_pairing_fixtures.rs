@@ -9,6 +9,7 @@ use tearleads_core::keying::{KeyingRefusal, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::sync::{artifact_from_json, hex_lower};
 
+use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
@@ -42,6 +43,9 @@ pub(crate) fn enroll_root(
     keys: &RootKeys,
 ) -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state) = setup_host(TEST_USER_ID, true);
+    // Every host counts up from the same number, and no two devices share a key.
+    let mut used = vec![0_u8; server.links.len() * 100_000];
+    host.fill_random(&mut used).unwrap();
     let _ = call_ok(
         &host,
         &mut state,
@@ -80,21 +84,33 @@ pub(crate) fn setup_host(
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    start_sync(&host, &mut state, user_id, "dev-test", authenticated);
+    (host, state)
+}
+
+/// Starts the sync engine as `device_id`.
+pub(crate) fn start_sync(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    user_id: &str,
+    device_id: &str,
+    authenticated: bool,
+) {
     let _ = call_ok(
-        &host,
-        &mut state,
+        host,
+        state,
         "syncInit",
         &json!({
             "apiOrigin": "https://api.tearleads.test",
             "userId": user_id,
-            "deviceId": "dev-test",
+            "deviceId": device_id,
             "runtimePeerSeed": "peer-seed-pair"
         }),
     );
     if authenticated {
         let _ = call_ok(
-            &host,
-            &mut state,
+            host,
+            state,
             "syncSetSession",
             &json!({
                 "userId": user_id,
@@ -104,14 +120,13 @@ pub(crate) fn setup_host(
             }),
         );
     }
-    (host, state)
 }
 
 #[derive(Default)]
 pub(crate) struct MockAuthServer {
     user_id: String,
-    links: Vec<Value>,
-    head: Option<Value>,
+    pub(crate) links: Vec<Value>,
+    pub(crate) head: Option<Value>,
     key_envelopes: Value,
     sealed_keyring: Value,
     pairing_seq: u32,
@@ -120,6 +135,10 @@ pub(crate) struct MockAuthServer {
     pending_pairing: Option<Value>,
     completed_pairing: Option<Value>,
     tok_seq: u32,
+    /// Bodies of `POST /organizations`.
+    pub(crate) created_organizations: Vec<Value>,
+    /// Sent in place of a device's key epochs.
+    pub(crate) key_answer: Option<(u16, Value)>,
 }
 
 impl MockAuthServer {
@@ -172,6 +191,9 @@ impl MockAuthServer {
             return Some((200, json!({ "head": self.head, "links": slice })));
         }
         if method == "GET" && url.ends_with("/auth/device-state/keys") {
+            if self.key_answer.is_some() {
+                return self.key_answer.clone();
+            }
             return Some((
                 200,
                 json!({
@@ -199,6 +221,22 @@ impl MockAuthServer {
             return Some((200, json!({ "head": head })));
         }
         None
+    }
+
+    /// Refuses an older user key, as the API does, and is down for any other. Unlike
+    /// the API, it does not ask first whether the device was removed.
+    fn create_organization(&mut self, body: &Value) -> (u16, Value) {
+        self.created_organizations.push(body.clone());
+        let newest = &self.links.last().unwrap()["state"]["keyEpoch"];
+        let envelopes = &body["initialAdminGroup"]["initialGroupPolicy"]["memberEnvelopes"];
+        if envelopes[0]["userKeyEpoch"].as_u64() == newest.as_u64() {
+            return (503, json!({ "error": "down" }));
+        }
+        let code = "user_key_epoch_stale";
+        (
+            409,
+            json!({ "code": code, "error": "stale user key epoch" }),
+        )
     }
 
     fn handle_pairing(&mut self, method: &str, url: &str, body: &Value) -> Option<(u16, Value)> {
@@ -250,6 +288,9 @@ impl MockAuthServer {
     }
 
     fn handle(&mut self, method: &str, url: &str, body: &Value) -> (u16, Value) {
+        if method == "POST" && url.ends_with("/organizations") {
+            return self.create_organization(body);
+        }
         self.handle_auth_and_chain(method, url, body)
             .or_else(|| self.handle_pairing(method, url, body))
             .unwrap_or_else(|| panic!("unexpected HTTP route: {method} {url}"))
