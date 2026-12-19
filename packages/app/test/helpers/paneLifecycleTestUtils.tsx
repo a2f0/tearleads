@@ -402,7 +402,7 @@ export async function unmountLifecyclePane(
 }
 
 /** The document syncs `sdk`'s session completed since request `start`. */
-export function lifecycleSyncRequestsBy(sdk: Tearleads, start: number) {
+function lifecycleSyncRequestsBy(sdk: Tearleads, start: number) {
   return listProxiedApiRequests()
     .slice(start)
     .filter(
