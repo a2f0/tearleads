@@ -21,6 +21,10 @@ pub(crate) const DOCUMENT_LISTING: &str = "POST /containers/documents/query";
 pub(crate) const FOLDER_PROJECTION: &str = "POST /containers/writer-projections/query";
 pub(crate) const DOCUMENT_PROJECTION: &str = "POST /documents/writer-projections/query";
 pub(crate) const DOCUMENT_SYNC: &str = "POST /documents/:documentId/sync";
+pub(crate) const FILE_LISTING: &str = "GET /documents/:documentId/attachments";
+
+/// The file that [`Fixture::before_recovery`] attaches to its note.
+pub(crate) const RECEIPT: (&str, &[u8]) = ("receipt.png", b"one carton of milk");
 
 /// A laptop and a phone that have synced one folder with two notes.
 pub(crate) struct Fixture {
@@ -32,7 +36,22 @@ pub(crate) struct Fixture {
 
 impl Fixture {
     pub(crate) fn settled(seed: u64) -> Result<Self, SimError> {
-        let mut world = AppWorld::new(seed, &[LAPTOP, PHONE])?;
+        Self::with_devices(seed, &[LAPTOP, PHONE])
+    }
+
+    /// The same folder on a laptop alone, with [`RECEIPT`] attached to its first
+    /// note. The user has not restored their identity on the phone yet.
+    pub(crate) fn before_recovery(seed: u64) -> Result<Self, SimError> {
+        let mut app = Self::with_devices(seed, &[LAPTOP])?;
+        let note = app.note.clone();
+        app.device(LAPTOP)
+            .attach_file(&note, RECEIPT.0, RECEIPT.1)?;
+        app.world.settle()?;
+        Ok(app)
+    }
+
+    fn with_devices(seed: u64, devices: &[&str]) -> Result<Self, SimError> {
+        let mut world = AppWorld::new(seed, devices)?;
         let folder = world.add_folder("Plans")?;
         let note = world.add_note(&folder, "Groceries\nmilk")?;
         let other_note = world.add_note(&folder, "Books\nDune")?;

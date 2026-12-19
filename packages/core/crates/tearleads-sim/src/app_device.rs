@@ -66,7 +66,7 @@ pub struct AppDevice {
     pub(crate) user: AppUser,
     server: Arc<Mutex<SimServer>>,
     clock: SimClock,
-    rng: SimRng,
+    pub(crate) rng: SimRng,
     database: PathBuf,
     database_key: [u8; 32],
     blobs: AppBlobs,
@@ -188,7 +188,7 @@ impl AppDevice {
 
     /// Sends one request of the sync runtime and executes the effects it
     /// answers with.
-    fn sync_call<Req: Message>(
+    pub(crate) fn sync_call<Req: Message>(
         &mut self,
         method: &str,
         request: &Req,
@@ -286,21 +286,6 @@ impl AppDevice {
             .map(|_| ())
     }
 
-    /// Asks for a full discovery, as the app's Sync now button does.
-    ///
-    /// # Errors
-    /// Returns [`SimError`] if the engine refuses.
-    pub fn sync_now(&mut self) -> Result<(), SimError> {
-        self.sync_call(
-            rpc!(Sync, SyncRequestCrawl),
-            &pb::SyncRequestCrawlRequest {
-                reset_backoff: true,
-                ..Default::default()
-            },
-        )?;
-        self.step()
-    }
-
     /// Loses the connection, and tells a running sync as the browser's offline
     /// event does.
     ///
@@ -380,22 +365,6 @@ impl AppDevice {
             sync: LiveSync::Stopped,
         });
         Ok(())
-    }
-
-    /// Lists the root folder and its subfolders again, as Explorer's Refresh
-    /// does, without waiting for a hint.
-    ///
-    /// # Errors
-    /// Returns [`SimError`] if the engine refuses.
-    pub fn refresh_tree(&mut self) -> Result<(), SimError> {
-        self.sync_call(
-            rpc!(Sync, SyncRefreshRootLane),
-            &pb::SyncRefreshRootLaneRequest {
-                confirm_root_child_listing: true,
-                ..Default::default()
-            },
-        )
-        .map(|_| ())
     }
 
     /// Gives the engine the next thing that arrived, if anything did.

@@ -1,6 +1,9 @@
 //! Local writes of an app device, made the way the app's editors make them:
 //! through the engine's own commands, each followed by a sync step.
 
+use tearleads_core::hash::sha256_bytes;
+use tearleads_engine::sync::document_write::random_uuid_v4;
+use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::engine::v1::apply_document_session_edit_request::Operation;
 use tearleads_proto::engine::v1::document_session_edit::Edit;
@@ -25,28 +28,38 @@ impl AppDevice {
     /// # Errors
     /// Returns [`SimError`] if the document is missing or refuses the edit.
     pub fn edit_document(&mut self, local_id: &str, edit: Edit) -> Result<(), SimError> {
-        let user_id = Some(self.user.user_id.clone());
+        self.in_session(local_id, |device, _| {
+            let operation = Operation::EditOperation(pb::ApplySessionEditOperation {
+                edit: Some(pb::DocumentSessionEdit { edit: Some(edit) }),
+                commit_mode: pb::DocumentSessionCommitMode::Immediate.into(),
+                user_id: Some(device.user.user_id.clone()),
+            });
+            device.call::<_, pb::ApplyDocumentSessionEditResponse>(
+                rpc!(DocumentSession, ApplyDocumentSessionEdit),
+                &pb::ApplyDocumentSessionEditRequest {
+                    local_id: local_id.to_owned(),
+                    operation: Some(operation),
+                    encryption: None,
+                },
+            )
+        })?;
+        self.step()
+    }
+
+    /// Opens an editing session for `work`, and closes it even if `work` fails.
+    fn in_session<T>(
+        &mut self,
+        local_id: &str,
+        work: impl FnOnce(&mut Self, pb::DocumentSessionSnapshot) -> Result<T, SimError>,
+    ) -> Result<T, SimError> {
         let mut open = pb::OpenDocumentSessionRequest::default();
         local_id.clone_into(&mut open.local_id);
         open.runtime_peer_seed.clone_from(&self.peer_seed);
-        open.user_id.clone_from(&user_id);
+        open.user_id = Some(self.user.user_id.clone());
         open.app_kind = Some(APP_KIND.to_owned());
-        let _: pb::OpenDocumentSessionResponse =
+        let opened: pb::OpenDocumentSessionResponse =
             self.call(rpc!(DocumentSession, OpenDocumentSession), &open)?;
-        let operation = Operation::EditOperation(pb::ApplySessionEditOperation {
-            edit: Some(pb::DocumentSessionEdit { edit: Some(edit) }),
-            commit_mode: pb::DocumentSessionCommitMode::Immediate.into(),
-            user_id,
-        });
-        let edited = self.call::<_, pb::ApplyDocumentSessionEditResponse>(
-            rpc!(DocumentSession, ApplyDocumentSessionEdit),
-            &pb::ApplyDocumentSessionEditRequest {
-                local_id: local_id.to_owned(),
-                operation: Some(operation),
-                encryption: None,
-            },
-        );
-        // A refused edit must not leave its session open.
+        let worked = work(self, opened.snapshot.unwrap_or_default());
         let closed = self.call::<_, pb::CloseDocumentSessionResponse>(
             rpc!(DocumentSession, CloseDocumentSession),
             &pb::CloseDocumentSessionRequest {
@@ -54,9 +67,72 @@ impl AppDevice {
                 discard_unsaved: false,
             },
         );
-        edited?;
-        closed?;
-        self.step()
+        let worked = worked?;
+        closed.map(|_| worked)
+    }
+
+    /// Attaches a file to a document. As in `engineDocumentStoreOps.ts`, blob
+    /// storage gets the bytes first, and the document then names them.
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if the document is missing or read-only.
+    pub fn attach_file(
+        &mut self,
+        local_id: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<(), SimError> {
+        let content_sha256 = hex_lower(&sha256_bytes(bytes));
+        let storage_key = format!("blob-local-{content_sha256}");
+        let _: pb::WriteBlobResponse = self.call(
+            rpc!(Blob, WriteBlob),
+            &pb::WriteBlobRequest {
+                storage_key: storage_key.clone(),
+                data: bytes.to_vec(),
+                encryption: None,
+            },
+        )?;
+        let attachment = pb::DocumentAttachmentEditInput {
+            slot_id: random_uuid_v4(&mut self.rng)?,
+            storage_key: Some(storage_key),
+            blob_id: None,
+            name: name.to_owned(),
+            mime_type: None,
+            byte_length: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            content_sha256,
+        };
+        self.edit_document(
+            local_id,
+            Edit::AddAttachments(pb::AddAttachmentsSessionEdit {
+                attachments: vec![attachment],
+                settle_deferred_initial_update: true,
+            }),
+        )
+    }
+
+    /// The bytes of an attached file, or `None` while the document does not
+    /// name it or this device does not hold it.
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if the document is missing or a read is refused.
+    pub fn read_file(&mut self, local_id: &str, name: &str) -> Result<Option<Vec<u8>>, SimError> {
+        self.in_session(local_id, |device, document| {
+            let mut files = document.attachments.iter();
+            let Some(storage_key) = files
+                .find(|file| file.name == name)
+                .and_then(|file| file.storage_key.clone())
+            else {
+                return Ok(None);
+            };
+            let mut answer: pb::ReadBlobResponse = device.call(
+                rpc!(Blob, ReadBlob),
+                &pb::ReadBlobRequest {
+                    storage_key,
+                    encryption: None,
+                },
+            )?;
+            Ok(answer.data.take())
+        })
     }
 
     /// Renames a folder.

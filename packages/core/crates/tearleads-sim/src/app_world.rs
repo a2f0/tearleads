@@ -39,11 +39,12 @@ pub struct AppWorld {
     clock: SimClock,
     devices: Vec<AppDevice>,
     folders: Vec<SeededContainer>,
+    user: AppUser,
     author: ContainerMutationAuthor,
     reader: UserEncryptionTarget,
     rng: SimRng,
     /// Dropped last, because it deletes the devices' databases.
-    _directory: TempSimDir,
+    directory: TempSimDir,
 }
 
 impl std::fmt::Debug for AppWorld {
@@ -76,17 +77,14 @@ impl AppWorld {
             &user.root_keys.signing_public_key,
             &user.root_keys.recovery_public_key,
         );
-        let mut devices = Vec::new();
-        for name in device_names {
-            devices.push(AppDevice::install(
-                name,
-                &user,
-                &server,
-                &clock,
-                rng.fork(),
-                directory.path().join(format!("{name}.db")),
-            )?);
-        }
+        let install = |name: &&str| {
+            let database = directory.path().join(format!("{name}.db"));
+            AppDevice::install(name, &user, &server, &clock, rng.fork(), database)
+        };
+        let mut devices = device_names
+            .iter()
+            .map(install)
+            .collect::<Result<Vec<_>, _>>()?;
         let first = devices
             .first_mut()
             .ok_or_else(|| SimError::Internal("a world needs a device".to_owned()))?;
@@ -96,13 +94,32 @@ impl AppWorld {
             clock,
             devices,
             folders: Vec::new(),
+            user,
             author,
             reader,
             rng,
-            _directory: directory,
+            directory,
         };
         world.publish_folder(None, "Home")?;
         Ok(world)
+    }
+
+    /// Installs the app on one more device and restores the user's identity
+    /// there from the root keys, which is what a recovery key holds. Like any
+    /// device it syncs only after [`AppDevice::start_sync`].
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if the database or the enrollment fails.
+    pub fn recover_device(&mut self, name: &str) -> Result<(), SimError> {
+        self.devices.push(AppDevice::install(
+            name,
+            &self.user,
+            &self.server,
+            &self.clock,
+            self.rng.fork(),
+            self.directory.path().join(format!("{name}.db")),
+        )?);
+        Ok(())
     }
 
     /// Publishes a folder in the root folder and returns its ID.
@@ -282,14 +299,7 @@ impl AppWorld {
     pub fn settle(&mut self) -> Result<(), SimError> {
         let deadline = self.clock.cluster_ms().saturating_add(SETTLE_HORIZON_MS);
         for _ in 0..MAX_DELIVERIES {
-            let mut delivered = false;
-            for device in &mut self.devices {
-                if device.deliver_next()? {
-                    delivered = true;
-                    self.clock.advance(1);
-                }
-            }
-            if delivered {
+            if self.deliver_round()? {
                 continue;
             }
             let due = self.devices.iter().filter_map(AppDevice::next_timer_due);
@@ -302,6 +312,19 @@ impl AppWorld {
         Err(SimError::Internal(format!(
             "the world was not quiet after {MAX_DELIVERIES} rounds"
         )))
+    }
+
+    /// Delivers at most one thing to each device, and reports whether there was
+    /// any.
+    pub(crate) fn deliver_round(&mut self) -> Result<bool, SimError> {
+        let mut delivered = false;
+        for device in &mut self.devices {
+            if device.deliver_next()? {
+                delivered = true;
+                self.clock.advance(1);
+            }
+        }
+        Ok(delivered)
     }
 
     /// Marks the request log, for [`Self::check_requests`].
