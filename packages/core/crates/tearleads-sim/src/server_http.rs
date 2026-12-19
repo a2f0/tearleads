@@ -8,7 +8,7 @@ use tearleads_client::ports::{
     HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError,
 };
 
-use crate::request_log::SimRequestOutcome;
+use crate::request_log::{OBJECT_STORE, SimRequestOutcome};
 use crate::rng::{SimClock, format_utc_iso_ms};
 use crate::server_discovery::{handle_document_lanes, handle_parent_lanes};
 use crate::server_http_blobs::{handle_blob_route, handle_r2_signed_request};
@@ -98,8 +98,11 @@ impl HttpPort for SimHttpPort {
             .map_or(SimRequestOutcome::Unreachable, |resp| {
                 SimRequestOutcome::Answered(resp.status)
             });
-        let path = req.url.strip_prefix(SIM_API_ORIGIN).unwrap_or(&req.url);
-        srv.requests.record(&self.device_id, req, path, outcome);
+        let path = req.url.strip_prefix(SIM_API_ORIGIN).map_or_else(
+            || req.url.replacen(SIM_R2_ORIGIN, OBJECT_STORE, 1),
+            str::to_owned,
+        );
+        srv.requests.record(&self.device_id, req, &path, outcome);
         result
     }
 }

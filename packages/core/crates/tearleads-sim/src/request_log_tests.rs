@@ -7,7 +7,7 @@ use tearleads_client::ports::{HttpMethod, HttpPort as _, HttpRequest, PortError}
 use crate::cluster::SimCluster;
 use crate::error::SimError;
 use crate::request_log::{RequestBudget, SimRequestLog, SimRequestOutcome, route_key};
-use crate::server_http::{SIM_API_ORIGIN, SimHttpPort};
+use crate::server_http::{SIM_API_ORIGIN, SIM_R2_ORIGIN, SimHttpPort};
 
 const SYNC: &str = "POST /documents/:documentId/sync";
 const TICKET: &str = "POST /auth/ws-ticket";
@@ -99,6 +99,21 @@ fn route_keys_match_the_typescript_budget_names() {
             "/organization-memberships",
             "GET /organization-memberships",
         ),
+        (
+            HttpMethod::Get,
+            "/organizations/o-1/groups/g-1/containers",
+            "GET /organizations/:organizationId/groups/:groupId/containers",
+        ),
+        (
+            HttpMethod::Post,
+            "/blobs/stages/multipart/s-1/parts/2/upload",
+            "POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload",
+        ),
+        (
+            HttpMethod::Put,
+            "/object-store/stage/s-1/2?signature=x",
+            "PUT /object-store/stage/:stageId/:partNumber",
+        ),
     ] {
         assert_eq!(route_key(method, path), expected);
     }
@@ -146,7 +161,11 @@ fn budget_reports_each_kind_of_overrun() {
         unlisted.contains("not in the budget") && unlisted.contains("/documents/d-1/sync"),
         "missing unlisted route in {unlisted}"
     );
-    let too_big = failure(&within.clone().body_bytes_at_most(SYNC, 40), &log);
+    // A count set after the cap keeps the cap.
+    let too_big = failure(
+        &within.clone().body_bytes_at_most(SYNC, 40).at_most(SYNC, 1),
+        &log,
+    );
     assert!(
         too_big.contains("took 41 bytes, budget 40"),
         "missing byte overrun in {too_big}"
@@ -198,6 +217,16 @@ fn server_logs_answered_and_unreachable_requests() {
             SimRequestOutcome::Unreachable
         ]
     );
+    let object = HttpRequest {
+        method: HttpMethod::Get,
+        url: format!("{SIM_R2_ORIGIN}/blob/b-1"),
+        headers: Vec::new(),
+        body: Vec::new(),
+    };
+    assert!(http.send(&object).is_err());
+    let log = cluster.server.lock().unwrap().requests.clone();
+    let last = log.since(mark, &device_id).pop().unwrap();
+    assert_eq!(last.route, "GET /object-store/blob/:blobId");
     assert_eq!(seen[0].route, "POST /auth/challenge");
     assert_eq!(seen[0].body, b"{}");
 }

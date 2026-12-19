@@ -1,6 +1,8 @@
 //! Document sync (`POST /documents/{id}/sync`) and purge-proof HTTP handlers
 //! for the simulated Tearleads API server.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -152,6 +154,10 @@ fn maybe_inject_sync_conflict(
     None
 }
 
+fn update_id(update: &Value) -> &str {
+    update.get("id").and_then(Value::as_str).unwrap_or("")
+}
+
 fn apply_outgoing_updates(
     srv: &mut SimServer,
     doc_id: &str,
@@ -162,8 +168,15 @@ fn apply_outgoing_updates(
     now_iso: &str,
 ) -> Result<PushedUpdates, HttpResponse> {
     let mut pushed = PushedUpdates::default();
+    let ids: BTreeSet<_> = outgoing.iter().map(update_id).collect();
+    if ids.len() != outgoing.len() {
+        return Err(json_response(
+            400,
+            &json!({ "code": "invalid_request", "error": "duplicate outgoing update" }),
+        ));
+    }
     for upd in outgoing {
-        let uid = upd.get("id").and_then(Value::as_str).unwrap_or("");
+        let uid = update_id(upd);
         if uid.is_empty() {
             continue;
         }
@@ -173,8 +186,10 @@ fn apply_outgoing_updates(
             .and_then(|d| d.updates.iter().find(|held| held.update_id == uid));
         if let Some(held) = held {
             // A retry of an update whose response was lost is accepted again.
+            let content = upd.get("plaintextHash").filter(|hash| hash.is_string());
             if held.writer_device_id == device_id
-                && held.wire_json.get("plaintextHash") == upd.get("plaintextHash")
+                && content.is_some()
+                && held.wire_json.get("plaintextHash") == content
             {
                 pushed.accepted.push(uid.to_owned());
                 continue;

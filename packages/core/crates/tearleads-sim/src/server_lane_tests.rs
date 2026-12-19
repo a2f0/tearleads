@@ -188,7 +188,12 @@ fn an_upload_lists_its_document_and_folder_again() {
     );
     assert_eq!(ids(&heads["page"]["heads"]), ["other", "note"]);
     let missing = api.lane(DOCUMENTS, &json!({ "laneId": "l", "containerId": "gone" }));
-    assert_eq!(missing["failure"]["status"], 404);
+    assert_eq!(missing["failure"]["code"], "container_not_found");
+    let mut server = api.server.lock().unwrap();
+    server.containers.get_mut("plans").unwrap().revoked = true;
+    drop(server);
+    let revoked = api.lane(DOCUMENTS, &json!({ "laneId": "l", "containerId": "plans" }));
+    assert_eq!(revoked["failure"]["status"], 403);
 }
 
 #[test]
@@ -207,6 +212,9 @@ fn a_retried_upload_is_accepted_once() {
     let (status, conflict) = api.push("note", "u1", "other content");
     assert_eq!(status, 409);
     assert_eq!(conflict["code"], "document_sync_update_id_conflict");
+    let twice = json!([{ "id": "u2", "plaintextHash": "h" }, { "id": "u2", "plaintextHash": "h" }]);
+    let body = json!({ "outgoingUpdates": twice });
+    assert_eq!(api.post("/documents/note/sync", &body).0, 400);
 }
 
 #[test]

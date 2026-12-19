@@ -49,7 +49,7 @@ fn page_of(scope: &str, lane: &Value, mut rows: Vec<LaneRow>, replay: bool) -> L
         .and_then(Value::as_u64)
         .and_then(|limit| usize::try_from(limit).ok())
         .unwrap_or(DEFAULT_LANE_LIMIT)
-        .min(MAX_LANE_LIMIT);
+        .clamp(1, MAX_LANE_LIMIT);
     if let Some(after) = read_watermark(scope, lane).filter(|_| !replay) {
         rows.retain(|row| (row.order, &row.id) > (after.0, &after.1));
     }
@@ -111,7 +111,7 @@ pub(crate) fn handle_parent_lanes(
             .filter_map(|container| container_row(srv, container, ids_only))
             .collect();
         let scope = format!("{}:{}", if ids_only { "ids" } else { "tree" }, {
-            parent_id.unwrap_or("root")
+            parent_id.unwrap_or_default()
         });
         let page = page_of(&scope, &lane, rows, replay);
         results.push(if ids_only {
@@ -200,10 +200,21 @@ pub(crate) fn handle_document_lanes(
         let Some(container) = container_id.and_then(|id| srv.containers.get(id)).cloned() else {
             results.push(json!({
                 "laneId": lane_id,
-                "failure": { "status": 404, "error": "Container not found" },
+                "failure": {
+                    "status": 404,
+                    "code": "container_not_found",
+                    "error": "Container not found",
+                },
             }));
             continue;
         };
+        if container.revoked && !srv.faults.dishonest_replay_revoked_containers {
+            results.push(json!({
+                "laneId": lane_id,
+                "failure": { "status": 403, "error": "Forbidden" },
+            }));
+            continue;
+        }
         audit_org_access(srv, device_id, &container.organization_id);
         let heads_only = lane.get("headsOnly").and_then(Value::as_bool) == Some(true);
         let replay = srv.faults.dishonest_relist_purged_docs;

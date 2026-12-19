@@ -84,7 +84,7 @@ impl SimRequestLog {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 struct RouteLimit {
     min: usize,
     max: usize,
@@ -131,14 +131,9 @@ impl RequestBudget {
     }
 
     fn limit(mut self, route: &str, min: usize, max: usize) -> Self {
-        self.routes.insert(
-            route.to_owned(),
-            RouteLimit {
-                min,
-                max,
-                max_body_bytes: None,
-            },
-        );
+        let limit = self.routes.entry(route.to_owned()).or_default();
+        limit.min = min;
+        limit.max = max;
         self
     }
 
@@ -207,29 +202,47 @@ pub fn summarize_requests(requests: &[SimRequestRecord]) -> String {
     out
 }
 
-/// Named placeholder for the segment after each path prefix.
-const ID_SEGMENTS: [(&[&str], &str); 10] = [
-    (&["auth", "user-identity"], ":userId"),
-    (&["auth", "device-states"], ":userId"),
-    (&["organizations"], ":organizationId"),
-    (&["organization-memberships"], ":organizationId"),
-    (&["principals", "group"], ":groupId"),
-    (&["principals", "organization"], ":organizationId"),
-    (&["containers"], ":containerId"),
-    (&["documents"], ":documentId"),
-    (&["blobs", "stages", "multipart"], ":stageId"),
-    (&["blobs"], ":blobId"),
+/// Origin of the object store in a logged path, whose signed URLs hold no
+/// secret here.
+pub(crate) const OBJECT_STORE: &str = "/object-store";
+
+/// Paths that hold IDs. A segment that starts with a colon stands for any one
+/// segment, and every other path is its own route.
+const ROUTES: [&str; 25] = [
+    "/auth/user-identity/:userId",
+    "/auth/device-states/:userId",
+    "/organizations/:organizationId/groups",
+    "/organizations/:organizationId/groups/:groupId/containers",
+    "/organizations/:organizationId/groups/:groupId/policy-commit",
+    "/organizations/:organizationId/read-model",
+    "/organizations/:organizationId/billing",
+    "/organizations/:organizationId/directory",
+    "/organizations/:organizationId/data-usage",
+    "/organizations/:organizationId/grants",
+    "/principals/group/:groupId/policy",
+    "/principals/organization/:organizationId/policy",
+    "/containers/:containerId/share",
+    "/containers/:containerId/move",
+    "/containers/:containerId/recite",
+    "/documents/:documentId/sync",
+    "/documents/:documentId/link",
+    "/documents/:documentId/unlink",
+    "/documents/:documentId/attachments",
+    "/blobs/:blobId/attachment-bindings",
+    "/blobs/stages/multipart/:stageId/parts/:partNumber/upload",
+    "/blobs/stages/multipart/:stageId",
+    "/blobs/:blobId/bytes",
+    "/object-store/stage/:stageId/:partNumber",
+    "/object-store/blob/:blobId",
 ];
 
-/// Path segments that follow one of [`ID_SEGMENTS`] without being an ID.
-const FIXED_SEGMENTS: [&str; 6] = [
-    "parent-lanes",
-    "documents",
-    "writer-projections",
-    "with-metadata-document",
-    "pulls",
-    "stages",
-];
+fn is_route(route: &str, path: &str) -> bool {
+    route.split('/').count() == path.split('/').count()
+        && route
+            .split('/')
+            .zip(path.split('/'))
+            .all(|(expected, segment)| expected.starts_with(':') || expected == segment)
+}
 
 /// Builds the route key of `method` and `path`, replacing IDs by their names.
 pub(crate) fn route_key(method: HttpMethod, path: &str) -> String {
@@ -241,15 +254,6 @@ pub(crate) fn route_key(method: HttpMethod, path: &str) -> String {
         HttpMethod::Delete => "DELETE",
     };
     let pathname = path.split('?').next().unwrap_or(path);
-    let mut segments: Vec<&str> = pathname.split('/').filter(|s| !s.is_empty()).collect();
-    for (prefix, name) in ID_SEGMENTS {
-        if segments.starts_with(prefix)
-            && let Some(id) = segments.get_mut(prefix.len())
-            && !FIXED_SEGMENTS.contains(id)
-        {
-            *id = name;
-            break;
-        }
-    }
-    format!("{verb} /{}", segments.join("/"))
+    let route = ROUTES.into_iter().find(|route| is_route(route, pathname));
+    format!("{verb} {}", route.unwrap_or(pathname))
 }
