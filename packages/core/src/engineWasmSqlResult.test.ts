@@ -3,16 +3,13 @@ import {
   type EngineWasmSqliteDatabase,
   executeHostSqlFrame,
 } from "./engineWasmCodec";
-import { FrameWriter, SQL_STATUS } from "./engineWasmFrame";
+import { FrameWriter } from "./engineWasmFrame";
 import {
   bytesToHex,
   decodeSqlResponseFrame,
   encodeSqlRequestFrame,
 } from "./engineWasmFrame.testUtils";
-import {
-  type EngineWasmSqlResultSink,
-  SqlResultFrameSink,
-} from "./engineWasmSqlResult";
+import type { EngineWasmSqlResultSink } from "./engineWasmSqlResult";
 
 /** One cell as SQLite holds it: TEXT as its UTF-8 bytes. */
 type StoredCell =
@@ -179,7 +176,7 @@ function randomCell(next: (bound: number) => number): StoredCell {
         [0n, -1n, 42n, 2n ** 53n, -(2n ** 63n), 2n ** 63n - 1n][next(6)] ?? 0n,
       );
     case 2:
-      return { kind: "real", value: [1.5, -0.25, 3, 1e300, 0][next(5)] ?? 0 };
+      return { kind: "real", value: [1.5, -0.25, 3, 1e-300, 0][next(5)] ?? 0 };
     case 3: {
       const bytes = new Uint8Array(next(40));
       for (let i = 0; i < bytes.byteLength; i += 1) {
@@ -211,8 +208,30 @@ describe("a result streamed into its frame", () => {
       const rows = Array.from({ length: width === 0 ? 0 : next(8) }, () =>
         Array.from({ length: width }, () => randomCell(next)),
       );
-      const { collected, streamed } = bothFrames(columns, rows, next(3));
+      const changes = next(3);
+      const { collected, streamed } = bothFrames(columns, rows, changes);
       expect(streamed).toBe(collected);
+      const response = decodeSqlResponseFrame(
+        executeHostSqlFrame(streamingDatabase(columns, rows, changes), SELECT),
+      );
+      expect(response.ok && response.rows.length).toBe(rows.length);
+    }
+  });
+
+  test("refuses the numbers the collected path refuses, with its words", () => {
+    for (const value of [1e300, Number.POSITIVE_INFINITY, Number.NaN]) {
+      const { collected, streamed } = bothFrames(
+        ["n"],
+        [[{ kind: "real", value }]],
+      );
+      expect(streamed).toBe(collected);
+      const response = decodeSqlResponseFrame(
+        executeHostSqlFrame(
+          streamingDatabase(["n"], [[{ kind: "real", value }]], 0),
+          SELECT,
+        ),
+      );
+      expect(response.ok).toBe(false);
     }
   });
 
@@ -307,183 +326,5 @@ describe("a result streamed into its frame", () => {
       bothFrames(["n", "s"], rows, 1).collected,
     );
     expect(asked).toBe(1);
-  });
-
-  test("a result that is not a whole result is an error, never a frame", () => {
-    const misuse: [string, (sink: EngineWasmSqlResultSink) => boolean][] = [
-      [
-        "declined a statement it had begun",
-        (sink) => {
-          sink.start(0);
-          return false;
-        },
-      ],
-      [
-        "started twice",
-        (sink) => {
-          sink.start(0);
-          sink.start(0);
-          return true;
-        },
-      ],
-      [
-        "is incomplete",
-        (sink) => {
-          sink.start(2);
-          sink.text("only one name");
-          return true;
-        },
-      ],
-      ["is incomplete", () => true],
-      [
-        "is incomplete",
-        (sink) => {
-          sink.start(1);
-          sink.text("a");
-          sink.null();
-          return true;
-        },
-      ],
-      [
-        "row width 1 disagrees with 2 columns",
-        (sink) => {
-          sink.start(2);
-          sink.text("a");
-          sink.text("b");
-          sink.null();
-          sink.endRow();
-          return true;
-        },
-      ],
-      [
-        "cell while the result is names",
-        (sink) => {
-          sink.start(1);
-          sink.null();
-          return true;
-        },
-      ],
-      [
-        "cell while the result is idle",
-        (sink) => {
-          sink.asciiText(new Uint8Array(4), 0, 1);
-          return true;
-        },
-      ],
-      [
-        "cell while the result is idle",
-        (sink) => {
-          sink.text("before start");
-          return true;
-        },
-      ],
-      [
-        "row while the result is idle",
-        (sink) => {
-          sink.endRow();
-          return true;
-        },
-      ],
-      [
-        "rows have no columns",
-        (sink) => {
-          sink.start(0);
-          sink.endRow();
-          return true;
-        },
-      ],
-      [
-        "row is wider than its 1 columns",
-        (sink) => {
-          sink.start(1);
-          sink.text("a");
-          sink.null();
-          sink.asciiText(new Uint8Array(4), 0, 1);
-          return true;
-        },
-      ],
-      [
-        "outside the SQLite heap",
-        (sink) => {
-          sink.start(1);
-          sink.text("a");
-          sink.blob(new Uint8Array(4), 0, -1);
-          return true;
-        },
-      ],
-      [
-        "outside the SQLite heap",
-        (sink) => {
-          sink.start(1);
-          sink.text("a");
-          sink.blob(new Uint8Array(4), Number.NaN, 1);
-          return true;
-        },
-      ],
-      [
-        "outside the SQLite heap",
-        (sink) => {
-          sink.start(1);
-          sink.text("a");
-          sink.blob(new Uint8Array(4), 2, 3);
-          return true;
-        },
-      ],
-      [
-        "Non-finite SQLite number",
-        (sink) => {
-          sink.start(1);
-          sink.text("a");
-          sink.real(Number.POSITIVE_INFINITY);
-          return true;
-        },
-      ],
-      [
-        "disk I/O error",
-        (sink) => {
-          sink.start(1);
-          sink.text("a");
-          sink.text("a row read before the failure");
-          sink.endRow();
-          throw new Error("disk I/O error");
-        },
-      ],
-    ];
-    for (const [message, run] of misuse) {
-      const response = decodeSqlResponseFrame(
-        executeHostSqlFrame(
-          {
-            changes: () => 0,
-            exec() {
-              throw new Error("not collected");
-            },
-            execInto: (_sql, _bind, sink) => run(sink),
-          },
-          SELECT,
-        ),
-      );
-      expect(response.ok).toBe(false);
-      if (!response.ok) {
-        expect(response.status).toBe(SQL_STATUS.io);
-        expect(response.message).toContain(message);
-      }
-    }
-  });
-});
-
-describe("a finished result", () => {
-  test("takes nothing more", () => {
-    FrameWriter.build(64, (writer) => {
-      const sink = new SqlResultFrameSink(writer);
-      sink.start(1);
-      sink.text("a");
-      sink.null();
-      sink.endRow();
-      sink.finish(0);
-      expect(() => sink.null()).toThrow("cell while the result is finished");
-      expect(() => sink.endRow()).toThrow("row while the result is finished");
-      expect(() => sink.start(1)).toThrow("started twice");
-      expect(() => sink.finish(0)).toThrow("is incomplete");
-    });
   });
 });

@@ -151,6 +151,8 @@ export function createSqliteWasmCoLocatedBackend(
 ): CoLocatedDatabaseBackend {
   return {
     async open(options) {
+      // Loaded first: nothing is open yet if it fails.
+      const memory = sqliteRowMemoryOf(await loadSqlite3());
       const db = await sqlite.initDatabase({
         cipher: options.cipher,
         dbName: options.dbName,
@@ -159,7 +161,7 @@ export function createSqliteWasmCoLocatedBackend(
           ? { persistence: options.persistence }
           : {}),
       });
-      return wrapSqliteWasmDb(db, sqliteRowMemoryOf(await loadSqlite3()));
+      return wrapSqliteWasmDb(db, memory);
     },
     close(db) {
       return sqlite.closeDatabase(releaseForTeardown(db));
