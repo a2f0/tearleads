@@ -39,22 +39,33 @@ if ! command -v wasm-opt >/dev/null 2>&1; then
   echo "error: wasm-opt (binaryen) is required to build tearleads-engine-wasm" >&2
   exit 1
 fi
-# Lay functions out by name rather than call-graph order: adjacent
-# monomorphizations share instructions inside gzip's 32 KiB window (~86 KiB
-# gzip savings on tearleads_engine_wasm.wasm). wasmFunctionOrder.ts first
-# renames every function to a sort key that groups the implementations of one
-# trait method and the instantiations of one generic function, whatever their
-# types (a further ~52 KiB). It changes the order of functions only.
-bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$WASM_FILE"
+features=(
+  --enable-bulk-memory
+  --enable-bulk-memory-opt
+  --enable-nontrapping-float-to-int
+)
 wasm-opt -Oz \
   --converge \
   --one-caller-inline-max-function-size=10 \
   --merge-similar-functions \
-  --reorder-functions-by-name \
+  --strip-debug \
   --strip-producers \
-  --enable-bulk-memory \
-  --enable-bulk-memory-opt \
-  --enable-nontrapping-float-to-int \
+  "${features[@]}" \
+  "$WASM_FILE" -o "$WASM_FILE"
+# Lay similar functions out next to each other: gzip only finds repeats inside
+# a 32 KiB window, so near-copies of one function cost little when adjacent and
+# full price when apart (~230 KB of gzip on tearleads_engine_wasm.wasm compared
+# with call-graph order). wasmFunctionOrder.ts names every function by its new
+# position and wasm-opt sorts by that name, which changes only their order.
+# The levels run no pass: they let the writer keep values on the stack that
+# reading the module back spilled into locals.
+bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$WASM_FILE"
+wasm-opt \
+  --optimize-level=2 \
+  --shrink-level=2 \
+  --reorder-functions-by-name \
+  --strip-debug \
+  "${features[@]}" \
   "$WASM_FILE" -o "$WASM_FILE"
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
@@ -65,7 +76,8 @@ gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
 # adoption cycle-breaking, per-intent retry backoff, and parent-lane widening.
 # Later raised to 2,460,000B, then lowered to 2,458,500B (#4060) when binary
 # host_sql_exec/host_blob_op frames replaced the JSON + base64 codec, and to
-# 2,408,000B (#4060) when functions were laid out by wasmFunctionOrder.ts.
+# 2,408,000B (#4060) when functions were laid out by wasmFunctionOrder.ts. The
+# later savings stay as headroom for the workflows #4060 moves into the engine.
 max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2408000}"
 if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
   rm -f "$WASM_FILE"

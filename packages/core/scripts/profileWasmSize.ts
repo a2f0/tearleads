@@ -9,8 +9,8 @@ import {
   type WasmSizeReport,
 } from "./wasmBinaryInspect";
 import {
+  nameFunctionsByPosition,
   restoreFunctionNames,
-  rewriteFunctionNamesForOrdering,
 } from "./wasmFunctionOrder";
 import {
   type ProfileWasmCliOptions,
@@ -25,6 +25,11 @@ import {
 } from "./wasmSizeReportFormat";
 
 const PKG_ROOT = resolve(import.meta.dir, "..");
+const WASM_FEATURES = [
+  "--enable-bulk-memory",
+  "--enable-bulk-memory-opt",
+  "--enable-nontrapping-float-to-int",
+];
 
 function runOrThrow(
   command: string,
@@ -72,17 +77,32 @@ function buildWasmCargoEnv(): NodeJS.ProcessEnv {
   };
 }
 
-/** Writes `rewrite` of the module at `inputPath` to `outputPath`, which it returns. */
+/** Replaces the module at `path` with `rewrite` of it. */
 async function rewriteWasm(
-  inputPath: string,
-  outputPath: string,
+  path: string,
   rewrite: (bytes: Uint8Array) => Uint8Array,
-): Promise<string> {
-  await writeFile(
-    outputPath,
-    rewrite(new Uint8Array(await readFile(inputPath))),
+): Promise<void> {
+  await writeFile(path, rewrite(new Uint8Array(await readFile(path))));
+}
+
+/** Orders functions as buildEngineWasm.sh does, keeping their own names. */
+async function orderFunctions(path: string): Promise<void> {
+  await rewriteWasm(path, nameFunctionsByPosition);
+  runOrThrow(
+    "wasm-opt",
+    [
+      "--optimize-level=2",
+      "--shrink-level=2",
+      "--reorder-functions-by-name",
+      "--debuginfo",
+      ...WASM_FEATURES,
+      path,
+      "-o",
+      path,
+    ],
+    PKG_ROOT,
   );
-  return outputPath;
+  await rewriteWasm(path, restoreFunctionNames);
 }
 
 async function buildSymbolizedWasm(
@@ -119,14 +139,6 @@ async function buildSymbolizedWasm(
   );
   const stem = target.artifact.replace(/\.wasm$/, "");
   const symbolizedPath = join(workDir, `${stem}.named.wasm`);
-  // Match buildEngineWasm.sh; the original names are put back below.
-  const optimizerInput = target.ordersFunctions
-    ? await rewriteWasm(
-        rawWasm,
-        join(workDir, `${stem}.ordered.wasm`),
-        rewriteFunctionNamesForOrdering,
-      )
-    : rawWasm;
   runOrThrow(
     "wasm-opt",
     [
@@ -134,31 +146,25 @@ async function buildSymbolizedWasm(
       "--converge",
       "--one-caller-inline-max-function-size=10",
       "--merge-similar-functions",
-      // Match buildEngineWasm.sh: grouping by name improves gzip 32 KiB window locality.
-      "--reorder-functions-by-name",
       "--strip-producers",
       "--debuginfo",
       "--strip-dwarf",
-      "--enable-bulk-memory",
-      "--enable-bulk-memory-opt",
-      "--enable-nontrapping-float-to-int",
-      optimizerInput,
+      ...WASM_FEATURES,
+      rawWasm,
       "-o",
       symbolizedPath,
     ],
     PKG_ROOT,
   );
-  if (target.ordersFunctions) {
-    await rewriteWasm(symbolizedPath, symbolizedPath, restoreFunctionNames);
-  }
+  if (target.ordersFunctions) await orderFunctions(symbolizedPath);
   const strippedPath = join(workDir, `${stem}.stripped.wasm`);
   runOrThrow(
     "wasm-opt",
     [
       "--strip-debug",
-      "--enable-bulk-memory",
-      "--enable-bulk-memory-opt",
-      "--enable-nontrapping-float-to-int",
+      "--optimize-level=2",
+      "--shrink-level=2",
+      ...WASM_FEATURES,
       symbolizedPath,
       "-o",
       strippedPath,
