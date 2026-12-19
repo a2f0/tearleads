@@ -28,6 +28,7 @@ use super::register_types::{
 };
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 
 /// Registers a new user identity and personal organization via unauthenticated
@@ -121,6 +122,7 @@ where
     let bundle = build_founding_organization_bundle(
         crypto,
         rng,
+        &RecipientCheckpoints::load(storage)?,
         &ctx,
         &root_container_id,
         &org_metadata_container_id,

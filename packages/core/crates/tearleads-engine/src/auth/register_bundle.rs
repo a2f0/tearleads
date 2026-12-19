@@ -21,6 +21,7 @@ use super::{
 };
 use crate::sync::SyncError;
 use crate::sync::document_write::random_uuid_v4;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 const ORG_METADATA_SLOT_NAMESPACE: &str = "tearleads.organization-metadata";
 const ORG_ROSTER_PROFILES_SLOT_NAMESPACE: &str = "tearleads.organization-roster-profiles";
@@ -270,6 +271,7 @@ where
 pub(super) fn build_founding_organization_bundle<'a, C, R>(
     crypto: &C,
     rng: &mut R,
+    checkpoints: &RecipientCheckpoints,
     ctx: &RegistrationAuthorContext<'_>,
     root_container_id: &str,
     org_metadata_container_id: &str,
@@ -282,6 +284,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    checkpoints.check_user(ctx.user_id, ctx.user_device_state_hash)?;
     let (admin_policy, member_policy, org_policy) =
         build_founding_principal_policies(rng, ctx, root_container_id, org_metadata_container_id)?;
 

@@ -1,0 +1,224 @@
+//! This device's stored enrollment, compared with the newest state of its user's
+//! device chain before a key is wrapped for the user or an artifact is signed.
+
+use serde_json::Value;
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
+    save_user_device_enrollment,
+};
+use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use zeroize::Zeroizing;
+
+use super::device_enrollment::{
+    decode_enrollment_keys, decode_key_epoch_secrets, encode_key_epoch_secrets,
+};
+use crate::sync::crypto::compute_user_encryption_key_fingerprint;
+use crate::sync::device_chain::{
+    SyncUserDeviceChainParams, SyncedUserDeviceChain, open_user_device_keys_response,
+    sync_user_device_chain,
+};
+use crate::sync::device_keys::RecoveredUserKeyEpochs;
+use crate::sync::http::SyncHttpClient;
+use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
+use crate::sync::step_recipient_refresh::withheld;
+use crate::sync::{SyncError, f64_to_u64};
+
+const NOT_ENROLLED: &str = "this device is not enrolled for the user";
+const REMOVED: &str = "this device was removed from the user's devices";
+
+/// A user's key epoch secrets, the oldest first.
+type KeyEpochSecrets = Zeroizing<Vec<[u8; 32]>>;
+
+/// The enrollment row of a device that `synced` no longer lists as active.
+pub(crate) fn removed_enrollment(
+    enrollment: &UserDeviceEnrollment,
+    synced: &SyncedUserDeviceChain,
+    now_iso: &str,
+) -> Option<UserDeviceEnrollment> {
+    if device_is_active(synced, &enrollment.device_id) {
+        return None;
+    }
+    let mut removed = at_head(enrollment, synced, now_iso);
+    removed.status = DeviceEnrollmentStatus::Removed;
+    Some(removed)
+}
+
+/// Whether the newest state in `synced` still lists the device.
+pub(crate) fn device_is_active(synced: &SyncedUserDeviceChain, device_id: &str) -> bool {
+    synced
+        .chain
+        .devices
+        .iter()
+        .any(|device| device.active && device.device_id == device_id)
+}
+
+/// Fails if `device_id` signs for the user but was removed. The root key signs
+/// without a device.
+pub(crate) fn require_active_signer(
+    synced: &SyncedUserDeviceChain,
+    device_id: Option<&str>,
+) -> Result<(), SyncError> {
+    if device_id.is_none_or(|id| device_is_active(synced, id)) {
+        return Ok(());
+    }
+    Err(SyncError::protocol(REMOVED))
+}
+
+/// `enrollment` with every key epoch that the device was given, and those secrets.
+pub(crate) fn enrollment_with_epochs(
+    enrollment: &UserDeviceEnrollment,
+    synced: &SyncedUserDeviceChain,
+    recovered: &RecoveredUserKeyEpochs,
+    now_iso: &str,
+) -> Result<(UserDeviceEnrollment, KeyEpochSecrets), SyncError> {
+    let mut secrets = Zeroizing::new(Vec::with_capacity(recovered.secrets_by_epoch.len()));
+    for epoch in 1..=recovered.head_key_epoch {
+        let secret = recovered
+            .secrets_by_epoch
+            .get(&epoch)
+            .ok_or_else(|| SyncError::crypto("recovered user key epochs are incomplete"))?;
+        secrets.push(**secret);
+    }
+    let mut updated = at_head(enrollment, synced, now_iso);
+    updated.key_epoch_secrets = encode_key_epoch_secrets(&secrets)?;
+    Ok((updated, secrets))
+}
+
+fn at_head(
+    enrollment: &UserDeviceEnrollment,
+    synced: &SyncedUserDeviceChain,
+    now_iso: &str,
+) -> UserDeviceEnrollment {
+    UserDeviceEnrollment {
+        chain_version: synced.checkpoint.version,
+        chain_state_hash: synced.checkpoint.state_hash.clone(),
+        updated_at: now_iso.to_owned(),
+        ..enrollment.clone()
+    }
+}
+
+/// Loads this device's enrollment at the newest state of the user's device chain.
+///
+/// The stored row names the state it was written at. Another read can verify a
+/// newer one without touching the row, and then the stored key may be one that a
+/// removed device still holds. The chain is read again in that case, or whenever
+/// `read_again` says so, and a newer key is fetched with it. A device that was
+/// removed itself gets no key: its row is scrubbed and the call fails.
+///
+/// # Errors
+/// Returns [`SyncError::RecipientBehind`] if the server does not hand out the newer
+/// key, and [`SyncError`] if the device is not enrolled any more, or on storage,
+/// transport or verification failure.
+#[inline(never)]
+pub(crate) fn load_current_enrollment<S, H, K, C>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    user_id: &str,
+    read_again: bool,
+    now_iso: &str,
+) -> Result<UserDeviceEnrollment, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let api_origin = client.api_origin().to_owned();
+    let enrollment = get_user_device_enrollment(storage, &api_origin, user_id)?
+        .filter(|row| row.status == DeviceEnrollmentStatus::Enrolled)
+        .ok_or_else(|| SyncError::protocol(NOT_ENROLLED))?;
+    let current = RecipientCheckpoints::load(storage)?
+        .check_user(user_id, &enrollment.chain_state_hash)
+        .is_ok();
+    if current && !read_again {
+        return Ok(enrollment);
+    }
+
+    let pin = get_trusted_user_identity_pin(storage, &api_origin, user_id)?
+        .ok_or_else(|| SyncError::protocol("the user has no trusted identity pin"))?;
+    let (Some(root_signing), Some(root_recovery)) = (
+        decode_canonical_base64(&pin.signing_public_key),
+        decode_canonical_base64(&pin.encapsulation_public_key),
+    ) else {
+        return Err(SyncError::crypto("pinned root key is not canonical base64"));
+    };
+    let synced = sync_user_device_chain(
+        storage,
+        client,
+        SyncUserDeviceChainParams {
+            user_id,
+            root_signing_public_key: &root_signing,
+            root_recovery_public_key: &root_recovery,
+            starting_chain: None,
+            now_iso,
+        },
+    )
+    .map_err(withheld)?;
+    if let Some(removed) = removed_enrollment(&enrollment, &synced, now_iso) {
+        let _ = save_user_device_enrollment(storage, &removed, false)?;
+        return Err(SyncError::protocol(REMOVED));
+    }
+    let updated = if holds_head_key(&enrollment, &synced)? {
+        at_head(&enrollment, &synced, now_iso)
+    } else {
+        let keys = fetch_key_epochs(client, crypto, &enrollment, &synced)?;
+        enrollment_with_epochs(&enrollment, &synced, &keys, now_iso)?.0
+    };
+    Ok(save_user_device_enrollment(storage, &updated, false)?)
+}
+
+fn holds_head_key(
+    enrollment: &UserDeviceEnrollment,
+    synced: &SyncedUserDeviceChain,
+) -> Result<bool, SyncError> {
+    let secrets = decode_key_epoch_secrets(&enrollment.key_epoch_secrets)?;
+    let head_epoch = f64_to_u64(synced.chain.head_key_epoch)?;
+    match secrets.last() {
+        Some(last) if u64::try_from(secrets.len()).is_ok_and(|held| held == head_epoch) => {
+            Ok(compute_user_encryption_key_fingerprint(last)?
+                == synced.chain.head_user_encryption_key_fingerprint)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn fetch_key_epochs<H, K, C>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    enrollment: &UserDeviceEnrollment,
+    synced: &SyncedUserDeviceChain,
+) -> Result<RecoveredUserKeyEpochs, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let behind = || SyncError::RecipientBehind(Recipient::User(enrollment.user_id.clone()));
+    let answer = match client.get_json("/auth/device-state/keys", true) {
+        Err(SyncError::HttpStatus {
+            status: 403 | 404, ..
+        }) => return Err(behind()),
+        answer => answer?,
+    };
+    let device = decode_enrollment_keys(enrollment)?;
+    open_key_epochs(&answer, crypto, synced, &device.encapsulation_secret_key)
+}
+
+/// Opens the key epochs that the server hands out to a device, checked against the
+/// newest state in `synced`.
+pub(crate) fn open_key_epochs<C: BulkCryptoPort + ?Sized>(
+    answer: &Value,
+    crypto: &C,
+    synced: &SyncedUserDeviceChain,
+    device_secret_key: &[u8],
+) -> Result<RecoveredUserKeyEpochs, SyncError> {
+    let head = synced
+        .advance
+        .head
+        .as_ref()
+        .ok_or_else(|| SyncError::protocol("verified device chain has no head state"))?;
+    open_user_device_keys_response(answer, crypto, &synced.chain, head, device_secret_key)
+}
