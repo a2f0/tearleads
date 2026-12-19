@@ -20,7 +20,7 @@ const DISABLED_DATABASE_CONTEXT: DatabaseContextValue = {
   purgeIdentityDatabase: rejectDisabledDatabasePurge,
   purgeWorker: rejectDisabledDatabasePurge,
   status: "disabled",
-  waitingForAnotherTab: false,
+  engineWait: null,
 };
 
 /**

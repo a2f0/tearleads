@@ -179,39 +179,8 @@ pub(crate) fn setup_with_admin_grants(
     .unwrap();
 
     // Device 1 removes Device 2 -> records pending_personal_org_rotations(2) in db1 and advances chain to epoch 2.
-    {
-        let mut client = SyncHttpClient::new(ORIGIN, &mut chain_http, &clock).unwrap();
-        client
-            .set_session(SessionContext {
-                user_id: ALICE.to_owned(),
-                token: "tok".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
-            .unwrap();
-        let row1 = get_user_device_enrollment(&mut db1, ORIGIN, ALICE)
-            .unwrap()
-            .unwrap();
-        let k1 = decode_enrollment_keys(&row1).unwrap();
-        let res = remove_user_device(
-            &mut db1,
-            &mut client,
-            &PureRustBulkCrypto,
-            rng,
-            ALICE,
-            &root.signing_public_key,
-            &root.recovery_public_key,
-            DeviceMutationActor::Device {
-                device_id: &k1.device_id,
-                signing_secret_key: &k1.signing_secret_key,
-                encapsulation_secret_key: &k1.encapsulation_secret_key,
-            },
-            &dev2_id,
-            NOW_ISO,
-        )
-        .unwrap();
-        assert_eq!(res.key_epoch, 2);
-    }
+    let key_epoch = remove_device(&mut db1, &mut chain_http, rng, &root, &dev2_id);
+    assert_eq!(key_epoch, 2);
     // Surviving Device 3 re-enrolls / logs in so it holds epoch 2 keys in db3, WITHOUT any pending marker!
     let _ = enroll(&mut db3, &mut chain_http, rng, "dev3");
     assert_eq!(
@@ -221,6 +190,48 @@ pub(crate) fn setup_with_admin_grants(
 
     let http = StatefulPersonalOrgHttp::from_initial(chain_http, &org_v1, &admins_v1, &members_v1);
     (root, dir1, db1, dir3, db3, http)
+}
+
+/// The device whose rows are in `db` removes `device_id`: the user's new key epoch.
+pub(crate) fn remove_device(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    chain: &mut StatefulDeviceChainHttp,
+    rng: &mut TestRng,
+    root: &RootKeyMaterial,
+    device_id: &str,
+) -> u32 {
+    let clock = FixedClock(NOW_MS);
+    let mut client = SyncHttpClient::new(ORIGIN, chain, &clock).unwrap();
+    client
+        .set_session(SessionContext {
+            user_id: ALICE.to_owned(),
+            token: "tok".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+    let row = get_user_device_enrollment(db, ORIGIN, ALICE)
+        .unwrap()
+        .unwrap();
+    let keys = decode_enrollment_keys(&row).unwrap();
+    remove_user_device(
+        db,
+        &mut client,
+        &PureRustBulkCrypto,
+        rng,
+        ALICE,
+        &root.signing_public_key,
+        &root.recovery_public_key,
+        DeviceMutationActor::Device {
+            device_id: &keys.device_id,
+            signing_secret_key: &keys.signing_secret_key,
+            encapsulation_secret_key: &keys.encapsulation_secret_key,
+        },
+        device_id,
+        NOW_ISO,
+    )
+    .unwrap()
+    .key_epoch
 }
 
 pub(crate) struct DeviceActorMaterial {
@@ -270,15 +281,11 @@ pub(crate) fn build_user_keys_map(
     }
 }
 
-pub(crate) fn run_flush(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    http: &mut StatefulPersonalOrgHttp,
-    rng: &mut TestRng,
-    held: &mut HeldProjectionCitations,
-    actor: &PersonalOrgRotationActor<'_>,
-) -> Result<PendingPersonalOrgRotationFlushOutcome, crate::sync::SyncError> {
-    let clock = FixedClock(NOW_MS);
-    let mut client = AdminHttpClient::new(ORIGIN, http, &clock).unwrap();
+pub(crate) fn admin_client<'a>(
+    http: &'a mut StatefulPersonalOrgHttp,
+    clock: &'a FixedClock,
+) -> AdminHttpClient<'a, StatefulPersonalOrgHttp, FixedClock> {
+    let mut client = AdminHttpClient::new(ORIGIN, http, clock).unwrap();
     client
         .set_session(SessionContext {
             user_id: ALICE.to_owned(),
@@ -287,9 +294,20 @@ pub(crate) fn run_flush(
             login_ws_ticket: None,
         })
         .unwrap();
+    client
+}
+
+pub(crate) fn run_flush(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    http: &mut StatefulPersonalOrgHttp,
+    rng: &mut TestRng,
+    held: &mut HeldProjectionCitations,
+    actor: &PersonalOrgRotationActor<'_>,
+) -> Result<PendingPersonalOrgRotationFlushOutcome, crate::sync::SyncError> {
+    let clock = FixedClock(NOW_MS);
     flush_pending_personal_org_rotation(
         db,
-        &mut client,
+        &mut admin_client(http, &clock),
         &PureRustBulkCrypto,
         rng,
         held,

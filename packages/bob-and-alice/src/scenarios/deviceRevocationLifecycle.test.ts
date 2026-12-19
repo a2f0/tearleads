@@ -112,9 +112,9 @@ test("removed device keeps pre-removal history readable, fails to decrypt post-r
   }
 
   // Capture phone's epoch-1 user encryption secret key before removal.
-  const phoneEpoch1SecretKey = alicePhone.sdk.runtime
-    .input()
-    .crypto.userEncryptionSecretKeys?.at(-1);
+  const phoneEpoch1SecretKey = alicePhone
+    .heldSecrets()
+    .userEncryptionSecretKeys.at(-1);
   if (!phoneEpoch1SecretKey) {
     throw new Error("expected phone epoch-1 user encryption secret key");
   }
@@ -228,10 +228,9 @@ test("removed device keeps pre-removal history readable, fails to decrypt post-r
   );
   expect(wrap.recipientKeyFingerprint).toBe(epoch2Fp);
   expect(wrap.recipientKeyFingerprint).not.toBe(epoch1Fp);
-  const laptopKeys =
-    aliceLaptop.sdk.runtime.input().crypto.userEncryptionSecretKeys ?? [];
+  const laptopKeys = aliceLaptop.heldSecrets().userEncryptionSecretKeys;
   expect(laptopKeys).toHaveLength(2);
-  // Runtime stores userEncryptionSecretKeys newest-first ([epoch2, epoch1]).
+  // Newest first: [epoch2, epoch1].
   const laptopEpoch2SecretKey = laptopKeys[0];
   if (!laptopEpoch2SecretKey) {
     throw new Error("expected laptop epoch-2 secret key");

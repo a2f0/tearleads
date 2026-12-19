@@ -234,7 +234,9 @@ has none: `artifactSigner` is always `null`
 Screens that look at it also hide their controls, for example
 [`deriveOrgManagerState.ts:22`](../../../packages/app/src/mini-apps/org-manager/deriveOrgManagerState.ts).
 
-**Fix:** under way with Team A.
+**Fixed** since: the page names the device, and the engine signs with its key
+([how](../user-device-pairing.md#changing-organizations-and-shares)). The
+harness and the app's test helpers no longer fill in a signer.
 
 ### 7. A refused move is never sent again
 

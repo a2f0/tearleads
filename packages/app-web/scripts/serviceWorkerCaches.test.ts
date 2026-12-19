@@ -103,7 +103,8 @@ function storedReleases() {
       "tearleads-app-web-previous",
       new Map([
         ["/", "previous shell"],
-        ["/engine-worker.js", "previous engine"],
+        ["/engine/previous/engine-worker.js", "previous engine"],
+        ["/pdf.worker.js", "previous PDF worker"],
         ["/tearleads-core-previous.wasm", "previous core"],
       ]),
     ],
@@ -111,14 +112,20 @@ function storedReleases() {
       "tearleads-app-web-new",
       new Map([
         ["/", "new shell"],
-        ["/engine-worker.js", "new engine"],
+        ["/engine/new/engine-worker.js", "new engine"],
+        ["/pdf.worker.js", "new PDF worker"],
         ["/tearleads-core-new.wasm", "new core"],
       ]),
     ],
   ]);
 }
 
-const NEW_URLS = ["/", "/engine-worker.js", "/tearleads-core-new.wasm"];
+const NEW_URLS = [
+  "/",
+  "/engine/new/engine-worker.js",
+  "/pdf.worker.js",
+  "/tearleads-core-new.wasm",
+];
 
 test("a new release keeps only the files that the previous one had alone", async () => {
   const stored = storedReleases();
@@ -131,8 +138,14 @@ test("a new release keeps only the files that the previous one had alone", async
     "tearleads-app-web-new",
   ]);
   expect([...(stored.get("tearleads-app-web-previous") ?? [])]).toEqual([
+    ["/engine/previous/engine-worker.js", "previous engine"],
     ["/tearleads-core-previous.wasm", "previous core"],
   ]);
+  // A page of either release starts its own engine.
+  expect(await worker.get("/engine/previous/engine-worker.js")).toBe(
+    "previous engine",
+  );
+  expect(await worker.get("/engine/new/engine-worker.js")).toBe("new engine");
   expect(await worker.get("/tearleads-core-previous.wasm")).toBe(
     "previous core",
   );
@@ -142,7 +155,7 @@ test("a new release keeps only the files that the previous one had alone", async
 test("a file both releases name comes from the current one", async () => {
   // Before activation ends, both copies are still there.
   const worker = startWorker(storedReleases(), NEW_URLS);
-  expect(await worker.get("/engine-worker.js")).toBe("new engine");
+  expect(await worker.get("/pdf.worker.js")).toBe("new PDF worker");
   expect(await worker.get("/tearleads-core-new.wasm")).toBe("new core");
 });
 
@@ -170,8 +183,8 @@ test("a retry replaces a damaged copy, and uses it without a server", async () =
   expect(await online.get(core, retry)).toBe("network");
   expect(await online.get(core)).toBe("network");
   // Only the page core is replaced: its name says which release it is from.
-  expect(await online.get("/engine-worker.js", retry)).toBe("network");
-  expect(await online.get("/engine-worker.js")).toBe("new engine");
+  expect(await online.get("/pdf.worker.js", retry)).toBe("network");
+  expect(await online.get("/pdf.worker.js")).toBe("new PDF worker");
 
   const offline = startWorker(storedReleases(), NEW_URLS, async () => {
     throw new TypeError("Failed to fetch");

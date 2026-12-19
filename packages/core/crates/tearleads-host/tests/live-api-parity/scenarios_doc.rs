@@ -18,6 +18,7 @@ use tearleads_engine::sync::mutations::ContainerShareRecipient;
 use tearleads_engine::sync::mutations::workflows::{
     CreatedContainerResult, create_container, share_container,
 };
+use tearleads_engine::sync::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
 
 use super::harness::{APP_KIND, LiveClient, NOW_ISO, ProvisionData};
 
@@ -315,7 +316,7 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
     );
     let folder_proj_bob = bob.verify_container_projection(&folder_id);
 
-    let (_local_id_alice, doc_id) =
+    let (local_id_alice, doc_id) =
         alice.create_synced_note(&folder_id, "local-purge", "Ephemeral Note To Purge");
 
     bob.engine.request_container_crawl(None);
@@ -328,11 +329,14 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
     );
 
     let alice_purge = {
+        let expected =
+            ExpectedPurgePlacement::document(alice.store.db_mut(), &local_id_alice, &doc_id)
+                .unwrap();
         let mut client = alice
             .engine
             .http_client(&mut alice.http, &alice.clock)
             .unwrap();
-        alice
+        let outcome = alice
             .executor
             .purge_document(
                 alice.store.db_mut(),
@@ -340,10 +344,16 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
                 &mut alice.rng,
                 alice.engine.held_citations_mut(),
                 APP_KIND,
+                &local_id_alice,
                 &doc_id,
+                &expected,
                 NOW_ISO,
             )
-            .expect("Alice POST /documents/{id}/purge")
+            .expect("Alice POST /documents/{id}/purge");
+        let DocumentPurgeOutcome::Purged(committed) = outcome else {
+            panic!("the document is still where Alice selected it");
+        };
+        committed
     };
 
     let bob_purge = {

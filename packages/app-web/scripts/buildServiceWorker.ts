@@ -22,9 +22,6 @@ const PRECACHE_EXTENSIONS = new Set([
   ".woff2",
 ]);
 const REQUIRED_PRECACHE_URLS = [
-  "/engine-worker.js",
-  "/sqlite3.wasm",
-  "/tearleads_engine_wasm.wasm",
   `/pdfjs/${pdfjsVersion}/pdf.worker.js`,
   `/pdfjs/${pdfjsVersion}/cmaps/UniJIS-UCS2-H.bcmap`,
   `/pdfjs/${pdfjsVersion}/wasm/openjpeg.wasm`,
@@ -32,6 +29,16 @@ const REQUIRED_PRECACHE_URLS = [
 ] as const;
 /** The page core carries a content hash, so only its name pattern is fixed. */
 const PAGE_CORE_URL_PATTERN = /^\/tearleads-core-[^/]+\.wasm$/u;
+/** Files whose names carry a content hash. */
+const REQUIRED_PRECACHE_PATTERNS = [
+  ["/engine/*/engine-worker.js", /^\/engine\/[^/]+\/engine-worker\.js$/u],
+  ["/engine/*/sqlite3.wasm", /^\/engine\/[^/]+\/sqlite3\.wasm$/u],
+  [
+    "/engine/*/tearleads_engine_wasm.wasm",
+    /^\/engine\/[^/]+\/tearleads_engine_wasm\.wasm$/u,
+  ],
+  ["/tearleads-core-*.wasm", PAGE_CORE_URL_PATTERN],
+] as const;
 const CACHE_PREFIX = "tearleads-app-web-";
 
 export interface BuildServiceWorkerResult {
@@ -84,7 +91,7 @@ export async function computeCacheVersion(
 ): Promise<string> {
   const normalizedDistUrl = normalizeDistUrl(distUrl);
   // Hash the contents of every precached file so any change — including the
-  // fixed-name workers and PDF assets — produces a new cache name (and a
+  // fixed-name PDF assets — produces a new cache name (and a
   // byte-different sw.js, which is how the browser detects an update).
   const fileHashes = await Promise.all(
     urlPaths.map(async (urlPath) => {
@@ -102,8 +109,10 @@ function assertRequiredPrecacheUrls(precacheUrls: readonly string[]) {
   const missingUrls: string[] = REQUIRED_PRECACHE_URLS.filter(
     (urlPath) => !precacheUrls.includes(urlPath),
   );
-  if (!precacheUrls.some((urlPath) => PAGE_CORE_URL_PATTERN.test(urlPath))) {
-    missingUrls.push("/tearleads-core-*.wasm");
+  for (const [name, pattern] of REQUIRED_PRECACHE_PATTERNS) {
+    if (!precacheUrls.some((urlPath) => pattern.test(urlPath))) {
+      missingUrls.push(name);
+    }
   }
   if (missingUrls.length > 0) {
     throw new Error(
@@ -160,9 +169,9 @@ async function retireOldCaches() {
   await Promise.all(PRECACHE_URLS.map((url) => previous.delete(url)));
 }
 
-// The page asks this way after it got a damaged copy, which may be ours. Replace
-// that one, or the next offline start fails too. Other files have no hash in
-// their name, so the server may already have them from a newer release.
+// The page asks this way after it got a damaged page core, which may be our
+// copy. Replace that one, or the next offline start fails too. A file without a
+// hash in its name may already come from a newer release, so it stays.
 async function fetchPastCache(event, request, pathname) {
   const response = await fetch(request).catch(() => undefined);
   if (response?.ok) {

@@ -3,17 +3,14 @@ import type {
   EnginePolicyJournalScope,
   EngineRemotePolicyHistorySignerInput,
 } from "@tearleads/core/engine-wasm";
-import { toFingerprint } from "@tearleads/crypto";
-import { base64ToBytes } from "@tearleads/encoding";
 import {
   type PrincipalPolicyBundleResponse,
   PrincipalPolicyBundleResponseSchema,
 } from "@tearleads/validators/response";
-import type { ContainerContentsStoreRuntime } from "../../client";
 import type { EngineClient } from "../../engine";
 import {
-  type ExplicitSyncInstallCredentialsPayload,
   resolveCanonicalApiOrigin,
+  type SyncInstallCredentialsPayload,
 } from "../engineLiveSyncCredentials";
 import {
   isPlainRecord,
@@ -23,8 +20,8 @@ import {
 import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
 import { mapRematUserTargets } from "./engineOrgContainerRemat";
 import { submitEngineGroupCommit } from "./engineOrgGroupCommit";
-import { buildEnginePolicyJournalScope } from "./engineOrgMutationEnv";
 import { loadRemainingGroupPolicies } from "./engineOrgPolicyLoading";
+import { type EngineOrgSigner, policyJournalScopeOf } from "./engineOrgSigner";
 import {
   type EngineOrgAuthorityDescriptor,
   type EngineResolvedUserTarget,
@@ -41,14 +38,14 @@ interface CommitEngineGroupContainerGrantInput {
   readonly callerUserId: string;
   readonly client: EngineClient;
   readonly containerId: string;
-  readonly credentials: ExplicitSyncInstallCredentialsPayload;
+  readonly credentials: SyncInstallCredentialsPayload;
   readonly expectedGroupName?: string | undefined;
   readonly groupBundle: PrincipalPolicyBundleResponse;
   readonly groupId: string;
   readonly organizationId: string;
   readonly readModel: EngineOrgReadModelResult;
   readonly rootSigningKeyFingerprint: string;
-  readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
+  readonly signer: EngineOrgSigner;
   readonly signerPublicKeys: ReadonlyArray<{
     readonly deviceId: string;
     readonly keyFingerprint: string;
@@ -220,13 +217,9 @@ export async function commitEngineGroupContainerGrant(
     ? resolveCanonicalApiOrigin(input.apiBaseUrl)
     : null;
   if (!identityTrustDomain) return false;
-  const scope = buildEnginePolicyJournalScope({
-    artifactSigner: input.runtime.crypto.artifactSigner,
+  const scope = policyJournalScopeOf(input.signer, {
     identityTrustDomain,
     organizationId: input.organizationId,
-    signingFingerprint: await toFingerprint(
-      base64ToBytes(input.credentials.author.signerPublicKeyBase64),
-    ),
     userId: input.callerUserId,
   });
   const { groupHead, readModelApplied } = await submitGroupContainerGrant(

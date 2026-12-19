@@ -14,17 +14,16 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::keying::device::progress::UserDeviceChain;
-use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 use zeroize::Zeroizing;
 
-use crate::auth::device_enrollment::{
-    decode_enrollment_keys, decode_key_epoch_secrets, encode_key_epoch_secrets,
+use crate::auth::current_enrollment::{
+    enrollment_with_epochs, open_key_epochs, removed_enrollment,
 };
+use crate::auth::device_enrollment::{decode_enrollment_keys, decode_key_epoch_secrets};
 
 use super::crypto::derive_user_encryption_key_pair;
-use super::device_chain::{SyncedUserDeviceChain, open_user_device_keys_response};
+use super::device_chain::SyncedUserDeviceChain;
 use super::device_chain_step::{ChainSyncProgress, DeviceChainSyncStep, DeviceChainTarget};
 use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::UserEncryptionTarget;
@@ -37,7 +36,6 @@ use super::{SyncError, f64_to_u64, hex_lower};
 struct SelfChainFetchState {
     user_id: String,
     enrollment: UserDeviceEnrollment,
-    device_id: String,
     device_enc_sk: Zeroizing<Vec<u8>>,
     chain: DeviceChainSyncStep,
 }
@@ -46,10 +44,7 @@ struct AwaitSelfKeysState {
     user_id: String,
     enrollment: UserDeviceEnrollment,
     device_enc_sk: Zeroizing<Vec<u8>>,
-    verified_chain: UserDeviceChain,
-    verified_head_state: UserDeviceState,
-    chain_version: i64,
-    chain_state_hash: String,
+    synced: SyncedUserDeviceChain,
 }
 
 enum SelfKeyRefreshPhase {
@@ -146,7 +141,7 @@ impl SelfKeyEpochRefreshStep {
             SelfKeyRefreshPhase::AwaitKeys(state) => {
                 let raw = require_incoming_response(incoming.take(), "self_key_refresh_keys")?;
                 Ok(SyncStepProgress::Done(Self::handle_keys_response(
-                    deps, *state, raw,
+                    deps, &state, raw,
                 )?))
             }
             SelfKeyRefreshPhase::Done => Ok(SyncStepProgress::Done(false)),
@@ -177,23 +172,13 @@ impl SelfKeyEpochRefreshStep {
         state: SelfChainFetchState,
         synced: SyncedUserDeviceChain,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let device_still_active = synced
-            .chain
-            .devices
-            .iter()
-            .any(|d| d.device_id == state.device_id && d.active);
-        if !device_still_active {
-            let mut removed = state.enrollment;
-            removed.status = DeviceEnrollmentStatus::Removed;
-            removed.chain_version = synced.checkpoint.version;
-            removed.chain_state_hash = synced.checkpoint.state_hash;
-            deps.env.now_iso.clone_into(&mut removed.updated_at);
+        if let Some(removed) = removed_enrollment(&state.enrollment, &synced, deps.env.now_iso) {
             let _ = save_user_device_enrollment(deps.storage, &removed, false)?;
             return Ok(None);
         }
-        let Some(head_state) = synced.advance.head else {
+        if synced.advance.head.is_none() {
             return Ok(None);
-        };
+        }
         let head_epoch = usize::try_from(f64_to_u64(synced.chain.head_key_epoch)?).unwrap_or(0);
         let stored_secrets =
             decode_key_epoch_secrets(&state.enrollment.key_epoch_secrets).unwrap_or_default();
@@ -214,17 +199,14 @@ impl SelfKeyEpochRefreshStep {
             user_id: state.user_id,
             enrollment: state.enrollment,
             device_enc_sk: state.device_enc_sk,
-            verified_chain: synced.chain,
-            verified_head_state: head_state,
-            chain_version: synced.checkpoint.version,
-            chain_state_hash: synced.checkpoint.state_hash,
+            synced,
         }));
         Ok(Some(req))
     }
 
     fn handle_keys_response<P: StepPorts>(
         deps: &mut StepRuntimeDeps<'_, P>,
-        state: AwaitSelfKeysState,
+        state: &AwaitSelfKeysState,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<bool, SyncError> {
         let resp = match decode_step_json_response(raw) {
@@ -234,33 +216,19 @@ impl SelfKeyEpochRefreshStep {
             }) => return Ok(false),
             Err(err) => return Err(err),
         };
-        let recovered = open_user_device_keys_response(
-            &resp,
-            deps.crypto,
-            &state.verified_chain,
-            &state.verified_head_state,
-            &state.device_enc_sk,
+        let recovered = open_key_epochs(&resp, deps.crypto, &state.synced, &state.device_enc_sk)?;
+        let (updated, secrets) = enrollment_with_epochs(
+            &state.enrollment,
+            &state.synced,
+            &recovered,
+            deps.env.now_iso,
         )?;
-        let ordered_raw: Vec<[u8; 32]> = (1..=recovered.head_key_epoch)
-            .map(|ep| {
-                recovered
-                    .secrets_by_epoch
-                    .get(&ep)
-                    .map(|s| **s)
-                    .ok_or_else(|| SyncError::crypto("recovered user key epochs are incomplete"))
-            })
-            .collect::<Result<_, _>>()?;
-        let mut updated = state.enrollment;
-        updated.chain_version = state.chain_version;
-        updated.chain_state_hash.clone_from(&state.chain_state_hash);
-        updated.key_epoch_secrets = encode_key_epoch_secrets(&ordered_raw)?;
-        deps.env.now_iso.clone_into(&mut updated.updated_at);
         let _ = save_user_device_enrollment(deps.storage, &updated, false)?;
         install_user_key_epochs_into_executor(
             deps.exec,
             &state.user_id,
-            &state.chain_state_hash,
-            &ordered_raw,
+            &updated.chain_state_hash,
+            &secrets,
         )
     }
 }
@@ -300,7 +268,6 @@ fn prepare_chain_sync<P: StepPorts>(
         }),
         user_id,
         enrollment,
-        device_id: keys.device_id,
         device_enc_sk: keys.encapsulation_secret_key,
     })))
 }

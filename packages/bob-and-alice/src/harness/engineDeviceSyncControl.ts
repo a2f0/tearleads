@@ -13,8 +13,6 @@ import {
   resolveSignerDeviceId,
   runEngineSyncStart,
 } from "@tearleads/client-sdk/engine-workflows";
-import { readEnrolledDeviceCryptoFromDb } from "./engineDeviceDb";
-import type { EngineDeviceStorage } from "./engineDeviceTypes";
 
 interface InstalledSyncState {
   credsKey: string;
@@ -58,13 +56,11 @@ export function setEngineSyncOnline(
   });
 }
 
-async function resolveEnrichedSyncSigner(
+async function resolveSyncSigner(
   engine: EngineClient,
   shell: Tearleads,
-  origin: string,
   trustDomain: string,
   userId: string,
-  storage: EngineDeviceStorage,
 ) {
   const enrolledRes = await engine
     .dispatch({
@@ -73,32 +69,19 @@ async function resolveEnrichedSyncSigner(
       userId,
     })
     .catch(() => null);
-  const enrolledDevice =
-    enrolledRes?.kind === "deviceEnrollment" &&
-    enrolledRes.enrollment?.status === "enrolled"
-      ? enrolledRes.enrollment
-      : null;
-  const dbCrypto = readEnrolledDeviceCryptoFromDb(storage.sql, userId, origin);
-  const runtimeSnapshot = shell.runtime.input();
-  const enrichedCrypto = {
-    ...runtimeSnapshot.crypto,
-    artifactSigner:
-      dbCrypto.artifactSigner ?? runtimeSnapshot.crypto.artifactSigner,
-    userEncryptionSecretKeys:
-      dbCrypto.userEncryptionSecretKeys.length > 0
-        ? dbCrypto.userEncryptionSecretKeys
-        : runtimeSnapshot.crypto.userEncryptionSecretKeys,
-  };
+  const enrollment =
+    enrolledRes?.kind === "deviceEnrollment" ? enrolledRes.enrollment : null;
+  const { crypto } = shell.runtime.input();
   const signer = resolveLiveSyncSigner(
-    enrolledDevice,
-    enrichedCrypto,
+    enrollment,
+    crypto,
     shell.identity.signingFingerprint,
   );
   const deviceId =
     signer?.deviceId ??
-    resolveSignerDeviceId(enrichedCrypto, shell.identity.signingFingerprint) ??
+    resolveSignerDeviceId(crypto, shell.identity.signingFingerprint) ??
     "pre-auth-device";
-  return { deviceId, enrichedCrypto, signer };
+  return { crypto, deviceId, signer };
 }
 
 async function ensureSyncStartedOrSessionUpdated(input: {
@@ -147,7 +130,6 @@ async function applyLiveSyncCredentials(
   engine: EngineClient,
   shell: Tearleads,
   origin: string,
-  storage: EngineDeviceStorage,
 ): Promise<void> {
   const session = shell.session.snapshot;
   const online = shell.network.online && shell.session.syncEnabled;
@@ -160,13 +142,11 @@ async function applyLiveSyncCredentials(
   }
   const trustDomain = resolveCanonicalApiOrigin(origin) ?? origin;
   const { authToken, userId } = session;
-  const { deviceId, enrichedCrypto, signer } = await resolveEnrichedSyncSigner(
+  const { crypto, deviceId, signer } = await resolveSyncSigner(
     engine,
     shell,
-    origin,
     trustDomain,
     userId,
-    storage,
   );
   const startKey = `${trustDomain}|${userId}|${deviceId}`;
   const prev = installedSyncStateByClient.get(engine);
@@ -181,7 +161,7 @@ async function applyLiveSyncCredentials(
   });
   const organizationId =
     session.organizationId ?? session.defaultOrganizationId;
-  const encryptionKeys = resolveEncryptionSecretKeys(enrichedCrypto);
+  const encryptionKeys = resolveEncryptionSecretKeys(crypto);
   const credsKey =
     organizationId && signer
       ? (computeCredentialsFingerprint({
@@ -215,10 +195,9 @@ export function syncLiveEngineCredentials(
   engine: EngineClient,
   shell: Tearleads,
   origin: string,
-  storage: EngineDeviceStorage,
 ): Promise<void> {
   return enqueueSyncControl(engine, () =>
-    applyLiveSyncCredentials(engine, shell, origin, storage),
+    applyLiveSyncCredentials(engine, shell, origin),
   );
 }
 

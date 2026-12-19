@@ -18,12 +18,23 @@ Supported package entry points:
 | Entry point | Use for |
 | --- | --- |
 | `@tearleads/client-sdk` | [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts) type contract, [`createEngineRuntimeShell`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShell.ts), reactive Rust [`EngineClient`](../../../packages/client-sdk/src/engine/engineClientTypes.ts) (`createEngineClient`, `createBrowserRustEngineClient`, `createWorkerEngineTransport`, `createDirectEngineTransport`, `createRemoteEngineTransport`, `deriveRemoteEngineBlobKey`), local keyring factories (`createBrowserLocalKeyring`, `createPinCodeBrowserLocalKeyring`, `createNativeBridgeWrappingKeyKeystore`), encrypted blob stores (`createBlobStore`, `createEncryptedBlobStore`, `createCoLocatedRustBlobStore`, `createMemoryBlobStore`), billing/purchase capabilities, document/calendar/search/env-file contracts, backup header/conflict helpers, and typed error contracts |
-| `@tearleads/client-sdk/engine-workflows` | React-free typed workflow facades and stores over `EngineClient` ([`engine-workflows/index.ts`](../../../packages/client-sdk/src/engine-workflows/index.ts)): auth, registration, session renewal, device pairing, two-factor, organization read models and policy/group mutations, container sharing, document stores/queries/history/blame, and purged-organization recovery |
+| `@tearleads/client-sdk/engine-workflows` | React-free typed workflow facades and stores over `EngineClient` ([`engine-workflows/index.ts`](../../../packages/client-sdk/src/engine-workflows/index.ts)): auth, registration, session renewal, key rotation after a device removal, device pairing, two-factor, organization read models and policy/group mutations, container sharing, document stores/queries/history/blame, and purged-organization recovery |
 | `@tearleads/client-sdk/sqlite` | Co-located browser Rust engine coordinator ([`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts)), worker host and protocol ([`createCoLocatedRustEngineWorkerHost`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts)), OPFS SAH-pool blob store ([`openOpfsSahPoolBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts)), OPFS cleanup (`purgeOpfsSqliteDatabase`, `wipeOpfsStorage`), storage persistence policies, and database busy/unavailable classification (`classifyDatabaseFailure`, `retryWhileDatabaseBusy`, `isDatabaseTransactionBusyError`) |
 | `@tearleads/client-sdk/sqlite/engine-worker.js` | Self-contained co-located Rust engine Dedicated Worker module served by browser hosts |
 | `@tearleads/client-sdk/sqlite/sqlite3.wasm` | SQLite3 Multiple Ciphers WebAssembly asset served beside `engine-worker.js` |
 | `@tearleads/client-sdk/sqlite/sqlite3-licenses.md` | License notices distributed alongside `sqlite3.wasm` |
 | `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | Rust client engine WebAssembly asset served beside `engine-worker.js` |
+
+`createBrowserRustEngineClient` and `createBrowserRustEngineCoordinator` take
+`onEngineWait(reason)`, which tells the host why this tab has no engine
+(`EngineWaitReason`, `null` once it has one):
+
+- `busy`: another tab holds the database, or is handing it over.
+- `other-version`: another tab holds it with a different engine. Edits wait until
+  this tab can start its own.
+- `stopped`: this tab's engine keeps failing. Edits are refused until it opens.
+
+It replaces `onWaitingForAnotherTab(isWaiting)`.
 
 ## Package Contract
 

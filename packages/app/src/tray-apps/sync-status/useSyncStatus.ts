@@ -2,6 +2,7 @@ import type { OrganizationBillingView } from "@tearleads/client-sdk";
 import { loadEngineBilling } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useMemo } from "react";
 import { useOrganizationBilling } from "../../providers/billing/BillingProvider";
+import { useDatabase } from "../../providers/db/DatabaseProvider";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
@@ -67,8 +68,10 @@ function useSyncUnavailableReason(
 ): SyncUnavailableReason | null {
   const { isLocked } = useLocalKeyringLock();
   const identity = useIdentity();
+  const { engineWait } = useDatabase();
   return resolveSyncUnavailableReason({
     databaseStatus,
+    engineWait: engineWait ?? null,
     hasIdentity: identity.signingFingerprint !== null,
     identityRestoreSettled: identity.localIdentityRestoreSettled,
     identityTransitionInFlight: identity.identityTransitionInFlight,

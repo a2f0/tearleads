@@ -253,6 +253,15 @@ function createEngineContainerMetadataOps(
   };
 }
 
+/** Whether a deletion left out something that had been moved or was still in use. */
+function keptSomething(data: Readonly<Record<string, unknown>>): boolean {
+  const { keptContainerIds, keptDocumentCount } = data;
+  return (
+    (typeof keptDocumentCount === "number" && keptDocumentCount > 0) ||
+    (Array.isArray(keptContainerIds) && keptContainerIds.length > 0)
+  );
+}
+
 function createEngineContainerDeleteAndShareOps(
   ctx: EngineContainerOpsContext,
 ): Pick<
@@ -287,8 +296,9 @@ function createEngineContainerDeleteAndShareOps(
             outcome.result.rootContainerId,
           );
         }
+        return true;
       }
-      return true;
+      return !keptSomething(outcome.data);
     } catch (error) {
       ctx.logError(errorMessage, error);
       return false;
@@ -321,6 +331,7 @@ function createEngineContainerDeleteAndShareOps(
         if (!organizationId) return false;
         return await runEngineShareContainerWithUser({
           accessLevel,
+          apiBaseUrl: ctx.getApiBaseUrl(),
           client: ctx.client,
           containerId,
           organizationId,
@@ -340,7 +351,7 @@ function createEngineContainerDeleteAndShareOps(
         if (!organizationId) return false;
         return await runEngineShareContainerWithGroup({
           accessLevel,
-          ...(ctx.getApiBaseUrl() ? { apiBaseUrl: ctx.getApiBaseUrl() } : {}),
+          apiBaseUrl: ctx.getApiBaseUrl(),
           client: ctx.client,
           containerId,
           expectedGroupName: options.expectedGroupName,

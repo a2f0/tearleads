@@ -9,6 +9,7 @@ import type {
   OrganizationPolicyHistory,
   OrganizationUserDetail,
 } from "@tearleads/client-sdk";
+import type { UserKeyCapabilities } from "../../providers/engine/useUserKeyCapabilities";
 import {
   scopeOrganizationValue,
   scopeSelectedGroupValue,
@@ -18,38 +19,16 @@ import { ORG_MANAGER_LABELS } from "./labels";
 import { canCurrentUserMutateSelectedGroup } from "./permissions";
 import type { OrgManagerGrantRouteRef } from "./routes";
 
-export function deriveOrgManagerCryptoCapabilities(crypto: {
-  readonly artifactSigner?: { readonly publicKey?: unknown } | null | undefined;
-  readonly encapsulationKeyPair: unknown;
-  readonly signingFingerprint: string | null;
-  readonly signingKeyPair: unknown;
-  readonly userEncryptionSecretKeys?: readonly unknown[] | undefined;
-}) {
-  return {
-    hasEncapsulationKeyPair: Boolean(
-      crypto.encapsulationKeyPair || crypto.userEncryptionSecretKeys?.length,
-    ),
-    hasSigningFingerprint: Boolean(crypto.signingFingerprint),
-    hasSigningKeyPair: Boolean(
-      crypto.signingKeyPair ?? crypto.artifactSigner?.publicKey,
-    ),
-  };
-}
-
 interface DeriveOrgManagerStateInput {
   readonly activeDirectory: OrganizationDirectory | null;
   readonly activeGroups: ReadonlyArray<OrganizationGroupSummary>;
   readonly canLoadAuthenticatedOrgData: boolean;
-  readonly crypto: {
-    readonly hasEncapsulationKeyPair: boolean;
-    readonly hasSigningFingerprint: boolean;
-    readonly hasSigningKeyPair: boolean;
-  };
   readonly dataUsage: OrganizationDataUsage | null;
   readonly databaseReady: boolean;
   readonly grants: OrganizationContainerGrants | null;
   readonly groupContainers: OrganizationGroupContainers | null;
   readonly groupPolicyHistory: OrganizationGroupPolicyHistory | null;
+  readonly keyCapabilities: UserKeyCapabilities;
   readonly memberGroupId: string | null;
   readonly members: OrganizationGroupMembers | null;
   readonly organizationId: string | null;
@@ -128,15 +107,13 @@ function findSelectedGrant(
 function deriveMutationPermissions(input: {
   readonly canCreateGroup: boolean;
   readonly canLoadAuthenticatedOrgData: boolean;
-  readonly crypto: DeriveOrgManagerStateInput["crypto"];
   readonly databaseReady: boolean;
   readonly hasMemberGroup: boolean;
+  readonly keyCapabilities: UserKeyCapabilities;
   readonly userId: string | null;
 }) {
   const hasMutationIdentity = Boolean(
-    input.userId &&
-      input.crypto.hasSigningFingerprint &&
-      input.crypto.hasSigningKeyPair,
+    input.userId && input.keyCapabilities.canSign,
   );
 
   return {
@@ -152,7 +129,7 @@ function deriveMutationPermissions(input: {
         input.canCreateGroup &&
         input.hasMemberGroup &&
         hasMutationIdentity &&
-        input.crypto.hasEncapsulationKeyPair,
+        input.keyCapabilities.canDecrypt,
     ),
   };
 }
@@ -185,9 +162,9 @@ export function deriveOrgManagerState(input: DeriveOrgManagerStateInput) {
   const mutationPermissions = deriveMutationPermissions({
     canCreateGroup,
     canLoadAuthenticatedOrgData: input.canLoadAuthenticatedOrgData,
-    crypto: input.crypto,
     databaseReady: input.databaseReady,
     hasMemberGroup: Boolean(scoped.activeMemberGroupId),
+    keyCapabilities: input.keyCapabilities,
     userId: input.userId,
   });
   const canMutateSelectedGroup =

@@ -58,7 +58,7 @@ pub mod device_chain_history;
 pub(crate) mod device_chain_step;
 mod device_chain_warmup;
 pub use device_chain_warmup::warm_missing_projection_device_signers;
-mod device_keys;
+pub(crate) mod device_keys;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
 mod document_link_set_blobs;
@@ -160,6 +160,8 @@ pub mod projections_verify;
 pub mod projections_wire;
 /// Verified document purge proof fetching, cryptographic verification, and terminal teardown.
 pub mod purge;
+/// Checks that a document is still where the user chose to delete it.
+pub mod purge_placement;
 /// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
 pub mod realtime;
 mod realtime_hints;
@@ -224,7 +226,7 @@ pub mod step_projection_checkpoints;
 mod step_projection_codec;
 #[cfg(test)]
 mod step_projection_race_tests;
-mod step_recipient_refresh;
+pub(crate) mod step_recipient_refresh;
 #[cfg(test)]
 mod step_recipient_refresh_fixtures;
 #[cfg(test)]

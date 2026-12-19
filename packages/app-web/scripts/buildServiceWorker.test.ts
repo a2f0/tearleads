@@ -33,7 +33,9 @@ test("buildServiceWorker generates the offline precache contract", async () => {
     "continuity/manifest.json": '{"files":[]}',
     "continuity/tearleads/avatar-rosa-reyes.png": "png",
     "continuity/tearleads/seed.json": "{}",
-    "engine-worker.js": "rust engine worker",
+    "engine/abc123/engine-worker.js": "rust engine worker",
+    "engine/abc123/sqlite3.wasm": "sqlite wasm",
+    "engine/abc123/tearleads_engine_wasm.wasm": "rust engine wasm",
     "index-abc123.css": "body{}",
     "index-abc123.js": "console.log('app');",
     "index-abc123.js.map": "{}",
@@ -42,25 +44,23 @@ test("buildServiceWorker generates the offline precache contract", async () => {
     [`pdfjs/${pdfjsVersion}/cmaps/UniJIS-UCS2-H.bcmap`]: "cmap",
     [`pdfjs/${pdfjsVersion}/standard_fonts/FoxitSerif.pfb`]: "font",
     [`pdfjs/${pdfjsVersion}/wasm/openjpeg.wasm`]: "decoder",
-    "sqlite3.wasm": "sqlite wasm",
     "sw.js": "old worker",
     "tearleads-core-abc123.wasm": "page core",
-    "tearleads_engine_wasm.wasm": "rust engine wasm",
   });
 
   try {
     expect(await listPrecacheFiles(distUrl)).toEqual([
       "/",
-      "/engine-worker.js",
+      "/engine/abc123/engine-worker.js",
+      "/engine/abc123/sqlite3.wasm",
+      "/engine/abc123/tearleads_engine_wasm.wasm",
       "/index-abc123.css",
       "/index-abc123.js",
       `${pdfRoot}/cmaps/UniJIS-UCS2-H.bcmap`,
       `${pdfRoot}/pdf.worker.js`,
       `${pdfRoot}/standard_fonts/FoxitSerif.pfb`,
       `${pdfRoot}/wasm/openjpeg.wasm`,
-      "/sqlite3.wasm",
       "/tearleads-core-abc123.wasm",
-      "/tearleads_engine_wasm.wasm",
     ]);
 
     const result = await buildServiceWorker(
@@ -101,10 +101,10 @@ test("buildServiceWorker fails when offline-critical assets are absent", async (
 
   try {
     await expect(buildServiceWorker(distUrl)).rejects.toThrow(
-      `Service worker precache is missing /engine-worker.js and /sqlite3.wasm and /tearleads_engine_wasm.wasm and ${pdfRoot}/pdf.worker.js`,
+      `Service worker precache is missing ${pdfRoot}/pdf.worker.js`,
     );
     await expect(buildServiceWorker(distUrl)).rejects.toThrow(
-      " and /tearleads-core-*.wasm - run buildApp and buildStaticAssets first.",
+      " and /engine/*/engine-worker.js and /engine/*/sqlite3.wasm and /engine/*/tearleads_engine_wasm.wasm and /tearleads-core-*.wasm - run buildApp and buildStaticAssets first.",
     );
   } finally {
     await cleanup();

@@ -7,17 +7,23 @@ use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint,
 };
 use tearleads_core::keying::KeyingVerificationCode;
+use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::admin::personal_org_rotation::PersonalOrgRotationActor;
 use crate::admin::policy_types::PrincipalGrantEntry;
-use crate::admin_personal_org_rotation_fixtures::{ADMIN_GRP, ALICE, NOW_ISO, ORG_ID};
-use crate::admin_personal_org_rotation_tests::{
-    build_user_keys_map, run_flush, setup_with_admin_grants,
+use crate::admin::shared_org_rotation::rotate_stale_shared_org_groups;
+use crate::admin_personal_org_rotation_fixtures::{
+    ADMIN_GRP, ALICE, NOW_ISO, NOW_MS, ORG_ID, StatefulPersonalOrgHttp,
 };
-use crate::sync::hex_lower;
+use crate::admin_personal_org_rotation_tests::{
+    admin_client, build_user_keys_map, remove_device, run_flush, setup_with_admin_grants,
+};
+use crate::blobs::PureRustBulkCrypto;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::{SyncError, hex_lower};
 use crate::sync_container_stale_projection_helpers::assert_refused;
 use crate::sync_container_test_helpers::{UserActor, make_root_plan};
-use crate::test_support::TestRng;
+use crate::test_support::{FixedClock, TestRng};
 
 const CONTAINER_ID: &str = "55555555-5555-4555-8555-555555555555";
 
@@ -72,6 +78,81 @@ fn a_rotation_gives_no_key_to_a_container_older_than_the_one_verified() {
                 result.map(drop),
                 KeyingVerificationCode::Rollback,
             );
+        }
+    }
+}
+
+/// Rotates the organization as a shared one, or as the user's personal one.
+fn rotate(
+    shared: bool,
+    db: &mut NativeSqliteConnection,
+    http: &mut StatefulPersonalOrgHttp,
+    rng: &mut TestRng,
+    actor: &PersonalOrgRotationActor<'_>,
+) -> Result<(), SyncError> {
+    if !shared {
+        let mut held = HeldProjectionCitations::default();
+        return run_flush(db, http, rng, &mut held, actor).map(drop);
+    }
+    let clock = FixedClock(NOW_MS);
+    rotate_stale_shared_org_groups(
+        db,
+        &mut admin_client(http, &clock),
+        &PureRustBulkCrypto,
+        rng,
+        &mut HeldProjectionCitations::default(),
+        actor,
+        ORG_ID,
+        NOW_MS,
+        NOW_ISO,
+    )
+    .map(drop)
+}
+
+/// The device signed a rotation whose answer it never got. The phone removes it
+/// before it asks again.
+#[test]
+fn a_device_that_was_removed_does_not_resend_a_rotation() {
+    for shared in [false, true] {
+        let mut rng = TestRng(61);
+        let (root, _dir1, mut phone, _dir3, mut db, mut http) =
+            setup_with_admin_grants(&mut rng, &[]);
+        let mat = build_user_keys_map(&mut db);
+        let actor = mat.actor(&root);
+        http.commit_failure = Some(503);
+        let unanswered = rotate(shared, &mut db, &mut http, &mut rng, &actor).unwrap_err();
+        assert!(matches!(
+            unanswered,
+            SyncError::HttpStatus { status: 503, .. }
+        ));
+        http.commit_failure = None;
+
+        let _ = remove_device(&mut phone, &mut http.chain, &mut rng, &root, &mat.device_id);
+        let err = rotate(shared, &mut db, &mut http, &mut rng, &actor).unwrap_err();
+        assert!(err.to_string().contains("was removed"), "{err}");
+        assert_eq!(http.commit_count, 0);
+    }
+}
+
+/// The phone removes this device, which has not heard of it.
+#[test]
+fn a_device_that_was_removed_rotates_nothing() {
+    for (removed, commits) in [(false, 2), (true, 0)] {
+        let mut rng = TestRng(61);
+        let (root, _dir1, mut phone, _dir3, mut db, mut http) =
+            setup_with_admin_grants(&mut rng, &[]);
+        let mat = build_user_keys_map(&mut db);
+        if removed {
+            let _ = remove_device(&mut phone, &mut http.chain, &mut rng, &root, &mat.device_id);
+        }
+        let actor = mat.actor(&root);
+        for shared in [false, true] {
+            let result = rotate(shared, &mut db, &mut http, &mut rng, &actor);
+            assert_eq!(http.commit_count, commits, "{result:?}");
+            assert_eq!(result.is_err(), removed);
+            if let Err(err) = result {
+                assert!(err.to_string().contains("was removed"), "{err}");
+            }
         }
     }
 }

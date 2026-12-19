@@ -23,7 +23,7 @@ use super::step_projection_checkpoints::{
     container_projection_is_current, document_projection_is_current,
 };
 
-struct NoopRng;
+pub(super) struct NoopRng;
 
 impl RngPort for NoopRng {
     fn fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), PortError> {

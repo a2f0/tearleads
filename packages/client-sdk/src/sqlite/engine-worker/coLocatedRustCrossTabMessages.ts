@@ -1,0 +1,181 @@
+import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
+import {
+  hasValidMethodPayload,
+  isPlainRecord,
+  prop,
+} from "./coLocatedRustEngineValidators";
+import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
+
+/** The leader as tabs of another engine see it. */
+export interface OtherEngineLeader {
+  readonly epoch: number;
+  readonly scopeKey: string;
+}
+
+export interface CoLocatedRustLeaderAnnouncement extends OtherEngineLeader {
+  readonly leaderId: string;
+}
+
+/**
+ * Tells tabs of other engines who leads. Releases before this type announce
+ * themselves with `leader-ready`, and do not understand this message, so they
+ * never take its sender for their own leader.
+ */
+export interface EngineLeaderMessage extends OtherEngineLeader {
+  readonly type: "engine-leader";
+  readonly engineId: string;
+}
+
+export type CoLocatedRustCrossTabMessage =
+  | { readonly type: "leader-ping"; readonly senderId: string }
+  | ({ readonly type: "leader-ready" } & CoLocatedRustLeaderAnnouncement)
+  | {
+      readonly type: "leader-closing";
+      readonly leaderId: string;
+      readonly epoch: number;
+    }
+  | {
+      readonly type: "database-deleted";
+      readonly leaderId: string;
+      readonly epoch: number;
+    }
+  | {
+      readonly type: "delete-database";
+      readonly requestId: string;
+      readonly senderId: string;
+      readonly scopeKey: string;
+      readonly epoch: number;
+    }
+  | {
+      readonly type: "command";
+      readonly requestId: string;
+      readonly senderId: string;
+      readonly command: CoLocatedRustEngineCommand;
+    }
+  | {
+      readonly type: "reply";
+      readonly requestId: string;
+      readonly targetId: string;
+      readonly ok: true;
+      readonly payload: CoLocatedRustEngineResultPayload;
+    }
+  | {
+      readonly type: "reply";
+      readonly requestId: string;
+      readonly targetId: string;
+      readonly ok: false;
+      readonly error: string;
+    }
+  | {
+      readonly type: "invalidate-slices";
+      readonly leaderId: string;
+      readonly epoch: number;
+      readonly sliceKeys: ReadonlyArray<string>;
+    }
+  | {
+      readonly type: "sync-status";
+      readonly leaderId: string;
+      readonly epoch: number;
+      readonly status: EngineWasmSyncStatus;
+    };
+
+export interface CoLocatedRustBroadcastChannel {
+  postMessage(
+    message: CoLocatedRustCrossTabMessage | EngineLeaderMessage,
+  ): void;
+  addEventListener(
+    type: "message",
+    listener: (event: MessageEvent<unknown>) => void,
+  ): void;
+  removeEventListener(
+    type: "message",
+    listener: (event: MessageEvent<unknown>) => void,
+  ): void;
+  close(): void;
+}
+
+function isStringArray(value: unknown): value is ReadonlyArray<string> {
+  return (
+    Array.isArray(value) && value.every((entry) => typeof entry === "string")
+  );
+}
+
+function isDeleteDatabaseMessage(data: Record<string, unknown>): boolean {
+  return (
+    typeof prop(data, "requestId") === "string" &&
+    typeof prop(data, "senderId") === "string" &&
+    typeof prop(data, "scopeKey") === "string" &&
+    typeof prop(data, "epoch") === "number"
+  );
+}
+
+export function isRustCrossTabMessage(
+  data: unknown,
+): data is CoLocatedRustCrossTabMessage {
+  if (!isPlainRecord(data)) {
+    return false;
+  }
+  const type = prop(data, "type");
+  switch (type) {
+    case "leader-ping":
+      return typeof prop(data, "senderId") === "string";
+    case "leader-ready":
+      return (
+        typeof prop(data, "leaderId") === "string" &&
+        typeof prop(data, "epoch") === "number" &&
+        typeof prop(data, "scopeKey") === "string"
+      );
+    case "leader-closing":
+    case "database-deleted":
+      return (
+        typeof prop(data, "leaderId") === "string" &&
+        typeof prop(data, "epoch") === "number"
+      );
+    case "delete-database":
+      return isDeleteDatabaseMessage(data);
+    case "command": {
+      const command = prop(data, "command");
+      if (
+        typeof prop(data, "requestId") !== "string" ||
+        typeof prop(data, "senderId") !== "string" ||
+        !isPlainRecord(command)
+      ) {
+        return false;
+      }
+      const method = prop(command, "method");
+      return (
+        typeof method === "string" &&
+        method !== "open" &&
+        method !== "close" &&
+        method !== "delete" &&
+        hasValidMethodPayload(command, method)
+      );
+    }
+    case "reply":
+      if (
+        typeof prop(data, "requestId") !== "string" ||
+        typeof prop(data, "targetId") !== "string" ||
+        typeof prop(data, "ok") !== "boolean"
+      ) {
+        return false;
+      }
+      return prop(data, "ok") === true
+        ? isPlainRecord(prop(data, "payload"))
+        : typeof prop(data, "error") === "string";
+    case "invalidate-slices":
+      return (
+        typeof prop(data, "leaderId") === "string" &&
+        typeof prop(data, "epoch") === "number" &&
+        isStringArray(prop(data, "sliceKeys"))
+      );
+    case "sync-status":
+      return (
+        typeof prop(data, "leaderId") === "string" &&
+        typeof prop(data, "epoch") === "number" &&
+        isPlainRecord(prop(data, "status"))
+      );
+    default:
+      return false;
+  }
+}

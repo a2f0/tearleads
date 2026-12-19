@@ -5,6 +5,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::RefCell;
+
 use serde_json::{Value, json};
 use tearleads_client::repos::containers::{get_container, get_container_tombstone};
 use tearleads_client::repos::documents::{
@@ -20,7 +22,6 @@ use tearleads_engine::sync::projections_wire::{
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::{PrimaryDocCacheLookup, WasmEngineState};
 use crate::test_host::NativeCallbackHost;
-use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{call_cmd, call_ok, deliver_http_json, find_http_effect};
@@ -39,24 +40,35 @@ fn decode_send_http_body(status: &Value) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-struct PurgeMock<'a> {
-    doc_shared: &'a str,
-    doc_only: &'a str,
-    shared_proj: &'a Value,
-    only_proj: &'a Value,
-    child_ctr_batch: &'a Value,
-    fail_delete_contains: Option<&'a str>,
-    gone_delete_contains: Option<&'a str>,
+pub(crate) const TRASH: &str = "20000000-0000-4000-8000-000000000050";
+pub(crate) const PARENT: &str = "20000000-0000-4000-8000-000000000051";
+pub(crate) const CHILD: &str = "20000000-0000-4000-8000-000000000052";
+pub(crate) const KEEP: &str = "20000000-0000-4000-8000-000000000053";
+pub(crate) const SHARED: &str = "30000000-0000-4000-8000-000000000051";
+pub(crate) const ONLY: &str = "30000000-0000-4000-8000-000000000052";
+
+#[derive(Clone, Copy)]
+pub(crate) struct PurgeMock<'a> {
+    /// The proof that the API keeps of a purge it has accepted.
+    pub(crate) proof: &'a RefCell<Option<Value>>,
+    pub(crate) doc_shared: &'a str,
+    pub(crate) doc_only: &'a str,
+    pub(crate) shared_proj: &'a Value,
+    pub(crate) only_proj: &'a Value,
+    pub(crate) child_ctr_batch: &'a Value,
+    pub(crate) trash_ctr_batch: &'a Value,
+    pub(crate) fail_delete_contains: Option<&'a str>,
+    pub(crate) gone_delete_contains: Option<&'a str>,
 }
 
-fn drive_purge_tape(
+pub(crate) fn drive_purge_tape(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     mut cur: Value,
     mock: &PurgeMock<'_>,
 ) -> (Value, Vec<String>) {
     let mut mutating_order = Vec::new();
-    for _ in 0..16 {
+    for _ in 0..80 {
         if !cur["lastWorkflowResult"].is_null() {
             break;
         }
@@ -72,7 +84,14 @@ fn drive_purge_tape(
             };
             cur = deliver_http_json(host, state, req_id, 200, proj);
         } else if method == "POST" && url.contains("/containers/writer-projections/query") {
-            cur = deliver_http_json(host, state, req_id, 200, mock.child_ctr_batch);
+            let of_trash = decode_send_http_body(&cur).to_string().contains(TRASH);
+            let batch = if of_trash {
+                mutating_order.push("READ:trash".to_owned());
+                mock.trash_ctr_batch
+            } else {
+                mock.child_ctr_batch
+            };
+            cur = deliver_http_json(host, state, req_id, 200, batch);
         } else if method == "GET" && url.contains("/attachments") {
             cur = deliver_http_json(host, state, req_id, 200, &json!([]));
         } else if method == "POST" && url.contains("/unlink") {
@@ -93,17 +112,24 @@ fn drive_purge_tape(
             else {
                 panic!("missing decoded projection");
             };
-            cur = deliver_http_json(
-                host,
-                state,
-                req_id,
-                200,
-                &json!({
-                    "documentId": mock.doc_only, "purgedAt": "2026-04-07T00:05:00.000Z",
-                    "purgeEvent": { "event": req_body["event"], "body": req_body["body"] },
-                    "documentManifest": dec["documentManifest"],
-                }),
-            );
+            let proof = json!({
+                "documentId": mock.doc_only, "purgedAt": "2026-04-07T00:05:00.000Z",
+                "purgeEvent": { "event": req_body["event"], "body": req_body["body"] },
+                "documentManifest": dec["documentManifest"],
+            });
+            cur = deliver_http_json(host, state, req_id, 200, &proof);
+            let _ = mock.proof.replace(Some(proof));
+        } else if method == "GET" && url.contains("/purge") {
+            cur = match mock.proof.borrow().as_ref() {
+                Some(proof) => deliver_http_json(host, state, req_id, 200, proof),
+                None => deliver_http_json(
+                    host,
+                    state,
+                    req_id,
+                    404,
+                    &json!({ "code": "document_not_found", "error": "no proof" }),
+                ),
+            };
         } else if method == "DELETE" && url.contains("/containers/") {
             mutating_order.push(format!("DELETE:{url}"));
             let (st, resp) = if mock.fail_delete_contains.is_some_and(|s| url.contains(s)) {
@@ -124,7 +150,11 @@ fn drive_purge_tape(
     (cur, mutating_order)
 }
 
-fn setup_trash_tree(host: &NativeCallbackHost, state: &mut WasmEngineState, ids: [&str; 6]) {
+pub(crate) fn setup_trash_tree(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    ids: [&str; 6],
+) {
     let [trash_id, keep_f, parent_f, child_f, doc_shared, doc_only] = ids;
     let trash_slot = derive_organization_trash_system_slot(ORG_ID);
     upsert_synced_ctr(host, state, ROOT_ID, None, "Root", None);
@@ -167,12 +197,8 @@ fn setup_trash_tree(host: &NativeCallbackHost, state: &mut WasmEngineState, ids:
 #[test]
 fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_lanes() {
     let (host, mut state, actor) = setup_authed_engine(true);
-    let trash_id = "20000000-0000-4000-8000-000000000050";
-    let parent_f = "20000000-0000-4000-8000-000000000051";
-    let child_f = "20000000-0000-4000-8000-000000000052";
-    let keep_f = "20000000-0000-4000-8000-000000000053";
-    let doc_shared = "30000000-0000-4000-8000-000000000051";
-    let doc_only = "30000000-0000-4000-8000-000000000052";
+    let [trash_id, parent_f, child_f, keep_f] = [TRASH, PARENT, CHILD, KEEP];
+    let [doc_shared, doc_only] = [SHARED, ONLY];
     setup_trash_tree(
         &host,
         &mut state,
@@ -192,11 +218,12 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
     let projs = build_trash_purge_projections(
         &host,
         ORG_ID,
-        (child_f, keep_f),
+        [ROOT_ID, trash_id, parent_f, child_f, keep_f],
         (doc_shared, doc_only),
+        Some(&derive_organization_trash_system_slot(ORG_ID)),
         &actor,
     );
-    let child_ctr_batch = wrap_container_projection_batch(&projs.only_proj, child_f);
+    let proof = RefCell::new(None);
     // Run 1: fails partway with 500 on DELETE parent_f after UNLINK/PURGE/DELETE child_f succeeded.
     let start1 = call_ok(
         &host,
@@ -210,11 +237,13 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         &mut state,
         start1,
         &PurgeMock {
+            proof: &proof,
             doc_shared,
             doc_only,
             shared_proj: &projs.shared_proj,
             only_proj: &projs.only_proj,
-            child_ctr_batch: &child_ctr_batch,
+            child_ctr_batch: &projs.child_ctr_batch,
+            trash_ctr_batch: &projs.trash_ctr_batch,
             fail_delete_contains: Some(parent_f),
             gone_delete_contains: None,
         },
@@ -238,11 +267,13 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         }],
     });
     let retry_mock = PurgeMock {
+        proof: &proof,
         doc_shared,
         doc_only,
         shared_proj: &projs.shared_after,
         only_proj: &gone_only,
-        child_ctr_batch: &child_ctr_batch,
+        child_ctr_batch: &projs.child_ctr_batch,
+        trash_ctr_batch: &projs.trash_ctr_batch,
         fail_delete_contains: None,
         gone_delete_contains: Some(child_f),
     };

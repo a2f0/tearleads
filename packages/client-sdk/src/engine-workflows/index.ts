@@ -62,6 +62,7 @@ export {
   resolveEngineVerifiedIdentity,
   verifyEngineIdentityLink,
 } from "./auth/engineIdentityLinks";
+export { bindEngineKeyRotation } from "./auth/engineKeyRotation";
 export {
   approveEngineDevicePairing,
   cancelEngineDevicePairing,
@@ -182,7 +183,6 @@ export {
   buildSyncCredentialsPayload,
   computeCredentialsFingerprint,
   type EngineLiveSyncSessionTarget,
-  type ExplicitSyncInstallCredentialsPayload,
   type LiveSyncSigner,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,

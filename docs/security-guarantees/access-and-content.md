@@ -35,6 +35,14 @@ derivation:
   deletion without a false integrity incident; signatures and visible forks are
   still checked, and currency is rechecked inside atomic teardown (see
   [document purge verification](../sync/document-purge-verification.md)).
+- **Purge selection:** Deleting a folder or emptying the Trash signs a purge only
+  for a document whose verified head is still in the selection, below a Trash with
+  a signed slot if it was shown in one. An old or false listing cannot widen the
+  selection ([before a purge is
+  signed](../sync/document-purge-verification.md#before-a-purge-is-signed)). A
+  server that withholds a newer head from this device can still have the device
+  sign for the older one, but the API refuses that purge unless it is dishonest
+  too. Deleting an empty folder is unsigned, so this does not cover it.
 
 ### Parent Pins, Path Citations, And Lineage Floors
 

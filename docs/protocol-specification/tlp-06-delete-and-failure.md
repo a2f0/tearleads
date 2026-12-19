@@ -62,6 +62,11 @@ this exact decision matrix:
 | Newer checkpoint anywhere on authorizing path (ancestors included) | Withhold deletion without incidents or retry loops (ancestry cannot order the purge signature) |
 | Lost `POST /purge` response followed by coded `404 document_not_found` | Fetch and verify the retained proof from `GET /documents/:documentId/purge` |
 
+Before signing `document.purge` or `document.unlink` for a folder deletion or an
+emptied Trash, clients **MUST** check the document's [verified
+placement](../sync/document-purge-verification.md#before-a-purge-is-signed)
+against the selection. They **MUST NOT** sign on the unsigned listing alone.
+
 ### Leaf Container Teardown (`TLP-06-R04`)
 
 Tearing down a non-empty folder is a client-orchestrated leaf-first cascade of

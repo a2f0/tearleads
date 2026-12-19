@@ -1,7 +1,7 @@
 import type {
   CoLocatedRustBroadcastChannel,
   CoLocatedRustCrossTabMessage,
-} from "./coLocatedRustCrossTab";
+} from "./coLocatedRustCrossTabMessages";
 import { createSqliteWasmCoLocatedBackend } from "./coLocatedSqliteWasmBackend";
 import type {
   CoLocatedDatabaseBackend,

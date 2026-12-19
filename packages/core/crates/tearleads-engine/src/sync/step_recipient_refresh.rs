@@ -252,7 +252,7 @@ impl RecipientRefreshStep {
 
 /// Device chains report an older answer as a local refusal. Here the newer state
 /// is the reason for asking, so it counts as the server's.
-fn withheld(err: SyncError) -> SyncError {
+pub(crate) fn withheld(err: SyncError) -> SyncError {
     match err {
         SyncError::Repo(RepoError::RollbackDetected { .. }) => SyncError::Keying(
             KeyingRefusal::verification(KeyingVerificationCode::Rollback, err.to_string()),

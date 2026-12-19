@@ -404,10 +404,12 @@ export function createWorkflowTransportHarness(options: {
           command.input as unknown as Readonly<Record<string, unknown>>,
         );
       }
-      if (options.onCommand) {
-        return options.onCommand(command);
-      }
-      return { kind: "closed" };
+      const answer = (await options.onCommand?.(command)) ?? { kind: "closed" };
+      // The engine always answers this, so a test that does not has no device.
+      return command.method === "getDeviceEnrollment" &&
+        answer.kind === "closed"
+        ? { enrollment: null, kind: "deviceEnrollment" }
+        : answer;
     },
     subscribePushEvents(handlers) {
       pushHandlers = handlers;

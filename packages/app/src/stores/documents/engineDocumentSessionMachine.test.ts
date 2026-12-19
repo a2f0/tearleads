@@ -52,7 +52,6 @@ function makeReadyRuntime(): DocumentsRuntime {
       userId: "user-1",
     },
     crypto: {
-      artifactSigner: null,
       encapsulationKeyPair: null,
       signingFingerprint: "fp-1",
       signingKeyPair: null,

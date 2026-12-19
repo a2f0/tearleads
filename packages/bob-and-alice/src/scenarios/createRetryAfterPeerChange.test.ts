@@ -1,7 +1,7 @@
-import { afterEach, expect, test } from "bun:test";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
-import { type Folder, World } from "../harness/world";
+import { afterEach, test } from "bun:test";
+import { World } from "../harness/world";
 import {
+  createTrash,
   expectRetryConverged,
   holdDocument,
   lostCreateInDrafts,
@@ -95,18 +95,7 @@ test("a seeded create retried under a background reconciler is placed without an
 test("a create retried after a peer deleted the document settles in Trash", async () => {
   world = await World.create();
   const { alice, drafts, lost, peer } = await lostCreateWithPeer(world);
-  const created = await (await peer.tree()).ensureSystemContainer(
-    deriveOrganizationTrashSystemSlot(peer.organizationId),
-    "Trash",
-  );
-  if (!created) throw peer.failure("could not create Trash");
-  await peer.idle();
-  const trash: Folder = { id: created.id, name: "Trash" };
-  expect(created.parentId).toBe(world.root(alice).id);
-  world.model.addContainer({
-    containerId: trash.id,
-    parentId: world.root(alice).id,
-  });
+  const trash = await createTrash(world, alice, peer);
   await moveDocument(world, peer, lost.document, drafts, trash);
 
   const { device } = await retryLostCreate(world, alice, lost);

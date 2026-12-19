@@ -1,16 +1,16 @@
 use std::sync::Arc;
 
 use serde_json::Value;
+use tearleads_engine::auth::derive_system_container_id;
 use tearleads_engine::auth::register::LEGAL_TERMS_VERSION;
-use tearleads_engine::auth::{derive_organization_system_slot, derive_system_container_id};
+use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
 use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::targets::TargetName;
 use zeroize::Zeroizing;
 
 use crate::args::{Command, parse_cli_args};
 use crate::cmd_register::{
-    LEGAL_TERMS_REQUIRED_MESSAGE, PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL, TRASH_SLOT_NAMESPACE,
-    cli_device_descriptor,
+    LEGAL_TERMS_REQUIRED_MESSAGE, PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL, cli_device_descriptor,
 };
 use crate::cmd_register_mock_server::{
     ProbeFault, RegisterServerMode, RegisteredAccountRecord, assert_usage_err, lock_state,
@@ -139,7 +139,7 @@ fn fresh_tty_registration_provisions_trash_verifies_signin_and_saves_keychain()
         LEGAL_TERMS_VERSION
     );
 
-    let expected_trash_slot = derive_organization_system_slot(TRASH_SLOT_NAMESPACE, org_id)?;
+    let expected_trash_slot = derive_organization_trash_system_slot(org_id);
     let expected_trash_cid = derive_system_container_id(root_id, &expected_trash_slot);
     let sys_containers = body
         .get("initialSystemContainers")
@@ -149,10 +149,12 @@ fn fresh_tty_registration_provisions_trash_verifies_signin_and_saves_keychain()
     let trash = sys_containers
         .first()
         .ok_or_else(|| CliError::Runtime("missing trash entry".to_owned()))?;
-    assert_eq!(
-        trash.get("systemSlot").and_then(Value::as_str),
-        Some(expected_trash_slot.as_str())
-    );
+    // Emptying the Trash goes by the signed slot, not by the listed one.
+    let expected = Some(expected_trash_slot.as_str());
+    let listed = trash.get("systemSlot").and_then(Value::as_str);
+    let signed = trash.pointer("/container/body/systemSlot");
+    assert_eq!(listed, expected);
+    assert_eq!(signed.and_then(Value::as_str), expected);
     assert_eq!(
         trash
             .pointer("/container/event/objectId")

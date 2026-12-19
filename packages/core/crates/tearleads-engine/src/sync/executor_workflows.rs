@@ -23,9 +23,11 @@ use super::executor_doc_purge::{
     fetch_and_verify_purge_proof_impl, submit_and_commit_document_purge,
 };
 use super::executor_keys::verify_and_unwrap_container_impl;
+use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 use super::purge::CommittedDocumentPurge;
+use super::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
 use super::step_attach::{AttachmentSyncStepMachine, HydratedAttachmentDownload};
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_http::{run_step_machine_blocking, run_step_machine_blocking_with_blobs};
@@ -200,7 +202,8 @@ impl DefaultSyncLaneExecutor {
         )
     }
 
-    /// Signs and submits `POST /documents/{document_id}/purge`, then verifies and
+    /// Reads the document's verified head and, only if it is still where it is
+    /// `expected`, signs and submits `POST /documents/{document_id}/purge` and
     /// commits the returned terminal purge proof in SQLite.
     ///
     /// # Errors
@@ -218,17 +221,29 @@ impl DefaultSyncLaneExecutor {
         rng: &mut R,
         held_citations: &mut HeldProjectionCitations,
         app_kind: &str,
+        local_id: &str,
         document_id: &str,
+        expected: &ExpectedPurgePlacement,
         now_iso: &str,
-    ) -> Result<CommittedDocumentPurge, SyncError> {
+    ) -> Result<DocumentPurgeOutcome, SyncError> {
+        let head = fetch_and_verify_document_projection(
+            self,
+            storage,
+            client,
+            held_citations,
+            document_id,
+            now_iso,
+        )?;
         submit_and_commit_document_purge(
             self,
             storage,
             client,
             rng,
-            held_citations,
             app_kind,
+            local_id,
             document_id,
+            &head,
+            expected,
             now_iso,
         )
     }
