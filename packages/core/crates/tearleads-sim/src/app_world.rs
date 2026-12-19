@@ -310,10 +310,13 @@ impl AppWorld {
     pub(crate) fn wait_until(
         &mut self,
         limit_ms: u64,
-        is_done: impl FnMut(&mut Self) -> Result<bool, SimError>,
+        mut is_done: impl FnMut(&mut Self) -> Result<bool, SimError>,
     ) -> Result<(), SimError> {
         let deadline = self.clock.cluster_ms().saturating_add(limit_ms);
-        if !self.deliver_until(deadline, is_done)? {
+        let is_over = self.deliver_until(deadline, |world| {
+            Ok(is_done(world)? || world.clock.cluster_ms() >= deadline)
+        })?;
+        if !is_over {
             self.clock
                 .advance(deadline.saturating_sub(self.clock.cluster_ms()));
         }
