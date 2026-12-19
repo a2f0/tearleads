@@ -349,7 +349,6 @@ export class EngineShellSession implements Session {
   private commitContext(
     context: SessionContext,
     kind?: SessionTransition,
-    verifiedTicket?: string,
   ): void {
     const wasAcknowledged = this.userIdAcknowledged;
     this.identityAcknowledgments.remember(
@@ -364,7 +363,6 @@ export class EngineShellSession implements Session {
         this.dependencies.identity.snapshot.signingFingerprint,
       ),
       kind,
-      verifiedTicket,
     );
     if (
       this.snapshotValue === previous &&
@@ -374,11 +372,7 @@ export class EngineShellSession implements Session {
     }
   }
 
-  private setSnapshot(
-    next: SessionSnapshot,
-    kind?: SessionTransition,
-    verifiedTicket?: string,
-  ): void {
+  private setSnapshot(next: SessionSnapshot, kind?: SessionTransition): void {
     const previous = this.snapshotValue;
     const lifetime = sessionLifetime(this);
     const boundary = sessionBoundary(previous, next, kind);
@@ -393,7 +387,6 @@ export class EngineShellSession implements Session {
     }
     if (boundary || previous.authToken !== next.authToken) {
       this.dependencies.api.setAuthToken(next.authToken, {
-        verifiedTicket,
         boundary,
         renewed: kind === "renewal",
       });

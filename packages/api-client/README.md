@@ -16,7 +16,7 @@ contracts, but must not import server, app, SDK, UI, or deployment code.
 `@tearleads/api-client` is the only entry point. It exports the transport
 surface: [`ApiClient`](src/ApiClient.ts), request results and failures, the
 options and ports its methods take, the reachability probe, request metrics, and
-[`openServerEventsSocket`](src/webSocketTickets.ts). It does not re-export wire
+[`openServerEventsSocket`](src/serverEventsSocket.ts). It does not re-export wire
 or protocol types: import those, such as `PrincipalPolicyPageCurrent` or the
 held writer projection citation types, from `@tearleads/validators/response`.
 The `api-client-exports-only-transport-surface` check in
@@ -37,8 +37,8 @@ renews sessions, and explains
 failures.
 
 - [`src/policyHistoryPageChecks.ts`](src/policyHistoryPageChecks.ts) holds
-  the pure checks that decide whether a principal policy or projection
-  history page continues its cursor chain; the pagers call them per page.
+  the pure checks that decide whether a projection history page continues its
+  cursor chain; the pager calls them per page.
 - Writer projection reads cite held bytes prepared by `@tearleads/crypto`'s
   `prepareHeldProjectionCitations`, within the
   [citation deadline](src/verifiedManifestCitations.ts).

@@ -178,9 +178,7 @@ Probe each new rule with a temporary violating import before relying on it.
 - Fakes implement the port, so a test needs no HTTP server unless it tests the
   trust boundary itself.
 - A shared test helper may accept plain fake functions and adapt them to ports
-  itself, as `cacheReferencedPolicies` does with `getCurrentPrincipalPolicy`
-  and `getUserIdentity`. Tests that go through it do not change when a port
-  does.
+  itself. Tests that go through it do not change when a port does.
 - Expensive signed fixtures are built once per test process and copied per
   caller with `structuredClone`. The copy drops symbol-keyed brands such as the
   [trusted-identity](../trusted-user-identity.md) brand, so rebuild those from

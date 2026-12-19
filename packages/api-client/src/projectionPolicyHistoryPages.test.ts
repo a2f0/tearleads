@@ -1,5 +1,8 @@
 import { expect } from "bun:test";
-import type { PrincipalPolicySnapshotPage } from "@tearleads/validators/response";
+import {
+  type PrincipalPolicySnapshotPage,
+  SESSION_ERROR_CODES,
+} from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import { createPrincipalPolicyBundleResponse } from "../test/helpers/apiClientTestFactories";
 import {
@@ -30,6 +33,8 @@ function fixture() {
     preparing: boolean;
     /** Serve the head even when the request names it as held. */
     ignoreKnown?: boolean;
+    /** Answers a page request itself, or lets the page be served. */
+    intercept?: (request: Request, after: number) => Response | undefined;
   } = { preparing: false };
   server.use(
     http.get(`${apiBaseUrl}/principals/history`, ({ request }) => {
@@ -38,6 +43,8 @@ function fixture() {
       const after = Number(query.get("afterVersion"));
       cursors.push(after);
       knownHashes.push(query.get("knownStateHash"));
+      const intercepted = control.intercept?.(request, after);
+      if (intercepted) return intercepted;
       if (control.preparing) {
         control.preparing = false;
         return HttpResponse.json(
@@ -252,6 +259,94 @@ testApiClient(
     });
     expect((await pages.next()).done).toBe(true);
     expect(f.cursors).toEqual([0]);
+  },
+);
+
+for (const change of ["identity", "cancellation"] as const) {
+  testApiClient(
+    `public history stops after ${change} during a later response`,
+    async () => {
+      const f = fixture();
+      f.client.setAuthToken("original-session");
+      const abort = new AbortController();
+      let errors = 0;
+      f.client.setOnError(() => {
+        errors += 1;
+      });
+      f.control.intercept = (_request, after) => {
+        if (after === 0) return undefined;
+        if (change === "identity") f.client.setAuthToken("another-session");
+        else abort.abort();
+        return undefined;
+      };
+      const results = await Array.fromAsync(
+        f.client.getProjectionPolicyHistoryPages(f.source, {
+          signal: abort.signal,
+        }),
+      );
+      expect(results).toHaveLength(2);
+      expect(results[0]?.ok).toBe(true);
+      expect(results[1]).toMatchObject({ ok: false, kind: "cancelled" });
+      expect(f.cursors).toEqual([0, 32]);
+      expect(errors).toBe(0);
+    },
+  );
+
+  testApiClient(
+    `public history refuses completion after ${change} while its final page is consumed`,
+    async () => {
+      const f = fixture();
+      f.client.setAuthToken("original-session");
+      const abort = new AbortController();
+      const pages = f.client.getProjectionPolicyHistoryPages(f.source, {
+        afterVersion: 64,
+        signal: abort.signal,
+      });
+      expect((await pages.next()).value?.ok).toBe(true);
+      if (change === "identity") f.client.setAuthToken("another-session");
+      else abort.abort();
+      expect(await pages.next()).toMatchObject({
+        done: false,
+        value: { ok: false, kind: "cancelled" },
+      });
+      expect((await pages.next()).done).toBe(true);
+      expect(f.cursors).toEqual([64]);
+    },
+  );
+}
+
+testApiClient(
+  "advancing public history pages may renew a session again",
+  async () => {
+    const f = fixture();
+    f.client.setAuthToken("session-0");
+    let renewals = 0;
+    let errors = 0;
+    f.client.setOnError(() => {
+      errors += 1;
+    });
+    f.client.setOnSessionExpired(() => {
+      renewals += 1;
+      f.client.setAuthToken(`session-${renewals}`);
+      return true;
+    });
+    f.control.intercept = (request, after) =>
+      request.headers.get("Authorization") ===
+      `Bearer ${after === 64 ? "session-2" : "session-1"}`
+        ? undefined
+        : HttpResponse.json(
+            {
+              code: SESSION_ERROR_CODES.refreshRequired,
+              error: "Expired session",
+            },
+            { status: 401 },
+          );
+    const results = await Array.fromAsync(
+      f.client.getProjectionPolicyHistoryPages(f.source),
+    );
+    expect(results.map((result) => result.ok)).toEqual([true, true, true]);
+    expect(f.cursors).toEqual([0, 0, 32, 64, 64]);
+    expect([renewals, errors]).toEqual([2, 0]);
   },
 );
 

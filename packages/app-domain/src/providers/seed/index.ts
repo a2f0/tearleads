@@ -1,9 +1,4 @@
-export {
-  deriveSeedRecoveryKey,
-  deriveSeedUuid,
-  seedLocalId,
-  settleSeedStep,
-} from "./seedAccount";
+export { deriveSeedUuid, settleSeedStep } from "./seedAccount";
 export {
   type SeedAccountHost,
   withPooledSeedSessions,

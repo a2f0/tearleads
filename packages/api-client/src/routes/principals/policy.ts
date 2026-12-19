@@ -1,13 +1,10 @@
 import {
   commitOrganizationGroupPolicyOperation,
   getPrincipalMemberEnvelopesOperation,
-  getPrincipalPolicyOperation,
   isCommitOrganizationGroupPolicyOperationRequest,
   isCommitOrganizationGroupPolicyOperationResponse,
   isGetPrincipalMemberEnvelopesOperationResponse,
-  isGetPrincipalPolicyOperationResponse,
   operationRequestPathWithQuery,
-  type PrincipalPolicyPageQuery,
 } from "@tearleads/validators/operation";
 
 export const commitOrganizationGroupPolicy = {
@@ -19,25 +16,6 @@ export const commitOrganizationGroupPolicy = {
       commitOrganizationGroupPolicyOperation,
       { groupId, organizationId },
       { readModelCursor },
-    );
-  },
-};
-
-export const getPrincipalPolicy = {
-  isResponse: isGetPrincipalPolicyOperationResponse,
-  method: getPrincipalPolicyOperation.method,
-  path(
-    principalType: "group" | "organization",
-    principalId: string,
-    query: PrincipalPolicyPageQuery = {},
-  ) {
-    return operationRequestPathWithQuery(
-      getPrincipalPolicyOperation,
-      {
-        principalId,
-        principalType,
-      },
-      query,
     );
   },
 };

@@ -9,22 +9,10 @@ import type {
   CreateOrganizationGroupWithPolicyRequest,
   DeleteOrganizationGroupRequest,
 } from "@tearleads/validators/request";
-import type {
-  CurrentPrincipalMemberEnvelopesResponse,
-  PrincipalPolicyBundleResponse,
-} from "@tearleads/validators/response";
-import type { BoundedCache } from "./ApiCache";
+import type { CurrentPrincipalMemberEnvelopesResponse } from "@tearleads/validators/response";
 import type { ApiRequestRuntime } from "./apiRequestRuntime";
 import { principalHistoryRequest } from "./principalHistoryRequest";
-import {
-  collectPrincipalPolicyPages,
-  type PrincipalPolicyDiscoveryOptions,
-  type PrincipalPolicyPageReadOptions,
-  readPrincipalPolicyDiscovery,
-  readPrincipalPolicyPages,
-} from "./principalPolicyPages";
 import { readProjectionPolicyHistoryPages } from "./projectionPolicyHistoryPages";
-import { dedupedRequest } from "./requestInternals";
 import { createOrganizationGroup } from "./routes/organizations/createGroup";
 import { deleteOrganizationGroup } from "./routes/organizations/deleteGroup";
 import {
@@ -36,9 +24,6 @@ import type { RequestResult, RequestResultOptions } from "./types";
 export class PrincipalPolicyRequests {
   constructor(
     private readonly runtime: ApiRequestRuntime,
-    private readonly cache: BoundedCache<
-      Promise<PrincipalPolicyBundleResponse | null>
-    >,
     private readonly clearWriterProjectionCaches: () => void,
   ) {}
 
@@ -47,32 +32,6 @@ export class PrincipalPolicyRequests {
     options: Parameters<typeof readProjectionPolicyHistoryPages>[2] = {},
   ) {
     return readProjectionPolicyHistoryPages(this.runtime, source, options);
-  }
-
-  pages(
-    principalType: "group" | "organization",
-    principalId: string,
-    options: PrincipalPolicyPageReadOptions = {},
-  ) {
-    return readPrincipalPolicyPages(
-      this.runtime,
-      principalType,
-      principalId,
-      options,
-    );
-  }
-
-  discover(
-    principalType: "group" | "organization",
-    principalId: string,
-    options: PrincipalPolicyDiscoveryOptions = {},
-  ) {
-    return readPrincipalPolicyDiscovery(
-      this.runtime,
-      principalType,
-      principalId,
-      options,
-    );
   }
 
   /**
@@ -102,32 +61,13 @@ export class PrincipalPolicyRequests {
     });
   }
 
-  get(
-    principalType: "group" | "organization",
-    principalId: string,
-    options: RequestResultOptions = {},
-  ) {
-    const request = () =>
-      collectPrincipalPolicyPages(
-        this.runtime,
-        principalType,
-        principalId,
-        options,
-      );
-    const key = JSON.stringify([principalType, principalId]);
-    // Cancellation, reporting and renewal preferences belong to their caller.
-    return Object.keys(options).length > 0
-      ? request()
-      : dedupedRequest(this.cache, key, request);
-  }
-
   createResult(
     organizationId: string,
     input: CreateOrganizationGroupWithPolicyRequest,
     options: RequestResultOptions = {},
   ) {
     const { readModelCursor, ...requestOptions } = options;
-    return this.groupMutation(organizationId, input.groupId, () =>
+    return this.groupMutation(() =>
       principalHistoryRequest(this.runtime, {
         path: createOrganizationGroup.path(organizationId, readModelCursor),
         validator: createOrganizationGroup.isResponse,
@@ -148,7 +88,7 @@ export class PrincipalPolicyRequests {
     input: DeleteOrganizationGroupRequest,
     options: RequestResultOptions = {},
   ) {
-    return this.groupMutation(organizationId, groupId, () =>
+    return this.groupMutation(() =>
       principalHistoryRequest(this.runtime, {
         path: deleteOrganizationGroup.path(organizationId, groupId),
         validator: deleteOrganizationGroup.isResponse,
@@ -163,37 +103,24 @@ export class PrincipalPolicyRequests {
     );
   }
 
-  private async groupMutation<T>(
-    organizationId: string,
-    groupId: string,
-    request: () => Promise<T>,
-  ): Promise<T> {
-    const groupKey = JSON.stringify(["group", groupId]);
-    const organizationKey = JSON.stringify(["organization", organizationId]);
-    this.cache.delete(groupKey);
-    this.cache.delete(organizationKey);
+  /** A group write can change any projection's policy evidence. */
+  private async groupMutation<T>(request: () => Promise<T>): Promise<T> {
     try {
       return await request();
     } finally {
-      this.cache.delete(groupKey);
-      this.cache.delete(organizationKey);
       this.clearWriterProjectionCaches();
     }
   }
 
-  async commitResult(
+  commitResult(
     organizationId: string,
     groupId: string,
     input: CommitOrganizationGroupPolicyRequest,
     options: RequestResultOptions = {},
   ) {
-    const groupKey = JSON.stringify(["group", groupId]);
-    const organizationKey = JSON.stringify(["organization", organizationId]);
     const { readModelCursor, ...requestOptions } = options;
-    this.cache.delete(groupKey);
-    this.cache.delete(organizationKey);
-    try {
-      return await principalHistoryRequest(this.runtime, {
+    return this.groupMutation(() =>
+      principalHistoryRequest(this.runtime, {
         path: commitOrganizationGroupPolicy.path(
           organizationId,
           groupId,
@@ -207,11 +134,7 @@ export class PrincipalPolicyRequests {
           ...requestOptions,
         },
         operation: commitOrganizationGroupPolicyOperation,
-      });
-    } finally {
-      this.cache.delete(groupKey);
-      this.cache.delete(organizationKey);
-      this.clearWriterProjectionCaches();
-    }
+      }),
+    );
   }
 }

@@ -330,37 +330,6 @@ export function extractDocumentCalendarWithRust(
 }
 
 /**
- * Projects `contact_projection` SQLite row columns from contact structured
- * fields via Rust.
- */
-export function extractContactProjectionWithRust(
-  structuredFields: Readonly<Record<string, string>>,
-): {
-  readonly birthday: string;
-  readonly encapsulationPublicKey: string | null;
-  readonly firstName: string;
-  readonly isSelf: boolean;
-  readonly lastName: string;
-  readonly nickname: string;
-  readonly userId: string | null;
-} {
-  const response = getRustDocumentProjectorClient().projectDocument({
-    documentKind: "contact",
-    mode: DocumentProjectionMode.CONTACT,
-    structuredFields: encodeStringFields(structuredFields),
-  });
-  return {
-    birthday: response.birthday,
-    encapsulationPublicKey: response.encapsulationPublicKey ?? null,
-    firstName: response.firstName,
-    isSelf: response.isSelf,
-    lastName: response.lastName,
-    nickname: response.nickname,
-    userId: response.userId ?? null,
-  };
-}
-
-/**
  * Validates (and optionally normalizes) a single document value via Rust.
  */
 export function validateDocumentValueWithRust(

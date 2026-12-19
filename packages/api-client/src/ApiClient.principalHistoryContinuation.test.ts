@@ -11,9 +11,9 @@ import {
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
 import {
+  organizationPolicyHistoryResponseFor,
   principalPolicyAcknowledgementFor,
   principalPolicyBundleResponseFor,
-  principalPolicyPageResponse,
 } from "../test/helpers/principalPolicyPage";
 import { ApiClient } from "./ApiClient";
 
@@ -299,18 +299,19 @@ testApiClient(
       "organization",
       organizationId,
     );
+    const history = organizationPolicyHistoryResponseFor(organizationId);
     const committed = {
       groupPolicy: principalPolicyAcknowledgementFor(bundle),
       organizationPolicy: principalPolicyAcknowledgementFor(bundle),
     };
     server.use(
       http.get(
-        `${apiBaseUrl}/principals/organization/:principalId/policy`,
+        `${apiBaseUrl}/organizations/:organizationId/policy-history`,
         () => {
           reads += 1;
           return reads === 1
             ? HttpResponse.json(pending, { status: 202 })
-            : HttpResponse.json(principalPolicyPageResponse(bundle));
+            : HttpResponse.json(history);
         },
       ),
       http.put(path, () => {
@@ -321,8 +322,11 @@ testApiClient(
       }),
     );
     expect(
-      await client.getCurrentPrincipalPolicy("organization", organizationId),
-    ).toEqual(bundle);
+      await client.getOrganizationPolicyHistoryResult(
+        organizationId,
+        "state-hash",
+      ),
+    ).toEqual({ ok: true, data: history });
     expect(
       await client.commitOrganizationGroupPolicy(
         organizationId,

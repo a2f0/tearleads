@@ -64,15 +64,6 @@ function parseSyncAttentionCategory(value: string): SyncAttentionCategory {
 
 const SYNC_REFUSAL_CODE_SET: ReadonlySet<string> = new Set(SYNC_REFUSAL_CODES);
 
-function requireSyncRefusalCode(value: string): SyncRefusalCode {
-  for (const code of SYNC_REFUSAL_CODES) {
-    if (code === value) return code;
-  }
-  throw new Error(
-    `@tearleads/core returned unknown sync refusal code: ${value}`,
-  );
-}
-
 interface CachedRefusalClassification {
   readonly category: SyncAttentionCategory;
   readonly priority: number;
@@ -162,42 +153,4 @@ export function compareSyncAttentionCategories(
   right: SyncAttentionCategory,
 ): number {
   return readCategoryPriority(left) - readCategoryPriority(right);
-}
-
-export function pickPrimarySyncRefusalCode(
-  codes: ReadonlyArray<SyncRefusalCode | null | undefined>,
-): SyncRefusalCode | null {
-  let chosen: SyncRefusalCode | null = null;
-  let chosenPriority = Number.POSITIVE_INFINITY;
-  for (const code of codes) {
-    if (!code) continue;
-    const { priority } = readRefusalClassification(code);
-    if (priority < chosenPriority) {
-      chosen = code;
-      chosenPriority = priority;
-    }
-  }
-  return chosen;
-}
-
-export interface SyncFailureClassificationInput {
-  readonly code?: string | undefined;
-  readonly message: string;
-  readonly status: number | null;
-}
-
-/**
- * Maps a structured HTTP or workflow refusal into the closed `SyncRefusalCode`
- * taxonomy via `tearleads-client`.
- */
-export function classifySyncSubmitRefusal(
-  failure: SyncFailureClassificationInput,
-): SyncRefusalCode {
-  const response = getRustSyncClient().classifySyncSubmitRefusal({
-    code: failure.code ?? "",
-    hasStatus: failure.status != null,
-    message: failure.message,
-    status: failure.status ?? 0,
-  });
-  return requireSyncRefusalCode(response.refusalCode);
 }

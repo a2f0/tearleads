@@ -1,10 +1,4 @@
 import { expect } from "bun:test";
-import {
-  authChallengeSigningBytes,
-  generateSigningKeyPair,
-  ML_DSA87_SIGNATURE_BYTES,
-  verify,
-} from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import { BILLING_ERROR_CODES } from "@tearleads/validators/billing";
 import { DOCUMENT_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
@@ -27,7 +21,7 @@ import {
 import { ApiClient } from "./ApiClient";
 
 testApiClient(
-  "auth transport sends schema-derived JSON and decodes verification",
+  "auth challenge transport sends schema-derived JSON without a bearer",
   async () => {
     const calls: CapturedHttpCall[] = [];
     const fingerprint = "b".repeat(64);
@@ -37,77 +31,18 @@ testApiClient(
         calls.push(await captureHttpCall(request));
         return HttpResponse.json({ challenge });
       }),
-      http.post(`${apiBaseUrl}/auth/verify`, async ({ request }) => {
-        calls.push(await captureHttpCall(request));
-        return HttpResponse.json({
-          rootContainerId: null,
-          authenticated: true,
-          isRoot: false,
-          organizationId: "organization-1",
-          token: "token-1",
-          userId: "user-1",
-          wsTicket: "ticket-1",
-        });
-      }),
     );
-    const client = new ApiClient(apiBaseUrl);
-    const { signingPrivateKey, signingPublicKey } = generateSigningKeyPair(
-      new Uint8Array(32),
-    );
-
-    await expect(
-      client.authenticate(fingerprint, signingPrivateKey),
-    ).resolves.toEqual({
-      rootContainerId: null,
-      authenticated: true,
-      isRoot: false,
-      organizationId: "organization-1",
-      token: "token-1",
-      userId: "user-1",
-      wsTicket: "ticket-1",
-    });
-
-    expect(calls).toHaveLength(2);
     expect(
-      calls.map(({ authorization, contentType, method, url }) => ({
-        authorization,
-        contentType,
-        method,
-        url,
-      })),
-    ).toEqual([
-      {
-        authorization: null,
-        contentType: "application/json",
-        method: "POST",
-        url: `${apiBaseUrl}/auth/challenge`,
-      },
-      {
-        authorization: null,
-        contentType: "application/json",
-        method: "POST",
-        url: `${apiBaseUrl}/auth/verify`,
-      },
-    ]);
+      await new ApiClient(apiBaseUrl).requestAuthChallengeResult(fingerprint),
+    ).toEqual({ ok: true, data: { challenge } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      authorization: null,
+      contentType: "application/json",
+      method: "POST",
+      url: `${apiBaseUrl}/auth/challenge`,
+    });
     expect(JSON.parse(calls[0]?.body ?? "null")).toEqual({ fingerprint });
-    const verifyBody = JSON.parse(calls[1]?.body ?? "null");
-    expect(verifyBody).toMatchObject({ fingerprint });
-    expect(base64ToBytes(verifyBody.signature)).toHaveLength(
-      ML_DSA87_SIGNATURE_BYTES,
-    );
-    // The client signs for the API it addressed, never a relaying one.
-    const signedFor = (apiOrigin: string) =>
-      verify(
-        base64ToBytes(verifyBody.signature),
-        authChallengeSigningBytes({
-          apiOrigin,
-          challengeHex: challenge,
-          fingerprint,
-        }),
-        signingPublicKey,
-      );
-    expect(signedFor(apiBaseUrl)).toBe(true);
-    expect(signedFor("https://relaying-api.example")).toBe(false);
   },
 );
 
