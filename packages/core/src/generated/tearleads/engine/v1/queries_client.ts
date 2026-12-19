@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { ClearDownloadHistoryResponse, DismissLocalSyncNoticeResponse, ListAllDocumentsResponse, ListCalendarSourcesResponse, ListContactIdentityCandidatesResponse, ListContactsResponse, ListDownloadHistoryResponse, ListPendingDownloadsResponse, ListPendingWritesResponse, LoadDocumentSummaryResponse, QueryCalendarResponse, SearchDocumentsResponse } from "./queries_pb";
-import { ClearDownloadHistoryRequestSchema, ClearDownloadHistoryResponseSchema, DismissLocalSyncNoticeRequestSchema, DismissLocalSyncNoticeResponseSchema, ListAllDocumentsRequestSchema, ListAllDocumentsResponseSchema, ListCalendarSourcesRequestSchema, ListCalendarSourcesResponseSchema, ListContactIdentityCandidatesRequestSchema, ListContactIdentityCandidatesResponseSchema, ListContactsRequestSchema, ListContactsResponseSchema, ListDownloadHistoryRequestSchema, ListDownloadHistoryResponseSchema, ListPendingDownloadsRequestSchema, ListPendingDownloadsResponseSchema, ListPendingWritesRequestSchema, ListPendingWritesResponseSchema, LoadDocumentSummaryRequestSchema, LoadDocumentSummaryResponseSchema, QueryCalendarRequestSchema, QueryCalendarResponseSchema, SearchDocumentsRequestSchema, SearchDocumentsResponseSchema } from "./queries_pb";
+import type { ClearDownloadHistoryResponse, DismissLocalSyncNoticeResponse, FindDocumentSummaryResponse, ListAllDocumentsResponse, ListCalendarSourcesResponse, ListContactIdentityCandidatesResponse, ListContactsResponse, ListDownloadHistoryResponse, ListPendingDownloadsResponse, ListPendingWritesResponse, LoadDocumentSummaryResponse, QueryCalendarResponse, SearchDocumentsResponse } from "./queries_pb";
+import { ClearDownloadHistoryRequestSchema, ClearDownloadHistoryResponseSchema, DismissLocalSyncNoticeRequestSchema, DismissLocalSyncNoticeResponseSchema, FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, ListAllDocumentsRequestSchema, ListAllDocumentsResponseSchema, ListCalendarSourcesRequestSchema, ListCalendarSourcesResponseSchema, ListContactIdentityCandidatesRequestSchema, ListContactIdentityCandidatesResponseSchema, ListContactsRequestSchema, ListContactsResponseSchema, ListDownloadHistoryRequestSchema, ListDownloadHistoryResponseSchema, ListPendingDownloadsRequestSchema, ListPendingDownloadsResponseSchema, ListPendingWritesRequestSchema, ListPendingWritesResponseSchema, LoadDocumentSummaryRequestSchema, LoadDocumentSummaryResponseSchema, QueryCalendarRequestSchema, QueryCalendarResponseSchema, SearchDocumentsRequestSchema, SearchDocumentsResponseSchema } from "./queries_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -19,6 +19,7 @@ import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../
 export interface EngineQueryServiceClient {
   readonly listAllDocuments: (request?: MessageInitShape<typeof ListAllDocumentsRequestSchema>) => ListAllDocumentsResponse;
   readonly loadDocumentSummary: (request?: MessageInitShape<typeof LoadDocumentSummaryRequestSchema>) => LoadDocumentSummaryResponse;
+  readonly findDocumentSummary: (request?: MessageInitShape<typeof FindDocumentSummaryRequestSchema>) => FindDocumentSummaryResponse;
   readonly searchDocuments: (request?: MessageInitShape<typeof SearchDocumentsRequestSchema>) => SearchDocumentsResponse;
   readonly queryCalendar: (request?: MessageInitShape<typeof QueryCalendarRequestSchema>) => QueryCalendarResponse;
   readonly listCalendarSources: (request?: MessageInitShape<typeof ListCalendarSourcesRequestSchema>) => ListCalendarSourcesResponse;
@@ -42,6 +43,11 @@ export function createEngineQueryServiceClient(transport: CoreWasmTransport): En
     loadDocumentSummary(request) {
       assertWellFormedString("local id", request?.localId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineQueryService/LoadDocumentSummary", LoadDocumentSummaryRequestSchema, LoadDocumentSummaryResponseSchema, request);
+    },
+    findDocumentSummary(request) {
+      assertWellFormedString("document id", request?.documentId);
+      assertWellFormedString("container id", request?.containerId);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineQueryService/FindDocumentSummary", FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, request);
     },
     searchDocuments(request) {
       assertWellFormedString("query", request?.query);
@@ -140,6 +146,7 @@ export function createEngineQueryServiceClient(transport: CoreWasmTransport): En
 export interface AsyncEngineQueryServiceClient {
   readonly listAllDocuments: (request?: MessageInitShape<typeof ListAllDocumentsRequestSchema>) => Promise<ListAllDocumentsResponse>;
   readonly loadDocumentSummary: (request?: MessageInitShape<typeof LoadDocumentSummaryRequestSchema>) => Promise<LoadDocumentSummaryResponse>;
+  readonly findDocumentSummary: (request?: MessageInitShape<typeof FindDocumentSummaryRequestSchema>) => Promise<FindDocumentSummaryResponse>;
   readonly searchDocuments: (request?: MessageInitShape<typeof SearchDocumentsRequestSchema>) => Promise<SearchDocumentsResponse>;
   readonly queryCalendar: (request?: MessageInitShape<typeof QueryCalendarRequestSchema>) => Promise<QueryCalendarResponse>;
   readonly listCalendarSources: (request?: MessageInitShape<typeof ListCalendarSourcesRequestSchema>) => Promise<ListCalendarSourcesResponse>;
@@ -163,6 +170,11 @@ export function createAsyncEngineQueryServiceClient(transport: CoreAsyncTranspor
     async loadDocumentSummary(request) {
       assertWellFormedString("local id", request?.localId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineQueryService/LoadDocumentSummary", LoadDocumentSummaryRequestSchema, LoadDocumentSummaryResponseSchema, request);
+    },
+    async findDocumentSummary(request) {
+      assertWellFormedString("document id", request?.documentId);
+      assertWellFormedString("container id", request?.containerId);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineQueryService/FindDocumentSummary", FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, request);
     },
     async searchDocuments(request) {
       assertWellFormedString("query", request?.query);

@@ -22,6 +22,7 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
 use crate::commands_remote_org_admission::{
     exec_flush_personal_org_rotation, exec_verify_roster_recipient,
@@ -266,7 +267,7 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         OrgWorkflowSpec::LeaveOrganization {
             organization_id,
             payload,
-        } => exec_leave_org(client, rng, organization_id, payload, now_iso),
+        } => exec_leave_org(storage, client, rng, organization_id, payload, now_iso),
         OrgWorkflowSpec::ListUserOrganizations
         | OrgWorkflowSpec::UpdateOrganizationMembership { .. }
         | OrgWorkflowSpec::UpdateOrgProfile { .. }
@@ -389,6 +390,7 @@ fn exec_org_creation<H: EngineHostCallbacks>(
 
 #[inline(never)]
 fn exec_leave_org<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
     organization_id: &str,
@@ -422,7 +424,7 @@ fn exec_leave_org<H: EngineHostCallbacks>(
             members_head,
             signer,
         } => {
-            let borrowed = signer.borrow();
+            let borrowed = signer.borrow(RecipientCheckpoints::load(storage)?);
             let signed = sign_organization_leave_request(
                 rng,
                 &borrowed,

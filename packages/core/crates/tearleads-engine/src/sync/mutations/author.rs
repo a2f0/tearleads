@@ -123,6 +123,32 @@ pub struct GroupPrincipalPolicyRef {
 }
 
 impl GroupPrincipalPolicyRef {
+    /// Joins two verified states of one group: the newer one, with every other
+    /// state either of them knows as its history. `self` wins a tie.
+    #[must_use]
+    pub fn merged_with(self, other: Self) -> Self {
+        let (mut newest, older) = if self.version >= other.version {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        let head = HistoricalGroupPrincipalHead {
+            version: older.version,
+            key_epoch: older.key_epoch,
+            state_hash: older.state_hash,
+            key_fingerprint: older.key_fingerprint,
+            member_user_ids: older.member_user_ids,
+        };
+        let mut seen = tearleads_core::canonical::collect_btree_set([newest.state_hash.clone()]);
+        let known = std::mem::take(&mut newest.historical_heads).into_iter();
+        for state in known.chain([head]).chain(older.historical_heads) {
+            if seen.insert(state.state_hash.clone()) {
+                newest.historical_heads.push(state);
+            }
+        }
+        newest
+    }
+
     /// Builds the `ReferencedPrincipalHead` JSON cited inside container manifests.
     #[must_use]
     pub fn referenced_principal_head_json(&self) -> Value {

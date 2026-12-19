@@ -5,7 +5,8 @@ use tearleads_client::repos::intents::delete_local_sync_notice;
 use tearleads_engine::editing::list_pending_downloads;
 use tearleads_proto::engine::v1::{
     ClearDownloadHistoryRequest, ClearDownloadHistoryResponse, ContactSummary, ContainerSearchItem,
-    DismissLocalSyncNoticeRequest, DismissLocalSyncNoticeResponse, EngineQueryServiceHandler,
+    DismissLocalSyncNoticeRequest, DismissLocalSyncNoticeResponse, DocumentSummary,
+    EngineQueryServiceHandler, FindDocumentSummaryRequest, FindDocumentSummaryResponse,
     ListAllDocumentsRequest, ListAllDocumentsResponse, ListCalendarSourcesRequest,
     ListCalendarSourcesResponse, ListContactIdentityCandidatesRequest,
     ListContactIdentityCandidatesResponse, ListContactsRequest, ListContactsResponse,
@@ -26,8 +27,8 @@ use crate::commands_contacts::{
 };
 use crate::commands_pending_writes::list_pending_writes_core;
 use crate::commands_queries::{
-    ListAllDocumentsCoreInput, encode_rich_document_summaries_proto, list_all_documents_core,
-    load_document_summary_core,
+    ListAllDocumentsCoreInput, encode_rich_document_summaries_proto, find_document_summary_core,
+    list_all_documents_core, load_document_summary_core,
 };
 use crate::commands_search::{
     SearchDocumentsCoreInput, SearchResultItemCore, search_documents_core,
@@ -48,6 +49,20 @@ use crate::proto_queries_encode::{
     encode_pending_download_proto, encode_queued_update_proto,
 };
 use crate::read_transaction::ReadTransaction;
+
+impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
+    fn encode_summary(
+        &self,
+        row: Option<DocumentProjectionRecord>,
+    ) -> Result<Option<DocumentSummary>, EngineProtoError> {
+        let rows = Vec::from_iter(row);
+        let mut storage = HostStoragePort::new(self.host);
+        Ok(encode_rich_document_summaries_proto(&mut storage, &rows)
+            .map_err(EngineProtoError::from_cmd_err)?
+            .into_iter()
+            .next())
+    }
+}
 
 impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_, H> {
     type Error = EngineProtoError;
@@ -87,20 +102,29 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         request: LoadDocumentSummaryRequest,
     ) -> Result<LoadDocumentSummaryResponse, Self::Error> {
         let local_id = require_non_empty(&request.local_id, "localId")?;
-        let document =
-            match load_document_summary_core(self.host, local_id, request.require_hydrated)
-                .map_err(EngineProtoError::from_cmd_err)?
-            {
-                Some(proj) => {
-                    let mut storage = HostStoragePort::new(self.host);
-                    encode_rich_document_summaries_proto(&mut storage, std::slice::from_ref(&proj))
-                        .map_err(EngineProtoError::from_cmd_err)?
-                        .into_iter()
-                        .next()
-                }
-                None => None,
-            };
-        Ok(LoadDocumentSummaryResponse { document })
+        let row = load_document_summary_core(self.host, local_id, request.require_hydrated)
+            .map_err(EngineProtoError::from_cmd_err)?;
+        Ok(LoadDocumentSummaryResponse {
+            document: self.encode_summary(row)?,
+        })
+    }
+
+    fn find_document_summary(
+        &mut self,
+        request: FindDocumentSummaryRequest,
+    ) -> Result<FindDocumentSummaryResponse, Self::Error> {
+        let document_id = require_non_empty(&request.document_id, "documentId")?;
+        let container_id = validate_opt_non_empty(request.container_id.as_deref(), "containerId")?;
+        let row = find_document_summary_core(
+            self.host,
+            document_id,
+            container_id,
+            request.require_hydrated,
+        )
+        .map_err(EngineProtoError::from_cmd_err)?;
+        Ok(FindDocumentSummaryResponse {
+            document: self.encode_summary(row)?,
+        })
     }
 
     fn search_documents(

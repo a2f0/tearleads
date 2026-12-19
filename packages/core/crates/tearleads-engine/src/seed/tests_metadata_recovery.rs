@@ -21,6 +21,7 @@ use crate::admin::policy_types::{
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::hex_lower;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
 };
@@ -413,8 +414,13 @@ pub(super) fn make_policy_snapshot(
     let mut seed = [0_u8; 64];
     rng.fill_bytes(&mut seed).unwrap();
     let (pk, sk) = ml_kem1024_keygen(&seed).unwrap();
-    let envs = wrap_principal_secret_for_members(rng, &sk, std::slice::from_ref(owner_enc_target))
-        .unwrap();
+    let envs = wrap_principal_secret_for_members(
+        rng,
+        &sk,
+        std::slice::from_ref(owner_enc_target),
+        &RecipientCheckpoints::none(),
+    )
+    .unwrap();
     CurrentPrincipalPolicySnapshot {
         head: PrincipalHeadRef {
             principal_type: principal_type.to_owned(),

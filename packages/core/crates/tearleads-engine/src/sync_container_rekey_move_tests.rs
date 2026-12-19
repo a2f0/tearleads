@@ -25,6 +25,7 @@ use crate::sync::projections_wire::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
     to_served_access_manifest_bundle,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
@@ -217,6 +218,7 @@ fn verify_move_replay_and_depth_guard(
             group_policies: ctx.group_policies,
             known_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -298,6 +300,7 @@ fn verify_move_replay_and_depth_guard(
             group_policies: ctx.group_policies,
             known_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
         &deep_dest,
         false,

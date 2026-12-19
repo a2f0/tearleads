@@ -32,6 +32,7 @@ use super::wraps::{
     assert_parent_public_key_matches_held_kek, build_container_group_wrap,
     build_container_parent_wrap, build_container_user_wrap, collect_signed_history_epoch_ids,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 pub(super) struct RotatedKekArtifacts {
     pub(super) next_key_epoch: u32,
@@ -184,6 +185,7 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
     direct_grants: &[Value],
     user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    checkpoints: &RecipientCheckpoints,
 ) -> Result<RotationRecipientWraps, SyncError> {
     let mut wraps = Vec::new();
     let mut user_recipient_keys = Vec::new();
@@ -222,6 +224,7 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
                 let target = user_targets.get(sid).ok_or_else(|| {
                     SyncError::Protocol(format!("missing UserEncryptionTarget for user {sid}"))
                 })?;
+                checkpoints.check_target(target)?;
                 let (wrap, urk, _) = build_container_user_wrap(
                     rng,
                     container_key_epoch_id,
@@ -236,6 +239,7 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
                 let policy = group_policies.get(sid).ok_or_else(|| {
                     SyncError::Protocol(format!("missing GroupPrincipalPolicyRef for group {sid}"))
                 })?;
+                checkpoints.check_group(policy)?;
                 let (wrap, _) = build_container_group_wrap(
                     rng,
                     container_key_epoch_id,

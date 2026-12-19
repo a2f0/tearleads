@@ -22,9 +22,11 @@ use crate::sync::mutations::{
     verify_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::{
     share_container_with_writer, sign_document_link_manifest,
 };
+use crate::sync_container_stale_projection_helpers::rekeyed;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for,
@@ -59,31 +61,11 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
     let clock = FixedClock(13_000);
 
     // Honest rekey (epoch 1 -> 2) passes full genesis-to-leaf replay.
-    let rekeyed = build_container_rekey_plan(
-        &crypto,
-        &mut rng,
-        &ContainerRotationPlanInput {
-            projection: &root.writer_projection,
-            keyring_entries_override: None,
-            author: &alice.author,
-            caller_keys: &caller_keys,
-            user_targets: &user_targets,
-            group_policies: &group_policies,
-            known_keks: &known_keks,
-            signed_at: ctx.now_iso,
-        },
-    )
-    .unwrap();
-    verify_container_writer_projection(
-        &rekeyed.writer_projection,
-        &[],
-        &signer_keys,
-        &group_policies,
-    )
-    .unwrap();
+    let honest = rekeyed(&root.writer_projection, &alice);
+    verify_container_writer_projection(&honest, &[], &signer_keys, &group_policies).unwrap();
 
     // Attack 1: inject direct grant for Bob into rekey leaf state.
-    let mut injected = rekeyed.writer_projection.clone();
+    let mut injected = honest.clone();
     let mut forged_state = injected["path"][0]["state"].clone();
     forged_state["directGrants"] = json!([
         { "subjectType": "user", "subjectId": "alice", "accessLevel": "admin" },
@@ -119,7 +101,7 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
     ));
 
     // Attack 2: tamper level.parentContainerKeyEpochId vs keyEpoch.
-    let mut forged_parent = rekeyed.writer_projection;
+    let mut forged_parent = honest;
     forged_parent["containerKeks"][0]["parentContainerKeyEpochId"] =
         json!("tearleads.container-kek.v2.sha256:forged");
     assert!(matches!(
@@ -410,6 +392,7 @@ fn dek_log_unauthenticated_target_backstop_refused() {
                 group_policies: &group_policies,
                 known_keks: &known_keks,
                 signed_at: now,
+                checkpoints: &RecipientCheckpoints::none(),
             },
         )
         .unwrap()

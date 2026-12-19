@@ -21,6 +21,7 @@ use tearleads_engine::sync::projections::query_container_writer_projections;
 use tearleads_engine::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
 };
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 use tearleads_engine::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
 use zeroize::Zeroizing;
@@ -139,7 +140,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     Ok(out)
 }
 
-fn speculative_share_projection(
+pub(crate) fn speculative_share_projection(
     previous_projection: &Value,
     head: &ContainerMutationPlanHead,
 ) -> Result<Value, SyncError> {
@@ -181,6 +182,7 @@ fn speculative_share_projection(
 pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
     rng: &mut HostRng<'_, H>,
     ctx: &ContainerMutationContext<'_>,
+    checkpoints: &RecipientCheckpoints,
     state: &mut RematBatchState,
     target: &GrantBatchTarget<'_>,
 ) -> Result<PlannedGroupBatch, SyncError> {
@@ -215,6 +217,7 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
                 caller_keys: ctx.caller_keys,
                 user_targets: ctx.user_targets,
                 group_policies: ctx.group_policies,
+                checkpoints,
                 known_keks: &state.temp_keks,
                 signed_at: ctx.now_iso,
             };
@@ -245,6 +248,7 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
                 ctx.author,
                 ctx.caller_keys,
                 ctx.group_policies,
+                checkpoints,
                 &state.temp_keks,
                 ctx.now_iso,
             )?;
@@ -262,6 +266,7 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
 pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
     rng: &mut HostRng<'_, H>,
     ctx: &ContainerMutationContext<'_>,
+    checkpoints: &RecipientCheckpoints,
     state: &mut RematBatchState,
     member: &MemberEnrolment,
 ) -> Result<PlannedGroupBatch, SyncError> {
@@ -282,6 +287,7 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
     plan_group_grants_batch(
         rng,
         &member_ctx,
+        checkpoints,
         state,
         &GrantBatchTarget {
             group_id: &member.group_id,
@@ -333,6 +339,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
         inputs.now_iso,
     )?;
     let crypto = &PureRustBulkCrypto;
+    let checkpoints = RecipientCheckpoints::load(ports.storage)?;
     for cid in &to_fetch {
         let served = fetched.get(cid).ok_or_else(|| {
             SyncError::Protocol(format!("missing carried descendant projection '{cid}'"))
@@ -353,6 +360,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
                 caller_keys: inputs.caller_keys,
                 user_targets: inputs.user_targets,
                 group_policies: inputs.group_policies,
+                checkpoints: &checkpoints,
                 known_keks: &state.temp_keks,
                 signed_at: inputs.now_iso,
             },

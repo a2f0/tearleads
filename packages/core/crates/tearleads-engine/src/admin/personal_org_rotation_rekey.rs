@@ -28,6 +28,7 @@ use crate::sync::mutations::{
 };
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 pub(super) struct RekeyPlanState {
     pub(super) projections_by_id: BTreeMap<String, Value>,
@@ -78,7 +79,8 @@ where
     Ok(out)
 }
 
-pub(super) fn plan_rekeys_for_ids<R, C>(
+pub(super) fn plan_rekeys_for_ids<S, R, C>(
+    storage: &mut S,
     crypto: &C,
     rng: &mut R,
     ctx: &ContainerMutationContext<'_>,
@@ -86,9 +88,11 @@ pub(super) fn plan_rekeys_for_ids<R, C>(
     plan_state: &mut RekeyPlanState,
 ) -> Result<(), SyncError>
 where
+    S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
+    let checkpoints = RecipientCheckpoints::load(storage)?;
     let mut sorted: Vec<(usize, &str)> = Vec::with_capacity(ids.len());
     for cid in ids {
         let proj = plan_state.projections_by_id.get(cid).ok_or_else(|| {
@@ -123,6 +127,7 @@ where
                 caller_keys: ctx.caller_keys,
                 user_targets: ctx.user_targets,
                 group_policies: ctx.group_policies,
+                checkpoints: &checkpoints,
                 known_keks: &plan_state.temp_keks,
                 signed_at: ctx.now_iso,
             },
@@ -199,6 +204,7 @@ where
         device_id: actor.signer_device_id,
         signing_public_key: actor.signer_signing_public_key,
         signing_secret_key: actor.signer_signing_secret_key,
+        checkpoints: RecipientCheckpoints::load(storage)?,
     };
     let rotated = build_rotate_group_key_policy(
         rng,

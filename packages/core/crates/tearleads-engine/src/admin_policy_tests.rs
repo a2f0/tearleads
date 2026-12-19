@@ -24,6 +24,7 @@ use crate::admin::policy_types::{
     PrincipalGrantEntry, PrincipalMemberEnvelope, PrincipalProjectionEntry, PrincipalSigner,
     SignedPrincipalPolicyOutput, parse_organization_authority_descriptor,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 use crate::test_support::TestRng;
 
@@ -74,6 +75,7 @@ impl TestIdentityKeys {
             device_id: "root",
             signing_public_key: &self.dsa_pk,
             signing_secret_key: &self.dsa_sk,
+            checkpoints: RecipientCheckpoints::none(),
         }
     }
 

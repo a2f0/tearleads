@@ -31,6 +31,7 @@ use super::plan_helpers::{read_projection_leaf, unique_sorted_path_hashes};
 use super::plan_metadata_doc::{MetadataDocumentCreatePlan, build_metadata_document_create_plan};
 use super::wire_types::{ContainerCreateWithMetadataAck, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Output of [`create_container`].
 pub struct CreatedContainerResult {
@@ -104,6 +105,7 @@ where
         ctx,
         known_keks,
     )?;
+    let checkpoints = RecipientCheckpoints::load(storage)?;
     let ctr_plan = build_child_container_create_plan(
         crypto,
         rng,
@@ -116,6 +118,7 @@ where
             author: ctx.author,
             caller_keys: ctx.caller_keys,
             group_policies: ctx.group_policies,
+            checkpoints: &checkpoints,
             known_keks,
             signed_at: ctx.now_iso,
         },

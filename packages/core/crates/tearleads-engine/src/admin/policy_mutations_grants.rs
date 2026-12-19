@@ -154,28 +154,30 @@ pub fn build_organization_directory_successor_policy<R: RngPort + ?Sized>(
     } else if same_admins {
         Some(cur.member_envelopes.clone())
     } else {
-        wrap_current_key_for_added_admins(rng, input)?
+        wrap_current_key_for_added_admins(rng, signer, input)?
     };
-    let (key_epoch, pk_b64, key_fp, envelopes, new_sk) =
-        if let Some(envelopes) = current_key_envelopes {
-            (
-                cur.head.key_epoch,
-                cur.encapsulation_public_key.clone(),
-                cur.head.key_fingerprint.clone(),
-                envelopes,
-                None,
-            )
-        } else {
-            let (pk, sk) = generate_principal_kem(rng)?;
-            let envs = wrap_principal_secret_for_members(rng, &sk, input.admin_targets)?;
-            (
-                cur.head.key_epoch + 1,
-                encode_canonical_base64(&pk),
-                hex_lower(&sha256_bytes(&pk)),
-                envs,
-                Some(sk),
-            )
-        };
+    let (key_epoch, pk_b64, key_fp, envelopes, new_sk) = if let Some(envelopes) =
+        current_key_envelopes
+    {
+        (
+            cur.head.key_epoch,
+            cur.encapsulation_public_key.clone(),
+            cur.head.key_fingerprint.clone(),
+            envelopes,
+            None,
+        )
+    } else {
+        let (pk, sk) = generate_principal_kem(rng)?;
+        let envs =
+            wrap_principal_secret_for_members(rng, &sk, input.admin_targets, &signer.checkpoints)?;
+        (
+            cur.head.key_epoch + 1,
+            encode_canonical_base64(&pk),
+            hex_lower(&sha256_bytes(&pk)),
+            envs,
+            Some(sk),
+        )
+    };
     sign_principal_policy_request(
         rng,
         signer,
@@ -203,6 +205,7 @@ pub fn build_organization_directory_successor_policy<R: RngPort + ?Sized>(
 /// when an admin left or the signer cannot open the key, so it must be rotated.
 fn wrap_current_key_for_added_admins<R: RngPort + ?Sized>(
     rng: &mut R,
+    signer: &PrincipalSigner<'_>,
     input: &OrgDirectorySuccessorInput<'_>,
 ) -> Result<Option<Vec<PrincipalMemberEnvelope>>, SyncError> {
     let cur = input.current;
@@ -232,7 +235,10 @@ fn wrap_current_key_for_added_admins<R: RngPort + ?Sized>(
         .collect();
     let mut envelopes = cur.member_envelopes.clone();
     envelopes.append(&mut wrap_principal_secret_for_members(
-        rng, &secret, &added,
+        rng,
+        &secret,
+        &added,
+        &signer.checkpoints,
     )?);
     Ok(Some(envelopes))
 }

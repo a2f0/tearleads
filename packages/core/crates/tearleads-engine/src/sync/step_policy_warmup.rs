@@ -86,7 +86,7 @@ pub(super) enum PolicyWarmupSubPhase {
 /// Resumable sub-machine staging verified group principal policies cited by a
 /// projection without mutating SQLite checkpoints until the citing projection verifies.
 pub(super) struct GroupPolicyWarmupStep {
-    targets: VecDeque<ReferencedGroupTarget>,
+    pub(super) targets: VecDeque<ReferencedGroupTarget>,
     seen: BTreeSet<String>,
     pub(super) working_policies: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     pub(super) working_caller: CallerUnwrapKeys,
@@ -144,7 +144,6 @@ impl GroupPolicyWarmupStep {
         Self::for_projections(deps, &[projection])
     }
 
-    #[must_use]
     pub(super) fn for_projections<P: StepPorts>(
         deps: &StepRuntimeDeps<'_, P>,
         projections: &[&Value],
@@ -153,6 +152,13 @@ impl GroupPolicyWarmupStep {
         for projection in projections {
             collect_projection_group_refs(projection, &mut targets);
         }
+        Self::for_targets(deps, targets)
+    }
+
+    pub(super) fn for_targets<P: StepPorts>(
+        deps: &StepRuntimeDeps<'_, P>,
+        targets: Vec<ReferencedGroupTarget>,
+    ) -> Self {
         Self {
             targets: targets.into_iter().collect(),
             seen: BTreeSet::new(),

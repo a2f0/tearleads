@@ -46,8 +46,8 @@ The editors resolve and admit existing targets through
 [`profileDocumentBinding.ts`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts),
 with request-tagged completion in
 [`profileDocumentRequestMachine.ts`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentRequestMachine.ts).
-Engine candidate lookups run through
-[`listEngineAllDocuments`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts).
+Both find the row that owns a profile through
+[`findEngineDocumentOwner`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts).
 The Rust engine birth transaction is
 [`create_and_persist_session`](../../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs),
 and discovered-row reconciliation lives in
@@ -55,8 +55,8 @@ and discovered-row reconciliation lives in
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `FinishPreferredRead`, `ResolvedIdentity` | [`resolveEngineProfileBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts) choosing a known pointer or persisted engine document identity before [`deriveStableDocumentId`](../../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts) |
-| `BeginLookup`, `FinishLookup` | container-scoped engine document lookups via [`listEngineAllDocuments`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts) inside [`resolveEngineProfileBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts), checking `stillCurrent` after awaits |
+| `FinishPreferredRead`, `ResolvedIdentity` | [`findEngineDocumentOwner`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts) choosing a known pointer or persisted engine document identity before [`deriveStableDocumentId`](../../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts) |
+| `BeginLookup`, `FinishLookup` | the engine's lookup of one document by its remote ID, in any folder and of any kind, via [`findEngineDocumentOwner`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts) inside [`resolveEngineProfileBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts) and [`resolveExistingProfileOwner`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts), checking `stillCurrent` after awaits |
 | `OpenExisting`, `FinishOpen` | [`ensureEngineRosterProfileDocument`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts) and [`ensureEngineOrganizationProfileDocument`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts) reopening through `getOrCreateEngineDocumentStore` and `ensureInitialized`, without applying creation seeds to an existing row |
 | `ExplicitPointerNeverCreates` | [`RosterProfileEditor`](../../../packages/app/src/mini-apps/org-manager/directory/RosterProfileEditor.tsx) and [`OrganizationProfileEditor`](../../../packages/app/src/mini-apps/org-manager/organization/OrganizationProfileEditor.tsx) use [`useProfileDocumentBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts); [`resolveBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts) accepts only an existing identity before mounting [`DocumentsProvider`](../../../packages/app/src/stores/documents/DocumentsProvider.tsx) |
 | `AttemptBirth` | [`resolveExistingProfileOwner`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts), [`DocumentSessionManager.open_session`](../../../packages/core/crates/tearleads-engine/src/editing/session_manager.rs), and [`create_and_persist_session`](../../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs) refusing duplicate remote-alias births under [`run_in_savepoint`](../../../packages/core/crates/tearleads-client/src/repos/mod.rs); concurrent same-local winner restoration is outside this bound |

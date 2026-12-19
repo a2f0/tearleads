@@ -17,6 +17,7 @@ use crate::sync::mutations::{
     plan_carried_descendant_rekeys, rebase_on_deepest_ancestor, rekey_container, share_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
@@ -157,6 +158,7 @@ fn build_three_level_children(
             group_policies: ctx.group_policies,
             known_keks: &empty_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -174,6 +176,7 @@ fn build_three_level_children(
             group_policies: ctx.group_policies,
             known_keks: &empty_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -208,6 +211,7 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
             group_policies: ctx.group_policies,
             known_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -372,6 +376,7 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
             group_policies: &group_policies,
             known_keks: &known_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();

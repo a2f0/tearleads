@@ -17,6 +17,7 @@ use crate::sync::mutations::{
     rebase_container_writer_projection, share_container, verify_document_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, sign_document_link_manifest,
 };
@@ -165,6 +166,7 @@ fn build_stale_three_level_tree(
             group_policies: ctx.group_policies,
             known_keks: &empty_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -182,6 +184,7 @@ fn build_stale_three_level_tree(
             group_policies: ctx.group_policies,
             known_keks: &empty_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -197,6 +200,7 @@ fn build_stale_three_level_tree(
             group_policies: ctx.group_policies,
             known_keks: &empty_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -273,6 +277,7 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
         &alice.author,
         &alice_unwrap_keys,
         group_policies,
+        &RecipientCheckpoints::none(),
         alice_keks,
         bob_ctx.now_iso,
     )

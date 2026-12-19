@@ -21,6 +21,7 @@ use crate::sync::mutations::{
     rebase_on_deepest_ancestor, speculative_projection_from_rotation_plan,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 use super::SeedError;
 use super::held_containers::current_container_projection;
@@ -199,6 +200,7 @@ where
         a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
     });
 
+    let checkpoints = RecipientCheckpoints::load(remat.storage)?;
     let mut temp_keks = remat.known_keks.clone();
     let mut authored_paths: Vec<Value> = Vec::with_capacity(targets.len());
     let mut planned: Vec<PlannedRematMutation> = Vec::with_capacity(targets.len());
@@ -218,6 +220,7 @@ where
                 remat.mutation_ctx.author,
                 remat.mutation_ctx.caller_keys,
                 merged_policies,
+                &checkpoints,
                 &temp_keks,
                 remat.mutation_ctx.now_iso,
             )?;
@@ -240,6 +243,7 @@ where
                     caller_keys: remat.mutation_ctx.caller_keys,
                     user_targets: remat.mutation_ctx.user_targets,
                     group_policies: merged_policies,
+                    checkpoints: &checkpoints,
                     known_keks: &temp_keks,
                     signed_at: remat.mutation_ctx.now_iso,
                 },

@@ -22,7 +22,8 @@ pub(crate) struct StatefulPersonalOrgHttp {
     pub(crate) org_entries: Vec<(Value, Value, Value, Value, Value)>,
     pub(crate) admins_entries: Vec<(Value, Value, Value, Value, Value)>,
     pub(crate) members_entries: Vec<(Value, Value, Value, Value, Value)>,
-    pub(crate) fail_commits_with_503: bool,
+    /// The status that every commit fails with.
+    pub(crate) commit_failure: Option<u16>,
     pub(crate) commit_count: usize,
     /// What the server answers when it is asked for a container.
     pub(crate) container: Value,
@@ -49,7 +50,7 @@ impl StatefulPersonalOrgHttp {
             org_entries: vec![pack(org)],
             admins_entries: vec![pack(admins)],
             members_entries: vec![pack(members)],
-            fail_commits_with_503: false,
+            commit_failure: None,
             commit_count: 0,
             container: Value::Null,
         }
@@ -142,8 +143,8 @@ impl HttpPort for StatefulPersonalOrgHttp {
             return Ok(encode_container_query_response(&[&self.container]));
         }
         if request.method == HttpMethod::Put && base.ends_with("/policy-commit") {
-            if self.fail_commits_with_503 {
-                return Ok(json_resp(503, &json!({ "error": "temporarily offline" })));
+            if let Some(status) = self.commit_failure {
+                return Ok(json_resp(status, &json!({ "error": "not committed" })));
             }
             self.commit_count += 1;
             let body: Value = serde_json::from_slice(&request.body).unwrap();

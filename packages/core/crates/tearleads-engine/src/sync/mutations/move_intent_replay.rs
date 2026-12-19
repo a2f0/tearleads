@@ -27,6 +27,7 @@ use super::wire_types::{
     park_or_propagate_intent_http_error,
 };
 use super::workflows_move_recite::{MovedContainerOutcome, move_container};
+use crate::sync::step_recipient_refresh::MutationPorts;
 
 /// Outcome of replaying one `container.move` local intent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,23 +45,6 @@ pub enum ContainerMoveReplayOutcome {
 enum MoveReplayPrep {
     Outcome(ContainerMoveReplayOutcome),
     Ready { organization_id: String },
-}
-
-struct MoveReplayPorts<
-    'a,
-    'b,
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-> {
-    exec: &'a mut DefaultSyncLaneExecutor,
-    storage: &'a mut S,
-    client: &'a mut SyncHttpClient<'b, H, K>,
-    crypto: &'a C,
-    rng: &'a mut R,
-    held: &'a mut HeldProjectionCitations,
 }
 
 fn prepare_move_replay<S: StoragePort + ?Sized>(
@@ -106,7 +90,7 @@ fn prepare_move_replay<S: StoragePort + ?Sized>(
 }
 
 fn load_move_projections<S, H, K, C, R>(
-    ports: &mut MoveReplayPorts<'_, '_, S, H, K, C, R>,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     intent: &LocalIntentRecord,
     allow_cached: bool,
     now_iso: &str,
@@ -147,7 +131,7 @@ where
 }
 
 fn execute_move_with_primed_retry<S, H, K, C, R>(
-    ports: &mut MoveReplayPorts<'_, '_, S, H, K, C, R>,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     organization_id: &str,
     intent: &LocalIntentRecord,
     now_iso: &str,
@@ -163,8 +147,8 @@ where
     loop {
         let (source_proj, dest_proj, used_primed) =
             load_move_projections(ports, intent, attempt == 0, now_iso)?;
-        let res = {
-            let author = ports.exec.author_for_organization(organization_id);
+        let author = ports.exec.author_for_organization(organization_id);
+        let res = ports.retry_with_current(now_iso, |ports| {
             let (ctx, known_keks) = ports
                 .exec
                 .split_mutation_context_with_author_mut(&author, now_iso);
@@ -180,7 +164,7 @@ where
                 &ctx,
                 known_keks,
             )
-        };
+        });
         match res {
             Err(SyncError::HttpStatus {
                 status: 409,
@@ -267,7 +251,7 @@ where
         MoveReplayPrep::Outcome(outcome) => return Ok(outcome),
         MoveReplayPrep::Ready { organization_id } => organization_id,
     };
-    let mut ports = MoveReplayPorts {
+    let mut ports = MutationPorts {
         exec,
         storage,
         client,

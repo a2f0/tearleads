@@ -83,7 +83,7 @@ where
     }
 }
 
-pub(crate) fn authed_mock_client<'a, H: HttpPort>(
+pub(crate) fn authed_mock_client<'a, H: HttpPort + ?Sized>(
     http: &'a mut H,
     clock: &'a FixedClock,
 ) -> SyncHttpClient<'a, H, FixedClock> {

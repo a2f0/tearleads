@@ -199,6 +199,13 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         },
         method: "remoteOrgWorkflow",
       },
+      { documentId: "srv-doc-1", id: 32, method: "findDocumentSummary" },
+      {
+        documentId: "srv-doc-1",
+        id: 33,
+        method: "findDocumentSummary",
+        options: { containerId: "ctr-1", requireHydrated: true },
+      },
     ];
     for (const sample of valid) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
@@ -254,6 +261,19 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         id: 111,
         input: { operation: "recoverWithSeedPhrase", seedPhrase: "x" },
         method: "remoteAuthWorkflow",
+      },
+      { documentId: "", id: 112, method: "findDocumentSummary" },
+      {
+        documentId: "srv-doc-1",
+        id: 113,
+        method: "findDocumentSummary",
+        options: { requireHydrated: "yes" },
+      },
+      {
+        documentId: "srv-doc-1",
+        id: 114,
+        method: "findDocumentSummary",
+        options: { containerId: 7 },
       },
     ];
     for (const sample of invalid) {

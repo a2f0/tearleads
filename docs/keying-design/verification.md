@@ -31,7 +31,9 @@ Verifier rules are fail-closed:
 - higher version/epoch is accepted only when the returned signed chain or
  predecessor proof extends the local checkpoint;
 - a container is compared with its checkpoint before any of its keys is opened,
- wrapped or rotated, not when the server's answer to the write is stored.
+ wrapped or rotated, not when the server's answer to the write is stored;
+- a user's device chain and a group's policy are compared right before a key is
+ wrapped for them, and a policy right before the next one is signed.
 
 Stronger, as optional hardening:
 

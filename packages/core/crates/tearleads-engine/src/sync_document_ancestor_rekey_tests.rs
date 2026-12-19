@@ -24,6 +24,7 @@ use crate::sync::mutations::{
     build_metadata_document_create_plan, derive_container_manifest_from_state,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
@@ -78,6 +79,7 @@ fn build_stale_mid_and_doc(
             group_policies: &empty_policies,
             known_keks: &empty_keks,
             signed_at: now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -94,6 +96,7 @@ fn build_stale_mid_and_doc(
             group_policies: &empty_policies,
             known_keks: &empty_keks,
             signed_at: now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();

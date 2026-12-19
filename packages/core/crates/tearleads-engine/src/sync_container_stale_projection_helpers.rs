@@ -20,6 +20,7 @@ use crate::sync::mutations::{
     repair_document_ancestors_standalone, replay_move_container, revoke_container, share_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::step_projection_checkpoints::accept_container_projection;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, share_container_at, share_container_with_writer,
@@ -74,6 +75,7 @@ pub(crate) fn folder_in(
             group_policies: &StringMap::new(),
             known_keks: &StringMap::new(),
             signed_at: NOW,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap()
@@ -95,6 +97,7 @@ pub(crate) fn rekeyed(projection: &Value, user: &UserActor) -> Value {
             group_policies: &StringMap::new(),
             known_keks: &StringMap::new(),
             signed_at: NOW,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap()
@@ -339,7 +342,16 @@ pub(crate) fn opened_by_bob(requests: &[RecordedRequest], world: &World) -> usiz
     let old =
         derive_container_kek_wrapping_key_pair("ctr-root", &world.root.container_kek).unwrap();
     let old_fp = crate::sync::hex_lower(&tearleads_core::hash::sha256_bytes(&old.public_key));
-    let bob = (&world.bob.kem_sk, &world.bob.target.key_fingerprint);
+    let bob = (
+        world.bob.kem_sk.as_slice(),
+        world.bob.target.key_fingerprint.as_str(),
+    );
+    opened_with(requests, &[bob, (&old.secret_key, &old_fp)])
+}
+
+/// How many wrapped container keys in `requests` the secret keys open, each given
+/// with its fingerprint.
+pub(crate) fn opened_with(requests: &[RecordedRequest], keys: &[(&[u8], &str)]) -> usize {
     let mut opened = 0;
     let mut stack: Vec<&Value> = requests.iter().filter_map(|r| r.body.as_ref()).collect();
     while let Some(value) = stack.pop() {
@@ -347,8 +359,8 @@ pub(crate) fn opened_by_bob(requests: &[RecordedRequest], world: &World) -> usiz
             value["kemCipherText"].as_str(),
             value["wrappedKey"].as_str(),
         ) {
-            opened += [bob, (&old.secret_key, &old_fp)]
-                .into_iter()
+            opened += keys
+                .iter()
                 .filter(|(sk, fp)| unwrap_container_kek_from_wrap(sk, fp, kem, wrapped).is_ok())
                 .count();
         }

@@ -11,6 +11,7 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use zeroize::Zeroizing;
 
 use super::wire::{req_array, req_non_empty_str, req_obj, req_str, req_u64};
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 
 /// Signing identity credentials used to sign principal policies and journal entries.
@@ -24,6 +25,9 @@ pub struct PrincipalSigner<'a> {
     pub signing_public_key: &'a [u8],
     /// Raw ML-DSA-87 secret key (`4,896` bytes).
     pub signing_secret_key: &'a [u8],
+    /// The newest states the signer's device has verified. It wraps no key for an
+    /// older one, and signs no policy on top of one.
+    pub checkpoints: RecipientCheckpoints,
 }
 
 impl std::fmt::Debug for PrincipalSigner<'_> {
