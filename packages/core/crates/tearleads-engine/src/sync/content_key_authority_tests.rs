@@ -74,17 +74,10 @@ fn opening_folders_are_named_once() {
     let mut folder = Folder::new();
     let (alice, created) = (twin(&folder.alice), folder.created.clone());
     let shared = folder.shared_with_bob("read");
-    assert_refusal(
-        judge_key(
-            &mut folder,
-            &alice,
-            &[&created, &shared],
-            &[&shared],
-            &[&shared],
-        ),
-        "duplicate_entry",
-        "names a linked container more than once",
-    );
+    let twice = [&created, &shared];
+    let verdict = judge_key(&mut folder, &alice, &twice, &[&shared], &[&shared]);
+    let says = "names a linked container more than once";
+    assert_refusal(verdict, "duplicate_entry", says);
 }
 
 #[test]

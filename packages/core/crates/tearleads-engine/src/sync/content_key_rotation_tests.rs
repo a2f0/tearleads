@@ -5,12 +5,12 @@
 use serde_json::Value;
 use tearleads_client::repos::history::list_queued_history_updates;
 
-use crate::sync_container_test_helpers::make_root_plan;
+use crate::sync_container_test_helpers::{UserActor, make_root_plan};
 use crate::test_support::TestRng;
 
 use super::content_key_signer_device::{Device, Pass, opens};
 use super::content_key_signer_fixture::{
-    BundleSpec, ORG, content_key_bundle, document_projection, link_document,
+    BundleSpec, LinkedDocument, ORG, content_key_bundle, document_projection, link_document,
 };
 use super::content_key_signer_folder::{FIRST_KEY, Folder, twin};
 use super::executor_doc_purge::pull_frontier_expectations;
@@ -44,6 +44,17 @@ impl Rotated {
             shared,
             current,
         }
+    }
+
+    /// Alice, her private folder, a document of hers in it, and the same document
+    /// once she linked it to the folder that she shares with Bob as well.
+    fn in_a_private_folder_first(&mut self) -> (UserActor, Value, LinkedDocument, LinkedDocument) {
+        let alice = twin(&self.folder.alice);
+        let private = make_root_plan(&mut TestRng(7), ORG, "ctr-private", &alice).writer_projection;
+        let rng = &mut self.folder.rng;
+        let first = link_document(rng, &private, &alice, &FIRST_KEY, None);
+        let both = link_document(rng, &self.shared, &alice, &FIRST_KEY, Some(&first));
+        (alice, private, first, both)
     }
 
     /// The document while its folder is at `folder`.
@@ -113,11 +124,8 @@ fn the_server_cannot_call_the_key_from_before_a_removal_current() {
 #[test]
 fn a_later_linked_folder_is_held_to_the_key_it_was_linked_with() {
     let mut rotated = Rotated::new();
-    let alice = twin(&rotated.folder.alice);
-    let private = make_root_plan(&mut TestRng(7), ORG, "ctr-private", &alice).writer_projection;
+    let (alice, private, first, both) = rotated.in_a_private_folder_first();
     let rng = &mut rotated.folder.rng;
-    let first = link_document(rng, &private, &alice, &FIRST_KEY, None);
-    let both = link_document(rng, &rotated.shared, &alice, &FIRST_KEY, Some(&first));
     let spec = |targets| BundleSpec {
         signer: &alice,
         epoch: 1,
@@ -145,11 +153,8 @@ fn a_later_linked_folder_is_held_to_the_key_it_was_linked_with() {
 #[test]
 fn a_reader_pulls_without_the_folders_that_they_cannot_open() {
     let mut rotated = Rotated::new();
-    let alice = twin(&rotated.folder.alice);
-    let private = make_root_plan(&mut TestRng(7), ORG, "ctr-private", &alice).writer_projection;
+    let (alice, private, first, both) = rotated.in_a_private_folder_first();
     let rng = &mut rotated.folder.rng;
-    let first = link_document(rng, &private, &alice, &FIRST_KEY, None);
-    let both = link_document(rng, &rotated.shared, &alice, &FIRST_KEY, Some(&first));
     let states = [&private, &rotated.shared];
     let spec = BundleSpec {
         signer: &alice,

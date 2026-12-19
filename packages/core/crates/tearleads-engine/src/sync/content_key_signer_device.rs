@@ -3,7 +3,6 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
 };
@@ -14,12 +13,11 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
-use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
-};
+use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync_container_query_helpers::encode_document_query_response;
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, signer_keys_for, status_resp};
+use crate::test_support::seed_document_stub;
 
 use super::content_key_signer_fixture::{DOC, ORG, SIGNED_AT};
 use super::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_loro_update};
@@ -247,29 +245,7 @@ fn queue_edit(storage: &mut NativeSqliteConnection, app_kind: &str, local_id: &s
     initialize_document_kind(&doc, "note").unwrap();
     set_document_text(&doc, EDIT).unwrap();
     let update = export_updates_since(&doc, None).unwrap();
-    upsert_document(
-        storage,
-        &DocumentRecord {
-            app_kind: app_kind.to_owned(),
-            local_id: local_id.to_owned(),
-            document_id: Some(DOC.to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: encode_version_vector(&doc),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: SIGNED_AT.to_owned(),
-        },
-    )
-    .unwrap();
+    seed_document_stub(storage, app_kind, local_id, DOC);
     append_history_updates(
         storage,
         &[DocumentHistoryUpdate {
