@@ -324,6 +324,40 @@ async function runAwaitedEngineRefresh(
   }
 }
 
+/** The most documents the engine lists at once. */
+const HELD_DOCUMENT_PAGE_SIZE = 2_000;
+/** Each page repeats half of the last, so a deletion between them hides none. */
+const HELD_DOCUMENT_PAGE_STEP = 1_000;
+
+/**
+ * What Rebuild Sync State adds to Refresh: asks to sync every document this
+ * device lists, so it also finds an update that no listing reported. That
+ * leaves out organization profiles and the documents that name folders, which
+ * only a listing has read. Like Refresh, it does not wait for the answers.
+ */
+async function revalidateEngineHeldDocuments(
+  client: EngineClient,
+  signal?: AbortSignal | undefined,
+): Promise<void> {
+  const remoteIdByLocalId = new Map<string, string>();
+  for (let offset = 0; !signal?.aborted; offset += HELD_DOCUMENT_PAGE_STEP) {
+    const page = await listEngineAllDocuments(client, {
+      limit: HELD_DOCUMENT_PAGE_SIZE,
+      offset,
+    });
+    for (const { documentId, id } of page) {
+      if (documentId) remoteIdByLocalId.set(id, documentId);
+    }
+    if (page.length < HELD_DOCUMENT_PAGE_SIZE) break;
+  }
+  for (const [localId, documentId] of remoteIdByLocalId) {
+    if (signal?.aborted) return;
+    await client
+      .dispatch({ documentId, localId, method: "syncRequestDocumentSync" })
+      .catch(() => undefined);
+  }
+}
+
 function createEngineReconciliationService(
   client: EngineClient,
   containerStore: EngineContainerStore,
@@ -345,12 +379,14 @@ function createEngineReconciliationService(
       runAwaitedEngineRefresh(client, containerStore, {
         confirmRootChildListing: false,
       }),
-    reconcileNow: (options) =>
-      runAwaitedEngineRefresh(client, containerStore, {
+    reconcileNow: async (options) => {
+      await runAwaitedEngineRefresh(client, containerStore, {
         confirmRootChildListing: true,
         crawlDocuments: true,
         signal: options?.signal,
-      }),
+      });
+      await revalidateEngineHeldDocuments(client, options?.signal);
+    },
     reconcileRootContainersNow: (options) =>
       runAwaitedEngineRefresh(client, containerStore, {
         confirmRootChildListing: false,

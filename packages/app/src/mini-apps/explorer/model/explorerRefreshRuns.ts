@@ -9,8 +9,8 @@ import {
 /**
  * What a run covers, narrowest first. `root` is the open-time catch-up of the
  * root tree. `catch-up` is Refresh: a watermarked catch-up, as a reconnect
- * runs, which also re-lists the root tree. `full` is Rebuild, which lists and
- * revalidates everything from scratch.
+ * runs, which also re-lists the root tree. `full` is Rebuild, which then syncs
+ * every document the device lists.
  */
 export type ExplorerRefreshScope = "root" | "catch-up" | "full";
 

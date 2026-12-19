@@ -4,6 +4,7 @@ import type {
   ReconciliationService,
   Tearleads,
 } from "@tearleads/client-sdk";
+import { listEngineAllDocuments } from "@tearleads/client-sdk/engine-workflows";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect } from "react";
@@ -195,7 +196,7 @@ function renderRefreshLifecyclePane() {
   };
 }
 
-test("Refresh on a settled pane costs one tree crawl; Rebuild lists and revalidates everything", async () => {
+test("Refresh on a settled pane reads no document; Rebuild reads every one it lists", async () => {
   useTestApiAppHandlers();
   const fixture = renderRefreshLifecyclePane();
   await seedLifecycleTree(fixture.pane);
@@ -236,14 +237,15 @@ test("Refresh on a settled pane costs one tree crawl; Rebuild lists and revalida
     const requests = await measureWorkflowRequests({
       label: "explorer rebuild with nothing changed",
       budget: {
-        total: 10,
+        total: 4,
         bodyBytes: { request: 6_500, response: 14_000 },
         byRequest: {
           "POST /containers/parent-lanes/query": 1,
-          "POST /containers/documents/query": 3,
+          "POST /containers/documents/query": 2,
           "POST /containers/writer-projections/query": 0,
           "POST /documents/writer-projections/query": 0,
-          "POST /documents/:documentId/sync": 7,
+          "POST /documents/pulls/query": 1,
+          "POST /documents/:documentId/sync": 0,
           "GET /principals/organization/:organizationId/policy": 0,
           "GET /principals/history": 0,
         },
@@ -256,6 +258,20 @@ test("Refresh on a settled pane costs one tree crawl; Rebuild lists and revalida
       },
     });
     expectLifecycleReads(requests);
+    // Refresh read no document. Rebuild reads all, though none changed.
+    const engine = fixture.engineClient();
+    invariant(engine, "Expected Rust engine client");
+    const held = await listEngineAllDocuments(engine);
+    expect(held.map(({ title }) => title)).toEqual(
+      expect.arrayContaining(["Note in Canary A", "Note in Canary B"]),
+    );
+    const pull = requests.find((request) =>
+      request.url.endsWith("/documents/pulls/query"),
+    );
+    const { items } = JSON.parse(pull?.requestBody ?? "{}");
+    expect(
+      new Set(items?.map((item: { documentId: string }) => item.documentId)),
+    ).toEqual(new Set(held.map(({ documentId }) => documentId)));
   }
   await expectNoLateLifecycleRequests();
   await expectLifecycleNotes(fixture.pane);

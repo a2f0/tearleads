@@ -75,9 +75,8 @@ adding an update. The mechanism is the one
   is linked into, and that is what tells the catch-up after an acknowledged
   connection [which lanes to list](#which-lanes-a-catch-up-lists). Its
   listings start after the acknowledgement and revalidate nothing else: only
-  Rebuild Sync State, or resuming a paused organization (`resumeSync` in
-  `organizationMemberships.ts` runs the same full refresh), still forces
-  every registered document.
+  Rebuild Sync State, or resuming a paused organization, still reads
+  documents that no listing owes.
 - Each launch. The initial document probe lists every lane from no
   watermark at least once a launch, one request for every 32 lanes. It lists
   a lane again when that listing failed, and every lane once more when the
@@ -267,9 +266,8 @@ crawl that the same acknowledgement starts already says which folders moved.
   `Roster Profiles` document-lane watermark (recording an owed listing) when it
   transitions from non-`admin` to `admin`
   ([`TLP-03-R15`](../protocol-specification/tlp-03-container-access.md#root-membership-access-propagation-and-idsonly-discovery-tlp-03-r15)).
-  Rebuild Sync State remains the
-  on-demand action that re-lists the full tree from no watermark and re-reads
-  every registered document.
+  Rebuild Sync State remains the on-demand action that reads every document the
+  device lists, from its processed cursor.
 
 [DocumentLanePolling](../../formal/tla/document-sync/DocumentLanePolling.md),
 [CatchUpCoordination](../../formal/tla/document-sync/CatchUpCoordination.md),
