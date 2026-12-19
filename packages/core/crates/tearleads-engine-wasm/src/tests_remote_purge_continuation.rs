@@ -32,6 +32,8 @@ struct LargeTrash {
     projs: TrashPurgeProjections,
     others: Value,
     proof: RefCell<Option<Value>>,
+    /// Whether the server still has `l-shared` in `CHILD` as well as in `KEEP`.
+    shared_is_linked: bool,
 }
 
 fn kept_id(n: usize) -> String {
@@ -74,12 +76,19 @@ impl LargeTrash {
             projs,
             others,
             proof,
+            shared_is_linked: false,
         }
     }
 
     fn run(&mut self, continuation: &Value) -> (Value, Vec<String>) {
+        let shared_proj = if self.shared_is_linked {
+            &self.projs.shared_proj
+        } else {
+            &self.projs.shared_after
+        };
         let mock = PurgeMock {
             others: &self.others,
+            shared_proj,
             ..serving(&self.projs, &self.proof)
         };
         let mut input = json!({ "trashContainerId": TRASH });
@@ -288,6 +297,8 @@ fn what_this_device_takes_out_between_two_runs_is_kept() {
 #[test]
 fn a_folder_that_this_device_restores_between_two_runs_keeps_its_documents() {
     let mut trash = LargeTrash::with(30, 2);
+    // No unlink either: this document would survive it, but not in this folder.
+    trash.shared_is_linked = true;
     upsert_synced_ctr(
         &trash.host,
         &mut trash.state,

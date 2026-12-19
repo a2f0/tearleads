@@ -7,7 +7,7 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::documents::get_document_projection;
+use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
 
 use super::super::SyncError;
 use super::super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
@@ -19,14 +19,16 @@ use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::{
     DocumentPurgeOutcome, ExpectedPurgePlacement, settle_document_reported_gone,
 };
-use super::super::purge_selection::{PurgeSelection, ShownPlace};
+use super::super::purge_selection::PurgeSelection;
 use super::super::validate_path_segment;
 pub use super::delete_container_local::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
     delete_local_only_container, ensure_container_locally_empty, is_trash_container,
     purge_container_tree_local, purge_local_document_rows, selection_for_remote_purge,
 };
-use super::delete_container_local::{local_container_content, teardown_container_local};
+use super::delete_container_local::{
+    local_container_content, still_selected, teardown_container_local,
+};
 use super::wire_types::{
     is_already_deleted_container_error, is_already_purged_or_missing_doc_error,
 };
@@ -117,7 +119,6 @@ fn purge_or_unlink_synced_doc<S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     local_id: &str,
     document_id: &str,
-    shown: ShownPlace,
     expected: &ExpectedPurgePlacement,
     now_iso: &str,
 ) -> Result<DocPurgeDisposition, SyncError>
@@ -128,9 +129,10 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let shown_elsewhere = shown.elsewhere;
+    let local_links = list_document_container_links(storage, document_id)?;
+    let shown_elsewhere = local_links.iter().any(|c| !expected.folders().contains(c));
     // Several links mean an unlink, which starts from a head this device holds.
-    let mut cached = if shown.linked {
+    let mut cached = if local_links.len() > 1 {
         exec.cached_document_projection(storage, document_id)?
     } else {
         None
@@ -249,7 +251,6 @@ fn purge_synced_doc<S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     local_id: &str,
     document_id: &str,
-    shown: ShownPlace,
     expected: &ExpectedPurgePlacement,
     now_iso: &str,
 ) -> Result<DocPurgeDisposition, SyncError>
@@ -269,7 +270,6 @@ where
         held,
         local_id,
         document_id,
-        shown,
         expected,
         now_iso,
     ) {
@@ -379,10 +379,9 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let PurgeSelection {
-        root_id, expected, ..
-    } = selection;
-    let still_shown = selection.folders_still_shown(storage)?;
+    let root_id = &selection.root_id;
+    let (expected, shown_documents) = still_selected(storage, selection)?;
+    let expected = &expected;
     let mut documents_left = Vec::new();
     let mut purged_document_count = 0_usize;
     let mut unlinked_document_count = 0_usize;
@@ -395,14 +394,11 @@ where
             documents_left.push(local_id.clone());
             continue;
         }
-        let Some(row) = get_document_projection(storage, local_id)? else {
-            continue;
-        };
-        let shown = ShownPlace::of(storage, &row, &still_shown)?;
-        // It may have been sent since the user confirmed, so the row decides.
-        let disposition = match row.document_id.filter(|id| !id.is_empty()) {
-            None if shown.elsewhere => DocPurgeDisposition::Kept,
-            None => purge_unsent_doc(
+        // It may have been sent since the user confirmed, so its row decides.
+        let disposition = match shown_documents.get(local_id) {
+            None if get_document_projection(storage, local_id)?.is_none() => continue,
+            None => DocPurgeDisposition::Kept,
+            Some(None) => purge_unsent_doc(
                 exec,
                 storage,
                 client,
@@ -412,7 +408,7 @@ where
                 &mut signed_places,
                 now_iso,
             )?,
-            Some(document_id) => purge_synced_doc(
+            Some(Some(document_id)) => purge_synced_doc(
                 exec,
                 storage,
                 client,
@@ -420,8 +416,7 @@ where
                 rng,
                 held,
                 local_id,
-                &document_id,
-                shown,
+                document_id,
                 expected,
                 now_iso,
             )?,
@@ -449,8 +444,8 @@ where
             continue;
         };
         let required_ancestor = selection.required_ancestor(folder);
-        let is_deletable =
-            still_shown.contains(folder) && local_container_content(storage, folder)?.is_none();
+        let is_deletable = expected.folders().contains(folder)
+            && local_container_content(storage, folder)?.is_none();
         if is_deletable && !signed_places.contains_key(root_id) {
             let known = false_if_gone(
                 expected.root_is_in_signed_trash(exec, storage, client, held, now_iso),

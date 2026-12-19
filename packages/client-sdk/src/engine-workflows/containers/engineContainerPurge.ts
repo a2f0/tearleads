@@ -63,7 +63,7 @@ function wasPurgedLocally(
  * this goes on with what a run did not reach. Every item is tried once: what was
  * kept is not tried again, and what was moved in since is not part of it.
  *
- * A run that has started cannot be undone, so `signal` stops the next one.
+ * A run that has started cannot be undone, so `signal` only stops the next one.
  */
 export async function runEngineContainerPurge(
   ctx: Pick<EngineContainerOpsContext, "client" | "refreshLocalContainers">,
@@ -73,7 +73,7 @@ export async function runEngineContainerPurge(
   let kept = 0;
   let total: number | null = null;
   let left: PurgeRun["left"] = null;
-  for (;;) {
+  while (!options?.signal?.aborted) {
     const outcome = await runEngineContainerDeletePurge(
       ctx.client,
       left ? { ...command, continuation: left.continuation } : command,
@@ -94,8 +94,8 @@ export async function runEngineContainerPurge(
     });
     if (!run.left) return kept === 0;
     // An engine that gets no further must not be asked forever.
-    const isStuck = left !== null && notReached >= left.count;
-    if (isStuck || options?.signal?.aborted) return false;
+    if (left && notReached >= left.count) return false;
     left = run.left;
   }
+  return false;
 }

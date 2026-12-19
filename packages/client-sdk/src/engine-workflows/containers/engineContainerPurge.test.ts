@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
 import type { EngineClient, EngineClientCommand } from "../../engine";
-import type {
-  PurgeOptions,
-  PurgeProgress,
-} from "../../stores/container-contents/types";
+import type { PurgeProgress } from "../../stores/container-contents/types";
 import { fakeWorkflowEngine } from "../engineWorkflowFake.testFixtures";
 import { runEngineContainerPurge } from "./engineContainerPurge";
 
@@ -53,7 +50,8 @@ function engineWith(ends: readonly RunEnd[]) {
     },
   };
   const progress: PurgeProgress[] = [];
-  const empty = (options?: PurgeOptions) =>
+  const stop = new AbortController();
+  const empty = (onProgress?: () => void) =>
     runEngineContainerPurge(
       {
         client,
@@ -65,11 +63,12 @@ function engineWith(ends: readonly RunEnd[]) {
       {
         onProgress: (next) => {
           progress.push(next);
+          onProgress?.();
         },
-        ...options,
+        signal: stop.signal,
       },
     );
-  return { continuations, empty, progress, steps };
+  return { continuations, empty, progress, steps, stop };
 }
 
 test("one deletion goes on until nothing is left", async () => {
@@ -112,14 +111,19 @@ test("a deletion that gets no further ends", async () => {
 
 test("a stopped deletion finishes its run and starts no other", async () => {
   const engine = engineWith([ran(28, 0, 2)]);
-  const stop = new AbortController();
-  stop.abort();
-  expect(await engine.empty({ signal: stop.signal })).toBe(false);
+  expect(await engine.empty(() => engine.stop.abort())).toBe(false);
   // The progress lets the Explorer say how much is gone.
   expect(engine.steps).toEqual(["run", "refresh"]);
   expect(engine.progress).toEqual([
     { completedCount: 28, failedCount: 0, totalCount: 30 },
   ]);
+});
+
+test("a deletion that was stopped before it began deletes nothing", async () => {
+  const engine = engineWith([]);
+  engine.stop.abort();
+  expect(await engine.empty()).toBe(false);
+  expect(engine.steps).toEqual([]);
 });
 
 test("a run that fails ends the deletion after what was done is shown", async () => {

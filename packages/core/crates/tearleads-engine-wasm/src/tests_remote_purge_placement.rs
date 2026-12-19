@@ -387,6 +387,19 @@ fn a_folder_keeps_its_documents_where_this_and_another_device_moved_it_meanwhile
 }
 
 #[test]
+fn a_folder_that_only_this_device_moved_meanwhile_keeps_its_documents() {
+    let input = json!({ "containerId": PARENT });
+    // The move is not sent, so the server still has the folder in the Trash.
+    let (data, ops) =
+        purge_with_a_move_meanwhile(("purgeContainer", &input), SIGNED_TRASH, |host, state| {
+            upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
+        });
+    assert_eq!(ops, Vec::<String>::new());
+    assert_eq!(data["purgedDocumentCount"], 0);
+    assert_eq!(data["keptContainerIds"], json!([CHILD, PARENT]));
+}
+
+#[test]
 fn a_document_shown_elsewhere_is_kept_when_trash_is_its_last_signed_folder() {
     let links: [&[&str]; 2] = [&[CHILD, KEEP], &[CHILD, KEEP]];
     let (host, data, ops) = empty_trash_of(links, SIGNED_TRASH, None);

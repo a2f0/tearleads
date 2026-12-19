@@ -338,6 +338,38 @@ pub fn selection_for_remote_purge<S: StoragePort + ?Sized>(
     }))
 }
 
+/// What this device still shows where the user selected it: the expected place
+/// with only those folders, and the documents in them with their server ids.
+///
+/// A move made here that is not sent yet is in no signed path, so only the local
+/// rows can tell that the user has taken something out since the confirmation.
+pub(super) fn still_selected<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    selection: &PurgeSelection,
+) -> Result<
+    (
+        ExpectedPurgePlacement,
+        tearleads_core::canonical::StringMap<Option<String>>,
+    ),
+    SyncError,
+> {
+    let expected = &selection.expected;
+    let mut folders = BTreeSet::new();
+    let root = get_container(storage, &selection.root_id)?;
+    if root.is_some_and(|root| root.parent_id.as_deref() == expected.root_parent_id()) {
+        let (_, shown) = collect_subtree_containers_leaf_first(storage, &selection.root_id, false)?;
+        folders = tearleads_core::canonical::collect_btree_set(shown.into_iter().map(|c| c.id));
+        folders.retain(|id| expected.folders().contains(id));
+    }
+    let documents = collect_documents_in_containers(storage, &folders)?;
+    let documents = tearleads_core::canonical::StringMap::from_pairs(
+        documents
+            .into_iter()
+            .map(|row| (row.local_id, row.document_id)),
+    );
+    Ok((expected.narrowed_to(folders), documents))
+}
+
 /// Synchronously purges a strictly local-only container subtree (or local-only Trash contents).
 ///
 /// # Errors

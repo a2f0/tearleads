@@ -122,6 +122,15 @@ impl ExpectedPurgePlacement {
         self.root.as_ref()?.1.as_deref()
     }
 
+    /// The same place with only these of its folders left to delete from. The
+    /// others keep their documents, as if they were never selected.
+    pub(super) fn narrowed_to(&self, folders: BTreeSet<String>) -> Self {
+        Self {
+            folders,
+            ..self.clone()
+        }
+    }
+
     /// The Trash that the selection was shown in.
     pub(super) fn trash_id(&self) -> Option<&str> {
         self.trash_id.as_deref()

@@ -4,15 +4,9 @@
 //! several runs. Nothing about it is stored: a run hands back what it has not
 //! reached, and the caller starts the next one with that.
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
-use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::documents::{DocumentProjectionRecord, list_document_container_links};
 
 use super::SyncError;
-use super::mutations::collect_subtree_containers_leaf_first;
 use super::purge_placement::ExpectedPurgePlacement;
 
 /// A confirmed deletion of a folder, or of what is in the Trash. It is read once,
@@ -49,23 +43,6 @@ impl PurgeSelection {
         } else {
             Some(&self.root_id)
         }
-    }
-
-    /// The selected folders that this device still shows where they were selected.
-    /// A move made here that is not sent yet is in no signed path, so only the
-    /// local rows can tell that the user has taken something out since.
-    pub(super) fn folders_still_shown<S: StoragePort + ?Sized>(
-        &self,
-        storage: &mut S,
-    ) -> Result<BTreeSet<String>, SyncError> {
-        let root = get_container(storage, &self.root_id)?;
-        if root.is_none_or(|root| root.parent_id.as_deref() != self.expected.root_parent_id()) {
-            return Ok(BTreeSet::new());
-        }
-        let (_, shown) = collect_subtree_containers_leaf_first(storage, &self.root_id, false)?;
-        let mut ids = tearleads_core::canonical::collect_btree_set(shown.into_iter().map(|c| c.id));
-        ids.retain(|id| self.expected.folders().contains(id));
-        Ok(ids)
     }
 
     /// The same deletion with only these items left, or `None` without any.
@@ -122,35 +99,6 @@ impl PurgeSelection {
             ),
             documents: ids("documents")?,
             folders: ids("folders")?,
-        })
-    }
-}
-
-/// Where this device shows a document.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ShownPlace {
-    /// Whether one of its folders is not in the selection, or not any more.
-    pub(super) elsewhere: bool,
-    /// Whether it is in more than one folder.
-    pub(super) linked: bool,
-}
-
-impl ShownPlace {
-    pub(super) fn of<S: StoragePort + ?Sized>(
-        storage: &mut S,
-        document: &DocumentProjectionRecord,
-        selected: &BTreeSet<String>,
-    ) -> Result<Self, SyncError> {
-        let mut folders = match document.document_id.as_deref() {
-            Some(id) => list_document_container_links(storage, id)?,
-            None => Vec::new(),
-        };
-        if folders.is_empty() {
-            folders.extend(document.container_id.clone());
-        }
-        Ok(Self {
-            elsewhere: folders.iter().any(|id| !selected.contains(id)),
-            linked: folders.len() > 1,
         })
     }
 }
