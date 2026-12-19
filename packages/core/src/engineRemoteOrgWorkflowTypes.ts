@@ -140,6 +140,15 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
+      readonly operation: "leaveOrganization";
+      readonly organizationId: string;
+      readonly membersHead: EngineRemotePrincipalHeadRefInput;
+      /** The engine signs with the key of the user's enrolled device. */
+      readonly actor: { readonly kind: "enrolledDevice" };
+      readonly userId: string;
+      readonly nowIso?: string;
+    }
+  | {
       readonly operation: "listUserOrganizations";
       readonly nowIso?: string;
     }

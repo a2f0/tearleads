@@ -3,21 +3,16 @@ import type {
   EnginePolicyJournalScope,
   EngineRemoteContainerMutationBaseInput,
 } from "@tearleads/core/engine-wasm";
-import { parseArtifactSigner, toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import type {
-  ContainerContentsStoreRuntime,
-  OrganizationDirectoryAndGroups,
-} from "../../client";
+import type { OrganizationDirectoryAndGroups } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import {
   buildSyncCredentialsPayload,
-  type ExplicitSyncInstallCredentialsPayload,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,
-  resolveSignerMaterial,
+  type SyncInstallCredentialsPayload,
 } from "../engineLiveSyncCredentials";
 import {
   isPlainRecord,
@@ -29,6 +24,11 @@ import { hydrateEngineCustomGroupNames } from "./engineGroupNameHydration";
 import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
 import { projectEngineDirectoryAndGroups } from "./engineOrgReadModelAdapter";
 import {
+  type EngineOrgSigner,
+  policyJournalScopeOf,
+  resolveEngineOrgSigner,
+} from "./engineOrgSigner";
+import {
   type EngineResolvedUserTarget,
   resolveEngineUserEncryptionTarget,
 } from "./enginePolicyResolution";
@@ -39,13 +39,14 @@ export interface OrgMutationEnv {
     EngineRemoteContainerMutationBaseInput["callerKeys"]
   >;
   readonly client: EngineClient;
-  readonly credentials: ExplicitSyncInstallCredentialsPayload;
+  readonly credentials: SyncInstallCredentialsPayload;
   readonly journalScope: EnginePolicyJournalScope;
   readonly organizationId: string;
   readonly readModel: EngineOrgReadModelResult;
   readonly readModelCursor: string | undefined;
   readonly rootSigningFingerprint: string;
   readonly rootSigningPublicKeyBase64: string | null;
+  readonly signer: EngineOrgSigner;
   readonly targetCache: Map<string, EngineResolvedUserTarget>;
   readonly tearleads: Tearleads;
   readonly userId: string;
@@ -81,28 +82,6 @@ async function loadOrSyncOrgReadModel(
   return readModelRes.readModel;
 }
 
-/** Names the signer of a policy commit, and the device that holds its key. */
-export function buildEnginePolicyJournalScope(input: {
-  readonly artifactSigner: ContainerContentsStoreRuntime["crypto"]["artifactSigner"];
-  readonly identityTrustDomain: string;
-  readonly organizationId: string;
-  readonly signingFingerprint: string;
-  readonly userId: string;
-}): EnginePolicyJournalScope {
-  const { artifactSigner, ...scope } = input;
-  const parsed = artifactSigner
-    ? parseArtifactSigner(artifactSigner.deviceName)
-    : null;
-  if (!artifactSigner || parsed?.kind !== "device") return scope;
-  return {
-    ...scope,
-    deviceSigner: {
-      deviceId: parsed.deviceId,
-      fingerprint: artifactSigner.fingerprint,
-    },
-  };
-}
-
 export async function prepareOrgMutationEnv(
   client: EngineClient,
   tearleads: Tearleads,
@@ -115,17 +94,22 @@ export async function prepareOrgMutationEnv(
   const identityTrustDomain = resolveCanonicalApiOrigin(apiBaseUrl);
   const rootSigningFingerprint =
     runtime.crypto.signingFingerprint ?? tearleads.identity.signingFingerprint;
-  const liveSigner = resolveSignerMaterial(
-    runtime.crypto,
-    rootSigningFingerprint,
-  );
+  const signer =
+    runtime.auth.isAuthenticated && userId
+      ? await resolveEngineOrgSigner({
+          apiBaseUrl,
+          client,
+          crypto: runtime.crypto,
+          rootFingerprint: rootSigningFingerprint,
+          userId,
+        })
+      : null;
   if (
-    !runtime.auth.isAuthenticated ||
     !organizationId ||
     !userId ||
     !identityTrustDomain ||
     !rootSigningFingerprint ||
-    !liveSigner
+    !signer
   ) {
     throw new Error("Organization signing context is unavailable");
   }
@@ -133,7 +117,7 @@ export async function prepareOrgMutationEnv(
   const credentials = await buildSyncCredentialsPayload({
     encryptionKeys: resolveEncryptionSecretKeys(runtime.crypto),
     organizationId,
-    signer: liveSigner,
+    signer: signer.credentials,
     userId,
   });
   const readModel = await loadOrSyncOrgReadModel(
@@ -149,11 +133,9 @@ export async function prepareOrgMutationEnv(
     callerKeys: credentials.callerKeys ?? {},
     client,
     credentials,
-    journalScope: buildEnginePolicyJournalScope({
-      artifactSigner: runtime.crypto.artifactSigner,
+    journalScope: policyJournalScopeOf(signer, {
       identityTrustDomain,
       organizationId,
-      signingFingerprint: await toFingerprint(liveSigner.publicKey),
       userId,
     }),
     organizationId,
@@ -163,6 +145,7 @@ export async function prepareOrgMutationEnv(
     rootSigningPublicKeyBase64: runtime.crypto.signingKeyPair
       ? bytesToBase64(runtime.crypto.signingKeyPair.signingPublicKey)
       : null,
+    signer,
     targetCache: new Map(),
     tearleads,
     userId,

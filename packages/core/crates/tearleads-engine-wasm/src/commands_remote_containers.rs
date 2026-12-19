@@ -214,7 +214,7 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
         now_iso,
     )?;
     let ctx = ContainerMutationContext {
-        author: &spec.author,
+        author: spec.author.loaded()?,
         caller_keys: &merged_keys,
         user_targets: &spec.user_targets,
         group_policies: &merged_policies,

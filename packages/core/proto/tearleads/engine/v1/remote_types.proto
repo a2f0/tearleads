@@ -203,6 +203,8 @@ message RemoteOrgWorkflowRequest {
     (tearleads.core.v1.zeroize) = true
   ];
   optional RemotePrincipalHeadRef members_head = 25;
+  // The root key, which the page holds. `leaveOrganization` takes `actor`
+  // instead where the enrolled device signs with the key that the engine holds.
   optional RemotePrincipalSigner signer = 26;
   optional bool sync_paused = 27;
   // `updateOrgProfile`, `updateRosterEntry`, `setRosterTwoFactorRequired`.
@@ -239,6 +241,7 @@ message RemoteOrgWorkflowRequest {
   optional string members_state_hash = 69 [(tearleads.core.v1.require_well_formed) = true];
   optional bytes root_signing_public_key = 70;
   optional bytes root_recovery_public_key = 71;
+  // `flushPersonalOrgRotation`, and `leaveOrganization` with `user_id`.
   optional RemoteDeviceActor actor = 72;
   optional uint64 current_key_epoch = 73;
   bool include_all_members = 74;

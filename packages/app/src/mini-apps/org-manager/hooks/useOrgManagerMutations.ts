@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from "react";
 import { useLog } from "../../../providers/logging/LogProvider";
-import { deriveOrgManagerCryptoCapabilities } from "../deriveOrgManagerState";
 import { useImportRosterIdentityLink } from "../directory/useImportRosterIdentityLink";
 import { useOrgManagerDisableRosterUser } from "../directory/useOrgManagerDisableRosterUser";
 import { useOrgManagerRosterTwoFactor } from "../directory/useOrgManagerRosterTwoFactor";
@@ -23,6 +22,7 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     groups,
     importUserIdDraft,
     invalidateSelectedGroupDetails,
+    keyCapabilities,
     memberGroupId,
     members,
     openGroupRoute,
@@ -60,14 +60,13 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     [operationScope, orgManagerActions],
   );
 
-  const cryptoCapabilities = deriveOrgManagerCryptoCapabilities(appData.crypto);
+  const { canDecrypt, canSign } = keyCapabilities;
   const createGroup = useCallback(async () => {
     if (
       !appData.auth.organizationId ||
       !appData.auth.userId ||
-      !cryptoCapabilities.hasSigningFingerprint ||
-      !cryptoCapabilities.hasSigningKeyPair ||
-      !cryptoCapabilities.hasEncapsulationKeyPair ||
+      !canSign ||
+      !canDecrypt ||
       groupNameDraft.trim().length === 0
     ) {
       return;
@@ -100,9 +99,8 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
   }, [
     appData.auth.organizationId,
     appData.auth.userId,
-    cryptoCapabilities.hasEncapsulationKeyPair,
-    cryptoCapabilities.hasSigningFingerprint,
-    cryptoCapabilities.hasSigningKeyPair,
+    canDecrypt,
+    canSign,
     groupNameDraft,
     isOperationActive,
     logError,
@@ -170,6 +168,7 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     canImportRosterUser,
     directory,
     importUserIdDraft,
+    keyCapabilities,
     memberGroupId,
     orgManagerActions,
     refreshDirectoryAndGroups,
@@ -189,6 +188,7 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     directory,
     invalidateSelectedGroupDetails,
     isOperationActive,
+    keyCapabilities,
     logError,
     memberGroupId,
     members,

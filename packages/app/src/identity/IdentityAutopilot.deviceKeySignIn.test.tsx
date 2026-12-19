@@ -1,5 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { act, waitFor, within } from "@testing-library/react";
+import { waitFor, within } from "@testing-library/react";
+import invariant from "invariant";
+import { createDeviceKeyOnlyInstall } from "../../test/helpers/deviceKeyOnlyInstall";
 import { openIdentityManagerFromPane } from "../../test/helpers/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -16,12 +18,8 @@ import {
   PANE_ASYNC_TEST_TIMEOUT_MS,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   waitForPaneRuntimeToSettle,
-  waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
 import { createPersistedPaneStorage } from "../../test/helpers/persistedPaneStorage";
-import type { AppHostConfig } from "../host/AppHostConfig";
-import { LocalIdentityRepository } from "../providers/identity/localIdentityRegistry";
-import { localIdentityScope } from "../providers/local-keyring/localKeyringScopes";
 import {
   AUTO_SIGN_IN_INCOMPLETE_MESSAGE,
   DEVICE_KEY_RECOVERY_HINT,
@@ -41,39 +39,6 @@ function removePersistedSession(namespace: string): void {
   for (const key of keys) {
     if (key) globalThis.localStorage.removeItem(key);
   }
-}
-
-/**
- * A device that signed in, enrolled its device key, and then holds what a
- * paired device does: the account's public root keys and that device key,
- * with no root signing key in memory or in its stored identity.
- */
-async function createDeviceKeyOnlyInstall(
-  hostConfig: AppHostConfig,
-  namespace: string,
-  createLocalKeyring: ReturnType<typeof createSharedMemoryLocalKeyringFactory>,
-) {
-  const first = renderLifecyclePane(hostConfig);
-  await waitFor(() => expect(first.sdk().session.isAuthenticated).toBe(true), {
-    timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-  });
-  await waitForPersistedPaneLocalIdentity(namespace);
-  await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
-  const userId = first.sdk().session.userId;
-  const signingFingerprint = first.sdk().identity.signingFingerprint;
-  await act(async () => {
-    await first.sdk().identity.discardRootSecrets();
-  });
-  const paneNamespace = `${namespace}.left`;
-  await new LocalIdentityRepository({
-    keyring: createLocalKeyring(),
-    scope: localIdentityScope(paneNamespace),
-    storage: globalThis.localStorage,
-    storageKey: `tearleads.local-identity-registry:${paneNamespace}`,
-  }).upsert(await first.sdk().identity.exportKeyPackage());
-  await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
-  await unmountLifecyclePane(first);
-  return { signingFingerprint, userId };
 }
 
 test(
@@ -125,22 +90,18 @@ test(
         async () => {
           expect(restored.sdk().session.isAuthenticated).toBe(true);
           const engineClient = restored.engineClient();
-          if (engineClient && userId) {
-            const enrollmentRes = await engineClient.dispatch({
-              identityTrustDomain: "http://localhost:3001",
-              method: "getDeviceEnrollment",
-              userId,
-            });
-            expect(enrollmentRes.kind).toBe("deviceEnrollment");
-            if (enrollmentRes.kind === "deviceEnrollment") {
-              expect(enrollmentRes.enrollment?.status).toBe("enrolled");
-              expect(enrollmentRes.enrollment?.deviceId).toBeTruthy();
-            }
-          } else {
-            expect(
-              restored.sdk().runtime.input().crypto.artifactSigner?.deviceName,
-            ).toMatch(/^device:/u);
-          }
+          invariant(engineClient && userId, "Expected a signed-in engine");
+          const enrollmentRes = await engineClient.dispatch({
+            identityTrustDomain: "http://localhost:3001",
+            method: "getDeviceEnrollment",
+            userId,
+          });
+          invariant(
+            enrollmentRes.kind === "deviceEnrollment",
+            "Expected the stored enrollment",
+          );
+          expect(enrollmentRes.enrollment?.status).toBe("enrolled");
+          expect(enrollmentRes.enrollment?.deviceId).toBeTruthy();
         },
         { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
       );

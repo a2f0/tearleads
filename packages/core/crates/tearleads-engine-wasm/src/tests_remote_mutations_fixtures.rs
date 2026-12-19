@@ -81,7 +81,7 @@ pub(crate) fn build_root_projection(
         "systemSlot": Value::Null,
         "containerKeyEpochId": key_epoch_id,
         "containerKeyPublicKey": key_pk_b64,
-        "directGrants": [{ "subjectType": "user", "subjectId": "alice", "accessLevel": "admin" }],
+        "directGrants": [{ "subjectType": "user", "subjectId": alice.target.user_id, "accessLevel": "admin" }],
         "referencedPrincipalHeads": [],
         "referencedUserDeviceHeads": [user_head],
     });
@@ -107,7 +107,7 @@ pub(crate) fn build_root_projection(
         "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
         "metadataDocumentId": format!("meta-{container_id}"), "systemSlot": Value::Null,
         "containerKeyEpochId": key_epoch_id, "containerKeyPublicKey": key_pk_b64,
-        "directGrants": [{ "subjectType": "user", "subjectId": "alice", "accessLevel": "admin" }],
+        "directGrants": [{ "subjectType": "user", "subjectId": alice.target.user_id, "accessLevel": "admin" }],
         "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [user_head],
     }))
     .unwrap();
@@ -245,7 +245,7 @@ pub(crate) fn build_share_command_params(
         "recipient": { "kind": "user", "userId": "bob", "accessLevel": "write" },
         "author": {
             "organizationId": "org-1",
-            "signerUserId": "alice",
+            "signerUserId": alice.target.user_id,
             "signerDeviceId": "dev-a",
             "signerPublicKeyBase64": encode_canonical_base64(&alice.author.signer_public_key),
             "signerSecretKeyBase64": encode_canonical_base64(&alice.author.signer_secret_key),
@@ -257,7 +257,7 @@ pub(crate) fn build_share_command_params(
         },
         "userTargets": [
             {
-                "userId": "alice",
+                "userId": alice.target.user_id,
                 "userDeviceStateHash": alice.target.user_device_state_hash,
                 "userKeyEpoch": 1,
                 "publicKeyBase64": encode_canonical_base64(&alice.target.public_key),
@@ -272,7 +272,7 @@ pub(crate) fn build_share_command_params(
             },
         ],
         "signerPublicKeys": [{
-            "userId": "alice",
+            "userId": alice.target.user_id,
             "deviceId": "dev-a",
             "keyFingerprint": alice.signer_fp,
             "publicKeyBase64": encode_canonical_base64(&alice.author.signer_public_key),

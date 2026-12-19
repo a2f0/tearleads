@@ -35,8 +35,8 @@ export function buildSignerPublicKeysForRemat(
   push(
     env.userId,
     env.credentials.author.signerDeviceId ?? "root",
-    env.journalScope.signingFingerprint,
-    env.credentials.author.signerPublicKeyBase64,
+    env.signer.fingerprint,
+    env.signer.publicKeyBase64,
   );
   if (env.rootSigningPublicKeyBase64) {
     push(

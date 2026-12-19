@@ -7,6 +7,10 @@ import {
   retryWhileDatabaseBusy,
 } from "@tearleads/client-sdk/sqlite";
 import { type RefObject, useCallback, useLayoutEffect, useRef } from "react";
+import {
+  type UserKeyCapabilities,
+  useUserKeyCapabilities,
+} from "../../../providers/engine/useUserKeyCapabilities";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
@@ -253,37 +257,36 @@ function getAttributionHydrationScope(input: {
   readonly appData: RuntimeSnapshot;
   readonly containerStoreReady: boolean;
   readonly enabled: boolean;
-  readonly projection?: OrganizationDirectoryAndGroups | null | undefined;
-  readonly revision: number;
+  readonly keyCapabilities: UserKeyCapabilities;
+  readonly readModelProjection?:
+    | OrganizationDirectoryAndGroups
+    | null
+    | undefined;
+  readonly readModelRevision?: number | undefined;
 }): AttributionHydrationScope {
   const organizationId = input.appData.auth.organizationId;
-  const directory = input.projection?.directory;
+  const projection = input.readModelProjection;
+  const revision = input.readModelRevision ?? 0;
+  const directory = projection?.directory;
   const syncPrerequisitesReady =
     input.appData.state.online &&
-    Boolean(
-      input.appData.crypto.encapsulationKeyPair ||
-        input.appData.crypto.userEncryptionSecretKeys?.length,
-    ) &&
-    Boolean(input.appData.crypto.signingFingerprint) &&
-    Boolean(
-      input.appData.crypto.signingKeyPair ??
-        input.appData.crypto.artifactSigner?.publicKey,
-    );
+    input.keyCapabilities.canDecrypt &&
+    input.keyCapabilities.canSign;
   return {
     active:
       input.enabled &&
       input.appData.auth.isAuthenticated &&
       input.appData.infra.dbStatus === "ready" &&
       input.containerStoreReady &&
-      input.revision > 0 &&
+      revision > 0 &&
       syncPrerequisitesReady &&
       Boolean(input.appData.state.containerId) &&
       directory?.organizationId === organizationId &&
       directory.currentUser.isOrgAdmin,
     authenticated: input.appData.auth.isAuthenticated,
     attributionKey: getExplorerAttributionProjectionKey({
-      projection: input.projection,
-      revision: input.revision,
+      projection,
+      revision,
     }),
     containerId: input.appData.state.containerId,
     domainScope: input.appData.state.domainScope,
@@ -376,11 +379,9 @@ export function useExplorerAttributionProfileHydration(
     new Map<string, ExplorerAttributionHydrationDocumentSelection>(),
   );
   const currentScope = getAttributionHydrationScope({
-    appData: input.appData,
+    ...input,
     containerStoreReady: containerSnapshot.ready,
-    enabled: input.enabled,
-    projection: input.readModelProjection,
-    revision: input.readModelRevision ?? 0,
+    keyCapabilities: useUserKeyCapabilities(input.appData),
   });
   const {
     active,

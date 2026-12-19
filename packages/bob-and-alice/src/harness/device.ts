@@ -17,13 +17,14 @@ import {
   createDeviceStorage,
   createEngineBackedBlobStore,
   type EngineDeviceStorage,
+  type EnrolledDeviceCrypto,
   exportDeviceBackupBytes,
   forgeQueuedUpdateSpansInDb,
   openDeviceEngineClient,
+  readEnrolledDeviceCryptoFromDb,
   readFailedDocumentLanesFromDb,
   readRetiredGroupGrantsFromDb,
   readSecurityIncidentsFromDb,
-  readUserEncryptionSecretKeysFromDb,
   readVoidedUpdateErrorsFromDb,
   restoreDeviceBackupBytes,
   shellByClient,
@@ -185,6 +186,18 @@ export class Device {
     ];
   }
 
+  /**
+   * The signing key and the user's encryption keys, newest first, as a thief of
+   * this device's database would read them. The app never sees them.
+   */
+  heldSecrets(): EnrolledDeviceCrypto {
+    return readEnrolledDeviceCryptoFromDb(
+      this.storage.sql,
+      this.sdk.session.userId,
+      this.origin,
+    );
+  }
+
   get retiredGroupGrants(): readonly string[] {
     return readRetiredGroupGrantsFromDb(this.storage.sql);
   }
@@ -250,12 +263,7 @@ export class Device {
         throw new Error(`${this.label} could not log in after restart`);
       }
       next.enterOrganization(organizationId);
-      await syncLiveEngineCredentials(
-        next.engine,
-        next.sdk,
-        next.origin,
-        next.storage,
-      );
+      await syncLiveEngineCredentials(next.engine, next.sdk, next.origin);
       return next;
     } catch (error) {
       next?.sdk.dispose();
@@ -278,11 +286,7 @@ export class Device {
         ? await this.sdk.identity.exportKeyPackage()
         : null;
     const hadEncryptionKeys =
-      readUserEncryptionSecretKeysFromDb(
-        this.storage.sql,
-        snapshot.userId,
-        this.origin,
-      ).length > 0;
+      this.heldSecrets().userEncryptionSecretKeys.length > 0;
     const restored: SessionContext = {
       authToken: snapshot.authToken,
       containerId: snapshot.containerId,
@@ -311,18 +315,11 @@ export class Device {
         await next.sdk.identity.importKeyPackage(savedKeyPackage);
       }
       next.sdk.session.setContext(restored);
-      await syncLiveEngineCredentials(
-        next.engine,
-        next.sdk,
-        next.origin,
-        next.storage,
-      );
+      await syncLiveEngineCredentials(next.engine, next.sdk, next.origin);
       if (hadEncryptionKeys && restored.userId) {
         const reloaded = next;
         await until(
-          () =>
-            (reloaded.sdk.runtime.input().crypto.userEncryptionSecretKeys
-              ?.length ?? 0) > 0,
+          () => reloaded.heldSecrets().userEncryptionSecretKeys.length > 0,
           `${this.label} user encryption keys`,
         );
       }

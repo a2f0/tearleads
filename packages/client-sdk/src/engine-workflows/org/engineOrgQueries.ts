@@ -1,4 +1,3 @@
-import type { EngineRemotePrincipalSignerInput } from "@tearleads/core/engine-wasm";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { PendingBlobDeletionsQuery } from "@tearleads/validators/operation";
 import {
@@ -22,6 +21,10 @@ import {
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { resolveEngineOrganizationMembersHead } from "./engineOrgMembersHead";
+import {
+  type EngineOrgSigner,
+  resolveEngineOrgSigner,
+} from "./engineOrgSigner";
 
 export interface EngineOrgSessionOptions {
   readonly apiBaseUrl?: string | undefined;
@@ -288,30 +291,41 @@ export async function refreshEngineUserOrganizations(
   return memberships;
 }
 
-function resolveEnginePrincipalSigner(
+async function resolveLeaveRequestSigner(
+  client: EngineClient,
   tearleads: Tearleads,
-): EngineRemotePrincipalSignerInput | null {
+  apiBaseUrl: string | undefined,
+): Promise<{
+  readonly signer: EngineOrgSigner;
+  readonly userId: string;
+} | null> {
   const runtime = tearleads.runtime.input();
   const userId = runtime.auth.userId ?? tearleads.session.userId;
   if (!userId) return null;
-  const deviceSigner = runtime.crypto.artifactSigner;
-  if (deviceSigner?.publicKey) {
-    return {
-      deviceId: deviceSigner.deviceName,
-      signingPublicKeyBase64: bytesToBase64(deviceSigner.publicKey),
-      signingSecretKeyBase64: bytesToBase64(deviceSigner.privateKey),
-      userId,
-    };
-  }
-  const signingKeyPair =
-    runtime.crypto.signingKeyPair ?? tearleads.identity.signingKeyPair;
-  if (!signingKeyPair) return null;
-  return {
-    deviceId: "root",
-    signingPublicKeyBase64: bytesToBase64(signingKeyPair.signingPublicKey),
-    signingSecretKeyBase64: bytesToBase64(signingKeyPair.signingPrivateKey),
+  const signer = await resolveEngineOrgSigner({
+    apiBaseUrl,
+    client,
+    crypto: runtime.crypto.signingKeyPair ? runtime.crypto : tearleads.identity,
+    rootFingerprint: tearleads.identity.signingFingerprint,
     userId,
-  };
+  });
+  return signer && { signer, userId };
+}
+
+/** The part of a leave request that says who signs it. */
+function encodeLeaveRequestSigner(signer: EngineOrgSigner, userId: string) {
+  const { credentials } = signer;
+  if (credentials.mode === "enrolled") {
+    return { actor: { kind: "enrolledDevice" }, userId } as const;
+  }
+  return {
+    signer: {
+      deviceId: "root",
+      signingPublicKeyBase64: signer.publicKeyBase64,
+      signingSecretKeyBase64: bytesToBase64(credentials.secretKey),
+      userId,
+    },
+  } as const;
 }
 
 export async function setEngineOrganizationLeaveRequested(
@@ -344,8 +358,12 @@ export async function setEngineOrganizationLeaveRequested(
       return { membership, status: "updated" };
     }
 
-    const signer = resolveEnginePrincipalSigner(tearleads);
-    if (!signer) {
+    const author = await resolveLeaveRequestSigner(
+      client,
+      tearleads,
+      apiBaseUrl,
+    );
+    if (!author) {
       return {
         httpStatus: null,
         message: "Connect to ask to leave an organization.",
@@ -353,21 +371,22 @@ export async function setEngineOrganizationLeaveRequested(
       };
     }
 
+    const { signer, userId } = author;
     let readModelRes = await client.dispatch({
       method: "getOrgReadModel",
       organizationId,
-      requesterUserId: signer.userId,
+      requesterUserId: userId,
     });
     let readModel =
       readModelRes.kind === "orgReadModel" ? readModelRes.readModel : null;
     if (!readModel?.state && tearleads.network.online) {
-      await syncEngineOrgReadModelOnce(client, organizationId, signer.userId, {
+      await syncEngineOrgReadModelOnce(client, organizationId, userId, {
         onlyIfMissing: true,
       }).catch(() => null);
       readModelRes = await client.dispatch({
         method: "getOrgReadModel",
         organizationId,
-        requesterUserId: signer.userId,
+        requesterUserId: userId,
       });
       readModel =
         readModelRes.kind === "orgReadModel" ? readModelRes.readModel : null;
@@ -377,8 +396,9 @@ export async function setEngineOrganizationLeaveRequested(
       client,
       organizationId,
       readModel,
+      signer,
       tearleads,
-      userId: signer.userId,
+      userId,
     });
     if (!membersHead) {
       return {
@@ -389,10 +409,10 @@ export async function setEngineOrganizationLeaveRequested(
     }
 
     const data = await runEngineRemoteOrgWorkflow(client, {
+      ...encodeLeaveRequestSigner(signer, userId),
       membersHead,
       operation: "leaveOrganization",
       organizationId,
-      signer,
     });
     const membership = parseOrganizationMembership(
       readRecordField(data, "membership"),

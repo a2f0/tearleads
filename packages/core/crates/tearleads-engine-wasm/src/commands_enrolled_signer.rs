@@ -1,0 +1,301 @@
+//! Loads the key of this install's enrolled device into a workflow that the page
+//! asked the device to sign. The page names the device; it never holds the key.
+
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, get_user_device_enrollment,
+};
+use tearleads_core::canonical::StringMap;
+use tearleads_engine::admin::policy_journal::DeviceSignerScope;
+use tearleads_engine::auth::enrolled_signer::{
+    EnrolledSigner, enrolled_user_keys, load_enrolled_signer,
+};
+use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::sync::coordinator::SyncEngineConfig;
+use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
+use tearleads_engine::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
+use tearleads_engine::sync::{SyncError, WriterKeyMap};
+use zeroize::Zeroizing;
+
+use crate::commands_remote_dispatch::TapeStepInput;
+use crate::commands_remote_org_groups_parse::OwnedPrincipalSigner;
+use crate::commands_remote_org_local::OrgWorkflowSpec;
+use crate::commands_remote_org_parse::LeaveOrgPayload;
+use crate::commands_remote_tape_step::record_workflow_keying_incident;
+use crate::commands_sync_creds::{SyncAuthorInputCore, refresh_live_executor_enrollment_keys};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::remote_tape::{
+    RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec, TapeRun, encode_sync_error_payload,
+    run_in_commit_savepoint,
+};
+use crate::sync_effects::{StepHttpPort, TapePhase};
+use crate::sync_runtime::WasmSyncRuntime;
+
+const REMOVED: &str = "this device was removed from the user's devices";
+const OTHER_DEVICE: &str = "this install is enrolled as another device than the one named";
+
+/// What a workflow still needs before its enrolled device can sign it.
+pub(crate) struct AwaitedSigner {
+    pub(crate) user_id: String,
+    pub(crate) device_id: Option<String>,
+}
+
+impl SyncAuthorInputCore {
+    fn awaited(&self) -> Option<AwaitedSigner> {
+        match self {
+            Self::Explicit(_) => None,
+            Self::Enrolled {
+                signer_user_id,
+                device_id,
+                ..
+            } => Some(AwaitedSigner {
+                user_id: signer_user_id.clone(),
+                device_id: device_id.clone(),
+            }),
+        }
+    }
+
+    /// The organization the author changes, and the user it signs for.
+    pub(crate) const fn identity(&self) -> (&String, &String) {
+        match self {
+            Self::Explicit(author) => (&author.organization_id, &author.signer_user_id),
+            Self::Enrolled {
+                organization_id,
+                signer_user_id,
+                ..
+            } => (organization_id, signer_user_id),
+        }
+    }
+
+    /// The author with its key.
+    pub(crate) fn loaded(&self) -> Result<&ContainerMutationAuthor, SyncError> {
+        match self {
+            Self::Explicit(author) => Ok(author),
+            Self::Enrolled { .. } => Err(SyncError::protocol(
+                "the enrolled device's signing key was not loaded",
+            )),
+        }
+    }
+
+    /// Makes `signer` the author, and gives the workflow the keys that go with it.
+    fn load(
+        &mut self,
+        signer: EnrolledSigner,
+        caller_keys: &mut CallerUnwrapKeys,
+        signer_public_keys: &mut WriterKeyMap,
+    ) {
+        let Self::Enrolled {
+            organization_id,
+            signer_user_id,
+            ..
+        } = self
+        else {
+            return;
+        };
+        let fingerprint = signer.fingerprint();
+        for name in [&signer.signer_name, &signer.device_id] {
+            let _ = signer_public_keys.insert(
+                WriterKeyIdentity::new(signer_user_id, name, &fingerprint),
+                signer.signing_public_key.clone(),
+            );
+        }
+        merge_user_keys(
+            &mut caller_keys.user_secret_keys_by_fingerprint,
+            signer.user_secret_keys_by_fingerprint,
+        );
+        *self = Self::Explicit(ContainerMutationAuthor {
+            organization_id: std::mem::take(organization_id),
+            signer_user_id: std::mem::take(signer_user_id),
+            signer_device_id: signer.signer_name,
+            signer_public_key: signer.signing_public_key,
+            signer_secret_key: signer.signing_secret_key,
+        });
+    }
+}
+
+/// Adds the user's keys that this install's enrolled device holds, which the page
+/// does not have. They are there before live sync has installed them.
+pub(crate) fn add_enrolled_user_keys<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    config: &SyncEngineConfig,
+    keys: &mut CallerUnwrapKeys,
+) -> Result<(), SyncError> {
+    if let Some(row) = get_user_device_enrollment(storage, &config.api_origin, &config.user_id)?
+        && row.status == DeviceEnrollmentStatus::Enrolled
+    {
+        merge_user_keys(
+            &mut keys.user_secret_keys_by_fingerprint,
+            enrolled_user_keys(&row)?,
+        );
+    }
+    Ok(())
+}
+
+fn merge_user_keys(
+    held: &mut StringMap<Zeroizing<Vec<u8>>>,
+    enrolled: StringMap<Zeroizing<Vec<u8>>>,
+) {
+    for (fingerprint, key) in enrolled {
+        let _ = held.insert(fingerprint, key);
+    }
+}
+
+impl RemoteTapeSpec {
+    /// The enrolled device whose key this workflow still lacks.
+    pub(crate) fn awaited_signer(&self) -> Option<AwaitedSigner> {
+        match self {
+            Self::ContainerMutation(spec) => spec.author.awaited(),
+            Self::OrgWorkflow(spec) => match &**spec {
+                OrgWorkflowSpec::GroupCommit(commit) => commit.author.awaited(),
+                OrgWorkflowSpec::LeaveOrganization {
+                    payload: LeaveOrgPayload::SignWithEnrolledDevice { user_id, .. },
+                    ..
+                } => Some(AwaitedSigner {
+                    user_id: user_id.clone(),
+                    device_id: None,
+                }),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Gives the workflow its signer, as if the page had sent it.
+    pub(crate) fn load_signer(&mut self, signer: EnrolledSigner) {
+        match self {
+            Self::ContainerMutation(spec) => {
+                spec.author
+                    .load(signer, &mut spec.caller_keys, &mut spec.signer_public_keys);
+            }
+            Self::OrgWorkflow(spec) => match &mut **spec {
+                OrgWorkflowSpec::GroupCommit(commit) => {
+                    // A saved commit is opened with the key that signed it.
+                    let fingerprint = signer.fingerprint();
+                    commit.scope.signing_fingerprint.clone_from(&fingerprint);
+                    commit.scope.device_signer = Some(DeviceSignerScope {
+                        device_id: signer.device_id.clone(),
+                        fingerprint,
+                    });
+                    commit.author.load(
+                        signer,
+                        &mut commit.caller_keys,
+                        &mut commit.signer_public_keys,
+                    );
+                }
+                OrgWorkflowSpec::LeaveOrganization { payload, .. } => {
+                    if let LeaveOrgPayload::SignWithEnrolledDevice {
+                        members_head,
+                        user_id,
+                    } = payload
+                    {
+                        *payload = LeaveOrgPayload::Sign {
+                            members_head: members_head.clone(),
+                            signer: OwnedPrincipalSigner {
+                                user_id: std::mem::take(user_id),
+                                device_id: signer.signer_name,
+                                signing_public_key: signer.signing_public_key,
+                                signing_secret_key: signer.signing_secret_key,
+                            },
+                        };
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+impl WasmSyncRuntime {
+    /// Runs the next step of a workflow that replays its requests: first what its
+    /// signer still needs, then the workflow itself.
+    pub(crate) fn run_workflow_step<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        run: &mut TapeRun,
+    ) -> RemoteStepOutcome {
+        if let Some(awaited) = run.spec.awaited_signer()
+            && let Some(outcome) = self.run_signer_step(host, run, &awaited)
+        {
+            return outcome;
+        }
+        let input = TapeStepInput {
+            spec: &run.spec,
+            now_ms: run.now_ms,
+            now_iso: &run.now_iso,
+            initial_held: run.initial_held_citations.as_deref(),
+        };
+        self.run_tape_step(host, &input, &mut run.completed, &mut run.rng_tape)
+    }
+
+    /// Loads the awaited signer, or reports why the workflow stops here.
+    ///
+    /// This has a savepoint of its own, and the workflow starts with no requests
+    /// behind it. The signer stays the same until the workflow ends, whatever
+    /// happens to the stored enrollment in the meantime.
+    fn run_signer_step<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        run: &mut TapeRun,
+        awaited: &AwaitedSigner,
+    ) -> Option<RemoteStepOutcome> {
+        let mut storage = HostStoragePort::new(host);
+        let clock = FixedClock(run.now_ms);
+        let mut http = StepHttpPort::tape(std::mem::take(&mut run.completed));
+        let loaded = run_in_commit_savepoint(&mut storage, |tx| {
+            let mut client = self.build_step_sync_client(&mut http, &clock)?;
+            load_enrolled_signer(
+                tx,
+                &mut client,
+                &PureRustBulkCrypto,
+                &awaited.user_id,
+                &run.now_iso,
+            )
+        });
+        let (answers, phase) = http.into_tape_parts();
+        let read_chain = !answers.is_empty();
+        let refusal = match loaded {
+            Ok(Some(signer))
+                if awaited
+                    .device_id
+                    .as_ref()
+                    .is_none_or(|id| *id == signer.device_id) =>
+            {
+                run.spec.load_signer(signer);
+                if read_chain {
+                    refresh_live_executor_enrollment_keys(host, self);
+                }
+                return None;
+            }
+            Ok(Some(_)) => SyncError::protocol(OTHER_DEVICE),
+            Ok(None) => SyncError::protocol(REMOVED),
+            Err(err) => match phase {
+                TapePhase::Captured(request) => {
+                    run.completed = answers;
+                    return Some(RemoteStepOutcome::Yield(request));
+                }
+                _ => err,
+            },
+        };
+        if matches!(refusal, SyncError::Keying(_)) {
+            let api_origin = self.engine.config().api_origin.clone();
+            record_workflow_keying_incident(
+                &mut storage,
+                &api_origin,
+                &run.spec,
+                &refusal,
+                &run.now_iso,
+            );
+        }
+        Some(RemoteStepOutcome::Finished {
+            ok: false,
+            payload: encode_sync_error_payload(
+                &refusal,
+                answers
+                    .iter()
+                    .any(RecordedHttpStep::server_may_have_committed),
+            ),
+            invalidate_slices: Vec::new(),
+        })
+    }
+}

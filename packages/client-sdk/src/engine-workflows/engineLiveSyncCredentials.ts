@@ -30,6 +30,11 @@ export interface SignerMaterial {
   readonly secretKey: Uint8Array;
 }
 
+type SigningCrypto = Pick<
+  RuntimeSnapshot["crypto"],
+  "signingFingerprint" | "signingKeyPair"
+>;
+
 export type LiveSyncSigner =
   | ({ readonly mode: "explicit" } & SignerMaterial)
   | {
@@ -72,13 +77,9 @@ function digestBytesForChangeDetection(bytes: Uint8Array): string {
 }
 
 export function resolveSignerDeviceId(
-  crypto: RuntimeSnapshot["crypto"] | null,
+  crypto: SigningCrypto | null,
   signingFingerprint: string | null,
 ): string | null {
-  const artifactDevice = crypto?.artifactSigner?.deviceName;
-  if (typeof artifactDevice === "string" && artifactDevice.length > 0) {
-    return artifactDevice;
-  }
   const effectiveFp = crypto?.signingFingerprint ?? signingFingerprint;
   if (typeof effectiveFp === "string" && effectiveFp.length > 0) {
     return createDocumentSignerDeviceId(effectiveFp);
@@ -86,27 +87,12 @@ export function resolveSignerDeviceId(
   return null;
 }
 
+/** The root key as a signer, for an install that has no enrolled device. */
 export function resolveSignerMaterial(
-  crypto: RuntimeSnapshot["crypto"] | null,
+  crypto: SigningCrypto | null,
   signingFingerprint: string | null,
 ): SignerMaterial | null {
   if (!crypto) return null;
-  const artifactSigner = crypto.artifactSigner;
-  if (artifactSigner) {
-    if (
-      artifactSigner.deviceName.length === 0 ||
-      artifactSigner.publicKey?.byteLength !== ML_DSA87_PUBLIC_KEY_BYTES ||
-      artifactSigner.privateKey.byteLength !== ML_DSA87_SECRET_KEY_BYTES
-    ) {
-      return null;
-    }
-    return {
-      deviceId: artifactSigner.deviceName,
-      keyTag: `device:${artifactSigner.deviceName}:${artifactSigner.fingerprint}`,
-      publicKey: artifactSigner.publicKey,
-      secretKey: artifactSigner.privateKey,
-    };
-  }
   const effectiveFp = crypto.signingFingerprint ?? signingFingerprint;
   const signingKeyPair = crypto.signingKeyPair;
   if (
@@ -160,28 +146,6 @@ export function computeCredentialsFingerprint(input: {
   return parts.join("|");
 }
 
-export type ExplicitSyncInstallCredentialsPayload = Omit<
-  SyncInstallCredentialsPayload,
-  "author"
-> & {
-  readonly author: Extract<
-    SyncInstallCredentialsPayload["author"],
-    { readonly signerPublicKeyBase64: string }
-  >;
-};
-
-export async function buildSyncCredentialsPayload(input: {
-  readonly encryptionKeys: ReadonlyArray<Uint8Array>;
-  readonly organizationId: string;
-  readonly signer: SignerMaterial;
-  readonly userId: string;
-}): Promise<ExplicitSyncInstallCredentialsPayload>;
-export async function buildSyncCredentialsPayload(input: {
-  readonly encryptionKeys: ReadonlyArray<Uint8Array>;
-  readonly organizationId: string;
-  readonly signer: SignerMaterial | LiveSyncSigner;
-  readonly userId: string;
-}): Promise<SyncInstallCredentialsPayload>;
 export async function buildSyncCredentialsPayload(input: {
   readonly encryptionKeys: ReadonlyArray<Uint8Array>;
   readonly organizationId: string;
@@ -288,7 +252,7 @@ export function buildLiveSyncTarget(params: {
 
 export function resolveLiveSyncSigner(
   enrolledDevice: EngineDeviceEnrollmentSummary | null,
-  crypto: RuntimeSnapshot["crypto"] | null,
+  crypto: SigningCrypto | null,
   signingFingerprint: string | null,
 ): LiveSyncSigner | null {
   if (enrolledDevice) {

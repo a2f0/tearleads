@@ -321,6 +321,7 @@ function createEngineContainerDeleteAndShareOps(
         if (!organizationId) return false;
         return await runEngineShareContainerWithUser({
           accessLevel,
+          apiBaseUrl: ctx.getApiBaseUrl(),
           client: ctx.client,
           containerId,
           organizationId,

@@ -101,13 +101,6 @@ async function resolvePreferredDeviceActor(
   apiBaseUrl?: string | undefined,
   explicitUserId?: string | null | undefined,
 ): Promise<EngineRemoteDeviceActorInput> {
-  if (
-    tearleads.runtime
-      .input()
-      .crypto.artifactSigner?.deviceName.startsWith("device:")
-  ) {
-    return { kind: "enrolledDevice" };
-  }
   const userId = explicitUserId ?? tearleads.session.userId;
   const trustDomain = apiBaseUrl ? resolveCanonicalApiOrigin(apiBaseUrl) : null;
   if (userId && trustDomain) {

@@ -142,19 +142,30 @@ fn decode_provision_org(
 fn decode_leave_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, EngineProtoError> {
     let organization_id =
         require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?.to_owned();
-    let has_sign_fields = req.members_head.is_some() || req.signer.is_some();
+    let has_sign_fields = req.members_head.is_some() || req.signer.is_some() || req.actor.is_some();
     let modes = usize::from(req.withdraw)
         + usize::from(req.leave_request_json.is_some())
         + usize::from(has_sign_fields);
     if modes != 1 {
         return Err(EngineProtoError::invalid_argument(
-            "leaveOrganization requires exactly one mode: withdraw, leaveRequest, or membersHead+signer",
+            "leaveOrganization requires exactly one mode: withdraw, leaveRequest, or membersHead with signer or actor",
         ));
     }
     let payload = if req.withdraw {
         LeaveOrgPayload::Withdraw
     } else if let Some(raw_leave) = req.leave_request_json.as_deref() {
         LeaveOrgPayload::PreSigned(decode_json_object_str(raw_leave, "leaveRequest")?)
+    } else if req.actor.is_some() {
+        let actor = decode_device_actor(req.actor.as_ref())?;
+        if req.signer.is_some() || !matches!(actor, OwnedDeviceActor::EnrolledDevice) {
+            return Err(EngineProtoError::invalid_argument(
+                "leaveOrganization takes a signer, or the enrolled device as its actor",
+            ));
+        }
+        LeaveOrgPayload::SignWithEnrolledDevice {
+            members_head: decode_leave_members_head_proto(req.members_head.as_ref())?,
+            user_id: require_opt_non_empty(req.user_id.as_deref(), "userId")?.to_owned(),
+        }
     } else {
         LeaveOrgPayload::Sign {
             members_head: decode_leave_members_head_proto(req.members_head.as_ref())?,

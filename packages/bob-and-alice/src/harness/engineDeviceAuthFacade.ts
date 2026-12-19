@@ -49,7 +49,7 @@ function createSyncAfterAuth(deps: EngineAuthFacadeDeps): () => Promise<void> {
   const { engine, origin, shell, storage } = deps;
   let personalRotationInFlight = false;
   return async () => {
-    await syncLiveEngineCredentials(engine, shell, origin, storage);
+    await syncLiveEngineCredentials(engine, shell, origin);
     const userId = shell.session.userId;
     if (
       personalRotationInFlight ||
@@ -301,7 +301,7 @@ export function createEngineSessionFacade(deps: EngineAuthFacadeDeps): Session {
 }
 
 function createPairingDeviceMethods(deps: EngineAuthFacadeDeps) {
-  const { engine, origin, shell, storage } = deps;
+  const { engine, origin, shell } = deps;
   const polledFingerprints = new Map<string, string>();
   const ensureUnauthed = () =>
     ensureUnauthenticatedEngineSyncActive(
@@ -340,7 +340,7 @@ function createPairingDeviceMethods(deps: EngineAuthFacadeDeps) {
       );
       if (outcome.status === "paired") {
         polledFingerprints.delete(pairingId);
-        await syncLiveEngineCredentials(engine, shell, origin, storage);
+        await syncLiveEngineCredentials(engine, shell, origin);
       }
       return outcome;
     },
@@ -371,7 +371,7 @@ function createPairingDeviceMethods(deps: EngineAuthFacadeDeps) {
 export function createEngineDevicesFacade(
   deps: EngineAuthFacadeDeps,
 ): UserDevices {
-  const { engine, origin, shell, storage } = deps;
+  const { engine, origin, shell } = deps;
   return {
     ...createPairingDeviceMethods(deps),
     async list() {
@@ -391,7 +391,7 @@ export function createEngineDevicesFacade(
         options,
       );
       if (outcome.status === "recovered") {
-        await syncLiveEngineCredentials(engine, shell, origin, storage);
+        await syncLiveEngineCredentials(engine, shell, origin);
       }
       return outcome;
     },
@@ -399,7 +399,7 @@ export function createEngineDevicesFacade(
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       const outcome = await removeEngineDevice(engine, shell, deviceId, origin);
       if (outcome.status === "removed" && !outcome.thisInstall) {
-        await syncLiveEngineCredentials(engine, shell, origin, storage);
+        await syncLiveEngineCredentials(engine, shell, origin);
       }
       return outcome;
     },

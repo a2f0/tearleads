@@ -510,6 +510,9 @@ export type RemoteOrgWorkflowRequest = Message<"tearleads.engine.v1.RemoteOrgWor
   membersHead?: RemotePrincipalHeadRef | undefined;
 
   /**
+   * The root key, which the page holds. `leaveOrganization` takes `actor`
+   * instead where the enrolled device signs with the key that the engine holds.
+   *
    * @generated from field: optional tearleads.engine.v1.RemotePrincipalSigner signer = 26;
    */
   signer?: RemotePrincipalSigner | undefined;
@@ -642,6 +645,8 @@ export type RemoteOrgWorkflowRequest = Message<"tearleads.engine.v1.RemoteOrgWor
   rootRecoveryPublicKey?: Uint8Array | undefined;
 
   /**
+   * `flushPersonalOrgRotation`, and `leaveOrganization` with `user_id`.
+   *
    * @generated from field: optional tearleads.engine.v1.RemoteDeviceActor actor = 72;
    */
   actor?: RemoteDeviceActor | undefined;

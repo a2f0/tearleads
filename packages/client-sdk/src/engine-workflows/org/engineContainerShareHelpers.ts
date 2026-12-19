@@ -3,7 +3,7 @@ import type {
   EngineRemotePolicyHistorySignerInput,
 } from "@tearleads/core/engine-wasm";
 import { toFingerprint } from "@tearleads/crypto";
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { bytesToBase64 } from "@tearleads/encoding";
 import {
   type PrincipalPolicyBundleResponse,
   PrincipalPolicyBundleResponseSchema,
@@ -14,7 +14,6 @@ import type { ContainerContentsStoreRuntime } from "../../workflows/shared/shell
 import {
   buildSyncCredentialsPayload,
   resolveEncryptionSecretKeys,
-  resolveSignerMaterial,
 } from "../engineLiveSyncCredentials";
 import {
   isPlainRecord,
@@ -24,6 +23,10 @@ import {
 } from "../engineRemoteWorkflow";
 import { runEngineSyncQueryContainerProjections } from "./engineContainerRemoteWorkflow";
 import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
+import {
+  callerDeviceSignerOf,
+  resolveEngineOrgSigner,
+} from "./engineOrgSigner";
 import {
   canonicalGroupNameKey,
   type EngineCollectedPolicySigner,
@@ -99,42 +102,46 @@ export function parseGroupPolicyHead(
   };
 }
 
-export async function resolveShareAuthorContext(
-  runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">,
-  organizationId: string,
-) {
+export async function resolveShareAuthorContext(input: {
+  readonly apiBaseUrl?: string | undefined;
+  readonly client: EngineClient;
+  readonly organizationId: string;
+  readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
+}) {
+  const { apiBaseUrl, client, organizationId, runtime } = input;
   const callerUserId = runtime.auth.userId;
-  const signer = resolveSignerMaterial(
-    runtime.crypto,
-    runtime.crypto.signingFingerprint,
-  );
   const rootSigningKeyFingerprint =
     readNonEmptyString(runtime.crypto.signingFingerprint) ??
     (runtime.crypto.signingKeyPair
       ? await toFingerprint(runtime.crypto.signingKeyPair.signingPublicKey)
       : null);
-  if (!callerUserId || !signer || !rootSigningKeyFingerprint) return null;
+  if (!callerUserId || !rootSigningKeyFingerprint) return null;
+  const signer = await resolveEngineOrgSigner({
+    apiBaseUrl,
+    client,
+    crypto: runtime.crypto,
+    rootFingerprint: rootSigningKeyFingerprint,
+    userId: callerUserId,
+  });
+  if (!signer) return null;
   const credentials = await buildSyncCredentialsPayload({
     encryptionKeys: resolveEncryptionSecretKeys(runtime.crypto),
     organizationId,
-    signer,
+    signer: signer.credentials,
     userId: callerUserId,
   });
-  const authorKeyFingerprint = await toFingerprint(
-    base64ToBytes(credentials.author.signerPublicKeyBase64),
-  );
   const rootSigningPublicKeyBase64 = runtime.crypto.signingKeyPair
     ? bytesToBase64(runtime.crypto.signingKeyPair.signingPublicKey)
     : null;
   const signerPublicKeys = [
     {
-      deviceId: credentials.author.signerDeviceId,
-      keyFingerprint: authorKeyFingerprint,
-      publicKeyBase64: credentials.author.signerPublicKeyBase64,
-      userId: credentials.author.signerUserId,
+      deviceId: signer.credentials.deviceId,
+      keyFingerprint: signer.fingerprint,
+      publicKeyBase64: signer.publicKeyBase64,
+      userId: callerUserId,
     },
     ...(rootSigningPublicKeyBase64 &&
-    rootSigningKeyFingerprint !== authorKeyFingerprint
+    rootSigningKeyFingerprint !== signer.fingerprint
       ? [
           {
             deviceId: "root",
@@ -145,20 +152,13 @@ export async function resolveShareAuthorContext(
         ]
       : []),
   ];
-  const callerDeviceSigner =
-    credentials.author.signerDeviceId !== "root"
-      ? {
-          fingerprint: authorKeyFingerprint,
-          publicKeyBase64: credentials.author.signerPublicKeyBase64,
-          userId: callerUserId,
-        }
-      : null;
   return {
-    callerDeviceSigner,
+    callerDeviceSigner: callerDeviceSignerOf(signer, callerUserId),
     callerUserId,
     credentials,
     rootSigningKeyFingerprint,
     rootSigningPublicKeyBase64,
+    signer,
     signerPublicKeys,
   };
 }

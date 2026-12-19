@@ -42,6 +42,8 @@ pub(crate) fn enroll_root(
     keys: &RootKeys,
 ) -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state) = setup_host(TEST_USER_ID, true);
+    // Each install makes device keys of its own.
+    host.start_rng_at(1 + (server.links.len() as u64) * 1_000_000);
     let _ = call_ok(
         &host,
         &mut state,
@@ -110,8 +112,10 @@ pub(crate) fn setup_host(
 #[derive(Default)]
 pub(crate) struct MockAuthServer {
     user_id: String,
-    links: Vec<Value>,
-    head: Option<Value>,
+    pub(crate) links: Vec<Value>,
+    pub(crate) head: Option<Value>,
+    /// Bodies of the leave requests that were filed.
+    pub(crate) leave_requests: Vec<Value>,
     key_envelopes: Value,
     sealed_keyring: Value,
     pairing_seq: u32,
@@ -249,9 +253,29 @@ impl MockAuthServer {
         None
     }
 
+    fn handle_leave_request(
+        &mut self,
+        method: &str,
+        url: &str,
+        body: &Value,
+    ) -> Option<(u16, Value)> {
+        if method != "PUT" || !url.ends_with("/leave-request") {
+            return None;
+        }
+        self.leave_requests.push(body.clone());
+        Some((
+            200,
+            json!({
+                "organizationId": body["organizationId"],
+                "isPersonalOrganizationOwner": false, "syncPaused": true, "leaveRequestedAt": body["requestedAt"],
+            }),
+        ))
+    }
+
     fn handle(&mut self, method: &str, url: &str, body: &Value) -> (u16, Value) {
         self.handle_auth_and_chain(method, url, body)
             .or_else(|| self.handle_pairing(method, url, body))
+            .or_else(|| self.handle_leave_request(method, url, body))
             .unwrap_or_else(|| panic!("unexpected HTTP route: {method} {url}"))
     }
 }

@@ -24,13 +24,13 @@ import {
   recordProjectionResponseForForgery,
 } from "./forgeOutgoingUpdate";
 
+export type { EnrolledDeviceCrypto } from "./engineDeviceDb";
 export {
   forgeQueuedUpdateSpansInDb,
   readEnrolledDeviceCryptoFromDb,
   readFailedDocumentLanesFromDb,
   readRetiredGroupGrantsFromDb,
   readSecurityIncidentsFromDb,
-  readUserEncryptionSecretKeysFromDb,
   readVoidedUpdateErrorsFromDb,
 } from "./engineDeviceDb";
 export { createDeviceStorage } from "./engineDeviceStorage";

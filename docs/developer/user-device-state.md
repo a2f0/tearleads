@@ -383,11 +383,11 @@ completes, or in a restored session, which on an install without the root key
 [loads its device key](user-device-pairing.md#staying-signed-in)), never after
 the server refused its device key. Cold recovery (`recoverWithSeedPhrase`)
 root-signs only the recovery device-chain state, discards the root keys, and
-opens a device-backed session. Group policy mutations and direct container
-grant revocations from Org Manager likewise sign with `artifactSigner`
-([`commands_remote_org_groups.rs`](../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_groups.rs)),
-falling back to `"root"` only when no device signer is loaded. The key is
-dropped when the session ends or the identity changes.
+opens a device-backed session. The key is dropped when the session ends or the
+identity changes.
+
+The enrolled device also signs
+[changes to organizations and shares](user-device-pairing.md#changing-organizations-and-shares).
 
 ## Managing devices
 

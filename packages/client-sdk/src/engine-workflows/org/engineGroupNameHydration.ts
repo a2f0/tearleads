@@ -1,4 +1,3 @@
-import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { OrganizationDirectoryAndGroups } from "../../client";
 import type { EngineClient } from "../../engine";
@@ -7,8 +6,12 @@ import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionH
 import {
   buildSyncCredentialsPayload,
   resolveEncryptionSecretKeys,
-  resolveSignerMaterial,
 } from "../engineLiveSyncCredentials";
+import {
+  callerDeviceSignerOf,
+  type EngineOrgSigner,
+  resolveEngineOrgSigner,
+} from "./engineOrgSigner";
 import {
   collectEnginePolicySigners,
   type EngineOrgMetadataContainer,
@@ -135,33 +138,34 @@ interface MetadataContainerState {
   wasCached: boolean;
 }
 
-function resolveHydrationAuthContext(tearleads: Tearleads) {
+async function resolveHydrationAuthContext(
+  client: EngineClient,
+  tearleads: Tearleads,
+  apiBaseUrl: string | undefined,
+) {
   const runtime = tearleads.runtime.input();
   const organizationId =
     runtime.auth.organizationId ?? tearleads.session.organizationId;
   const userId = runtime.auth.userId ?? tearleads.session.userId;
   const rootSigningFingerprint =
     runtime.crypto.signingFingerprint ?? tearleads.identity.signingFingerprint;
-  const liveSigner = resolveSignerMaterial(
-    runtime.crypto,
-    rootSigningFingerprint,
-  );
   if (
     !runtime.auth.isAuthenticated ||
     !organizationId ||
     !userId ||
-    !rootSigningFingerprint ||
-    !liveSigner
+    !rootSigningFingerprint
   ) {
     return null;
   }
-  return {
-    liveSigner,
-    organizationId,
-    rootSigningFingerprint,
-    runtime,
+  const signer = await resolveEngineOrgSigner({
+    apiBaseUrl,
+    client,
+    crypto: runtime.crypto,
+    rootFingerprint: rootSigningFingerprint,
     userId,
-  };
+  }).catch(() => null);
+  if (!signer) return null;
+  return { organizationId, rootSigningFingerprint, runtime, signer, userId };
 }
 
 type OrgMetadataCallerKeys = Parameters<
@@ -196,31 +200,23 @@ async function resolveHydrationPolicySigners(input: {
     readonly signingKeyFingerprint: string | null;
     readonly userId: string;
   }>;
-  readonly liveSigner: NonNullable<ReturnType<typeof resolveSignerMaterial>>;
   readonly rootSigningFingerprint: string;
   readonly runtime: ReturnType<Tearleads["runtime"]["input"]>;
+  readonly signer: EngineOrgSigner;
   readonly userId: string;
 }) {
   const {
     apiBaseUrl,
     client,
     directoryUsers,
-    liveSigner,
     rootSigningFingerprint,
     runtime,
+    signer,
     userId,
   } = input;
-  const signerFingerprint = await toFingerprint(liveSigner.publicKey);
-  const callerDeviceSigner = runtime.crypto.artifactSigner
-    ? {
-        fingerprint: signerFingerprint,
-        publicKeyBase64: bytesToBase64(liveSigner.publicKey),
-        userId,
-      }
-    : null;
   return collectEnginePolicySigners({
     apiBaseUrl,
-    callerDeviceSigner,
+    callerDeviceSigner: callerDeviceSignerOf(signer, userId),
     callerRootSigner: {
       signingKeyFingerprint: rootSigningFingerprint,
       signingPublicKeyBase64: runtime.crypto.signingKeyPair
@@ -363,7 +359,11 @@ async function runHydrateCustomGroupNames(
   cache: Map<string, string | null>,
   unresolved: ReadonlyArray<OrganizationDirectoryAndGroups["groups"][number]>,
 ): Promise<void> {
-  const auth = resolveHydrationAuthContext(input.tearleads);
+  const auth = await resolveHydrationAuthContext(
+    input.client,
+    input.tearleads,
+    input.apiBaseUrl,
+  );
   if (!auth) return;
   try {
     await ensureAuthenticatedEngineSyncSession(
@@ -377,7 +377,7 @@ async function runHydrateCustomGroupNames(
   const credentials = await buildSyncCredentialsPayload({
     encryptionKeys: resolveEncryptionSecretKeys(auth.runtime.crypto),
     organizationId: auth.organizationId,
-    signer: auth.liveSigner,
+    signer: auth.signer.credentials,
     userId: auth.userId,
   });
   const readModelRes = await input.client.dispatch({
@@ -398,9 +398,9 @@ async function runHydrateCustomGroupNames(
     apiBaseUrl: input.apiBaseUrl,
     client: input.client,
     directoryUsers: readModelRes.readModel.directoryUsers,
-    liveSigner: auth.liveSigner,
     rootSigningFingerprint: auth.rootSigningFingerprint,
     runtime: auth.runtime,
+    signer: auth.signer,
     userId: auth.userId,
   });
   const adminsExternalAuthority = await resolveAdminsExternalAuthority({

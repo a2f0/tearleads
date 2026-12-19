@@ -108,7 +108,12 @@ function applyLeaveOrgFields(
     req.leaveRequestJson = JSON.stringify(input.leaveRequest);
   } else {
     req.membersHead = encodePrincipalHeadRef(input.membersHead);
-    req.signer = encodePrincipalSigner(input.signer, secrets);
+    if ("actor" in input) {
+      req.actor = encodeRemoteDeviceActor(input.actor, secrets);
+      req.userId = input.userId;
+    } else {
+      req.signer = encodePrincipalSigner(input.signer, secrets);
+    }
   }
 }
 

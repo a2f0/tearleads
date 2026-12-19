@@ -201,10 +201,9 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
     ]);
   });
 
-  // Device signer enrollment changes deviceId -> restarts syncStart + syncInstallCredentials.
+  // Another signing key changes deviceId -> restarts syncStart + syncInstallCredentials.
   const baseCrypto = baseInput.crypto;
   if (!baseCrypto) return;
-  const deviceKeyPair = generateSigningSeedAndKeyPair();
   view.rerender(
     <LiveSyncHarness
       input={{
@@ -212,12 +211,8 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
         authToken: "token-b",
         crypto: {
           ...baseCrypto,
-          artifactSigner: {
-            deviceName: "laptop-1",
-            fingerprint: "fp-device-1",
-            privateKey: deviceKeyPair.signingPrivateKey,
-            publicKey: deviceKeyPair.signingPublicKey,
-          },
+          signingFingerprint: "fp-user-2",
+          signingKeyPair: generateSigningSeedAndKeyPair(),
         },
       }}
     />,
@@ -233,7 +228,7 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
   });
   const secondStart = dispatched[3];
   if (secondStart?.method === "syncStart") {
-    expect(secondStart.config.deviceId).toBe("laptop-1");
+    expect(secondStart.config.deviceId).toBe("signing-key:fp-user-2");
   }
 
   // Disabling sync stops live sync via local-only syncLogout (never revoking the server session).
@@ -318,7 +313,6 @@ test("useEngineLiveSync uses enrolled device signer on paired seedless installs"
         apiBaseUrl: "https://api.tearleads.com/v1",
         authToken: "token-paired",
         crypto: {
-          artifactSigner: null,
           encapsulationKeyPair: null,
           signingFingerprint: "fp-root-1",
           signingKeyPair: null,

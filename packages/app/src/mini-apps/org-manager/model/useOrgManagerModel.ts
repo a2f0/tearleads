@@ -1,6 +1,7 @@
 import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
 import { useCompactRoutedMode } from "@tearleads/windowing";
 import { useCallback, useRef, useState } from "react";
+import { useUserKeyCapabilities } from "../../../providers/engine/useUserKeyCapabilities";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -9,10 +10,7 @@ import { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProv
 import { useMiniAppBusActions } from "../../shared/bus/bus";
 import { useOrgManagerScopedDataUsage } from "../billing/useOrgManagerScopedDataUsage";
 import { useOrgManagerContextMenu } from "../context-menu/OrgManagerContextMenu";
-import {
-  deriveOrgManagerCryptoCapabilities,
-  deriveOrgManagerState,
-} from "../deriveOrgManagerState";
+import { deriveOrgManagerState } from "../deriveOrgManagerState";
 import { useClearMissingOrgManagerUser } from "../directory/useClearMissingOrgManagerUser";
 import {
   getOrgManagerDataUsageScopeKey,
@@ -47,6 +45,7 @@ export function useOrgManagerModel() {
   const tearleads = useTearleads();
   const orgManagerActions = useOrgManagerActions();
   const { openMiniApp } = useMiniAppBusActions();
+  const keyCapabilities = useUserKeyCapabilities(appData);
   const organizationId = appData.auth.organizationId;
   const {
     activeDirectory,
@@ -155,12 +154,12 @@ export function useOrgManagerModel() {
     activeDirectory,
     activeGroups,
     canLoadAuthenticatedOrgData,
-    crypto: deriveOrgManagerCryptoCapabilities(appData.crypto),
     dataUsage,
     databaseReady,
     grants,
     groupContainers,
     groupPolicyHistory,
+    keyCapabilities,
     memberGroupId,
     members,
     organizationId,
@@ -346,6 +345,7 @@ export function useOrgManagerModel() {
     revokeGrant,
     setRosterTwoFactorRequired,
   } = useOrgManagerMutations({
+    keyCapabilities,
     addUserId,
     appData,
     canDeleteGroup,

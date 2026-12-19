@@ -11,7 +11,6 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use zeroize::Zeroizing;
 
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
-use crate::commands_remote_dispatch::TapeStepInput;
 use crate::commands_remote_org::OrgWorkflowSpec;
 #[cfg(test)]
 pub(crate) use crate::commands_remote_test_json::{
@@ -23,9 +22,9 @@ use crate::proto_remote_containers::DecodedRemoteContainerMutation;
 use crate::proto_remote_org::DecodedRemoteOrgWorkflow;
 use crate::remote_secrets::{RemoteResultMeta, validate_claim_token_for_spec};
 use crate::remote_tape::{
-    RemoteStepOutcome, RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeSlot,
-    TapeWorkflowOpState, encode_diverged_result, http_request_digest, is_mutating_http_request,
-    push_invalidation_effect,
+    RemoteStepOutcome, RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeRun,
+    TapeSlot, TapeWorkflowOpState, encode_diverged_result, http_request_digest,
+    is_mutating_http_request, push_invalidation_effect,
 };
 use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
 use crate::sync_effects::{PendingHttpOp, StepHttpPort};
@@ -274,8 +273,6 @@ impl WasmSyncRuntime {
         }
         let kind = spec.workflow_kind();
         let operation = spec.operation_name();
-        let mut rng_tape = Zeroizing::new(Vec::new());
-        let mut completed = Vec::new();
         let initial_held_citations = matches!(
             &spec,
             RemoteTapeSpec::ContainerMutation(_)
@@ -283,14 +280,15 @@ impl WasmSyncRuntime {
                 | RemoteTapeSpec::OrgWorkflow(_)
         )
         .then(|| Box::new(self.engine.held_citations_mut().clone()));
-        let step_input = TapeStepInput {
-            spec: &spec,
+        let mut run = TapeRun {
+            spec,
             now_ms,
-            now_iso: &now_iso,
-            initial_held: initial_held_citations.as_deref(),
+            now_iso,
+            completed: Vec::new(),
+            rng_tape: Zeroizing::new(Vec::new()),
+            initial_held_citations,
         };
-        let outcome = self.run_tape_step(host, &step_input, &mut completed, &mut rng_tape);
-        match outcome {
+        match self.run_workflow_step(host, &mut run) {
             RemoteStepOutcome::Yield(request) => {
                 let workflow_id = self.driver.alloc_request_id();
                 let op = RemoteWorkflowOpState::Tape(Box::new(TapeWorkflowOpState {
@@ -301,12 +299,7 @@ impl WasmSyncRuntime {
                     claim_token_digest,
                     pending_request_digest: http_request_digest(&request),
                     pending_request_mutating: is_mutating_http_request(&request),
-                    now_ms,
-                    now_iso,
-                    completed,
-                    rng_tape,
-                    initial_held_citations,
-                    spec,
+                    run,
                 }));
                 self.schedule_remote_http(op, request, &mut effects);
                 (effects, None)

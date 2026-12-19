@@ -84,7 +84,6 @@ export function makeLiveSyncFixture(options?: {
     apiBaseUrl: "https://api.tearleads.com/v1",
     authToken: "token-a",
     crypto: {
-      artifactSigner: null,
       encapsulationKeyPair: kemKeyPair,
       signingFingerprint: "fp-user-1",
       signingKeyPair,

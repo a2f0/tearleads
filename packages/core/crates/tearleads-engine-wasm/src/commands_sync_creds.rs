@@ -41,10 +41,22 @@ use crate::session_state::WasmEngineState;
 
 pub(crate) enum SyncAuthorInputCore {
     Explicit(ContainerMutationAuthor),
+    /// This install's enrolled device, whose key only the engine holds.
     Enrolled {
         organization_id: String,
         signer_user_id: String,
+        /// The device the page means, if it named one.
+        device_id: Option<String>,
     },
+}
+
+impl std::fmt::Debug for SyncAuthorInputCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Explicit(author) => author.fmt(f),
+            Self::Enrolled { device_id, .. } => f.debug_tuple("Enrolled").field(device_id).finish(),
+        }
+    }
 }
 
 pub(crate) struct SyncInstallCredentialsCoreInput {
@@ -75,6 +87,7 @@ fn resolve_author_core(
         SyncAuthorInputCore::Enrolled {
             organization_id,
             signer_user_id,
+            device_id: _,
         } => {
             let (row, keys) = enrolled.ok_or_else(|| {
                 (
@@ -106,7 +119,9 @@ fn resolve_author_core(
 }
 
 #[cfg(test)]
-fn parse_author_input_json(params: &Value) -> Result<SyncAuthorInputCore, (&'static str, String)> {
+pub(crate) fn parse_author_input_json(
+    params: &Value,
+) -> Result<SyncAuthorInputCore, (&'static str, String)> {
     let use_enrolled = params
         .get("author")
         .and_then(|a| a.get("useEnrolledDeviceSigner"))
@@ -121,6 +136,7 @@ fn parse_author_input_json(params: &Value) -> Result<SyncAuthorInputCore, (&'sta
     Ok(SyncAuthorInputCore::Enrolled {
         organization_id: req_str(obj, "organizationId")?.to_owned(),
         signer_user_id: req_str(obj, "signerUserId")?.to_owned(),
+        device_id: crate::commands::opt_str(obj, "signerDeviceId")?.map(str::to_owned),
     })
 }
 

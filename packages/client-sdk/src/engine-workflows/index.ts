@@ -181,7 +181,6 @@ export {
   buildSyncCredentialsPayload,
   computeCredentialsFingerprint,
   type EngineLiveSyncSessionTarget,
-  type ExplicitSyncInstallCredentialsPayload,
   type LiveSyncSigner,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,

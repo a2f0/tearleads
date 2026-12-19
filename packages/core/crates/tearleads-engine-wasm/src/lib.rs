@@ -30,6 +30,7 @@ mod commands_doc_mutations;
 mod commands_doc_relink_restore;
 mod commands_document_summaries;
 mod commands_documents;
+mod commands_enrolled_signer;
 mod commands_org;
 mod commands_org_read_model;
 mod commands_params;
@@ -272,6 +273,8 @@ mod tests_remote_claims;
 mod tests_remote_container_proto;
 #[cfg(test)]
 mod tests_remote_divergence;
+#[cfg(test)]
+mod tests_remote_enrolled_signer;
 #[cfg(test)]
 mod tests_remote_mutations;
 #[cfg(test)]

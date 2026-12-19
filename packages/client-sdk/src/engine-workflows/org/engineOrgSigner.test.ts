@@ -1,0 +1,165 @@
+import { describe, expect, test } from "bun:test";
+import type { EngineDeviceEnrollmentSummary } from "@tearleads/core/engine-wasm";
+import {
+  generateSigningSeedAndKeyPair,
+  toFingerprint,
+} from "@tearleads/crypto";
+import { bytesToBase64 } from "@tearleads/encoding";
+import type { EngineClient, EngineClientCommand } from "../../engine";
+import type { Tearleads } from "../../Tearleads";
+import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
+import { resolveEngineOrgSigner } from "./engineOrgSigner";
+
+const API = "https://api.example.test";
+const USER = "user-1";
+const root = generateSigningSeedAndKeyPair();
+const device = generateSigningSeedAndKeyPair();
+const rootFingerprint = await toFingerprint(root.signingPublicKey);
+const deviceFingerprint = await toFingerprint(device.signingPublicKey);
+
+function enrollmentOf(
+  status: EngineDeviceEnrollmentSummary["status"],
+): EngineDeviceEnrollmentSummary {
+  return {
+    chainStateHash: "c".repeat(64),
+    chainVersion: 2,
+    deviceId: "laptop-1",
+    encapsulationPublicKey: "",
+    identityTrustDomain: API,
+    keyEpochCount: 1,
+    signingPublicKey: bytesToBase64(device.signingPublicKey),
+    status,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    userId: USER,
+  };
+}
+
+function engineWith(
+  dispatch: (command: EngineClientCommand) => unknown,
+): EngineClient {
+  return {
+    dispatch: async (command: EngineClientCommand) => dispatch(command),
+  } as unknown as EngineClient;
+}
+
+function resolveWith(
+  enrollment: EngineDeviceEnrollmentSummary | null,
+  signingKeyPair: typeof root | null,
+) {
+  return resolveEngineOrgSigner({
+    apiBaseUrl: API,
+    client: engineWith(() => ({ enrollment, kind: "deviceEnrollment" })),
+    crypto: { signingFingerprint: rootFingerprint, signingKeyPair },
+    rootFingerprint,
+    userId: USER,
+  });
+}
+
+describe("resolveEngineOrgSigner", () => {
+  test("the enrolled device signs, with or without the root key on the page", async () => {
+    for (const signingKeyPair of [root, null]) {
+      const signer = await resolveWith(
+        enrollmentOf("enrolled"),
+        signingKeyPair,
+      );
+      expect(signer).toEqual({
+        credentials: {
+          deviceId: "laptop-1",
+          keyTag: `enrolled:laptop-1:2:${"c".repeat(64)}:1`,
+          mode: "enrolled",
+        },
+        deviceId: "laptop-1",
+        fingerprint: deviceFingerprint,
+        publicKeyBase64: bytesToBase64(device.signingPublicKey),
+      });
+    }
+  });
+
+  test("the root key signs only where no device is enrolled", async () => {
+    for (const enrollment of [null, enrollmentOf("pending")]) {
+      expect(await resolveWith(enrollment, root)).toMatchObject({
+        deviceId: null,
+        fingerprint: rootFingerprint,
+      });
+      expect(await resolveWith(enrollment, null)).toBeNull();
+    }
+  });
+
+  test("the root key does not stand in for a removed device or a failed lookup", async () => {
+    await expect(resolveWith(enrollmentOf("removed"), root)).rejects.toThrow(
+      "This device was removed",
+    );
+    const input = {
+      apiBaseUrl: API,
+      client: engineWith(() => ({ kind: "closed" })),
+      crypto: { signingFingerprint: rootFingerprint, signingKeyPair: root },
+      rootFingerprint,
+      userId: USER,
+    };
+    expect(await resolveEngineOrgSigner(input)).toBeNull();
+    expect(
+      await resolveEngineOrgSigner({ ...input, apiBaseUrl: undefined }),
+    ).toBeNull();
+  });
+});
+
+test("a commit that the root key left unfinished is still found and dropped after the device signs", async () => {
+  const crypto = { signingFingerprint: rootFingerprint, signingKeyPair: root };
+  const tearleads = {
+    identity: crypto,
+    runtime: { input: () => ({ auth: { userId: USER }, crypto }) },
+    session: { userId: USER },
+  } as unknown as Tearleads;
+  const asked: string[] = [];
+  const discarded: unknown[] = [];
+  const actions = createEnginePolicyJournalActions(
+    engineWith((command) => {
+      if (command.method === "getDeviceEnrollment") {
+        return {
+          enrollment: enrollmentOf("enrolled"),
+          kind: "deviceEnrollment",
+        };
+      }
+      if (command.method === "getPolicyJournalStatus") {
+        const { deviceSigner, signingFingerprint } = command.scope;
+        asked.push(deviceSigner ? "device" : "root");
+        return {
+          kind: "policyJournalStatus",
+          status:
+            signingFingerprint === rootFingerprint
+              ? { reason: "format", recordId: "rec-1", status: "unreadable" }
+              : { status: "empty" },
+        };
+      }
+      if (command.method === "discardUnreadablePolicyJournal") {
+        discarded.push(command.params);
+        return { discarded: true, kind: "policyJournalDiscarded" };
+      }
+      throw new Error(`unexpected command: ${command.method}`);
+    }),
+    tearleads,
+    API,
+  );
+  await expect(actions.readPendingPolicyMutation("org-1")).rejects.toThrow();
+  expect(asked).toEqual(["device", "root"]);
+  expect(
+    await actions.discardUnreadablePolicyMutation({
+      acknowledgeUnknownOutcome: true,
+      organizationId: "org-1",
+      recordId: "rec-1",
+    }),
+  ).toBe(true);
+  expect(discarded).toEqual([
+    {
+      acknowledgeUnknownOutcome: true,
+      expectedRecordId: "rec-1",
+      scope: {
+        identityTrustDomain: API,
+        organizationId: "org-1",
+        signingFingerprint: rootFingerprint,
+        userId: USER,
+      },
+      signingPublicKeyBase64: bytesToBase64(root.signingPublicKey),
+    },
+  ]);
+});

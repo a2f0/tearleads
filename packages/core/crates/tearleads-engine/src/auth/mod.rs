@@ -31,6 +31,8 @@ pub mod device_recovery;
 mod device_recovery_enroll;
 mod device_state_author;
 mod device_state_envelopes;
+/// The enrolled device of an install as the signer of its user's changes.
+pub mod enrolled_signer;
 /// User registration and personal organization bootstrap (`POST /auth/register`).
 pub mod register;
 mod register_bundle;
