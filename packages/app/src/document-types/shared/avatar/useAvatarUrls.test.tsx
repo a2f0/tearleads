@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { BlobBytes, BlobStore } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { recordObjectUrlRevokes } from "../../../../test/helpers/objectUrlRecorder";
 import { type AvatarEntry, useAvatarUrls } from "./useAvatarUrls";
 
 afterEach(cleanup);
@@ -17,12 +18,7 @@ function makeEntry(id: string, storageKey: string): AvatarEntry {
 }
 
 test("useAvatarUrls commits incrementally across entry refreshes without discarding loaded URLs", async () => {
-  const revokedUrls: string[] = [];
-  const originalRevoke = URL.revokeObjectURL;
-  URL.revokeObjectURL = (url: string) => {
-    revokedUrls.push(url);
-    originalRevoke.call(URL, url);
-  };
+  const { restore, revokedUrls } = recordObjectUrlRevokes();
 
   try {
     const readKeys: string[] = [];
@@ -96,7 +92,7 @@ test("useAvatarUrls commits incrementally across entry refreshes without discard
     view.unmount();
     expect(revokedUrls).toEqual([firstUrl, secondUrl]);
   } finally {
-    URL.revokeObjectURL = originalRevoke;
+    restore();
   }
 });
 
@@ -143,12 +139,7 @@ test("useAvatarUrls continues loading remaining avatars when one read throws and
 });
 
 test("useAvatarUrls prevents a stale store read from clearing or overwriting a new store load", async () => {
-  const revokedUrls: string[] = [];
-  const originalRevoke = URL.revokeObjectURL;
-  URL.revokeObjectURL = (url: string) => {
-    revokedUrls.push(url);
-    originalRevoke.call(URL, url);
-  };
+  const { restore, revokedUrls } = recordObjectUrlRevokes();
 
   try {
     const readA = Promise.withResolvers<BlobBytes | null>();
@@ -220,6 +211,6 @@ test("useAvatarUrls prevents a stale store read from clearing or overwriting a n
       }),
     );
   } finally {
-    URL.revokeObjectURL = originalRevoke;
+    restore();
   }
 });

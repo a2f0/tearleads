@@ -67,7 +67,7 @@ test("sync revision refresh keeps embedded notes mounted without flashing loadin
       />,
     );
     const noteNode = await view.findByTestId("note-note-1");
-    expect(mountCount).toBe(1);
+    await waitFor(() => expect(mountCount).toBe(1));
     expect(unmountCount).toBe(0);
 
     view.rerender(
