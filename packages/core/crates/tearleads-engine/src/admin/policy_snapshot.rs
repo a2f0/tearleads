@@ -43,11 +43,13 @@ pub(super) fn load_cached_policy<S: StoragePort + ?Sized>(
     principal_id: &str,
     state_hash: &str,
 ) -> Result<CachedPolicy, SyncError> {
+    // The client reloads and tries again when an error says `stale`: the
+    // directory may have moved on since the client loaded this policy.
     let summary =
         try_load_cached_principal_history(storage, principal_type, principal_id, state_hash)?
             .ok_or_else(|| {
                 SyncError::Protocol(format!(
-                    "no verified {principal_type} policy is cached for {principal_id}"
+                    "the cached {principal_type} policy of {principal_id} is missing or stale"
                 ))
             })?;
     let snapshot = parse_snapshot_from_summary(&summary)?;

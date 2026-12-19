@@ -142,13 +142,19 @@ fn refuses_to_build_on_a_policy_the_directory_does_not_name() {
     let commit = org.author("remove", TEAM, &remove(BOB)).unwrap();
     org.cache(&request_of(&commit)["groupPolicy"]);
     let error = refusal(&mut org, TEAM, &remove(BOB));
-    assert!(error.contains("no verified group policy"), "{error}");
+    assert!(
+        error.contains("group policy of") && error.contains("stale"),
+        "{error}"
+    );
 
     // A directory that has since been replaced.
     org.apply(&commit);
     org.state_hash = current;
     let error = refusal(&mut org, TEAM, &remove(BOB));
-    assert!(error.contains("no verified organization policy"), "{error}");
+    assert!(
+        error.contains("organization policy of") && error.contains("stale"),
+        "{error}"
+    );
 }
 
 /// Replaces the first directory with a signed one whose descriptor `edit`

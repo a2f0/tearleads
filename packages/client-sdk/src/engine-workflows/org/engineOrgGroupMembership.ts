@@ -140,12 +140,16 @@ export async function removeEngineUserFromGroup(input: {
   const { adminsBundle, descriptor } = orgContext;
   const groupBundle = await loadGroupPolicyBundle(env, orgContext, groupId);
   await verifyExpectedGroupName(env, groupBundle, expectedGroupName);
-  await resolveTargetsForUsers(
-    env,
-    [...groupBundle.currentProjection, ...adminsBundle.currentProjection]
+  // Someone who leaves another group may still be an admin, who holds the
+  // directory's key.
+  const nextAdmins =
+    groupId === descriptor.adminGroupId ? [] : adminsBundle.currentProjection;
+  await resolveTargetsForUsers(env, [
+    ...groupBundle.currentProjection
       .map((m) => m.userId)
       .filter((userId) => userId !== removedUserId),
-  );
+    ...nextAdmins.map((m) => m.userId),
+  ]);
   return commitMembershipChange({
     change: { operation: "removeUserFromGroup", userId: removedUserId },
     env,

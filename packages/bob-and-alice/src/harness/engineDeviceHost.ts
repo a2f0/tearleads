@@ -28,6 +28,7 @@ export {
   forgeQueuedUpdateSpansInDb,
   readEnrolledDeviceCryptoFromDb,
   readFailedDocumentLanesFromDb,
+  readRetiredGroupGrantsFromDb,
   readSecurityIncidentsFromDb,
   readUserEncryptionSecretKeysFromDb,
   readVoidedUpdateErrorsFromDb,

@@ -36,7 +36,20 @@ test("the owner revokes an extra Admins grant on a folder", async () => {
   const document = await world.createDocument(alice, folder, "before grant");
 
   await world.shareWithGroup(alice, folder, admins, "write");
+  // A revocation the server refuses retires nothing.
+  const device = alice.devices[0];
+  if (!device) throw new Error("Alice has no device");
+  let refuse = true;
+  device.transport.overrideResponses(
+    (request) => refuse && request.path.endsWith("/policy-commit"),
+    () => Response.json({ error: "refused" }, { status: 403 }),
+  );
+  await expect(world.revoke(alice, folder, admins)).rejects.toThrow("refused");
+  expect(device.retiredGroupGrants).toEqual([]);
+
+  refuse = false;
   await world.revoke(alice, folder, admins);
+  expect(device.retiredGroupGrants).toEqual([`${folder.id}/${admins.id}`]);
 
   await world.editDocument(alice, document, "after revoke");
   await world.newDevice(alice);
