@@ -129,6 +129,7 @@ case "$1 $2" in
       prod:*) printf '%s' '${PRODUCTION_URL_TAGS}' >> dist/index.html ;;
     esac
     printf 'app code' > "dist/chunk-$BUN_PUBLIC_APP_VARIANT.js"
+    printf 'new core' > dist/tearleads-core-new1.wasm
     if [[ "$WEB_DEPLOY_FAILURE" == missing-script ]]; then
       rm "dist/chunk-$BUN_PUBLIC_APP_VARIANT.js"
     elif [[ "$WEB_DEPLOY_FAILURE" == multiple-scripts ]]; then
@@ -161,6 +162,23 @@ case "$1 $2" in
     ;;
   *) exit 1 ;;
 esac
+`,
+    true,
+  );
+  // The live site, from the files under live/<host>. None exist by default, as
+  // on the first deploy of a tier.
+  await write(
+    join(root, "bin/curl"),
+    `#!/bin/bash
+set -eu
+out=/dev/stdout
+while [[ $# -gt 1 ]]; do
+  if [[ "$1" == -o ]]; then out="$2"; shift; fi
+  shift
+done
+file="$WEB_DEPLOY_ROOT/live/\${1#https://}"
+[[ -f "$file" ]] || exit 22
+cat "$file" > "$out"
 `,
     true,
   );
@@ -239,9 +257,11 @@ test.each(["staging", "production"] as const)(
           "/tearleads_engine_wasm.wasm\n  Cache-Control: no-cache",
         );
         expect(headers).toContain("/sw.js\n  Cache-Control: no-cache");
-        expect(headers).toContain(
-          "/chunk-*\n  Cache-Control: public, max-age=31536000, immutable",
-        );
+        for (const hashed of ["/chunk-*", "/tearleads-core-*.wasm"]) {
+          expect(headers).toContain(
+            `${hashed}\n  Cache-Control: public, max-age=31536000, immutable`,
+          );
+        }
         if (tier === "staging") {
           expect(headers).toEndWith("/*\n  X-Robots-Tag: noindex, nofollow\n");
         } else {
@@ -298,6 +318,44 @@ test.each(["staging", "production"] as const)(
     }
   },
 );
+
+test("a deploy keeps the page core that the live release names", async () => {
+  const fixture = await deployFixture("production");
+  const live = (path: string) => join(fixture.root, "live", path);
+  const core = "\0asm live core";
+  const published = (variant: string, name: string) =>
+    Bun.file(join(fixture.root, `published-${variant}`, name));
+  try {
+    await write(
+      live("app.example.test/sw.js"),
+      'const PRECACHE_URLS = ["/tearleads-core-live1.wasm"];',
+    );
+    await write(live("app.example.test/tearleads-core-live1.wasm"), core);
+    // The demo site names a file but answers with something else.
+    await write(
+      live("demo.example.test/sw.js"),
+      'const PRECACHE_URLS = ["/tearleads-core-live2.wasm"];',
+    );
+    await write(live("demo.example.test/tearleads-core-live2.wasm"), "<html>");
+
+    const result = fixture.run();
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    expect(await published("app", "tearleads-core-live1.wasm").text()).toBe(
+      core,
+    );
+    expect(await published("app", "tearleads-core-new1.wasm").text()).toBe(
+      "new core",
+    );
+    expect(await published("demo", "tearleads-core-live2.wasm").exists()).toBe(
+      false,
+    );
+    expect(result.stderr.toString()).toContain(
+      "Could not download tearleads-core-live2.wasm from demo.example.test",
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
 
 test.each([
   ["staging", "missing-map"],

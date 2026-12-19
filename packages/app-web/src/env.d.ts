@@ -6,6 +6,8 @@ declare namespace NodeJS {
     BUN_PUBLIC_APP_VARIANT?: string;
     BUN_PUBLIC_NAVIGATION_MODE?: string;
     BUN_PUBLIC_GIT_SHA?: string;
+    /** The page core's file, set by scripts/buildApp.ts; unset in development. */
+    BUN_PUBLIC_PAGE_CORE_URL?: string;
     BUN_PUBLIC_PACKAGE_VERSIONS?: string;
     /** Stripe publishable key for the direct checkout Payment Element. */
     BUN_PUBLIC_STRIPE_PUBLISHABLE_KEY?: string;

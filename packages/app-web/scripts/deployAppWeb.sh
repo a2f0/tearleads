@@ -126,6 +126,8 @@ stage_assets() {
   Cache-Control: public, max-age=31536000, immutable
 /bundled-icons-*.json
   Cache-Control: public, max-age=31536000, immutable
+/tearleads-core-*.wasm
+  Cache-Control: public, max-age=31536000, immutable
 HEADERS
   # The app host names the iOS app for its saved passwords. Apple fetches the
   # file without redirects and reads it as JSON; it has no extension to give
@@ -142,6 +144,34 @@ HEADERS
   fi
 }
 
+# A page that loaded just before this deploy, or from an old service worker, can
+# still ask for the live release's page core. Publish that file again beside the
+# new one. A failure only means that such a page must reload, so it does not stop
+# the deploy; the first deploy of a tier has no live release at all.
+keep_live_page_core() {
+  local variant="$1"
+  local hostname="$2"
+  local assets_dir="$APP_WEB_DIR/dist-$variant"
+  local live_worker name kept
+
+  if ! live_worker="$(curl -fsS --max-time 30 "https://$hostname/sw.js")"; then
+    echo "WARNING: Could not read the live release of $hostname; not keeping its page core." >&2
+    return
+  fi
+  name="$(grep -oE 'tearleads-core-[a-z0-9]+\.wasm' <<<"$live_worker" | head -n 1 || true)"
+  if [[ -z "$name" || -e "$assets_dir/$name" ]]; then
+    return
+  fi
+  kept="$assets_dir/$name"
+  if ! curl -fsS --max-time 120 -o "$kept" "https://$hostname/$name" ||
+    [[ "$(head -c 4 "$kept" | od -An -tx1 | tr -d ' \n')" != 0061736d ]]; then
+    rm -f "$kept"
+    echo "WARNING: Could not download $name from $hostname; not keeping it." >&2
+    return
+  fi
+  echo "Keeping $name from the live release of $hostname."
+}
+
 publish_assets() {
   local variant="$1"
   local label="$2"
@@ -152,8 +182,10 @@ publish_assets() {
 
 build_app_web "app" "app-web"
 stage_assets "app"
+keep_live_page_core "app" "$APP_HOSTNAME"
 build_app_web "demo" "app-demo"
 stage_assets "demo"
+keep_live_page_core "demo" "$DEMO_HOSTNAME"
 
 publish_assets "app" "app-web"
 publish_assets "demo" "app-demo"

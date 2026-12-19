@@ -1,0 +1,17 @@
+/* Shown in the root element while the page core loads, before React runs. */
+.startup-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-md);
+  min-height: 100dvh;
+  box-sizing: border-box;
+  padding: var(--space-md);
+  text-align: center;
+}
+
+.startup-notice p {
+  margin: 0;
+  max-width: var(--form-measure);
+}

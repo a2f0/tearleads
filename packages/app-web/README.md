@@ -15,6 +15,27 @@ shell, and anything else a non-cacheable 404. A deploy still propagating then
 cannot leave `index.html` cached as a chunk, which the service worker would
 serve as a white screen until the next deploy.
 
+## The page core
+
+The page runs some of the Rust core itself. Other hosts carry that WebAssembly
+inside their script; the production web build serves it as a file of its own,
+`tearleads-core-<hash>.wasm`, which is a smaller download and stays cached
+until the Rust code changes. The development servers keep the inline copy.
+
+- [`pageCoreAsset.ts`](scripts/pageCoreAsset.ts) writes the file, preloads it
+  from `index.html`, and resolves `@tearleads/core/wasm` to
+  [`webCoreTransport.ts`](src/page-core/webCoreTransport.ts). Every module that
+  imports the core waits there until the file is ready.
+- A failed download is tried three more times. After that the page shows an
+  error with a button that reloads. A slow download says so after a second, and
+  offers the button after 15 seconds.
+- The service worker stores the file for offline use. It also keeps the files
+  that only the release before had, so a page opened before a deploy still finds
+  its own.
+
+There is no fallback to the inline copy. The database and the sync engine are
+`.wasm` files too, so a network that blocks them stops the app either way.
+
 ## Local development
 
 From the repository root, with the API running:
@@ -39,6 +60,10 @@ packages/app-web/scripts/deployAppWeb.sh staging   # or prod
 service worker. [`deployAppWeb.sh`](scripts/deployAppWeb.sh) builds the app and
 demo variants for the tier and publishes `tearleads-app-<tier>` and
 `tearleads-demo-<tier>`; the tier's edge Terraform stack attaches the hostnames.
+It also downloads the [page core](#the-page-core) that the live site names and
+publishes it again beside the new one, for pages that loaded just before the
+deploy. If that download fails, the script warns and goes on. To roll back,
+deploy an earlier commit.
 The full tier deployments
 ([`scripts/deploy/deployStaging.sh`](../../scripts/deploy/deployStaging.sh),
 [`scripts/deploy/deployProduction.sh`][file-1]) include it, after preparing
