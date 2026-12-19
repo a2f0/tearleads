@@ -1,7 +1,6 @@
 //! Diacritic-folded search match highlighting and windowed snippet extraction.
 
-use unicode_normalization::UnicodeNormalization as _;
-
+use super::nfd::decompose_char;
 use super::search::{fold_search_text, is_nonspacing_combining_mark};
 
 const SNIPPET_MAX_CHARS: usize = 140;
@@ -47,15 +46,14 @@ fn fold_with_char_map(chars: &[char]) -> (Vec<char>, Vec<usize>) {
     let mut folded = Vec::with_capacity(chars.len());
     let mut orig_by_folded = Vec::with_capacity(chars.len());
     for (orig_idx, &ch) in chars.iter().enumerate() {
-        let buf = ch.to_string();
-        for decomposed in buf.nfd() {
+        decompose_char(ch, |decomposed| {
             if !is_nonspacing_combining_mark(decomposed) {
                 for lower in decomposed.to_lowercase() {
                     folded.push(lower);
                     orig_by_folded.push(orig_idx);
                 }
             }
-        }
+        });
     }
     (folded, orig_by_folded)
 }

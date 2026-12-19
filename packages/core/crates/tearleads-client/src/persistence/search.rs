@@ -3,8 +3,7 @@
 
 use std::collections::HashSet;
 
-use unicode_normalization::UnicodeNormalization as _;
-
+use super::nfd::decompose_text;
 use super::unicode_mn::is_unicode_mn;
 
 const MAX_SEARCH_TERMS: usize = 16;
@@ -45,7 +44,7 @@ pub(crate) fn is_nonspacing_combining_mark(ch: char) -> bool {
 #[must_use]
 pub fn fold_search_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for ch in text.nfd() {
+    for ch in decompose_text(text) {
         if !is_nonspacing_combining_mark(ch) {
             for lower in ch.to_lowercase() {
                 out.push(lower);
