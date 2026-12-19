@@ -15,9 +15,7 @@ use super::super::executor_doc_purge::{submit_and_commit_document_purge, sync_do
 use super::super::executor_trust::fetch_and_verify_document_projection;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
-use super::super::purge_placement::{
-    DocumentPurgeOutcome, ExpectedPurgePlacement, settle_document_reported_gone,
-};
+use super::super::purge_placement::{DocumentPurgeOutcome, settle_document_reported_gone};
 use super::super::purge_run::{PurgeRun, ShownDocument};
 use super::super::validate_path_segment;
 pub use super::delete_container_local::{
@@ -89,14 +87,10 @@ const MAX_HEAD_READS: usize = 3;
 /// The folder that `head` allows a document to be taken out of next, if any.
 /// Its last folder is left for a purge. None is taken if this device showed the
 /// document elsewhere and the head says that it would not survive.
-fn next_unlink(
-    expected: &ExpectedPurgePlacement,
-    head: &Value,
-    shown_elsewhere: bool,
-) -> Result<Option<String>, SyncError> {
-    let links = expected.split_links(head)?;
+fn next_unlink(shown: &ShownDocument, head: &Value) -> Result<Option<String>, SyncError> {
+    let links = shown.expected.split_links(head)?;
     let survives = !links.outside.is_empty();
-    Ok(if survives || !shown_elsewhere {
+    Ok(if survives || !shown.is_elsewhere {
         links.inside.into_iter().nth(usize::from(!survives))
     } else {
         None
@@ -144,7 +138,7 @@ where
             None if reads == MAX_HEAD_READS => return Ok(DocPurgeDisposition::Kept),
             None => {
                 reads += 1;
-                let head = fetch_and_verify_document_projection(
+                let fresh = fetch_and_verify_document_projection(
                     exec,
                     storage,
                     client,
@@ -152,7 +146,7 @@ where
                     document_id,
                     now_iso,
                 )?;
-                (head, true)
+                (fresh, true)
             }
         };
         if !unlinked
@@ -164,8 +158,7 @@ where
             return Ok(DocPurgeDisposition::Kept);
         }
         let expected = shown.expected.as_ref();
-        let shown_elsewhere = shown.is_elsewhere;
-        if let Some(folder) = next_unlink(expected, &current, shown_elsewhere)? {
+        if let Some(folder) = next_unlink(&shown, &current)? {
             exec.insert_verified_doc_projection(document_id.to_owned(), current);
             let outcome = match mutate_document_link_set(
                 exec,
@@ -176,10 +169,8 @@ where
                 held,
                 document_id,
                 &folder,
-                DocumentLinkSetOp::Unlink.only_if(&|head| {
-                    let next = next_unlink(expected, head, shown_elsewhere)?;
-                    Ok(next.as_ref() == Some(&folder))
-                }),
+                DocumentLinkSetOp::Unlink
+                    .only_if(&|head| Ok(next_unlink(&shown, head)?.as_ref() == Some(&folder))),
                 now_iso,
             ) {
                 // The folder is gone, so the head that names it must be old.
@@ -207,7 +198,7 @@ where
         if !fetched {
             continue;
         }
-        if links.outside.is_empty() && !shown_elsewhere {
+        if links.outside.is_empty() && !shown.is_elsewhere {
             return match submit_and_commit_document_purge(
                 exec,
                 storage,
@@ -225,11 +216,7 @@ where
             };
         }
         sync_document_links(storage, local_id, document_id, &current, now_iso)?;
-        let stays = links
-            .outside
-            .iter()
-            .any(|id| expected.folders().contains(id));
-        return Ok(if shown_elsewhere && !links.outside.is_empty() && !stays {
+        return Ok(if shown.is_signed_elsewhere_only(&links) {
             DocPurgeDisposition::Unlinked
         } else {
             DocPurgeDisposition::Kept
@@ -409,6 +396,7 @@ where
         };
         // It may have been sent since the user confirmed, so its row decides.
         let disposition = match &shown.document_id {
+            None if shown.is_taken_out => DocPurgeDisposition::Kept,
             None => purge_unsent_doc(
                 exec,
                 storage,

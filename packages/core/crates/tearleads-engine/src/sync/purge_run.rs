@@ -12,7 +12,7 @@ use tearleads_client::repos::documents::{
 
 use super::SyncError;
 use super::mutations::collect_subtree_containers_leaf_first;
-use super::purge_placement::ExpectedPurgePlacement;
+use super::purge_placement::{ExpectedPurgePlacement, PlacementLinks};
 use super::purge_selection::PurgeSelection;
 
 /// One run of a confirmed deletion.
@@ -142,5 +142,15 @@ impl ShownDocument {
             document_id,
             expected,
         })
+    }
+
+    /// Whether the document was shown elsewhere and `links`, its signed ones, are
+    /// in no selected folder, not even in one below the wrong parent.
+    pub(super) fn is_signed_elsewhere_only(&self, links: &PlacementLinks) -> bool {
+        let stays = links
+            .outside
+            .iter()
+            .any(|id| self.expected.folders().contains(id));
+        self.is_elsewhere && !links.outside.is_empty() && !stays
     }
 }
