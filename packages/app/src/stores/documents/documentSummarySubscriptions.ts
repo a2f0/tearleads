@@ -15,13 +15,14 @@ interface SummaryDiscoveryView {
 
 /**
  * Discovery, and changes that arrive from other devices, reach SQLite without
- * a document-store persistence notification.
+ * a document-store persistence notification. After `forget`, the next
+ * notification counts as a change whatever it carries.
  */
 function subscribeToDocumentSummaryChanges(input: {
   isCurrent: () => boolean;
   onChange: () => void;
   view: SummaryDiscoveryView;
-}): () => void {
+}): { readonly forget: () => void; readonly stop: () => void } {
   const readFolders = () => {
     const folders = input.view.getSnapshot().documentFolders ?? [];
     return new Set(
@@ -30,18 +31,25 @@ function subscribeToDocumentSummaryChanges(input: {
       ),
     );
   };
-  let observed = readFolders();
-  return input.view.subscribe(() => {
+  let observed: ReadonlySet<string> | null = readFolders();
+  const stop = input.view.subscribe(() => {
     if (!input.isCurrent()) return;
+    const held = observed;
     const current = readFolders();
     if (
-      current.size === observed.size &&
-      [...current].every((folder) => observed.has(folder))
+      held?.size === current.size &&
+      [...current].every((folder) => held.has(folder))
     )
       return;
     observed = current;
     input.onChange();
   });
+  return {
+    forget: () => {
+      observed = null;
+    },
+    stop,
+  };
 }
 
 /** Coalesce local reloads and keep an in-flight query behind live writes. */
@@ -75,7 +83,10 @@ export function subscribeToDocumentSummaryDirectory(input: {
     if (answersRevision(requestedRevision)) input.onLoaded(rows);
   };
   const deliverError = (requestedRevision: number, error: unknown) => {
-    if (answersRevision(requestedRevision)) input.onError(error);
+    if (!answersRevision(requestedRevision)) return;
+    // The list shows none of what it was about to read.
+    discovery.forget();
+    input.onError(error);
   };
   // Keep the loop inline: an awaited helper would add microtask hops.
   const load = async () => {
@@ -103,7 +114,7 @@ export function subscribeToDocumentSummaryDirectory(input: {
     send({ type: "persisted" });
     input.onPersisted(summary);
   });
-  const unsubscribeDiscovery = subscribeToDocumentSummaryChanges({
+  const discovery = subscribeToDocumentSummaryChanges({
     isCurrent,
     onChange: () => void load(),
     view: input.view,
@@ -111,7 +122,7 @@ export function subscribeToDocumentSummaryDirectory(input: {
   void load();
   return () => {
     send({ type: "disposed" });
-    unsubscribeDiscovery();
+    discovery.stop();
     unsubscribePersisted();
   };
 }

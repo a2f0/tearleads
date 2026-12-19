@@ -136,6 +136,7 @@ function directoryHarness() {
     },
     errors,
     loads,
+    notifyView: () => notifyView(),
     persist: (next: DocumentSummary) => notifyPersisted(next),
     persisted,
     reads,
@@ -174,6 +175,22 @@ test("a failed query reports only when no write landed since it started", async 
   expect(directory.errors).toEqual([failure]);
   directory.discover("found");
   expect(directory.reads).toHaveLength(3);
+  directory.stop();
+});
+
+test("a failed query runs again at the next notification, changed or not", async () => {
+  const directory = directoryHarness();
+  directory.reads[0]?.reject(new Error("The read failed"));
+  await Bun.sleep(0);
+  directory.notifyView();
+  expect(directory.reads).toHaveLength(2);
+
+  const rows = [summary("note")];
+  directory.reads[1]?.resolve(rows);
+  await Bun.sleep(0);
+  expect(directory.loads).toEqual([rows]);
+  directory.notifyView();
+  expect(directory.reads).toHaveLength(2);
   directory.stop();
 });
 
