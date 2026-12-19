@@ -158,6 +158,7 @@ shared terms.
 - [Dependency maintenance](dependency-upgrades.md) and
   [dependency audit policy](developer/audits/dependency-audit.md).
 - [Audits](developer/audits/README.md):
+  [page WASM callers](developer/audits/page-wasm-callers.md),
   [test optimization findings](developer/audits/test-optimization.md),
   [combined efficiency audits](developer/audits/combined-efficiency-audits.md),
   and [audit usage receipts](developer/audits/audit-usage-receipts.md).

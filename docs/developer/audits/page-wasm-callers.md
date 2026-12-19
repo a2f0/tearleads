@@ -202,7 +202,12 @@ also uses. Deleting the Rust copies would be Team A's work.
    use the link's fingerprint as well, so its framing must match the vector in
    [`identity.rs`](../../../packages/core/crates/tearleads-core/src/handlers/identity.rs).
    Blocked only by the callers becoming asynchronous where they are not.
-7. **Unlock paths for root-key identities.** Blocked. They need an engine RPC
+7. **Two-factor fallback.** Let the panel use only the engine client, and delete
+   the signing in the SDK's
+   [`twoFactor/index.ts`](../../../packages/client-sdk/src/client/twoFactor/index.ts),
+   which no other production code calls. Safe once the step has shown
+   that the panel never needs to work without an engine client.
+8. **Unlock paths for root-key identities.** Blocked. They need an engine RPC
    that derives and checks identity keys and, for all but the exports, a worker
    that answers it before a database is open. The RPC changes the engine's WASM
    file, so they wait for B7 or for Team A. They should not be ported to
@@ -210,10 +215,10 @@ also uses. Deleting the Rust copies would be Team A's work.
 
 ## Before the page can drop the file
 
-Steps 1 to 6 make the page start faster but save no download: the file stays
+Steps 1 to 7 make the page start faster but save no download: the file stays
 whole until its last importer is gone. All of these must be true first:
 
-- Steps 1 to 7 are done, including the unlock paths. This depends on an engine
+- Steps 1 to 8 are done, including the unlock paths. This depends on an engine
   change, so on B7.
 - Phase 4 has moved the `engine-workflows` callers above.
 - The unused paths above are deleted, because they still import the clients.
