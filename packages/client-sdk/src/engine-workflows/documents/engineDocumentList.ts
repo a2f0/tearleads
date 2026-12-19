@@ -10,7 +10,7 @@ import { mapEngineDocumentSummary } from "./engineDocumentQueryMappers";
 /** The most documents the engine returns at once. */
 const MAX_PAGE_SIZE = 2_000;
 
-/** How often to read the same documents before giving up on a quiet moment. */
+/** How often to read the same documents before giving up. */
 const MAX_READS = 5;
 
 type EngineDocumentFilter = Pick<
@@ -76,36 +76,44 @@ function* pagesOfShards(
 }
 
 /**
- * Every document of some shards. One page holds them, unless documents arrived
- * since the shards were counted or a single shard is larger than a page. A save
+ * One page holds the documents of some shards, unless documents arrived since
+ * the shards were counted or a single shard is larger than a page. A save
  * between two such pages can move a document past the place that is read next.
- * The count tells, and then they are all read again.
+ * Then there are fewer rows than the first page counted, and this returns null.
  */
-async function readShards(
+async function readShardsOnce(
   client: EngineClient,
   filter: EngineDocumentFilter,
   shards: ReadonlyArray<string>,
-): Promise<Iterable<DocumentSummary>> {
-  let rowsById = new Map<string, DocumentSummary>();
-  let reads = 1;
-  let offset = 0;
-  while (true) {
+): Promise<ReadonlyMap<string, DocumentSummary> | null> {
+  const rowsById = new Map<string, DocumentSummary>();
+  let expected = 0;
+  for (let offset = 0; ; offset += MAX_PAGE_SIZE) {
     const { rows, totalCount } = await listEngineDocumentPage(client, {
       ...filter,
       limit: MAX_PAGE_SIZE,
       offset,
       shards,
     });
+    if (offset === 0) expected = totalCount;
     for (const row of rows) rowsById.set(row.id, row);
-    offset += MAX_PAGE_SIZE;
-    if (rows.length > 0 && offset < totalCount) continue;
-    if (rowsById.size >= totalCount || reads === MAX_READS) {
-      return rowsById.values();
+    if (rows.length === 0 || offset + rows.length >= totalCount) {
+      return rowsById.size >= expected ? rowsById : null;
     }
-    reads += 1;
-    offset = 0;
-    rowsById = new Map();
   }
+}
+
+/** Every document of some shards, or an error: never only some of them. */
+async function readShards(
+  client: EngineClient,
+  filter: EngineDocumentFilter,
+  shards: ReadonlyArray<string>,
+): Promise<Iterable<DocumentSummary>> {
+  for (let reads = 0; reads < MAX_READS; reads += 1) {
+    const rowsById = await readShardsOnce(client, filter, shards);
+    if (rowsById) return rowsById.values();
+  }
+  throw new Error("The documents kept changing while they were read.");
 }
 
 async function digestDocuments(

@@ -141,6 +141,29 @@ test("documents that share one shard are listed past the first page", async () =
   const listed = ids(await listEngineAllDocuments(engine.client));
   expect(listed).toHaveLength(4_100);
   expect(listed[0]).toBe("0-same");
+
+  // New documents hide none of the others, so nothing is read twice.
+  engine.commands();
+  engine.onPage(() => {
+    pages += 1;
+    engine.documents.set(
+      `${pages}-new-same`,
+      note(`${pages}-new-same`, 20_000),
+    );
+  });
+  const { length } = await listEngineAllDocuments(engine.client);
+  expect(length).toBeGreaterThanOrEqual(4_100);
+  expect(engine.commands()).toHaveLength(5);
+
+  // A list that cannot be complete is an error, not a shorter list.
+  engine.onPage(() => {
+    pages += 1;
+    const id = `${pages}-same`;
+    engine.documents.set(id, note(id, 30_000 + pages));
+  });
+  await expect(listEngineAllDocuments(engine.client)).rejects.toThrow(
+    "kept changing",
+  );
 });
 
 test("an open list reads again only what changed", async () => {

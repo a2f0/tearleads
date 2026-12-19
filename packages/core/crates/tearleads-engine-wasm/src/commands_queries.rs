@@ -25,7 +25,7 @@ use crate::commands_search::{
     SearchDocumentsCoreInput, SearchResultItemCore, SearchSortDirCore, SearchSortKeyCore,
     search_documents_core,
 };
-use crate::document_placements::in_container_sql;
+use crate::document_placements::{in_container_sql, one_in_container_sql};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
 #[derive(Clone)]
@@ -316,7 +316,7 @@ pub(crate) fn find_document_summary_core<H: EngineHostCallbacks>(
     let mut bindings = vec![SqlValue::Text(document_id.to_owned())];
     if let Some(container_id) = container_id {
         matching.push_str(" AND ");
-        matching.push_str(&in_container_sql(2));
+        matching.push_str(&one_in_container_sql(2));
         bindings.push(SqlValue::Text(container_id.to_owned()));
     }
     if require_hydrated {
