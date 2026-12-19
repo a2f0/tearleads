@@ -51,6 +51,7 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "listLocalOrganizations",
   "listAllDocuments",
   "loadDocumentSummary",
+  "findDocumentSummary",
   "searchDocumentsDetailed",
   "queryCalendarDetailed",
   "listCalendarSources",

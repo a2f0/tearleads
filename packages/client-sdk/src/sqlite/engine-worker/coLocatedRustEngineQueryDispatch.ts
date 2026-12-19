@@ -46,6 +46,7 @@ type IdentityOrQueryCommand = Extract<
       | "listLocalOrganizations"
       | "listAllDocuments"
       | "loadDocumentSummary"
+      | "findDocumentSummary"
       | "searchDocumentsDetailed"
       | "queryCalendarDetailed"
       | "listCalendarSources";
@@ -137,6 +138,11 @@ function dispatchIdentityOrQuery<M extends DispatchMode>(
             ? { requireHydrated: request.requireHydrated }
             : undefined,
         ),
+        (document) => ({ document, kind: "documentSummary" }),
+      );
+    case "findDocumentSummary":
+      return finish(
+        engine.findDocumentSummary(request.documentId, request.options),
         (document) => ({ document, kind: "documentSummary" }),
       );
     case "searchDocumentsDetailed":

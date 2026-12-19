@@ -13,6 +13,7 @@ import "tearleads/engine/v1/org.proto";
 service EngineQueryService {
   rpc ListAllDocuments(ListAllDocumentsRequest) returns (ListAllDocumentsResponse);
   rpc LoadDocumentSummary(LoadDocumentSummaryRequest) returns (LoadDocumentSummaryResponse);
+  rpc FindDocumentSummary(FindDocumentSummaryRequest) returns (FindDocumentSummaryResponse);
   rpc SearchDocuments(SearchDocumentsRequest) returns (SearchDocumentsResponse);
   rpc QueryCalendar(QueryCalendarRequest) returns (QueryCalendarResponse);
   rpc ListCalendarSources(ListCalendarSourcesRequest) returns (ListCalendarSourcesResponse);
@@ -117,6 +118,19 @@ message LoadDocumentSummaryRequest {
 }
 
 message LoadDocumentSummaryResponse {
+  optional DocumentSummary document = 1;
+}
+
+// Finds the local row of one remote document, of any kind. A row that does not
+// have its remote ID yet matches by local ID, and loses to one that has it.
+message FindDocumentSummaryRequest {
+  string document_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  // Only a document in this container, as its place or as a link.
+  optional string container_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  bool require_hydrated = 3;
+}
+
+message FindDocumentSummaryResponse {
   optional DocumentSummary document = 1;
 }
 

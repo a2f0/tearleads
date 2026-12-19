@@ -73,6 +73,12 @@ export interface EngineListAllDocumentsOptions {
   readonly requireHydrated?: boolean;
 }
 
+export interface EngineFindDocumentSummaryOptions {
+  /** Only a document in this container, as its place or as a link. */
+  readonly containerId?: string;
+  readonly requireHydrated?: boolean;
+}
+
 export interface EngineListAllDocumentsResult {
   readonly documents: ReadonlyArray<EngineWasmDocumentSummary>;
   readonly totalCount: number;
@@ -282,6 +288,11 @@ export interface EngineQueryMethods {
   loadDocumentSummary(
     localId: string,
     options?: { readonly requireHydrated?: boolean },
+  ): EngineWasmDocumentSummary | null;
+  /** The local row of one remote document, of any kind. */
+  findDocumentSummary(
+    documentId: string,
+    options?: EngineFindDocumentSummaryOptions,
   ): EngineWasmDocumentSummary | null;
   searchDocumentsDetailed(
     options: EngineSearchDocumentsDetailedInput,

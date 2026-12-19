@@ -4,7 +4,6 @@ import {
   buildRosterProfileDocumentPatch,
   type ContainerNode,
   DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
-  deriveStableDocumentId,
   type EngineClient,
   getOrganizationProfileDocumentLocalId,
   getRosterProfileDocumentLocalId,
@@ -19,8 +18,8 @@ import {
   type EngineDocumentStore,
   type EngineWorkflowInfraOverlay,
   ensureAuthenticatedEngineSyncSession,
+  findEngineDocumentOwner,
   getOrCreateEngineDocumentStore,
-  listEngineAllDocuments,
   loadEngineDocumentSummary,
   resolveEngineVerifiedIdentity,
   withEngineWorkflowInfraOverlay,
@@ -96,7 +95,6 @@ async function waitForEngineDocumentId(input: {
 
 async function resolveExistingProfileOwner(input: {
   readonly client: EngineClient;
-  readonly containerId: string;
   readonly documentKind: StoredDocumentKind;
   readonly preferredLocalId: string;
 }): Promise<
@@ -108,43 +106,18 @@ async function resolveExistingProfileOwner(input: {
   | { readonly status: "create"; readonly localId: string }
   | { readonly status: "conflict" }
 > {
-  const { client, containerId, documentKind, preferredLocalId } = input;
-  const preferred = await loadEngineDocumentSummary(client, preferredLocalId);
-  const targetDocumentId =
-    preferred?.documentId ?? (await deriveStableDocumentId(preferredLocalId));
-
-  if (preferred) {
-    const preferredIdentity =
-      preferred.documentId ?? (await deriveStableDocumentId(preferred.id));
-    if (preferredIdentity === targetDocumentId) {
-      if (preferred.documentKind !== documentKind) {
-        return { status: "conflict" };
-      }
-      return {
-        documentId: preferred.documentId,
-        localId: preferred.id,
-        status: "existing",
-      };
-    }
-  }
-
-  const allDocs = await listEngineAllDocuments(client, { containerId });
-  const matching = allDocs.find((doc) => doc.documentId === targetDocumentId);
-  if (matching) {
-    if (matching.documentKind !== documentKind) {
-      return { status: "conflict" };
-    }
-    return {
-      documentId: matching.documentId,
-      localId: matching.id,
-      status: "existing",
-    };
-  }
-
-  if (preferred) {
-    return { status: "conflict" };
-  }
-  return { localId: preferredLocalId, status: "create" };
+  const { client, documentKind, preferredLocalId } = input;
+  const owner = await findEngineDocumentOwner(client, {
+    documentId: null,
+    preferredLocalId,
+  });
+  if (!owner) return { localId: preferredLocalId, status: "create" };
+  if (owner.documentKind !== documentKind) return { status: "conflict" };
+  return {
+    documentId: owner.documentId,
+    localId: owner.id,
+    status: "existing",
+  };
 }
 
 async function ensureEngineProfileDocument(input: {
@@ -176,7 +149,6 @@ async function ensureEngineProfileDocument(input: {
 
   const selected = await resolveExistingProfileOwner({
     client,
-    containerId,
     documentKind,
     preferredLocalId,
   });
