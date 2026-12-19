@@ -8,7 +8,7 @@
     "./harness/*": "./src/harness/*.ts"
   },
   "scripts": {
-    "test": "bun test src --parallel=4 --timings=test-timings.json"
+    "test": "bun test src --parallel=4 --no-isolate --timings=test-timings.json"
   },
   "devDependencies": {
     "@tearleads/api": "workspace:*",
