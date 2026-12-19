@@ -31,15 +31,15 @@ function queriesOver(document: { readonly documentId: string | null } | null) {
 
 test("a document that nothing has queued is synced only if the server has it", async () => {
   const held = queriesOver({ documentId: null });
-  expect((await held.loadDocumentSyncState("doc-import")).status).toBe(
+  expect((await held.loadDocumentSyncState("doc-import"))?.status).toBe(
     "local-only",
   );
   const sent = queriesOver({ documentId: "document-1" });
-  expect((await sent.loadDocumentSyncState("doc-import")).status).toBe(
+  expect((await sent.loadDocumentSyncState("doc-import"))?.status).toBe(
     "synced",
   );
   const unknown = queriesOver(null);
-  expect((await unknown.loadDocumentSyncState("doc-import")).status).toBe(
+  expect((await unknown.loadDocumentSyncState("doc-import"))?.status).toBe(
     "synced",
   );
 });

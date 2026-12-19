@@ -12,7 +12,7 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
-use crate::tests_live_sync_fixtures::{LiveActor, call_ok};
+use crate::tests_live_sync_fixtures::{LiveActor, call_ok, deliver_http_json, find_http_effect};
 use crate::tests_mutations::ROOT_ID;
 
 fn setup() -> (NativeCallbackHost, WasmEngineState, LiveActor) {
@@ -212,7 +212,7 @@ fn an_unreadable_document_neither_stops_the_others_nor_loops() {
     assert_eq!(broken.rows_affected, 1);
     host.advance_ms(MAX_BIRTH_HOLD_MS);
 
-    replay(&host, &mut state);
+    let sent = replay(&host, &mut state);
 
     assert_eq!(queued(&host, "doc-broken"), 0);
     assert_eq!(queued(&host, "doc-import"), 1);
@@ -242,7 +242,12 @@ fn an_unreadable_document_neither_stops_the_others_nor_loops() {
         })
         .unwrap();
     assert_eq!(removed.rows_affected, 1);
-    replay(&host, &mut state);
+    // The other document is on its way. Its answer frees the lane, and the
+    // planned pass then finds nothing that cannot be sent.
+    let (request, _, _, _) = find_http_effect(&sent).unwrap();
+    deliver_http_json(&host, &mut state, request, 503, &json!({}));
+    host.advance_ms(MAX_BIRTH_HOLD_MS);
+    call_ok(&host, &mut state, "syncStep", &json!({}));
     let reported = failures(&mut state);
     assert!(!reported.iter().any(|text| text.contains("doc-broken")));
 }
