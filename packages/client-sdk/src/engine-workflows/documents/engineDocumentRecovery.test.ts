@@ -122,7 +122,7 @@ test("a note that was deleted meanwhile is not created again and keeps the text 
 });
 
 test("a note that can only be read in the new engine shows the typed text as not saved", async () => {
-  const { engine, store } = await openNote();
+  const { engine, release, store } = await openNote();
   engine.store(NOTE, { canWrite: false });
   const typed = store.setText("Shopping: milk. Bread.");
   engine.replace();
@@ -132,6 +132,11 @@ test("a note that can only be read in the new engine shows the typed text as not
     text: "Shopping: milk. Bread.",
     unsaved: "read-only",
   });
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("failed");
+  // No later edit can take it along, so it must not be reported for ever.
+  release();
+  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
 });
 
 test("a refused edit stays in view, and the next one takes it along", async () => {
@@ -245,4 +250,20 @@ test("an edit nobody wants any more stops waiting for an engine", async () => {
   await pass(9);
   expect(await added).toBeNull();
   expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
+});
+
+test("text for a note that could not be opened stays in view", async () => {
+  const engine = new ReplaceableEngine();
+  const store = getOrCreateEngineDocumentStore(
+    engine.client,
+    NOTE,
+    makeDocumentsRuntime(),
+    { createIfMissing: false },
+  );
+  store.retainSession();
+  await store.setText("Shopping: milk.");
+  expect(store.getSnapshot()).toMatchObject({
+    text: "Shopping: milk.",
+    unsaved: "refused",
+  });
 });

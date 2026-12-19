@@ -54,6 +54,19 @@ export type EngineDocumentTypedTextEvent =
 
 export const NO_TYPED_TEXT: EngineDocumentTypedText = { status: "none" };
 
+/** A write that fails on every key press must not make the next one slower. */
+const MAX_TEXT_VERSIONS = 16;
+
+/** Adds a version. The first one, which the engine surely held, always stays. */
+function withVersion(
+  versions: ReadonlyArray<StoredTextVersion>,
+  version: StoredTextVersion,
+): ReadonlyArray<StoredTextVersion> {
+  return versions.length < MAX_TEXT_VERSIONS
+    ? [...versions, version]
+    : [...versions.slice(0, 1), ...versions.slice(2), version];
+}
+
 export function transitionEngineDocumentTypedText(
   state: EngineDocumentTypedText,
   event: EngineDocumentTypedTextEvent,
@@ -73,10 +86,10 @@ export function transitionEngineDocumentTypedText(
     case "sent":
       return {
         ...state,
-        versions: [
-          ...state.versions,
-          { editorText: event.text, engineText: event.engineText },
-        ],
+        versions: withVersion(state.versions, {
+          editorText: event.text,
+          engineText: event.engineText,
+        }),
       };
     case "not-taken":
       return { ...state, versions: state.versions.slice(0, -1) };

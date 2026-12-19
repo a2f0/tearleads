@@ -11,7 +11,7 @@ import {
 const after = (...events: ReadonlyArray<EngineDocumentTypedFieldsEvent>) =>
   events.reduce(transitionEngineDocumentTypedFields, NO_TYPED_FIELDS);
 const typed = (edit: number, patch: Readonly<Record<string, string | null>>) =>
-  ({ edit, patch, type: "typed" }) as const;
+  ({ edit, isShown: true, patch, type: "typed" }) as const;
 const ENGINE = { city: "Bern", name: "Ada" };
 
 test("a stored edit ends only what was typed until then", () => {
@@ -48,4 +48,20 @@ test("a withdrawn edit takes only its own values away", () => {
   );
   expect(showTypedFields(state, ENGINE)).toEqual({ city: "Bern" });
   expect(unsavedFieldsReason(state)).toBe("read-only");
+});
+
+test("a value for a document that is not open yet shows only once it failed", () => {
+  const waiting = after({ ...typed(1, { city: "Basel" }), isShown: false });
+  expect(showTypedFields(waiting, ENGINE)).toEqual(ENGINE);
+  expect(unsavedFieldsReason(waiting)).toBeNull();
+  const failed = transitionEngineDocumentTypedFields(waiting, {
+    edit: 1,
+    reason: "refused",
+    type: "failed",
+  });
+  expect(showTypedFields(failed, ENGINE)).toEqual({
+    ...ENGINE,
+    city: "Basel",
+  });
+  expect(unsavedFieldPatch(failed)).toEqual({ city: "Basel" });
 });

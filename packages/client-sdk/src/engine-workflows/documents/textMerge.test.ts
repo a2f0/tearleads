@@ -95,3 +95,20 @@ test("typing appears once whether or not the engine stored it before it stopped"
     expect(only(merged, "xyz")).toBe(only(elsewhere, "xyz"));
   }
 });
+
+test("a write that fails again and again keeps the first version and the newest ones", () => {
+  let state = transitionEngineDocumentTypedText(NO_TYPED_TEXT, {
+    engineText: "",
+    text: "0",
+    type: "typed",
+  });
+  for (let count = 1; count <= 100; count += 1) {
+    const text = String(count);
+    const sent = { engineText: text, text, type: "sent" } as const;
+    state = transitionEngineDocumentTypedText(state, sent);
+  }
+  if (state.status === "none") throw new Error("typed text was dropped");
+  expect(state.versions.length).toBeLessThan(20);
+  expect(state.versions[0]?.engineText).toBe("");
+  expect(state.versions.at(-1)?.engineText).toBe("100");
+});

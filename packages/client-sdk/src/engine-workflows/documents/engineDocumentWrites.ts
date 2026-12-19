@@ -174,7 +174,9 @@ function changeTypedText(
 
 function unsavedReason(state: EngineDocumentStoreState): UnsavedReason {
   if (state.sessionState.status === "gone") return "deleted";
-  return state.snapshot.canWrite ? "refused" : "read-only";
+  // Nothing is known about the access to a document that was never open.
+  const { canWrite, ready } = state.snapshot;
+  return ready && !canWrite ? "read-only" : "refused";
 }
 
 function showTypedText(ctx: WriterContext, text: string): number | null {
@@ -222,13 +224,19 @@ async function writeTypedText(
   const isCovered =
     state.textWriteSeq !== seq || state.typedText.status === "none";
   if (seq !== null && isCovered) return;
-  try {
-    const stored = await storeTypedText(ctx, text);
-    if (!stored) {
-      changeTypedText(state, { reason: unsavedReason(state), type: "failed" });
+  const fail = () => {
+    const reason = unsavedReason(state);
+    if (state.typedText.status === "none" && reason !== "read-only") {
+      // The document was never open, so nothing shows this text yet.
+      const engineText = state.engineSession?.text ?? state.snapshot.text;
+      changeTypedText(state, { engineText, text, type: "typed" });
     }
+    changeTypedText(state, { reason, type: "failed" });
+  };
+  try {
+    if (!(await storeTypedText(ctx, text))) fail();
   } catch (error) {
-    changeTypedText(state, { reason: unsavedReason(state), type: "failed" });
+    fail();
     throw error;
   } finally {
     lifecycle.showUnconfirmed();

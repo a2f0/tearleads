@@ -111,9 +111,10 @@ function createSessionMachineDriver(input: {
       state.listeners.size === 0 &&
       state.retainCount === 0 &&
       (state.sessionState.status === "gone" ||
-        // Text that could not be stored is shown again with the document.
+        // What was refused is shown again with the document, and goes along with
+        // its next edit. A document that can only be read never has a next one.
         (state.sessionState.status === "idle" &&
-          unsavedReasonOf(state) === null)) &&
+          unsavedReasonOf(state) !== "refused")) &&
       state.queuedWriteCount === 0
     ) {
       state.unsubscribeSyncStatus?.();

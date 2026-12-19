@@ -112,6 +112,22 @@ function isDeleteDatabaseMessage(data: Record<string, unknown>): boolean {
   );
 }
 
+function isReplyMessage(data: Record<string, unknown>): boolean {
+  if (
+    typeof prop(data, "requestId") !== "string" ||
+    typeof prop(data, "targetId") !== "string"
+  ) {
+    return false;
+  }
+  if (prop(data, "ok") === true) return isPlainRecord(prop(data, "payload"));
+  const isEngineLost = prop(data, "isEngineLost");
+  return (
+    prop(data, "ok") === false &&
+    typeof prop(data, "error") === "string" &&
+    (isEngineLost === undefined || typeof isEngineLost === "boolean")
+  );
+}
+
 export function isRustCrossTabMessage(
   data: unknown,
 ): data is CoLocatedRustCrossTabMessage {
@@ -155,16 +171,7 @@ export function isRustCrossTabMessage(
       );
     }
     case "reply":
-      if (
-        typeof prop(data, "requestId") !== "string" ||
-        typeof prop(data, "targetId") !== "string" ||
-        typeof prop(data, "ok") !== "boolean"
-      ) {
-        return false;
-      }
-      return prop(data, "ok") === true
-        ? isPlainRecord(prop(data, "payload"))
-        : typeof prop(data, "error") === "string";
+      return isReplyMessage(data);
     case "invalidate-slices":
       return (
         typeof prop(data, "leaderId") === "string" &&

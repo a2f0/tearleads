@@ -106,10 +106,10 @@ function createOpsContext(
     showTypedFields(kind, patch) {
       const edit = ++state.fieldWriteSeq;
       const { canWrite, documentKind, ready } = state.snapshot;
-      if (ready && canWrite && documentKind === kind) {
-        changeTypedFields({ edit, patch, type: "typed" });
-        lifecycle.showUnconfirmed();
-      }
+      if (ready && !canWrite) return edit;
+      const isShown = ready && documentKind === kind;
+      changeTypedFields({ edit, isShown, patch, type: "typed" });
+      if (isShown) lifecycle.showUnconfirmed();
       return edit;
     },
     showTypedText: writer.showTypedText,

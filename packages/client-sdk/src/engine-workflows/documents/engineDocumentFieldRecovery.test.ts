@@ -107,3 +107,49 @@ test("field values nobody wants any more leave the view", async () => {
   expect(store.getSnapshot().unsaved).toBeUndefined();
   expect(engine.edits).toEqual([]);
 });
+
+test("field values typed before the document was open are not lost when they are refused", async () => {
+  const engine = new ReplaceableEngine();
+  engine.store(CARD, {
+    documentKind: "contact",
+    structuredFields: { city: "Bern" },
+  });
+  const store = getOrCreateEngineDocumentStore(
+    engine.client,
+    CARD,
+    makeDocumentsRuntime(),
+  );
+  store.retainSession();
+  engine.nextEdits.push("refused");
+  const typed = store.setStructuredFields("contact", { city: "Basel" });
+  expect(store.getSnapshot().structuredFields).toEqual({});
+  await expect(typed).rejects.toThrow("disk full");
+  expect(store.getSnapshot()).toMatchObject({
+    structuredFields: { city: "Basel" },
+    unsaved: "refused",
+  });
+  await store.setStructuredFields("contact", { name: "Ada" });
+  expect(engine.disk.get(CARD)?.structuredFields).toEqual({
+    city: "Basel",
+    name: "Ada",
+  });
+  expect(store.getSnapshot().unsaved).toBeUndefined();
+});
+
+test("field values are not lost when the document cannot be saved as another kind", async () => {
+  const { engine, store } = await openCard();
+  engine.nextEdits.push("refused");
+  await expect(
+    store.setStructuredFields("photo", { name: "Eve" }),
+  ).rejects.toThrow("disk full");
+  expect(store.getSnapshot()).toMatchObject({
+    documentKind: "contact",
+    structuredFields: { city: "Bern", name: "Eve" },
+    unsaved: "refused",
+  });
+  await store.setStructuredFields("photo", { city: "Basel" });
+  expect(engine.disk.get(CARD)).toMatchObject({
+    documentKind: "photo",
+    structuredFields: { city: "Basel", name: "Eve" },
+  });
+});

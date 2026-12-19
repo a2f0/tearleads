@@ -8,6 +8,12 @@ export type EngineDocumentFieldPatch = Readonly<Record<string, string | null>>;
  * edit that brought it.
  */
 type TypedField =
+  /** Not shown: the document is not open yet, or is still of another kind. */
+  | {
+      readonly edit: number;
+      readonly status: "waiting";
+      readonly value: string | null;
+    }
   | {
       readonly edit: number;
       readonly status: "typed";
@@ -26,6 +32,7 @@ export type EngineDocumentTypedFields = ReadonlyMap<string, TypedField>;
 export type EngineDocumentTypedFieldsEvent =
   | {
       readonly edit: number;
+      readonly isShown: boolean;
       readonly patch: EngineDocumentFieldPatch;
       readonly type: "typed";
     }
@@ -42,36 +49,44 @@ export type EngineDocumentTypedFieldsEvent =
 
 export const NO_TYPED_FIELDS: EngineDocumentTypedFields = new Map();
 
+/** What becomes of one value when an edit ends. Null: the engine's value shows again. */
+function endField(
+  field: TypedField,
+  event: Exclude<EngineDocumentTypedFieldsEvent, { readonly type: "typed" }>,
+): TypedField | null {
+  switch (event.type) {
+    case "stored":
+      return field.edit <= event.edit ? null : field;
+    case "failed":
+      return field.edit <= event.edit
+        ? {
+            edit: field.edit,
+            reason: event.reason,
+            status: "unsaved",
+            value: field.value,
+          }
+        : field;
+    case "withdrawn":
+      return field.edit === event.edit ? null : field;
+  }
+}
+
 export function transitionEngineDocumentTypedFields(
   state: EngineDocumentTypedFields,
   event: EngineDocumentTypedFieldsEvent,
 ): EngineDocumentTypedFields {
   const next = new Map(state);
   if (event.type === "typed") {
+    const status = event.isShown ? "typed" : "waiting";
     for (const [key, value] of Object.entries(event.patch)) {
-      next.set(key, { edit: event.edit, status: "typed", value });
+      next.set(key, { edit: event.edit, status, value });
     }
     return next;
   }
   for (const [key, field] of state) {
-    switch (event.type) {
-      case "stored":
-        if (field.edit <= event.edit) next.delete(key);
-        break;
-      case "failed":
-        if (field.edit <= event.edit) {
-          next.set(key, {
-            edit: field.edit,
-            reason: event.reason,
-            status: "unsaved",
-            value: field.value,
-          });
-        }
-        break;
-      case "withdrawn":
-        if (field.edit === event.edit) next.delete(key);
-        break;
-    }
+    const left = endField(field, event);
+    if (left) next.set(key, left);
+    else next.delete(key);
   }
   return next;
 }
@@ -83,7 +98,8 @@ export function showTypedFields(
 ): Readonly<Record<string, string>> {
   if (state.size === 0) return engineFields;
   const fields = { ...engineFields };
-  for (const [key, { value }] of state) {
+  for (const [key, { status, value }] of state) {
+    if (status === "waiting") continue;
     if (value === null) delete fields[key];
     else fields[key] = value;
   }

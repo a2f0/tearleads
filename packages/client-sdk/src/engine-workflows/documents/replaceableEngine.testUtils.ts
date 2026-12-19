@@ -183,6 +183,10 @@ export class ReplaceableEngine {
 
   private save(params: SaveCommand["params"]): EngineClientCommandResult {
     const { documentKind = "note", fields = {}, localId, text = "" } = params;
+    if (this.nextEdits[0] === "refused") {
+      this.nextEdits.shift();
+      throw new Error("[INTERNAL] [repo_error] disk full");
+    }
     const patch = { kind: "patchFields", patch: fields } as const;
     this.store(localId, {
       ...applied({ ...EMPTY, documentKind }, patch),
