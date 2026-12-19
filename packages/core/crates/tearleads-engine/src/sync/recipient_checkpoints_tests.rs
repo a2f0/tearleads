@@ -223,6 +223,25 @@ fn no_key_is_wrapped_for_an_older_state_than_the_one_verified() {
     }
 }
 
+/// The server could sign nothing, but it could choose between two states that an
+/// administrator signed as the same version.
+#[test]
+fn another_state_of_the_verified_version_counts_as_older() {
+    let world = World::new();
+    let verified = world.verified(false);
+    let other = GroupPrincipalPolicyRef {
+        state_hash: "e".repeat(64),
+        ..world.team.clone()
+    };
+    assert!(verified.check_group(&world.team).is_ok());
+    assert!(verified.check_group(&other).is_err());
+    let newer = GroupPrincipalPolicyRef {
+        version: 2,
+        ..other
+    };
+    assert!(verified.check_group(&newer).is_ok());
+}
+
 /// Two reads of one group can finish in either order.
 #[test]
 fn the_newer_of_two_states_of_a_group_wins() {

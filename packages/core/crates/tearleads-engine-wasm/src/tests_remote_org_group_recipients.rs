@@ -12,9 +12,11 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerShareRecipient, GroupPrincipalPolicyRef, build_container_share_plan,
 };
+use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 
 use super::*;
 use crate::commands_remote_org_remat_plan::speculative_share_projection;
+use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
 
 const API: &str = "https://api.example";
 
@@ -99,6 +101,22 @@ impl Shared {
             served: StringMap::from_pairs(served),
             newer: compute_authored_policy_head(&added["groupPolicy"]).unwrap(),
         }
+    }
+
+    /// The container, as the server answers a request for it.
+    fn served_container(&self) -> Value {
+        let mut answer = encode_projection_query_body(&self.projection);
+        answer["policyEvidenceByOrganization"] = json!({ ORG_ID: { "organizationPayloads": [] } });
+        let level = &self.projection["containerKeks"][0];
+        let history = level["containerManifestHistory"].as_array().unwrap();
+        let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
+        answer["results"][0]["projection"]["containerKeks"][0]["containerManifestHistory"] =
+            hashes.collect();
+        for bundle in history {
+            let hash = bundle["manifestHash"].as_str().unwrap();
+            answer["bundles"][hash] = to_served_access_manifest_bundle(bundle).unwrap();
+        }
+        answer
     }
 
     /// Refuses the request `id`, as it cites the group without Bob, and answers
@@ -240,18 +258,84 @@ fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
     }
 }
 
+/// A group is given a container that another group may open already.
 #[test]
-fn no_key_goes_to_the_devices_that_the_page_still_has_of_a_user() {
-    type Ask = fn(&mut Groups) -> Value;
-    let share: Ask = |groups| {
+fn a_group_change_refused_over_another_group_is_sent_again_with_its_newer_state() {
+    let mut shared = Shared::new();
+    let container = shared.served_container();
+    let grant = json!({
+        "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
+    });
+    let mut step = shared.groups.ask("setGrant", &grant);
+    for version in [1, 2] {
+        let (id, _, url, _) = first_http(&step);
+        assert!(url.ends_with("/writer-projections/query"), "{url}");
+        step = deliver_json(
+            &shared.groups.host,
+            &mut shared.groups.state,
+            id,
+            200,
+            &container,
+        );
+        let (id, _, url, commit) = first_http(&step);
+        assert!(
+            url.ends_with(&format!("{MEMBER_GRP}/policy-commit")),
+            "{url}"
+        );
+        let refs = &commit["groupPolicy"]["containerMutations"][0]["principalPolicyRefs"];
+        let cited = refs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|head| head["principalId"] == GROUP_ID);
+        assert_eq!(cited.unwrap()["version"], version, "{refs}");
+        if version == 1 {
+            step = shared.refuse(id);
+        }
+    }
+}
+
+type Ask = fn(&mut Groups) -> Value;
+
+/// Two ways to wrap a key for Bob, whose devices the page names in both.
+const FOR_BOB: [(&str, Ask); 2] = [
+    ("share", |groups| {
         let projection = create(&[&groups.container])["metadataProjection"].clone();
         let with_bob = json!({
             "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" },
         });
         groups.ask_container("share", &projection, &with_bob)
-    };
-    let enrol: Ask = |groups| groups.ask("addUserToGroup", &add_bob());
-    for (name, ask) in [("share", share), ("enrol", enrol)] {
+    }),
+    ("enrol", |groups| groups.ask("addUserToGroup", &add_bob())),
+];
+
+/// The live executor has read them too.
+#[test]
+fn a_key_goes_to_the_devices_that_the_executor_has_of_a_user() {
+    for (name, ask) in FOR_BOB {
+        let mut groups = Groups::live();
+        let _ = groups.create();
+        groups.follow_bobs_devices();
+        let now = LiveActor::new(0x21, ORG_ID, BOB_ID, "dev-b").target;
+        let executor = groups.state.sync.as_mut().unwrap().executor.as_mut();
+        executor
+            .unwrap()
+            .register_user_target(UserEncryptionTarget {
+                user_device_state_hash: "b".repeat(64),
+                ..now.clone()
+            });
+        let (_, method, _, body) = first_http(&ask(&mut groups));
+        assert_ne!(method, "GET", "{name}");
+        let body = body.to_string();
+        let older = hex_lower(&sha256_bytes(&groups.fx.bob.encap_key));
+        assert!(body.contains(&now.key_fingerprint), "{name}");
+        assert!(!body.contains(&older), "{name}");
+    }
+}
+
+#[test]
+fn no_key_goes_to_the_devices_that_the_page_still_has_of_a_user() {
+    for (name, ask) in FOR_BOB {
         let mut groups = Groups::live();
         let _ = groups.create();
         groups.follow_bobs_devices();
