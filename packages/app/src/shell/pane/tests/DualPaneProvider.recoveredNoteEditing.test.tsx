@@ -36,6 +36,7 @@ import {
 } from "../../../../test/helpers/dual-pane/dualPaneSyncKit";
 import { dropMswServerEventsWhere } from "../../../../test/helpers/msw/eventDropRules";
 import {
+  listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
   useTestApiAppHandlers,
@@ -117,13 +118,16 @@ test(
     await waitForNoPostShareSyncFailures([primary, secondary], baseline);
     lostHints.stop();
     expect(lostHints.dropped()).toBe(BACKSPACES);
+    // Opening Explorer lists the folders, but brings no edit.
+    await openExplorer(primary);
+    await waitForNoPostShareSyncFailures([primary, secondary], baseline);
     await waitForSelectedNoteText(
       primaryNotes,
       initialText,
       "Edits arrived before the refresh.",
     );
 
-    await openExplorer(primary);
+    const refreshStart = listProxiedApiRequests().length;
     const requests = await measureWorkflowRequests({
       label: "explorer refresh after edits whose hints were lost",
       budget: {
@@ -147,10 +151,9 @@ test(
       },
     });
     expect(requests.every((request) => request.status === 200)).toBe(true);
-    // One pull brings every update.
-    expect(documentSyncBatchSizes(baseline.requestStartIndex)).toContain(
-      BACKSPACES,
-    );
+    // One answer brings every update.
+    const batches = documentSyncBatchSizes(refreshStart);
+    expect(batches.filter((size) => size > 0)).toEqual([BACKSPACES]);
     expect(within(primaryNotes).getByText(ATTACHMENT)).toBeTruthy();
 
     // The reply is typed without waiting for its uploads, in Explorer.
