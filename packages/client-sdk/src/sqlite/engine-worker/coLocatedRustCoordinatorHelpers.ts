@@ -102,11 +102,14 @@ export class CoLocatedRustCommandQueue {
   }
 }
 
-/** What a coordinator without an engine answers until it has tried again. */
-export function coordinatorFailed(reason: string): EngineLostError {
-  return new EngineLostError(
-    `Co-located Rust engine coordinator failed: ${reason}`,
-  );
+/** What a coordinator without an engine answers, for now or for good. */
+export function coordinatorFailed({
+  reason,
+  retryAttempt,
+}: Extract<EngineWorkerLeaderState, { readonly status: "failed" }>): Error {
+  const message = `Co-located Rust engine coordinator failed: ${reason}`;
+  // Without another attempt no engine will come, so nobody must wait for one.
+  return retryAttempt > 0 ? new EngineLostError(message) : new Error(message);
 }
 
 /** A leader that opened the database for someone else ends this tab's start. */
@@ -229,7 +232,7 @@ export async function runCoordinatorDeleteDatabase(
     throw new Error("Co-located Rust engine coordinator is closed.");
   }
   if (initial.status === "failed") {
-    throw coordinatorFailed(initial.reason);
+    throw coordinatorFailed(initial);
   }
   if (initial.status === "idle") {
     driver.start();
@@ -240,7 +243,7 @@ export async function runCoordinatorDeleteDatabase(
     throw new Error("Co-located Rust engine coordinator is closed.");
   }
   if (current.status === "failed") {
-    throw coordinatorFailed(current.reason);
+    throw coordinatorFailed(current);
   }
   if (current.status === "other-engine") {
     throw new Error("Another tab uses the database with a different version.");

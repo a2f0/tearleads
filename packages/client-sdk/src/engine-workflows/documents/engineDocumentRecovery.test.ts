@@ -283,6 +283,66 @@ test("an edit nobody wants any more stops waiting for an engine", async () => {
   expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
 });
 
+function unopenedNote(engine: ReplaceableEngine) {
+  const store = getOrCreateEngineDocumentStore(
+    engine.client,
+    NOTE,
+    makeDocumentsRuntime(),
+    { createIfMissing: false },
+  );
+  store.retainSession();
+  return store;
+}
+
+test("the last text for a note that is not open yet is the one that counts", async () => {
+  const engine = new ReplaceableEngine();
+  const store = unopenedNote(engine);
+  await store.setText("Shopping: milk.");
+  await store.setText("Shopping: milk. Bread.");
+  expect(store.getSnapshot()).toMatchObject({
+    text: "Shopping: milk. Bread.",
+    unsaved: "refused",
+  });
+  engine.store(NOTE, { text: "Shopping:" });
+  await store.setText("Shopping: milk. Bread. Eggs.");
+  expect(engine.text(NOTE)).toBe("Shopping: milk. Bread. Eggs.");
+  expect(store.getSnapshot().unsaved).toBeUndefined();
+});
+
+test("text for a note that loses its first engine is merged into what the note holds", async () => {
+  const engine = new ReplaceableEngine();
+  engine.store(NOTE, { text: "Shopping:" });
+  const store = unopenedNote(engine);
+  engine.nextEdits.push("lost-before");
+  const first = store.setText("Shopping: milk.");
+  await Promise.all([first, store.setText("Shopping: milk. Bread.")]);
+  expect(engine.text(NOTE)).toBe("Shopping: milk. Bread.");
+});
+
+test("text for a note that opens as read-only is not shown as typed", async () => {
+  const engine = new ReplaceableEngine();
+  engine.store(NOTE, { canWrite: false, text: "Shopping: milk." });
+  const store = unopenedNote(engine);
+  await store.setText("Something else.");
+  expect(store.getSnapshot().text).toBe("Shopping: milk.");
+  expect(store.getSnapshot().unsaved).toBeUndefined();
+});
+
+test("a note found deleted at the last attempt is shown as deleted", async () => {
+  const { engine, store } = await openNote();
+  engine.nextEdits.push("lost-before", "lost-before");
+  let openings = 0;
+  engine.onOpened = () => {
+    openings += 1;
+    if (openings === 2) engine.disk.delete(NOTE);
+  };
+  await store.setText("Shopping: milk. Bread.");
+  expect(store.getSnapshot()).toMatchObject({
+    text: "Shopping: milk. Bread.",
+    unsaved: "deleted",
+  });
+});
+
 test("text for a note that could not be opened stays in view", async () => {
   const engine = new ReplaceableEngine();
   const store = getOrCreateEngineDocumentStore(

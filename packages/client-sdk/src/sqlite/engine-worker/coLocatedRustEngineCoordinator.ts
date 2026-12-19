@@ -221,7 +221,7 @@ class CoLocatedRustEngineCoordinatorImpl
       );
     }
     if (this.state.status === "failed") {
-      return Promise.reject(coordinatorFailed(this.state.reason));
+      return Promise.reject(coordinatorFailed(this.state));
     }
     if (this.state.status === "idle") this.start();
     if (this.state.status === "leader" && this.workerClient.isReady()) {

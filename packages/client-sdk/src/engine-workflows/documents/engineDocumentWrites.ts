@@ -56,7 +56,7 @@ export interface EngineDocumentWriter {
   ) => Promise<boolean>;
   /** Sends a document whose first update was held back for a file. */
   readonly settleDeferredInitialUpdate: () => Promise<void>;
-  /** Shows `text` at once. Null: the document cannot take it yet, or at all. */
+  /** Shows `text` at once. Null: the document can only be read. */
   readonly showTypedText: (text: string) => number | null;
   readonly unsavedReason: () => UnsavedReason;
   readonly writeTypedText: (text: string, seq: number | null) => Promise<void>;
@@ -129,8 +129,9 @@ async function tryWrite(
     return "stored";
   } catch (error) {
     if (isCertainlyNotTaken(error)) input.onNotTaken?.();
-    const opensAgain = isDocumentGoneError(error) || isSessionLostError(error);
-    if (!opensAgain || attempt >= MAX_EDIT_ATTEMPTS) throw error;
+    const isGone = isDocumentGoneError(error);
+    const opensAgain = isSessionLostError(error) && attempt < MAX_EDIT_ATTEMPTS;
+    if (!isGone && !opensAgain) throw error;
     lifecycle.loseSession(sessionId);
     return "lost";
   }
@@ -187,9 +188,10 @@ function unsavedReason(state: EngineDocumentStoreState): UnsavedReason {
 
 function showTypedText(ctx: WriterContext, text: string): number | null {
   const { lifecycle, state } = ctx;
-  if (!state.snapshot.ready || !state.snapshot.canWrite) return null;
+  const { canWrite, ready, text: shownText } = state.snapshot;
+  if (ready && !canWrite) return null;
   changeTypedText(state, {
-    engineText: state.engineSession?.text ?? state.snapshot.text,
+    engineText: ready ? (state.engineSession?.text ?? shownText) : null,
     text,
     type: "typed",
   });
@@ -207,8 +209,10 @@ function storeTypedText(ctx: WriterContext, text: string): Promise<boolean> {
     onStored: ({ text: engineText }) =>
       changeTypedText(state, { engineText, text: sentFor, type: "stored" }),
     prepare: ({ text: engineText }, retried) => {
-      if (state.typedText.status === "none") {
-        changeTypedText(state, { engineText, text, type: "typed" });
+      const typed = state.typedText;
+      if (typed.status === "none" || typed.versions.length === 0) {
+        const latest = typed.status === "none" ? text : typed.text;
+        changeTypedText(state, { engineText, text: latest, type: "typed" });
       }
       if (state.typedText.status === "none") return null;
       sentFor = state.typedText.text;
@@ -231,21 +235,14 @@ async function writeTypedText(
     state.textWriteSeq !== seq || state.typedText.status === "none";
   if (seq !== null && isCovered) return;
   const fail = () => {
-    const reason = unsavedReason(state);
-    if (state.typedText.status === "none" && reason !== "read-only") {
-      // The document was never open, so nothing shows this text yet.
-      const engineText = state.engineSession?.text ?? state.snapshot.text;
-      changeTypedText(state, { engineText, text, type: "typed" });
-    }
-    changeTypedText(state, { reason, type: "failed" });
+    changeTypedText(state, { reason: unsavedReason(state), type: "failed" });
+    lifecycle.showUnconfirmed();
   };
   try {
     if (!(await storeTypedText(ctx, text))) fail();
   } catch (error) {
     fail();
     throw error;
-  } finally {
-    lifecycle.showUnconfirmed();
   }
 }
 

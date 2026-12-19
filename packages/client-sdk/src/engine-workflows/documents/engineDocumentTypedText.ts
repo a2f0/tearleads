@@ -15,7 +15,8 @@ interface StoredTextVersion {
 /**
  * Text typed here that the engine has not confirmed yet. While a write is on
  * its way nobody knows whether it was stored, so every version the engine may
- * hold is kept until one is confirmed.
+ * hold is kept until one is confirmed. There is none yet for text that was typed
+ * before the document was open.
  */
 export type EngineDocumentTypedText =
   | { readonly status: "none" }
@@ -32,8 +33,9 @@ export type EngineDocumentTypedText =
     };
 
 export type EngineDocumentTypedTextEvent =
+  /** `engineText` is null while nobody knows what the document holds. */
   | {
-      readonly engineText: string;
+      readonly engineText: string | null;
       readonly text: string;
       readonly type: "typed";
     }
@@ -72,13 +74,15 @@ export function transitionEngineDocumentTypedText(
   event: EngineDocumentTypedTextEvent,
 ): EngineDocumentTypedText {
   if (event.type === "typed") {
+    const { engineText, text } = event;
+    const versions = state.status === "none" ? [] : state.versions;
     return {
       status: "typed",
-      text: event.text,
+      text,
       versions:
-        state.status === "none"
-          ? [{ editorText: event.engineText, engineText: event.engineText }]
-          : state.versions,
+        versions.length === 0 && engineText !== null
+          ? [{ editorText: engineText, engineText }]
+          : versions,
     };
   }
   if (state.status === "none") return state;
@@ -103,6 +107,10 @@ export function transitionEngineDocumentTypedText(
             ],
           };
     case "failed":
+      // Nobody could ever type in a document that opened as read-only.
+      if (event.reason === "read-only" && state.versions.length === 0) {
+        return NO_TYPED_TEXT;
+      }
       return {
         reason: event.reason,
         status: "unsaved",

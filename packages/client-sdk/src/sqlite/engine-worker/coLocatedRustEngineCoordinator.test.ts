@@ -7,6 +7,7 @@ import {
 } from "./coLocatedEngine.testUtils";
 import { createCoLocatedRustEngineCoordinator } from "./coLocatedRustEngineCoordinator";
 import { createInMemoryEngineBlobStore } from "./coLocatedRustEngineWorker";
+import { isEngineLostError } from "./engineLostError";
 import {
   compileEngineWasm,
   createSharedDatabaseBackend,
@@ -146,6 +147,43 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
       await tabA.close();
       await tabB.close();
       await sharedPersistentBackend.delete(null);
+    }
+  });
+
+  test("a tab whose database another account has open does not wait for an engine", async () => {
+    const { blobs, hub, locks, wasmModule } = await browserParts();
+    const backend = createSharedDatabaseBackend();
+    const makeTab = (tabId: string, scopeKey: string) =>
+      createCoLocatedRustEngineCoordinator({
+        createBroadcastChannel: (name) => hub.create(name),
+        createWorker: () =>
+          new InProcessRustEngineWorker(wasmModule, backend, blobs),
+        locks,
+        openOptions: {
+          cipher: "chacha20",
+          dbName: "rust-coord-two-scopes",
+          key: "d".repeat(64),
+          persistence: "memory",
+          runtimePeerSeed: "coord-peer-seed",
+          scopeKey,
+        },
+        tabId,
+      });
+    const tabA = makeTab("tab-A", "scope-a");
+    const tabB = makeTab("tab-B", "scope-b");
+    try {
+      tabA.start();
+      await waitUntil(() => tabA.getState().status === "leader");
+      tabB.start();
+      await waitUntil(() => tabB.getState().status === "failed");
+      const failure: unknown = await tabB
+        .execute({ method: "searchDocuments", query: "milk" })
+        .catch((error: unknown) => error);
+      expect(String(failure)).toContain("different scopeKey");
+      expect(isEngineLostError(failure)).toBe(false);
+    } finally {
+      await tabB.close();
+      await tabA.close();
     }
   });
 

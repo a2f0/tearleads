@@ -84,6 +84,8 @@ export class ReplaceableEngine {
   lostOpenings = 0;
   /** What happens to the next edits, one each: the default is to store them. */
   readonly nextEdits: Array<"lost-after" | "lost-before" | "refused"> = [];
+  /** Runs after a document was opened, before its first edit arrives. */
+  onOpened: () => void = () => undefined;
   /** No engine answers while this is false. */
   isRunning = true;
   private readonly restartListeners = new Set<() => void>();
@@ -182,7 +184,9 @@ export class ReplaceableEngine {
       this.disk.set(params.localId, EMPTY);
     }
     this.sessions.add(params.localId);
-    return this.answer(params.localId);
+    const answer = this.answer(params.localId);
+    this.onOpened();
+    return answer;
   }
 
   private save(params: SaveCommand["params"]): EngineClientCommandResult {
