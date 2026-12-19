@@ -116,10 +116,11 @@ where
 
 /// This install's enrollment, at the newest state of the user's device chain.
 ///
-/// Every signature by an enrolled device that a page asks for starts here. The
-/// row names the state it was written at. Other reads move the checkpoint past
-/// it, and the newer state may have removed this device, so a row that is not at
-/// the checkpoint is not signed with: the chain is read again, and the row saved.
+/// A container change, a group change and a request to leave that an enrolled
+/// device signs start here. The row names the state it was written at. Other
+/// reads move the checkpoint past it, and the newer state may have removed this
+/// device, so a row that is not at the checkpoint is not signed with: the chain
+/// is read again, and the row saved.
 fn load_signing_enrollment<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
