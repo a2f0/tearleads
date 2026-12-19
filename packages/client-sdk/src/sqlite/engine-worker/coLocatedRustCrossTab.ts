@@ -9,6 +9,7 @@ import {
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
 import { EngineLobby } from "./engineLobby";
+import { EngineLostError, isEngineLostError } from "./engineLostError";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
 
 export function defaultRustChannelName(
@@ -183,7 +184,7 @@ export class CoLocatedRustCrossTabChannel {
       const timeoutId = setTimeout(() => {
         this.forwarded.delete(requestId);
         reject(
-          new Error(
+          new EngineLostError(
             `Forwarded Rust engine command "${command.method}" timed out after ${this.commandTimeoutMs}ms.`,
           ),
         );
@@ -233,7 +234,11 @@ export class CoLocatedRustCrossTabChannel {
           readonly ok: true;
           readonly payload: CoLocatedRustEngineResultPayload;
         }
-      | { readonly ok: false; readonly error: string },
+      | {
+          readonly ok: false;
+          readonly error: string;
+          readonly isEngineLost?: boolean;
+        },
   ): void {
     if (result.ok) {
       this.post({
@@ -246,6 +251,7 @@ export class CoLocatedRustCrossTabChannel {
     } else {
       this.post({
         error: result.error,
+        ...(result.isEngineLost ? { isEngineLost: true } : {}),
         ok: false,
         requestId,
         targetId,
@@ -264,6 +270,7 @@ export class CoLocatedRustCrossTabChannel {
       (error: unknown) =>
         this.postReply(requestId, targetId, {
           error: describeRustCoordinatorError(error),
+          isEngineLost: isEngineLostError(error),
           ok: false,
         }),
     );
@@ -272,7 +279,7 @@ export class CoLocatedRustCrossTabChannel {
   failAll(reason: string): void {
     for (const pending of this.forwarded.values()) {
       clearTimeout(pending.timeoutId);
-      pending.reject(new Error(reason));
+      pending.reject(new EngineLostError(reason));
     }
     this.forwarded.clear();
   }
@@ -348,7 +355,11 @@ export class CoLocatedRustCrossTabChannel {
         if (message.ok) {
           pending.resolve(message.payload);
         } else {
-          pending.reject(new Error(message.error));
+          pending.reject(
+            message.isEngineLost === true
+              ? new EngineLostError(message.error)
+              : new Error(message.error),
+          );
         }
       }
     }

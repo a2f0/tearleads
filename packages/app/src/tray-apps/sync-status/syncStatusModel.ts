@@ -3,6 +3,7 @@ import type {
   OrganizationBillingView,
   PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
+import type { EngineUnsavedDocuments } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineWaitReason } from "@tearleads/client-sdk/sqlite";
 import { formatSyncLaneError } from "../../components/shared/syncRefusalLabels";
 
@@ -184,6 +185,8 @@ interface SyncStatusInput {
   readonly pendingWriteCount: number;
   /** Queue items whose last submission failed terminally (status `error`). */
   readonly failedWriteCount: number;
+  /** Whether open documents hold changes that are not stored here. */
+  readonly unsavedDocuments: EngineUnsavedDocuments;
   /** Why the latest write-queue read failed, or null when it succeeded. */
   readonly queueReadError: string | null;
   /** Sync tasks failing now; zero while offline, where failures are expected. */
@@ -198,6 +201,9 @@ interface SyncStatusInput {
 
 export function resolveSyncStatus(input: SyncStatusInput): SyncStatus {
   if (input.unavailableReason !== null) return "inactive";
+  // The write queue cannot count a change that never reached the database.
+  if (input.unsavedDocuments === "failed") return "error";
+  if (input.unsavedDocuments === "waiting") return "pending";
   if (input.billingNeedsAttention || input.otherOrganizationBillingBlocked) {
     return "billing";
   }
@@ -230,6 +236,8 @@ const SYNC_STATUS_LABELS = {
   otherVersion: "Not syncing — another tab uses a different version",
   stopped: "Not syncing — the local database stopped",
   loading: "Checking sync status…",
+  unsavedFailed: "Changes in an open document are not saved",
+  unsavedWaiting: "Changes in an open document are not saved yet",
   synced: "All changes synced",
   syncing: "Syncing updates…",
   offlineSynced: SYNC_STATUS_OFFLINE_SYNCED_LABEL,
@@ -279,6 +287,7 @@ interface SyncStatusDescriptionInput {
   readonly unavailableReason: SyncUnavailableReason | null;
   readonly pendingWriteCount: number;
   readonly failedWriteCount: number;
+  readonly unsavedDocuments: EngineUnsavedDocuments;
   readonly firstWriteError: string | null;
   readonly queueReadError: string | null;
   readonly failedLaneCount: number;
@@ -393,9 +402,15 @@ function describeUnavailable(reason: SyncUnavailableReason | null): string {
 
 /** Human-readable tooltip / accessible label for the current status. */
 export function describeSyncStatus(input: SyncStatusDescriptionInput): string {
+  if (input.status === "inactive") {
+    return describeUnavailable(input.unavailableReason);
+  }
+  if (input.unsavedDocuments !== "none") {
+    return input.unsavedDocuments === "failed"
+      ? SYNC_STATUS_LABELS.unsavedFailed
+      : SYNC_STATUS_LABELS.unsavedWaiting;
+  }
   switch (input.status) {
-    case "inactive":
-      return describeUnavailable(input.unavailableReason);
     case "loading":
       return SYNC_STATUS_LABELS.loading;
     case "synced":

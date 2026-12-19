@@ -66,6 +66,8 @@ export type CoLocatedRustCrossTabMessage =
       readonly targetId: string;
       readonly ok: false;
       readonly error: string;
+      /** The leader lost its engine before it could answer. */
+      readonly isEngineLost?: boolean;
     }
   | {
       readonly type: "invalidate-slices";

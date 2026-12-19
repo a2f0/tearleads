@@ -17,6 +17,7 @@ import {
   zeroFrame,
 } from "./coLocatedRustWorkerProtocol";
 import { describeWorkerError } from "./coLocatedRustWorkerResponses";
+import { EngineLostError } from "./engineLostError";
 
 type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
 
@@ -133,7 +134,9 @@ export function createCoLocatedRustWorkerCommandRunner(options: {
         return await runCommand(command);
       } catch (error: unknown) {
         if (error instanceof CoLocatedRustWorkerRequestTimeout) {
-          throw new Error(timeoutMessage(command.method, error.timeoutMs));
+          throw new EngineLostError(
+            timeoutMessage(command.method, error.timeoutMs),
+          );
         }
         // An engine error crosses the worker boundary as its code and message.
         throw error instanceof TearleadsCoreError

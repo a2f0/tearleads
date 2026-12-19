@@ -1,8 +1,8 @@
-import type { EngineDocumentSessionEdit } from "@tearleads/core/engine-wasm";
 import type { DocumentStore, DocumentsRuntime } from "../../client";
 import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
 import type { EngineClient } from "../../engine";
 import {
+  refreshEngineUnsavedDocuments,
   registerEngineDocumentWriteProbe,
   unregisterEngineDocumentWriteProbe,
 } from "../engineDocumentWritesRegistry";
@@ -17,8 +17,13 @@ import {
   createEngineDocumentStoreMethods,
 } from "./engineDocumentStoreMutations";
 import type { EngineDocumentOpsContext } from "./engineDocumentStoreOps";
+import { unsavedReasonOf } from "./engineDocumentStoreState";
+import { createEngineDocumentWriter } from "./engineDocumentWrites";
 
 export type { EngineDocumentStoreOptions };
+
+/** A write that takes longer is reported as not saved yet. */
+const SLOW_WRITE_MS = 3_000;
 
 const ENGINE_DOCUMENT_STORE_CLIENT = Symbol("engineDocumentStoreClient");
 
@@ -73,64 +78,33 @@ function applyOptimisticFieldsToState(
   return seq;
 }
 
-function createApplyEditFn(
-  client: EngineClient,
-  localId: string,
-  state: EngineDocumentStoreState,
-  lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
-): EngineDocumentOpsContext["applyEdit"] {
-  return async (edit: EngineDocumentSessionEdit, editOptions) => {
-    if (editOptions?.stillCurrent && !editOptions.stillCurrent()) return false;
-    const ready = await lifecycle.ensureInitialized();
-    if (!ready || !state.snapshot.canWrite) return false;
-    if (editOptions?.stillCurrent && !editOptions.stillCurrent()) return false;
-    const response = await client.dispatch({
-      method: "applyDocumentSessionEdit",
-      params: {
-        ...(editOptions?.commitMode
-          ? { commitMode: editOptions.commitMode }
-          : {}),
-        edit,
-        localId,
-        ...(state.runtime.auth.userId
-          ? { userId: state.runtime.auth.userId }
-          : {}),
-      },
-    });
-    if (response.kind !== "documentSessionSnapshot") return false;
-    editOptions?.onBeforeApplySnapshot?.();
-    lifecycle.applySessionSnapshot(response.snapshot);
-    return true;
-  };
-}
-
 function createOpsContext(
   client: EngineClient,
   localId: string,
   state: EngineDocumentStoreState,
   lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
 ): EngineDocumentOpsContext {
+  const writer = createEngineDocumentWriter(client, localId, state, lifecycle);
+  const unsavedFieldValues = () => {
+    const fields = { ...(state.engineSession?.structuredFields ?? {}) };
+    for (const [key, value] of Object.entries(
+      state.unsavedFields?.patch ?? {},
+    )) {
+      if (value === null) delete fields[key];
+      else fields[key] = value;
+    }
+    return fields;
+  };
   return {
-    applyEdit: createApplyEditFn(client, localId, state, lifecycle),
+    applyEdit: writer.applyEdit,
     applySessionSnapshot: lifecycle.applySessionSnapshot,
     beginOptimisticFields: (kind, patch) =>
       applyOptimisticFieldsToState(state, lifecycle, kind, patch),
-    beginOptimisticText(value) {
-      if (!state.snapshot.ready || !state.snapshot.canWrite) return null;
-      const seq = ++state.textWriteSeq;
-      state.optimisticText = value;
-      state.snapshot = { ...state.snapshot, text: value };
-      lifecycle.emit();
-      return seq;
-    },
     clearOptimisticFields(seq) {
       if (state.fieldWriteSeq === seq) {
-        state.optimisticStructuredFields = null;
-      }
-    },
-    clearOptimisticText(seq) {
-      if (state.textWriteSeq === seq) {
-        state.optimisticText = null;
+        state.optimisticStructuredFields = state.unsavedFields
+          ? unsavedFieldValues()
+          : null;
       }
     },
     client,
@@ -142,7 +116,6 @@ function createOpsContext(
     getStorageKeysBySlot: () => state.storageKeysBySlot,
     getUserId: () => state.runtime.auth.userId,
     isDeferredBirth: () => state.config.deferInitialUpdate,
-    isLatestOptimisticText: (seq) => state.textWriteSeq === seq,
     localId,
     refreshOpenSnapshot: lifecycle.refreshOpenSnapshot,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
@@ -159,6 +132,46 @@ function createOpsContext(
     setContainerId(nextId) {
       state.config.containerId = nextId;
     },
+    setUnsavedFields(patch) {
+      state.unsavedFields = patch
+        ? { patch, reason: writer.unsavedReason() }
+        : null;
+      lifecycle.showUnconfirmed();
+    },
+    settleDeferredInitialUpdate: writer.settleDeferredInitialUpdate,
+    showTypedText: writer.showTypedText,
+    unsavedFieldPatch: () => state.unsavedFields?.patch ?? {},
+    writeTypedText: writer.writeTypedText,
+  };
+}
+
+/** Runs writes one after the other and reports one that takes long. */
+function createWriteQueue(
+  client: EngineClient,
+  state: EngineDocumentStoreState,
+  lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
+): <T>(work: () => Promise<T>) => Promise<T> {
+  return (work) => {
+    state.queuedWriteCount += 1;
+    let slow = 0;
+    const slowTimer = setTimeout(() => {
+      slow = 1;
+      state.slowWriteCount += 1;
+      refreshEngineUnsavedDocuments(client);
+    }, SLOW_WRITE_MS);
+    const run = state.writeChain.then(work, work);
+    state.writeChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run.finally(() => {
+      state.queuedWriteCount = Math.max(0, state.queuedWriteCount - 1);
+      clearTimeout(slowTimer);
+      state.slowWriteCount -= slow;
+      if (slow > 0) refreshEngineUnsavedDocuments(client);
+      lifecycle.scheduleCloseIfUnretainedIdle();
+      lifecycle.releaseSubscriptionsIfUnused();
+    });
   };
 }
 
@@ -222,24 +235,12 @@ export function getOrCreateEngineDocumentStore(
   const lifecycle = createDocumentStoreLifecycle(client, localId, state, () => {
     if (storeRef && byId.get(localId) === storeRef) {
       byId.delete(localId);
-      unregisterEngineDocumentWriteProbe(client, localId, storeRef);
+      unregisterEngineDocumentWriteProbe(client, localId);
     }
   });
   const opsCtx = createOpsContext(client, localId, state, lifecycle);
 
-  const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
-    state.queuedWriteCount += 1;
-    const run = state.writeChain.then(work, work);
-    state.writeChain = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run.finally(() => {
-      state.queuedWriteCount = Math.max(0, state.queuedWriteCount - 1);
-      lifecycle.scheduleCloseIfUnretainedIdle();
-      lifecycle.releaseSubscriptionsIfUnused();
-    });
-  };
+  const enqueue = createWriteQueue(client, state, lifecycle);
 
   const store: EngineDocumentStore = {
     [ENGINE_DOCUMENT_STORE_CLIENT]: client,
@@ -255,7 +256,8 @@ export function getOrCreateEngineDocumentStore(
     ensureInitialized: lifecycle.ensureInitialized,
     getSnapshot: () => state.snapshot,
     hasQueuedWrites: () => state.queuedWriteCount > 0,
-    hasUnsavedLocalEdits: () => state.unsavedLocalEdits,
+    hasUnsavedLocalEdits: () =>
+      state.unsavedLocalEdits || unsavedReasonOf(state) !== null,
     joinOpen(next) {
       if (state.sessionState.status === "idle") {
         applyJoiningOpenOptions(state.config, next);
@@ -287,6 +289,13 @@ export function getOrCreateEngineDocumentStore(
 
   storeRef = store;
   byId.set(localId, store);
-  registerEngineDocumentWriteProbe(client, localId, store);
+  registerEngineDocumentWriteProbe(client, localId, {
+    hasQueuedWrites: store.hasQueuedWrites,
+    hasUnsavedLocalEdits: store.hasUnsavedLocalEdits,
+    unsaved() {
+      if (unsavedReasonOf(state) !== null) return "failed";
+      return state.slowWriteCount > 0 ? "waiting" : "none";
+    },
+  });
   return store;
 }

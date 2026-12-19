@@ -156,10 +156,8 @@ export {
   type EngineDocumentStoreState,
 } from "./documents/engineDocumentStoreLifecycle";
 export {
-  applyInitialRowsToCreatedSession,
   applyJoiningOpenOptions,
   createEngineDocumentStoreMethods,
-  type EngineDocumentSessionConfig,
 } from "./documents/engineDocumentStoreMutations";
 export {
   type EngineDocumentOpsContext,
@@ -170,11 +168,16 @@ export {
   runEngineReplaceAttachment,
   runEngineRestoreDocumentContent,
 } from "./documents/engineDocumentStoreOps";
+export type { EngineDocumentSessionConfig } from "./documents/engineDocumentStoreState";
 export { raceWithAbort } from "./engineClientQueue";
 export {
   type EngineDocumentWriteProbe,
+  type EngineUnsavedDocuments,
   hasPendingEngineDocumentWrites,
+  readEngineUnsavedDocuments,
+  refreshEngineUnsavedDocuments,
   registerEngineDocumentWriteProbe,
+  subscribeEngineUnsavedDocuments,
   unregisterEngineDocumentWriteProbe,
 } from "./engineDocumentWritesRegistry";
 export { runEngineSyncStart } from "./engineForegroundWork";

@@ -1,10 +1,5 @@
-import type {
-  EngineDocumentSessionEdit,
-  EngineDocumentSessionSnapshot,
-} from "@tearleads/core/engine-wasm";
 import type { DocumentStore, DocumentsRuntime } from "../../client";
 import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
-import type { EngineClient } from "../../engine";
 import type {
   DocumentMutationOptions,
   DocumentStructuredFieldPatch,
@@ -19,17 +14,7 @@ import {
   runEngineReplaceAttachment,
   runEngineRestoreDocumentContent,
 } from "./engineDocumentStoreOps";
-
-export interface EngineDocumentSessionConfig {
-  containerId: string | null;
-  createIfMissing: boolean;
-  deferInitialUpdate: boolean;
-  documentId: string | null;
-  initialDocumentKind: StoredDocumentKind;
-  initialRows: ReadonlyArray<Readonly<Record<string, string>>> | undefined;
-  initialStructuredFields: DocumentStructuredFieldPatch | undefined;
-  initialText: string;
-}
+import type { EngineDocumentSessionConfig } from "./engineDocumentStoreState";
 
 export function applyJoiningOpenOptions(
   config: EngineDocumentSessionConfig,
@@ -60,37 +45,6 @@ export function applyJoiningOpenOptions(
   if (next.initialRows !== undefined) config.initialRows = next.initialRows;
   if (next.deferInitialUpdate !== undefined) {
     config.deferInitialUpdate = next.deferInitialUpdate;
-  }
-}
-
-export async function applyInitialRowsToCreatedSession(input: {
-  readonly applySessionSnapshot: (snap: EngineDocumentSessionSnapshot) => void;
-  readonly client: EngineClient;
-  readonly initialRows:
-    | ReadonlyArray<Readonly<Record<string, string>>>
-    | undefined;
-  readonly localId: string;
-  readonly userId: string | null;
-}): Promise<void> {
-  const { applySessionSnapshot, client, initialRows, localId, userId } = input;
-  if (!initialRows || initialRows.length === 0) return;
-  const rowEdits: EngineDocumentSessionEdit[] = initialRows.map((fields) => ({
-    fields,
-    kind: "upsertRow",
-    replaceAllFields: true,
-    rowId: crypto.randomUUID(),
-    ...(userId ? { userId } : {}),
-  }));
-  const batchRes = await client.dispatch({
-    method: "applyDocumentSessionEdit",
-    params: {
-      edit: { edits: rowEdits, kind: "batch" },
-      localId,
-      ...(userId ? { userId } : {}),
-    },
-  });
-  if (batchRes.kind === "documentSessionSnapshot") {
-    applySessionSnapshot(batchRes.snapshot);
   }
 }
 
@@ -153,13 +107,7 @@ async function settleDeferredDocumentBirthIfNeeded(
   ) {
     return;
   }
-  const settled = await ctx.client.dispatch({
-    method: "applyDocumentSessionEdit",
-    params: { action: "settleDeferredInitialUpdate", localId: ctx.localId },
-  });
-  if (settled.kind === "documentSessionSnapshot") {
-    ctx.applySessionSnapshot(settled.snapshot);
-  }
+  await ctx.settleDeferredInitialUpdate();
 }
 
 async function runEngineSetStructuredFields(input: {
@@ -178,19 +126,26 @@ async function runEngineSetStructuredFields(input: {
     getRuntime,
     isSessionOpen,
     kind,
-    normalized,
     optimisticSeq,
     setInitialDocumentKind,
   } = input;
   const clearOptimistic = () => {
     if (optimisticSeq !== null) ctx.clearOptimisticFields(optimisticSeq);
   };
+  // Values that could not be stored before go along with these.
+  const normalized = { ...ctx.unsavedFieldPatch(), ...input.normalized };
+  const markUnsaved = () => {
+    if (optimisticSeq !== null) ctx.setUnsavedFields(normalized);
+  };
   try {
     if (!isEditStillCurrent(editOptions)) return;
     if (!isSessionOpen()) setInitialDocumentKind(kind);
     const ready = await ctx.ensureInitialized();
-    if (!ready || !ctx.getSnapshot().canWrite) return;
     if (!isEditStillCurrent(editOptions)) return;
+    if (!ready || !ctx.getSnapshot().canWrite) {
+      markUnsaved();
+      return;
+    }
     if (ctx.getSnapshot().documentKind !== kind) {
       clearOptimistic();
       await upgradeEngineDocumentKindAndReopen({
@@ -202,7 +157,7 @@ async function runEngineSetStructuredFields(input: {
       });
       return;
     }
-    await ctx.applyEdit(
+    const applied = await ctx.applyEdit(
       { kind: "patchFields", patch: normalized },
       {
         commitMode: editOptions?.deferRemoteSync
@@ -212,32 +167,17 @@ async function runEngineSetStructuredFields(input: {
         stillCurrent: editOptions?.stillCurrent,
       },
     );
-    await settleDeferredDocumentBirthIfNeeded(ctx, editOptions);
-  } finally {
-    clearOptimistic();
-  }
-}
-
-async function runEngineSetText(
-  ctx: EngineDocumentOpsContext,
-  value: string,
-  optimisticSeq: number | null,
-): Promise<void> {
-  try {
-    if (optimisticSeq !== null && !ctx.isLatestOptimisticText(optimisticSeq)) {
+    if (!applied) {
+      if (isEditStillCurrent(editOptions)) markUnsaved();
       return;
     }
-    await ctx.applyEdit(
-      { kind: "setText", text: value },
-      {
-        onBeforeApplySnapshot:
-          optimisticSeq !== null
-            ? () => ctx.clearOptimisticText(optimisticSeq)
-            : undefined,
-      },
-    );
+    ctx.setUnsavedFields(null);
+    await settleDeferredDocumentBirthIfNeeded(ctx, editOptions);
+  } catch (error) {
+    markUnsaved();
+    throw error;
   } finally {
-    if (optimisticSeq !== null) ctx.clearOptimisticText(optimisticSeq);
+    clearOptimistic();
   }
 }
 
@@ -348,8 +288,8 @@ export function createEngineDocumentStoreMethods(input: {
       );
     },
     setText: (value) => {
-      const optimisticSeq = ctx.beginOptimisticText(value);
-      return enqueue(() => runEngineSetText(ctx, value, optimisticSeq));
+      const seq = ctx.showTypedText(value);
+      return enqueue(() => ctx.writeTypedText(value, seq));
     },
     updateRowFields: (id, patch, editOptions) =>
       enqueue(async () => {

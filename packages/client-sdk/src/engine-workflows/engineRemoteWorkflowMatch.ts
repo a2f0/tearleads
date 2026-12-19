@@ -324,6 +324,20 @@ export function workflowDroppedError(
   );
 }
 
+/** The engine that ran the workflow is gone, and its answer with it. */
+export function workflowLostError(
+  operation: string,
+): EngineRemoteWorkflowError {
+  return new EngineRemoteWorkflowError(
+    "the engine was replaced while request was in flight",
+    {
+      errorCode: "engine_replaced_outcome_unknown",
+      operation,
+      serverMayHaveCommitted: true,
+    },
+  );
+}
+
 /** Finds the result of the awaited workflow in `status`, if it carries one. */
 export function findMatchingResult<
   TResult extends EngineWasmSyncWorkflowResult,

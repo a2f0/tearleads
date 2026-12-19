@@ -4,6 +4,7 @@ import {
   CoLocatedRustLeaderDeleteController,
   CoLocatedRustRetryScheduler,
   CoLocatedRustRoleWaiters,
+  coordinatorFailed,
   executeCoordinatorEffect,
   leaderScopeConflict,
   otherEngineAnnounced,
@@ -220,11 +221,7 @@ class CoLocatedRustEngineCoordinatorImpl
       );
     }
     if (this.state.status === "failed") {
-      return Promise.reject(
-        new Error(
-          `Co-located Rust engine coordinator failed: ${this.state.reason}`,
-        ),
-      );
+      return Promise.reject(coordinatorFailed(this.state.reason));
     }
     if (this.state.status === "idle") this.start();
     if (this.state.status === "leader" && this.workerClient.isReady()) {
@@ -467,10 +464,12 @@ class CoLocatedRustEngineCoordinatorImpl
   ): void {
     this.lastKnownLeader = recordAndEmitLeaderChange(
       this.lastKnownLeader,
-      role,
-      epoch,
-      leaderId,
+      { epoch, leaderId, role },
       this.options.onLeaderChange,
+      () => {
+        this.queue.failSessionEdits();
+        this.pushHub.emitEngineRestart();
+      },
     );
   }
 

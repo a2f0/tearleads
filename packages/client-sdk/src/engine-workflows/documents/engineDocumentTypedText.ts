@@ -1,0 +1,124 @@
+import { mergeText, textDistance } from "./textMerge";
+
+/** Why typed text could not be stored. */
+export type UnsavedReason = "deleted" | "read-only" | "refused";
+
+/**
+ * A text the engine may hold, with what the editor showed when it got there.
+ * Later typing builds on the latter.
+ */
+interface StoredTextVersion {
+  readonly engineText: string;
+  readonly editorText: string;
+}
+
+/**
+ * Text typed here that the engine has not confirmed yet. While a write is on
+ * its way nobody knows whether it was stored, so every version the engine may
+ * hold is kept until one is confirmed.
+ */
+export type EngineDocumentTypedText =
+  | { readonly status: "none" }
+  | {
+      readonly status: "typed";
+      readonly text: string;
+      readonly versions: ReadonlyArray<StoredTextVersion>;
+    }
+  | {
+      readonly reason: UnsavedReason;
+      readonly status: "unsaved";
+      readonly text: string;
+      readonly versions: ReadonlyArray<StoredTextVersion>;
+    };
+
+export type EngineDocumentTypedTextEvent =
+  | {
+      readonly engineText: string;
+      readonly text: string;
+      readonly type: "typed";
+    }
+  /** `engineText` goes to the engine, for what the editor shows as `text`. */
+  | {
+      readonly engineText: string;
+      readonly text: string;
+      readonly type: "sent";
+    }
+  /** The engine answered that it did not take what was sent last. */
+  | { readonly type: "not-taken" }
+  | {
+      readonly engineText: string;
+      readonly text: string;
+      readonly type: "stored";
+    }
+  | { readonly reason: UnsavedReason; readonly type: "failed" };
+
+export const NO_TYPED_TEXT: EngineDocumentTypedText = { status: "none" };
+
+export function transitionEngineDocumentTypedText(
+  state: EngineDocumentTypedText,
+  event: EngineDocumentTypedTextEvent,
+): EngineDocumentTypedText {
+  if (event.type === "typed") {
+    return {
+      status: "typed",
+      text: event.text,
+      versions:
+        state.status === "none"
+          ? [{ editorText: event.engineText, engineText: event.engineText }]
+          : state.versions,
+    };
+  }
+  if (state.status === "none") return state;
+  switch (event.type) {
+    case "sent":
+      return {
+        ...state,
+        versions: [
+          ...state.versions,
+          { editorText: event.text, engineText: event.engineText },
+        ],
+      };
+    case "not-taken":
+      return { ...state, versions: state.versions.slice(0, -1) };
+    case "stored":
+      return state.text === event.text
+        ? NO_TYPED_TEXT
+        : {
+            ...state,
+            versions: [
+              { editorText: event.text, engineText: event.engineText },
+            ],
+          };
+    case "failed":
+      return {
+        reason: event.reason,
+        status: "unsaved",
+        text: state.text,
+        versions: state.versions,
+      };
+  }
+}
+
+/**
+ * The text to store now that the engine holds `engineText`: what was typed here
+ * together with what others changed. The typing is taken to build on the version
+ * nearest to the engine's text, and on the older one of two that are equally
+ * near, which can repeat a change but never loses one.
+ */
+export function resolveTypedText(
+  state: Exclude<EngineDocumentTypedText, { readonly status: "none" }>,
+  engineText: string,
+): string {
+  let nearest = state.versions[0];
+  let distance = nearest ? textDistance(nearest.engineText, engineText) : 0;
+  for (const version of state.versions.slice(1)) {
+    const next = textDistance(version.engineText, engineText);
+    if (next < distance) {
+      nearest = version;
+      distance = next;
+    }
+  }
+  return nearest
+    ? mergeText(nearest.editorText, state.text, engineText)
+    : state.text;
+}

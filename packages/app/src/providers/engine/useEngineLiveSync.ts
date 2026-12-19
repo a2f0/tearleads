@@ -21,6 +21,7 @@ import {
   clearPendingRetryTimer,
   handleHostConnectionEvent,
   type LiveSyncRunnerRefs,
+  restartLiveSync,
 } from "./engineLiveSyncEffects";
 import { useEngineDeviceEnrollment } from "./useEngineDeviceEnrollment";
 
@@ -193,9 +194,16 @@ export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
     const unsubscribeTrace = engineClient.onSyncTrace?.((message) => {
       logRef.current?.(message);
     });
+    const unsubscribeRestart = engineClient.onEngineRestart?.(() => {
+      logRef.current?.(
+        "The database engine was replaced: starting sync again.",
+      );
+      restartLiveSync(runnerRefs);
+    });
     return () => {
       unsubscribeError();
       unsubscribeTrace?.();
+      unsubscribeRestart?.();
     };
   }, [enabled, engineClient, runnerRefs]);
 

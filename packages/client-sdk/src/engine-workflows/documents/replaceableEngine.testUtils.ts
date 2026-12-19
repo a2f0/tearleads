@@ -1,0 +1,238 @@
+import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
+import type {
+  EngineClient,
+  EngineClientCommand,
+  EngineClientCommandResult,
+} from "../../engine";
+import { EngineLostError } from "../../sqlite/engine-worker/engineLostError";
+import type { DocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes";
+
+type StoredDocument = Pick<
+  EngineDocumentSessionSnapshot,
+  "attachments" | "canWrite" | "icon" | "rows" | "structuredFields" | "text"
+>;
+type EditCommand = Extract<
+  EngineClientCommand,
+  { readonly method: "applyDocumentSessionEdit" }
+>;
+type Edit = Extract<EditCommand["params"], { readonly edit: unknown }>["edit"];
+
+const EMPTY: StoredDocument = {
+  attachments: [],
+  canWrite: true,
+  icon: null,
+  rows: [],
+  structuredFields: {},
+  text: "",
+};
+
+const UNDATED = {
+  createdAt: null,
+  createdBy: null,
+  updatedAt: null,
+  updatedBy: null,
+};
+
+function applied(document: StoredDocument, edit: Edit): StoredDocument {
+  switch (edit.kind) {
+    case "setText":
+      return { ...document, text: edit.text };
+    case "patchFields": {
+      const structuredFields = { ...document.structuredFields };
+      for (const [key, value] of Object.entries(edit.patch)) {
+        if (value === null) delete structuredFields[key];
+        else structuredFields[key] = value;
+      }
+      return { ...document, structuredFields };
+    }
+    case "upsertRow": {
+      const others = document.rows.filter((row) => row.id !== edit.rowId);
+      const held = document.rows.find((row) => row.id === edit.rowId);
+      const fields = { ...held?.fields, ...edit.fields };
+      const row = { ...UNDATED, fields, id: edit.rowId };
+      return { ...document, rows: [...others, row] };
+    }
+    default:
+      throw new Error(`The fake engine knows no ${edit.kind}.`);
+  }
+}
+
+/**
+ * An engine whose documents are on disk and whose open sessions are only in
+ * memory, so that a new one knows the documents and none of the sessions.
+ */
+export class ReplaceableEngine {
+  readonly disk = new Map<string, StoredDocument>();
+  readonly edits: Edit[] = [];
+  readonly openings: boolean[] = [];
+  /** What happens to the next edits, one each: the default is to store them. */
+  readonly nextEdits: Array<"lost-after" | "lost-before" | "refused"> = [];
+  /** No engine answers while this is false. */
+  isRunning = true;
+  private readonly restartListeners = new Set<() => void>();
+  private sessions = new Set<string>();
+
+  readonly client: EngineClient = {
+    close: async () => undefined,
+    deleteDatabase: async () => undefined,
+    dispatch: (command) => this.dispatch(command),
+    getRevisions: async () => [],
+    getSnapshot: (slice) => ({
+      error: null,
+      revision: null,
+      slice,
+      state: null,
+      status: "loading",
+    }),
+    onEngineRestart: (listener) => {
+      this.restartListeners.add(listener);
+      return () => {
+        this.restartListeners.delete(listener);
+      };
+    },
+    onSyncError: () => () => undefined,
+    onSyncStatus: () => () => undefined,
+    refreshSlice: async () => {
+      throw new Error("not used");
+    },
+    subscribe: () => () => undefined,
+    terminateNow: () => undefined,
+  };
+
+  store(localId: string, document: Partial<StoredDocument>): void {
+    const held = this.disk.get(localId) ?? EMPTY;
+    this.disk.set(localId, { ...held, ...document });
+  }
+
+  text(localId: string): string | undefined {
+    return this.disk.get(localId)?.text;
+  }
+
+  /** The engine forgets its sessions, and nobody is told. */
+  forgetSessions(): void {
+    this.sessions = new Set();
+  }
+
+  /** Another engine takes over. It opens the same disk. */
+  replace(): void {
+    this.forgetSessions();
+    this.isRunning = true;
+    for (const listener of [...this.restartListeners]) listener();
+  }
+
+  private async dispatch(
+    command: EngineClientCommand,
+  ): Promise<EngineClientCommandResult> {
+    await Promise.resolve();
+    if (command.method === "syncStatus") throw new Error("not signed in");
+    if (!this.isRunning) throw new EngineLostError("No engine answered.");
+    switch (command.method) {
+      case "openDocumentSession":
+        return this.open(command.params);
+      case "applyDocumentSessionEdit":
+        return this.edit(command.params);
+      case "closeDocumentSession": {
+        const closed = this.sessions.delete(command.localId);
+        return {
+          kind: "documentSessionClosed",
+          result: {
+            closed,
+            discardedUnsavedEdits: false,
+            localId: command.localId,
+          },
+        };
+      }
+      default:
+        throw new Error(`The fake engine knows no ${command.method}.`);
+    }
+  }
+
+  private open(params: {
+    readonly createIfMissing?: boolean | undefined;
+    readonly localId: string;
+  }): EngineClientCommandResult {
+    this.openings.push(params.createIfMissing !== false);
+    if (!this.disk.has(params.localId)) {
+      if (params.createIfMissing === false) {
+        throw new Error("[NOT_FOUND] [not_found] document not found");
+      }
+      this.disk.set(params.localId, EMPTY);
+    }
+    this.sessions.add(params.localId);
+    return this.answer(params.localId);
+  }
+
+  private edit(params: EditCommand["params"]): EngineClientCommandResult {
+    const { localId } = params;
+    if (!this.sessions.has(localId)) {
+      throw new Error(
+        `[INVALID_ARGUMENT] [session_not_open] no open session for ${localId}`,
+      );
+    }
+    const document = this.disk.get(localId);
+    if (!document)
+      throw new Error("[NOT_FOUND] [not_found] document not found");
+    if (!("edit" in params)) throw new Error("only edits are known");
+    const fate = this.nextEdits.shift();
+    if (fate === "refused")
+      throw new Error("[INTERNAL] [repo_error] disk full");
+    if (fate !== "lost-before") {
+      this.edits.push(params.edit);
+      this.disk.set(localId, applied(document, params.edit));
+    }
+    if (fate) {
+      this.sessions = new Set();
+      throw new EngineLostError("The engine stopped.");
+    }
+    return this.answer(localId);
+  }
+
+  private answer(localId: string): EngineClientCommandResult {
+    const document = this.disk.get(localId) ?? EMPTY;
+    return {
+      kind: "documentSessionSnapshot",
+      snapshot: {
+        ...document,
+        calendarChanged: false,
+        contactChanged: false,
+        containerId: "c-1",
+        deferInitialUpdate: false,
+        documentId: null,
+        documentKind: "note",
+        effectiveAccessLevel: document.canWrite ? "admin" : "read",
+        fieldValidationIssues: [],
+        hasPendingLocalWrites: false,
+        localId,
+        pendingBaseVersion: "{}",
+        queuedUpdateId: null,
+        relinkedElsewhere: false,
+        seedTag: null,
+        title: document.text,
+        unsavedLocalEdits: false,
+        versionVector: "{}",
+        writeAccess: document.canWrite ? "writable" : "read_only",
+      },
+    };
+  }
+}
+
+export function makeDocumentsRuntime(): DocumentsRuntime {
+  return {
+    auth: {
+      isAuthenticated: false,
+      organizationId: "org-1",
+      rootContainerId: "c-1",
+      userId: "user-1",
+    },
+    crypto: {
+      artifactSigner: null,
+      encapsulationKeyPair: null,
+      signingFingerprint: "fp-1",
+      signingKeyPair: null,
+      userEncryptionSecretKeys: [],
+    },
+    infra: { blobStore: null, dbStatus: "ready", execSql: async () => [] },
+    state: { containerId: "c-1", domainScope: "scope-1", online: false },
+    util: { log: () => undefined, logError: () => undefined },
+  } as unknown as DocumentsRuntime;
+}

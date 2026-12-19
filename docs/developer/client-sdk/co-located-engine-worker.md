@@ -168,6 +168,43 @@ coordinate tabs on the same origin:
   after three failures. A start that fails counts, and so does a crash within
   ten seconds after a start.
 
+### What a new engine does not know
+
+An engine that takes over, in another tab or after a crash, has the database and
+the stored blobs. It does not have what the one before held in memory: the open
+document sessions, the sync configuration, the session token and the
+credentials. Every tab hears of it through
+[`EngineClient.onEngineRestart`](../../../packages/client-sdk/src/engine/engineClientTypes.ts),
+before any command that was waiting reaches the new engine:
+
+- **Views** are read again.
+- **Live sync** starts again with the current session and credentials
+  ([`restartLiveSync`](../../../packages/app/src/providers/engine/engineLiveSyncEffects.ts)).
+- **Open documents** are opened again, and never created again: a document that
+  was deleted meanwhile stays deleted.
+- **Edits** that were waiting are refused instead of being sent to an engine that
+  does not have their document open, and the document store decides about each
+  ([`engineDocumentWrites.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentWrites.ts)).
+- **Requests to the server** that were waiting for an answer end at once, with
+  `serverMayHaveCommitted`. The new engine numbers its requests from 1 again, so
+  a wait that went on could take the result of another request
+  ([`engineWorkflowDispatch.ts`](../../../packages/client-sdk/src/engine-workflows/engineWorkflowDispatch.ts)).
+
+A command that loses its engine fails with
+[`EngineLostError`](../../../packages/client-sdk/src/sqlite/engine-worker/engineLostError.ts).
+Nobody knows whether it was carried out, so an edit is never simply sent again.
+The store compares the document it opened again with the edit and sends what is
+missing. For typed text it knows the versions that the engine may hold, takes the
+one closest to what it finds, and merges the typing made since then into the
+text, so that nothing appears twice and a change from another device stays
+([`engineDocumentTypedText.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentTypedText.ts),
+[`textMerge.ts`](../../../packages/client-sdk/src/engine-workflows/documents/textMerge.ts)).
+
+Text that cannot be stored stays in the editor, and
+`DocumentSnapshot.unsaved` says why: `refused`, `read-only`, or `deleted`.
+`subscribeEngineUnsavedDocuments` tells the same for all open documents
+together, also when a write has been waiting for an engine for three seconds.
+
 ## SQLite locking
 
 The worker owns the only connection to its database, and that connection holds

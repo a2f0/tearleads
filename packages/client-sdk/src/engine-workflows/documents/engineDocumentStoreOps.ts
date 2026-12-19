@@ -1,5 +1,4 @@
 import type {
-  EngineDocumentSessionEdit,
   EngineDocumentSessionSnapshot,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
@@ -23,16 +22,10 @@ import {
   prepareAttachmentUploadPayload,
   probeEngineAttachmentBlobKey,
 } from "./engineDocumentStoreHelpers";
+import type { EngineDocumentWriter } from "./engineDocumentWrites";
 
 export interface EngineDocumentOpsContext {
-  readonly applyEdit: (
-    edit: EngineDocumentSessionEdit,
-    options?: {
-      readonly commitMode?: "deferRemoteSync" | "immediate" | "stageOnly";
-      readonly onBeforeApplySnapshot?: (() => void) | undefined;
-      readonly stillCurrent?: (() => boolean) | undefined;
-    },
-  ) => Promise<boolean>;
+  readonly applyEdit: EngineDocumentWriter["applyEdit"];
   readonly applySessionSnapshot: (
     session: EngineDocumentSessionSnapshot,
   ) => void;
@@ -40,9 +33,7 @@ export interface EngineDocumentOpsContext {
     kind: string,
     patch: Readonly<Record<string, string | null>>,
   ) => number | null;
-  readonly beginOptimisticText: (value: string) => number | null;
   readonly clearOptimisticFields: (seq: number) => void;
-  readonly clearOptimisticText: (seq: number) => void;
   readonly client: EngineClient;
   readonly ensureInitialized: () => Promise<boolean>;
   readonly getContainerId: () => string | null;
@@ -54,7 +45,6 @@ export interface EngineDocumentOpsContext {
   >;
   readonly getUserId: () => string | null;
   readonly isDeferredBirth: () => boolean;
-  readonly isLatestOptimisticText: (seq: number) => boolean;
   readonly localId: string;
   readonly refreshOpenSnapshot: () => Promise<void>;
   readonly runExclusiveWhileClosed: <T>(work: () => Promise<T>) => Promise<T>;
@@ -63,6 +53,14 @@ export interface EngineDocumentOpsContext {
     statuses: Readonly<Record<string, DocumentAttachmentStatus>>,
   ) => void;
   readonly setContainerId: (containerId: string | null) => void;
+  /** Keeps field values that could not be stored, or forgets them. */
+  readonly setUnsavedFields: (
+    patch: Readonly<Record<string, string | null>> | null,
+  ) => void;
+  readonly settleDeferredInitialUpdate: () => Promise<void>;
+  readonly showTypedText: EngineDocumentWriter["showTypedText"];
+  readonly unsavedFieldPatch: () => Readonly<Record<string, string | null>>;
+  readonly writeTypedText: EngineDocumentWriter["writeTypedText"];
 }
 
 export async function runEngineAttachFiles(
@@ -72,13 +70,7 @@ export async function runEngineAttachFiles(
   const ready = await ctx.ensureInitialized();
   if (!ready || !ctx.getSnapshot().canWrite) return;
   if (files.length === 0) {
-    const settled = await ctx.client.dispatch({
-      method: "applyDocumentSessionEdit",
-      params: { action: "settleDeferredInitialUpdate", localId: ctx.localId },
-    });
-    if (settled.kind === "documentSessionSnapshot") {
-      ctx.applySessionSnapshot(settled.snapshot);
-    }
+    await ctx.settleDeferredInitialUpdate();
     return;
   }
   const prepared = await Promise.all(

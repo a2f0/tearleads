@@ -1,0 +1,232 @@
+import { afterEach, expect, jest, test } from "bun:test";
+import {
+  hasPendingEngineDocumentWrites,
+  readEngineUnsavedDocuments,
+  subscribeEngineUnsavedDocuments,
+} from "../engineDocumentWritesRegistry";
+import { getOrCreateEngineDocumentStore } from "./engineDocumentStore";
+import {
+  makeDocumentsRuntime,
+  ReplaceableEngine,
+} from "./replaceableEngine.testUtils";
+
+const NOTE = "note-1";
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+async function openNote(text = "Shopping: milk.") {
+  const engine = new ReplaceableEngine();
+  engine.store(NOTE, { text });
+  const store = getOrCreateEngineDocumentStore(
+    engine.client,
+    NOTE,
+    makeDocumentsRuntime(),
+  );
+  const release = store.retainSession();
+  expect(await store.ensureInitialized()).toBe(true);
+  return { engine, release, store };
+}
+
+test("text typed after a new engine took over is stored once", async () => {
+  const { engine, store } = await openNote();
+  engine.replace();
+  await store.setText("Shopping: milk. Bread.");
+  expect(engine.text(NOTE)).toBe("Shopping: milk. Bread.");
+  expect(store.getSnapshot()).toMatchObject({ text: "Shopping: milk. Bread." });
+  expect(engine.edits).toHaveLength(1);
+});
+
+test("an edit for a session the engine does not know opens the document again", async () => {
+  const { engine, store } = await openNote();
+  // The new engine is there before this client hears about it.
+  engine.forgetSessions();
+  await store.setText("Shopping: milk. Bread.");
+  expect(engine.text(NOTE)).toBe("Shopping: milk. Bread.");
+});
+
+test("an edit that was stored before its engine stopped is not repeated", async () => {
+  const { engine, store } = await openNote();
+  engine.nextEdits.push("lost-after");
+  await store.setText("Shopping: milk. Bread.");
+  expect(engine.text(NOTE)).toBe("Shopping: milk. Bread.");
+  expect(engine.edits).toHaveLength(1);
+});
+
+test("typing that went on while a stored edit lost its answer appears once", async () => {
+  const { engine, store } = await openNote();
+  engine.nextEdits.push("lost-after");
+  const first = store.setText("Shopping: milk. Bread.");
+  const second = store.setText("Shopping: milk. Bread. Eggs.");
+  await Promise.all([first, second]);
+  expect(engine.text(NOTE)).toBe("Shopping: milk. Bread. Eggs.");
+});
+
+test("every edit that the old engine did not take is stored, in order", async () => {
+  const { engine, store } = await openNote();
+  engine.nextEdits.push("lost-before");
+  await Promise.all([
+    store.setText("Shopping: milk. Bread."),
+    store.updateRowFields("gone", { title: "x" }),
+    store.setText("Shopping: milk. Bread. Eggs."),
+    store.addRow({ title: "new" }),
+  ]);
+  expect(engine.text(NOTE)).toBe("Shopping: milk. Bread. Eggs.");
+  expect(engine.disk.get(NOTE)?.rows.at(-1)?.fields).toEqual({ title: "new" });
+});
+
+test.each(["lost-before", "lost-after"] as const)(
+  "a change from another device is kept when an edit was %s its engine stopped",
+  async (fate) => {
+    const { engine, store } = await openNote();
+    engine.nextEdits.push(fate);
+    const edit = store.setText("Shopping: milk. Bread.");
+    // The other device's change is on disk before the document opens again.
+    while (engine.nextEdits.length > 0) await Promise.resolve();
+    engine.store(NOTE, { text: `Monday. ${engine.text(NOTE)}` });
+    await edit;
+    expect(engine.text(NOTE)).toBe("Monday. Shopping: milk. Bread.");
+    expect(store.getSnapshot().text).toBe("Monday. Shopping: milk. Bread.");
+  },
+);
+
+test("a row that was deleted meanwhile is not created again", async () => {
+  const { engine, store } = await openNote();
+  const id = await store.addRow({ title: "old" });
+  engine.nextEdits.push("lost-before");
+  const edit = store.updateRowFields(String(id), { title: "changed" });
+  while (engine.nextEdits.length > 0) await Promise.resolve();
+  engine.store(NOTE, { rows: [] });
+  await edit;
+  expect(engine.disk.get(NOTE)?.rows).toEqual([]);
+});
+
+test("a note that was deleted meanwhile is not created again and keeps the text in view", async () => {
+  const { engine, release, store } = await openNote();
+  engine.disk.delete(NOTE);
+  engine.replace();
+  await store.setText("Shopping: milk. Bread.");
+  await store.setText("Shopping: milk. Bread. Eggs.");
+  expect(await store.ensureInitialized()).toBe(false);
+  expect(engine.disk.has(NOTE)).toBe(false);
+  expect(store.getSnapshot()).toMatchObject({
+    text: "Shopping: milk. Bread. Eggs.",
+    unsaved: "deleted",
+  });
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("failed");
+  // Nothing can be done about it any more once the document is closed.
+  release();
+  await Promise.resolve();
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
+});
+
+test("a note that can only be read in the new engine shows the typed text as not saved", async () => {
+  const { engine, store } = await openNote();
+  engine.store(NOTE, { canWrite: false });
+  const typed = store.setText("Shopping: milk. Bread.");
+  engine.replace();
+  await typed;
+  expect(engine.text(NOTE)).toBe("Shopping: milk.");
+  expect(store.getSnapshot()).toMatchObject({
+    text: "Shopping: milk. Bread.",
+    unsaved: "read-only",
+  });
+});
+
+test("a refused edit stays in view, and the next one takes it along", async () => {
+  const { engine, store } = await openNote();
+  const reports: string[] = [];
+  subscribeEngineUnsavedDocuments(engine.client, () =>
+    reports.push(readEngineUnsavedDocuments(engine.client)),
+  );
+  engine.nextEdits.push("refused");
+  await expect(store.setText("Shopping: milk. Bread.")).rejects.toThrow(
+    "disk full",
+  );
+  expect(store.getSnapshot()).toMatchObject({
+    text: "Shopping: milk. Bread.",
+    unsaved: "refused",
+  });
+  expect(hasPendingEngineDocumentWrites(engine.client)).toBe(true);
+
+  // Another device's change arrives before the next try.
+  engine.store(NOTE, { text: "Monday. Shopping: milk." });
+  engine.replace();
+  await store.setText("Shopping: milk. Bread. Eggs.");
+  expect(engine.text(NOTE)).toBe("Monday. Shopping: milk. Bread. Eggs.");
+  expect(store.getSnapshot().unsaved).toBeUndefined();
+  expect(reports).toEqual(["failed", "none"]);
+  expect(hasPendingEngineDocumentWrites(engine.client)).toBe(false);
+});
+
+test("refused text is still there when the note is opened again", async () => {
+  const { engine, release, store } = await openNote();
+  engine.nextEdits.push("refused");
+  await store.setText("Shopping: milk. Bread.").catch(() => undefined);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const again = getOrCreateEngineDocumentStore(
+    engine.client,
+    NOTE,
+    makeDocumentsRuntime(),
+  );
+  again.retainSession();
+  await again.ensureInitialized();
+  expect(again.getSnapshot()).toMatchObject({
+    text: "Shopping: milk. Bread.",
+    unsaved: "refused",
+  });
+});
+
+test("an edit that keeps losing its engine is given up and shown", async () => {
+  const { engine, store } = await openNote();
+  engine.nextEdits.push("lost-before", "lost-before", "lost-before");
+  await expect(store.setText("Shopping: milk. Bread.")).rejects.toThrow(
+    "The engine stopped.",
+  );
+  expect(store.getSnapshot().unsaved).toBe("refused");
+});
+
+test("an edit waits for an engine, and the wait is reported", async () => {
+  const { engine, store } = await openNote();
+  jest.useFakeTimers();
+  engine.isRunning = false;
+  let settled = false;
+  const typed = store.setText("Shopping: milk. Bread.").then(() => {
+    settled = true;
+  });
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
+  for (let second = 0; second < 30; second += 1) {
+    jest.advanceTimersByTime(1_000);
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  }
+  expect(settled).toBe(false);
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("waiting");
+  expect(store.getSnapshot().text).toBe("Shopping: milk. Bread.");
+  engine.replace();
+  await typed;
+  expect(engine.text(NOTE)).toBe("Shopping: milk. Bread.");
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
+});
+
+test("field values that could not be stored go along with the next ones", async () => {
+  const engine = new ReplaceableEngine();
+  engine.store(NOTE, { structuredFields: { city: "Bern", name: "Ada" } });
+  const store = getOrCreateEngineDocumentStore(
+    engine.client,
+    NOTE,
+    makeDocumentsRuntime(),
+  );
+  store.retainSession();
+  await store.ensureInitialized();
+  Reflect.set(store.getSnapshot(), "documentKind", "contact");
+  engine.nextEdits.push("refused");
+  await store
+    .setStructuredFields("contact", { city: "Basel" })
+    .catch(() => undefined);
+  expect(store.getSnapshot()).toMatchObject({
+    structuredFields: { city: "Basel", name: "Ada" },
+    unsaved: "refused",
+  });
+});

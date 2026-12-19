@@ -213,6 +213,70 @@ describe("transitionEngineDocumentSession", () => {
   });
 });
 
+describe("transitionEngineDocumentSession when an engine is replaced", () => {
+  const open = { sessionId: 1, status: "open" } as const;
+  const reopening = transitionEngineDocumentSession(open, {
+    requestId: 2,
+    type: "engine-restarted",
+  });
+
+  test("an open document is opened again, and its session is the new one", () => {
+    expect(reopening.effect).toEqual({ kind: "dispatch-open", requestId: 2 });
+    expect(
+      transitionEngineDocumentSession(reopening.state, {
+        nextRequestId: 3,
+        requestId: 2,
+        type: "open-succeeded",
+      }).state,
+    ).toEqual({ sessionId: 2, status: "open" });
+  });
+
+  test("only the session that is open now can be reported lost", () => {
+    const lose = (sessionId: number) =>
+      transitionEngineDocumentSession(
+        { sessionId: 2, status: "open" },
+        { requestId: 3, sessionId, type: "session-lost" },
+      ).state.status;
+    // An edit that was sent before the document was opened again.
+    expect(lose(1)).toBe("open");
+    expect(lose(2)).toBe("opening");
+  });
+
+  test("a document deleted meanwhile stays gone, whoever asks for it", () => {
+    const gone = transitionEngineDocumentSession(reopening.state, {
+      missing: true,
+      requestId: 2,
+      type: "open-failed",
+    });
+    expect(gone.state).toEqual({ status: "gone" });
+    for (const type of ["open-requested", "engine-restarted"] as const) {
+      expect(
+        transitionEngineDocumentSession(gone.state, { requestId: 3, type }),
+      ).toEqual({ effect: { kind: "none" }, state: gone.state });
+    }
+  });
+
+  test("an opening that the old engine took is asked of the new one", () => {
+    const { state } = transitionEngineDocumentSession(
+      INITIAL_ENGINE_DOCUMENT_SESSION_STATE,
+      { requestId: 1, type: "open-requested" },
+    );
+    const again = transitionEngineDocumentSession(state, {
+      requestId: 2,
+      type: "engine-restarted",
+    });
+    expect(again.effect).toEqual({ kind: "dispatch-open", requestId: 2 });
+    // It was never open, so a missing document is no deleted one.
+    expect(
+      transitionEngineDocumentSession(again.state, {
+        missing: true,
+        requestId: 2,
+        type: "open-failed",
+      }).state,
+    ).toEqual({ status: "idle" });
+  });
+});
+
 describe("EngineDocumentStore session lifecycle races and cache eviction", () => {
   test("unmount during in-flight open closes Rust session and evicts idle store from cache", async () => {
     const pending: {

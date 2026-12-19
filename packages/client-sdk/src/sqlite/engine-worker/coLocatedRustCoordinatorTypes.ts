@@ -83,6 +83,7 @@ export interface CreateCoLocatedRustEngineCoordinatorOptions {
   ) => CoLocatedRustBroadcastChannel;
   readonly onStateChange?: (state: EngineWorkerLeaderState) => void;
   readonly onLeaderChange?: (event: CoLocatedRustLeaderChangeEvent) => void;
+  readonly onEngineRestart?: () => void;
   readonly onHttpMetric?: (event: EngineHttpMetricEvent) => void;
   readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
   readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
