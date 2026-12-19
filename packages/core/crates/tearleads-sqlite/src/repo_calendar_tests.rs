@@ -60,6 +60,7 @@ fn index(version: &str) -> DocumentCalendarIndexEntry {
     }
 }
 
+/// An event over two days, so no two of its dates and times are alike.
 fn item(local_id: &str, key: &str, title: &str) -> DocumentCalendarItem {
     DocumentCalendarItem {
         local_id: local_id.to_owned(),
@@ -69,7 +70,7 @@ fn item(local_id: &str, key: &str, title: &str) -> DocumentCalendarItem {
         all_day: false,
         start_date: "2026-06-10".to_owned(),
         start_time: Some("10:00".to_owned()),
-        end_date: "2026-06-10".to_owned(),
+        end_date: "2026-06-11".to_owned(),
         end_time: Some("11:00".to_owned()),
         time_zone: Some("UTC".to_owned()),
         location: format!("Room {key}"),
@@ -174,6 +175,17 @@ fn seed_neighbour(conn: &mut NativeSqliteConnection) {
         ],
     )
     .unwrap();
+}
+
+/// A database whose `DOC` calendar holds the two items returned with it.
+fn two_stored() -> (NativeSqliteConnection, [DocumentCalendarItem; 2]) {
+    let items = [
+        item(DOC, "a", "Alpha Standup"),
+        item(DOC, "b", "Bravo Review"),
+    ];
+    let mut conn = open();
+    replace_document_calendar(&mut conn, &index("vv-1"), &items).unwrap();
+    (conn, items)
 }
 
 #[test]
@@ -306,12 +318,7 @@ fn a_change_to_any_one_column_is_written() {
 
 #[test]
 fn a_replace_that_changes_nothing_writes_only_the_index_row() {
-    let items = [
-        item(DOC, "a", "Alpha Standup"),
-        item(DOC, "b", "Bravo Review"),
-    ];
-    let mut conn = open();
-    replace_document_calendar(&mut conn, &index("vv-1"), &items).unwrap();
+    let (mut conn, items) = two_stored();
     let before = rowids(&mut conn);
     let changes = |conn: &mut NativeSqliteConnection| {
         integer(&query(conn, "SELECT total_changes() AS n").rows[0], "n")
@@ -335,12 +342,7 @@ fn a_replace_that_changes_nothing_writes_only_the_index_row() {
 
 #[test]
 fn two_items_with_one_key_are_refused_and_nothing_changes() {
-    let items = [
-        item(DOC, "a", "Alpha Standup"),
-        item(DOC, "b", "Bravo Review"),
-    ];
-    let mut conn = open();
-    replace_document_calendar(&mut conn, &index("vv-1"), &items).unwrap();
+    let (mut conn, _) = two_stored();
     let before = stored(&mut conn);
     let clash = [
         item(DOC, "a", "Alpha Standup"),
