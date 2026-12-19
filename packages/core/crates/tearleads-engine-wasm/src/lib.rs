@@ -1,7 +1,7 @@
 //! Co-located browser Dedicated Worker WASM runtime over `tearleads-engine`,
 //! `tearleads-client`, and `tearleads-core`.
 //!
-//! Runs full 76-table SQLite migrations, Loro CRDT document editing, all 26
+//! Runs full 77-table SQLite migrations, Loro CRDT document editing, all 26
 //! document projectors, single-savepoint SQLite materialization, FTS5 hybrid
 //! search, calendar queries, and verified `.tbu` v19 backup/restore
 //! synchronously in-thread over the Dedicated Worker's co-located
@@ -199,6 +199,10 @@ mod tests_intent_replay_extra;
 #[cfg(test)]
 mod tests_intent_replay_holds;
 #[cfg(test)]
+mod tests_listed_name_twice;
+#[cfg(test)]
+mod tests_listed_roles;
+#[cfg(test)]
 mod tests_live_sync;
 #[cfg(test)]
 mod tests_live_sync_attach;
@@ -314,6 +318,8 @@ mod tests_replay_guards;
 mod tests_root_membership;
 #[cfg(test)]
 mod tests_root_membership_sweep;
+#[cfg(test)]
+mod tests_root_refresh_roles;
 #[cfg(test)]
 mod tests_security;
 #[cfg(test)]

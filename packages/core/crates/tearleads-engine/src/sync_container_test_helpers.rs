@@ -4,12 +4,15 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{
     HttpHeader, HttpPort, HttpRequest, HttpResponse, PortError, RngPort,
 };
-use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+use tearleads_core::canonical::{
+    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
+};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use zeroize::Zeroizing;
 
+use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto_kek_wrap::{
     compute_container_kek_keyring_hash, compute_container_kek_recipient_target_hash,
     compute_container_key_epoch_hash, derive_principal_recipient_key_epoch_id,
@@ -18,13 +21,15 @@ use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::mutations::{
-    CallerUnwrapKeys, ContainerCreatePlan, ContainerMutationAuthor, ContainerMutationContext,
-    GroupPrincipalPolicyRef, UserEncryptionTarget, build_root_container_create_plan,
+    CallerUnwrapKeys, ChildContainerCreateInput, ContainerCreatePlan, ContainerMutationAuthor,
+    ContainerMutationContext, GroupPrincipalPolicyRef, UserEncryptionTarget,
+    build_child_container_create_plan, build_root_container_create_plan,
     derive_container_manifest_from_state,
 };
 use crate::sync::projections_wire::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TestRng};
 
 pub(crate) struct SplitMixRng(pub(crate) u64);
@@ -180,6 +185,34 @@ pub(crate) fn make_root_plan(
         &alice.author,
         &alice.target,
         "2026-04-01T00:00:00.000Z",
+    )
+    .unwrap()
+}
+
+/// A system folder under `parent`, with its role in the signed head.
+pub(crate) fn make_system_folder_plan(
+    rng: &mut TestRng,
+    parent: &ContainerCreatePlan,
+    container_id: &str,
+    system_slot: &str,
+    alice: &UserActor,
+) -> ContainerCreatePlan {
+    build_child_container_create_plan(
+        &PureRustBulkCrypto,
+        rng,
+        &ChildContainerCreateInput {
+            container_id: Some(container_id),
+            metadata_document_id: Some(&format!("meta-{container_id}")),
+            system_slot: Some(system_slot),
+            parent_projection: &parent.writer_projection,
+            initial_group_grants: &[],
+            author: &alice.author,
+            caller_keys: &alice.caller_keys(),
+            group_policies: &StringMap::new(),
+            checkpoints: &RecipientCheckpoints::none(),
+            known_keks: &StringMap::new(),
+            signed_at: "2026-04-01T00:00:00.000Z",
+        },
     )
     .unwrap()
 }

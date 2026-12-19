@@ -15,6 +15,9 @@ mod cited_paths_floors;
 mod cited_paths_rollback_tests;
 #[cfg(test)]
 mod cited_paths_tests;
+mod container_roles;
+#[cfg(test)]
+mod container_roles_tests;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
 mod containers_apply;

@@ -54,7 +54,7 @@ afterwards. **Read** means it comes from the code alone.
 | 11 | Leaving rejected updates out of attribution | Run | B13 |
 | 12 | Deleting attachment bytes nothing names | Read | B14 |
 | 13 | Smaller ones | Read | see the entry |
-| 14 | Checking a listed folder's role and name | Run | B17 |
+| 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
 | 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
 | 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Read | Team B, after B17 |
@@ -341,6 +341,12 @@ name it are deleted.
 
 ### 14. The listing says which folder is Trash
 
+**Fixed.** A listed role or name document counts only when the folder's signed
+head confirms it
+([`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/container_roles.rs)).
+A false role stored before the fix stays until the folder is next verified; B17's
+second part covers that. The rest describes `3bc45ccf7`.
+
 A folder's signed head names its parent, its role (Trash, Contacts and so on)
 and the document that holds its name. Before, the client checked a listed folder
 against that head. The engine stores what the listing says
@@ -367,9 +373,6 @@ What a dishonest server gains, without any security incident on the device:
 
 Whether the server can show the name of *another* folder is not answered yet. In
 the run, the swapped document never reached the client.
-
-**Fix:** count a listed role or name document only when the signed head of the
-folder confirms it. B17.
 
 ### 15. The listing sets a folder's access level
 

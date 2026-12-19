@@ -13,6 +13,7 @@ use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
+use super::container_roles::confirm_signed_container;
 use super::document_stale_heal_support::req_field;
 use super::mutations::{GroupPrincipalPolicyRef, verify_container_writer_projection};
 use super::step_projection::ProjectionTarget;
@@ -184,6 +185,7 @@ fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
             },
             links,
         )?;
+        confirm_signed_container(storage, state)?;
     }
     Ok(())
 }

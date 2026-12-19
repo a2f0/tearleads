@@ -5,6 +5,7 @@
 
 use loro::PeerID;
 use tearleads_client::ports::{RngPort, StoragePort};
+use tearleads_client::repos::container_roles::list_claimed_child_roles;
 use tearleads_client::repos::containers::{
     ContainerRecord, get_container, list_all_containers, upsert_container,
 };
@@ -208,7 +209,8 @@ fn find_existing_system_container(
                 c.id == derived_id
                     && c.organization_id == organization_id
                     && c.parent_id.as_deref() == Some(parent_id)
-                    && (c.system_slot.is_none() || c.system_slot.as_deref() == Some(slot))
+                    && c.system_slot.is_none()
+                    && c.server_created_at.is_none()
             })
             .cloned()
     })
@@ -429,6 +431,12 @@ pub fn ensure_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         slot,
         &derived_id,
     ) else {
+        let claims = list_claimed_child_roles(storage, input.parent_id)?;
+        if claims.iter().any(|claim| claim.system_slot == slot) {
+            return Err(EditingError::InvalidInput(
+                "the listed folder for this role is not verified yet".to_owned(),
+            ));
+        }
         let created = create_child_container(
             storage,
             rng,

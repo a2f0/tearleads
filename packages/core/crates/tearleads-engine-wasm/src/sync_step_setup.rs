@@ -145,6 +145,7 @@ impl WasmSyncRuntime {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
             self.engine.settle_lane(&admitted.key, admitted.token);
+            self.on_container_name_synced(host, container_id, document_id, now_ms);
             return Ok(LaneStartOutcome::Settled);
         }
         if crate::sync_intent_eligible::has_unsynced_container_create_intent(
@@ -154,6 +155,17 @@ impl WasmSyncRuntime {
         .map_err(crate::cmd_errors::sync_err)?
         {
             self.engine.settle_lane(&admitted.key, admitted.token);
+            self.on_container_name_synced(host, container_id, document_id, now_ms);
+            return Ok(LaneStartOutcome::Settled);
+        }
+        // A listing may have named a document that the signed head then refuted.
+        let held = get_container(&mut storage, container_id)
+            .ok()
+            .flatten()
+            .and_then(|folder| folder.metadata_document_id);
+        if held.is_some_and(|held| held != document_id) {
+            self.engine.settle_lane(&admitted.key, admitted.token);
+            self.on_container_name_synced(host, container_id, document_id, now_ms);
             return Ok(LaneStartOutcome::Settled);
         }
         if self.executor.is_some() {

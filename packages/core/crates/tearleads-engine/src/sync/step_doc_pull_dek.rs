@@ -131,6 +131,11 @@ pub(super) fn ensure_verified_document_placeholder_projection<S: StoragePort + ?
     now_iso: &str,
 ) -> Result<bool, SyncError> {
     if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+        if !super::container_roles::is_signed_name_of(doc_projection, local_id, document_id) {
+            return Err(SyncError::protocol(
+                "the folder's signed head names another metadata document",
+            ));
+        }
         return Ok(true);
     }
     if super::executor_doc_adopt_move::is_superseded_doc_row(

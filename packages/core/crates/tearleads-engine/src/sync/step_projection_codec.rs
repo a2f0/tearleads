@@ -199,6 +199,24 @@ fn decode_container_batch_result(
     Ok((primary, extras, batch.used_citations))
 }
 
+fn signed_metadata_document_id(container_proj: &Value) -> Option<&str> {
+    let leaf = container_proj.get("path")?.as_array()?.last()?;
+    leaf.pointer("/state/metadataDocumentId")?.as_str()
+}
+
+impl ProjectionTarget {
+    /// Follows an answer to a name query that holds only the folder, because
+    /// its signed head names another document than the one asked for. Once
+    /// verified, the folder corrects what a listing said about it.
+    pub(super) fn follow_answer(&mut self, projection: &Value) {
+        if let Self::ContainerMetadata { container_id, .. } = self
+            && projection.get("documentManifest").is_none()
+        {
+            *self = Self::Container(std::mem::take(container_id));
+        }
+    }
+}
+
 fn attach_authorizing_container_path(
     metadata_document: Option<Value>,
     container_id: &str,
@@ -216,6 +234,11 @@ fn attach_authorizing_container_path(
     if meta_obj.get("documentId").and_then(Value::as_str) != Some(expected_did) {
         return Err(SyncError::Crypto(format!(
             "container {container_id} metadataDocument documentId disagrees with expected {expected_did}"
+        )));
+    }
+    if signed_metadata_document_id(container_proj) != Some(expected_did) {
+        return Err(SyncError::Crypto(format!(
+            "container {container_id} signed head names another metadata document than {expected_did}"
         )));
     }
     let mut auth_path = container_proj.clone();
@@ -271,6 +294,12 @@ fn decode_container_metadata_result(
                 } else {
                     continue;
                 };
+                if is_primary
+                    && signed_metadata_document_id(&container_proj)
+                        .is_some_and(|signed| signed != expected_did)
+                {
+                    return Ok((container_proj, Vec::new(), batch.used_citations));
+                }
                 if let Some(fail) = metadata_document_failure {
                     if is_primary {
                         return Err(batch_failure_to_sync_error(fail));

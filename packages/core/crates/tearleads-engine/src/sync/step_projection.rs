@@ -328,6 +328,7 @@ impl FetchVerifiedProjectionStep {
         let resp = decode_step_json_response(raw)?;
         match decode_projection_query_result(&self.target, &resp, deps.held_citations) {
             Ok((projection, extras, used_citations)) => {
+                self.target.follow_answer(&projection);
                 let mut missing = collect_missing_projection_signer_users(
                     &projection,
                     deps.exec.signer_public_keys(),

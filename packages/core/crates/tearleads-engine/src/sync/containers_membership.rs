@@ -16,6 +16,7 @@ use tearleads_client::repos::containers::{
 };
 
 use super::SyncError;
+use super::container_roles::is_listed_role_known;
 use super::containers_types::ContainerParentIdItemWire;
 
 /// Closed execution mode for one container parent lane in `step_container_parent_lanes_batch`.
@@ -84,7 +85,7 @@ pub fn needs_full_root_fallback_for_ids_item<S: StoragePort + ?Sized>(
             || held.metadata_document_id.is_none()
             || held.organization_id != item.organization_id
             || parent_mismatch
-            || held.system_slot != item.system_slot);
+            || !is_listed_role_known(storage, &held, item.system_slot.as_deref())?);
     }
     let suppress_fallback = get_container_tombstone(storage, &item.id)?.is_some_and(|t| {
         !t.cleared

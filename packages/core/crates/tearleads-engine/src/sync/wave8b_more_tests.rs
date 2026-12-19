@@ -170,7 +170,8 @@ fn projection_batch_targets_verify_container_batch_and_container_metadata() {
     let org_id = "11111111-2222-4333-8444-555555555555";
     let uid = "44444444-5555-4666-8777-888888888888";
     let did = "55555555-6666-4777-8888-999999999999";
-    let doc_id = "33333333-4444-4555-8666-777777777777";
+    // The document that the signed head of the leaf folder names.
+    let doc_id = "meta-ctr-leaf-direct";
     let actor = TestActor::new(95, org_id, uid, did);
     let mut rng = TestRng(0x95);
     let (doc_batch, _, _) =

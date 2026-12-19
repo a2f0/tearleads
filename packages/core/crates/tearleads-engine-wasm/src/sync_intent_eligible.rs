@@ -20,6 +20,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::sync_intent_reconcile::waits_for_listed_role;
 use crate::sync_intent_select::MAX_INTENT_SCAN;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -65,7 +66,9 @@ fn select_create_intent<S: StoragePort + ?Sized>(
         MAX_INTENT_SCAN,
     )? {
         let subject_hydrated = if let Some(ctr) = get_container(storage, &intent.subject_id)? {
-            if engine.is_organization_sync_blocked(&ctr.organization_id) {
+            if engine.is_organization_sync_blocked(&ctr.organization_id)
+                || waits_for_listed_role(storage, &ctr, &intent.target_container_id)?
+            {
                 continue;
             }
             ctr.server_created_at.is_some()

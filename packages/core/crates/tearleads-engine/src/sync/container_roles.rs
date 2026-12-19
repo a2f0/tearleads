@@ -1,0 +1,182 @@
+//! A folder's role (`systemSlot`) and the document that holds its name come
+//! only from its signed head. A listing is unsigned: it may name any shared
+//! folder Trash or Contacts, and the app would then put private notes there.
+//!
+//! What a listing says about an unproven folder is kept as a claim
+//! (`container_role_claims`). The folder's name is read through its signed head
+//! anyway, so an honest listing costs no extra request to prove.
+
+use std::borrow::Cow;
+
+use serde_json::Value;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::container_roles::{
+    SignedContainerIdentity, confirm_container_identity, find_container_role_claim,
+    is_container_identity_proven, save_container_role_claim,
+};
+use tearleads_client::repos::containers::ContainerRecord;
+
+use super::containers_wire::ContainerSummaryWire;
+
+/// A listed folder as far as this device may believe it.
+pub(super) struct ListedContainer<'a> {
+    /// The listing, with the role and name document that the device holds.
+    pub(super) item: Cow<'a, ContainerSummaryWire>,
+    /// The listing gives the folder a role that no signed head confirms yet.
+    pub(super) is_role_unproven: bool,
+}
+
+/// Replaces what a listing may not decide with what the device holds, and
+/// stores the role it claims for a folder whose signed head was never read.
+pub(super) fn accept_listed_container<'a, S: StoragePort + ?Sized>(
+    tx: &mut S,
+    listed: &'a ContainerSummaryWire,
+    held: Option<&ContainerRecord>,
+    has_unsynced_create: bool,
+) -> Result<ListedContainer<'a>, RepoError> {
+    let mut item = Cow::Borrowed(listed);
+    // The id of a system folder can be predicted, so a listed folder with that
+    // id may be someone else's. A queued create settles that by itself, and
+    // nothing is sent to the folder before.
+    let is_local_copy =
+        |held: &ContainerRecord| held.server_created_at.is_none() && !has_unsynced_create;
+    if let Some(slot) = held
+        .filter(|held| is_local_copy(held))
+        .and_then(|held| held.system_slot.as_deref())
+    {
+        let claim = listed.system_slot.as_deref().unwrap_or(slot);
+        save_container_role_claim(tx, &listed.id, Some(claim))?;
+        item.to_mut().system_slot = None;
+        return Ok(ListedContainer {
+            item,
+            is_role_unproven: true,
+        });
+    }
+    let Some(held) = held else {
+        let claim = listed.system_slot.as_deref();
+        if claim.is_some() {
+            save_container_role_claim(tx, &listed.id, claim)?;
+            item.to_mut().system_slot = None;
+        }
+        return Ok(ListedContainer {
+            item,
+            is_role_unproven: claim.is_some(),
+        });
+    };
+    let has_listed_name =
+        held.metadata_document_id.as_deref() == Some(listed.metadata_document_id.as_str());
+    let has_listed_role = held.system_slot == listed.system_slot;
+    let is_proven =
+        !(has_listed_name && has_listed_role) && is_container_identity_proven(tx, held)?;
+    if is_proven
+        && !has_listed_name
+        && let Some(ref document_id) = held.metadata_document_id
+    {
+        item.to_mut().metadata_document_id.clone_from(document_id);
+    }
+    // A system folder never moves, so a listing cannot take it elsewhere.
+    if held.system_slot.is_some()
+        && held.server_created_at.is_some()
+        && held.parent_id != listed.parent_id
+    {
+        item.to_mut().parent_id.clone_from(&held.parent_id);
+    }
+    if !has_listed_role {
+        item.to_mut().system_slot.clone_from(&held.system_slot);
+    }
+    // A signed head gives a role only where it puts the folder, so a listing
+    // that shows it elsewhere is a reason to read that head again.
+    let is_open = !is_proven
+        || held.parent_id != listed.parent_id
+        || find_container_role_claim(tx, &listed.id)?.is_some();
+    let claim = listed
+        .system_slot
+        .as_deref()
+        .filter(|_| held.system_slot.is_none() && is_open);
+    // Also takes back the claim of an earlier listing.
+    if held.system_slot.is_none() {
+        save_container_role_claim(tx, &listed.id, claim)?;
+    }
+    Ok(ListedContainer {
+        item,
+        is_role_unproven: claim.is_some(),
+    })
+}
+
+/// Whether a listed role says nothing that this device has yet to look into.
+pub(super) fn is_listed_role_known<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    held: &ContainerRecord,
+    listed_slot: Option<&str>,
+) -> Result<bool, RepoError> {
+    Ok(listed_slot.is_none()
+        || held.system_slot.is_some()
+        || is_container_identity_proven(storage, held)?
+        || find_container_role_claim(storage, &held.id)?.as_deref() == listed_slot)
+}
+
+/// The signed head of `container_id` in a verified document projection, if that
+/// head names `document_id` as the folder's name.
+fn signed_head_naming<'a>(
+    projection: &'a Value,
+    container_id: &str,
+    document_id: &str,
+) -> Option<&'a Value> {
+    let paths = projection.get("authorizingContainerPaths")?.as_array()?;
+    paths.iter().find_map(|entry| {
+        let state = entry.get("path")?.as_array()?.last()?.get("state")?;
+        let is = |field: &str, id: &str| state.get(field).and_then(Value::as_str) == Some(id);
+        (is("containerId", container_id) && is("metadataDocumentId", document_id)).then_some(state)
+    })
+}
+
+/// Whether a verified projection holds the name of `container_id`. A listing can
+/// give a folder the name document of another one, which verifies as well.
+pub(super) fn is_signed_name_of(projection: &Value, container_id: &str, document_id: &str) -> bool {
+    projection.get("documentManifest").is_some()
+        && signed_head_naming(projection, container_id, document_id).is_some()
+}
+
+/// Keeps a projection that was read earlier only if it holds the name of
+/// `container_id`. Its signed head then also settles what a listing claimed.
+pub(super) fn accept_held_name<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    held: Option<Value>,
+    container_id: &str,
+    document_id: &str,
+) -> Result<Option<Value>, RepoError> {
+    let Some(projection) = held else {
+        return Ok(None);
+    };
+    let Some(state) = signed_head_naming(&projection, container_id, document_id) else {
+        return Ok(None);
+    };
+    confirm_signed_container(storage, state)?;
+    Ok(Some(projection))
+}
+
+/// Takes a folder's role and name document from the state of a verified bundle.
+pub(super) fn confirm_signed_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    state: &Value,
+) -> Result<(), RepoError> {
+    let text = |field: &str| state.get(field).and_then(Value::as_str);
+    let (Some(container_id), Some(organization_id), Some(metadata_document_id)) = (
+        text("containerId"),
+        text("organizationId"),
+        text("metadataDocumentId"),
+    ) else {
+        return Ok(());
+    };
+    confirm_container_identity(
+        storage,
+        &SignedContainerIdentity {
+            container_id,
+            organization_id,
+            parent_id: text("parentContainerId"),
+            metadata_document_id,
+            system_slot: text("systemSlot"),
+        },
+    )
+}

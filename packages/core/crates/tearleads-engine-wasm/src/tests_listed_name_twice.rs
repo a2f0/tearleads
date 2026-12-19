@@ -1,0 +1,72 @@
+//! A listing that gives two folders the same name document.
+
+#![allow(clippy::unwrap_used)]
+
+use serde_json::{Value, json};
+
+use crate::WasmEngineState;
+use crate::test_host::NativeCallbackHost;
+use crate::tests_intent_replay_extra::upsert_synced_ctr;
+use crate::tests_listed_roles::{
+    FOLDER_ID, LISTED_NAME, SLOT, ask_for_listing, listed_folders, read_signed_head,
+};
+use crate::tests_live_sync::setup_authed_engine;
+use crate::tests_live_sync_fixtures::{deliver_http_json, find_http_effect};
+use crate::tests_mutations::ROOT_ID;
+
+const OTHER_ID: &str = "40000000-0000-4000-8000-0000000000e1";
+
+fn read_listing(folders: &[(&str, Option<&str>)]) -> (NativeCallbackHost, WasmEngineState, Value) {
+    let (host, mut state, _actor) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let asked = ask_for_listing(&host, &mut state);
+    let (request, _, _, _) = find_http_effect(&asked).unwrap();
+    let status = deliver_http_json(&host, &mut state, request, 200, &listed_folders(folders));
+    (host, state, status)
+}
+
+/// Answers a listing of documents with an empty page for every folder.
+fn no_documents(request: &Value) -> Value {
+    let lanes = request["lanes"].as_array().unwrap();
+    let page = json!({
+        "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null
+    });
+    let results: Vec<Value> = lanes
+        .iter()
+        .map(|lane| json!({ "laneId": lane["laneId"], "page": page }))
+        .collect();
+    json!({ "results": results })
+}
+
+#[test]
+fn a_refresh_ends_once_both_roles_are_checked() {
+    let claimed = [(FOLDER_ID, Some(SLOT)), (OTHER_ID, Some("sys_v1_trash"))];
+    let (host, mut state, mut status) = read_listing(&claimed);
+    assert_eq!(status["rootListingConfirmed"], false);
+    for (folder, _) in claimed {
+        read_signed_head(&host, folder, LISTED_NAME);
+    }
+    // The folders' documents are listed first, then each name is asked for.
+    while let Some((request, _, url, body)) = find_http_effect(&status) {
+        let (code, answer) = if url.ends_with("/containers/documents/query") {
+            (200, no_documents(&body))
+        } else {
+            (404, Value::Null)
+        };
+        status = deliver_http_json(&host, &mut state, request, code, &answer);
+    }
+    let refresh = &state.sync.as_ref().unwrap().root_listing_refresh;
+    assert!(refresh.is_confirmed(), "{refresh:?}");
+}
+
+/// The folder that really has the name is read too.
+#[test]
+fn a_claimed_role_does_not_replace_the_request_for_the_owner() {
+    let (_host, state, _status) = read_listing(&[(OTHER_ID, None), (FOLDER_ID, Some(SLOT))]);
+    let scheduler = state.sync.as_ref().unwrap().engine.scheduler();
+    let lanes = format!("{scheduler:?}");
+    for folder in [OTHER_ID, FOLDER_ID] {
+        let asked = format!("MetadataDocumentSync {{ container_id: \"{folder}\"");
+        assert!(lanes.contains(&asked), "{folder} in {lanes}");
+    }
+}

@@ -73,7 +73,12 @@ impl SyncLaneKind {
             Self::ContainerDocuments { container_id } => format!("struct:docs:{container_id}"),
             Self::LocalIntents => "struct:intents".to_owned(),
             Self::DocumentSync { document_id, .. } => format!("doc:{document_id}"),
-            Self::MetadataDocumentSync { document_id, .. } => format!("meta:{document_id}"),
+            // A listing can give two folders one name document, and each needs
+            // its own signed head.
+            Self::MetadataDocumentSync {
+                container_id,
+                document_id,
+            } => format!("meta:{container_id}:{document_id}"),
             Self::AttachmentSync { document_id, .. } => format!("blob:{document_id}"),
         }
     }

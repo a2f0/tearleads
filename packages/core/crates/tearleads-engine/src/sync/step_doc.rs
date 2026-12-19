@@ -349,6 +349,14 @@ impl DocumentSyncStepMachine {
                 .exec
                 .cached_document_projection(deps.storage, &self.document_id)?;
         }
+        if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+            held = super::container_roles::accept_held_name(
+                deps.storage,
+                held,
+                &self.local_id,
+                &self.document_id,
+            )?;
+        }
         if let Some(proj) = held {
             let _ = super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
                 deps.storage,
@@ -363,9 +371,7 @@ impl DocumentSyncStepMachine {
         } else {
             let extra = std::mem::take(&mut self.extra_prefetch_doc_ids);
             let extra_meta = std::mem::take(&mut self.extra_prefetch_meta_containers);
-            let step = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND
-                && extra.is_empty()
-            {
+            let step = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
                 FetchVerifiedProjectionStep::container_metadata_batch(
                     self.local_id.clone(),
                     self.document_id.clone(),
