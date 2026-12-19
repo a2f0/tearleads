@@ -191,6 +191,14 @@ test("only the containers that were active last keep their rows", async () => {
   await waitFor(() => expect(held("second")).toBeUndefined());
   expect(held(FOLDER)).toHaveLength(2);
 
+  // The third one comes back before the pass that lets it go.
+  view.setActiveContainer("sixth");
+  view.setActiveContainer("third");
+  expect(held("third")).toEqual([]);
+  await waitFor(() => expect(held("sixth")).toEqual([]));
+  await waitFor(() => expect(held("fourth")).toBeUndefined());
+  expect(held("third")).toEqual([]);
+
   reads.length = 0;
   await reportChange("Renamed folder");
   await waitFor(() =>

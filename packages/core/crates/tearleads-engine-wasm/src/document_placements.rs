@@ -40,7 +40,7 @@ pub(crate) fn one_in_container_sql(container: usize) -> String {
 
 /// A `WITH` clause for a query over all containers. `place` has one row for
 /// each container that holds a document, and one with a `NULL` container for a
-/// document that none holds. `linked` has the places that only a link names.
+/// document that none holds. `is_link` marks the places that only a link names.
 pub(crate) fn every_place_sql() -> String {
     format!(
         r#"WITH linked AS MATERIALIZED (
@@ -55,12 +55,12 @@ pub(crate) fn every_place_sql() -> String {
              WHERE l.container_id IS NOT q.container_id
            ), place AS (
              SELECT NULLIF(q.container_id, '') AS container_id,
-                    q.local_id, q.document_id, q.document_kind
+                    q.local_id, q.document_id, q.document_kind, 0 AS is_link
              FROM "document_projection" q
              WHERE q.container_id <> ''
                 OR NOT EXISTS (SELECT 1 FROM linked k WHERE k.local_id = q.local_id)
              UNION ALL
-             SELECT container_id, local_id, document_id, document_kind FROM linked
+             SELECT container_id, local_id, document_id, document_kind, 1 FROM linked
            )"#
     )
 }

@@ -169,7 +169,8 @@ export function createEngineLocalProjectionView(
         containerId,
         held ?? createEngineDocumentList(client, { containerId }),
       );
-      if (snapshot.documentSummariesByContainerId.has(containerId)) return;
+      const isShown = snapshot.documentSummariesByContainerId.has(containerId);
+      if (held && isShown) return;
       const [oldest] = opened.keys();
       if (opened.size > MAX_OPENED && oldest) opened.delete(oldest);
       if (stopFollowing) void refreshDocuments();

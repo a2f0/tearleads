@@ -40,7 +40,7 @@ and never lists documents to find out:
 | Fingerprint | Changes when |
 | --- | --- |
 | `members` | a document enters or leaves the container |
-| `identities` | also when one gets its remote ID |
+| `identities` | also when one gets its remote ID or another place of its own |
 
 They are made of IDs alone, because the engine computes them after every change.
 The view calls its listeners after every change too, also one that moved none of

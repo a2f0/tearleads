@@ -323,7 +323,8 @@ export type DocumentFolderDigest = Message<"tearleads.engine.v1.DocumentFolderDi
   members: string;
 
   /**
-   * Changes also when a document gets its remote ID.
+   * Changes also when a document gets its remote ID, or when its own place
+   * becomes a link or the other way round.
    *
    * @generated from field: string identities = 4;
    */

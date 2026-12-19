@@ -86,15 +86,15 @@ pub(crate) fn digest_documents<S: StoragePort + ?Sized>(
 }
 
 /// Fingerprints which documents every container holds, and which no container
-/// does. A linked document counts in each of its containers, and one that moves
-/// away and stays linked is still the same member.
+/// does. A linked document counts in each of its containers. One that moves away
+/// and stays linked is still the same member, at another place of its own.
 #[inline(never)]
 pub(crate) fn digest_document_folders<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<DocumentFolderDigest>, (&'static str, String)> {
     let places = every_place_sql();
     let members = lines_sql("json_quote(local_id)");
-    let remote_ids = lines_sql("json_quote(document_id)");
+    let remote_ids = lines_sql("json_quote(document_id) || is_link");
     let res = storage
         .exec(&SqlQuery {
             sql: format!(

@@ -42,7 +42,10 @@ export interface DocumentIndexes {
 /** Compare two of these to learn whether a container's documents changed. */
 export interface DocumentFolderFingerprints {
   readonly documentCount: number;
-  /** Changes also when a document gets its remote ID. */
+  /**
+   * Changes also when a document gets its remote ID, or when its own place
+   * becomes a link or the other way round.
+   */
   readonly identities: string;
   /** Changes only when a document enters or leaves. */
   readonly members: string;
