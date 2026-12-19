@@ -11,7 +11,7 @@ use tearleads_client::repos::documents::{
 };
 
 use super::SyncError;
-use super::mutations::collect_subtree_containers_leaf_first;
+use super::mutations::{collect_subtree_containers_leaf_first, local_container_content};
 use super::purge_placement::{ExpectedPurgePlacement, PlacementLinks, enclosing_trash};
 use super::purge_selection::PurgeSelection;
 
@@ -27,6 +27,7 @@ pub struct PurgeRun {
     selection: PurgeSelection,
     places: RefCell<BTreeMap<usize, Arc<ExpectedPurgePlacement>>>,
     documents: RefCell<BTreeMap<(usize, String), Option<ShownDocument>>>,
+    folders: RefCell<BTreeMap<(usize, String), Option<ShownFolder>>>,
 }
 
 /// Where this device shows a document of the selection.
@@ -36,12 +37,21 @@ pub(super) struct ShownDocument {
     pub(super) expected: Arc<ExpectedPurgePlacement>,
     /// `None` for a document that was never sent.
     pub(super) document_id: Option<String>,
+    /// Where it is, or the folder that decides for that one if it was never sent.
     pub(super) folder: Option<String>,
     /// It is in none of the folders that are left to delete from.
     pub(super) is_taken_out: bool,
     /// It is in a folder outside the selection, perhaps besides one inside.
     pub(super) is_elsewhere: bool,
     pub(super) has_several_links: bool,
+}
+
+/// How this device shows a folder of the selection.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ShownFolder {
+    pub(super) is_sent: bool,
+    /// It is still in its place and holds nothing.
+    pub(super) is_deletable: bool,
 }
 
 impl PurgeRun {
@@ -52,6 +62,7 @@ impl PurgeRun {
             selection,
             places: RefCell::new(BTreeMap::new()),
             documents: RefCell::new(BTreeMap::new()),
+            folders: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -104,6 +115,30 @@ impl PurgeRun {
         Ok(shown)
     }
 
+    /// How this device showed a folder when `requests` requests were sent, or
+    /// `None` if its row was gone.
+    pub(super) fn folder_at<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        requests: usize,
+        folder: &str,
+    ) -> Result<Option<ShownFolder>, SyncError> {
+        let key = (requests, folder.to_owned());
+        if let Some(known) = self.folders.borrow().get(&key) {
+            return Ok(*known);
+        }
+        let shown = match get_container(storage, folder)? {
+            Some(container) => Some(ShownFolder {
+                is_sent: container.server_created_at.is_some(),
+                is_deletable: self.place_at(storage, requests)?.folders().contains(folder)
+                    && local_container_content(storage, folder)?.is_none(),
+            }),
+            None => None,
+        };
+        let _ = self.folders.borrow_mut().insert(key, shown);
+        Ok(shown)
+    }
+
     fn shown_place<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
@@ -137,11 +172,18 @@ impl ShownDocument {
             None => Vec::new(),
         };
         let is_inside = |folder: &String| expected.folders().contains(folder);
+        let is_taken_out = !row.container_id.iter().chain(&links).any(is_inside);
+        let folder = match row.container_id {
+            Some(folder) if document_id.is_none() => {
+                Some(expected.nearest_sent_folder(storage, folder)?)
+            }
+            folder => folder,
+        };
         Ok(Self {
-            is_taken_out: !row.container_id.iter().chain(&links).any(is_inside),
+            is_taken_out,
             is_elsewhere: !links.iter().all(is_inside),
             has_several_links: links.len() > 1,
-            folder: row.container_id,
+            folder,
             document_id,
             expected,
         })

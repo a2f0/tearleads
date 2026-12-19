@@ -12,7 +12,7 @@ import {
 } from "./trashPurgePlacement.testUtils";
 
 /** What one run of the engine can purge, and two more. */
-const ONE_RUN = 28;
+const ONE_RUN = 29;
 const COUNT = ONE_RUN + 2;
 
 let world: World | null = null;

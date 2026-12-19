@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
-use tearleads_client::repos::containers::get_container;
 
 use super::super::SyncError;
 use super::super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
@@ -17,59 +16,17 @@ use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::{DocumentPurgeOutcome, settle_document_reported_gone};
 use super::super::purge_run::{PurgeRun, ShownDocument};
-use super::super::validate_path_segment;
 pub use super::delete_container_local::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
     delete_local_only_container, ensure_container_locally_empty, is_trash_container,
     purge_container_tree_local, purge_local_document_rows, selection_for_remote_purge,
 };
-use super::delete_container_local::{is_deletable_folder, teardown_container_local};
+pub use super::delete_container_remote::delete_container_on_server;
+use super::delete_container_remote::delete_selected_folder;
 use super::wire_types::{
     is_already_deleted_container_error, is_already_purged_or_missing_doc_error, is_forbidden_error,
+    keeps_one_item,
 };
-
-/// Deletes a container on the server (`DELETE /containers/{id}`) and tears down
-/// local projections + records `TombstoneReason::Deleted`.
-///
-/// # Errors
-/// Returns [`SyncError`] on HTTP refusal (other than 404 `container_not_found`) or SQLite error.
-pub fn delete_container_on_server<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
->(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    container_id: &str,
-    required_ancestor_id: Option<&str>,
-    now_iso: &str,
-) -> Result<DeleteContainerOutcome, SyncError> {
-    validate_path_segment(container_id, "containerId")?;
-    let _ = ensure_container_locally_empty(storage, container_id)?;
-    let path = match required_ancestor_id.filter(|s| !s.is_empty()) {
-        Some(anc) => {
-            validate_path_segment(anc, "requiredAncestorId")?;
-            format!("/containers/{container_id}?requiredAncestorId={anc}")
-        }
-        None => format!("/containers/{container_id}"),
-    };
-    let deleted_at = match client.delete_json(&path, true) {
-        Ok(resp) => resp
-            .get("deletedAt")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(now_iso)
-            .to_owned(),
-        Err(ref err) if is_already_deleted_container_error(err) => now_iso.to_owned(),
-        Err(err) => return Err(err),
-    };
-    teardown_container_local(storage, container_id, Some(&deleted_at))?;
-    Ok(DeleteContainerOutcome {
-        container_id: container_id.to_owned(),
-        local_only: false,
-        deleted_at: Some(deleted_at),
-    })
-}
 
 enum DocPurgeDisposition {
     /// Deleted from the selection, by its signed path.
@@ -223,12 +180,6 @@ where
             DocPurgeDisposition::Kept
         });
     }
-}
-
-/// Whether `err` is about this document or folder alone: it has changed since it
-/// was read, or is out of reach. It is kept, and the rest of the deletion goes on.
-fn keeps_one_item(err: &SyncError) -> bool {
-    is_forbidden_error(err) || matches!(err, SyncError::HttpStatus { status: 409, .. })
 }
 
 /// Deletes or unlinks one synced document. Keeps it if it changed meanwhile, if it
@@ -400,7 +351,7 @@ where
         };
         // It may have been sent since the user confirmed, so its row decides.
         let disposition = match &shown.document_id {
-            None if shown.is_taken_out => DocPurgeDisposition::Kept,
+            _ if shown.is_taken_out => DocPurgeDisposition::Kept,
             None => purge_unsent_doc(
                 exec,
                 storage,
@@ -444,30 +395,24 @@ where
             folders_left.push(folder.clone());
             continue;
         }
-        let Some(ctr) = get_container(storage, folder)? else {
+        let Some(mut shown) = run.folder_at(storage, client.requests_sent(), folder)? else {
             continue;
         };
-        let required_ancestor = selection.required_ancestor(folder);
-        let mut is_deletable = is_deletable_folder(storage, run, client.requests_sent(), folder)?;
-        if is_deletable && !signed_places.contains_key(root_id) {
+        if shown.is_deletable && !signed_places.contains_key(root_id) {
             let expected = &selection.expected;
             let known = false_if_out_of_reach(
                 expected.root_is_in_signed_trash(exec, storage, client, held, now_iso),
             )?;
             let _ = signed_places.insert(root_id.clone(), known);
-            is_deletable = is_deletable_folder(storage, run, client.requests_sent(), folder)?;
+            let Some(now) = run.folder_at(storage, client.requests_sent(), folder)? else {
+                continue;
+            };
+            shown = now;
         }
-        let deleted = if !is_deletable || signed_places.get(root_id) == Some(&false) {
-            false
-        } else if ctr.server_created_at.is_none() {
-            teardown_container_local(storage, folder, None)?;
-            true
-        } else {
-            match delete_container_on_server(storage, client, folder, required_ancestor, now_iso) {
-                Err(ref err) if keeps_one_item(err) => false,
-                outcome => outcome.map(|_| true)?,
-            }
-        };
+        let ancestor = selection.required_ancestor(folder);
+        let deleted = shown.is_deletable
+            && signed_places.get(root_id) != Some(&false)
+            && delete_selected_folder(storage, client, folder, shown.is_sent, ancestor, now_iso)?;
         if deleted {
             deleted_container_ids.push(folder.clone());
         } else {

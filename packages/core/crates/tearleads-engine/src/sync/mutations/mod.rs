@@ -18,6 +18,7 @@ mod create_adoption_verify;
 /// Remote and local container deletion, subtree purge, and Trash emptying.
 pub mod delete_container;
 mod delete_container_local;
+mod delete_container_remote;
 /// `container.move` local-intent replay with structural refusal reversion.
 pub mod move_intent_replay;
 mod plan_create;
@@ -80,6 +81,7 @@ pub use self::delete_container::{
     purge_local_document_rows, selection_for_remote_purge,
 };
 pub(super) use self::delete_container_local::is_trash_slot;
+pub(in crate::sync) use self::delete_container_local::local_container_content;
 pub use self::move_intent_replay::{ContainerMoveReplayOutcome, replay_container_move_intent};
 pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
 #[cfg(test)]

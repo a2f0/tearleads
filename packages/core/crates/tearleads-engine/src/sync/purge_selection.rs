@@ -89,7 +89,7 @@ impl PurgeSelection {
         let ids = |field: &str| ids(&value, field).ok_or_else(invalid);
         let optional_id = |field: &str| match value.get(field) {
             Some(Value::Null) => Ok(None),
-            Some(Value::String(id)) => Ok(Some(id.clone())),
+            Some(Value::String(id)) if !id.is_empty() => Ok(Some(id.clone())),
             _ => Err(invalid()),
         };
         let parent_id = optional_id("parentId")?;
@@ -125,6 +125,6 @@ fn ids(value: &Value, field: &str) -> Option<Vec<String>> {
         .get(field)?
         .as_array()?
         .iter()
-        .map(|id| id.as_str().map(str::to_owned))
+        .map(|id| id.as_str().filter(|id| !id.is_empty()).map(str::to_owned))
         .collect()
 }

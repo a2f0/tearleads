@@ -6,6 +6,7 @@
 use std::cell::{Cell, RefCell};
 
 use serde_json::{Value, json};
+use tearleads_client::repos::containers::delete_containers_cascade;
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
 use tearleads_engine::sync::mutations::purge_local_document_rows;
 
@@ -14,6 +15,7 @@ use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::ORG_ID;
+use crate::tests_live_sync_fixtures::call_ok;
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_remote_purge::{CHILD, KEEP, Meanwhile, ONLY, PARENT, PurgeMock, SHARED, TRASH};
 use crate::tests_remote_purge_continuation::{LargeTrash, doomed_id, kept_id, move_home, save_in};
@@ -202,4 +204,43 @@ fn a_missing_second_factor_is_reported_and_not_taken_for_a_kept_document() {
     assert_eq!(result["ok"], false);
     assert!(result.to_string().contains("Turn it on"), "{result}");
     assert_eq!(ops, Vec::<String>::new());
+}
+
+#[test]
+fn a_folder_that_is_filled_or_gone_here_while_the_server_deletes_does_not_end_the_run() {
+    let mut trash = LargeTrash::with(0, 1);
+    let at_child = format!("/containers/{CHILD}");
+    let (data, _) = run_with_an_edit(&mut trash, &at_child, |host, state| {
+        save_in(host, state, CHILD, "late", None);
+    });
+    assert_eq!(data["purgedDocumentCount"], 2);
+    assert_eq!(data["keptContainerIds"], json!([CHILD, PARENT]));
+    assert!(trash.is_shown("late") && trash.has_folder(CHILD));
+
+    // The sync of this device can hear of its own deletion before the run ends.
+    let mut trash = LargeTrash::with(0, 1);
+    let at_parent = format!("/containers/{PARENT}");
+    let (data, _) = run_with_an_edit(&mut trash, &at_parent, |host, _| {
+        delete_containers_cascade(&mut HostStoragePort::new(host), &[CHILD]).unwrap();
+    });
+    assert_eq!(data["deletedContainerIds"], json!([CHILD, PARENT]));
+    assert!(!trash.is_shown("b-doomed-000") && !trash.has_folder(PARENT));
+}
+
+#[test]
+fn a_new_folder_that_is_sent_during_a_run_does_not_end_it() {
+    let mut trash = LargeTrash::with(0, 0);
+    let new_folder = "20000000-0000-4000-8000-0000000000b4";
+    let input = json!({
+        "id": new_folder, "organizationId": ORG_ID, "parentId": CHILD, "displayName": "New",
+        "effectiveAccessLevel": "admin",
+    });
+    let _ = call_ok(&trash.host, &mut trash.state, "upsertContainer", &input);
+    save_in(&trash.host, &mut trash.state, new_folder, "c-unsent", None);
+    let (data, ops) = run_with_an_edit(&mut trash, "/purge", |host, state| {
+        upsert_synced_ctr(host, state, new_folder, Some(CHILD), "New", None);
+    });
+    assert_eq!(data["purgedDocumentCount"], 2);
+    let deleted = json!([new_folder, CHILD, PARENT]);
+    assert_eq!(data["deletedContainerIds"], deleted, "{ops:?}");
 }

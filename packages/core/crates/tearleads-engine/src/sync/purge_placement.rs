@@ -166,9 +166,31 @@ impl ExpectedPurgePlacement {
             .is_none_or(|id| passes(id, &is_signed_trash))
     }
 
+    /// The folder whose signed path decides for what is in `folder`: one that was
+    /// never sent goes by the folder it is in, up to the selected one.
+    pub(super) fn nearest_sent_folder<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        folder: String,
+    ) -> Result<String, RepoError> {
+        let mut seen = BTreeSet::new();
+        let mut id = folder;
+        while let Some(container) = get_container(storage, &id)? {
+            let is_root = self.root.as_ref().is_some_and(|(root, _)| *root == id);
+            if is_root || container.server_created_at.is_some() {
+                break;
+            }
+            let Some(parent) = container.parent_id.filter(|_| seen.insert(id.clone())) else {
+                break;
+            };
+            id = parent;
+        }
+        Ok(id)
+    }
+
     /// Whether `folder` is still in the selection by its own signed path. This
     /// decides for what has no signed links: a document that was never sent. A
-    /// folder that was never sent goes by the one it is in.
+    /// selected folder that was never sent has no signed path and is in its place.
     pub(super) fn holds_folder<S, H, K>(
         &self,
         exec: &mut DefaultSyncLaneExecutor,
@@ -183,24 +205,15 @@ impl ExpectedPurgePlacement {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
-        let mut seen = BTreeSet::new();
-        let mut id = folder.to_owned();
-        while let Some(container) = get_container(storage, &id)? {
-            if container.server_created_at.is_some() {
-                let current = fetch_and_verify_container_projection(
-                    exec, storage, client, held, &id, now_iso,
-                )?;
-                return Ok(self.holds_projection(&current));
-            }
-            if self.root.as_ref().is_some_and(|(root, _)| *root == id) {
-                return Ok(true);
-            }
-            let Some(parent) = container.parent_id.filter(|_| seen.insert(id)) else {
-                break;
-            };
-            id = parent;
+        let Some(container) = get_container(storage, folder)? else {
+            return Ok(false);
+        };
+        if container.server_created_at.is_none() {
+            return Ok(self.root.as_ref().is_some_and(|(root, _)| root == folder));
         }
-        Ok(false)
+        let current =
+            fetch_and_verify_container_projection(exec, storage, client, held, folder, now_iso)?;
+        Ok(self.holds_projection(&current))
     }
 
     /// Whether the selected folder is in a signed Trash, if this device shows

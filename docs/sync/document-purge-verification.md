@@ -70,7 +70,7 @@ others remain, but each of them was verified to be in the selection.
 
 ### A deletion in several runs
 
-One run of the engine sends at most 64 requests, which is enough for about 28
+One run of the engine sends at most 64 requests, which is enough for about 29
 documents. What the user selected is read once, when the deletion starts
 ([`sync/purge_selection.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_selection.rs)):
 the documents, the folders, and where they were. A run that has no requests left

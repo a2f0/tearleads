@@ -318,6 +318,8 @@ fn what_this_device_takes_out_between_two_runs_is_kept() {
     // The server still has all three in the Trash: none of the moves is sent.
     move_home(&trash.host, &mut trash.state, "b-doomed-000");
     move_home(&trash.host, &mut trash.state, "c-unsent");
+    let not_to_be_asked = json!({ "status": 500, "error": "not to be asked" });
+    trash.others[doomed_id(0)] = failing("documentId", &doomed_id(0), &not_to_be_asked);
     upsert_synced_ctr(
         &trash.host,
         &mut trash.state,
@@ -436,6 +438,7 @@ fn a_continuation_is_only_good_for_the_deletion_it_came_from() {
         }
         text.to_string()
     };
+    let folder_without_name = json!({ "rootId": PARENT, "keepRoot": false, "parentId": "" });
     let folder_without_parent = json!({ "rootId": PARENT, "keepRoot": false, "parentId": null });
     for (command, input) in [
         (
@@ -461,6 +464,14 @@ fn a_continuation_is_only_good_for_the_deletion_it_came_from() {
         (
             "purgeContainer",
             json!({ "containerId": PARENT, "continuation": altered(folder_without_parent) }),
+        ),
+        (
+            "purgeContainer",
+            json!({ "containerId": PARENT, "continuation": altered(folder_without_name) }),
+        ),
+        (
+            "emptyTrash",
+            json!({ "trashContainerId": TRASH, "continuation": altered(json!({ "folders": [""] })) }),
         ),
     ] {
         let refused = call_cmd(&trash.host, &mut trash.state, command, &input);

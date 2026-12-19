@@ -361,3 +361,9 @@ pub(super) fn is_forbidden_error(err: &SyncError) -> bool {
             if code.as_deref() != Some("organization_two_factor_required")
     )
 }
+
+/// Whether `err` is about this document or folder alone: it has changed since it
+/// was read, or is out of reach. It is kept, and the rest of the deletion goes on.
+pub(super) fn keeps_one_item(err: &SyncError) -> bool {
+    is_forbidden_error(err) || matches!(err, SyncError::HttpStatus { status: 409, .. })
+}
