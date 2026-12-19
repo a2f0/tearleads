@@ -25,7 +25,7 @@ use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 use crate::sync::step_recipient_refresh::withheld;
 use crate::sync::{SyncError, f64_to_u64};
 
-const NOT_ENROLLED: &str = "this device is not enrolled for the user";
+const NOT_ENROLLED: &str = "this requires an enrolled user device encryption key";
 const REMOVED: &str = "this device was removed from the user's devices";
 
 /// A user's key epoch secrets, the oldest first.
