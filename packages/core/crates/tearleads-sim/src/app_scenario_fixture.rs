@@ -3,12 +3,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use serde_json::{Value, json};
 use tearleads_proto::engine::v1 as pb;
 
 use crate::app_device::AppDevice;
 use crate::app_world::AppWorld;
 use crate::error::SimError;
-use crate::request_log::RequestBudget;
+use crate::request_log::{RequestBudget, SimRequestOutcome};
 
 pub(crate) const LAPTOP: &str = "laptop";
 pub(crate) const PHONE: &str = "phone";
@@ -62,6 +63,31 @@ impl Fixture {
         for (device, budget) in budgets {
             let label = format!("{label}, {device}");
             self.world.check_requests(device, mark, &label, budget)?;
+        }
+        Ok(())
+    }
+
+    /// Like [`Self::expect_requests`] for the phone, when it has nothing to
+    /// upload: the server accepts every request, and no sync carries an update.
+    pub(crate) fn expect_phone_reads(
+        &mut self,
+        label: &str,
+        budget: RequestBudget,
+        action: impl FnOnce(&mut Self) -> Result<(), SimError>,
+    ) -> Result<(), SimError> {
+        let mark = self.world.mark_requests()?;
+        self.expect_requests(label, &[(PHONE, budget)], action)?;
+        for request in self.world.server()?.requests.since(mark, PHONE) {
+            let path = &request.path;
+            assert_eq!(
+                request.outcome,
+                SimRequestOutcome::Answered(200),
+                "{label}: {path}"
+            );
+            if request.route == DOCUMENT_SYNC {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                assert_eq!(body["outgoingUpdates"], json!([]), "{label}: {path}");
+            }
         }
         Ok(())
     }

@@ -194,38 +194,37 @@ responses total 4,887 bytes with two notes and 5,949 with eight (2,505 and
 reconnects list from their watermarks and apply the rows they are served, so
 they keep full rows and their bytes are unchanged.
 
-The first restart is the first launch after the notes were created. Their
-lanes list the rows those creates published, and no listed row's head is read
-back: each is the head its create authored, which the create saved to the
-discovery head cache once the server's acknowledgement matched it, as
-provisioning does for the documents it seeds. The reconnects list those rows
-too and read none of their heads; the peer case reads one head, of a document
-the peer created. The settled restart is every launch after that: the tree
-crawl is served no folder's row, so the catch-up after the acknowledgement
-lists no document lane at all, and the cost is the same with two
-notes and with eight, which the canary runs at both sizes. Nothing lists before
-the acknowledgement, which the canary delays by 300 ms as a hub's round trip
-would: the known lanes a regain queues wait for the connect attempt in flight,
-and so do the startup probes of the documents the restart opens, and the
+The first restart is the first launch after the notes were created. Their lanes
+list the rows those creates published, and no listed row's head is read back:
+each is the head its create authored, which the create saved to the discovery
+head cache once the server's acknowledgement matched it, as provisioning does
+for the documents it seeds. The unchanged reconnect lists those rows too and
+reads none of their heads; the peer case lists the new folder and reads one
+head, of the document that holds its name. The settled restart is every launch
+after the first: the tree crawl is served no folder's row, so the catch-up after
+the acknowledgement lists no document lane at all, and the cost is the same with
+two notes and with eight, which the canary runs at both sizes. Nothing lists
+before the acknowledgement, which the canary delays by 300 ms as a hub's round
+trip would: the known lanes a regain queues wait for the connect attempt in
+flight, and so do the startup probes of the documents the restart opens, and the
 acknowledgement's catch-up then covers both. The socket's attempt stays pending
 while its declaration waits for the local tree to load, bounded by the 15-second
 acknowledgement deadline. Up to two listing requests cover the lane Explorer
 opens (if it opens ahead of the probe) and one unwatermarked batch for the
 initial document probe, which reads up to 32 lanes per request. The two
-orderings cost nearly the same bytes, because the lane Explorer lists leaves
-the probe's batch: the settled restart with eight notes sent 816 request and
-3,517 response bytes in one listing, and 813 and 3,521 in two. A settled
-restart sends no sync. Before
-they waited, queued lanes and startup probes ran ahead of the catch-up, and
-with the acknowledgement 300 ms late a settled restart cost 14 to 16 requests.
-A third size, eight folders of one note each, costs no more: the tree crawl
-lists the root lane and each known folder's child lane, up to 32 parent lanes
-per request, so it is one request here too. The root lane's second listing, for
-membership, takes one of the 32, so a tree of 31 folders or more needs a second
-request. The first restart after a local edit is served the edited note's
-folder, whose lane the catch-up then lists: one more listing than a settled
-restart; the note is not synced and its head is not read, because the device's
-own accepted update is behind its cursor.
+orderings cost nearly the same bytes, because the lane Explorer lists leaves the
+probe's batch: the settled restart with eight notes sent 816 request and 3,517
+response bytes in one listing, and 813 and 3,521 in two. A settled restart sends
+no sync. Before they waited, queued lanes and startup probes ran ahead of the
+catch-up, and with the acknowledgement 300 ms late a settled restart cost 14 to
+16 requests. A third size, eight folders of one note each, costs no more: the
+tree crawl lists the root lane and each known folder's child lane, up to 32
+parent lanes per request, so it is one request here too. The root lane's second
+listing, for membership, takes one of the 32, so a tree of 31 folders or more
+needs a second request. The first restart after a local edit is served the
+edited note's folder, whose lane the catch-up then lists: one more listing than
+a settled restart; the note is not synced and its head is not read, because the
+device's own accepted update is behind its cursor.
 
 A connect costs one tree crawl. Going online starts a crawl, and so does the
 interest acknowledgement that follows, which must list after the

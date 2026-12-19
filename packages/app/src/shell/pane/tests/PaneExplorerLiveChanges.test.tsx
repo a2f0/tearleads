@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { EngineClient } from "@tearleads/client-sdk";
-import { fireEvent, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect } from "react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
@@ -13,11 +13,26 @@ import {
   openExplorer,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
-  waitForPaneRuntimeToSettle,
 } from "../../../../test/helpers/paneTestUtils";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+/** What an open Explorer asks of the engine, none of which sends a request. */
+const LOCAL_READS = new Set<string>([
+  "listAllDocuments",
+  "listBlobsNeedingThumbnails",
+  "listContactIdentityCandidates",
+  "listContainers",
+  "listLocalIntents",
+  "listLocalOrganizations",
+  "listLocalSyncNotices",
+  "listOrgSyncPauses",
+  "listPendingWrites",
+  "listRecoveryFolders",
+  "listSecurityIncidents",
+  "readDocument",
+]);
 
 function EngineProbe({
   capture,
@@ -111,11 +126,15 @@ test(
     );
     expect(() => getExplorerContainerItem(explorer, "Canary A")).toThrow();
     expect(titles()).toEqual(["Edited while away"]);
-    await waitForPaneRuntimeToSettle();
+    // Until no view has asked for anything for half a second.
+    for (let asked = -1; asked !== dispatch.mock.calls.length; ) {
+      asked = dispatch.mock.calls.length;
+      await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+    }
     const methods = dispatch.mock.calls.map(([command]) => command.method);
     expect(methods).toContain("listAllDocuments");
-    // Beside this test's own writes, only local reads.
-    expect(methods.filter((method) => !/^(list|read)/u.test(method))).toEqual([
+    // Beside this test's own writes, only these local reads.
+    expect(methods.filter((method) => !LOCAL_READS.has(method))).toEqual([
       "upsertContainer",
       "saveDocument",
       "saveDocument",

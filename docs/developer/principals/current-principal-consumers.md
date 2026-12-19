@@ -209,8 +209,9 @@ the discovery of one peer-created folder.
 Every one of these cases pins organization-policy, group-policy and public
 history reads at zero. Each reconnect makes one WebSocket ticket request and
 no memberships read, since the acknowledgement names the revision of the list
-the pane holds. The ceilings are upper bounds, not required minimum
-counts; they and the per-route table are in
+the pane holds. The ceilings of the panes are upper bounds, not required
+minimum counts, and the simulator's counts are exact; they and the per-route
+table are in
 [restart and reconnect](../../sync/request-budgets.md#restart-and-reconnect),
 with the persistence boundary. The two pane fixtures contain two user folders
 and two notes and exclude pending mutations. The reconnect awaits the crawl of

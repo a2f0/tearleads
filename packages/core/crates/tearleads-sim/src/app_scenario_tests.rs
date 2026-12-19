@@ -227,9 +227,9 @@ fn folder_changes_missed_while_offline_are_recovered() -> Result<(), SimError> {
     )?;
     assert_eq!(app.folder_names(PHONE), ["Home", "Plans"]);
     let shown = app.explorer_revision(PHONE);
-    app.expect_requests(
+    app.expect_phone_reads(
         "reconnect after the rename",
-        &[(PHONE, and_finds_one(settled_reconnect(), FOLDER_PROJECTION))],
+        and_finds_one(settled_reconnect(), FOLDER_PROJECTION),
         |app| app.device(PHONE).go_online(),
     )?;
     assert_eq!(app.folder_names(PHONE), ["Home", "Projects"]);
@@ -239,9 +239,9 @@ fn folder_changes_missed_while_offline_are_recovered() -> Result<(), SimError> {
     app.device(PHONE).go_offline()?;
     app.world.add_folder("Archive")?;
     assert_eq!(app.folder_names(PHONE), ["Home", "Projects"]);
-    app.expect_requests(
+    app.expect_phone_reads(
         "reconnect after a peer added a folder",
-        &[(PHONE, and_finds_one(settled_reconnect(), FOLDER_PROJECTION))],
+        and_finds_one(settled_reconnect(), FOLDER_PROJECTION),
         |app| app.device(PHONE).go_online(),
     )?;
     assert_eq!(app.folder_names(PHONE), ["Archive", "Home", "Projects"]);
@@ -347,12 +347,12 @@ fn a_reconnect_lists_the_folder_of_an_own_edit_once() -> Result<(), SimError> {
     app.expect_silent_phone("disconnect", |app| app.device(PHONE).go_offline())?;
     // The edit moved its folder, and the listing names an update the phone
     // wrote itself, so no note is read.
-    app.expect_requests(
+    app.expect_phone_reads(
         "reconnect after an edit",
-        &[(PHONE, settled_reconnect().exactly(DOCUMENT_LISTING, 1))],
+        settled_reconnect().exactly(DOCUMENT_LISTING, 1),
         |app| app.device(PHONE).go_online(),
     )?;
-    app.expect_requests("reconnect again", &[(PHONE, settled_reconnect())], |app| {
+    app.expect_phone_reads("reconnect again", settled_reconnect(), |app| {
         app.device(PHONE).go_offline()?;
         app.device(PHONE).go_online()
     })?;
