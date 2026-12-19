@@ -36,92 +36,31 @@ fn failure(budget: &RequestBudget, log: &SimRequestLog) -> String {
 
 #[test]
 fn route_keys_match_the_typescript_budget_names() {
-    for (method, path, expected) in [
-        (HttpMethod::Post, "/documents/d-1/sync", SYNC),
-        (HttpMethod::Post, "/documents", "POST /documents"),
-        (
-            HttpMethod::Post,
-            "/documents/pulls/query",
-            "POST /documents/pulls/query",
-        ),
-        (
-            HttpMethod::Post,
-            "/documents/writer-projections/query",
-            "POST /documents/writer-projections/query",
-        ),
-        (
-            HttpMethod::Post,
-            "/containers/parent-lanes/query",
-            "POST /containers/parent-lanes/query",
-        ),
-        (
-            HttpMethod::Post,
-            "/containers/documents/query",
-            "POST /containers/documents/query",
-        ),
-        (
-            HttpMethod::Post,
-            "/containers/with-metadata-document",
-            "POST /containers/with-metadata-document",
-        ),
-        (
-            HttpMethod::Post,
-            "/containers/c-1/move",
-            "POST /containers/:containerId/move",
-        ),
-        (
-            HttpMethod::Get,
-            "/auth/device-states/u-1?afterVersion=2",
-            "GET /auth/device-states/:userId",
-        ),
-        (
-            HttpMethod::Get,
-            "/auth/user-identity/u-1",
-            "GET /auth/user-identity/:userId",
-        ),
-        (
-            HttpMethod::Get,
-            "/principals/organization/o-1/policy",
-            "GET /principals/organization/:organizationId/policy",
-        ),
-        (
-            HttpMethod::Get,
-            "/blobs/b-1/bytes",
-            "GET /blobs/:blobId/bytes",
-        ),
-        (
-            HttpMethod::Delete,
-            "/blobs/stages/multipart/s-1",
-            "DELETE /blobs/stages/multipart/:stageId",
-        ),
-        (
-            HttpMethod::Get,
-            "/organization-memberships",
-            "GET /organization-memberships",
-        ),
-        (
-            HttpMethod::Get,
-            "/organizations/o-1/groups/g-1/containers",
-            "GET /organizations/:organizationId/groups/:groupId/containers",
-        ),
-        (
-            HttpMethod::Post,
-            "/blobs/stages/multipart/s-1/parts/2/upload",
-            "POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload",
-        ),
-        (
-            HttpMethod::Post,
-            "/blobs/b-1/attachment-bindings/a-1/detach",
-            "POST /blobs/:blobId/attachment-bindings/:bindingId/detach",
-        ),
-        (
-            HttpMethod::Put,
-            "/object-store/stage/s-1/2?signature=x",
-            "PUT /object-store/stage/:stageId/:partNumber",
-        ),
+    for route in [
+        "/auth/device-states/:userId",
+        "/auth/user-identity/:userId",
+        "/blobs/:blobId/attachment-bindings/:bindingId/detach",
+        "/blobs/:blobId/bytes",
+        "/blobs/stages/multipart",
+        "/blobs/stages/multipart/:stageId",
+        "/blobs/stages/multipart/:stageId/parts/:partNumber/upload",
+        "/containers/:containerId/move",
+        "/containers/documents/query",
+        "/containers/parent-lanes/query",
+        "/containers/with-metadata-document",
+        "/documents",
+        "/documents/:documentId/sync",
+        "/documents/pulls/query",
+        "/documents/writer-projections/query",
+        "/object-store/stage/:stageId/:partNumber",
+        "/organization-memberships",
+        "/organizations/:organizationId/groups/:groupId/containers",
+        "/principals/organization/:organizationId/policy",
     ] {
-        assert_eq!(route_key(method, path), expected);
+        let path = format!("{}?afterVersion=2", route.replace(':', "id-of-"));
+        assert_eq!(route_key(HttpMethod::Get, &path), format!("GET {route}"));
     }
+    assert_eq!(route_key(HttpMethod::Post, "/documents/d-1/sync"), SYNC);
 }
 
 #[test]

@@ -10,7 +10,7 @@ use tearleads_client::ports::{
 
 use crate::request_log::{OBJECT_STORE, SimRequestOutcome};
 use crate::rng::{SimClock, format_utc_iso_ms};
-use crate::server_discovery::{handle_document_lanes, handle_parent_lanes};
+use crate::server_discovery::{document_lane, handle_lanes, parent_lane};
 use crate::server_http_blobs::{handle_blob_route, handle_r2_signed_request};
 use crate::server_http_docs::{handle_document_pulls, handle_document_sync, handle_purge_proof};
 use crate::server_types::SimServer;
@@ -164,10 +164,10 @@ fn route_api_request(
         return handle_document_pulls(srv, device_id, req);
     }
     if req.method == HttpMethod::Post && path == "/containers/parent-lanes/query" {
-        return handle_parent_lanes(srv, device_id, req);
+        return handle_lanes(srv, device_id, req, parent_lane);
     }
     if req.method == HttpMethod::Post && path == "/containers/documents/query" {
-        return handle_document_lanes(srv, device_id, req);
+        return handle_lanes(srv, device_id, req, document_lane);
     }
     if req.method == HttpMethod::Post && path.starts_with("/documents/") && path.ends_with("/sync")
     {

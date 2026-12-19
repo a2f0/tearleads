@@ -82,60 +82,63 @@ fn page_of(scope: &str, lane: &Value, mut rows: Vec<LaneRow>, replay: bool) -> L
     page
 }
 
-fn lanes_of(req: &HttpRequest) -> Vec<Value> {
-    serde_json::from_slice::<Value>(&req.body)
-        .ok()
-        .and_then(|body| body.get("lanes").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
-}
-
-pub(crate) fn handle_parent_lanes(
+/// Answers each lane of a request with the page or failure `answer` gives.
+pub(crate) fn handle_lanes(
     srv: &mut SimServer,
     device_id: &str,
     req: &HttpRequest,
+    answer: fn(&mut SimServer, &str, &Value) -> Value,
 ) -> HttpResponse {
+    let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+    let lanes = body.get("lanes").and_then(Value::as_array);
     let mut results = Vec::new();
-    for lane in lanes_of(req) {
-        let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
-        let parent_id = lane.get("parentId").and_then(Value::as_str);
-        let ids_only = lane.get("idsOnly").and_then(Value::as_bool) == Some(true);
-        if let Some(org) = parent_id
-            .and_then(|id| srv.containers.get(id))
-            .map(|parent| parent.organization_id.clone())
-        {
-            audit_org_access(srv, device_id, &org);
+    for lane in lanes.into_iter().flatten() {
+        let mut result = answer(srv, device_id, lane);
+        if let Some(fields) = result.as_object_mut() {
+            let lane_id = lane.get("laneId").cloned().unwrap_or(Value::Null);
+            fields.insert("laneId".to_owned(), lane_id);
         }
-        let replay = srv.faults.dishonest_replay_revoked_containers;
-        let rows = srv
-            .containers
-            .values()
-            .filter(|container| container.parent_id.as_deref() == parent_id)
-            .filter_map(|container| container_row(srv, container, ids_only))
-            .collect();
-        let scope = format!("tree:{}", parent_id.unwrap_or_default());
-        let page = page_of(&scope, &lane, rows, replay);
-        results.push(if ids_only {
-            json!({
-                "laneId": lane_id,
-                "idsPage": {
-                    "items": page.items,
-                    "hasMore": page.has_more,
-                    "nextWatermark": page.next_watermark,
-                },
-            })
-        } else {
-            json!({
-                "laneId": lane_id,
-                "page": {
-                    "items": page.items,
-                    "tombstones": page.tombstones,
-                    "hasMore": page.has_more,
-                    "nextWatermark": page.next_watermark,
-                },
-            })
-        });
+        results.push(result);
     }
     json_response(200, &json!({ "results": results }))
+}
+
+/// One lane of `POST /containers/parent-lanes/query`.
+pub(crate) fn parent_lane(srv: &mut SimServer, device_id: &str, lane: &Value) -> Value {
+    let parent_id = lane.get("parentId").and_then(Value::as_str);
+    let ids_only = lane.get("idsOnly").and_then(Value::as_bool) == Some(true);
+    if let Some(org) = parent_id
+        .and_then(|id| srv.containers.get(id))
+        .map(|parent| parent.organization_id.clone())
+    {
+        audit_org_access(srv, device_id, &org);
+    }
+    let replay = srv.faults.dishonest_replay_revoked_containers;
+    let rows = srv
+        .containers
+        .values()
+        .filter(|container| container.parent_id.as_deref() == parent_id)
+        .filter_map(|container| container_row(srv, container, ids_only))
+        .collect();
+    let scope = format!("tree:{}", parent_id.unwrap_or_default());
+    let page = page_of(&scope, lane, rows, replay);
+    if ids_only {
+        return json!({
+            "idsPage": {
+                "items": page.items,
+                "hasMore": page.has_more,
+                "nextWatermark": page.next_watermark,
+            },
+        });
+    }
+    json!({
+        "page": {
+            "items": page.items,
+            "tombstones": page.tombstones,
+            "hasMore": page.has_more,
+            "nextWatermark": page.next_watermark,
+        },
+    })
 }
 
 fn container_row(srv: &SimServer, c: &SimServerContainer, ids_only: bool) -> Option<LaneRow> {
@@ -188,59 +191,45 @@ fn container_row(srv: &SimServer, c: &SimServerContainer, ids_only: bool) -> Opt
     })
 }
 
-pub(crate) fn handle_document_lanes(
-    srv: &mut SimServer,
-    device_id: &str,
-    req: &HttpRequest,
-) -> HttpResponse {
-    let mut results = Vec::new();
-    for lane in lanes_of(req) {
-        let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
-        let container_id = lane.get("containerId").and_then(Value::as_str);
-        let Some(container) = container_id.and_then(|id| srv.containers.get(id)).cloned() else {
-            results.push(json!({
-                "laneId": lane_id,
-                "failure": {
-                    "status": 404,
-                    "code": "container_not_found",
-                    "error": "Container not found",
-                },
-            }));
-            continue;
-        };
-        if container.revoked && !srv.faults.dishonest_replay_revoked_containers {
-            results.push(json!({
-                "laneId": lane_id,
-                "failure": { "status": 403, "error": "Forbidden" },
-            }));
-            continue;
-        }
-        audit_org_access(srv, device_id, &container.organization_id);
-        let heads_only = lane.get("headsOnly").and_then(Value::as_bool) == Some(true);
-        let replay = srv.faults.dishonest_relist_purged_docs;
-        let rows = srv
-            .documents
-            .values()
-            .filter(|document| document.linked_container_ids.contains(&container.id))
-            // Folder names travel through the container tree, not this lane.
-            .filter(|document| !srv.is_metadata_document(&document.id))
-            .filter(|document| document.purge_proof.is_none() || replay)
-            .map(|document| document_row(document, heads_only))
-            .collect();
-        let page = page_of(&format!("documents:{}", container.id), &lane, rows, replay);
-        let mut body = json!({
-            "items": [],
-            "tombstones": page.tombstones,
-            "hasMore": page.has_more,
-            "nextWatermark": page.next_watermark,
+/// One lane of `POST /containers/documents/query`.
+pub(crate) fn document_lane(srv: &mut SimServer, device_id: &str, lane: &Value) -> Value {
+    let container_id = lane.get("containerId").and_then(Value::as_str);
+    let Some(container) = container_id.and_then(|id| srv.containers.get(id)).cloned() else {
+        return json!({
+            "failure": {
+                "status": 404,
+                "code": "container_not_found",
+                "error": "Container not found",
+            },
         });
-        if let Some(fields) = body.as_object_mut() {
-            let listed = if heads_only { "heads" } else { "items" };
-            fields.insert(listed.to_owned(), Value::Array(page.items));
-        }
-        results.push(json!({ "laneId": lane_id, "page": body }));
+    };
+    if container.revoked && !srv.faults.dishonest_replay_revoked_containers {
+        return json!({ "failure": { "status": 403, "error": "Forbidden" } });
     }
-    json_response(200, &json!({ "results": results }))
+    audit_org_access(srv, device_id, &container.organization_id);
+    let heads_only = lane.get("headsOnly").and_then(Value::as_bool) == Some(true);
+    let replay = srv.faults.dishonest_relist_purged_docs;
+    let rows = srv
+        .documents
+        .values()
+        .filter(|document| document.linked_container_ids.contains(&container.id))
+        // Folder names travel through the container tree, not this lane.
+        .filter(|document| !srv.is_metadata_document(&document.id))
+        .filter(|document| document.purge_proof.is_none() || replay)
+        .map(|document| document_row(document, heads_only))
+        .collect();
+    let page = page_of(&format!("documents:{}", container.id), lane, rows, replay);
+    let mut listed = json!({
+        "items": [],
+        "tombstones": page.tombstones,
+        "hasMore": page.has_more,
+        "nextWatermark": page.next_watermark,
+    });
+    if let Some(fields) = listed.as_object_mut() {
+        let kind = if heads_only { "heads" } else { "items" };
+        fields.insert(kind.to_owned(), Value::Array(page.items));
+    }
+    json!({ "page": listed })
 }
 
 fn document_row(document: &SimServerDocument, heads_only: bool) -> LaneRow {
