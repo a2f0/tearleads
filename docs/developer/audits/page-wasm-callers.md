@@ -110,7 +110,6 @@ roster and metadata slots, whose callers already wait.
 | Field readers and value checks | `readProjectedFieldsWithRust`, `validateDocumentValueWithRust` in [`rustDocumentProjector.ts`](../../../packages/app-domain/src/utils/rustDocumentProjector.ts) | document forms, such as [`contactDocumentModel.ts:133`](../../../packages/app/src/document-types/contact/contactDocumentModel.ts) | after | none |
 | File and kind lookups | `inferFileMimeType`, `getDocumentFileImporter`, `isFileBackedDocumentKind` | [`importers.ts:57`](../../../packages/app/src/document-types/importers.ts), [`registry.ts:169`](../../../packages/app/src/document-types/registry.ts) | after | none |
 | Database error class | `isDatabaseUnavailableError`, `isDatabaseTransactionBusyError` | 10 app files through [`databaseUnavailable.ts`](../../../packages/client-sdk/src/data/sqlite/availability/databaseUnavailable.ts), which already has a TypeScript fallback | both | none |
-| Sync refusal class | `classifySyncRefusalCode` | [`syncAttention.ts:94`](../../../packages/client-sdk/src/data/sync/syncAttention.ts), from explorer, favorites and blob lists, and from `engine-workflows` | after | none |
 | System slots | `deriveOrganizationTrashSystemSlot` and the roster and metadata slots, each one SHA-256 | [`systemContainers.ts:250`](../../../packages/app-domain/src/stores/systemContainers.ts), [`ExplorerSystemContainers.ts:49`](../../../packages/app-domain/src/stores/explorer/ExplorerSystemContainers.ts), [`contactsSlotVersions.ts:23`](../../../packages/app-domain/src/stores/contactsSlotVersions.ts), and six files in [`packages/app/src`](../../../packages/app/src/) | after | none; rows carry `system_slot`, not the slot an organization should have |
 | Device descriptor and pairing code | `userDeviceDescriptorRefusal`, `normalizeUserDeviceDescriptor`, `parseDevicePairingToken` | [`deviceDescriptorText.ts:62`](../../../packages/app/src/components/identity/device-descriptor/deviceDescriptorText.ts), [`deviceDescriptor.ts:63`](../../../packages/app/src/host/deviceDescriptor.ts), [`useApproveDevicePairingActions.ts:22`](../../../packages/app/src/components/identity/device-pairing/useApproveDevicePairingActions.ts) | both | pairing code only: `RemoteAuthWorkflow`, inspect device pairing |
 
@@ -124,10 +123,14 @@ proposes no change to them.
 | `auth/engineIdentityLinks.ts:99`, `:215` | identity bundle fingerprint |
 | `auth/enginePairingAndDevices.ts:414` | key pairs from a seed phrase, for recovery |
 | `documents/engineDocumentStoreHelpers.ts:140` | SHA-256 of an attachment |
-| `documents/engineDocumentQueries.ts:187`, `:202`, `documents/engineDocumentQueryMappers.ts:226`, `:364`, `documents/engineContainerItemWindow.ts:68`, `containers/engineContainerMappers.ts:26` | sync refusal class, shared with the UI helper above |
+| `documents/engineDocumentQueries.ts:187`, `:202`, `documents/engineDocumentQueryMappers.ts:226`, `:364`, `documents/engineContainerItemWindow.ts:104`, `:141` | sync refusal class |
 | `org/engineLocalOrganizations.ts:133`, `org/enginePolicyMetadata.ts:122` | metadata slot |
 | `org/engineOrgMutationEnv.ts:94`, `org/engineOrgPolicyWorkflows.ts:52` | artifact signer name |
 | `org/enginePolicyResolution.ts:203` | identity bundle fingerprint |
+
+The app also calls `createContainerDocumentObjectSyncState`, which can reach the
+sync refusal class, but never with a refusal code or an error. Only
+`engine-workflows` gets that far, so the class is not a B6 helper.
 
 ## In the bundle but not called
 
@@ -171,10 +174,10 @@ exports, so removing them changes the [public API](../client-sdk/public-api.md).
 B6 covers unlock paths and small UI helpers, and may not change the engine's
 WASM file. Until B7 that leaves TypeScript as the only place a helper can go.
 
-**Decide first.** Most of these helpers were TypeScript until December 7 and 8,
-when #3719, #3720, #3721, #3724, #3725 and #3726 moved them to Rust to have one
-source. Steps 1 to 5 reverse that. The repository owner should agree before step
-1 starts. In the Rust crates, the functions sampled from each group are used only
+**Decide first.** Most of these helpers were TypeScript until December 8. Then
+PRs #3720, #3721, #3724, #3725 and #3726 moved them to Rust to have one source.
+Steps 1 to 5 reverse that. The repository owner should agree before step 1
+starts. In the Rust crates, the functions sampled from each group are used only
 by the crate that defines them, except the date arithmetic, which the engine
 also uses. Deleting the Rust copies would be Team A's work.
 
@@ -183,10 +186,9 @@ also uses. Deleting the Rust copies would be Team A's work.
    compiles the WASM before its first render. The runtime machine, or a
    saved root-key identity, still compiles it soon after.
 2. **Classifiers and lookups.** Database error class (keep the fallback that
-   exists), sync refusal class, backup header flag, MIME type and document kind.
+   exists), backup header flag, MIME type and document kind.
    Safe: pure functions over short inputs, and the Rust answers can be recorded
-   as test vectors first. `engine-workflows` picks up the refusal class without
-   being edited.
+   as test vectors first.
 3. **Runtime, store and view machines.** The remaining 24, one area per PR. Safe
    when each keeps its tests and is compared with the Rust transition over every
    state and event. `transitionAppRuntimeState` goes last and needs a fresh
