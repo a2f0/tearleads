@@ -3,6 +3,11 @@ import type {
   CoLocatedRustEngineResponse,
 } from "./coLocatedRustEngineProtocol";
 import type { createCoLocatedRustEngineWorkerHost } from "./coLocatedRustEngineWorker";
+import { createCoLocatedRustWorkerCommandRunner } from "./coLocatedRustWorkerCommandRunner";
+import type {
+  CoLocatedRustWorkerRequest,
+  CoLocatedRustWorkerResponse,
+} from "./coLocatedRustWorkerProtocol";
 import type {
   CoLocatedDatabaseBackend,
   CoLocatedSqliteDatabase,
@@ -245,18 +250,114 @@ export function createTrackingBackend(hooks?: {
   return { backend, counts };
 }
 
-export function createScopeBridge(
-  host: ReturnType<typeof createCoLocatedRustEngineWorkerHost>,
-) {
+type WorkerHost = ReturnType<typeof createCoLocatedRustEngineWorkerHost>;
+
+type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
+
+/** A command or lifecycle request, numbered or not. */
+type EngineRequestInput = OmitId<CoLocatedRustEngineRequest> & {
+  readonly id?: number;
+};
+
+type PostToWorker = (
+  request: CoLocatedRustWorkerRequest,
+) => Promise<CoLocatedRustWorkerResponse>;
+
+/**
+ * What a real `postMessage` delivers: a structured clone made when the
+ * message is posted, with each transferred buffer detached from the sender.
+ */
+export function postedCopy<T>(message: T, transfer?: Transferable[]): T {
+  return structuredClone(
+    message,
+    transfer && transfer.length > 0 ? { transfer } : undefined,
+  );
+}
+
+/**
+ * Runs engine requests the way the leader tab does: lifecycle requests go to
+ * the worker as they are, and every command through the production
+ * {@link createCoLocatedRustWorkerCommandRunner}, which encodes it into
+ * frames. The answer has the shape the command resolves to in the tab.
+ */
+function createEngineRequestDispatcher(
+  post: PostToWorker,
+  runtimePeerSeed?: string,
+): (request: EngineRequestInput) => Promise<CoLocatedRustEngineResponse> {
+  let nextFrameId = 1_000_000;
+  const runner = createCoLocatedRustWorkerCommandRunner({
+    runtimePeerSeed,
+    async send(body) {
+      const id = nextFrameId++;
+      const response = await post({ ...body, id });
+      if (!response.ok) {
+        throw new Error(response.error);
+      }
+      return response.payload;
+    },
+  });
+  return async (request) => {
+    const id = request.id ?? 0;
+    if (
+      request.method === "open" ||
+      request.method === "close" ||
+      request.method === "delete"
+    ) {
+      const response = await post({ ...request, id });
+      if (!response.ok) {
+        return response;
+      }
+      if (
+        response.payload.kind !== "opened" &&
+        response.payload.kind !== "closed" &&
+        response.payload.kind !== "deleted"
+      ) {
+        throw new Error(`unexpected lifecycle answer ${response.payload.kind}`);
+      }
+      return { id, ok: true, payload: response.payload };
+    }
+    try {
+      return { id, ok: true, payload: await runner.run(request) };
+    } catch (error: unknown) {
+      return {
+        error: error instanceof Error ? error.message : String(error),
+        id,
+        ok: false,
+      };
+    }
+  };
+}
+
+const hostDispatchers = new WeakMap<
+  WorkerHost,
+  ReturnType<typeof createEngineRequestDispatcher>
+>();
+
+/** Sends one engine request to `host` as the leader tab would. */
+export function dispatchEngineRequest(
+  host: WorkerHost,
+  request: EngineRequestInput,
+): Promise<CoLocatedRustEngineResponse> {
+  let dispatcher = hostDispatchers.get(host);
+  if (!dispatcher) {
+    dispatcher = createEngineRequestDispatcher((workerRequest) =>
+      host.dispatch(workerRequest),
+    );
+    hostDispatchers.set(host, dispatcher);
+  }
+  return dispatcher(request);
+}
+
+export function createScopeBridge(host: WorkerHost) {
   const workerSide = new EventTarget();
-  let nextId = 1;
   let sentCount = 0;
   let inboundMessages = 0;
   let outboundPostMessages = 0;
-  const transfersByRequestId = new Map<number, ReadonlyArray<Transferable>>();
+  let frameAnswers = 0;
+  let transferredFrameAnswers = 0;
   const pending = new Map<
     number,
-    (response: CoLocatedRustEngineResponse) => void
+    (response: CoLocatedRustWorkerResponse) => void
   >();
 
   const detach = host.attach({
@@ -268,14 +369,21 @@ export function createScopeBridge(
         }
       });
     },
-    postMessage(response, transfer) {
+    postMessage(message, transfer) {
       outboundPostMessages += 1;
-      if ("event" in response) {
+      if ("event" in message) {
         return;
       }
-      if (transfer && transfer.length > 0) {
-        transfersByRequestId.set(response.id, transfer);
+      if (message.ok && message.payload.kind === "rawProto") {
+        frameAnswers += 1;
+        if (
+          transfer?.length === 1 &&
+          transfer[0] === message.payload.bytes.buffer
+        ) {
+          transferredFrameAnswers += 1;
+        }
       }
+      const response = postedCopy(message, transfer);
       const resolvePending = pending.get(response.id);
       if (resolvePending) {
         pending.delete(response.id);
@@ -284,18 +392,14 @@ export function createScopeBridge(
     },
   });
 
-  function send<
-    TReq extends CoLocatedRustEngineRequest extends infer R
-      ? R extends { readonly id: number }
-        ? Omit<R, "id">
-        : never
-      : never,
-  >(request: TReq): Promise<CoLocatedRustEngineResponse> {
-    const id = nextId++;
+  /** Posts one message to the worker, as raw as it goes on the wire. */
+  function post(
+    request: CoLocatedRustWorkerRequest,
+  ): Promise<CoLocatedRustWorkerResponse> {
     sentCount += 1;
-    const envelope: unknown = { ...request, id };
-    return new Promise<CoLocatedRustEngineResponse>((resolve) => {
-      pending.set(id, resolve);
+    const envelope = postedCopy(request);
+    return new Promise<CoLocatedRustWorkerResponse>((resolve) => {
+      pending.set(request.id, resolve);
       queueMicrotask(() => {
         workerSide.dispatchEvent(
           new MessageEvent("message", { data: envelope }),
@@ -304,12 +408,20 @@ export function createScopeBridge(
     });
   }
 
+  let nextId = 1;
+  const dispatch = createEngineRequestDispatcher(post);
+
   return {
     detach,
     getInboundMessages: () => inboundMessages,
     getOutboundPostMessages: () => outboundPostMessages,
     getSentCount: () => sentCount,
-    getTransferFor: (id: number) => transfersByRequestId.get(id) ?? [],
-    send,
+    /** Encoded answers the worker posted, and how many it moved to the tab. */
+    getFrameAnswers: () => frameAnswers,
+    getTransferredFrameAnswers: () => transferredFrameAnswers,
+    post,
+    /** Sends one engine request as the leader tab would. */
+    send: (request: OmitId<CoLocatedRustEngineRequest>) =>
+      dispatch({ ...request, id: nextId++ }),
   };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { decodeRpcMethod, rpcOk } from "../../engine/engineProtoWire.testUtils";
 import {
   createBrowserRustEngineCoordinator,
   DEFAULT_RUST_ENGINE_WORKER_URL,
@@ -16,20 +17,21 @@ import {
   defaultRustChannelName,
   defaultRustLockName,
 } from "./coLocatedRustCrossTab";
+import { postedCopy } from "./coLocatedRustEngine.testUtils";
 import {
   type CoLocatedRustDedicatedWorker,
   type CoLocatedRustLeaderChangeEvent,
   createCoLocatedRustEngineCoordinator,
 } from "./coLocatedRustEngineCoordinator";
-import type {
-  CoLocatedRustEngineRequest,
-  CoLocatedRustEngineWorkerMessage,
-} from "./coLocatedRustEngineProtocol";
 import {
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
 } from "./coLocatedRustEngineWorker";
 import { CoLocatedRustWorkerClient } from "./coLocatedRustWorkerClient";
+import type {
+  CoLocatedRustWorkerMessage,
+  CoLocatedRustWorkerRequest,
+} from "./coLocatedRustWorkerProtocol";
 import type {
   CoLocatedDatabaseBackend,
   CoLocatedEngineOpenOptions,
@@ -74,8 +76,12 @@ class InProcessRustWorker implements CoLocatedRustDedicatedWorker {
           if (event instanceof MessageEvent) listener(event);
         });
       },
-      postMessage: (message: CoLocatedRustEngineWorkerMessage) => {
+      postMessage: (
+        posted: CoLocatedRustWorkerMessage,
+        transfer?: Transferable[],
+      ) => {
         if (!this.terminated) {
+          const message = postedCopy(posted, transfer);
           queueMicrotask(() => {
             if (!this.terminated) {
               const ev = new MessageEvent("message", { data: message });
@@ -87,8 +93,12 @@ class InProcessRustWorker implements CoLocatedRustDedicatedWorker {
     });
   }
 
-  postMessage(request: CoLocatedRustEngineRequest): void {
+  postMessage(
+    posted: CoLocatedRustWorkerRequest,
+    transfer?: Transferable[],
+  ): void {
     if (!this.terminated) {
+      const request = postedCopy(posted, transfer);
       queueMicrotask(() => {
         if (!this.terminated) {
           this.workerSide.dispatchEvent(
@@ -413,11 +423,18 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
               }),
             );
           }, 60);
-        } else if (req.method === "migrateSchema") {
+        } else if (
+          req.method === "rawProto" &&
+          decodeRpcMethod(req.bytes).endsWith("/MigrateSchema")
+        ) {
           queueMicrotask(() => {
             target.dispatchEvent(
               new MessageEvent("message", {
-                data: { id: req.id, ok: true, payload: { kind: "migrated" } },
+                data: {
+                  id: req.id,
+                  ok: true,
+                  payload: { bytes: rpcOk([]), kind: "rawProto" },
+                },
               }),
             );
           });

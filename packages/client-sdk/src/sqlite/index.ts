@@ -65,6 +65,14 @@ export {
   createInMemoryEngineBlobStore,
 } from "./engine-worker/coLocatedRustEngineWorker";
 export {
+  type CoLocatedRustRawProtoRequest,
+  type CoLocatedRustWorkerMessage,
+  type CoLocatedRustWorkerRequest,
+  type CoLocatedRustWorkerResponse,
+  type CoLocatedRustWorkerResultPayload,
+  isCoLocatedRustWorkerRequest,
+} from "./engine-worker/coLocatedRustWorkerProtocol";
+export {
   type EngineWorkerLeaderEffect,
   type EngineWorkerLeaderEvent,
   type EngineWorkerLeaderState,

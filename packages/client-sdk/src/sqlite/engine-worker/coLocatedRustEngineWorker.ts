@@ -1,39 +1,49 @@
 import {
-  createEngineWasmHost,
-  type EngineWasmBlobStore,
-  type EngineWasmHost,
   EngineWasmTrappedError,
+  type EngineWasmWorkerHost,
 } from "@tearleads/core/engine-wasm";
 import {
-  adaptCoLocatedSqliteDatabase,
   buildDeletedTransition,
-  type CoLocatedRustEngineCommandRequest,
   closeBlobsBestEffort,
   closeDatabaseBestEffort,
+  createWorkerEngineHost,
   deleteReopenedDatabase,
-  describeWorkerError,
-  dispatchRustEngineCommand,
-  postWorkerResponseSafely,
   purgeExternalBlobStore,
   resolveDeleteTargetOptions,
   resolveWorkerBlobEncryptionKey,
   resolveWorkerBlobStore,
   validateWorkerOpenPolicy,
 } from "./coLocatedRustEngineDispatch";
-import { assertLocalSeedingAllowed } from "./coLocatedRustEngineMutationDispatch";
 import {
   type ClearableEngineBlobStore,
   type ClosableEngineBlobStore,
-  type CoLocatedRustEngineRequest,
-  type CoLocatedRustEngineResponse,
-  type CoLocatedRustEngineResultPayload,
   type CoLocatedRustEngineWorkerState,
-  extractMalformedRequestId,
   INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
-  isCoLocatedRustEngineRequest,
   transitionCoLocatedRustEngineWorkerState,
-} from "./coLocatedRustEngineProtocol";
+} from "./coLocatedRustEngineWorkerMachine";
+import {
+  dispatchRustSyncCommand,
+  kickActiveSyncAfterWrite,
+} from "./coLocatedRustSyncDispatch";
 import { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
+import {
+  admitRawProtoFrame,
+  applyRawProtoAnswer,
+  wipeRefusedFrame,
+} from "./coLocatedRustWorkerFrames";
+import {
+  type CoLocatedRustRawProtoRequest,
+  type CoLocatedRustWorkerRequest,
+  type CoLocatedRustWorkerResponse,
+  type CoLocatedRustWorkerResultPayload,
+  extractMalformedWorkerRequestId,
+  isCoLocatedRustWorkerRequest,
+  zeroFrame,
+} from "./coLocatedRustWorkerProtocol";
+import {
+  describeWorkerError,
+  postWorkerResponseSafely,
+} from "./coLocatedRustWorkerResponses";
 import type {
   CoLocatedRustEngineWorkerHost,
   CoLocatedRustEngineWorkerScope,
@@ -58,6 +68,11 @@ export type {
   CoLocatedRustEngineWorkerScope,
   CreateCoLocatedRustEngineWorkerHostOptions,
 } from "./coLocatedRustWorkerTypes";
+
+type OpenWorkerState = Extract<
+  CoLocatedRustEngineWorkerState,
+  { status: "open" }
+>;
 
 class CoLocatedRustEngineWorkerHostImpl
   implements CoLocatedRustEngineWorkerHost
@@ -90,10 +105,10 @@ class CoLocatedRustEngineWorkerHostImpl
   }
 
   dispatch(
-    request: CoLocatedRustEngineRequest,
-  ): Promise<CoLocatedRustEngineResponse> {
+    request: CoLocatedRustWorkerRequest,
+  ): Promise<CoLocatedRustWorkerResponse> {
     const { promise, resolve } =
-      Promise.withResolvers<CoLocatedRustEngineResponse>();
+      Promise.withResolvers<CoLocatedRustWorkerResponse>();
     this.queue = this.queue.then(async () => {
       try {
         resolve({
@@ -107,6 +122,12 @@ class CoLocatedRustEngineWorkerHostImpl
           id: request.id,
           ok: false,
         });
+      } finally {
+        // The engine has copied the frame into its own memory, or the worker
+        // refused it; either way no plaintext request stays behind here.
+        if (request.method === "rawProto") {
+          zeroFrame(request.bytes);
+        }
       }
     });
     return promise;
@@ -115,8 +136,9 @@ class CoLocatedRustEngineWorkerHostImpl
   attach(scope: CoLocatedRustEngineWorkerScope): () => void {
     const post = scope.postMessage.bind(scope);
     const listener = (event: MessageEvent<unknown>) => {
-      if (!isCoLocatedRustEngineRequest(event.data)) {
-        const malformedId = extractMalformedRequestId(event.data);
+      if (!isCoLocatedRustWorkerRequest(event.data)) {
+        wipeRefusedFrame(event.data);
+        const malformedId = extractMalformedWorkerRequestId(event.data);
         if (malformedId !== null) {
           postWorkerResponseSafely(post, {
             error: "Invalid co-located Rust engine request payload.",
@@ -192,38 +214,9 @@ class CoLocatedRustEngineWorkerHostImpl
     this.assertNotStale(generation);
   }
 
-  private createWasmEngineHost(
-    wasmModule: WebAssembly.Module,
-    db: CoLocatedSqliteDatabase,
-    blobs: EngineWasmBlobStore,
-    derivedBlobKey: Uint8Array,
-    openOptions: CoLocatedEngineOpenOptions,
-  ): EngineWasmHost {
-    const runtimePeerSeed =
-      openOptions.runtimePeerSeed && openOptions.runtimePeerSeed.length > 0
-        ? openOptions.runtimePeerSeed
-        : this.defaultRuntimePeerSeed;
-    return createEngineWasmHost({
-      ...(this.options.allowLocalSeeding === true
-        ? { allowLocalSeeding: true }
-        : {}),
-      blobEncryption: { key: derivedBlobKey, namespace: openOptions.scopeKey },
-      blobs,
-      database: adaptCoLocatedSqliteDatabase(db),
-      ...(this.options.fillRandomBytes !== undefined
-        ? { fillRandomBytes: this.options.fillRandomBytes }
-        : {}),
-      ...(this.options.nowMs !== undefined
-        ? { nowMs: this.options.nowMs }
-        : {}),
-      runtimePeerSeed,
-      wasmModule,
-    });
-  }
-
   private async openDatabase(
     openOptions: CoLocatedEngineOpenOptions,
-  ): Promise<CoLocatedRustEngineResultPayload> {
+  ): Promise<CoLocatedRustWorkerResultPayload> {
     const sanitizedOptions = stripBlobKeyFromOpenOptions(openOptions);
     validateWorkerOpenPolicy({
       blobs: this.options.blobs,
@@ -239,7 +232,7 @@ class CoLocatedRustEngineWorkerHostImpl
     let db: CoLocatedSqliteDatabase | null = null;
     let openedBlobs: ClosableEngineBlobStore | null = null;
     let ownedBlobs: ClearableEngineBlobStore | null = null;
-    let engine: EngineWasmHost | null = null;
+    let engine: EngineWasmWorkerHost | null = null;
     let derivedBlobKey: Uint8Array | null = null;
     try {
       const [wasmResult, dbResult] = await Promise.allSettled([
@@ -270,13 +263,14 @@ class CoLocatedRustEngineWorkerHostImpl
         this.options.blobKey,
       );
       this.assertNotStale(generation);
-      engine = this.createWasmEngineHost(
-        wasmModule,
-        openedDb,
-        resolvedBlobs.blobs,
+      engine = createWorkerEngineHost(this.options, {
+        blobs: resolvedBlobs.blobs,
+        db: openedDb,
+        defaultRuntimePeerSeed: this.defaultRuntimePeerSeed,
         derivedBlobKey,
         openOptions,
-      );
+        wasmModule,
+      });
       const version = engine.version();
       const pinStaticScope =
         this.options.blobs !== undefined &&
@@ -312,7 +306,7 @@ class CoLocatedRustEngineWorkerHostImpl
     }
   }
 
-  private async closeDatabase(): Promise<CoLocatedRustEngineResultPayload> {
+  private async closeDatabase(): Promise<CoLocatedRustWorkerResultPayload> {
     this.openGeneration += 1;
     this.syncRunner.stop();
     const previous = this.workerState;
@@ -335,7 +329,7 @@ class CoLocatedRustEngineWorkerHostImpl
 
   private async deleteDatabase(
     explicitOptions?: CoLocatedEngineOpenOptions,
-  ): Promise<CoLocatedRustEngineResultPayload> {
+  ): Promise<CoLocatedRustWorkerResultPayload> {
     const previous = this.workerState;
     const targetOptions = resolveDeleteTargetOptions(previous, explicitOptions);
     this.openGeneration += 1;
@@ -375,8 +369,8 @@ class CoLocatedRustEngineWorkerHostImpl
   }
 
   private async handleRequest(
-    request: CoLocatedRustEngineRequest,
-  ): Promise<CoLocatedRustEngineResultPayload> {
+    request: CoLocatedRustWorkerRequest,
+  ): Promise<CoLocatedRustWorkerResultPayload> {
     if (this.workerState.status === "disposed") {
       throw new Error("Co-located Rust engine worker has been disposed.");
     }
@@ -387,8 +381,38 @@ class CoLocatedRustEngineWorkerHostImpl
         return this.closeDatabase();
       case "delete":
         return this.deleteDatabase(request.options);
+      case "rawProto":
+        return this.runRawProto(request);
+      case "syncKick":
+        kickActiveSyncAfterWrite(this.requireOpen().engine, this.syncRunner);
+        return { kind: "syncKicked" };
       default:
-        return this.runEngineCommand(request);
+        return this.withTrapHandling(this.requireOpen(), (openState) =>
+          dispatchRustSyncCommand(openState.engine, request, this.syncRunner),
+        );
+    }
+  }
+
+  private requireOpen(): OpenWorkerState {
+    if (this.workerState.status !== "open") {
+      throw new Error(
+        `Co-located Rust engine worker is not open (status: ${this.workerState.status}).`,
+      );
+    }
+    return this.workerState;
+  }
+
+  private async withTrapHandling<T>(
+    openState: OpenWorkerState,
+    run: (openState: OpenWorkerState) => T,
+  ): Promise<T> {
+    try {
+      return run(openState);
+    } catch (error: unknown) {
+      if (error instanceof EngineWasmTrappedError) {
+        await this.handleEngineTrap(error, openState);
+      }
+      throw error;
     }
   }
 
@@ -412,32 +436,27 @@ class CoLocatedRustEngineWorkerHostImpl
     await closeDatabaseBestEffort(this.options.backend, openState.db);
   }
 
-  private async runEngineCommand(
-    request: CoLocatedRustEngineCommandRequest,
-  ): Promise<CoLocatedRustEngineResultPayload> {
-    assertLocalSeedingAllowed(request.method, this.options.allowLocalSeeding);
-    if (this.workerState.status !== "open") {
-      throw new Error(
-        `Co-located Rust engine worker is not open (status: ${this.workerState.status}).`,
-      );
-    }
-    const openState = this.workerState;
-    try {
-      return dispatchRustEngineCommand(
-        openState.engine,
-        request,
-        this.syncRunner,
-      );
-    } catch (error: unknown) {
-      if (error instanceof EngineWasmTrappedError) {
-        await this.handleEngineTrap(error, openState);
-      }
-      throw error;
-    }
+  /**
+   * Runs one encoded `RpcRequest` from the tab. The method the frame names
+   * decides whether the engine sees it at all, and whether the worker's sync
+   * runner acts on the status in the answer.
+   */
+  private async runRawProto(
+    request: CoLocatedRustRawProtoRequest,
+  ): Promise<CoLocatedRustWorkerResultPayload> {
+    const rule = admitRawProtoFrame(
+      request.bytes,
+      this.options.allowLocalSeeding === true,
+    );
+    const bytes = await this.withTrapHandling(this.requireOpen(), (state) =>
+      state.engine.callRawProto(request.bytes),
+    );
+    applyRawProtoAnswer(rule, request, bytes, this.syncRunner);
+    return { bytes, kind: "rawProto" };
   }
 
   private runSerializedSyncCallback(
-    fn: (engine: EngineWasmHost) => unknown,
+    fn: (engine: EngineWasmWorkerHost) => unknown,
   ): Promise<void> {
     const next = this.queue
       .then(async () => {

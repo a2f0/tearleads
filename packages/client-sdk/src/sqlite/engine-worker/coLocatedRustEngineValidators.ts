@@ -2,6 +2,16 @@ import {
   EXTRA_ENGINE_METHODS,
   hasValidExtraMethodPayload,
 } from "./coLocatedRustEngineExtraValidators";
+import {
+  isNonEmptyString,
+  isOptionalBoolean,
+  isOptionalNonEmptyString,
+  isPlainRecord,
+  prop,
+  validateLifecycleOrSyncPayload,
+} from "./coLocatedRustWorkerValidators";
+
+export { isPlainRecord, prop };
 
 const MAX_WORKER_PAYLOAD_BYTES = 256 * 1024 * 1024;
 const MAX_SAVE_DOC_TEXT_CHARS = 32 * 1024 * 1024;
@@ -39,28 +49,6 @@ export const KNOWN_ENGINE_METHODS = new Set<string>([
   ...EXTRA_ENGINE_METHODS,
 ]);
 
-export function isPlainRecord(
-  value: unknown,
-): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function prop(obj: Record<string, unknown>, key: string): unknown {
-  return obj[key];
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
-function isOptionalNonEmptyString(value: unknown): boolean {
-  return value === undefined || isNonEmptyString(value);
-}
-
-function isOptionalBoolean(value: unknown): boolean {
-  return value === undefined || typeof value === "boolean";
-}
-
 function isBoundedBytes(value: unknown): value is Uint8Array {
   return (
     value instanceof Uint8Array && value.byteLength <= MAX_WORKER_PAYLOAD_BYTES
@@ -71,30 +59,6 @@ function isOptionalPositiveInt(value: unknown): boolean {
   return (
     value === undefined ||
     (typeof value === "number" && Number.isInteger(value) && value > 0)
-  );
-}
-
-function isValidOpenOptions(value: unknown): boolean {
-  if (!isPlainRecord(value)) {
-    return false;
-  }
-  const cipher = prop(value, "cipher");
-  const validCipher =
-    cipher === "sqlcipher" ||
-    cipher === "chacha20" ||
-    cipher === "aes128cbc" ||
-    cipher === "aes256cbc" ||
-    cipher === "ascon128";
-  const persistence = prop(value, "persistence");
-  const validPersistence =
-    persistence === "memory" || persistence === "opfs-sahpool";
-  return (
-    isNonEmptyString(prop(value, "dbName")) &&
-    isNonEmptyString(prop(value, "scopeKey")) &&
-    isNonEmptyString(prop(value, "key")) &&
-    isOptionalNonEmptyString(prop(value, "runtimePeerSeed")) &&
-    validCipher &&
-    validPersistence
   );
 }
 
@@ -216,94 +180,6 @@ function isValidSaveDocFields(fields: unknown, allowNull = true): boolean {
   return true;
 }
 
-function isValidSyncSession(session: unknown): boolean {
-  if (!isPlainRecord(session)) {
-    return false;
-  }
-  const ticket = prop(session, "loginWsTicket");
-  const validTicket =
-    ticket === undefined ||
-    (isPlainRecord(ticket) &&
-      isNonEmptyString(prop(ticket, "ticket")) &&
-      typeof prop(ticket, "issuedAtMs") === "number" &&
-      Number.isFinite(prop(ticket, "issuedAtMs")));
-  return (
-    isNonEmptyString(prop(session, "userId")) &&
-    isNonEmptyString(prop(session, "token")) &&
-    typeof prop(session, "issuedAtMs") === "number" &&
-    Number.isFinite(prop(session, "issuedAtMs")) &&
-    validTicket
-  );
-}
-
-function isValidSyncCredentials(credentials: unknown): boolean {
-  if (!isPlainRecord(credentials)) {
-    return false;
-  }
-  if (
-    prop(credentials, "runtimePeerSeed") !== undefined ||
-    prop(credentials, "peerId") !== undefined
-  ) {
-    return false;
-  }
-  const author = prop(credentials, "author");
-  if (
-    !isPlainRecord(author) ||
-    !isNonEmptyString(prop(author, "organizationId")) ||
-    !isNonEmptyString(prop(author, "signerUserId"))
-  ) {
-    return false;
-  }
-  const useEnrolledDeviceSigner = prop(author, "useEnrolledDeviceSigner");
-  const validAuthorKeys =
-    useEnrolledDeviceSigner === true
-      ? isOptionalNonEmptyString(prop(author, "signerDeviceId"))
-      : isNonEmptyString(prop(author, "signerDeviceId")) &&
-        isNonEmptyString(prop(author, "signerPublicKeyBase64")) &&
-        isNonEmptyString(prop(author, "signerSecretKeyBase64"));
-  if (!validAuthorKeys) {
-    return false;
-  }
-  const callerKeys = prop(credentials, "callerKeys");
-  const knownKeks = prop(credentials, "knownKeks");
-  const userTargets = prop(credentials, "userTargets");
-  const groupPolicies = prop(credentials, "groupPolicies");
-  const signerPublicKeys = prop(credentials, "signerPublicKeys");
-  return (
-    (callerKeys === undefined || isPlainRecord(callerKeys)) &&
-    (knownKeks === undefined || isPlainRecord(knownKeks)) &&
-    (userTargets === undefined || Array.isArray(userTargets)) &&
-    (groupPolicies === undefined || Array.isArray(groupPolicies)) &&
-    (signerPublicKeys === undefined || Array.isArray(signerPublicKeys))
-  );
-}
-
-function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
-  const config = prop(obj, "config");
-  const session = prop(obj, "session");
-  if (!isPlainRecord(config)) {
-    return false;
-  }
-  const configUserId = prop(config, "userId");
-  if (
-    !isNonEmptyString(prop(config, "apiOrigin")) ||
-    !isOptionalNonEmptyString(prop(config, "appKind")) ||
-    !isNonEmptyString(configUserId) ||
-    !isNonEmptyString(prop(config, "deviceId")) ||
-    !isOptionalBoolean(prop(obj, "initialCrawl"))
-  ) {
-    return false;
-  }
-  if (session === undefined) {
-    return true;
-  }
-  return (
-    isPlainRecord(session) &&
-    isValidSyncSession(session) &&
-    prop(session, "userId") === configUserId
-  );
-}
-
 function isValidSaveDocParams(value: unknown): boolean {
   if (
     !isPlainRecord(value) ||
@@ -351,39 +227,14 @@ export function hasValidMethodPayload(
   obj: Record<string, unknown>,
   method: string,
 ): boolean {
+  const lifecycleOrSync = validateLifecycleOrSyncPayload(obj, method);
+  if (lifecycleOrSync !== undefined) {
+    return lifecycleOrSync;
+  }
   switch (method) {
-    case "open":
-      return isValidOpenOptions(prop(obj, "options"));
     case "version":
     case "migrateSchema":
-    case "syncStatus":
-    case "close":
       return true;
-    case "syncLogout":
-      return isOptionalBoolean(prop(obj, "revokeSession"));
-    case "syncSetOnline":
-      return typeof prop(obj, "online") === "boolean";
-    case "syncStart":
-      return isValidSyncStartPayload(obj);
-    case "syncSetSession":
-      return isValidSyncSession(prop(obj, "session"));
-    case "syncInstallCredentials":
-      return isValidSyncCredentials(prop(obj, "credentials"));
-    case "syncNow": {
-      const parentId = prop(obj, "parentId");
-      const containerId = prop(obj, "containerId");
-      const resetBackoff = prop(obj, "resetBackoff");
-      return (
-        !(parentId !== undefined && containerId !== undefined) &&
-        isOptionalNonEmptyString(parentId) &&
-        isOptionalNonEmptyString(containerId) &&
-        (resetBackoff === undefined || typeof resetBackoff === "boolean")
-      );
-    }
-    case "delete": {
-      const opts = prop(obj, "options");
-      return opts === undefined || isValidOpenOptions(opts);
-    }
     case "upsertContainer":
       return isValidContainerParams(prop(obj, "params"));
     case "listContainers":

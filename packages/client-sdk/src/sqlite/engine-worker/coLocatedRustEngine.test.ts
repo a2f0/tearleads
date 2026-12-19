@@ -2,7 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { realSqliteWasmBackend } from "./coLocatedEngine.testUtils";
-import { createScopeBridge } from "./coLocatedRustEngine.testUtils";
+import {
+  createScopeBridge,
+  dispatchEngineRequest,
+} from "./coLocatedRustEngine.testUtils";
 import {
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
@@ -29,7 +32,7 @@ function sha256Hex(bytes: Uint8Array): string {
 }
 
 describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaCha20 sqlite3.wasm)", () => {
-  test("executes 76-table migration, Loro docs, FTS5 secret filtering, and encrypted backup restore with one message per command", async () => {
+  test("executes 76-table migration, Loro docs, FTS5 secret filtering, and encrypted backup restore with one answer per message", async () => {
     const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
     const blobs = createInMemoryEngineBlobStore();
     let clockMs = 1_775_044_800_000;
@@ -219,9 +222,6 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       }
       const archiveBytes = exportResp.payload.result.bytes;
       expect(exportResp.payload.result.blobCount).toBe(1);
-      expect(worker.getTransferFor(exportResp.id)).toEqual([
-        archiveBytes.buffer,
-      ]);
 
       const inspectResp = await worker.send({
         archiveBytes,
@@ -235,10 +235,15 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       expect(inspectResp.payload.result.encrypted).toBe(true);
       expect(inspectResp.payload.result.blobCount).toBe(1);
 
-      // Verify exact 1:1 inbound/outbound worker postMessage ratio across every coarse RPC.
+      // Every message gets one answer, and the worker moves every encoded
+      // answer to the tab instead of keeping a copy.
       expect(worker.getSentCount()).toBeGreaterThan(0);
       expect(worker.getInboundMessages()).toBe(worker.getSentCount());
       expect(worker.getOutboundPostMessages()).toBe(worker.getSentCount());
+      expect(worker.getFrameAnswers()).toBeGreaterThan(0);
+      expect(worker.getTransferredFrameAnswers()).toBe(
+        worker.getFrameAnswers(),
+      );
 
       // Restore the encrypted backup into a brand-new ChaCha20 sqlite3.wasm DB + blob store.
       const freshBlobs = createInMemoryEngineBlobStore();
@@ -249,8 +254,7 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
         wasmModule: wasmBytes,
       });
       try {
-        const opened2 = await freshHost.dispatch({
-          id: 1,
+        const opened2 = await dispatchEngineRequest(freshHost, {
           method: "open",
           options: {
             ...TEST_OPEN_OPTIONS,
@@ -260,14 +264,12 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
           },
         });
         expect(opened2.ok).toBe(true);
-        const mig2 = await freshHost.dispatch({
-          id: 2,
+        const mig2 = await dispatchEngineRequest(freshHost, {
           method: "migrateSchema",
         });
         expect(mig2.ok).toBe(true);
-        const restored = await freshHost.dispatch({
+        const restored = await dispatchEngineRequest(freshHost, {
           archiveBytes,
-          id: 3,
           method: "restoreBackup",
           options: {
             password: "chacha20-worker-password",
@@ -290,8 +292,7 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
         expect(rawRestoredText).not.toContain(
           new TextDecoder().decode(blobPayload),
         );
-        const readBlob2 = await freshHost.dispatch({
-          id: 31,
+        const readBlob2 = await dispatchEngineRequest(freshHost, {
           method: "readBlob",
           storageKey: "vault-blob-1",
         });
@@ -301,8 +302,7 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
         }
         expect(readBlob2.payload.bytes).toEqual(blobPayload);
 
-        const read2 = await freshHost.dispatch({
-          id: 4,
+        const read2 = await dispatchEngineRequest(freshHost, {
           localId: "doc-1",
           method: "readDocument",
         });
@@ -312,7 +312,9 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
         }
         expect(read2.payload.document.text).toContain("zero SQL IPC");
 
-        const delete2 = await freshHost.dispatch({ id: 5, method: "delete" });
+        const delete2 = await dispatchEngineRequest(freshHost, {
+          method: "delete",
+        });
         expect(delete2.ok).toBe(true);
         if (!delete2.ok || delete2.payload.kind !== "deleted") {
           throw new Error("expected deleted payload");
@@ -333,7 +335,9 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
     }
 
     expect(host.state.status).toBe("disposed");
-    const afterDispose = await host.dispatch({ id: 99, method: "version" });
+    const afterDispose = await dispatchEngineRequest(host, {
+      method: "version",
+    });
     expect(afterDispose.ok).toBe(false);
   });
 
@@ -369,8 +373,7 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
     try {
       expect(
         (
-          await host.dispatch({
-            id: 1,
+          await dispatchEngineRequest(host, {
             method: "open",
             options: persistentOpts,
           })
@@ -378,9 +381,8 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       ).toBe(true);
       expect(
         (
-          await host.dispatch({
+          await dispatchEngineRequest(host, {
             bytes: secretBytes,
-            id: 2,
             method: "writeBlob",
             storageKey: "secret-doc-blob",
           })
@@ -399,18 +401,18 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       expect(rawText).not.toContain("PERSISTENT_OPFS_SECRET_PLAINTEXT");
 
       // Reopen same scope with same key -> decrypts cleanly.
-      expect((await host.dispatch({ id: 3, method: "close" })).ok).toBe(true);
+      expect((await dispatchEngineRequest(host, { method: "close" })).ok).toBe(
+        true,
+      );
       expect(
         (
-          await host.dispatch({
-            id: 4,
+          await dispatchEngineRequest(host, {
             method: "open",
             options: persistentOpts,
           })
         ).ok,
       ).toBe(true);
-      const readSameKey = await host.dispatch({
-        id: 5,
+      const readSameKey = await dispatchEngineRequest(host, {
         method: "readBlob",
         storageKey: "secret-doc-blob",
       });
@@ -421,24 +423,26 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       expect(readSameKey.payload.bytes).toEqual(secretBytes);
 
       // Reopen same scope with a DIFFERENT key -> fails decryption.
-      expect((await host.dispatch({ id: 6, method: "close" })).ok).toBe(true);
+      expect((await dispatchEngineRequest(host, { method: "close" })).ok).toBe(
+        true,
+      );
       expect(
         (
-          await host.dispatch({
-            id: 7,
+          await dispatchEngineRequest(host, {
             method: "open",
             options: { ...persistentOpts, key: "e".repeat(64) },
           })
         ).ok,
       ).toBe(true);
-      const readWrongKey = await host.dispatch({
-        id: 8,
+      const readWrongKey = await dispatchEngineRequest(host, {
         method: "readBlob",
         storageKey: "secret-doc-blob",
       });
       expect(readWrongKey.ok).toBe(false);
 
-      expect((await host.dispatch({ id: 9, method: "delete" })).ok).toBe(true);
+      expect((await dispatchEngineRequest(host, { method: "delete" })).ok).toBe(
+        true,
+      );
       expect(deletedScopes).toEqual(["scope-persistent-blobs"]);
       expect(persistentBlobs.readBlob("secret-doc-blob")).toBeNull();
     } finally {
@@ -455,18 +459,16 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
     try {
       expect(
         (
-          await host.dispatch({
-            id: 1,
+          await dispatchEngineRequest(host, {
             method: "open",
             options: TEST_OPEN_OPTIONS,
           })
         ).ok,
       ).toBe(true);
-      expect((await host.dispatch({ id: 2, method: "migrateSchema" })).ok).toBe(
-        true,
-      );
-      const exported = await host.dispatch({
-        id: 3,
+      expect(
+        (await dispatchEngineRequest(host, { method: "migrateSchema" })).ok,
+      ).toBe(true);
+      const exported = await dispatchEngineRequest(host, {
         method: "exportBackup",
         options: { allowUnencrypted: true, includeBlobs: false },
       });
@@ -474,15 +476,13 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       if (!exported.ok || exported.payload.kind !== "backupExported") {
         throw new Error("expected backupExported");
       }
-      const refused = await host.dispatch({
+      const refused = await dispatchEngineRequest(host, {
         archiveBytes: exported.payload.result.bytes,
-        id: 4,
         method: "restoreBackup",
       });
       expect(refused.ok).toBe(false);
-      const allowed = await host.dispatch({
+      const allowed = await dispatchEngineRequest(host, {
         archiveBytes: exported.payload.result.bytes,
-        id: 5,
         method: "restoreBackup",
         options: { allowUnencrypted: true },
       });

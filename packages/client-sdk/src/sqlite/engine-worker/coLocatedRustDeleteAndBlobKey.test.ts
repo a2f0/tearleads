@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { rpcOk } from "../../engine/engineProtoWire.testUtils";
 import {
   createBrowserRustEngineCoordinator,
   deleteBrowserRustEngineDatabase,
@@ -12,26 +13,31 @@ import {
   defaultRustChannelName,
   defaultRustLockName,
 } from "./coLocatedRustCrossTab";
+import { postedCopy } from "./coLocatedRustEngine.testUtils";
 import {
   type CoLocatedRustDedicatedWorker,
   createCoLocatedRustEngineCoordinator,
 } from "./coLocatedRustEngineCoordinator";
 import { resolveWorkerBlobEncryptionKey } from "./coLocatedRustEngineDispatch";
 import type {
-  CoLocatedRustEngineRequest,
-  CoLocatedRustEngineWorkerMessage,
-} from "./coLocatedRustEngineProtocol";
+  CoLocatedRustWorkerMessage,
+  CoLocatedRustWorkerRequest,
+} from "./coLocatedRustWorkerProtocol";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
 
 class StubRustWorker implements CoLocatedRustDedicatedWorker {
-  readonly requests: CoLocatedRustEngineRequest[] = [];
+  readonly requests: CoLocatedRustWorkerRequest[] = [];
   terminated = false;
   failDeleteMessage: string | null = null;
   private readonly listeners = new Set<
     (event: MessageEvent<unknown>) => void
   >();
 
-  postMessage(message: CoLocatedRustEngineRequest): void {
+  postMessage(
+    posted: CoLocatedRustWorkerRequest,
+    transfer?: Transferable[],
+  ): void {
+    const message = postedCopy(posted, transfer);
     this.requests.push(message);
     queueMicrotask(() => {
       if (this.terminated) return;
@@ -67,18 +73,11 @@ class StubRustWorker implements CoLocatedRustDedicatedWorker {
         this.emit({ id: message.id, ok: true, payload: { kind: "closed" } });
         return;
       }
+      // Any frame gets an empty message back, which every response decodes.
       this.emit({
         id: message.id,
         ok: true,
-        payload: {
-          kind: "version",
-          version: {
-            registeredKinds: ["note"],
-            schemaVersion: 25,
-            tableCount: 74,
-            version: "0.1.0",
-          },
-        },
+        payload: { bytes: rpcOk([]), kind: "rawProto" },
       });
     });
   }
@@ -110,7 +109,7 @@ class StubRustWorker implements CoLocatedRustDedicatedWorker {
     this.listeners.clear();
   }
 
-  private emit(message: CoLocatedRustEngineWorkerMessage): void {
+  private emit(message: CoLocatedRustWorkerMessage): void {
     const event = new MessageEvent("message", { data: message });
     for (const listener of Array.from(this.listeners)) {
       listener(event);

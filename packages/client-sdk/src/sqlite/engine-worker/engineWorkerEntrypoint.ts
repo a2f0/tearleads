@@ -1,13 +1,11 @@
-import type {
-  CoLocatedRustEnginePushEvent,
-  CoLocatedRustEngineWorkerMessage,
-} from "./coLocatedRustEngineProtocol";
+import type { CoLocatedRustEnginePushEvent } from "./coLocatedRustEngineProtocol";
 import {
   type CoLocatedRustEngineWorkerHost,
   type CoLocatedRustEngineWorkerScope,
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
 } from "./coLocatedRustEngineWorker";
+import type { CoLocatedRustWorkerMessage } from "./coLocatedRustWorkerProtocol";
 import { createSqliteWasmCoLocatedBackend } from "./coLocatedSqliteWasmBackend";
 import {
   deleteOpfsSahPoolBlobStore,
@@ -18,7 +16,7 @@ interface RawDedicatedWorkerGlobal {
   addEventListener(type: string, listener: EventListener): void;
   removeEventListener?(type: string, listener: EventListener): void;
   postMessage(
-    message: CoLocatedRustEngineWorkerMessage,
+    message: CoLocatedRustWorkerMessage,
     transfer?: Transferable[],
   ): void;
 }

@@ -157,8 +157,6 @@ async function openAndMigrateEngine(params: EngineColdInitParams): Promise<{
   let capturedWorker: Worker | null = null;
   let openedAt: number | null = null;
   let migratedAt: number | null = null;
-  let tableCount = 0;
-
   const waiter = createMigratedWaiter();
 
   const workerConstructor = createObservedWorkerConstructor({
@@ -170,9 +168,13 @@ async function openAndMigrateEngine(params: EngineColdInitParams): Promise<{
       if (!lifecycle) return;
       if (lifecycle.kind === "opened" && openedAt === null) {
         openedAt = performance.now();
-      } else if (lifecycle.kind === "migrated" && migratedAt === null) {
+      } else if (
+        lifecycle.kind === "rawProto" &&
+        openedAt !== null &&
+        migratedAt === null
+      ) {
+        // The first frame the worker answers is the `MigrateSchema` reply.
         migratedAt = performance.now();
-        tableCount = lifecycle.tableCount ?? 0;
         waiter.resolve();
       }
     },
@@ -180,7 +182,8 @@ async function openAndMigrateEngine(params: EngineColdInitParams): Promise<{
 
   // CoLocatedRustWorkerClient automatically runs `open` followed by
   // `migrateSchema` once leader election succeeds; observing those exact two
-  // worker replies times both phases accurately without an extra no-op call.
+  // worker replies times both phases. The migrate reply is an encoded frame,
+  // so the table count is read afterwards, outside the timed window.
   const coldStart = performance.now();
   const coordinator = createBrowserRustEngineCoordinator({
     onStateChange(next) {
@@ -212,6 +215,9 @@ async function openAndMigrateEngine(params: EngineColdInitParams): Promise<{
 
   const endAt = migratedAt ?? performance.now();
   const midAt = openedAt ?? endAt;
+  const version = await coordinator.execute({ method: "version" });
+  const tableCount =
+    version.kind === "version" ? version.version.tableCount : 0;
   return {
     coordinator,
     getWorker: () => capturedWorker,

@@ -2,25 +2,26 @@ import {
   type AsyncEngineHost,
   dispatchAsyncEngineSliceSnapshot,
 } from "@tearleads/core/engine-wasm";
-import type { CoLocatedRustEngineMutationCommand } from "../sqlite/engine-worker/coLocatedRustEngineMutationProtocol";
-import type { CoLocatedRustEngineQueryCommand } from "../sqlite/engine-worker/coLocatedRustEngineQueryProtocol";
-import type { CoLocatedRustEngineWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowProtocol";
-import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import type {
-  EngineClientCommand,
-  EngineClientCommandResult,
-} from "./engineClientTypes";
-import { dispatchAsyncQueryOrSyncCommand } from "./remoteEngineQueryDispatch";
+import { dispatchAsyncQueryOrSyncCommand } from "./coLocatedRustAsyncQueryDispatch";
 import {
   type AsyncSessionBackfillCommand,
   dispatchAsyncSessionCommand,
-  kickActiveAsyncSyncAfterWrite,
-} from "./remoteEngineSessionDispatch";
+} from "./coLocatedRustAsyncSessionDispatch";
 import {
   dispatchAsyncSyncCommand,
   type SyncRemoteCommand,
-} from "./remoteEngineSyncDispatch";
-import { dispatchAsyncWorkflowCommand } from "./remoteEngineWorkflowDispatch";
+} from "./coLocatedRustAsyncSyncDispatch";
+import { dispatchAsyncWorkflowCommand } from "./coLocatedRustAsyncWorkflowDispatch";
+import type { CoLocatedRustEngineCommand as EngineClientCommand } from "./coLocatedRustCommandTypes";
+import {
+  createRunnerDispatchSync,
+  type EngineDispatchSync,
+} from "./coLocatedRustDispatchSync";
+import type { CoLocatedRustEngineMutationCommand } from "./coLocatedRustEngineMutationProtocol";
+import type { CoLocatedRustEngineResultPayload as EngineClientCommandResult } from "./coLocatedRustEngineProtocol";
+import type { CoLocatedRustEngineQueryCommand } from "./coLocatedRustEngineQueryProtocol";
+import type { CoLocatedRustEngineWorkflowCommand } from "./coLocatedRustEngineWorkflowProtocol";
+import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 type CoreRemoteCommand = Extract<
   EngineClientCommand,
@@ -52,8 +53,7 @@ type ExtraRemoteCommand = Exclude<
 async function dispatchCoreCommand(
   engine: AsyncEngineHost,
   command: CoreRemoteCommand,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
+  sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "version":
@@ -72,7 +72,7 @@ async function dispatchCoreCommand(
       };
     case "saveDocument": {
       const result = await engine.saveDocument(command.params);
-      await kickActiveAsyncSyncAfterWrite(engine, syncRunner, isClosed);
+      await sync.kickAfterWrite();
       return { kind: "documentSaved", result };
     }
     case "readDocument":
@@ -327,8 +327,7 @@ async function dispatchOrgSliceExtra(
 function dispatchExtraCommand(
   engine: AsyncEngineHost,
   command: ExtraRemoteCommand,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
+  sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "getContainer":
@@ -347,7 +346,7 @@ function dispatchExtraCommand(
     case "closeDocumentSession":
     case "inspectDocumentHistory":
     case "runIndexBackfillBatch":
-      return dispatchAsyncSessionCommand(engine, command, syncRunner, isClosed);
+      return dispatchAsyncSessionCommand(engine, command, sync);
     case "beginBackupExport":
     case "readBackupExportChunk":
     case "finishBackupExport":
@@ -376,12 +375,7 @@ function dispatchExtraCommand(
     case "remoteRootBillingAdmin":
     case "takeRemoteWorkflowResult":
     case "unwrapContainerKeks":
-      return dispatchAsyncWorkflowCommand(
-        engine,
-        command,
-        syncRunner,
-        isClosed,
-      );
+      return dispatchAsyncWorkflowCommand(engine, command, sync);
     case "getOrgReadModel":
     case "listOrgSyncPauses":
     case "setOrgSyncPause":
@@ -394,20 +388,24 @@ function dispatchExtraCommand(
     case "getSliceSnapshot":
       return dispatchOrgSliceExtra(engine, command);
     default:
-      return dispatchAsyncQueryOrSyncCommand(
-        engine,
-        command,
-        syncRunner,
-        isClosed,
-      );
+      return dispatchAsyncQueryOrSyncCommand(engine, command, sync);
   }
 }
 
-export function dispatchAsyncRustEngineCommand(
+/** Every command but the sync control ones a host's own runner handles. */
+export type ForwardedEngineCommand = Exclude<
+  EngineClientCommand,
+  SyncRemoteCommand
+>;
+
+/**
+ * Runs one command that is not sync control over an async engine host,
+ * leaving the sync side effects to `sync`.
+ */
+export function dispatchAsyncForwardedEngineCommand(
   engine: AsyncEngineHost,
-  command: EngineClientCommand,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
+  command: ForwardedEngineCommand,
+  sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "version":
@@ -425,7 +423,16 @@ export function dispatchAsyncRustEngineCommand(
     case "exportBackup":
     case "inspectBackup":
     case "restoreBackup":
-      return dispatchCoreCommand(engine, command, syncRunner, isClosed);
+      return dispatchCoreCommand(engine, command, sync);
+    default:
+      return dispatchExtraCommand(engine, command, sync);
+  }
+}
+
+export function isSyncControlCommand(
+  command: EngineClientCommand,
+): command is SyncRemoteCommand {
+  switch (command.method) {
     case "syncStart":
     case "syncSetSession":
     case "syncInstallCredentials":
@@ -433,8 +440,24 @@ export function dispatchAsyncRustEngineCommand(
     case "syncStatus":
     case "syncLogout":
     case "syncSetOnline":
-      return dispatchAsyncSyncCommand(engine, command, syncRunner, isClosed);
+      return true;
     default:
-      return dispatchExtraCommand(engine, command, syncRunner, isClosed);
+      return false;
   }
+}
+
+export function dispatchAsyncRustEngineCommand(
+  engine: AsyncEngineHost,
+  command: EngineClientCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+  isClosed?: () => boolean,
+): Promise<EngineClientCommandResult> {
+  if (isSyncControlCommand(command)) {
+    return dispatchAsyncSyncCommand(engine, command, syncRunner, isClosed);
+  }
+  return dispatchAsyncForwardedEngineCommand(
+    engine,
+    command,
+    createRunnerDispatchSync(engine, syncRunner, isClosed),
+  );
 }

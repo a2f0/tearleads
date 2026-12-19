@@ -1,95 +1,39 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { createAsyncEngineHost } from "@tearleads/core/engine-wasm";
 import {
+  LocalBroadcastHub,
   realSqliteWasmBackend,
   TestLockManager,
   waitUntil,
 } from "../sqlite/engine-worker/coLocatedEngine.testUtils";
-import type {
-  CoLocatedRustBroadcastChannel,
-  CoLocatedRustCrossTabMessage,
-} from "../sqlite/engine-worker/coLocatedRustCrossTab";
+import { postedCopy } from "../sqlite/engine-worker/coLocatedRustEngine.testUtils";
 import {
   type CoLocatedRustDedicatedWorker,
   createCoLocatedRustEngineCoordinator,
 } from "../sqlite/engine-worker/coLocatedRustEngineCoordinator";
-import type {
-  CoLocatedRustEngineRequest,
-  CoLocatedRustEngineWorkerMessage,
-} from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
 import {
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
 } from "../sqlite/engine-worker/coLocatedRustEngineWorker";
 import type { CoLocatedSyncWebSocketLike } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import type {
+  CoLocatedRustWorkerMessage,
+  CoLocatedRustWorkerRequest,
+} from "../sqlite/engine-worker/coLocatedRustWorkerProtocol";
 import type { CoLocatedEngineOpenOptions } from "../sqlite/engine-worker/protocol";
+import {
+  decodeRpcMethod,
+  decodeRpcPayloadTag,
+  rpcErr,
+} from "./engineProtoWire.testUtils";
 import { createEngineClient, createWorkerEngineTransport } from "./index";
 
 const ENGINE_WASM_PATH = resolve(
   import.meta.dir,
   "../../../core/pkg/engine/tearleads_engine_wasm.wasm",
 );
-
-class TestBroadcastHub {
-  private readonly channels = new Map<string, Set<TestChannelEndpoint>>();
-  create(name: string): TestChannelEndpoint {
-    const endpoint = new TestChannelEndpoint(name, this);
-    const group = this.channels.get(name) ?? new Set();
-    group.add(endpoint);
-    this.channels.set(name, group);
-    return endpoint;
-  }
-  broadcast(
-    name: string,
-    sender: TestChannelEndpoint,
-    message: CoLocatedRustCrossTabMessage,
-  ): void {
-    for (const target of this.channels.get(name) ?? []) {
-      if (target !== sender) target.deliver(message);
-    }
-  }
-  remove(name: string, endpoint: TestChannelEndpoint): void {
-    this.channels.get(name)?.delete(endpoint);
-  }
-}
-
-class TestChannelEndpoint implements CoLocatedRustBroadcastChannel {
-  private closed = false;
-  private readonly listeners = new Set<(e: MessageEvent<unknown>) => void>();
-  constructor(
-    private readonly name: string,
-    private readonly hub: TestBroadcastHub,
-  ) {}
-  addEventListener(
-    _t: "message",
-    fn: (e: MessageEvent<unknown>) => void,
-  ): void {
-    this.listeners.add(fn);
-  }
-  removeEventListener(
-    _t: "message",
-    fn: (e: MessageEvent<unknown>) => void,
-  ): void {
-    this.listeners.delete(fn);
-  }
-  postMessage(message: CoLocatedRustCrossTabMessage): void {
-    if (!this.closed) this.hub.broadcast(this.name, this, message);
-  }
-  deliver(message: CoLocatedRustCrossTabMessage): void {
-    if (this.closed) return;
-    queueMicrotask(() => {
-      if (this.closed) return;
-      const event = new MessageEvent("message", { data: message });
-      for (const listener of this.listeners) listener(event);
-    });
-  }
-  close(): void {
-    this.closed = true;
-    this.listeners.clear();
-    this.hub.remove(this.name, this);
-  }
-}
 
 class StubWorkerSocket implements CoLocatedSyncWebSocketLike {
   readyState = 1;
@@ -127,14 +71,19 @@ class InProcessWorker implements CoLocatedRustDedicatedWorker {
   private readonly detach: () => void;
   private readonly toWorker = new Set<(e: MessageEvent<unknown>) => void>();
   private readonly fromWorker = new Set<(e: MessageEvent<unknown>) => void>();
-  readonly snapshotCallsBySlice = new Map<string, number>();
+  /** `GetSliceSnapshot` frames, counted by the tag of the slice they ask for. */
+  readonly snapshotCallsBySliceTag = new Map<number, number>();
 
   constructor(
     wasmModule: WebAssembly.Module,
     fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>,
   ) {
-    const postFromWorker = (msg: CoLocatedRustEngineWorkerMessage) => {
+    const postFromWorker = (
+      message: CoLocatedRustWorkerMessage,
+      transfer?: Transferable[],
+    ) => {
       if (this.terminated) return;
+      const msg = postedCopy(message, transfer);
       queueMicrotask(() => {
         if (this.terminated) return;
         const ev = new MessageEvent("message", { data: msg });
@@ -168,14 +117,22 @@ class InProcessWorker implements CoLocatedRustDedicatedWorker {
     });
   }
 
-  postMessage(message: CoLocatedRustEngineRequest): void {
+  postMessage(
+    request: CoLocatedRustWorkerRequest,
+    transfer?: Transferable[],
+  ): void {
     if (this.terminated) return;
-    if (message.method === "getSliceSnapshot") {
-      this.snapshotCallsBySlice.set(
-        message.slice,
-        (this.snapshotCallsBySlice.get(message.slice) ?? 0) + 1,
+    if (
+      request.method === "rawProto" &&
+      decodeRpcMethod(request.bytes).endsWith("/GetSliceSnapshot")
+    ) {
+      const tag = decodeRpcPayloadTag(request.bytes) ?? -1;
+      this.snapshotCallsBySliceTag.set(
+        tag,
+        (this.snapshotCallsBySliceTag.get(tag) ?? 0) + 1,
       );
     }
+    const message = postedCopy(request, transfer);
     queueMicrotask(() => {
       if (this.terminated) return;
       const ev = new MessageEvent("message", { data: message });
@@ -206,11 +163,24 @@ class InProcessWorker implements CoLocatedRustDedicatedWorker {
   }
 }
 
+/** The tag a `GetSliceSnapshot` frame for the calendar slice starts with. */
+async function calendarSnapshotTag(): Promise<number> {
+  let tag = -1;
+  const probe = createAsyncEngineHost({
+    async dispatch(requestBytes) {
+      tag = decodeRpcPayloadTag(requestBytes) ?? -1;
+      return rpcErr(3, "probe");
+    },
+  });
+  await probe.getSliceSnapshot("calendar").catch(() => undefined);
+  return tag;
+}
+
 describe("createEngineClient with multi-tab WorkerEngineTransport", () => {
   test("propagates extra domain commands and ViewModel slice invalidations across tabs", async () => {
     const wasmModule = new WebAssembly.Module(await readFile(ENGINE_WASM_PATH));
     const locks = new TestLockManager();
-    const hub = new TestBroadcastHub();
+    const hub = new LocalBroadcastHub();
     const openOptions: CoLocatedEngineOpenOptions = {
       cipher: "chacha20",
       dbName: "engine-client-xtab-test",
@@ -365,7 +335,11 @@ describe("createEngineClient with multi-tab WorkerEngineTransport", () => {
       expect(tabAOrgUpdates).toBeGreaterThanOrEqual(2);
       expect(tabACalendarUpdates).toBe(1);
       // Plain note save MUST NOT over-fetch calendar snapshots from the worker!
-      expect(leaderWorkers[0]?.snapshotCallsBySlice.get("calendar")).toBe(1);
+      expect(
+        leaderWorkers[0]?.snapshotCallsBySliceTag.get(
+          await calendarSnapshotTag(),
+        ),
+      ).toBe(1);
 
       // Background worker sync callbacks invalidate runtime across both tabs.
       const unsubRuntimeB = clientB.subscribe("runtime", () => {});
@@ -432,7 +406,7 @@ describe("createEngineClient with multi-tab WorkerEngineTransport", () => {
   test("default closeCoordinatorOnClose: false keeps shared coordinator open and unsubscribes only the closed client", async () => {
     const wasmModule = new WebAssembly.Module(await readFile(ENGINE_WASM_PATH));
     const locks = new TestLockManager();
-    const hub = new TestBroadcastHub();
+    const hub = new LocalBroadcastHub();
     const coord = createCoLocatedRustEngineCoordinator({
       createBroadcastChannel: (name) => hub.create(name),
       createWorker: () => new InProcessWorker(wasmModule),

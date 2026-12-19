@@ -1,7 +1,7 @@
 import type {
   EngineSliceMethods,
-  EngineWasmSyncMethods,
   EngineWasmSyncStatus,
+  EngineWasmWorkerSyncMethods,
 } from "@tearleads/core/engine-wasm";
 import type { EngineHttpMetricEvent } from "./coLocatedRustSyncHttp";
 
@@ -45,11 +45,11 @@ export interface CoLocatedSyncNetworkOptions {
 export type MaybePromise<T> = T | Promise<T>;
 
 export type CoLocatedRustSyncEngine = {
-  readonly [K in keyof EngineWasmSyncMethods]: EngineWasmSyncMethods[K] extends (
+  readonly [K in keyof EngineWasmWorkerSyncMethods]: EngineWasmWorkerSyncMethods[K] extends (
     ...args: infer A
   ) => infer R
     ? (...args: A) => MaybePromise<R>
-    : EngineWasmSyncMethods[K];
+    : EngineWasmWorkerSyncMethods[K];
 } & {
   readonly listSliceRevisions?: () => MaybePromise<
     ReturnType<EngineSliceMethods["listSliceRevisions"]>

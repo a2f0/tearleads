@@ -1,14 +1,12 @@
 import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
+import type { CoLocatedRustEngineCommand as EngineClientCommand } from "./coLocatedRustCommandTypes";
+import type { EngineDispatchSync } from "./coLocatedRustDispatchSync";
 import {
   buildIndexBackfillParams,
   shouldKickSyncAfterSessionEdit,
   shouldKickSyncAfterSessionOpen,
-} from "../sqlite/engine-worker/coLocatedRustEngineExtraDispatch";
-import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import type {
-  EngineClientCommand,
-  EngineClientCommandResult,
-} from "./engineClientTypes";
+} from "./coLocatedRustEngineExtraDispatch";
+import type { CoLocatedRustEngineResultPayload as EngineClientCommandResult } from "./coLocatedRustEngineProtocol";
 
 export type AsyncSessionBackfillCommand = Extract<
   EngineClientCommand,
@@ -22,37 +20,16 @@ export type AsyncSessionBackfillCommand = Extract<
   }
 >;
 
-export async function kickActiveAsyncSyncAfterWrite(
-  engine: AsyncEngineHost,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
-): Promise<void> {
-  if (!syncRunner?.isSyncActive() || isClosed?.()) {
-    return;
-  }
-  try {
-    const status = await engine.syncStep();
-    if (!isClosed?.()) {
-      syncRunner.applyStatus(status);
-    }
-  } catch (error: unknown) {
-    if (!isClosed?.()) {
-      syncRunner.reportError(error);
-    }
-  }
-}
-
 export async function dispatchAsyncSessionCommand(
   engine: AsyncEngineHost,
   command: AsyncSessionBackfillCommand,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-  isClosed?: () => boolean,
+  sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "openDocumentSession": {
       const snapshot = await engine.openDocumentSession(command.params);
       if (shouldKickSyncAfterSessionOpen(command.params, snapshot)) {
-        await kickActiveAsyncSyncAfterWrite(engine, syncRunner, isClosed);
+        await sync.kickAfterWrite();
       }
       return {
         kind: "documentSessionSnapshot",
@@ -62,7 +39,7 @@ export async function dispatchAsyncSessionCommand(
     case "applyDocumentSessionEdit": {
       const snapshot = await engine.applyDocumentSessionEdit(command.params);
       if (shouldKickSyncAfterSessionEdit(command.params, snapshot)) {
-        await kickActiveAsyncSyncAfterWrite(engine, syncRunner, isClosed);
+        await sync.kickAfterWrite();
       }
       return { kind: "documentSessionSnapshot", snapshot };
     }

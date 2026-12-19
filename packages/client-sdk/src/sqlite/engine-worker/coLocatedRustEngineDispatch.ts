@@ -1,7 +1,8 @@
-import { ErrorCode, TearleadsCoreError } from "@tearleads/core";
-import type {
-  EngineWasmBlobStore,
-  EngineWasmSqliteDatabase,
+import {
+  createEngineWasmWorkerHost,
+  type EngineWasmBlobStore,
+  type EngineWasmSqliteDatabase,
+  type EngineWasmWorkerHost,
 } from "@tearleads/core/engine-wasm";
 import {
   dispatchExtraEngineCommand,
@@ -11,7 +12,6 @@ import type {
   ClearableEngineBlobStore,
   ClosableEngineBlobStore,
   CoLocatedRustEngineRequest,
-  CoLocatedRustEngineResponse,
   CoLocatedRustEngineResultPayload,
   CoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineProtocol";
@@ -20,6 +20,7 @@ import {
   kickActiveSyncAfterWrite,
 } from "./coLocatedRustSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
+import type { CreateCoLocatedRustEngineWorkerHostOptions } from "./coLocatedRustWorkerTypes";
 import { deriveLocalEngineBlobKey } from "./localEngineBlobKey";
 import type {
   CoLocatedDatabaseBackend,
@@ -144,6 +145,47 @@ export function adaptCoLocatedSqliteDatabase(
   };
 }
 
+/**
+ * Instantiates the engine for one open database, with the peer seed of the
+ * open options or else the worker's own.
+ */
+export function createWorkerEngineHost(
+  hostOptions: Pick<
+    CreateCoLocatedRustEngineWorkerHostOptions,
+    "allowLocalSeeding" | "fillRandomBytes" | "nowMs"
+  >,
+  open: {
+    readonly blobs: EngineWasmBlobStore;
+    readonly db: CoLocatedSqliteDatabase;
+    readonly defaultRuntimePeerSeed: string;
+    readonly derivedBlobKey: Uint8Array;
+    readonly openOptions: CoLocatedEngineOpenOptions;
+    readonly wasmModule: WebAssembly.Module;
+  },
+): EngineWasmWorkerHost {
+  const { openOptions } = open;
+  return createEngineWasmWorkerHost({
+    ...(hostOptions.allowLocalSeeding === true
+      ? { allowLocalSeeding: true }
+      : {}),
+    blobEncryption: {
+      key: open.derivedBlobKey,
+      namespace: openOptions.scopeKey,
+    },
+    blobs: open.blobs,
+    database: adaptCoLocatedSqliteDatabase(open.db),
+    ...(hostOptions.fillRandomBytes !== undefined
+      ? { fillRandomBytes: hostOptions.fillRandomBytes }
+      : {}),
+    ...(hostOptions.nowMs !== undefined ? { nowMs: hostOptions.nowMs } : {}),
+    runtimePeerSeed:
+      openOptions.runtimePeerSeed && openOptions.runtimePeerSeed.length > 0
+        ? openOptions.runtimePeerSeed
+        : open.defaultRuntimePeerSeed,
+    wasmModule: open.wasmModule,
+  });
+}
+
 type OmitCommandId<T> = T extends { readonly id: number }
   ? Omit<T, "id">
   : never;
@@ -154,64 +196,6 @@ export type CoLocatedRustEngineCommandRequest = OmitCommandId<
     { readonly method: "open" | "close" | "delete" }
   >
 >;
-
-export function describeWorkerError(error: unknown): string {
-  if (error instanceof TearleadsCoreError) {
-    const codeName = ErrorCode[error.code] ?? String(error.code);
-    return error.message.length > 0
-      ? `[${codeName}] ${error.message}`
-      : `[${codeName}]`;
-  }
-  return error instanceof Error && error.message.length > 0
-    ? error.message
-    : String(error);
-}
-
-function collectWorkerTransferables(
-  response: CoLocatedRustEngineResponse,
-): Transferable[] {
-  if (!response.ok) return [];
-  const bytes =
-    response.payload.kind === "backupExported" ||
-    response.payload.kind === "backupExportChunk"
-      ? response.payload.result.bytes
-      : response.payload.kind === "blobRead"
-        ? response.payload.bytes
-        : null;
-  if (
-    bytes !== null &&
-    bytes.buffer instanceof ArrayBuffer &&
-    bytes.byteOffset === 0 &&
-    bytes.byteLength === bytes.buffer.byteLength
-  ) {
-    return [bytes.buffer];
-  }
-  return [];
-}
-
-export function postWorkerResponseSafely(
-  postMessage: (
-    message: CoLocatedRustEngineResponse,
-    transfer?: Transferable[],
-  ) => void,
-  response: CoLocatedRustEngineResponse,
-): void {
-  try {
-    const transfer = collectWorkerTransferables(response);
-    if (transfer.length > 0) postMessage(response, transfer);
-    else postMessage(response);
-  } catch (postError: unknown) {
-    try {
-      postMessage({
-        error: describeWorkerError(postError),
-        id: response.id,
-        ok: false,
-      });
-    } catch {
-      // Scope is unreachable; avoid surfacing an unhandled rejection.
-    }
-  }
-}
 
 function isClearableStaticStore(
   blobs: unknown,

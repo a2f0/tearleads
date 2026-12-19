@@ -1,0 +1,145 @@
+import { TearleadsCoreError } from "@tearleads/core";
+import {
+  type AsyncEngineHost,
+  createAsyncEngineHost,
+} from "@tearleads/core/engine-wasm";
+import {
+  dispatchAsyncForwardedEngineCommand,
+  isSyncControlCommand,
+} from "./coLocatedRustAsyncDispatch";
+import type { CoLocatedRustEngineCommand } from "./coLocatedRustCommandTypes";
+import type { EngineDispatchSync } from "./coLocatedRustDispatchSync";
+import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
+import {
+  type CoLocatedRustWorkerRequest,
+  type CoLocatedRustWorkerResultPayload,
+  isCoLocatedRustWorkerResponse,
+  zeroFrame,
+} from "./coLocatedRustWorkerProtocol";
+import { describeWorkerError } from "./coLocatedRustWorkerResponses";
+
+type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
+
+/** A worker request before the client numbers it. */
+export type CoLocatedRustWorkerRequestBody = OmitId<CoLocatedRustWorkerRequest>;
+
+/** The worker did not answer one request in time. */
+export class CoLocatedRustWorkerRequestTimeout extends Error {
+  constructor(
+    method: string,
+    readonly timeoutMs: number,
+  ) {
+    super(timeoutMessage(method, timeoutMs));
+    this.name = "CoLocatedRustWorkerRequestTimeout";
+  }
+}
+
+function timeoutMessage(method: string, timeoutMs: number): string {
+  return `Co-located Rust engine command "${method}" timed out after ${timeoutMs}ms.`;
+}
+
+/** Zeroes an encoded `RpcResponse` that no caller is left to decode. */
+export function wipeRawProtoResponse(data: unknown): void {
+  if (
+    isCoLocatedRustWorkerResponse(data) &&
+    data.ok &&
+    data.payload.kind === "rawProto" &&
+    data.payload.bytes instanceof Uint8Array
+  ) {
+    zeroFrame(data.payload.bytes);
+  }
+}
+
+export interface CoLocatedRustWorkerCommandRunner {
+  run(
+    command: CoLocatedRustEngineCommand,
+  ): Promise<CoLocatedRustEngineResultPayload>;
+}
+
+/**
+ * Runs engine commands against one engine worker from the tab that owns it.
+ *
+ * Sync control goes to the worker as it is, because the worker's effect
+ * runner takes part in it. Every other command is encoded here into
+ * `RpcRequest` frames, which the worker hands to the engine untouched, and
+ * the `RpcResponse` frames are decoded here. `callCoreRpcAsync` zeroes each
+ * frame once the call settles; a frame that was transferred to the worker is
+ * no longer in this thread at all.
+ */
+export function createCoLocatedRustWorkerCommandRunner(options: {
+  readonly send: (
+    request: CoLocatedRustWorkerRequestBody,
+  ) => Promise<CoLocatedRustWorkerResultPayload>;
+  /** The seed the worker was opened with, stamped into encoded writes. */
+  readonly runtimePeerSeed: string | undefined;
+}): CoLocatedRustWorkerCommandRunner {
+  const forwardingHost = (signsOut: boolean): AsyncEngineHost =>
+    createAsyncEngineHost(
+      {
+        async dispatch(requestBytes) {
+          const payload = await options.send(
+            signsOut
+              ? { bytes: requestBytes, method: "rawProto", signsOut: true }
+              : { bytes: requestBytes, method: "rawProto" },
+          );
+          if (payload.kind !== "rawProto") {
+            throw new Error(
+              "Co-located Rust engine worker answered a frame with no frame.",
+            );
+          }
+          return payload.bytes;
+        },
+      },
+      options.runtimePeerSeed,
+    );
+  const engine = forwardingHost(false);
+  const signOutEngine = forwardingHost(true);
+  // The worker applies the status of a forwarded call to its own runner, and
+  // drops signed-out work when the frame is marked, so only the kick is left.
+  const sync: EngineDispatchSync = {
+    applyStatus() {},
+    dropSignedOutWork() {},
+    kickAfterWrite() {
+      // The worker reads messages in order, so the kick runs before any later
+      // command without the caller waiting for its answer.
+      void options.send({ method: "syncKick" }).catch(() => undefined);
+      return Promise.resolve();
+    },
+  };
+  const runCommand = async (
+    command: CoLocatedRustEngineCommand,
+  ): Promise<CoLocatedRustEngineResultPayload> => {
+    if (isSyncControlCommand(command)) {
+      const payload = await options.send(command);
+      if (payload.kind !== "syncStatus") {
+        throw new Error(
+          "Co-located Rust engine worker answered sync control with no status.",
+        );
+      }
+      return payload;
+    }
+    const signsOut =
+      command.method === "remoteAuthWorkflow" &&
+      command.input.operation === "logout";
+    return dispatchAsyncForwardedEngineCommand(
+      signsOut ? signOutEngine : engine,
+      command,
+      sync,
+    );
+  };
+  return {
+    async run(command) {
+      try {
+        return await runCommand(command);
+      } catch (error: unknown) {
+        if (error instanceof CoLocatedRustWorkerRequestTimeout) {
+          throw new Error(timeoutMessage(command.method, error.timeoutMs));
+        }
+        // An engine error crosses the worker boundary as its code and message.
+        throw error instanceof TearleadsCoreError
+          ? new Error(describeWorkerError(error))
+          : error;
+      }
+    },
+  };
+}

@@ -284,15 +284,9 @@ describe("benchmarkEngineWorker helpers", () => {
     expect(
       readWorkerLifecycleKind({
         ok: true,
-        payload: { kind: "migrated", result: { tableCount: 74 } },
+        payload: { bytes: new Uint8Array([0x0a, 0]), kind: "rawProto" },
       }),
-    ).toEqual({ kind: "migrated", tableCount: 74 });
-    expect(
-      readWorkerLifecycleKind({
-        ok: true,
-        payload: { kind: "migrated", result: {} },
-      }),
-    ).toEqual({ kind: "migrated" });
+    ).toEqual({ kind: "rawProto" });
     expect(
       readWorkerLifecycleKind({ ok: false, payload: { kind: "opened" } }),
     ).toBeNull();

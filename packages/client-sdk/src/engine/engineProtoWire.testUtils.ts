@@ -35,6 +35,30 @@ export function decodeRpcMethod(requestBytes: Uint8Array): string {
   return new TextDecoder().decode(requestBytes.subarray(pos, pos + len));
 }
 
+/**
+ * The first byte of the request message inside an encoded `RpcRequest`: the
+ * tag of its first field, which for a `oneof` request names the case.
+ */
+export function decodeRpcPayloadTag(requestBytes: Uint8Array): number | null {
+  if (requestBytes[0] !== 0x0a) return null;
+  let pos = 1;
+  let len = 0;
+  let shift = 0;
+  while (pos < requestBytes.length) {
+    const b = requestBytes[pos++] ?? 0;
+    len |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) break;
+    shift += 7;
+  }
+  pos += len;
+  if (requestBytes[pos] !== 0x12) return null;
+  pos += 1;
+  while (pos < requestBytes.length && ((requestBytes[pos] ?? 0) & 0x80) !== 0) {
+    pos += 1;
+  }
+  return requestBytes[pos + 1] ?? null;
+}
+
 export function rpcOk(payload: number[]): Uint8Array {
   return new Uint8Array(pbBytes(1, payload));
 }

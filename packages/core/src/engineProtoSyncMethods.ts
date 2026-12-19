@@ -78,7 +78,7 @@ type SyncProtoMethods = Pick<AllSyncMethods, EngineProtoSyncMethodKey>;
 type AsyncSyncProtoMethods = AsyncifyMethods<SyncProtoMethods>;
 
 function createSyncQueryMethods(
-  clients: EngineProtoClients,
+  clients: Pick<EngineProtoClients, "sync">,
 ): Pick<AllSyncMethods, SyncQueryMethodKey> {
   return {
     syncFetchPurgeProof(documentId, checkpointManifestHash) {
@@ -124,7 +124,7 @@ function createSyncQueryMethods(
 }
 
 function createSyncSessionMethods(
-  clients: EngineProtoClients,
+  clients: Pick<EngineProtoClients, "sync">,
   runtimePeerSeed: string,
 ): Pick<AllSyncMethods, SyncSessionMethodKey> {
   return {
@@ -188,7 +188,7 @@ function createSyncSessionMethods(
 }
 
 function createSyncEventMethods(
-  clients: EngineProtoClients,
+  clients: Pick<EngineProtoClients, "sync">,
 ): Pick<AllSyncMethods, SyncEventMethodKey> {
   return {
     clearRemoteSyncState(params) {
@@ -284,7 +284,7 @@ function createSyncEventMethods(
 }
 
 export function createSyncProtoMethods(
-  clients: EngineProtoClients,
+  clients: Pick<EngineProtoClients, "sync">,
   runtimePeerSeed: string,
 ): SyncProtoMethods {
   return {

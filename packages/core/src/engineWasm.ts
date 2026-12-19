@@ -145,6 +145,7 @@ export type {
   EngineRemoteRootKeysInput,
   EngineRemoteTwoFactorInput,
 } from "./engineRemoteWorkflowTypes";
+export { readRpcResponseSyncStatus } from "./engineRpcSyncStatus";
 export type {
   EngineApplyDocumentSessionEditInput,
   EngineCloseDocumentSessionOptions,
@@ -283,6 +284,11 @@ export type {
   EngineWasmSaveDocumentResult,
   EngineWasmVersionInfo,
 } from "./engineWasmTypes";
+export type {
+  EngineWasmWorkerHost,
+  EngineWasmWorkerSyncMethods,
+} from "./engineWasmWorkerHost";
+export { createEngineWasmWorkerHost } from "./engineWasmWorkerHost";
 export type {
   EngineAbandonPolicyJournalInput,
   EngineAuthoredPrincipalMutation,

@@ -1,6 +1,6 @@
 import type {
   EngineWasmBlobStore,
-  EngineWasmHost,
+  EngineWasmWorkerHost,
 } from "@tearleads/core/engine-wasm";
 import type {
   CoLocatedEngineOpenOptions,
@@ -25,7 +25,7 @@ export type CoLocatedRustEngineWorkerState =
       readonly status: "open";
       readonly blobs: ClosableEngineBlobStore;
       readonly db: CoLocatedSqliteDatabase;
-      readonly engine: EngineWasmHost;
+      readonly engine: EngineWasmWorkerHost;
       readonly openOptions: CoLocatedEngineOpenOptions;
       readonly ownedBlobs: ClearableEngineBlobStore | null;
       readonly pinnedStaticScopeKey: string | null;
@@ -45,7 +45,7 @@ export type CoLocatedRustEngineWorkerEvent =
       readonly type: "OPENED";
       readonly blobs: ClosableEngineBlobStore;
       readonly db: CoLocatedSqliteDatabase;
-      readonly engine: EngineWasmHost;
+      readonly engine: EngineWasmWorkerHost;
       readonly openOptions: CoLocatedEngineOpenOptions;
       readonly ownedBlobs: ClearableEngineBlobStore | null;
       readonly pinStaticScope: boolean;

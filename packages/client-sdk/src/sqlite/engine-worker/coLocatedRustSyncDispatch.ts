@@ -1,11 +1,8 @@
 import type {
-  EngineWasmSyncMethods,
   EngineWasmSyncStatus,
+  EngineWasmWorkerSyncMethods,
 } from "@tearleads/core/engine-wasm";
-import type {
-  CoLocatedRustEngineRequest,
-  CoLocatedRustEngineResultPayload,
-} from "./coLocatedRustEngineProtocol";
+import type { CoLocatedRustEngineRequest } from "./coLocatedRustEngineProtocol";
 import type {
   ActiveRustSyncConfigKey,
   CoLocatedRustSyncEffectRunner,
@@ -78,7 +75,7 @@ type SyncStartRequest = Extract<
 >;
 
 function tryReuseActiveRustSync(
-  engine: EngineWasmSyncMethods,
+  engine: EngineWasmWorkerSyncMethods,
   request: SyncStartRequest,
   syncRunner: CoLocatedRustSyncEffectRunner,
 ): boolean {
@@ -103,7 +100,7 @@ function tryReuseActiveRustSync(
 }
 
 function handleRustSyncStart(
-  engine: EngineWasmSyncMethods,
+  engine: EngineWasmWorkerSyncMethods,
   request: SyncStartRequest,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): EngineWasmSyncStatus {
@@ -131,10 +128,10 @@ function handleRustSyncStart(
 }
 
 export function dispatchRustSyncCommand(
-  engine: EngineWasmSyncMethods,
+  engine: EngineWasmWorkerSyncMethods,
   request: CoLocatedRustSyncCommandRequest,
   syncRunner?: CoLocatedRustSyncEffectRunner,
-): CoLocatedRustEngineResultPayload {
+): { readonly kind: "syncStatus"; readonly status: EngineWasmSyncStatus } {
   switch (request.method) {
     case "syncStart":
       return {
@@ -197,7 +194,7 @@ export function dispatchRustSyncCommand(
 }
 
 export function kickActiveSyncAfterWrite(
-  engine: EngineWasmSyncMethods,
+  engine: Pick<EngineWasmWorkerSyncMethods, "syncStep">,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): void {
   if (!syncRunner?.isSyncActive()) {
