@@ -169,9 +169,10 @@ is withheld, and reads remembered closed-store hints. TLC checks that some
 evidence of an unread edit or an unread access head always survives, through
 crashes, failed listings, and reads in flight, that evidence also survives a
 read a lagging replica serves, and that the client eventually holds the
-server's version and settles debts and withheld cursors. Once a launch, the
-initial probe lists the lane from no watermark and owes reads the same way, and
-asks the open store to make them. See the
+server's version and settles debts and withheld cursors. The model keeps the
+launch probe of the retired TypeScript runtime as an optional action
+(`LaunchProbe`), which listed the lane from no watermark once a launch; the Rust
+engine does not perform it, and no property relies on it. See the
 [production mapping and negative controls](./DocumentListingConvergence.md).
 
 [`DocumentLanePolling.tla`](./DocumentLanePolling.tla) models the step

@@ -1,6 +1,5 @@
 import { expect, spyOn } from "bun:test";
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
-import { isDocumentSyncResponse } from "@tearleads/validators/response";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect } from "react";
@@ -16,9 +15,7 @@ import {
 import {
   createChildContainer,
   createNoteInContainer,
-  editSelectedNoteText,
   openExplorer,
-  selectExplorerNoteByName,
 } from "./dual-pane/dualPaneExplorerKit";
 import { requestPath } from "./dualPaneRequestSummary";
 import { listProxiedApiRequests } from "./msw/server";
@@ -40,7 +37,6 @@ import { waitForPersonalBootstrap } from "./waitForPersonalBootstrap";
 export {
   type EngineClientRef,
   getLifecycleConnectionGeneration,
-  isLifecycleConnected,
   trackEngineLifecycle,
 };
 
@@ -200,28 +196,12 @@ export async function waitForLifecycleTreeCrawl(
   );
 }
 
-/**
- * Two folders with `notesPerFolder` notes each. The first note of a folder is
- * `Note in <folder>`; the canaries that vary the account's size add more
- * notes, or `extraFolders` more folders of one note each.
- */
-export async function seedLifecycleTree(
-  pane: HTMLElement,
-  notesPerFolder = 1,
-  extraFolders = 0,
-) {
+/** Two folders, each with one note that is named after it. */
+export async function seedLifecycleTree(pane: HTMLElement) {
   await waitForSinglePaneProvisioning(pane);
   await waitForPersonalBootstrap();
   await openExplorer(pane);
   for (const name of ["Canary A", "Canary B"]) {
-    await createChildContainer(pane, name);
-    await createNoteInContainer(pane, name, `Note in ${name}`);
-    for (let note = 2; note <= notesPerFolder; note += 1) {
-      await createNoteInContainer(pane, name, `Note ${note} in ${name}`);
-    }
-  }
-  for (let folder = 1; folder <= extraFolders; folder += 1) {
-    const name = `Canary extra ${folder}`;
     await createChildContainer(pane, name);
     await createNoteInContainer(pane, name, `Note in ${name}`);
   }
@@ -398,46 +378,5 @@ export async function unmountLifecyclePane(
   } else {
     expect(fixture.sdk().events.connected).toBe(false);
   }
-  await waitForPaneRuntimeToSettle();
-}
-
-/** The document syncs `sdk`'s session completed since request `start`. */
-function lifecycleSyncRequestsBy(sdk: Tearleads, start: number) {
-  return listProxiedApiRequests()
-    .slice(start)
-    .filter(
-      (request) =>
-        request.method === "POST" &&
-        request.status === 200 &&
-        request.authorization === `Bearer ${sdk.session.authToken}` &&
-        /^\/documents\/[^/]+\/sync$/u.test(requestPath(request.url)),
-    );
-}
-
-/**
- * Rewrites the first note of the first seeded folder as `text`, and waits
- * until the server accepted the edit and the runtime settled.
- */
-export async function editLifecycleNote(
-  pane: HTMLElement,
-  sdk: Tearleads,
-  text: string,
-) {
-  const folder = "Canary A";
-  await selectContainerAndWaitForItemTable(pane, folder);
-  await selectExplorerNoteByName(pane, `Note in ${folder}`);
-  const start = listProxiedApiRequests().length;
-  await editSelectedNoteText(pane, text);
-  await waitFor(() => {
-    expect(
-      lifecycleSyncRequestsBy(sdk, start).some((request) => {
-        const response: unknown = JSON.parse(request.responseBody);
-        return (
-          isDocumentSyncResponse(response) &&
-          response.acceptedOutgoingUpdateIds.length > 0
-        );
-      }),
-    ).toBe(true);
-  });
   await waitForPaneRuntimeToSettle();
 }

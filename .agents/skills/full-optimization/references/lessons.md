@@ -60,7 +60,9 @@ lessons here, in both byte-identical copies, as Phase 4 says.
    `PaneRestartRequestVolume`), while slower Linux CI runners routinely hit the
    concurrent ordering (`+1` `POST /containers/documents/query`). Tighten policy,
    history, and projection slack aggressively, but retain documented race
-   headroom where startup concurrency allows both orderings.
+   headroom where startup concurrency allows both orderings. The example is
+   historical: the Rust engine has no launch probe, so that file now pins its
+   document listings exactly. Do not put the slack back.
 
 ## Lessons Learned (Epoch 3 Pass 1)
 

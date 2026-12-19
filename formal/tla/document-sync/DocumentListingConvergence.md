@@ -60,7 +60,7 @@ durable debt, the cursor, the local copy and the record's key bundle survive.
 | `FailListing` | [`WasmSyncRuntime.fail_single_document_lane`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_doc_lane.rs) or a paused organization check ([`SyncEngine.is_container_org_blocked`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_exec.rs)), leaving the watermark unadvanced and retrying or parking the lane |
 | `FinishListing` | `WasmSyncRuntime.finish_document_lane_page` completing after rows are applied, behind documents queued, and the lane watermark saved |
 | `OpenStore` | [`WasmSyncRuntime.request_document_sync_if_needed`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs) checking [`WasmSyncRuntime.is_document_covered_by_listing`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs), [`find_document_listing_revalidation`](../../../packages/core/crates/tearleads-client/src/repos/document_discovery_heads.rs), and `read_sendable_processed_cursor` |
-| `ProbeListing` | [`query_container_document_lanes`](../../../packages/core/crates/tearleads-engine/src/sync/containers_wire.rs) supporting heads-only requests ([`ContainerDocumentLaneRequest`](../../../packages/core/crates/tearleads-engine/src/sync/containers_types.rs), [`ContainerDocumentHeadWire`](../../../packages/core/crates/tearleads-engine/src/sync/containers_types.rs)) without saving a watermark, while `request_document_listing_revalidations` preserves the higher debt |
+| `ProbeListing` | No current production caller: the retired TypeScript runtime ran it once a launch. The engine keeps its parts: [`query_container_document_lanes`](../../../packages/core/crates/tearleads-engine/src/sync/containers_wire.rs) supporting heads-only requests ([`ContainerDocumentLaneRequest`](../../../packages/core/crates/tearleads-engine/src/sync/containers_types.rs), [`ContainerDocumentHeadWire`](../../../packages/core/crates/tearleads-engine/src/sync/containers_types.rs)) without saving a watermark, while `request_document_listing_revalidations` preserves the higher debt |
 | `BeginRead` | `find_document_listing_revalidation` and [`build_current_frontier`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_purge.rs) preparing the pull request |
 | `BeginLaggingRead` | [`DrainPullPagesStep`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_pull.rs) and [`pull_document_page`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs) answered by a replica that lags the listing in count and access head |
 | `FinishRead` | [`commit_pulled_page_to_storage`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs) calling `record_document_sync_verdicts`, [`settle_document_listing_revalidation`](../../../packages/core/crates/tearleads-client/src/repos/document_discovery_heads.rs), and `transition_owed_listing_read` (`OwedListingReadEvent.Paid`) |
@@ -176,10 +176,11 @@ an advanced watermark for an unpulled record is outside this model. It leaves
 the row's apply and the watermark save unordered, where production applies
 first. It takes the launch
 probe's snapshot and its check in one step (allowing a lagging replica
-snapshot), where production checks the record when its listing returns, and
-runs it at most once a launch, where production lists a lane again after a
-failed listing or a restart of the reconciler; another listing only owes more
-reads. Void updates and resumed pulls behave as in
+snapshot), where the TypeScript runtime checked the record when its listing
+returned, and runs it at most once a launch, where that runtime listed a lane
+again after a failed listing or a restart of the reconciler; another listing
+only owes more reads. The Rust engine has no launch probe. Void updates and
+resumed pulls behave as in
 [MetadataListingConvergence](./MetadataListingConvergence.md), which models the
 same cursor. Outside the model: a lane the client cannot list (including a
 `Roster Profiles` container where the caller lacks `admin` access), whose

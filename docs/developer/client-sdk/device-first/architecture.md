@@ -204,27 +204,11 @@ whose organization is paused is skipped and left unmarked, so resuming opens it,
 and while the pause set cannot be read nothing is opened. Pausing does not close
 stores already open; their pulls are held as usual.
 
-Three bounded probes close gaps that container discovery cannot observe:
+Two bounded probes close gaps that container discovery cannot observe. A launch
+itself lists only the lanes whose containers moved or that an earlier launch
+left owed, and
+[no longer lists every lane once](../../../sync/document-listing-coverage.md).
 
-- after the initial idle discovery sweep, the reconciler pages an authoritative
-  unwatermarked listing for every known remotely listable container, up to 32
-  lanes per request. It then
-  opens locally persisted, visible remote documents linked to those completed
-  lanes — including shared containers from another organization — but absent
-  from every full listing. An empty early tree does not complete the pass, and
-  remote-container growth while it settles restarts its candidate cursor.
-  Once the first non-empty pass completes, later user-created containers do not
-  reopen it. Hidden system documents keep their specialized sync paths. A lane
-  the server refuses, or one whose request failed, receives three short,
-  backed-off attempts on its own count; a lane that remains unlistable is
-  skipped for that service lifecycle. Each low-priority candidate
-  turn scans up to 64 local rows but opens at most eight stores, so a restored
-  replica converges old remote deletions without monopolizing the sync
-  coordinator. Progress survives reconnects within the service lifecycle. The
-  completion marker is deliberately not durable, because a local backup restore
-  can replace document rows underneath the runtime; the cost is one
-  unwatermarked listing request per 32 remotely listable containers on every
-  service launch;
 - opening a persisted remote document arms an initialization probe, unless a
   listing covers it. Websocket invalidations live only in process memory, so a
   clean cached snapshot cannot prove that no peer committed an update before
@@ -244,7 +228,7 @@ is `ready=false`; its placeholder empty node list is never declared.
 `known_containers_ack` follows installation of the authorized subset and also
 acknowledges denied stale IDs so reconnect reconciliation can run.
 
-All three probes use normal document sync: verified [Loro
+Both probes use normal document sync: verified [Loro
 updates](../../../glossary/content.md#loro-update) are projected before attachments
 and [blob](../../../glossary/content.md#blob) bytes hydrate. A coded
 `document_not_found` fetches a [signed purge
@@ -257,7 +241,7 @@ closed](../../../glossary/access.md#fail-closed): their order relative to the pu
 is unsigned. Missing history without a local pin defers deletion without an
 incident; bare 404s remain non-destructive, and 403s keep normal parking
 behavior. The same coded-404 path completes a purge whose successful POST
-response was lost. Beyond that pass, the scope's discovered-document primer
+response was lost. Beyond those probes, the scope's discovered-document primer
 (above) opens each discovered document, so ordinary documents are not left lazy
 while the scope can sync and their organization is not paused.
 

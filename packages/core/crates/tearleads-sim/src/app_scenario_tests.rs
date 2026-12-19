@@ -9,16 +9,15 @@ use tearleads_proto::engine::v1 as pb;
 
 use crate::app_scenario_fixture::{
     DEVICE_CHAIN, DOCUMENT_LISTING, DOCUMENT_PROJECTION, DOCUMENT_SYNC, FOLDER_LISTING,
-    FOLDER_PROJECTION, Fixture, LAPTOP, MEMBERSHIPS, PHONE, WS_TICKET,
+    FOLDER_PROJECTION, Fixture, LAPTOP, PHONE, WS_TICKET, and_finds_one, and_reads_one,
+    settled_restart,
 };
 use crate::error::SimError;
 use crate::request_log::RequestBudget;
 
 /// What a device that keeps its socket sends for one edited note of a peer.
 fn pulls_one_note() -> RequestBudget {
-    RequestBudget::none()
-        .exactly(DOCUMENT_PROJECTION, 1)
-        .exactly(DOCUMENT_SYNC, 1)
+    and_reads_one(RequestBudget::none(), DOCUMENT_PROJECTION)
 }
 
 #[test]
@@ -231,15 +230,6 @@ fn settled_reconnect() -> RequestBudget {
         .exactly(FOLDER_LISTING, 1)
 }
 
-/// What `connect` costs when it finds one changed note or folder, resolved by
-/// `projection`.
-fn and_finds_one(connect: RequestBudget, projection: &str) -> RequestBudget {
-    connect
-        .exactly(DOCUMENT_LISTING, 1)
-        .exactly(projection, 1)
-        .exactly(DOCUMENT_SYNC, 1)
-}
-
 #[test]
 fn folder_changes_missed_while_offline_are_recovered() -> Result<(), SimError> {
     let mut app = Fixture::settled(0xA991_0004)?;
@@ -277,15 +267,6 @@ fn folder_changes_missed_while_offline_are_recovered() -> Result<(), SimError> {
     assert!(app.explorer_revision(PHONE) > renamed);
     app.expect_healthy(PHONE);
     Ok(())
-}
-
-/// What a restart costs when nothing changed. A restarted app holds no
-/// membership list, so it reads it once; a reconnecting one names its revision.
-fn settled_restart() -> RequestBudget {
-    RequestBudget::none()
-        .exactly(WS_TICKET, 1)
-        .exactly(MEMBERSHIPS, 1)
-        .exactly(FOLDER_LISTING, 1)
 }
 
 /// What a restart costs after a peer changed one note or folder. The peer's
