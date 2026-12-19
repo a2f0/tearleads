@@ -54,19 +54,27 @@ export function applyTrackedDocumentSummaryUpdates(
   currentDocumentSummaries: ReadonlyArray<DocumentSummary>,
   updates: ReadonlyArray<DocumentSummary>,
 ): ReadonlyArray<DocumentSummary> {
-  // `updates` can be every document of a large folder.
-  const listed = new Set(currentDocumentSummaries.map(({ id }) => id));
-  let nextDocumentSummaries = currentDocumentSummaries;
+  // `updates` can be every document of a large folder, so this looks up each
+  // one once and copies the list at most once.
+  const indexById = new Map(
+    currentDocumentSummaries.map(({ id }, index) => [id, index]),
+  );
+  let nextDocumentSummaries: DocumentSummary[] | null = null;
   for (const nextDocument of updates) {
-    if (listed.has(nextDocument.id)) {
-      nextDocumentSummaries = mergeSingleDocumentSummaryList(
-        nextDocumentSummaries,
-        nextDocument,
-      );
+    const index = indexById.get(nextDocument.id);
+    if (index === undefined) continue;
+    const listed = (nextDocumentSummaries ?? currentDocumentSummaries)[index];
+    if (
+      !listed ||
+      areDocumentSummariesEqualForExplorerMerge(listed, nextDocument)
+    ) {
+      continue;
     }
+    nextDocumentSummaries ??= [...currentDocumentSummaries];
+    nextDocumentSummaries[index] = nextDocument;
   }
 
-  return nextDocumentSummaries;
+  return nextDocumentSummaries ?? currentDocumentSummaries;
 }
 
 export function getRequestedDocumentIds(

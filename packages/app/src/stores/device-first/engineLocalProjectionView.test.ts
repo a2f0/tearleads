@@ -171,8 +171,8 @@ test("a view shows containers that loaded before anyone followed it", async () =
   expect(seen).not.toContain(false);
 });
 
-test("a failed read loses no other container's rows", async () => {
-  const { client, failOnce, held, view } = await openView();
+test("a failed read holds back only its own container", async () => {
+  const { client, failOnce, held, reportChange, view } = await openView();
   await saveNotes(client, ROOT, 2);
   await saveNotes(client, FOLDER, 1);
   failOnce.add(FOLDER);
@@ -180,11 +180,17 @@ test("a failed read loses no other container's rows", async () => {
   view.setActiveContainer(FOLDER);
   closers.push(view.subscribe(() => undefined));
   await waitFor(() => expect(failOnce.size).toBe(0));
-
-  // The next change reads both, though only one of them failed and changed.
+  // The container that could be read does not wait for the other one.
+  await waitFor(() => expect(held(ROOT)).toHaveLength(2));
   await saveNote(client, FOLDER, 1, "Another");
   await waitFor(() => expect(held(FOLDER)).toHaveLength(2));
-  expect(held(ROOT)).toHaveLength(2);
+
+  // Rows that could not be read stay marked as old: the next pass reads them.
+  failOnce.add(FOLDER);
+  await saveNote(client, FOLDER, 2, "One more");
+  await waitFor(() => expect(failOnce.size).toBe(0));
+  await reportChange("Renamed folder");
+  await waitFor(() => expect(held(FOLDER)).toHaveLength(3));
 });
 
 test("a list whose read failed reads again at the engine's next change", async () => {

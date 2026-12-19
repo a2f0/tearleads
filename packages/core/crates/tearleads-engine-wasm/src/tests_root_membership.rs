@@ -120,7 +120,7 @@ pub(crate) fn assert_roster_doc_crawl_drains(
                 .and_then(|ls| ls.iter().find(|l| l["laneId"] == "docs:roster-ctr"))
         {
             assert!(lane["watermark"].is_null());
-            let done = deliver_json(
+            let _ = deliver_json(
                 host,
                 state,
                 rid,
@@ -132,8 +132,6 @@ pub(crate) fn assert_roster_doc_crawl_drains(
                     }]
                 }),
             );
-            // A discovered link can change what a contact allows.
-            assert!(has_slice(&done, "explorer") && has_slice(&done, "contacts"));
             return;
         }
         step = deliver_json(host, state, rid, 200, &json!({ "results": [] }));

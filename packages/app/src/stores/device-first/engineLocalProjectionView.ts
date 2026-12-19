@@ -33,10 +33,39 @@ function areFoldersEqual(
   return true;
 }
 
+type DocumentRows = LocalProjectionSnapshot["documentSummariesByContainerId"];
+
+/**
+ * The rows of the opened containers, read again where `folders` has another
+ * fingerprint than `heldFolders`. A container whose read fails keeps its old
+ * fingerprint with its old rows, so that the next pass finds the same change.
+ */
+async function readOpenedRows(
+  opened: ReadonlyMap<string, EngineDocumentList>,
+  heldFolders: DocumentFolders,
+  heldRows: DocumentRows,
+  folders: Map<string | null, DocumentFolderFingerprints>,
+): Promise<DocumentRows> {
+  const changed = new Map<string, ReadonlyArray<DocumentSummary>>();
+  for (const [containerId, list] of Array.from(opened)) {
+    const heldFolder = heldFolders.get(containerId);
+    const hasRows = heldRows.has(containerId);
+    if (hasRows && heldFolder?.content === folders.get(containerId)?.content) {
+      continue;
+    }
+    const documents = await list.read().catch(() => null);
+    if (documents) {
+      if (documents !== heldRows.get(containerId))
+        changed.set(containerId, documents);
+    } else if (hasRows && heldFolder) folders.set(containerId, heldFolder);
+    else if (hasRows) folders.delete(containerId);
+  }
+  return changed.size === 0 ? heldRows : new Map([...heldRows, ...changed]);
+}
+
 /**
  * What changed since `held`, or null. Fingerprints and rows go together, so the
- * fingerprints never run ahead of the rows: after a read that fails, the next
- * one finds the same changes.
+ * fingerprints never run ahead of the rows.
  */
 async function readChanges(
   client: EngineClient,
@@ -46,26 +75,20 @@ async function readChanges(
   const heldFolders = held.documentFolders ?? NO_FOLDERS;
   const heldRows = held.documentSummariesByContainerId;
   const read = await digestEngineDocumentFolders(client);
-  const { containerDigest } = read;
-  const sameFolders = areFoldersEqual(heldFolders, read.folders);
-  const rows = new Map<string, ReadonlyArray<DocumentSummary>>(heldRows);
-  for (const [containerId, list] of Array.from(opened)) {
-    const isCurrent =
-      heldRows.has(containerId) &&
-      heldFolders.get(containerId)?.content ===
-        read.folders.get(containerId)?.content;
-    if (!isCurrent) rows.set(containerId, await list.read());
-  }
-  const sameRows = Array.from(rows).every(
-    ([containerId, documents]) => heldRows.get(containerId) === documents,
-  );
-  if (sameFolders && sameRows && containerDigest === held.containerDigest) {
+  const folders = new Map(read.folders);
+  const rows = await readOpenedRows(opened, heldFolders, heldRows, folders);
+  const sameFolders = areFoldersEqual(heldFolders, folders);
+  if (
+    sameFolders &&
+    rows === heldRows &&
+    read.containerDigest === held.containerDigest
+  ) {
     return null;
   }
   return {
-    containerDigest,
-    documentFolders: sameFolders ? heldFolders : read.folders,
-    documentSummariesByContainerId: sameRows ? heldRows : rows,
+    containerDigest: read.containerDigest,
+    documentFolders: sameFolders ? heldFolders : folders,
+    documentSummariesByContainerId: rows,
   };
 }
 
@@ -113,11 +136,11 @@ export function createEngineLocalProjectionView(
         send({ type: "pass-started" });
         // A closed engine answers nothing more; the next change tries again.
         const change = await readChanges(client, opened, snapshot).catch(
-          () => undefined,
+          () => null,
         );
         if (change) publish(change);
         // A reader whose own read failed takes this as a reason to try again.
-        else if (change === null) notify();
+        else notify();
       } while (loading.status === "loading-with-reload");
     } finally {
       send({ type: "loop-finished" });
