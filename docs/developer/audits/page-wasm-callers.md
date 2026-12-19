@@ -63,7 +63,7 @@ skips the WASM.
 | Caller | Reached from | Sync | RPC |
 | --- | --- | --- | --- |
 | `importKeyPackage`, version 1: checks both key pairs and the seed phrase | [`localIdentityPersistence.ts:91`](../../../packages/app/src/providers/identity/localIdentityPersistence.ts), on every start with a saved root-key identity; `localIdentityTransition.ts:97`; `identityPairingRollback.ts:97` | no | none |
-| `parseIdentityKeyPackage`, `createIdentityKeyPackage`, version 1: check an imported package | [`localIdentitySwitching.ts:246`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts) | no | none |
+| `parseIdentityKeyPackage`, `createIdentityKeyPackage`, version 1: check an imported package, or build one from a typed seed phrase and derive its key pairs again | [`localIdentitySwitching.ts:246`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts), `localIdentitySeedPhraseRestore.ts:7` | no | none |
 | `exportKeyPackage`, version 1: checks the seed phrase, if there is one, against the key pairs. During a switch the previous identity's database can be open | `localIdentityPersistence.ts:232`, `localIdentityTransition.ts:64`, `identityPairingRollback.ts:38` | no | none |
 | New seed phrase and its key pairs | [`localIdentityGeneration.ts:39`](../../../packages/app/src/providers/identity/localIdentityGeneration.ts) | no | none |
 | Key pairs from a typed seed phrase | [`localIdentitySeedPhraseRestore.ts:6`](../../../packages/app/src/providers/identity/localIdentitySeedPhraseRestore.ts), [`useDevicePairingAndRecoveryActions.ts:276`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no | none |
@@ -174,12 +174,12 @@ exports, so removing them changes the [public API](../client-sdk/public-api.md).
 B6 covers unlock paths and small UI helpers, and may not change the engine's
 WASM file. Until B7 that leaves TypeScript as the only place a helper can go.
 
-**Decide first.** Most of these helpers were TypeScript until December 8. Then
-PRs #3720, #3721, #3724, #3725 and #3726 moved them to Rust to have one source.
-Steps 1 to 5 reverse that. The repository owner should agree before step 1
-starts. In the Rust crates, the functions sampled from each group are used only
-by the crate that defines them, except the date arithmetic, which the engine
-also uses. Deleting the Rust copies would be Team A's work.
+**Decide first.** Most of these helpers were TypeScript until December 8, 2026.
+Then PRs #3720, #3721, #3724, #3725 and #3726 moved them to Rust to have one
+source. Steps 1 to 5 reverse that. The repository owner should agree before
+step 1 starts. In the Rust crates, the functions sampled from each group are
+used only by the crate that defines them, except the date arithmetic, which the
+engine also uses. Deleting the Rust copies would be Team A's work.
 
 1. **Host profile and device reset gate.** One fixed table and a five-state
    machine. Safe: no storage, keys or network. Afterwards the page no longer
