@@ -233,6 +233,61 @@ fn a_retried_upload_is_accepted_once() {
 }
 
 #[test]
+fn a_resent_update_must_be_the_accepted_bytes() {
+    let mut api = Api::new();
+    api.add_document("note", "plans");
+    api.add_document("other", "plans");
+    let update = json!({
+        "id": "u1",
+        "encryptedData": "sealed once",
+        "dependencyVersionVector": "dependency",
+        "partialStartVersionVector": "start",
+        "partialEndVersionVector": "end",
+        "plaintextHash": "h1",
+        "writeHeader": { "ciphertextHash": "c1", "signature": "s1" },
+    });
+    let mut push = |document: &str, changes: &[(&str, Value)]| {
+        let mut update = update.clone();
+        for (field, value) in changes {
+            update[*field] = value.clone();
+        }
+        let path = format!("/documents/{document}/sync");
+        let (status, body) = api.post(&path, &json!({ "outgoingUpdates": [update] }));
+        (status, body["code"].as_str().unwrap_or("").to_owned())
+    };
+    let accepted = (200, String::new());
+    let id_conflict = (409, "document_sync_update_id_conflict".to_owned());
+    assert_eq!(push("note", &[]), accepted);
+    assert_eq!(push("note", &[]), accepted);
+
+    // Encrypted again, an update has another ciphertext and another header.
+    let header = |ciphertext: &str, signature: &str| {
+        let header = json!({ "ciphertextHash": ciphertext, "signature": signature });
+        ("writeHeader", header)
+    };
+    let encrypted_again = [("encryptedData", json!("sealed twice")), header("c2", "s2")];
+    assert_eq!(push("note", &encrypted_again), id_conflict);
+    for field in [
+        "encryptedData",
+        "dependencyVersionVector",
+        "partialStartVersionVector",
+        "partialEndVersionVector",
+        "plaintextHash",
+    ] {
+        assert_eq!(push("note", &[(field, json!("changed"))]), id_conflict);
+    }
+    // Only signed again, it is refused for its header.
+    let header_conflict = (409, "document_sync_conflict".to_owned());
+    assert_eq!(push("note", &[header("c1", "s2")]), header_conflict);
+    // An ID belongs to one document.
+    assert_eq!(push("other", &[]), id_conflict);
+
+    let server = api.server.lock().unwrap();
+    assert_eq!(server.documents["note"].updates.len(), 1);
+    assert_eq!(server.documents["other"].updates.len(), 0);
+}
+
+#[test]
 fn a_long_pull_is_paged_to_the_end_it_started_with() {
     let mut api = Api::new();
     api.add_document("note", "plans");

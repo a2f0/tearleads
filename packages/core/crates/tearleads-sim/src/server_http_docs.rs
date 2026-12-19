@@ -158,13 +158,29 @@ fn update_id(update: &Value) -> &str {
     update.get("id").and_then(Value::as_str).unwrap_or("")
 }
 
+/// Code and message of the API's two refusals of a held update ID.
+const UPDATE_ID_CONFLICT: (&str, &str) = (
+    "document_sync_update_id_conflict",
+    "Document update id conflict",
+);
+const WRITE_HEADER_CONFLICT: (&str, &str) =
+    ("document_sync_conflict", "Document write header conflict");
+
+/// What the API compares of an update it holds, before the write header.
+const UPDATE_CONTENT: [&str; 5] = [
+    "encryptedData",
+    "dependencyVersionVector",
+    "partialStartVersionVector",
+    "partialEndVersionVector",
+    "plaintextHash",
+];
+
 /// Refuses a whole batch, as the API's transaction does, if it names one update
-/// twice or reuses the ID of another. A retry of an update whose response was
-/// lost passes.
+/// twice or reuses the ID of another. A retry passes only with the very bytes
+/// that were accepted, so not one that was encrypted or signed again.
 fn refuse_outgoing_updates(
     srv: &SimServer,
     doc_id: &str,
-    device_id: &str,
     outgoing: &[Value],
 ) -> Option<HttpResponse> {
     let ids: BTreeSet<_> = outgoing.iter().map(update_id).collect();
@@ -174,22 +190,30 @@ fn refuse_outgoing_updates(
             &json!({ "code": "invalid_request", "error": "duplicate outgoing update" }),
         ));
     }
+    let held_elsewhere = srv
+        .documents
+        .values()
+        .filter(|document| document.id != doc_id)
+        .any(|document| ids.iter().any(|id| document.update_ids.contains(*id)));
     let held = &srv.documents.get(doc_id)?.updates;
-    let reused = outgoing.iter().any(|update| {
-        let content = update.get("plaintextHash").filter(|hash| hash.is_string());
-        held.iter().any(|held| {
-            held.update_id == update_id(update)
-                && (held.writer_device_id != device_id
-                    || content.is_none()
-                    || held.wire_json.get("plaintextHash") != content)
+    let refusal = if held_elsewhere {
+        Some(UPDATE_ID_CONFLICT)
+    } else {
+        outgoing.iter().find_map(|update| {
+            let held = held
+                .iter()
+                .find(|held| held.update_id == update_id(update))?;
+            let same = |field: &str| update.get(field) == held.wire_json.get(field);
+            if !UPDATE_CONTENT.into_iter().all(same) {
+                Some(UPDATE_ID_CONFLICT)
+            } else if !same("writeHeader") {
+                Some(WRITE_HEADER_CONFLICT)
+            } else {
+                None
+            }
         })
-    });
-    reused.then(|| {
-        json_response(
-            409,
-            &json!({ "code": "document_sync_update_id_conflict", "error": "duplicate id" }),
-        )
-    })
+    };
+    refusal.map(|(code, error)| json_response(409, &json!({ "code": code, "error": error })))
 }
 
 fn apply_outgoing_updates(
@@ -202,7 +226,7 @@ fn apply_outgoing_updates(
     now_iso: &str,
 ) -> Result<PushedUpdates, HttpResponse> {
     let mut pushed = PushedUpdates::default();
-    if let Some(refusal) = refuse_outgoing_updates(srv, doc_id, device_id, outgoing) {
+    if let Some(refusal) = refuse_outgoing_updates(srv, doc_id, outgoing) {
         return Err(refusal);
     }
     for upd in outgoing {
