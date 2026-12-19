@@ -177,14 +177,16 @@ covers the other case: a choice made on another device while the pane was
 disconnected, whose hint the pane never received, costs the reconnect its one
 read.
 
-No note or unchanged self contact is synced in any column. A listing
-[covers each document](./document-listing-coverage.md): its row carries the
-document's update count, and a document whose count the device's cursor covers
-owes no read. Only the peer case sends a sync: one read of the metadata
-document of the folder the peer created, after resolving that folder's
-container and metadata writer projections in one
-`POST /containers/writer-projections/query`. The first restart's container
-projection is the Contacts container's.
+No note or unchanged self contact is synced in any column. A listing [covers
+each document](./document-listing-coverage.md): its row carries the document's
+update count, and a document whose count the device's cursor covers owes no
+read. Only the peer case sends a sync: one read of the metadata document of the
+folder the peer created, after resolving that folder's container and metadata
+writer projections in one `POST /containers/writer-projections/query`. That
+folder is empty: one with subfolders costs another tree request, which lists
+them. The simulator answers in the API's place there, so the API's own tests pin
+the rows it serves. The first restart's container projection is the Contacts
+container's.
 
 The initial probe, the one listing every restart makes from no watermark,
 asks for [heads only](./document-listing-coverage.md): about 180 response
