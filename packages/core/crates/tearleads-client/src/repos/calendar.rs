@@ -2,6 +2,8 @@
 //! (`document_calendar_index`, `document_calendar_items`, and paired word +
 //! trigram FTS5 virtual tables).
 
+use std::collections::BTreeMap;
+
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::{
@@ -118,6 +120,9 @@ const ITEM_COLUMNS: [&str; 17] = [
     "row_id",
 ];
 
+/// Where `item_key` is in [`ITEM_COLUMNS`].
+const ITEM_KEY: usize = 1;
+
 /// The values `item` is stored as, one per [`ITEM_COLUMNS`] entry.
 fn item_bindings(local_id: &str, item: &DocumentCalendarItem) -> Vec<SqlValue> {
     vec![
@@ -190,32 +195,35 @@ fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
 /// are stored exactly as. Returns which rows are kept and which wanted items
 /// are already stored. A key is stored once, so no two rows match one item.
 fn match_stored_items(stored: &[SqlRow], wanted: &[Vec<SqlValue>]) -> (Vec<bool>, Vec<bool>) {
-    // Rows come back in the order they were written, which is the order of
-    // `wanted` unless items moved: each search starts where the last ended.
+    // Rows come back in the order of their keys, not of `wanted`, so each is
+    // looked up by its key. Of two items with one key only the first can
+    // match: the other is left to be inserted, and refused.
+    let mut by_key = BTreeMap::new();
+    for (at, bindings) in wanted.iter().enumerate() {
+        if let Some(SqlValue::Text(key)) = bindings.get(ITEM_KEY) {
+            let _ = by_key.entry(key.as_str()).or_insert(at);
+        }
+    }
     let mut taken = vec![false; wanted.len()];
-    let mut next = 0_usize;
     let kept = stored
         .iter()
         .map(|row| {
-            let found = (0..wanted.len())
-                .map(|step| {
-                    next.wrapping_add(step)
-                        .checked_rem(wanted.len())
-                        .unwrap_or(0)
-                })
-                .find(|at| {
-                    wanted.get(*at).is_some_and(|bindings| {
-                        ITEM_COLUMNS
-                            .iter()
-                            .zip(bindings)
-                            .all(|(column, value)| row.columns.get(column) == Some(value))
-                    })
-                });
-            if let Some(slot) = found.and_then(|at| taken.get_mut(at)) {
-                *slot = true;
-                next = found.map_or(0, |at| at.wrapping_add(1));
+            let Some(SqlValue::Text(key)) = row.columns.get("item_key") else {
+                return false;
+            };
+            let Some(at) = by_key.get(key.as_str()).copied() else {
+                return false;
+            };
+            let same = wanted.get(at).is_some_and(|bindings| {
+                ITEM_COLUMNS
+                    .iter()
+                    .zip(bindings)
+                    .all(|(column, value)| row.columns.get(column) == Some(value))
+            });
+            if let Some(slot) = taken.get_mut(at) {
+                *slot = same;
             }
-            found.is_some()
+            same
         })
         .collect();
     (kept, taken)
@@ -230,14 +238,16 @@ fn remove_stale_calendar_items<S: StoragePort + ?Sized>(
     local_id: &str,
     wanted: Vec<Vec<SqlValue>>,
 ) -> Result<Vec<Vec<SqlValue>>, RepoError> {
-    let stored = exec_sql(
-        tx,
+    let sql = if wanted.is_empty() {
+        // Nothing to compare: one row says whether there is any to remove.
+        r#"SELECT calendar_item_rowid FROM "document_calendar_items" WHERE local_id = ?1 LIMIT 1"#
+    } else {
         r#"SELECT calendar_item_rowid, local_id, item_key, category, title, all_day,
                   start_date, start_time, end_date, end_time, time_zone, location, notes,
                   repeat, repeat_interval, repeat_until, exdates, row_id
-           FROM "document_calendar_items" WHERE local_id = ?1"#,
-        vec![SqlValue::Text(local_id.to_owned())],
-    )?;
+           FROM "document_calendar_items" WHERE local_id = ?1"#
+    };
+    let stored = exec_sql(tx, sql, vec![SqlValue::Text(local_id.to_owned())])?;
     let (kept, taken) = match_stored_items(&stored.rows, &wanted);
     if !kept.contains(&true) {
         // Nothing is kept: three statements remove them all.

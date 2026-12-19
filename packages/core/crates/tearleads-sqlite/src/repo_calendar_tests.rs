@@ -3,7 +3,7 @@
 //! `replace_document_calendar` rewrites only the items that changed. These
 //! tests hold what it leaves stored, and indexed, to a full rewrite.
 
-use tearleads_client::ports::{SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::{
     DocumentCalendarIndexEntry, DocumentCalendarItem, delete_document_calendar,
     replace_document_calendar,
@@ -82,66 +82,23 @@ fn item(local_id: &str, key: &str, title: &str) -> DocumentCalendarItem {
     }
 }
 
-/// Every stored item column but the rowid, and the index row, in a fixed order.
-fn stored(conn: &mut NativeSqliteConnection) -> Vec<Vec<SqlValue>> {
-    let columns = [
-        "local_id",
-        "item_key",
-        "category",
-        "title",
-        "all_day",
-        "start_date",
-        "start_time",
-        "end_date",
-        "end_time",
-        "time_zone",
-        "location",
-        "notes",
-        "repeat",
-        "repeat_interval",
-        "repeat_until",
-        "exdates",
-        "row_id",
-    ];
-    let mut out: Vec<Vec<SqlValue>> = query(
-        conn,
-        &format!(
-            r#"SELECT {} FROM "document_calendar_items" ORDER BY local_id, item_key"#,
-            columns.join(", ")
-        ),
-    )
-    .rows
+/// Every stored item and then every index row, in a fixed order: each column
+/// but the rowid.
+fn stored(conn: &mut NativeSqliteConnection) -> Vec<Vec<(String, SqlValue)>> {
+    [
+        r#"SELECT * FROM "document_calendar_items" ORDER BY local_id, item_key"#,
+        r#"SELECT * FROM "document_calendar_index" ORDER BY local_id"#,
+    ]
     .iter()
+    .flat_map(|sql| query(conn, sql).rows)
     .map(|row| {
-        columns
+        row.columns
             .iter()
-            .map(|column| row.columns.get(column).cloned().unwrap())
+            .filter(|(column, _)| *column != "calendar_item_rowid")
+            .map(|(column, value)| (column.clone(), value.clone()))
             .collect()
     })
-    .collect();
-    let index_columns = [
-        "local_id",
-        "index_version",
-        "snapshot_end_version",
-        "is_calendar_source",
-        "calendar_color",
-        "calendar_description",
-        "calendar_time_zone",
-    ];
-    for row in &query(
-        conn,
-        r#"SELECT * FROM "document_calendar_index" ORDER BY local_id"#,
-    )
-    .rows
-    {
-        out.push(
-            index_columns
-                .iter()
-                .map(|column| row.columns.get(column).cloned().unwrap())
-                .collect(),
-        );
-    }
-    out
+    .collect()
 }
 
 fn rowids(conn: &mut NativeSqliteConnection) -> Vec<(String, i64)> {
@@ -308,69 +265,27 @@ fn a_replace_leaves_what_a_full_rewrite_leaves() {
 #[test]
 fn a_change_to_any_one_column_is_written() {
     let base = item(DOC, "a", "Alpha Standup");
-    let changed: Vec<DocumentCalendarItem> = vec![
-        DocumentCalendarItem {
-            category: "todo_due".to_owned(),
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            title: "Alpha Standup!".to_owned(),
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            all_day: true,
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            start_date: "2026-06-11".to_owned(),
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            start_time: None,
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            end_date: "2026-06-12".to_owned(),
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            end_time: Some("11:30".to_owned()),
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            time_zone: None,
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            location: "Room B".to_owned(),
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            notes: String::new(),
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            repeat: "weekly".to_owned(),
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            repeat_interval: 2,
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            repeat_until: Some("2026-12-31".to_owned()),
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            exdates: "2026-06-17".to_owned(),
-            ..base.clone()
-        },
-        DocumentCalendarItem {
-            row_id: None,
-            ..base.clone()
-        },
+    let changes: [fn(&mut DocumentCalendarItem); 15] = [
+        |item| item.category = "todo_due".to_owned(),
+        |item| item.title = "Alpha Standup!".to_owned(),
+        |item| item.all_day = true,
+        |item| item.start_date = "2026-06-11".to_owned(),
+        |item| item.start_time = None,
+        |item| item.end_date = "2026-06-12".to_owned(),
+        |item| item.end_time = Some("11:30".to_owned()),
+        |item| item.time_zone = None,
+        |item| item.location = "Room B".to_owned(),
+        |item| item.notes = String::new(),
+        |item| item.repeat = "weekly".to_owned(),
+        |item| item.repeat_interval = 2,
+        |item| item.repeat_until = Some("2026-12-31".to_owned()),
+        |item| item.exdates = "2026-06-17".to_owned(),
+        |item| item.row_id = None,
     ];
-    for next in changed {
+    for change in changes {
+        let mut next = base.clone();
+        change(&mut next);
+        assert_ne!(next, base);
         let mut conn = open();
         replace_document_calendar(&mut conn, &index("vv-1"), std::slice::from_ref(&base)).unwrap();
         replace_document_calendar(&mut conn, &index("vv-2"), std::slice::from_ref(&next)).unwrap();
@@ -432,10 +347,108 @@ fn two_items_with_one_key_are_refused_and_nothing_changes() {
         item(DOC, "a", "Alpha Standup"),
         item(DOC, "c", "Charlie Retro"),
     ];
-    assert!(replace_document_calendar(&mut conn, &index("vv-2"), &clash).is_err());
-    assert_eq!(stored(&mut conn), before);
-    assert_eq!(matches(&mut conn, "Bravo"), both(&["cal-doc/b"]));
-    assert_eq!(matches(&mut conn, "Charlie"), both(&[]));
+    // The stored item is the second of its key here, and neither here.
+    let stored_second = [
+        item(DOC, "a", "Alpha Moved"),
+        item(DOC, "a", "Alpha Standup"),
+    ];
+    let stored_neither = [item(DOC, "c", "Charlie Retro"), item(DOC, "c", "Charlie")];
+    for refused in [&clash[..], &stored_second, &stored_neither] {
+        assert!(replace_document_calendar(&mut conn, &index("vv-2"), refused).is_err());
+        assert_eq!(stored(&mut conn), before);
+        assert_eq!(matches(&mut conn, "Bravo"), both(&["cal-doc/b"]));
+        assert_eq!(matches(&mut conn, "Moved"), both(&[]));
+        assert_eq!(matches(&mut conn, "Charlie"), both(&[]));
+    }
+}
+
+/// Counts the rows statements return on their way from the database.
+struct Reading<'a> {
+    inner: &'a mut NativeSqliteConnection,
+    rows: usize,
+}
+
+impl StoragePort for Reading<'_> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        let result = self.inner.exec(query)?;
+        self.rows += result.rows.len();
+        Ok(result)
+    }
+
+    fn exec_many(&mut self, sql: &str, bindings_batch: &[Vec<SqlValue>]) -> Result<u64, PortError> {
+        self.inner.exec_many(sql, bindings_batch)
+    }
+}
+
+#[test]
+fn emptying_a_calendar_does_not_read_its_items() {
+    let items: Vec<DocumentCalendarItem> = (0..40)
+        .map(|at| item(DOC, &format!("event:{at}"), "Standup"))
+        .collect();
+    let rows_read = |empty: &dyn Fn(&mut Reading<'_>)| {
+        let mut conn = open();
+        replace_document_calendar(&mut conn, &index("vv-1"), &items).unwrap();
+        let mut reading = Reading {
+            inner: &mut conn,
+            rows: 0,
+        };
+        empty(&mut reading);
+        let rows = reading.rows;
+        assert_eq!(rowids(&mut conn), Vec::new());
+        assert_eq!(indexed(&mut conn, "Standup"), [0, 0]);
+        rows
+    };
+    assert_eq!(
+        rows_read(&|conn| delete_document_calendar(conn, DOC).unwrap()),
+        1
+    );
+    assert_eq!(
+        rows_read(&|conn| replace_document_calendar(conn, &index("vv-2"), &[]).unwrap()),
+        1
+    );
+}
+
+#[test]
+fn a_reordered_calendar_is_matched_by_key() {
+    let count = 300_usize;
+    let title = |at: usize| format!("Event{at:03}");
+    let key = |at: usize| format!("event:{at:03}");
+    let first: Vec<DocumentCalendarItem> = (0..count)
+        .map(|at| item(DOC, &key(at), &title(at)))
+        .collect();
+    // Neither key order nor the order first written: 7 and 300 are coprime.
+    // Every tenth is removed, every tenth changed, and two are added.
+    let mut second: Vec<DocumentCalendarItem> = (0..count)
+        .map(|at| (at * 7 + 3) % count)
+        .filter(|at| at % 10 != 0)
+        .map(|at| {
+            let renamed = if at % 10 == 1 { "Moved" } else { "" };
+            item(DOC, &key(at), &format!("{}{renamed}", title(at)))
+        })
+        .collect();
+    second.insert(0, item(DOC, "event:zzz", "Last key first"));
+    second.push(item(DOC, "aaa", "First key last"));
+
+    let mut conn = open();
+    replace_document_calendar(&mut conn, &index("vv-1"), &first).unwrap();
+    let before = rowids(&mut conn);
+    replace_document_calendar(&mut conn, &index("vv-2"), &second).unwrap();
+    let mut reference = open();
+    replace_document_calendar(&mut reference, &index("vv-2"), &second).unwrap();
+    assert_eq!(stored(&mut conn), stored(&mut reference));
+    for term in ["Event", "Event010", "Event011", "Event011Moved", "key"] {
+        assert_eq!(
+            matches(&mut conn, term),
+            matches(&mut reference, term),
+            "{term}"
+        );
+    }
+    // The 240 unchanged items kept their rows.
+    let kept = rowids(&mut conn)
+        .iter()
+        .filter(|row| before.contains(row))
+        .count();
+    assert_eq!(kept, count * 8 / 10);
 }
 
 #[test]
