@@ -114,6 +114,8 @@ export async function createEngineOrganizationGroup(input: {
     name: input.name,
     orgContext,
   });
+  // The engine verifies the metadata container against every group in the
+  // directory, which the check above has loaded.
   const groupId = crypto.randomUUID();
   await resolveAdminTargets(env, orgContext);
   const { groupHead, readModelApplied, response } =

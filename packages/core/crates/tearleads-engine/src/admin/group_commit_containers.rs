@@ -6,7 +6,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::StringMap;
 
 use super::group_commit::{GroupCommitChange, GroupCommitInput};
-use super::group_commit_directory::load_directory_group;
+use super::group_commit_directory::add_directory_groups;
 use super::policy_mutations::{
     OrganizationAuthorityDescriptor, PrincipalGrantEntry, PrincipalProjectionEntry,
     SignedPrincipalPolicyOutput,
@@ -112,15 +112,7 @@ pub(super) fn granted_containers<S: StoragePort + ?Sized>(
         file_group_keys(&successor.current.snapshot, &policy, &mut caller_keys);
         let _ = group_policies.insert(policy.principal_id.clone(), policy);
     }
-    for head in &descriptor.group_heads {
-        if group_policies.contains_key(&head.principal_id) {
-            continue;
-        }
-        let group = load_directory_group(storage, descriptor, &head.principal_id)?;
-        let policy = build_group_policy_ref(&group.summary, None);
-        file_group_keys(&group.snapshot, &policy, &mut caller_keys);
-        let _ = group_policies.insert(head.principal_id.clone(), policy);
-    }
+    add_directory_groups(storage, descriptor, &mut group_policies, &mut caller_keys)?;
     Ok(Some(GrantedContainers {
         grants,
         key_rotated: group.key_rotated(),

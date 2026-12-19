@@ -7,9 +7,11 @@ use super::group_commit::GroupCommitInput;
 use super::policy_mutations::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, parse_organization_authority_descriptor,
 };
-use super::policy_snapshot::{CachedPolicy, group_policy_ref, load_cached_policy};
+use super::policy_snapshot::{
+    CachedPolicy, build_group_policy_ref, file_group_keys, load_cached_policy,
+};
 use crate::sync::SyncError;
-use crate::sync::mutations::GroupPrincipalPolicyRef;
+use crate::sync::mutations::{CallerUnwrapKeys, GroupPrincipalPolicyRef};
 
 /// The policies a commit builds on.
 pub(super) struct Directory {
@@ -34,7 +36,8 @@ fn load_descriptor<S: StoragePort + ?Sized>(
     Ok((organization, descriptor))
 }
 
-/// Every group in an organization's directory, to verify containers against.
+/// Every group in an organization's directory, to verify containers against. The
+/// keys that `caller_keys` open are filed beside them, to open those containers.
 ///
 /// # Errors
 /// Returns [`SyncError`] if the organization's policy is not cached under
@@ -43,16 +46,31 @@ pub fn directory_group_policies<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     state_hash: &str,
+    caller_keys: &mut CallerUnwrapKeys,
 ) -> Result<StringMap<GroupPrincipalPolicyRef>, SyncError> {
     let (_, descriptor) = load_descriptor(storage, organization_id, state_hash)?;
-    descriptor
-        .group_heads
-        .iter()
-        .map(|head| {
-            let group = load_directory_group(storage, &descriptor, &head.principal_id)?;
-            Ok((head.principal_id.clone(), group_policy_ref(&group.summary)))
-        })
-        .collect()
+    let mut policies = StringMap::new();
+    add_directory_groups(storage, &descriptor, &mut policies, caller_keys)?;
+    Ok(policies)
+}
+
+/// Adds the groups that `policies` lacks, and files the keys they open.
+pub(super) fn add_directory_groups<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    descriptor: &OrganizationAuthorityDescriptor,
+    policies: &mut StringMap<GroupPrincipalPolicyRef>,
+    caller_keys: &mut CallerUnwrapKeys,
+) -> Result<(), SyncError> {
+    for head in &descriptor.group_heads {
+        if policies.contains_key(&head.principal_id) {
+            continue;
+        }
+        let group = load_directory_group(storage, descriptor, &head.principal_id)?;
+        let policy = build_group_policy_ref(&group.summary, None);
+        file_group_keys(&group.snapshot, &policy, caller_keys);
+        let _ = policies.insert(head.principal_id.clone(), policy);
+    }
+    Ok(())
 }
 
 impl Directory {

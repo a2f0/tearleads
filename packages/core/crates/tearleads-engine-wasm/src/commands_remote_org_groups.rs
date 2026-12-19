@@ -151,12 +151,17 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
     executor: Option<&DefaultSyncLaneExecutor>,
     spec: &GroupCommitSpec,
     (name, container_id): (&str, &String),
-    caller_keys: &CallerUnwrapKeys,
+    caller_keys: &mut CallerUnwrapKeys,
     now_iso: &str,
 ) -> Result<String, SyncError> {
     let organization_id = &spec.scope.organization_id;
     let group_policies = merge_group_policies(
-        &directory_group_policies(storage, organization_id, &spec.organization_state_hash)?,
+        &directory_group_policies(
+            storage,
+            organization_id,
+            &spec.organization_state_hash,
+            caller_keys,
+        )?,
         executor.map(DefaultSyncLaneExecutor::group_policies),
     );
     let mut signers = merge_signer_public_keys(
@@ -199,7 +204,7 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
     now_iso: &str,
 ) -> CommitResult {
     let author = &spec.author;
-    let caller_keys = merge_caller_keys(
+    let mut caller_keys = merge_caller_keys(
         &spec.caller_keys,
         executor
             .as_deref()
@@ -221,7 +226,7 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
                     executor.as_deref(),
                     spec,
                     (name, metadata_container_id),
-                    &caller_keys,
+                    &mut caller_keys,
                     now_iso,
                 )?,
             };

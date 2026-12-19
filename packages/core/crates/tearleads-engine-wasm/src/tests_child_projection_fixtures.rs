@@ -223,26 +223,21 @@ pub(crate) fn build_container_fixture(
     build_container_fixture_impl(rng, org_id, container_id, None, None, actor, None)
 }
 
-fn wrap_parent_child_projection_batch(
-    org_id: &str,
-    parent: &ContainerFixture,
-    child: &ContainerFixture,
-    child_id: &str,
-) -> Value {
+/// The server's answer for the container that `path` ends at.
+pub(crate) fn projection_batch(org_id: &str, path: &[&ContainerFixture]) -> Value {
     let mut bundles_map = serde_json::Map::new();
-    bundles_map.insert(
-        parent.manifest_hash.clone(),
-        to_served_access_manifest_bundle(&parent.bundle).unwrap(),
-    );
-    bundles_map.insert(
-        child.manifest_hash.clone(),
-        to_served_access_manifest_bundle(&child.bundle).unwrap(),
-    );
+    for container in path {
+        bundles_map.insert(
+            container.manifest_hash.clone(),
+            to_served_access_manifest_bundle(&container.bundle).unwrap(),
+        );
+    }
+    let projection = &path.last().unwrap().proj_wire;
     let mut policy_by_org = serde_json::Map::new();
     policy_by_org.insert(org_id.to_owned(), json!({ "organizationPayloads": [] }));
     json!({
         "bundles": bundles_map, "omittedBundles": [], "policyEvidenceByOrganization": policy_by_org,
-        "results": [{ "containerId": child_id, "projection": child.proj_wire }],
+        "results": [{ "containerId": projection["containerId"], "projection": projection }],
     })
 }
 
@@ -274,7 +269,7 @@ pub(crate) fn build_system_child_projection_batch(
         child_actor,
         Some(root_actor),
     );
-    wrap_parent_child_projection_batch(org_id, &root, &child, child_id)
+    projection_batch(org_id, &[&root, &child])
 }
 
 pub(crate) fn build_adopted_child_projection_batch(
@@ -295,7 +290,7 @@ pub(crate) fn build_adopted_child_projection_batch(
         actor,
         None,
     );
-    let ctr_batch = wrap_parent_child_projection_batch(org_id, &parent, &child, child_id);
+    let ctr_batch = projection_batch(org_id, &[&parent, &child]);
     let doc_batch = build_doc_projection_for_container(
         &mut rng,
         org_id,

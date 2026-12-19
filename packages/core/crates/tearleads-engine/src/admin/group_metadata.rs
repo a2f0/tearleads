@@ -337,17 +337,18 @@ pub(crate) fn current_group_metadata_key<'a>(
 }
 
 /// Whether the verified `projection` ends at the container that `organization_id`
-/// keeps its group names in. Its signed slot names the organization as well.
+/// keeps its group names in. Another organization may give a container the same
+/// slot, so it has to be this one's as well.
 fn is_metadata_container(projection: &Value, organization_id: &str) -> Result<bool, SyncError> {
     let slot = derive_organization_metadata_container_system_slot(organization_id)?;
     let container = projection
         .get("path")
         .and_then(Value::as_array)
         .and_then(|path| path.last()?.get("state"));
-    Ok(container
-        .and_then(|state| state.get("systemSlot"))
-        .and_then(Value::as_str)
-        == Some(slot.as_str()))
+    Ok(container.is_some_and(|state| {
+        let signed = |field| state.get(field).and_then(Value::as_str);
+        signed("systemSlot") == Some(&*slot) && signed("organizationId") == Some(organization_id)
+    }))
 }
 
 /// Seals a new group's name under the current key of the organization's metadata

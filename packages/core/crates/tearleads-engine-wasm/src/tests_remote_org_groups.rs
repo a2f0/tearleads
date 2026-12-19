@@ -15,13 +15,12 @@ use tearleads_engine::admin::policy_mutations::{
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{ContainerMutationAuthor, UserEncryptionTarget};
-use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 use zeroize::Zeroizing;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
-use crate::tests_child_projection_fixtures::build_container_fixture_impl;
+use crate::tests_child_projection_fixtures::{build_container_fixture_impl, projection_batch};
 use crate::tests_live_sync_fixtures::{ContainerFixture, LiveActor};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_mutations_fixtures::build_share_ack;
@@ -179,9 +178,15 @@ fn live_actor(keys: &TestKeys, organization_id: &str) -> LiveActor {
     }
 }
 
+fn metadata_slot(organization_id: &str) -> String {
+    derive_organization_metadata_container_system_slot(organization_id).unwrap()
+}
+
 /// A container of `actor`'s organization that only they hold a grant to.
-fn root_container(
+fn container(
     host: &NativeCallbackHost,
+    container_id: &str,
+    parent: Option<(&str, &ContainerFixture)>,
     slot: Option<&str>,
     actor: &LiveActor,
 ) -> ContainerFixture {
@@ -190,8 +195,8 @@ fn root_container(
     build_container_fixture_impl(
         &mut rng,
         organization_id,
-        CONTAINER_ID,
-        None,
+        container_id,
+        parent,
         slot,
         actor,
         None,
@@ -219,9 +224,9 @@ impl Groups {
         let directory_hash = compute_authored_policy_head(&fx.directory)
             .unwrap()
             .state_hash;
-        let slot = derive_organization_metadata_container_system_slot(ORG_ID).unwrap();
+        let slot = metadata_slot(ORG_ID);
         let actor = live_actor(&fx.alice, ORG_ID);
-        let container = root_container(&host, Some(&slot), &actor);
+        let container = container(&host, CONTAINER_ID, None, Some(&slot), &actor);
         Self {
             host,
             state,
@@ -274,21 +279,7 @@ impl Groups {
         if !matches!(operation, "createGroup" | "setGrant") {
             return asked;
         }
-        let container = &self.container;
-        let mut bundles = serde_json::Map::new();
-        let _ = bundles.insert(
-            container.manifest_hash.clone(),
-            to_served_access_manifest_bundle(&container.bundle).unwrap(),
-        );
-        let organization_id = &container.proj_wire["organizationId"];
-        let answer = json!({
-            "bundles": bundles,
-            "omittedBundles": [],
-            "policyEvidenceByOrganization": {
-                organization_id.as_str().unwrap(): { "organizationPayloads": [] },
-            },
-            "results": [{ "containerId": CONTAINER_ID, "projection": container.proj_wire }],
-        });
+        let answer = projection_batch(ORG_ID, &[&self.container]);
         let (id, ..) = first_http(&asked);
         deliver_json(&self.host, &mut self.state, id, 200, &answer)
     }
