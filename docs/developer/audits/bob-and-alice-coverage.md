@@ -51,7 +51,9 @@ a day after #4092 last refreshed the table.
 
 The last rule is applied strictly. A file that shares a folder only as setup is
 still never `retire` or `needs sim feature`. Rows where sharing is only setup
-say so, because they are the first to look at again.
+say so, because they are the first to look at again. `speed up` can still apply
+to a file about sharing, such as `shareAfterGroupShare`: only setup or
+repetition goes, and every assertion stays.
 
 The simulator checks no access and no signatures, so a server refusal is never
 counted as covered by it. Its other limits are in
@@ -254,6 +256,10 @@ outside the engine host.
 - **One world per case.** `createRetryAfterFolderChange` and
   `containerCreateRetryAfterPeerDelete` build ten each,
   `createRetryAfterPeerChange` seven, and `rosterVouchedShare` three.
-- **Fixed waits.** `deviceFirstCatchUp` has eleven of 200 to 400 ms,
-  `realtimeHints` four of 150 ms, and `createRetryAfterPeerChange` one of
-  500 ms. They are small next to the totals.
+- **Waits, which should stay.** `realtimeHints` has four of 150 ms, each before
+  a check that no hint arrived. `deviceFirstCatchUp` has eleven quiet windows,
+  which end once a device has sent no request for 200 to 400 ms, and its checks
+  that nothing was sent rely on them. A shorter wait could miss a late hint or
+  request. `createRetryAfterPeerChange` waits 500 ms for a listing to be
+  applied, and a listing that is late weakens the test without failing it. All
+  of them are small next to the totals.
