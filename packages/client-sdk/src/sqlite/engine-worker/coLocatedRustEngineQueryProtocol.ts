@@ -7,7 +7,7 @@ import type {
   EngineDatabaseCharacteristicsResult,
   EngineDigestDocumentsOptions,
   EngineDismissLocalSyncNoticeResult,
-  EngineDocumentFolderDigest,
+  EngineDocumentFolderDigests,
   EngineDocumentShardDigest,
   EngineFindDocumentSummaryOptions,
   EngineIdentityAccountBindingResult,
@@ -200,10 +200,7 @@ export type CoLocatedRustEngineQueryResultPayload =
       readonly kind: "documentDigests";
       readonly shards: ReadonlyArray<EngineDocumentShardDigest>;
     }
-  | {
-      readonly kind: "documentFolderDigests";
-      readonly folders: ReadonlyArray<EngineDocumentFolderDigest>;
-    }
+  | ({ readonly kind: "documentFolderDigests" } & EngineDocumentFolderDigests)
   | {
       readonly kind: "documentSummary";
       readonly document: EngineWasmDocumentSummary | null;

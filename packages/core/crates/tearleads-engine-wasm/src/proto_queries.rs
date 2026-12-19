@@ -27,7 +27,9 @@ use crate::commands_contacts::{
     ListContactIdentityCandidatesCoreInput, list_contact_identity_candidates_core,
     load_contact_documents,
 };
-use crate::commands_document_digests::{digest_document_folders, digest_documents};
+use crate::commands_document_digests::{
+    digest_container_sync, digest_document_folders, digest_documents,
+};
 use crate::commands_pending_writes::list_pending_writes_core;
 use crate::commands_queries::{
     ListAllDocumentsCoreInput, encode_rich_document_summaries_proto, find_document_summary_core,
@@ -121,7 +123,12 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         let mut storage = HostStoragePort::new(self.host);
         let folders =
             digest_document_folders(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
-        Ok(DigestDocumentFoldersResponse { folders })
+        let container_sync =
+            digest_container_sync(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
+        Ok(DigestDocumentFoldersResponse {
+            folders,
+            container_sync,
+        })
     }
 
     fn load_document_summary(

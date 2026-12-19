@@ -72,6 +72,24 @@ const SYNC_SQL: &str = "CASE WHEN COALESCE(up.updates, att.files, work.intents, 
      quote(work.intents) || ',' || quote(d.sync_failure_code) || ',' || \
      quote(d.sync_failure_message) END";
 
+/// The same for the containers themselves, as their rows show it: queued
+/// metadata updates, and work on a container.
+const CONTAINER_SYNC_SQL: &str = r#"
+SELECT group_concat(state, ';' ORDER BY state) AS container_sync FROM (
+  SELECT quote(u.local_id) || ',' || COUNT(*) || ',' || quote(d.sync_failure_code) || ',' ||
+    quote(d.sync_failure_message) AS state
+  FROM "document_history_updates" u
+  LEFT JOIN "documents" d ON d.app_kind = u.app_kind AND d.local_id = u.local_id
+  WHERE u.app_kind = 'container-metadata' AND u.update_id IS NOT NULL
+  GROUP BY u.local_id
+  UNION ALL
+  SELECT quote(i.id) || ',' || quote(i.subject_id) || ',' || quote(i.sync_status) || ',' ||
+    quote(i.failure_code) || ',' || quote(i.last_error)
+  FROM "local_intents" i
+  JOIN "containers" c ON c.id = i.subject_id
+  WHERE i.sync_status <> 'synced'
+)"#;
+
 /// Joins a group's rows in one order, so that the same rows always hash alike.
 fn joined_sql(row: &str, name: &str) -> String {
     format!("group_concat({row}, ';' ORDER BY p.local_id) AS {name}")
@@ -122,6 +140,24 @@ pub(crate) fn digest_documents<S: StoragePort + ?Sized>(
             content: digest(row, "content"),
         })
         .collect())
+}
+
+/// Fingerprints what of the containers themselves waits to sync or failed to.
+#[inline(never)]
+pub(crate) fn digest_container_sync<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<String, (&'static str, String)> {
+    let res = storage
+        .exec(&SqlQuery {
+            sql: CONTAINER_SYNC_SQL.to_owned(),
+            bindings: Vec::new(),
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    Ok(res
+        .rows
+        .first()
+        .map(|row| digest(row, "container_sync"))
+        .unwrap_or_default())
 }
 
 /// Fingerprints every container that holds documents, and the documents that

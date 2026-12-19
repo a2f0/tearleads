@@ -67,16 +67,25 @@ export function useExplorerViewProjectionSync(params: {
       lastContainerSignaturesRef.current = null;
     }
     const applyFromView = () => {
-      const { containers, documentFolders, documentSummariesByContainerId } =
-        view.getSnapshot();
+      const {
+        containers,
+        containerSync,
+        documentFolders,
+        documentSummariesByContainerId,
+      } = view.getSnapshot();
       const activeSummaries = activeContainerId
         ? (documentSummariesByContainerId.get(activeContainerId) ??
           NO_DOCUMENTS)
         : NO_DOCUMENTS;
       // The merge also has every item window read again. They show containers
       // and sync badges too, and the sidebar those of other open containers, so
-      // a change to any of the three counts.
-      const shown = [activeSummaries, documentFolders, containers];
+      // a change to any of these counts.
+      const shown = [
+        activeSummaries,
+        documentFolders,
+        containers,
+        containerSync,
+      ];
       if (
         shown.some((value, index) => value !== lastShownRef.current?.[index])
       ) {

@@ -103,6 +103,7 @@ export type {
   EngineDigestDocumentsOptions,
   EngineDismissLocalSyncNoticeResult,
   EngineDocumentFolderDigest,
+  EngineDocumentFolderDigests,
   EngineDocumentShardDigest,
   EngineFindDocumentSummaryOptions,
   EngineIdentityAccountBindingResult,

@@ -55,6 +55,8 @@ export interface DocumentFolderFingerprints {
 export interface LocalProjectionSnapshot {
   ready: boolean;
   containers: ReadonlyArray<ContainerNode>;
+  /** Changes with what of the containers themselves waits or failed to sync. */
+  containerSync?: string;
   /**
    * Every container that holds documents, and under `null` the documents that
    * no container holds. A linked document counts in each of its containers. A

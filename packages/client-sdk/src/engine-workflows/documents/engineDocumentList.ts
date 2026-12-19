@@ -222,14 +222,24 @@ export function createEngineDocumentList(
   };
 }
 
-/** The fingerprints of each container's documents, by container ID. */
+/**
+ * The fingerprints of each container's documents, by container ID, and one of
+ * what of the containers themselves waits to sync.
+ */
 export async function digestEngineDocumentFolders(
   client: EngineClient,
-): Promise<ReadonlyMap<string | null, EngineDocumentFolderDigest>> {
+): Promise<{
+  readonly containerSync: string;
+  readonly folders: ReadonlyMap<string | null, EngineDocumentFolderDigest>;
+}> {
   const response = await client.dispatch({ method: "digestDocumentFolders" });
-  return new Map(
-    response.kind === "documentFolderDigests"
-      ? response.folders.map((folder) => [folder.containerId, folder])
-      : [],
-  );
+  if (response.kind !== "documentFolderDigests") {
+    return { containerSync: "", folders: new Map() };
+  }
+  return {
+    containerSync: response.containerSync,
+    folders: new Map(
+      response.folders.map((folder) => [folder.containerId, folder]),
+    ),
+  };
 }

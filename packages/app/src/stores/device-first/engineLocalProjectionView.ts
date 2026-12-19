@@ -34,6 +34,42 @@ function areFoldersEqual(
 }
 
 /**
+ * What changed since `held`, or null. Fingerprints and rows go together, so the
+ * fingerprints never run ahead of the rows: after a read that fails, the next
+ * one finds the same changes.
+ */
+async function readChanges(
+  client: EngineClient,
+  opened: ReadonlyMap<string, EngineDocumentList>,
+  held: LocalProjectionSnapshot,
+): Promise<Partial<LocalProjectionSnapshot> | null> {
+  const heldFolders = held.documentFolders ?? NO_FOLDERS;
+  const heldRows = held.documentSummariesByContainerId;
+  const read = await digestEngineDocumentFolders(client);
+  const { containerSync } = read;
+  const sameFolders = areFoldersEqual(heldFolders, read.folders);
+  const rows = new Map<string, ReadonlyArray<DocumentSummary>>(heldRows);
+  for (const [containerId, list] of Array.from(opened)) {
+    const isCurrent =
+      heldRows.has(containerId) &&
+      heldFolders.get(containerId)?.content ===
+        read.folders.get(containerId)?.content;
+    if (!isCurrent) rows.set(containerId, await list.read());
+  }
+  const sameRows = Array.from(rows).every(
+    ([containerId, documents]) => heldRows.get(containerId) === documents,
+  );
+  if (sameFolders && sameRows && containerSync === held.containerSync) {
+    return null;
+  }
+  return {
+    containerSync,
+    documentFolders: sameFolders ? heldFolders : read.folders,
+    documentSummariesByContainerId: sameRows ? heldRows : rows,
+  };
+}
+
+/**
  * The device-first view over the engine. It holds fingerprints of every
  * container's documents, and the documents themselves only of containers that
  * were active, so a change costs one pass over the documents and a read of the
@@ -56,34 +92,19 @@ export function createEngineLocalProjectionView(
   let stopFollowing: (() => void) | null = null;
   let loading = DIRECTORY_IDLE;
 
-  const publish = (change: Partial<LocalProjectionSnapshot>) => {
-    snapshot = { ...snapshot, ...change };
+  const notify = () => {
     for (const listener of Array.from(listeners)) listener();
   };
+  const publish = (change: Partial<LocalProjectionSnapshot>) => {
+    snapshot = { ...snapshot, ...change };
+    notify();
+  };
 
-  // Publishes once for both, so the fingerprints never run ahead of the rows. A
-  // pass that fails publishes nothing, and the next one finds the same changes.
   const readDocuments = async () => {
-    const heldFolders = snapshot.documentFolders ?? NO_FOLDERS;
-    const read = await digestEngineDocumentFolders(client);
-    const folders = areFoldersEqual(heldFolders, read) ? heldFolders : read;
-    const heldRows = snapshot.documentSummariesByContainerId;
-    const rows = new Map<string, ReadonlyArray<DocumentSummary>>(heldRows);
-    for (const [containerId, list] of Array.from(opened)) {
-      const isCurrent =
-        heldRows.has(containerId) &&
-        heldFolders.get(containerId)?.content ===
-          folders.get(containerId)?.content;
-      if (!isCurrent) rows.set(containerId, await list.read());
-    }
-    const changed = Array.from(rows).some(
-      ([containerId, documents]) => heldRows.get(containerId) !== documents,
-    );
-    if (!changed && folders === heldFolders) return;
-    publish({
-      documentFolders: folders,
-      documentSummariesByContainerId: changed ? rows : heldRows,
-    });
+    const change = await readChanges(client, opened, snapshot);
+    if (change) publish(change);
+    // A reader whose own read failed takes this as a reason to try again.
+    else notify();
   };
 
   const send = (event: DocumentSummaryDirectoryEvent) => {

@@ -7,6 +7,7 @@ import type {
 } from "@tearleads/client-sdk";
 import { waitFor } from "@testing-library/react";
 import { createWasmTestEngineClient } from "../../../test/helpers/wasmTestEngine";
+import { subscribeToDocumentSummaryDirectory } from "../documents/documentSummarySubscriptions";
 import { createEngineLocalProjectionView } from "./engineLocalProjectionView";
 
 const ORGANIZATION = "11111111-1111-4111-8111-111111111111";
@@ -67,9 +68,21 @@ async function openView() {
     },
   });
   const view = createEngineLocalProjectionView(counted, staticContainerStore());
+  // Has the engine report a change, though no document changed.
+  const reportChange = (displayName: string) =>
+    client.dispatch({
+      method: "upsertContainer",
+      params: {
+        displayName,
+        effectiveAccessLevel: "admin",
+        id: FOLDER,
+        organizationId: ORGANIZATION,
+        parentId: ROOT,
+      },
+    });
   const held = (containerId: string) =>
     view.getSnapshot().documentSummariesByContainerId.get(containerId);
-  return { client, database, failOnce, held, reads, view };
+  return { client, database, failOnce, held, reads, reportChange, view };
 }
 
 async function saveNotes(
@@ -125,23 +138,19 @@ test("a change elsewhere leaves the rows alone and is published once", async () 
   const { client, held, reads, view } = await openView();
   await saveNotes(client, FOLDER, 3);
   view.setActiveContainer(FOLDER);
-  let published = 0;
-  closers.push(
-    view.subscribe(() => {
-      published += 1;
-    }),
-  );
+  const published = new Set<unknown>();
+  closers.push(view.subscribe(() => published.add(view.getSnapshot())));
   await waitFor(() => expect(held(FOLDER)).toHaveLength(3));
   const rows = held(FOLDER);
   const before = view.getSnapshot().documentFolders;
-  expect(published).toBe(1);
+  expect(published.size).toBe(1);
   reads.length = 0;
 
   await saveNote(client, ROOT, 0, "Elsewhere");
   await waitFor(() =>
     expect(view.getSnapshot().documentFolders).not.toBe(before),
   );
-  expect(published).toBe(2);
+  expect(published.size).toBe(2);
   expect(held(FOLDER)).toBe(rows);
   expect(reads).not.toContain("listAllDocuments");
 });
@@ -162,8 +171,60 @@ test("a failed read loses no other container's rows", async () => {
   expect(held(ROOT)).toHaveLength(2);
 });
 
+test("a list whose read failed reads again at the engine's next change", async () => {
+  const { client, reportChange, view } = await openView();
+  await saveNotes(client, FOLDER, 1);
+  closers.push(view.subscribe(() => undefined));
+  await waitFor(() => expect(view.getSnapshot().documentFolders?.size).toBe(1));
+  let fails = true;
+  let errors = 0;
+  const loaded: unknown[] = [];
+  closers.push(
+    subscribeToDocumentSummaryDirectory({
+      isCurrent: () => true,
+      load: () =>
+        fails
+          ? Promise.reject(new Error("The read failed"))
+          : Promise.resolve([]),
+      onError: () => {
+        errors += 1;
+      },
+      onLoaded: (rows) => loaded.push(rows),
+      onPersisted: () => undefined,
+      subscribePersisted: () => () => undefined,
+      view,
+    }),
+  );
+  await waitFor(() => expect(errors).toBe(1));
+  fails = false;
+  const before = view.getSnapshot();
+  await reportChange("Renamed folder");
+  await waitFor(() => expect(loaded).toHaveLength(1));
+  expect(view.getSnapshot()).toBe(before);
+});
+
+test("another change to a folder that already waits to sync is published", async () => {
+  const { client, database, reportChange, view } = await openView();
+  await saveNotes(client, FOLDER, 1);
+  closers.push(view.subscribe(() => undefined));
+  const seen = new Set<string | undefined>();
+  for (const id of ["first", "second"]) {
+    database.run(
+      `INSERT INTO document_history_updates
+         (id, app_kind, local_id, update_data, origin, created_at, update_id)
+       VALUES (?1, 'container-metadata', ?2, '', 'local', '2026-12-19', ?1)`,
+      [id, FOLDER],
+    );
+    await reportChange("Renamed folder");
+    await waitFor(() =>
+      expect(seen.has(view.getSnapshot().containerSync)).toBe(false),
+    );
+    seen.add(view.getSnapshot().containerSync);
+  }
+});
+
 test("what waits to sync changes the fingerprints and no row", async () => {
-  const { client, database, held, view } = await openView();
+  const { client, database, held, reportChange, view } = await openView();
   await saveNotes(client, FOLDER, 2);
   view.setActiveContainer(FOLDER);
   closers.push(view.subscribe(() => undefined));
@@ -172,17 +233,7 @@ test("what waits to sync changes the fingerprints and no row", async () => {
   const before = view.getSnapshot().documentFolders?.get(FOLDER);
 
   database.run("UPDATE document_history_updates SET update_id = NULL");
-  // Invalidates the slice, and changes no document.
-  await client.dispatch({
-    method: "upsertContainer",
-    params: {
-      displayName: "Renamed folder",
-      effectiveAccessLevel: "admin",
-      id: FOLDER,
-      organizationId: ORGANIZATION,
-      parentId: ROOT,
-    },
-  });
+  await reportChange("Renamed folder");
   await waitFor(() =>
     expect(view.getSnapshot().documentFolders?.get(FOLDER)?.sync).not.toBe(
       before?.sync,

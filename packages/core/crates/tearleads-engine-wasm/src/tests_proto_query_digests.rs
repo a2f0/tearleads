@@ -192,6 +192,48 @@ fn a_folder_fingerprint_follows_what_waits_to_sync() -> TestRes<()> {
 }
 
 #[test]
+fn what_waits_of_a_container_has_its_own_fingerprint() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    let root = boot_root(&mut h, "root-d", "org-d")?.container_id;
+    let _ = create_child(&mut h, &root, "org-d", "other-d", "Other", true)?;
+    save(&mut h, "other-d", "note-01", "note")?;
+    let read = |h: &mut ProtoHarness| -> TestRes<DigestDocumentFoldersResponse> {
+        Ok(h.call(FOLDERS, &DigestDocumentFoldersRequest::default())?)
+    };
+    let queued = |id: &str| {
+        format!(
+            "INSERT INTO document_history_updates \
+               (id, app_kind, local_id, update_data, origin, created_at, update_id) \
+             VALUES ('{id}', 'container-metadata', 'other-d', '', 'local', '2026-12-19', '{id}')"
+        )
+    };
+    let steps = [
+        queued("first"),
+        // The folder was pending already, and stays so.
+        queued("second"),
+        "INSERT INTO local_intents \
+           (id, lane, intent_type, subject_id, sync_status, created_at, updated_at) \
+         VALUES ('i', 'container', 'container.move', 'other-d', 'pending', '2026', '2026')"
+            .to_owned(),
+        "UPDATE local_intents SET last_error = 'refused' WHERE id = 'i'".to_owned(),
+        "DELETE FROM document_history_updates WHERE id = 'first'".to_owned(),
+    ];
+    for statement in steps {
+        let before = read(&mut h)?;
+        sql(&h, &statement)?;
+        let after = read(&mut h)?;
+        assert_ne!(before.container_sync, after.container_sync, "{statement}");
+        assert_eq!(before.folders, after.folders, "{statement}");
+        assert_eq!(after, read(&mut h)?);
+    }
+    // A waiting document is not a waiting container.
+    let before = read(&mut h)?;
+    save(&mut h, "other-d", "note-02", "note")?;
+    assert_eq!(before.container_sync, read(&mut h)?.container_sync);
+    Ok(())
+}
+
+#[test]
 fn a_linked_document_counts_in_each_folder_that_holds_it() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     let root = boot_root(&mut h, "root-d", "org-d")?.container_id;
