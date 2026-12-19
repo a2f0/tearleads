@@ -1,11 +1,12 @@
 import {
   decryptGroupMetadata,
   deriveOrganizationMetadataContainerSystemSlot,
+  encryptGroupMetadata,
   type GroupMetadataKey,
   type ReferencedPrincipalHead,
   readGroupMetadata,
 } from "@tearleads/crypto";
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { base64ToBytes } from "@tearleads/encoding";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import type { EngineClient } from "../../engine";
 import {
@@ -15,11 +16,13 @@ import {
 } from "../engineRemoteWorkflow";
 import { runEngineSyncQueryContainerProjections } from "./engineContainerRemoteWorkflow";
 
+export type EngineGroupHead = ReferencedPrincipalHead & {
+  readonly principalType: "group";
+};
+
 export interface EngineOrgAuthorityDescriptor {
   readonly adminGroupId: string;
-  readonly groupHeads: ReadonlyArray<
-    ReferencedPrincipalHead & { readonly principalType: "group" }
-  >;
+  readonly groupHeads: ReadonlyArray<EngineGroupHead>;
   readonly memberGroupId: string;
   readonly organizationId: string;
   readonly version: 2;
@@ -30,7 +33,7 @@ export interface EngineOrgMetadataKeyring {
   readonly keys: ReadonlyMap<string, Uint8Array>;
 }
 
-export function hasForbiddenGroupNameCharacter(name: string): boolean {
+function hasForbiddenGroupNameCharacter(name: string): boolean {
   return /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/u.test(name);
 }
 
@@ -44,11 +47,9 @@ export function canonicalGroupNameKey(name: string): string {
     .normalize("NFKC");
 }
 
-function parseDescriptorGroupHead(
-  entry: unknown,
-): ReferencedPrincipalHead & { readonly principalType: "group" } {
+export function parseEngineGroupHead(entry: unknown): EngineGroupHead {
   if (!isPlainRecord(entry)) {
-    throw new Error("Organization authority descriptor groupHead is invalid");
+    throw new Error("Group policy head is invalid");
   }
   const principalType = readRecordField(entry, "principalType");
   const principalId = readRecordField(entry, "principalId");
@@ -64,7 +65,7 @@ function parseDescriptorGroupHead(
     typeof stateHash !== "string" ||
     typeof keyFingerprint !== "string"
   ) {
-    throw new Error("Organization authority descriptor groupHead is invalid");
+    throw new Error("Group policy head is invalid");
   }
   return {
     keyEpoch,
@@ -101,30 +102,11 @@ export function parseEngineOrgAuthorityDescriptor(
   }
   return {
     adminGroupId,
-    groupHeads: rawGroupHeads.map(parseDescriptorGroupHead),
+    groupHeads: rawGroupHeads.map(parseEngineGroupHead),
     memberGroupId,
     organizationId,
     version: 2,
   };
-}
-
-export function encodeEngineOrgAuthorityDescriptor(
-  descriptor: EngineOrgAuthorityDescriptor,
-): string {
-  const sortedHeads = [...descriptor.groupHeads].sort((a, b) =>
-    a.principalId < b.principalId ? -1 : a.principalId > b.principalId ? 1 : 0,
-  );
-  return bytesToBase64(
-    new TextEncoder().encode(
-      JSON.stringify({
-        adminGroupId: descriptor.adminGroupId,
-        groupHeads: sortedHeads,
-        memberGroupId: descriptor.memberGroupId,
-        organizationId: descriptor.organizationId,
-        version: 2,
-      }),
-    ),
-  );
 }
 
 export async function loadEngineOrgMetadataKeyring(input: {
@@ -197,6 +179,21 @@ export async function loadEngineOrgMetadataKeyring(input: {
     },
     keys,
   };
+}
+
+/** Encrypts a new group's name for the organization's metadata readers. */
+export async function encryptEngineGroupName(
+  groupId: string,
+  key: GroupMetadataKey,
+  name: string,
+): Promise<string> {
+  const trimmed = name.trim();
+  if (trimmed.length === 0 || hasForbiddenGroupNameCharacter(trimmed)) {
+    throw new Error(
+      "Group names must be non-empty and contain no control, format, or surrogate characters",
+    );
+  }
+  return encryptGroupMetadata({ groupId, key, name: trimmed });
 }
 
 export async function decryptEngineSignedGroupName(

@@ -1,8 +1,8 @@
 //! Step-driven remote organization mutation & query workflow executors for
 //! `createOrganization`, `leaveOrganization`, `listUserOrganizations`,
-//! `revokeGrant`, `updateOrgProfile`, `updateRosterEntry`,
+//! `updateOrgProfile`, `updateRosterEntry`,
 //! `setRosterTwoFactorRequired`, `loadPolicyHistory`, and `importVerifiedUser`
-//! (delegating group journal mutations to `commands_remote_org_groups`).
+//! (delegating group commits to `commands_remote_org_groups`).
 
 use serde_json::{Value, json};
 use tearleads_engine::admin::http::AdminHttpClient;
@@ -11,10 +11,9 @@ use tearleads_engine::admin::org_create::{
     finalize_organization_replacement, submit_organization_creation,
 };
 use tearleads_engine::admin::org_grants::{
-    OrganizationMembership, OrganizationRosterUser, PrincipalGrantRetirementPin,
-    file_organization_leave_request, list_organization_memberships, revoke_container_grant,
-    set_organization_roster_two_factor, sign_organization_leave_request,
-    update_organization_membership, update_organization_profile,
+    OrganizationMembership, OrganizationRosterUser, file_organization_leave_request,
+    list_organization_memberships, set_organization_roster_two_factor,
+    sign_organization_leave_request, update_organization_membership, update_organization_profile,
     update_organization_roster_profile, withdraw_organization_leave_request,
 };
 use tearleads_engine::admin::org_leave::OrganizationLeaveRequest;
@@ -27,10 +26,9 @@ use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use crate::commands_remote_org_admission::{
     exec_flush_personal_org_rotation, exec_verify_roster_recipient,
 };
-use crate::commands_remote_org_groups::execute_org_group_workflow;
+use crate::commands_remote_org_groups::execute_group_commit;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_org_parse::LeaveOrgPayload;
-use crate::commands_remote_org_rewrap::exec_rewrap_principal_member_envelopes;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
 
@@ -168,8 +166,7 @@ fn exec_provision_org<H: EngineHostCallbacks>(
 }
 
 #[inline(never)]
-fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
+fn exec_org_grant_or_roster(
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     spec: &OrgWorkflowSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
@@ -190,28 +187,6 @@ fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
             Ok((
                 json!({ "membership": encode_membership(&membership) }),
                 vec!["org-manager", "system-monitor", "runtime"],
-            ))
-        }
-        OrgWorkflowSpec::RevokeGrant {
-            container_id,
-            request,
-            retirement_pin,
-        } => {
-            let pin = retirement_pin
-                .as_ref()
-                .map(|p| PrincipalGrantRetirementPin {
-                    organization_id: &p.organization_id,
-                    principal_id: &p.principal_id,
-                    policy_state_hash: &p.policy_state_hash,
-                });
-            let response = revoke_container_grant(storage, client, container_id, request, pin)?;
-            Ok((
-                json!({
-                    "containerId": container_id,
-                    "response": response,
-                    "retirementPinned": pin.is_some(),
-                }),
-                vec!["org-manager", "explorer", "system-monitor"],
             ))
         }
         OrgWorkflowSpec::UpdateOrgProfile {
@@ -278,11 +253,8 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     match spec {
-        OrgWorkflowSpec::CreateGroup { .. }
-        | OrgWorkflowSpec::DeleteGroup { .. }
-        | OrgWorkflowSpec::AddUserToGroup { .. }
-        | OrgWorkflowSpec::RemoveUserFromGroup { .. } => {
-            execute_org_group_workflow(storage, client, rng, held, executor, spec, now_iso)
+        OrgWorkflowSpec::GroupCommit(inner) => {
+            execute_group_commit(storage, client, rng, held, executor, inner, now_iso)
         }
         OrgWorkflowSpec::CreateOrganization { .. }
         | OrgWorkflowSpec::FinalizeOrganizationReplacement { .. } => {
@@ -297,32 +269,16 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         } => exec_leave_org(client, rng, organization_id, payload, now_iso),
         OrgWorkflowSpec::ListUserOrganizations
         | OrgWorkflowSpec::UpdateOrganizationMembership { .. }
-        | OrgWorkflowSpec::RevokeGrant { .. }
         | OrgWorkflowSpec::UpdateOrgProfile { .. }
         | OrgWorkflowSpec::UpdateRosterEntry { .. }
         | OrgWorkflowSpec::SetRosterTwoFactorRequired { .. } => {
-            exec_org_grant_or_roster(storage, client, spec)
+            exec_org_grant_or_roster(client, spec)
         }
         OrgWorkflowSpec::LoadPolicyHistory { .. } | OrgWorkflowSpec::ImportVerifiedUser { .. } => {
             Err(SyncError::Protocol(
                 "verified reads do not run as replayed workflows".to_owned(),
             ))
         }
-        OrgWorkflowSpec::RewrapPrincipalMemberEnvelopes {
-            current_member_envelopes,
-            expected_encapsulation_public_key,
-            targets,
-            caller_keys,
-        } => exec_rewrap_principal_member_envelopes(
-            rng,
-            executor
-                .as_deref()
-                .map(DefaultSyncLaneExecutor::caller_keys),
-            current_member_envelopes,
-            expected_encapsulation_public_key,
-            targets,
-            caller_keys,
-        ),
         OrgWorkflowSpec::VerifyRosterRecipient(inner) => {
             exec_verify_roster_recipient(storage, client, inner, now_iso)
         }

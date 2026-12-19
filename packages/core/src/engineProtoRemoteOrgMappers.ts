@@ -15,19 +15,13 @@ import {
   runRemoteWorkflowBuilder,
 } from "./engineProtoRemoteMappers";
 import {
-  applyCreateGroupFields,
-  applyGroupMembershipFields,
-  encodeJournalSubmission,
-  encodeMemberEnvelopes,
-  encodeMemberTarget,
+  encodeGroupCommit,
   encodePolicySigners,
   encodePrincipalHeadRef,
   encodePrincipalSigner,
-  encodeRetirementPin,
   IDENTITY_PIN_PROVENANCE_MAP,
   type OrgReqInit,
 } from "./engineProtoRemoteOrgShared";
-import { encodeCallerUnwrapKeys } from "./engineProtoSyncMappers";
 import type { EngineRemoteOrgWorkflowInput } from "./engineRemoteOrgWorkflowTypes";
 import { RemoteOrgWorkflowOperation } from "./generated/tearleads/engine/v1/remote_types_pb";
 
@@ -176,31 +170,14 @@ function applyPendingDeletionsFields(
   }
 }
 
-function applyRewrapFields(
-  req: OrgReqInit,
-  input: OrgOp<"rewrapPrincipalMemberEnvelopes">,
-  secrets: Uint8Array[],
-): void {
-  req.operation = RemoteOrgWorkflowOperation.REWRAP_PRINCIPAL_MEMBER_ENVELOPES;
-  req.currentMemberEnvelopes = encodeMemberEnvelopes(
-    input.currentMemberEnvelopes,
-  );
-  req.expectedEncapsulationPublicKey = input.expectedEncapsulationPublicKey;
-  req.memberTargets = input.targets.map(encodeMemberTarget);
-  const callerKeys = encodeCallerUnwrapKeys(input.callerKeys, secrets);
-  if (callerKeys !== undefined) req.callerKeys = callerKeys;
-}
-
-function applyRevokeGrantFields(
-  req: OrgReqInit,
-  input: OrgOp<"revokeGrant">,
-): void {
-  req.operation = RemoteOrgWorkflowOperation.REVOKE_GRANT;
-  req.containerId = input.containerId;
-  req.requestJson = JSON.stringify(input.request);
-  const pin = encodeRetirementPin(input.retirementPin);
-  if (pin !== undefined) req.retirementPin = pin;
-}
+const GROUP_COMMIT_OPERATIONS = {
+  addUserToGroup: RemoteOrgWorkflowOperation.ADD_USER_TO_GROUP,
+  createGroup: RemoteOrgWorkflowOperation.CREATE_GROUP,
+  deleteGroup: RemoteOrgWorkflowOperation.DELETE_GROUP,
+  removeUserFromGroup: RemoteOrgWorkflowOperation.REMOVE_USER_FROM_GROUP,
+  revokeGrant: RemoteOrgWorkflowOperation.REVOKE_GRANT,
+  setGrant: RemoteOrgWorkflowOperation.SET_GRANT,
+} as const;
 
 export function buildRemoteOrgWorkflowRequest(
   input: EngineRemoteOrgWorkflowInput,
@@ -281,24 +258,13 @@ function applyOrgGroupsAndPolicy(
 ): void {
   switch (payload.operation) {
     case "createGroup":
-      req.operation = RemoteOrgWorkflowOperation.CREATE_GROUP;
-      applyCreateGroupFields(req, payload, secrets);
-      return;
     case "deleteGroup":
-      req.operation = RemoteOrgWorkflowOperation.DELETE_GROUP;
-      req.journal = encodeJournalSubmission(payload, secrets);
-      req.requestJson = JSON.stringify(payload.request);
-      return;
     case "addUserToGroup":
-      req.operation = RemoteOrgWorkflowOperation.ADD_USER_TO_GROUP;
-      applyGroupMembershipFields(req, payload, secrets);
-      return;
     case "removeUserFromGroup":
-      req.operation = RemoteOrgWorkflowOperation.REMOVE_USER_FROM_GROUP;
-      applyGroupMembershipFields(req, payload, secrets);
-      return;
+    case "setGrant":
     case "revokeGrant":
-      applyRevokeGrantFields(req, payload);
+      req.operation = GROUP_COMMIT_OPERATIONS[payload.operation];
+      req.groupCommit = encodeGroupCommit(payload, secrets);
       return;
     case "updateOrgProfile":
       req.operation = RemoteOrgWorkflowOperation.UPDATE_ORG_PROFILE;
@@ -322,9 +288,6 @@ function applyOrgGroupsAndPolicy(
       return;
     case "importVerifiedUser":
       applyImportVerifiedUserFields(req, payload);
-      return;
-    case "rewrapPrincipalMemberEnvelopes":
-      applyRewrapFields(req, payload, secrets);
       return;
     case "verifyRosterRecipient":
       req.operation = RemoteOrgWorkflowOperation.VERIFY_ROSTER_RECIPIENT;

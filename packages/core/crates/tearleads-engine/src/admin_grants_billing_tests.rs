@@ -2,7 +2,6 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
-use tearleads_client::repos::org_anchors::is_principal_grant_retired;
 
 use crate::admin::http::AdminHttpClient;
 #[cfg(feature = "billing")]
@@ -16,9 +15,8 @@ use crate::admin::org_billing::{
     get_stripe_checkout_options, resolve_organization_billing_view, start_organization_trial,
 };
 use crate::admin::org_grants::{
-    PrincipalGrantRetirementPin, ShareReadModelContext, list_organization_memberships,
-    revoke_container_grant, set_organization_roster_two_factor, share_container,
-    update_organization_membership, update_organization_profile,
+    ShareReadModelContext, list_organization_memberships, set_organization_roster_two_factor,
+    share_container, update_organization_membership, update_organization_profile,
     update_organization_roster_profile,
 };
 use crate::admin::org_leave::{
@@ -101,7 +99,6 @@ fn grants_profile_roster_two_factor_memberships_and_signed_leave_requests() {
     let clock = FixedClock(1_765_000_000_000);
     let mut rng = TestRng(77);
     let user = TestIdentityKeys::generate(&mut rng, USER_ID);
-    let state_hash = "c".repeat(64);
 
     let membership_json = json!({
         "organizationId": ORG_ID,
@@ -111,7 +108,6 @@ fn grants_profile_roster_two_factor_memberships_and_signed_leave_requests() {
     });
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &json!({ "containerId": CTR_ID, "accessEpoch": 2 })),
-        json_resp(200, &json!({ "containerId": CTR_ID, "accessEpoch": 3 })),
         json_resp(
             200,
             &json!({ "organizationId": ORG_ID, "profileDocumentId": "doc-org-1" }),
@@ -136,7 +132,6 @@ fn grants_profile_roster_two_factor_memberships_and_signed_leave_requests() {
     ]);
     let mut client = admin_client(&mut http, &clock);
 
-    // Share & revoke (+ durable grant retirement pin).
     let shared = share_container(
         Some(&mut db),
         &mut client,
@@ -152,20 +147,6 @@ fn grants_profile_roster_two_factor_memberships_and_signed_leave_requests() {
     .unwrap();
     assert_eq!(shared["accessEpoch"], 2);
 
-    let _revoked = revoke_container_grant(
-        &mut db,
-        &mut client,
-        CTR_ID,
-        &json!({ "event": {} }),
-        Some(PrincipalGrantRetirementPin {
-            organization_id: ORG_ID,
-            principal_id: MEMBERS_GRP,
-            policy_state_hash: &state_hash,
-        }),
-    )
-    .unwrap();
-    assert!(is_principal_grant_retired(&mut db, ORG_ID, CTR_ID, MEMBERS_GRP, &state_hash).unwrap());
-
     // Profile, roster profile, and 2FA toggle.
     let prof = update_organization_profile(&mut client, ORG_ID, Some("doc-org-1")).unwrap();
     assert_eq!(prof.profile_document_id.as_deref(), Some("doc-org-1"));
@@ -180,8 +161,8 @@ fn grants_profile_roster_two_factor_memberships_and_signed_leave_requests() {
     assert_memberships_and_leave_requests(&mut client, &mut rng, &user);
     drop(client);
     assert!(http.seen[0].url.contains("readModelCursor=cur-1"));
-    assert!(http.seen[4].url.ends_with("/two-factor"));
-    assert_eq!(http.seen[8].method, HttpMethod::Delete);
+    assert!(http.seen[3].url.ends_with("/two-factor"));
+    assert_eq!(http.seen[7].method, HttpMethod::Delete);
 }
 
 fn assert_memberships_and_leave_requests(
@@ -407,52 +388,28 @@ fn assert_stripe_mutations_and_views(
     assert!(v_local.is_local() && !v_local.can_sync && !v_local.needs_attention());
 }
 
+#[cfg(feature = "billing")]
 #[test]
-fn billing_parse_iso_ms_and_revoke_pin_validation() {
-    #[cfg(feature = "billing")]
-    {
-        use crate::admin::org_billing::parse_iso_ms_for_test as parse_iso_ms;
+fn billing_parse_iso_ms_rejects_impossible_dates() {
+    use crate::admin::org_billing::parse_iso_ms_for_test as parse_iso_ms;
 
-        assert_eq!(parse_iso_ms("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(parse_iso_ms("1970-01-01T00:00:00.5Z"), Some(500));
-        assert_eq!(parse_iso_ms("1970-01-01T00:00:00.05Z"), Some(50));
-        assert_eq!(parse_iso_ms("1970-01-01T00:00:00.123456Z"), Some(123));
-        assert_eq!(parse_iso_ms("1970-01-01T02:30:00+02:30"), Some(0));
-        assert_eq!(parse_iso_ms("1969-12-31T19:00:00-05:00"), Some(0));
-        assert!(parse_iso_ms("2024-02-29T00:00:00Z").is_some());
-        assert!(parse_iso_ms("2000-02-29T00:00:00Z").is_some());
-        // Impossible calendar dates must be rejected.
-        assert!(parse_iso_ms("2026-02-29T00:00:00Z").is_none());
-        assert!(parse_iso_ms("2026-02-31T00:00:00Z").is_none());
-        assert!(parse_iso_ms("1900-02-29T00:00:00Z").is_none());
-        assert!(parse_iso_ms("2026-04-31T00:00:00Z").is_none());
-        assert!(parse_iso_ms("2026-04-00T00:00:00Z").is_none());
-        assert!(parse_iso_ms("2026-04-01T24:00:00Z").is_none());
-        assert!(parse_iso_ms("2026-04-01T12:00:00.").is_none());
-        assert!(parse_iso_ms("2026-04-01T12:00:00+25:00").is_none());
-        assert!(parse_iso_ms("+026-01-01T00:00:00Z").is_none());
-        assert!(parse_iso_ms("-026-01-01T00:00:00Z").is_none());
-    }
-
-    // Malformed retirement pin fails locally before issuing any HTTP request.
-    let dir = TempTestDir::new("admin-rev-pin");
-    let mut db = open_chacha_db(&dir, "rev-pin.db", 52);
-    let clock = FixedClock(1_765_000_000_000);
-    let mut http = ScriptedHttp::new(vec![]);
-    let mut client = admin_client(&mut http, &clock);
-    let err = revoke_container_grant(
-        &mut db,
-        &mut client,
-        "ctr-1",
-        &json!({}),
-        Some(PrincipalGrantRetirementPin {
-            organization_id: ORG_ID,
-            principal_id: MEMBERS_GRP,
-            policy_state_hash: "not-hex",
-        }),
-    )
-    .unwrap_err();
-    assert!(matches!(err, SyncError::Protocol(_)));
-    drop(client);
-    assert_eq!(http.seen.len(), 0);
+    assert_eq!(parse_iso_ms("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(parse_iso_ms("1970-01-01T00:00:00.5Z"), Some(500));
+    assert_eq!(parse_iso_ms("1970-01-01T00:00:00.05Z"), Some(50));
+    assert_eq!(parse_iso_ms("1970-01-01T00:00:00.123456Z"), Some(123));
+    assert_eq!(parse_iso_ms("1970-01-01T02:30:00+02:30"), Some(0));
+    assert_eq!(parse_iso_ms("1969-12-31T19:00:00-05:00"), Some(0));
+    assert!(parse_iso_ms("2024-02-29T00:00:00Z").is_some());
+    assert!(parse_iso_ms("2000-02-29T00:00:00Z").is_some());
+    // Impossible calendar dates must be rejected.
+    assert!(parse_iso_ms("2026-02-29T00:00:00Z").is_none());
+    assert!(parse_iso_ms("2026-02-31T00:00:00Z").is_none());
+    assert!(parse_iso_ms("1900-02-29T00:00:00Z").is_none());
+    assert!(parse_iso_ms("2026-04-31T00:00:00Z").is_none());
+    assert!(parse_iso_ms("2026-04-00T00:00:00Z").is_none());
+    assert!(parse_iso_ms("2026-04-01T24:00:00Z").is_none());
+    assert!(parse_iso_ms("2026-04-01T12:00:00.").is_none());
+    assert!(parse_iso_ms("2026-04-01T12:00:00+25:00").is_none());
+    assert!(parse_iso_ms("+026-01-01T00:00:00Z").is_none());
+    assert!(parse_iso_ms("-026-01-01T00:00:00Z").is_none());
 }

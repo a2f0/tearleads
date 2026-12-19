@@ -1,39 +1,45 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::principal_policy::{
+    PrincipalPolicyBundle, get_current_principal_policy_bundle,
+    save_current_principal_policy_bundle,
+};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::admin::policy_mutations::{
-    InitialGroupPolicyInput, InitialOrgPolicyInput, MemberEncryptionTarget,
-    PrincipalProjectionEntry, PrincipalSigner, build_initial_group_policy,
+    InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalSigner, build_initial_group_policy,
     build_initial_organization_policy, compute_authored_policy_head,
 };
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::mutations::{ContainerMutationAuthor, UserEncryptionTarget};
+use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
+use zeroize::Zeroizing;
 
-use crate::host_bridge::HostRng;
+use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
+use crate::tests_live_sync_fixtures::{ContainerFixture, LiveActor, build_container_fixture};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::tests_remote_mutations_fixtures::build_share_ack;
 use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
 
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
-const GROUP_PRE_ID: &str = "33333333-3333-4333-8333-333333333333";
 const ADMIN_GRP: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 pub(crate) const MEMBER_GRP: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const USER_ID: &str = "u-1";
 const BOB_ID: &str = "44444444-4444-4444-8444-444444444444";
+const CONTAINER_ID: &str = "55555555-5555-4555-8555-555555555555";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
 
 pub(crate) struct GroupFixture {
     pub(crate) members: SignedPrincipalPolicyOutput,
     pub(crate) alice: TestKeys,
     bob: TestKeys,
-    org_policy: Value,
-    org_receipt: Value,
-    alice_proj: PrincipalProjectionEntry,
-    alice_tgt: MemberEncryptionTarget,
+    admins: Value,
+    directory: Value,
 }
 
 pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
@@ -46,17 +52,7 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
         signing_public_key: &alice.verify_key,
         signing_secret_key: &alice.sign_key,
     };
-    let alice_proj = PrincipalProjectionEntry {
-        user_id: USER_ID.to_owned(),
-        role: "admin".to_owned(),
-        identity_bundle_fingerprint: hex_lower(&sha256_bytes(USER_ID.as_bytes())),
-    };
-    let alice_tgt = MemberEncryptionTarget {
-        user_id: USER_ID.to_owned(),
-        user_device_state_hash: alice.device_hash.clone(),
-        user_key_epoch: 1,
-        public_key: alice.encap_key.clone(),
-    };
+    let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
     let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str| {
         build_initial_group_policy(
             rng,
@@ -75,6 +71,7 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
     };
     let adm = make_grp(&mut rng, ADMIN_GRP);
     let mem = make_grp(&mut rng, MEMBER_GRP);
+    let group_heads = [&adm, &mem].map(|group| group.head.clone());
     let org = build_initial_organization_policy(
         &mut rng,
         &signer,
@@ -82,281 +79,376 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
             organization_id: ORG_ID,
             admin_group_id: ADMIN_GRP,
             member_group_id: MEMBER_GRP,
-            group_heads: &[adm.head, mem.head.clone()],
+            group_heads: &group_heads,
             founder_projection: &alice_proj,
             founder_target: &alice_tgt,
             signed_at: NOW_ISO,
         },
     )
     .unwrap();
-    let org_receipt = json!({
-        "createdAt": NOW_ISO,
-        "head": org.head.to_json(),
-        "containerMutations": [],
-    });
     GroupFixture {
         members: mem,
         alice,
         bob,
-        org_policy: org.request_json,
-        org_receipt,
-        alice_proj,
-        alice_tgt,
+        admins: adm.request_json,
+        directory: org.request_json,
     }
 }
 
-fn base_journal(alice: &TestKeys, gid: &str) -> Value {
+/// Makes `policy` current in the cache, as verifying its history does.
+fn cache_policy(host: &NativeCallbackHost, policy: &Value) {
+    let head = compute_authored_policy_head(policy).unwrap();
+    let mut storage = HostStoragePort::new(host);
+    let (kind, id) = (head.principal_type.as_str(), head.principal_id.as_str());
+    let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+    let mut previous = json!([]);
+    if let Some(held) = get_current_principal_policy_bundle(&mut storage, kind, id).unwrap() {
+        previous = parse(&held.previous_states_json);
+        previous.as_array_mut().unwrap().push(json!({
+            "state": parse(&held.current_state_json),
+            "projection": parse(&held.current_projection_json),
+            "grants": parse(&held.current_grants_json),
+        }));
+    }
+    let mut state = policy["state"].clone();
+    state["stateHash"] = json!(head.state_hash);
+    let version = i64::try_from(head.version).unwrap();
+    let text = |field: &str| policy[field].to_string();
+    let bundle = PrincipalPolicyBundle {
+        principal_type: head.principal_type,
+        principal_id: head.principal_id,
+        state_hash: head.state_hash,
+        is_current: true,
+        identity_bundle_format: 1,
+        current_state_json: state.to_string(),
+        current_payload_json: text("encryptedPayload"),
+        current_projection_json: text("projection"),
+        current_grants_json: text("grants"),
+        current_member_envelopes_json: text("memberEnvelopes"),
+        previous_states_json: previous.to_string(),
+        updated_at: NOW_ISO.to_owned(),
+    };
+    let saved =
+        save_current_principal_policy_bundle(&mut storage, &bundle, version, None, None, &[]);
+    assert!(saved.unwrap());
+}
+
+/// The server's receipt for one committed policy.
+fn receipt(policy: &Value) -> Value {
     json!({
-        "identityTrustDomain": "https://api.tearleads.test",
-        "organizationId": ORG_ID,
-        "userId": USER_ID,
-        "signingFingerprint": alice.signing_fp,
-        "principalType": "group",
-        "principalId": gid,
-        "groupId": gid,
-        "signingPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
-        "signingSecretKeyBase64": encode_canonical_base64(&alice.sign_key),
+        "createdAt": NOW_ISO,
+        "head": compute_authored_policy_head(policy).unwrap().to_json(),
+        "containerMutations": [],
     })
 }
 
-fn signer_json(alice: &TestKeys) -> Value {
+fn target_json(user_id: &str, keys: &TestKeys) -> Value {
     json!({
-        "userId": USER_ID,
-        "deviceId": "root",
-        "signingPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
-        "signingSecretKeyBase64": encode_canonical_base64(&alice.sign_key),
+        "userId": user_id,
+        "userDeviceStateHash": keys.device_hash,
+        "userKeyEpoch": 1,
+        "publicKeyBase64": encode_canonical_base64(&keys.encap_key),
+        "keyFingerprint": hex_lower(&sha256_bytes(&keys.encap_key)),
     })
 }
 
-fn snapshot_json(policy: &Value, head: &Value) -> Value {
+/// Alice's organization, whose verified policies the engine has cached.
+struct Groups {
+    host: NativeCallbackHost,
+    state: WasmEngineState,
+    fx: GroupFixture,
+    directory_hash: String,
+}
+
+impl Groups {
+    fn new() -> Self {
+        let (host, state) = setup_sync(true);
+        let fx = build_fixture(&host);
+        for policy in [&fx.admins, &fx.members.request_json, &fx.directory] {
+            cache_policy(&host, policy);
+        }
+        let directory_hash = compute_authored_policy_head(&fx.directory)
+            .unwrap()
+            .state_hash;
+        Self {
+            host,
+            state,
+            fx,
+            directory_hash,
+        }
+    }
+
+    fn ask(&mut self, operation: &str, change: &Value) -> Value {
+        let alice = &self.fx.alice;
+        let encryption_key = hex_lower(&sha256_bytes(&alice.encap_key));
+        let mut params = json!({
+            "operation": operation,
+            "identityTrustDomain": "https://api.tearleads.test",
+            "organizationId": ORG_ID,
+            "userId": USER_ID,
+            "signingFingerprint": alice.signing_fp,
+            "groupId": GROUP_ID,
+            "organizationStateHash": self.directory_hash,
+            "author": {
+                "organizationId": ORG_ID,
+                "signerUserId": USER_ID,
+                "signerDeviceId": format!("signing-key:{}", alice.signing_fp),
+                "signerPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
+                "signerSecretKeyBase64": encode_canonical_base64(&alice.sign_key),
+            },
+            "callerKeys": { "userSecretKeysByFingerprint": {
+                encryption_key: encode_canonical_base64(&alice.decap_key),
+            } },
+            "userTargets": [target_json(USER_ID, alice), target_json(BOB_ID, &self.fx.bob)],
+            "signerPublicKeys": [{
+                "userId": USER_ID,
+                "deviceId": format!("signing-key:{}", alice.signing_fp),
+                "keyFingerprint": alice.signing_fp,
+                "publicKeyBase64": encode_canonical_base64(&alice.verify_key),
+            }],
+        });
+        // The scope names its user apart from the user that changes.
+        params["scope"] = params.clone();
+        for (field, value) in change.as_object().unwrap() {
+            params[field] = value.clone();
+        }
+        call_ok(&self.host, &mut self.state, "remoteOrgWorkflow", &params)
+    }
+
+    /// Commits a change that the server accepts.
+    fn commit(&mut self, operation: &str, change: &Value) -> Committed {
+        let (id, method, url, body) = first_http(&self.ask(operation, change));
+        let mut answer = json!({ "organizationPolicy": receipt(&body["organizationPolicy"]) });
+        for name in ["memberPolicy", "groupPolicy"] {
+            if body[name].is_object() {
+                answer[name] = receipt(&body[name]);
+            }
+        }
+        if method == "DELETE" {
+            answer["deleted"] = json!(true);
+            answer["groupId"] = json!(GROUP_ID);
+            answer["organizationId"] = json!(ORG_ID);
+        }
+        if body["initialGroupPolicy"].is_object() {
+            let head = compute_authored_policy_head(&body["initialGroupPolicy"]).unwrap();
+            answer["group"] =
+                json!({ "groupId": GROUP_ID, "currentState": { "stateHash": head.state_hash } });
+        }
+        let done = deliver_json(&self.host, &mut self.state, id, 200, &answer);
+        let data = done["lastWorkflowResult"]["data"].clone();
+        assert_eq!(data["outcome"], "committed", "{done}");
+        // The page reloads the directory before its next change.
+        cache_policy(&self.host, &body["organizationPolicy"]);
+        self.directory_hash = compute_authored_policy_head(&body["organizationPolicy"])
+            .unwrap()
+            .state_hash;
+        Committed {
+            method,
+            url,
+            body,
+            data,
+        }
+    }
+}
+
+struct Committed {
+    method: String,
+    url: String,
+    body: Value,
+    data: Value,
+}
+
+fn create() -> Value {
+    json!({ "payloadCiphertext": "ct-eng" })
+}
+
+fn add_bob() -> Value {
     json!({
-        "head": head,
-        "encapsulationPublicKey": policy["state"]["encapsulationPublicKey"],
-        "payloadCiphertext": policy["encryptedPayload"]["ciphertext"],
-        "projection": policy["projection"],
-        "grants": policy["grants"],
-        "memberEnvelopes": policy["memberEnvelopes"],
+        "userId": BOB_ID,
+        "identityBundleFingerprint": hex_lower(&sha256_bytes(BOB_ID.as_bytes())),
     })
-}
-
-fn step_create_authored(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    fx: &GroupFixture,
-) -> Value {
-    let mut params = base_journal(&fx.alice, GROUP_ID);
-    let m = params.as_object_mut().unwrap();
-    m.insert("operation".to_owned(), json!("createGroup"));
-    m.insert("name".to_owned(), json!("Engineering"));
-    m.insert("payloadCiphertext".to_owned(), json!("ct-eng"));
-    m.insert(
-        "initialProjection".to_owned(),
-        json!([{ "userId": USER_ID, "role": "admin", "identityBundleFingerprint": fx.alice_proj.identity_bundle_fingerprint }]),
-    );
-    m.insert(
-        "initialMemberTargets".to_owned(),
-        json!([{ "userId": USER_ID, "userDeviceStateHash": fx.alice.device_hash, "userKeyEpoch": 1, "publicKeyBase64": encode_canonical_base64(&fx.alice.encap_key) }]),
-    );
-    m.insert("organizationPolicy".to_owned(), fx.org_policy.clone());
-    m.insert("signer".to_owned(), signer_json(&fx.alice));
-    let res = call_ok(host, state, "remoteOrgWorkflow", &params);
-    let (id, method, url, body) = first_http(&res);
-    assert_eq!(method, "POST");
-    assert!(url.ends_with(&format!("/organizations/{ORG_ID}/groups")));
-    let policy_v1 = body["initialGroupPolicy"].clone();
-    let head_v1 = compute_authored_policy_head(&policy_v1).unwrap();
-    let done = deliver_json(
-        host,
-        state,
-        id,
-        200,
-        &json!({
-            "group": { "groupId": GROUP_ID, "currentState": { "stateHash": head_v1.state_hash } },
-            "organizationPolicy": fx.org_receipt,
-        }),
-    );
-    assert_eq!(done["lastWorkflowResult"]["data"]["outcome"], "committed");
-    policy_v1
-}
-
-fn step_add_and_remove_members(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    fx: &GroupFixture,
-    policy_v1: &Value,
-) {
-    let head_v1 = compute_authored_policy_head(policy_v1).unwrap();
-    let bob_bundle = hex_lower(&sha256_bytes(BOB_ID.as_bytes()));
-    let mut add_p = base_journal(&fx.alice, GROUP_ID);
-    let am = add_p.as_object_mut().unwrap();
-    am.insert("operation".to_owned(), json!("addUserToGroup"));
-    am.insert(
-        "current".to_owned(),
-        snapshot_json(policy_v1, &head_v1.to_json()),
-    );
-    am.insert(
-        "targetMember".to_owned(),
-        json!({ "userId": BOB_ID, "role": "member", "identityBundleFingerprint": bob_bundle }),
-    );
-    am.insert(
-        "targetEncryption".to_owned(),
-        json!({ "userId": BOB_ID, "userDeviceStateHash": fx.bob.device_hash, "userKeyEpoch": 1, "publicKeyBase64": encode_canonical_base64(&fx.bob.encap_key) }),
-    );
-    am.insert(
-        "currentMemberTargets".to_owned(),
-        json!([{ "userId": USER_ID, "userDeviceStateHash": fx.alice.device_hash, "userKeyEpoch": 1, "publicKeyBase64": encode_canonical_base64(&fx.alice.encap_key) }]),
-    );
-    am.insert(
-        "signerEncryptionSecretKeyBase64".to_owned(),
-        json!(encode_canonical_base64(&fx.alice.decap_key)),
-    );
-    am.insert("organizationPolicy".to_owned(), fx.org_policy.clone());
-    am.insert("signer".to_owned(), signer_json(&fx.alice));
-    let add = call_ok(host, state, "remoteOrgWorkflow", &add_p);
-    let (add_id, add_m, add_u, add_body) = first_http(&add);
-    assert_eq!(add_m, "PUT");
-    assert!(add_u.ends_with(&format!(
-        "/organizations/{ORG_ID}/groups/{GROUP_ID}/policy-commit"
-    )));
-    let v2_pol = add_body["groupPolicy"].clone();
-    let v2_head = compute_authored_policy_head(&v2_pol).unwrap();
-    let add_done = deliver_json(
-        host,
-        state,
-        add_id,
-        200,
-        &json!({
-            "groupPolicy": { "createdAt": NOW_ISO, "head": v2_head.to_json(), "containerMutations": [] },
-            "organizationPolicy": fx.org_receipt,
-        }),
-    );
-    assert_eq!(
-        add_done["lastWorkflowResult"]["data"]["outcome"],
-        "committed"
-    );
-
-    let mut rm_p = base_journal(&fx.alice, GROUP_ID);
-    let rm = rm_p.as_object_mut().unwrap();
-    rm.insert("operation".to_owned(), json!("removeUserFromGroup"));
-    rm.insert(
-        "current".to_owned(),
-        snapshot_json(&v2_pol, &v2_head.to_json()),
-    );
-    rm.insert("removedUserId".to_owned(), json!(BOB_ID));
-    rm.insert(
-        "remainingMemberTargets".to_owned(),
-        json!([{ "userId": USER_ID, "userDeviceStateHash": fx.alice.device_hash, "userKeyEpoch": 1, "publicKeyBase64": encode_canonical_base64(&fx.alice.encap_key) }]),
-    );
-    rm.insert("organizationPolicy".to_owned(), fx.org_policy.clone());
-    rm.insert("signer".to_owned(), signer_json(&fx.alice));
-    let rem = call_ok(host, state, "remoteOrgWorkflow", &rm_p);
-    let (rm_id, rm_m, _, rm_body) = first_http(&rem);
-    assert_eq!(rm_m, "PUT");
-    let v3_head = compute_authored_policy_head(&rm_body["groupPolicy"]).unwrap();
-    let rm_done = deliver_json(
-        host,
-        state,
-        rm_id,
-        200,
-        &json!({
-            "groupPolicy": { "createdAt": NOW_ISO, "head": v3_head.to_json(), "containerMutations": [] },
-            "organizationPolicy": fx.org_receipt,
-        }),
-    );
-    assert_eq!(
-        rm_done["lastWorkflowResult"]["data"]["outcome"],
-        "committed"
-    );
 }
 
 #[test]
-fn remote_org_group_journal_authored_and_preauthored_mutations() {
-    let (host, mut state) = setup_sync(true);
-    let fx = build_fixture(&host);
+fn group_changes_are_authored_from_the_cached_policies() {
+    let mut groups = Groups::new();
 
-    let policy_v1 = step_create_authored(&host, &mut state, &fx);
-    step_add_and_remove_members(&host, &mut state, &fx, &policy_v1);
+    let created = groups.commit("createGroup", &create());
+    assert_eq!(created.method, "POST");
+    let collection = format!("/organizations/{ORG_ID}/groups");
+    assert!(created.url.ends_with(&collection), "{}", created.url);
+    let policy = &created.body["initialGroupPolicy"];
+    assert_eq!(policy["encryptedPayload"]["ciphertext"], "ct-eng");
+    assert_eq!(created.data["groupHead"], head_json(policy));
+    // Containers name a root signer by its key; policies do not.
+    assert_eq!(policy["state"]["signerDeviceId"], "root");
+    // The server stores the group's name encrypted and must not see it.
+    let mut sent: Vec<&String> = created.body.as_object().unwrap().keys().collect();
+    sent.sort();
+    assert_eq!(
+        sent,
+        ["groupId", "initialGroupPolicy", "organizationPolicy"]
+    );
 
-    let mut rng = HostRng::new(&host);
-    let signer = PrincipalSigner {
-        user_id: USER_ID,
-        device_id: "root",
-        signing_public_key: &fx.alice.verify_key,
-        signing_secret_key: &fx.alice.sign_key,
+    let added = groups.commit("addUserToGroup", &add_bob());
+    assert_eq!(added.method, "PUT");
+    let commit_url = format!("{collection}/{GROUP_ID}/policy-commit");
+    assert!(added.url.ends_with(&commit_url), "{}", added.url);
+    for name in ["memberPolicy", "groupPolicy"] {
+        let projection = added.body[name]["projection"].as_array().unwrap();
+        assert!(projection.iter().any(|m| m["userId"] == BOB_ID), "{name}");
+    }
+    assert_eq!(
+        added.data["groupHead"],
+        head_json(&added.body["groupPolicy"])
+    );
+
+    let removed = groups.commit("removeUserFromGroup", &json!({ "userId": BOB_ID }));
+    let before = &added.body["groupPolicy"]["state"];
+    let after = &removed.body["groupPolicy"]["state"];
+    assert_eq!(after["version"], before["version"].as_u64().unwrap() + 1);
+    assert_eq!(after["keyEpoch"], before["keyEpoch"].as_u64().unwrap() + 1);
+
+    let deleted = groups.commit("deleteGroup", &json!({}));
+    assert_eq!(deleted.method, "DELETE");
+    let group_url = format!("{collection}/{GROUP_ID}");
+    assert!(deleted.url.ends_with(&group_url), "{}", deleted.url);
+    assert_eq!(deleted.data["groupHead"], Value::Null);
+}
+
+fn head_json(policy: &Value) -> Value {
+    compute_authored_policy_head(policy).unwrap().to_json()
+}
+
+#[test]
+fn a_refused_group_change_leaves_the_cached_policies_alone() {
+    let cached = |groups: &Groups| {
+        let mut storage = HostStoragePort::new(&groups.host);
+        get_current_principal_policy_bundle(&mut storage, "group", GROUP_ID)
+            .unwrap()
+            .unwrap()
+            .state_hash
     };
-    let pre_grp = build_initial_group_policy(
-        &mut rng,
-        &signer,
-        &InitialGroupPolicyInput {
-            group_id: GROUP_PRE_ID,
-            payload_ciphertext: "ct-pre",
-            initial_projection: std::slice::from_ref(&fx.alice_proj),
-            initial_member_targets: std::slice::from_ref(&fx.alice_tgt),
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: NOW_ISO,
-        },
-    )
-    .unwrap();
-    let mut pre_p = base_journal(&fx.alice, GROUP_PRE_ID);
-    pre_p
-        .as_object_mut()
-        .unwrap()
-        .insert("operation".to_owned(), json!("createGroup"));
-    pre_p.as_object_mut().unwrap().insert(
-        "request".to_owned(),
-        json!({
-            "groupId": GROUP_PRE_ID,
-            "name": "PreAuthored",
-            "initialGroupPolicy": pre_grp.request_json,
-            "organizationPolicy": fx.org_policy,
-        }),
-    );
-    let pre = call_ok(&host, &mut state, "remoteOrgWorkflow", &pre_p);
-    let (pre_id, pre_m, _, _) = first_http(&pre);
-    assert_eq!(pre_m, "POST");
-    let pre_done = deliver_json(
-        &host,
-        &mut state,
-        pre_id,
-        200,
-        &json!({
-            "group": { "groupId": GROUP_PRE_ID, "currentState": { "stateHash": pre_grp.head.state_hash } },
-            "organizationPolicy": fx.org_receipt,
-        }),
-    );
-    assert_eq!(
-        pre_done["lastWorkflowResult"]["data"]["outcome"],
-        "committed"
-    );
+    for (status, outcome) in [(409, "initial_refusal"), (503, "outcome_unknown")] {
+        let mut groups = Groups::new();
+        let _ = groups.commit("createGroup", &create());
+        let before = cached(&groups);
+        let (id, ..) = first_http(&groups.ask("addUserToGroup", &add_bob()));
+        let refusal = json!({ "error": "no", "code": "principal_policy_conflict" });
+        let done = deliver_json(&groups.host, &mut groups.state, id, status, &refusal);
+        let data = &done["lastWorkflowResult"]["data"];
+        assert_eq!(data["outcome"], outcome, "{done}");
+        assert_eq!(data["groupId"], GROUP_ID);
+        assert_eq!(cached(&groups), before);
+    }
+}
 
-    let mut del_p = base_journal(&fx.alice, GROUP_PRE_ID);
-    del_p
-        .as_object_mut()
-        .unwrap()
-        .insert("operation".to_owned(), json!("deleteGroup"));
-    del_p.as_object_mut().unwrap().insert(
-        "request".to_owned(),
-        json!({ "organizationPolicy": fx.org_policy }),
+/// A container only Alice holds a grant to.
+fn alices_container(groups: &Groups) -> ContainerFixture {
+    let alice = &groups.fx.alice;
+    let actor = LiveActor {
+        author: ContainerMutationAuthor {
+            organization_id: ORG_ID.to_owned(),
+            signer_user_id: USER_ID.to_owned(),
+            signer_device_id: format!("signing-key:{}", alice.signing_fp),
+            signer_public_key: alice.verify_key.clone(),
+            signer_secret_key: Zeroizing::new(alice.sign_key.clone()),
+        },
+        target: UserEncryptionTarget {
+            user_id: USER_ID.to_owned(),
+            user_device_state_hash: alice.device_hash.clone(),
+            user_key_epoch: 1,
+            key_fingerprint: hex_lower(&sha256_bytes(&alice.encap_key)),
+            public_key: alice.encap_key.clone(),
+        },
+        kem_sk: Zeroizing::new(alice.decap_key.clone()),
+        signer_fp: alice.signing_fp.clone(),
+    };
+    let mut rng = HostRng::new(&groups.host);
+    build_container_fixture(&mut rng, ORG_ID, CONTAINER_ID, &actor)
+}
+
+/// Asks to let the new group write to Alice's container, up to the commit that
+/// the engine sends: its request id, its body, and the container before it.
+fn ask_for_grant(groups: &mut Groups) -> (u64, Value, Value) {
+    let _ = groups.commit("createGroup", &create());
+    let container = alices_container(groups);
+    let mut bundles = serde_json::Map::new();
+    let _ = bundles.insert(
+        container.manifest_hash.clone(),
+        to_served_access_manifest_bundle(&container.bundle).unwrap(),
     );
-    let del = call_ok(&host, &mut state, "remoteOrgWorkflow", &del_p);
-    let (del_id, del_m, del_u, _) = first_http(&del);
-    assert_eq!(del_m, "DELETE");
-    assert!(del_u.ends_with(&format!("/organizations/{ORG_ID}/groups/{GROUP_PRE_ID}")));
-    let del_done = deliver_json(
-        &host,
-        &mut state,
-        del_id,
-        200,
-        &json!({
-            "deleted": true,
-            "groupId": GROUP_PRE_ID,
-            "organizationId": ORG_ID,
-            "organizationPolicy": fx.org_receipt,
-        }),
-    );
-    assert_eq!(
-        del_done["lastWorkflowResult"]["data"]["outcome"],
-        "committed"
-    );
+    let projection = json!({
+        "bundles": bundles,
+        "omittedBundles": [],
+        "policyEvidenceByOrganization": { ORG_ID: { "organizationPayloads": [] } },
+        "results": [{ "containerId": CONTAINER_ID, "projection": container.proj_wire }],
+    });
+    let (id, ..) = first_http(&groups.ask("setGrant", &write_grant()));
+    let asked = deliver_json(&groups.host, &mut groups.state, id, 200, &projection);
+    let (id, _, url, body) = first_http(&asked);
+    assert!(url.ends_with("/policy-commit"), "{url}");
+    (id, body, container.bundle["state"].clone())
+}
+
+fn write_grant() -> Value {
+    json!({ "containerId": CONTAINER_ID, "accessLevel": "write" })
+}
+
+/// Answers a grant with the containers the server says it rewrote.
+fn answer_grant(groups: &mut Groups, id: u64, body: &Value, rewritten: &Value) -> Value {
+    let mut group = receipt(&body["groupPolicy"]);
+    group["containerMutations"] = rewritten.clone();
+    let answer = json!({
+        "groupPolicy": group,
+        "organizationPolicy": receipt(&body["organizationPolicy"]),
+    });
+    let done = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
+    done["lastWorkflowResult"].clone()
+}
+
+#[test]
+fn a_grant_rewrites_its_container_in_the_same_commit() {
+    let mut groups = Groups::new();
+    let (id, body, before) = ask_for_grant(&mut groups);
+    let policy = &body["groupPolicy"];
+    assert_eq!(policy["grants"], json!([write_grant()]));
+    let rewritten = policy["containerMutations"].as_array().unwrap();
+    assert_eq!(rewritten.len(), 1);
+    // The container admits the group as this commit leaves it.
+    let head = &rewritten[0]["body"]["referencedPrincipalHead"];
+    assert_eq!(head, &head_json(policy));
+
+    let ack = build_share_ack(&rewritten[0], &before);
+    let result = answer_grant(&mut groups, id, &body, &json!([ack]));
+    assert_eq!(result["data"]["outcome"], "committed", "{result}");
+    assert_eq!(result["data"]["groupHead"], head_json(policy));
+}
+
+#[test]
+fn a_grant_needs_the_server_to_acknowledge_its_container() {
+    let mut groups = Groups::new();
+    let (id, body, _) = ask_for_grant(&mut groups);
+    let result = answer_grant(&mut groups, id, &body, &json!([]));
+    assert_eq!(result["ok"], false, "{result}");
+    let error = result["error"].as_str().unwrap();
+    assert!(error.contains("0 acks"), "{error}");
+
+    let mut groups = Groups::new();
+    let (id, body, before) = ask_for_grant(&mut groups);
+    let mut ack = build_share_ack(&body["groupPolicy"]["containerMutations"][0], &before);
+    ack["manifestHead"]["manifestHash"] = json!("a".repeat(64));
+    let result = answer_grant(&mut groups, id, &body, &json!([ack]));
+    assert_eq!(result["ok"], false, "{result}");
+    let error = result["error"].as_str().unwrap();
+    assert!(error.contains("manifest head mismatch"), "{error}");
+}
+
+#[test]
+fn a_group_change_needs_the_directory_it_was_asked_for() {
+    let mut groups = Groups::new();
+    groups.directory_hash = "a".repeat(64);
+    let refused = groups.ask("createGroup", &create());
+    assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
+    assert_eq!(refused["effects"], json!([]), "{refused}");
 }

@@ -1,10 +1,8 @@
-//! Organization container grants (share/revoke + grant retirement pins),
-//! organization profile & roster management, roster 2FA requirement toggle,
-//! and user memberships.
+//! Container sharing, organization profile & roster management, roster 2FA
+//! requirement toggle, and user memberships.
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::org_anchors::record_principal_grant_retirement;
 
 use super::http::AdminHttpClient;
 pub use super::org_leave::{
@@ -82,18 +80,6 @@ pub struct OrganizationMembershipsList {
     pub revision: Option<String>,
 }
 
-/// Optional durable principal grant retirement pin recorded when revoking a
-/// group grant on a container.
-#[derive(Debug, Clone, Copy)]
-pub struct PrincipalGrantRetirementPin<'a> {
-    /// Owning organization UUID.
-    pub organization_id: &'a str,
-    /// Revoked principal (group) UUID.
-    pub principal_id: &'a str,
-    /// Retired principal policy `stateHash`.
-    pub policy_state_hash: &'a str,
-}
-
 /// Optional local read-model context passed to [`share_container`] so a
 /// committed `readModel` delta returned alongside the share response is applied
 /// transactionally.
@@ -143,55 +129,6 @@ where
             rm_ctx.held_cursor,
             rm,
             rm_ctx.now_iso,
-        )?;
-    }
-    Ok(resp)
-}
-
-/// Revokes a container grant via `POST /containers/{container_id}/revoke` and,
-/// when `retirement_pin` is supplied, durably pins the retired principal grant
-/// in `principal_grant_retirements` via [`record_principal_grant_retirement`].
-///
-/// Pin fields are validated before issuing the HTTP revoke so malformed pin
-/// inputs fail before mutating server state. If the local pin write fails after
-/// the server already returned 2xx, the caller receives the storage error while
-/// the server-side revoke remains committed (re-reconciling policy history or
-/// retrying the retirement pin restores local state).
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid container ID or retirement pin, HTTP error,
-/// or post-commit storage failure.
-pub fn revoke_container_grant<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    container_id: &str,
-    request_body: &Value,
-    retirement_pin: Option<PrincipalGrantRetirementPin<'_>>,
-) -> Result<Value, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    validate_path_segment(container_id, "containerId")?;
-    if let Some(pin) = retirement_pin {
-        validate_path_segment(pin.organization_id, "organizationId")?;
-        validate_path_segment(pin.principal_id, "principalId")?;
-        if !crate::sync::is_sha256_hex(pin.policy_state_hash) {
-            return Err(SyncError::protocol(
-                "retirement pin policy_state_hash must be 64-hex",
-            ));
-        }
-    }
-    let path = format!("/containers/{container_id}/revoke");
-    let resp = client.post_json(&path, Some(request_body), true)?;
-    if let Some(pin) = retirement_pin {
-        record_principal_grant_retirement(
-            storage,
-            pin.organization_id,
-            container_id,
-            pin.principal_id,
-            pin.policy_state_hash,
         )?;
     }
     Ok(resp)

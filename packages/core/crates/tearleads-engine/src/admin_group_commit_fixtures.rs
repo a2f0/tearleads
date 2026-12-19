@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-//! The organization that `groupCommitVectors.test.ts` starts every commit from,
-//! built from the same entropy.
+//! The organization that every recorded group commit starts from, built from the
+//! same entropy as the recording.
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{PortError, RngPort};

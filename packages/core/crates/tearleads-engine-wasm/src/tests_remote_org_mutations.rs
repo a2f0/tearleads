@@ -2,7 +2,6 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
-use tearleads_client::repos::org_anchors::is_principal_grant_retired;
 use tearleads_client::repos::org_ops::{
     OrganizationProvisioningAttempt, load_or_save_org_provisioning_attempt,
 };
@@ -205,11 +204,11 @@ fn remote_org_create_and_finalize_replacement() {
 }
 
 #[test]
-fn remote_org_leave_revoke_grant_and_update_roster() {
+fn remote_org_leave_and_update_roster() {
     let (host, mut state) = setup_sync(true);
     let alice = gen_keys(0x63);
 
-    // 1) leaveOrganization (signed + withdraw paths)
+    // leaveOrganization (signed + withdraw paths)
     let lv = call_ok(
         &host,
         &mut state,
@@ -260,38 +259,6 @@ fn remote_org_leave_revoke_grant_and_update_roster() {
         wd_done["lastWorkflowResult"]["data"]["outcome"],
         "withdrawn"
     );
-
-    // 2) revokeGrant with retirementPin
-    let pin_hash = "e".repeat(64);
-    let rv = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "revokeGrant",
-            "containerId": ROOT_CTR_ID,
-            "request": { "principalId": GROUP_ID },
-            "retirementPin": { "organizationId": ORG_ID, "principalId": GROUP_ID, "policyStateHash": pin_hash }
-        }),
-    );
-    let (rv_id, rv_method, rv_url, _) = first_http(&rv);
-    assert_eq!(rv_method, "POST");
-    assert!(rv_url.contains("/revoke"));
-    let rv_done = deliver_json(
-        &host,
-        &mut state,
-        rv_id,
-        200,
-        &json!({ "containerId": ROOT_CTR_ID, "accessEpoch": 2 }),
-    );
-    assert_eq!(
-        rv_done["lastWorkflowResult"]["data"]["retirementPinned"],
-        true
-    );
-    let mut storage = HostStoragePort::new(&host);
-    assert!(
-        is_principal_grant_retired(&mut storage, ORG_ID, ROOT_CTR_ID, GROUP_ID, &pin_hash).unwrap()
-    );
 }
 
 #[test]
@@ -325,6 +292,29 @@ fn remote_org_update_roster_entry() {
     );
 }
 
+impl TestKeys {
+    /// How a group policy lists the holder of these keys, and what it wraps the
+    /// group key to.
+    pub(crate) fn group_member(
+        &self,
+        user_id: &str,
+        role: &str,
+    ) -> (PrincipalProjectionEntry, MemberEncryptionTarget) {
+        let entry = PrincipalProjectionEntry {
+            user_id: user_id.to_owned(),
+            role: role.to_owned(),
+            identity_bundle_fingerprint: hex_lower(&sha256_bytes(user_id.as_bytes())),
+        };
+        let target = MemberEncryptionTarget {
+            user_id: user_id.to_owned(),
+            user_device_state_hash: self.device_hash.clone(),
+            user_key_epoch: 1,
+            public_key: self.encap_key.clone(),
+        };
+        (entry, target)
+    }
+}
+
 fn build_two_version_group_chain(
     host: &crate::test_host::NativeCallbackHost,
     alice: &TestKeys,
@@ -340,28 +330,8 @@ fn build_two_version_group_chain(
         signing_public_key: &alice.verify_key,
         signing_secret_key: &alice.sign_key,
     };
-    let alice_proj = PrincipalProjectionEntry {
-        user_id: USER_ID.to_owned(),
-        role: "admin".to_owned(),
-        identity_bundle_fingerprint: hex_lower(&sha256_bytes(USER_ID.as_bytes())),
-    };
-    let bob_proj = PrincipalProjectionEntry {
-        user_id: BOB_ID.to_owned(),
-        role: "member".to_owned(),
-        identity_bundle_fingerprint: hex_lower(&sha256_bytes(BOB_ID.as_bytes())),
-    };
-    let alice_tgt = MemberEncryptionTarget {
-        user_id: USER_ID.to_owned(),
-        user_device_state_hash: alice.device_hash.clone(),
-        user_key_epoch: 1,
-        public_key: alice.encap_key.clone(),
-    };
-    let bob_tgt = MemberEncryptionTarget {
-        user_id: BOB_ID.to_owned(),
-        user_device_state_hash: bob.device_hash.clone(),
-        user_key_epoch: 1,
-        public_key: bob.encap_key.clone(),
-    };
+    let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
+    let (bob_proj, bob_tgt) = bob.group_member(BOB_ID, "member");
     let g1 = build_initial_group_policy(
         &mut rng,
         &signer,

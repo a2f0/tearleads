@@ -252,6 +252,14 @@ export function readSecurityIncidentsFromDb(
   return incidents;
 }
 
+/** The group grants this device saw revoked, as `container/group` ids. */
+export function readRetiredGroupGrantsFromDb(sql: DeviceSql): string[] {
+  return readDeviceRows(
+    sql,
+    'SELECT "container_id" || \'/\' || "principal_id" AS "grant" FROM "principal_grant_retirements" ORDER BY "rowid"',
+  ).map(({ grant }) => String(grant));
+}
+
 export interface ForgedQueuedUpdateRow {
   readonly appKind: "container-metadata" | "documents";
   readonly end: string;

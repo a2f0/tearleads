@@ -28,8 +28,7 @@ use super::policy_mutations::{
     PrincipalProjectionEntry,
 };
 use super::policy_snapshot::{
-    NextGroupPolicy, build_group_policy_ref, parse_snapshot_from_summary,
-    unwrap_group_secret_into_caller_keys,
+    NextGroupPolicy, build_group_policy_ref, file_group_keys, parse_snapshot_from_summary,
 };
 use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::mutations::{
@@ -114,14 +113,15 @@ where
     let mut group_policies = StringMap::new();
     for (pid, summary) in &all_groups {
         let snap = parse_snapshot_from_summary(summary)?;
-        unwrap_group_secret_into_caller_keys(&snap, &mut caller_keys);
         // A rotation changes no members, so the next policy keeps them.
         let next_override = (pid == &rotated_head.principal_id).then_some(NextGroupPolicy {
             head: rotated_head,
             encapsulation_public_key: next_enc_pk,
             member_user_ids: &summary.member_user_ids,
         });
-        let _ = group_policies.insert(pid.clone(), build_group_policy_ref(summary, next_override));
+        let policy = build_group_policy_ref(summary, next_override);
+        file_group_keys(&snap, &policy, &mut caller_keys);
+        let _ = group_policies.insert(pid.clone(), policy);
     }
     if let Some(sk) = new_group_sk {
         let new_ep_id = derive_principal_recipient_key_epoch_id(

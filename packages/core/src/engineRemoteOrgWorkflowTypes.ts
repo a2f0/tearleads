@@ -4,28 +4,38 @@ import type {
 } from "./engineRemoteWorkflowTypes";
 import type { EnginePolicyJournalScope } from "./engineWorkflowTypes";
 
-export interface EngineRemoteGroupCommitRematInput
-  extends Omit<
+/** Who authors a group commit, with what keys, and which policies it builds on. */
+export interface EngineRemoteGroupCommitBaseInput
+  extends Pick<
     EngineRemoteContainerMutationBaseInput,
-    "claimToken" | "nowIso"
+    "author" | "callerKeys" | "nowIso" | "signerPublicKeys" | "userTargets"
   > {
-  readonly groupGrants?: ReadonlyArray<EngineRemotePrincipalGrantEntryInput>;
-  readonly groupKeyRotated?: boolean;
-  readonly revokedContainerId?: string | null;
-  readonly memberGroupId?: string | null;
-  readonly memberGrants?: ReadonlyArray<EngineRemotePrincipalGrantEntryInput>;
-  readonly memberKeyRotated?: boolean;
-  readonly preCommitGroupPolicy?:
-    | NonNullable<
-        EngineRemoteContainerMutationBaseInput["groupPolicies"]
-      >[number]
-    | null;
-  readonly retirementPin?: {
-    readonly organizationId: string;
-    readonly principalId: string;
-    readonly policyStateHash: string;
-  } | null;
+  readonly scope: EnginePolicyJournalScope;
+  readonly groupId: string;
+  readonly readModelCursor?: string;
+  /** The organization policy to build on, as `loadPolicyHistory` verified it. */
+  readonly organizationStateHash: string;
 }
+
+/** The one thing a group commit changes. */
+export type EngineRemoteGroupCommitChange =
+  | {
+      readonly operation: "createGroup";
+      readonly payloadCiphertext: string;
+    }
+  | { readonly operation: "deleteGroup" }
+  | {
+      readonly operation: "addUserToGroup";
+      readonly userId: string;
+      readonly identityBundleFingerprint: string;
+    }
+  | { readonly operation: "removeUserFromGroup"; readonly userId: string }
+  | {
+      readonly operation: "setGrant";
+      readonly containerId: string;
+      readonly accessLevel: string;
+    }
+  | { readonly operation: "revokeGrant"; readonly containerId: string };
 
 export interface EngineRemotePrincipalSignerInput {
   readonly userId: string;
@@ -41,50 +51,6 @@ export interface EngineRemotePrincipalHeadRefInput {
   readonly keyEpoch: number;
   readonly stateHash: string;
   readonly keyFingerprint: string;
-}
-
-export interface EngineRemotePrincipalProjectionEntryInput {
-  readonly userId: string;
-  readonly role: string;
-  readonly identityBundleFingerprint: string;
-}
-
-export interface EngineRemoteMemberEncryptionTargetInput {
-  readonly userId: string;
-  readonly userDeviceStateHash: string;
-  readonly userKeyEpoch: number;
-  readonly publicKeyBase64: string;
-}
-
-export interface EngineRemotePrincipalGrantEntryInput {
-  readonly containerId: string;
-  readonly accessLevel: string;
-}
-
-export interface EngineRemotePrincipalMemberEnvelopeInput {
-  readonly userId: string;
-  readonly userDeviceStateHash: string;
-  readonly userKeyEpoch: number;
-  readonly memberKeyFingerprint: string;
-  readonly kemCipherText: string;
-  readonly wrappedKey: string;
-}
-
-export interface EngineRemoteCurrentPrincipalSnapshotInput {
-  readonly head: EngineRemotePrincipalHeadRefInput;
-  readonly encapsulationPublicKey: string;
-  readonly payloadCiphertext: string;
-  readonly projection: ReadonlyArray<EngineRemotePrincipalProjectionEntryInput>;
-  readonly grants: ReadonlyArray<EngineRemotePrincipalGrantEntryInput>;
-  readonly memberEnvelopes: ReadonlyArray<EngineRemotePrincipalMemberEnvelopeInput>;
-}
-
-export interface EngineRemoteJournalSubmissionInput {
-  readonly scope: EnginePolicyJournalScope;
-  readonly signingPublicKeyBase64: string;
-  readonly signingSecretKeyBase64: string;
-  readonly readModelCursor?: string;
-  readonly groupId: string;
 }
 
 export interface EngineRemotePolicyHistorySignerInput {
@@ -180,67 +146,7 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly syncPaused: boolean;
       readonly nowIso?: string;
     }
-  | (EngineRemoteJournalSubmissionInput & {
-      readonly operation: "createGroup";
-      readonly request?: Readonly<Record<string, unknown>>;
-      readonly name?: string;
-      readonly payloadCiphertext?: string;
-      readonly initialProjection?: ReadonlyArray<EngineRemotePrincipalProjectionEntryInput>;
-      readonly initialMemberTargets?: ReadonlyArray<EngineRemoteMemberEncryptionTargetInput>;
-      readonly initialGrants?: ReadonlyArray<EngineRemotePrincipalGrantEntryInput>;
-      readonly externalAuthority?: EngineRemotePrincipalHeadRefInput | null;
-      readonly signer?: EngineRemotePrincipalSignerInput;
-      readonly organizationPolicy?: Readonly<Record<string, unknown>>;
-      readonly nowIso?: string;
-    })
-  | (EngineRemoteJournalSubmissionInput & {
-      readonly operation: "deleteGroup";
-      readonly request: Readonly<Record<string, unknown>>;
-      readonly nowIso?: string;
-    })
-  | (EngineRemoteJournalSubmissionInput & {
-      readonly operation: "addUserToGroup";
-      readonly request?: Readonly<Record<string, unknown>>;
-      readonly current?: EngineRemoteCurrentPrincipalSnapshotInput;
-      readonly targetMember?: EngineRemotePrincipalProjectionEntryInput;
-      readonly targetEncryption?: EngineRemoteMemberEncryptionTargetInput;
-      readonly currentMemberTargets?: ReadonlyArray<EngineRemoteMemberEncryptionTargetInput>;
-      readonly signerEncryptionSecretKeyBase64?: string | null;
-      readonly externalAuthority?: EngineRemotePrincipalHeadRefInput | null;
-      readonly containerMutations?: ReadonlyArray<
-        Readonly<Record<string, unknown>>
-      >;
-      readonly signer?: EngineRemotePrincipalSignerInput;
-      readonly organizationPolicy?: Readonly<Record<string, unknown>>;
-      readonly rematerialize?: EngineRemoteGroupCommitRematInput;
-      readonly nowIso?: string;
-    })
-  | (EngineRemoteJournalSubmissionInput & {
-      readonly operation: "removeUserFromGroup";
-      readonly request?: Readonly<Record<string, unknown>>;
-      readonly current?: EngineRemoteCurrentPrincipalSnapshotInput;
-      readonly removedUserId?: string;
-      readonly remainingMemberTargets?: ReadonlyArray<EngineRemoteMemberEncryptionTargetInput>;
-      readonly externalAuthority?: EngineRemotePrincipalHeadRefInput | null;
-      readonly containerMutations?: ReadonlyArray<
-        Readonly<Record<string, unknown>>
-      >;
-      readonly signer?: EngineRemotePrincipalSignerInput;
-      readonly organizationPolicy?: Readonly<Record<string, unknown>>;
-      readonly rematerialize?: EngineRemoteGroupCommitRematInput;
-      readonly nowIso?: string;
-    })
-  | {
-      readonly operation: "revokeGrant";
-      readonly containerId: string;
-      readonly request: Readonly<Record<string, unknown>>;
-      readonly retirementPin?: {
-        readonly organizationId: string;
-        readonly principalId: string;
-        readonly policyStateHash: string;
-      } | null;
-      readonly nowIso?: string;
-    }
+  | (EngineRemoteGroupCommitBaseInput & EngineRemoteGroupCommitChange)
   | {
       readonly operation: "updateOrgProfile";
       readonly organizationId: string;
@@ -284,14 +190,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly expectedBundleFingerprint?: string;
       readonly useCachedPin?: boolean;
       readonly pinOnly?: boolean;
-      readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "rewrapPrincipalMemberEnvelopes";
-      readonly currentMemberEnvelopes: ReadonlyArray<EngineRemotePrincipalMemberEnvelopeInput>;
-      readonly expectedEncapsulationPublicKey: string;
-      readonly targets: ReadonlyArray<EngineRemoteMemberEncryptionTargetInput>;
-      readonly callerKeys?: EngineRemoteContainerMutationBaseInput["callerKeys"];
       readonly nowIso?: string;
     }
   | {

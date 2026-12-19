@@ -13,6 +13,7 @@
 )]
 
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
+use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::auth::device_management::DeviceFieldUpdate;
 
 use crate::commands_container_delete_purge::ContainerDeletePurgeSpec;
@@ -126,13 +127,13 @@ remote_operations! {
         DeleteGroup = "deleteGroup" => EXCLUSIVE,
         AddUserToGroup = "addUserToGroup" => EXCLUSIVE,
         RemoveUserFromGroup = "removeUserFromGroup" => EXCLUSIVE,
+        SetGrant = "setGrant" => EXCLUSIVE,
         RevokeGrant = "revokeGrant" => EXCLUSIVE,
         UpdateOrgProfile = "updateOrgProfile" => EXCLUSIVE,
         UpdateRosterEntry = "updateRosterEntry" => EXCLUSIVE,
         SetRosterTwoFactorRequired = "setRosterTwoFactorRequired" => EXCLUSIVE,
         LoadPolicyHistory = "loadPolicyHistory" => READ_AND_STORE,
         ImportVerifiedUser = "importVerifiedUser" => READ_AND_STORE,
-        RewrapPrincipalMemberEnvelopes = "rewrapPrincipalMemberEnvelopes" => LOCAL,
         VerifyRosterRecipient = "verifyRosterRecipient" => READ_AND_STORE,
         FlushPersonalOrgRotation = "flushPersonalOrgRotation" => EXCLUSIVE,
     }
@@ -240,19 +241,19 @@ impl OrgWorkflowSpec {
             Self::LeaveOrganization { .. } => OrgOperation::LeaveOrganization,
             Self::ListUserOrganizations => OrgOperation::ListUserOrganizations,
             Self::UpdateOrganizationMembership { .. } => OrgOperation::UpdateOrganizationMembership,
-            Self::CreateGroup { .. } => OrgOperation::CreateGroup,
-            Self::DeleteGroup { .. } => OrgOperation::DeleteGroup,
-            Self::AddUserToGroup { .. } => OrgOperation::AddUserToGroup,
-            Self::RemoveUserFromGroup { .. } => OrgOperation::RemoveUserFromGroup,
-            Self::RevokeGrant { .. } => OrgOperation::RevokeGrant,
+            Self::GroupCommit(spec) => match spec.change {
+                GroupCommitChange::Create { .. } => OrgOperation::CreateGroup,
+                GroupCommitChange::Delete => OrgOperation::DeleteGroup,
+                GroupCommitChange::AddUser { .. } => OrgOperation::AddUserToGroup,
+                GroupCommitChange::RemoveUser { .. } => OrgOperation::RemoveUserFromGroup,
+                GroupCommitChange::SetGrant(_) => OrgOperation::SetGrant,
+                GroupCommitChange::RevokeGrant { .. } => OrgOperation::RevokeGrant,
+            },
             Self::UpdateOrgProfile { .. } => OrgOperation::UpdateOrgProfile,
             Self::UpdateRosterEntry { .. } => OrgOperation::UpdateRosterEntry,
             Self::SetRosterTwoFactorRequired { .. } => OrgOperation::SetRosterTwoFactorRequired,
             Self::LoadPolicyHistory { .. } => OrgOperation::LoadPolicyHistory,
             Self::ImportVerifiedUser { .. } => OrgOperation::ImportVerifiedUser,
-            Self::RewrapPrincipalMemberEnvelopes { .. } => {
-                OrgOperation::RewrapPrincipalMemberEnvelopes
-            }
             Self::VerifyRosterRecipient(_) => OrgOperation::VerifyRosterRecipient,
             Self::FlushPersonalOrgRotation(_) => OrgOperation::FlushPersonalOrgRotation,
         }

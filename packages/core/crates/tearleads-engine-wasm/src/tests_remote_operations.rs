@@ -7,19 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
-use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::pqc::ml_kem1024_keygen;
 #[cfg(feature = "billing")]
 use tearleads_engine::admin::org_billing::NativeSubscriptionStore;
 use tearleads_engine::admin::pending_blobs::PendingBlobDeletionsQuery;
-use tearleads_engine::admin::policy_mutations::{
-    MemberEncryptionTarget, wrap_principal_secret_for_members,
-};
 use tearleads_engine::admin::root::{
     RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunsQuery, RootOrganizationsQuery,
     RootPendingBlobDeletionsQuery,
 };
-use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_org::OrgWorkflowSpec;
@@ -29,7 +23,6 @@ use crate::commands_remote_org_billing::{
     OrgBillingOp, OrgBillingSpec, RootBillingAdminOp, RootBillingAdminSpec,
 };
 use crate::commands_remote_root::{RootAdminOp, RootAdminSpec};
-use crate::host_bridge::HostRng;
 use crate::remote_operations::{
     AuthOperation, ContainerOperation, DeletePurgeOperation, OrgOperation, RootOperation,
     SyncReadOperation,
@@ -39,7 +32,6 @@ use crate::remote_operations::{BillingOperation, RootBillingOperation};
 use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowStart};
 use crate::tests_http_slot_races::{identity_answer, import_user};
 use crate::tests_http_slots::{Sync, sends_http};
-use crate::tests_live_sync::setup_authed_engine;
 use crate::tests_remote_auth_ops::{call_raw, first_http};
 use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, enroll_root,
@@ -320,12 +312,6 @@ fn local_workflows_never_wait() {
             auth(AuthWorkflowSpec::ExportPairingSession {
                 pairing_id: "missing".to_owned(),
             }),
-            org(OrgWorkflowSpec::RewrapPrincipalMemberEnvelopes {
-                current_member_envelopes: Vec::new(),
-                expected_encapsulation_public_key: String::new(),
-                targets: Vec::new(),
-                caller_keys: CallerUnwrapKeys::default(),
-            }),
             // Anyone but the root identity is refused here, even for a change.
             root(
                 false,
@@ -360,38 +346,6 @@ fn local_workflows_never_wait() {
         assert!(!sends_http(&cached), "{cached}");
         assert_eq!(cached["lastWorkflowResult"]["ok"], true, "{cached}");
     }
-}
-
-#[test]
-fn envelopes_are_rewrapped_with_the_installed_keys() {
-    let (host, state, actor) = setup_authed_engine(true);
-    let (group_public, group_secret) = ml_kem1024_keygen(&[0x51; 64]).unwrap();
-    let target = MemberEncryptionTarget {
-        user_id: actor.target.user_id.clone(),
-        user_device_state_hash: actor.target.user_device_state_hash.clone(),
-        user_key_epoch: 1,
-        public_key: actor.target.public_key.clone(),
-    };
-    let envelopes = wrap_principal_secret_for_members(
-        &mut HostRng::new(&host),
-        &group_secret,
-        std::slice::from_ref(&target),
-    )
-    .unwrap();
-    let mut sync = Sync { host, state };
-    let rewrapped = start(
-        &mut sync,
-        org(OrgWorkflowSpec::RewrapPrincipalMemberEnvelopes {
-            current_member_envelopes: envelopes,
-            expected_encapsulation_public_key: encode_canonical_base64(&group_public),
-            targets: vec![target],
-            caller_keys: CallerUnwrapKeys::default(),
-        }),
-    )
-    .unwrap();
-    let data = &rewrapped["lastWorkflowResult"]["data"];
-    assert_eq!(data["unwrapped"], true, "{rewrapped}");
-    assert_eq!(data["envelopes"].as_array().unwrap().len(), 1);
 }
 
 #[test]

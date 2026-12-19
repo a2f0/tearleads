@@ -1,6 +1,6 @@
 //! Parameter parsers for non-group extended `remoteOrgWorkflow` operations
 //! (`createOrganization`, `leaveOrganization`, `listUserOrganizations`,
-//! `revokeGrant`, `updateOrgProfile`, `updateRosterEntry`,
+//! `updateOrgProfile`, `updateRosterEntry`,
 //! `setRosterTwoFactorRequired`, `loadPolicyHistory`, `importVerifiedUser`).
 
 use serde_json::Value;
@@ -19,7 +19,7 @@ use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_remote_org_groups_parse::OwnedPrincipalSigner;
 #[cfg(test)]
 use crate::commands_remote_org_groups_parse::{
-    parse_head_ref, parse_org_group_spec, parse_owned_signer, req_obj_field, req_u64_field,
+    parse_group_commit_spec, parse_head_ref, parse_owned_signer, req_obj_field, req_u64_field,
 };
 #[cfg(test)]
 use crate::commands_remote_org_local::OrgWorkflowSpec;
@@ -35,12 +35,6 @@ pub(crate) enum LeaveOrgPayload {
     },
 }
 
-pub(crate) struct OwnedRetirementPin {
-    pub(crate) organization_id: String,
-    pub(crate) principal_id: String,
-    pub(crate) policy_state_hash: String,
-}
-
 #[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_extended_org_workflow_spec(
@@ -48,9 +42,12 @@ pub(crate) fn parse_extended_org_workflow_spec(
     params: &Value,
 ) -> Result<OrgWorkflowSpec, (&'static str, String)> {
     match operation {
-        "createGroup" | "deleteGroup" | "addUserToGroup" | "removeUserFromGroup" => {
-            parse_org_group_spec(operation, params)
-        }
+        "createGroup"
+        | "deleteGroup"
+        | "addUserToGroup"
+        | "removeUserFromGroup"
+        | "setGrant"
+        | "revokeGrant" => parse_group_commit_spec(operation, params),
         "createOrganization" => parse_create_org(params),
         "provisionOrganization" => Ok(OrgWorkflowSpec::ProvisionOrganization {
             user_id: req_str(params, "userId")?.to_owned(),
@@ -72,21 +69,6 @@ pub(crate) fn parse_extended_org_workflow_spec(
             Ok(OrgWorkflowSpec::UpdateOrganizationMembership {
                 organization_id: req_str(params, "organizationId")?.to_owned(),
                 sync_paused,
-            })
-        }
-        "revokeGrant" => {
-            let retirement_pin = match params.get("retirementPin") {
-                None | Some(Value::Null) => None,
-                Some(obj) => Some(OwnedRetirementPin {
-                    organization_id: req_str(obj, "organizationId")?.to_owned(),
-                    principal_id: req_str(obj, "principalId")?.to_owned(),
-                    policy_state_hash: req_str(obj, "policyStateHash")?.to_owned(),
-                }),
-            };
-            Ok(OrgWorkflowSpec::RevokeGrant {
-                container_id: req_str(params, "containerId")?.to_owned(),
-                request: req_obj_field(params, "request")?.clone(),
-                retirement_pin,
             })
         }
         "updateOrgProfile" => {
@@ -132,9 +114,6 @@ pub(crate) fn parse_extended_org_workflow_spec(
         }
         "loadPolicyHistory" => parse_load_policy_history(params),
         "importVerifiedUser" => parse_import_verified_user(params),
-        "rewrapPrincipalMemberEnvelopes" => {
-            crate::commands_remote_org_rewrap::parse_rewrap_envelopes_spec(params)
-        }
         "verifyRosterRecipient" => {
             crate::commands_remote_org_admission::parse_verify_roster_recipient_spec(params)
         }

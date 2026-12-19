@@ -9,10 +9,9 @@ use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
-    IdentityPinProvenance as ProtoPinProvenance, PolicyJournalScope, RemoteMemberEncryptionTarget,
-    RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest, RemotePolicyHistorySigner,
-    RemotePrincipalHeadRef, RemotePrincipalMemberEnvelope, RemotePrincipalSigner,
-    RemoteProvisionedSystemContainer,
+    IdentityPinProvenance as ProtoPinProvenance, PolicyJournalScope, RemoteOrgWorkflowOperation,
+    RemoteOrgWorkflowRequest, RemotePolicyHistorySigner, RemotePrincipalHeadRef,
+    RemotePrincipalSigner, RemoteProvisionedSystemContainer,
 };
 
 use crate::commands_remote_org_local::OrgWorkflowSpec;
@@ -65,26 +64,6 @@ pub(crate) fn sample_head(principal_type: Option<&str>) -> RemotePrincipalHeadRe
         key_epoch: 1,
         state_hash: HEX64_A.to_owned(),
         key_fingerprint: HEX64_B.to_owned(),
-    }
-}
-
-pub(crate) fn sample_member_target() -> RemoteMemberEncryptionTarget {
-    RemoteMemberEncryptionTarget {
-        user_id: "u-2".to_owned(),
-        user_device_state_hash: HEX64_A.to_owned(),
-        user_key_epoch: 1,
-        public_key: vec![3; 4],
-    }
-}
-
-pub(crate) fn sample_envelope() -> RemotePrincipalMemberEnvelope {
-    RemotePrincipalMemberEnvelope {
-        user_id: "u-2".to_owned(),
-        user_device_state_hash: HEX64_A.to_owned(),
-        user_key_epoch: 1,
-        member_key_fingerprint: HEX64_B.to_owned(),
-        kem_cipher_text: "ct".to_owned(),
-        wrapped_key: "wk".to_owned(),
     }
 }
 

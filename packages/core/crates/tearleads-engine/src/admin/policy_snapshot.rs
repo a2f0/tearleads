@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
+use zeroize::Zeroizing;
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
@@ -42,11 +43,13 @@ pub(super) fn load_cached_policy<S: StoragePort + ?Sized>(
     principal_id: &str,
     state_hash: &str,
 ) -> Result<CachedPolicy, SyncError> {
+    // The client reloads and tries again when an error says `stale`: the
+    // directory may have moved on since the client loaded this policy.
     let summary =
         try_load_cached_principal_history(storage, principal_type, principal_id, state_hash)?
             .ok_or_else(|| {
                 SyncError::Protocol(format!(
-                    "no verified {principal_type} policy is cached for {principal_id}"
+                    "the cached {principal_type} policy of {principal_id} is missing or stale"
                 ))
             })?;
     let snapshot = parse_snapshot_from_summary(&summary)?;
@@ -246,36 +249,101 @@ pub(super) fn build_group_policy_ref(
     }
 }
 
-pub(super) fn unwrap_group_secret_into_caller_keys(
+/// What a verified group policy lets its members open containers with.
+#[must_use]
+pub fn group_policy_ref(summary: &VerifiedPrincipalHistorySummary) -> GroupPrincipalPolicyRef {
+    build_group_policy_ref(summary, None)
+}
+
+/// Loads the group policy that `loadPolicyHistory` or a commit left in the cache.
+///
+/// # Errors
+/// Returns [`SyncError`] if the group's current policy is not cached under
+/// `state_hash`, or no longer matches it.
+pub fn load_cached_group_policy<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    group_id: &str,
+    state_hash: &str,
+) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
+    Ok(load_cached_policy(storage, "group", group_id, state_hash)?.summary)
+}
+
+/// The group's secret key, if `keys` opens it, by the recipient key epoch of
+/// its current state and of every earlier state that had the same key.
+#[must_use]
+pub fn opened_group_keys(
+    summary: &VerifiedPrincipalHistorySummary,
+    keys: &CallerUnwrapKeys,
+) -> Vec<(String, Zeroizing<Vec<u8>>)> {
+    parse_snapshot_from_summary(summary).map_or_else(
+        |_| Vec::new(),
+        |current| open_group_keys(&current, &group_policy_ref(summary), keys),
+    )
+}
+
+/// The group's secret key, if `keys` holds or opens it, by the recipient key
+/// epoch of every state in `policy` that has it: the next one when a commit
+/// keeps the key, and the earlier ones that an older key wrap may name.
+fn open_group_keys(
+    current: &CurrentPrincipalPolicySnapshot,
+    policy: &GroupPrincipalPolicyRef,
+    keys: &CallerUnwrapKeys,
+) -> Vec<(String, Zeroizing<Vec<u8>>)> {
+    let head = &current.head;
+    let epoch_id = |key_epoch, state_hash: &str| {
+        derive_principal_recipient_key_epoch_id("group", &head.principal_id, key_epoch, state_hash)
+    };
+    let Some(secret) = keys
+        .group_secret_keys_by_epoch_id
+        .get(&epoch_id(head.key_epoch, &head.state_hash))
+        .cloned()
+        .or_else(|| unwrap_group_secret(current, keys))
+    else {
+        return Vec::new();
+    };
+    let newest = (
+        policy.key_epoch,
+        &policy.key_fingerprint,
+        &policy.state_hash,
+    );
+    policy
+        .historical_heads
+        .iter()
+        .map(|h| (h.key_epoch, &h.key_fingerprint, &h.state_hash))
+        .chain(std::iter::once(newest))
+        .filter(|(key_epoch, key_fingerprint, _)| {
+            *key_epoch == head.key_epoch && **key_fingerprint == head.key_fingerprint
+        })
+        .map(|(key_epoch, _, state_hash)| (epoch_id(key_epoch, state_hash), secret.clone()))
+        .collect()
+}
+
+fn unwrap_group_secret(
     snapshot: &CurrentPrincipalPolicySnapshot,
+    keys: &CallerUnwrapKeys,
+) -> Option<Zeroizing<Vec<u8>>> {
+    snapshot.member_envelopes.iter().find_map(|env| {
+        let secret_key = keys
+            .user_secret_keys_by_fingerprint
+            .get(&env.member_key_fingerprint)?;
+        unwrap_principal_secret_with_key(
+            &snapshot.member_envelopes,
+            secret_key,
+            &snapshot.encapsulation_public_key,
+        )
+        .ok()
+    })
+}
+
+/// Files the keys [`open_group_keys`] opens with `caller_keys` beside them.
+pub(super) fn file_group_keys(
+    current: &CurrentPrincipalPolicySnapshot,
+    policy: &GroupPrincipalPolicyRef,
     caller_keys: &mut CallerUnwrapKeys,
 ) {
-    let ep_id = derive_principal_recipient_key_epoch_id(
-        "group",
-        &snapshot.head.principal_id,
-        snapshot.head.key_epoch,
-        &snapshot.head.state_hash,
-    );
-    if caller_keys
-        .group_secret_keys_by_epoch_id
-        .contains_key(&ep_id)
-    {
-        return;
-    }
-    for env in &snapshot.member_envelopes {
-        if let Some(sk) = caller_keys
-            .user_secret_keys_by_fingerprint
-            .get(&env.member_key_fingerprint)
-            && let Ok(group_sk) = unwrap_principal_secret_with_key(
-                &snapshot.member_envelopes,
-                sk,
-                &snapshot.encapsulation_public_key,
-            )
-        {
-            let _ = caller_keys
-                .group_secret_keys_by_epoch_id
-                .insert(ep_id, group_sk);
-            return;
-        }
+    for (epoch_id, secret) in open_group_keys(current, policy, caller_keys) {
+        let _ = caller_keys
+            .group_secret_keys_by_epoch_id
+            .insert(epoch_id, secret);
     }
 }

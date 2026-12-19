@@ -15,7 +15,6 @@
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/.github/workflows/ci.yml",
         "$TURBO_ROOT$/.github/workflows/uncached-tests.yml",
-        "$TURBO_ROOT$/packages/core/crates/tearleads-engine/src/admin/vectors/group_commits.jsonl",
         "$TURBO_ROOT$/packages/core/crates/tearleads-engine-wasm/workflow-policies.json"
       ]
     }

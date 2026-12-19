@@ -6,9 +6,9 @@ import {
   CLAIM,
   CONTAINER_ID,
   type ExpectedRemoteOutcome,
+  GROUP_COMMIT,
   GROUP_ID,
   HEX64_A,
-  JOURNAL,
   ORG_ID,
   openAuthedRemoteHost,
   USER_ID,
@@ -85,7 +85,7 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
       });
       const badOrgPromise = asyncHost.remoteOrgWorkflow({
         operation: "policyJournalRecover",
-        scope: JOURNAL.scope,
+        scope: GROUP_COMMIT.scope,
         signingPublicKeyBase64: "!!!invalid!!!",
       });
       expect(badOrgPromise).toBeInstanceOf(Promise);

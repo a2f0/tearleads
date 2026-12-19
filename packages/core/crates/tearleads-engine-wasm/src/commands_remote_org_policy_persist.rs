@@ -125,14 +125,9 @@ fn persist_single_committed_group_policy<S: StoragePort + ?Sized>(
     req_pol: &Value,
     resp_pol: &Value,
     now_iso: &str,
-) {
-    let Some(fields) = extract_committed_group_policy_fields(req_pol, resp_pol, now_iso) else {
-        return;
-    };
-    let Some(previous_states) = load_previous_policy_states(storage, fields.pid, fields.version)
-    else {
-        return;
-    };
+) -> Option<(String, String)> {
+    let fields = extract_committed_group_policy_fields(req_pol, resp_pol, now_iso)?;
+    let previous_states = load_previous_policy_states(storage, fields.pid, fields.version)?;
 
     let payload_val = json!({
         "principalType": "group",
@@ -156,7 +151,7 @@ fn persist_single_committed_group_policy<S: StoragePort + ?Sized>(
         serde_json::to_string(&previous_states),
     )
     else {
-        return;
+        return None;
     };
     let _ = pin_principal_policy_owner(storage, "group", fields.pid, organization_id);
     let _ = advance_principal_policy_checkpoint(
@@ -182,39 +177,44 @@ fn persist_single_committed_group_policy<S: StoragePort + ?Sized>(
         previous_states_json,
         updated_at: now_iso.to_owned(),
     };
-    let _ = save_current_principal_policy_bundle(
+    save_current_principal_policy_bundle(
         storage,
         &bundle,
         fields.version_i64,
         None,
         Some((fields.version_i64, fields.state_hash)),
         &[],
-    );
+    )
+    .ok()?;
+    Some((bundle.principal_id, bundle.state_hash))
 }
 
 /// Persists locally authored and server-acknowledged `initialGroupPolicy`,
 /// `memberPolicy`, and `groupPolicy` bundles into `principal_policy_bundles`
 /// so immediate follow-up operations reuse the verified head without re-fetching.
+/// Returns the group ID and state hash of each one it stored.
 pub(crate) fn persist_committed_group_policy_bundles<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     request: &Value,
     response: &Value,
     now_iso: &str,
-) {
+) -> Vec<(String, String)> {
+    let mut stored = Vec::new();
     for (req_key, resp_key) in [
         ("memberPolicy", "memberPolicy"),
         ("groupPolicy", "groupPolicy"),
         ("initialGroupPolicy", "group"),
     ] {
         if let (Some(req_pol), Some(resp_pol)) = (request.get(req_key), response.get(resp_key)) {
-            persist_single_committed_group_policy(
+            stored.extend(persist_single_committed_group_policy(
                 storage,
                 organization_id,
                 req_pol,
                 resp_pol,
                 now_iso,
-            );
+            ));
         }
     }
+    stored
 }

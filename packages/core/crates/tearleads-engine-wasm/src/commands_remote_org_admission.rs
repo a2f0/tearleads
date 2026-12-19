@@ -34,14 +34,12 @@ use crate::commands::{opt_str, req_str};
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
 #[cfg(test)]
 use crate::commands_remote_auth_parse::parse_device_actor;
+use crate::commands_remote_org_group_keys::adopt_committed_groups;
 use crate::commands_remote_org_identity::encode_user_identity_pin;
 #[cfg(test)]
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 #[cfg(test)]
 use crate::commands_remote_org_parse::parse_policy_signers_array;
-use crate::commands_remote_org_rewrap::{
-    persist_committed_group_policy_bundles, warm_executor_from_committed_group_policies,
-};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 #[cfg(test)]
 use crate::remote_tape::req_b64_bytes;
@@ -282,14 +280,26 @@ fn collect_rotation_signer<H: EngineHostCallbacks>(
 
 fn apply_rotation_effects<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
+    mut executor: Option<&mut DefaultSyncLaneExecutor>,
     organization_id: &str,
     user_keys: &StringMap<Zeroizing<Vec<u8>>>,
     effects: &PersonalOrgRotationEffects,
     now_iso: &str,
 ) {
+    let keys = CallerUnwrapKeys {
+        user_secret_keys_by_fingerprint: user_keys.clone(),
+        group_secret_keys_by_epoch_id: StringMap::new(),
+    };
     for (req, resp) in &effects.committed_requests {
-        persist_committed_group_policy_bundles(storage, organization_id, req, resp, now_iso);
+        adopt_committed_groups(
+            storage,
+            executor.as_deref_mut(),
+            &keys,
+            organization_id,
+            req,
+            resp,
+            now_iso,
+        );
     }
     if let Some(exec) = executor {
         for (ep, kek) in &effects.new_keks {
@@ -299,13 +309,6 @@ fn apply_rotation_effects<H: EngineHostCallbacks>(
         }
         if !effects.evicted_container_ids.is_empty() {
             exec.evict_container_projections(&effects.evicted_container_ids);
-        }
-        let extra = CallerUnwrapKeys {
-            user_secret_keys_by_fingerprint: user_keys.clone(),
-            group_secret_keys_by_epoch_id: StringMap::new(),
-        };
-        for (req, resp) in &effects.committed_requests {
-            warm_executor_from_committed_group_policies(exec, Some(&extra), req, resp);
         }
     }
 }

@@ -1,16 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
   assertRemoteRoundTrips,
-  BASE_CREDS,
   CONTAINER_ID,
   DSA_KEYS,
-  ENVELOPE,
   type ExpectedRemoteOutcome,
+  GROUP_COMMIT,
   GROUP_ID,
   HEAD,
   HEX64_A,
   HEX64_B,
-  JOURNAL,
   KEK_B64,
   KEM_PUB_B64,
   ORG_ID,
@@ -20,9 +18,31 @@ import {
   USER_ID,
 } from "./engineProtoRemoteContainerOrg.testUtils";
 import { buildRemoteOrgWorkflowRequest } from "./engineProtoRemoteOrgMappers";
-import type { EngineRemoteOrgWorkflowInput } from "./engineRemoteOrgWorkflowTypes";
+import type {
+  EngineRemoteGroupCommitChange,
+  EngineRemoteOrgWorkflowInput,
+} from "./engineRemoteOrgWorkflowTypes";
 import { IdentityPinProvenance } from "./generated/tearleads/engine/v1/org_pb";
 import { RemoteOrgWorkflowOperation } from "./generated/tearleads/engine/v1/remote_types_pb";
+
+const OTHER_USER_ID = "66666666-6666-4666-8666-666666666666";
+
+const GROUP_CHANGES: ReadonlyArray<EngineRemoteGroupCommitChange> = [
+  { operation: "createGroup", payloadCiphertext: "cipher" },
+  { operation: "deleteGroup" },
+  {
+    identityBundleFingerprint: HEX64_A,
+    operation: "addUserToGroup",
+    userId: OTHER_USER_ID,
+  },
+  { operation: "removeUserFromGroup", userId: OTHER_USER_ID },
+  {
+    accessLevel: "write",
+    containerId: CONTAINER_ID,
+    operation: "setGrant",
+  },
+  { containerId: CONTAINER_ID, operation: "revokeGrant" },
+];
 
 describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
   test("preserves security-bearing fields across org operations", () => {
@@ -50,22 +70,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
       DSA_KEYS.publicKey,
     );
 
-    const revoke = buildRemoteOrgWorkflowRequest({
-      containerId: CONTAINER_ID,
-      operation: "revokeGrant",
-      request: { subjectId: GROUP_ID },
-      retirementPin: {
-        organizationId: ORG_ID,
-        policyStateHash: HEX64_A,
-        principalId: GROUP_ID,
-      },
-    });
-    expect(revoke.request.retirementPin).toEqual({
-      organizationId: ORG_ID,
-      policyStateHash: HEX64_A,
-      principalId: GROUP_ID,
-    });
-
     const verifiedUser = buildRemoteOrgWorkflowRequest({
       expectedBundleFingerprint: HEX64_A,
       operation: "importVerifiedUser",
@@ -77,28 +81,73 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     expect(verifiedUser.request.provenance).toBe(IdentityPinProvenance.SELF);
     expect(verifiedUser.request.useCachedPin).toBe(true);
     expect(verifiedUser.request.pinOnly).toBe(true);
-
-    const addMember = buildRemoteOrgWorkflowRequest({
-      ...JOURNAL,
-      containerMutations: [],
-      currentMemberTargets: [
-        {
-          publicKeyBase64: KEM_PUB_B64,
-          userDeviceStateHash: HEX64_A,
-          userId: USER_ID,
-          userKeyEpoch: 1,
-        },
-      ],
-      operation: "addUserToGroup",
-      rematerialize: { ...BASE_CREDS, groupKeyRotated: true },
-      signer: SIGNER,
-      signerEncryptionSecretKeyBase64: KEK_B64,
-    });
-    expect(addMember.request.hasContainerMutations).toBe(true);
-    expect(addMember.secrets).toHaveLength(5);
   });
 
-  test("all 22 RemoteOrgWorkflow operations + finalize/leave/retirementPin emit expected outcomes", () => {
+  test("a group commit carries the change, the author and every key it needs", () => {
+    const { request, secrets } = buildRemoteOrgWorkflowRequest({
+      ...GROUP_COMMIT,
+      callerKeys: { userSecretKeysByFingerprint: { [HEX64_A]: KEK_B64 } },
+      identityBundleFingerprint: HEX64_B,
+      operation: "addUserToGroup",
+      signerPublicKeys: [
+        {
+          deviceId: "root",
+          keyFingerprint: HEX64_A,
+          publicKeyBase64: SIG_PUB_B64,
+          userId: USER_ID,
+        },
+      ],
+      userId: OTHER_USER_ID,
+      userTargets: [
+        {
+          keyFingerprint: HEX64_B,
+          publicKeyBase64: KEM_PUB_B64,
+          userDeviceStateHash: HEX64_A,
+          userId: OTHER_USER_ID,
+          userKeyEpoch: 3,
+        },
+      ],
+    });
+    expect(request.operation).toBe(
+      RemoteOrgWorkflowOperation.ADD_USER_TO_GROUP,
+    );
+    expect(request.groupCommit).toMatchObject({
+      author: { organizationId: ORG_ID, signerUserId: USER_ID },
+      groupId: GROUP_ID,
+      identityBundleFingerprint: HEX64_B,
+      organizationStateHash: HEX64_B,
+      readModelCursor: "cur-1",
+      scope: { organizationId: ORG_ID, userId: USER_ID },
+      signerPublicKeys: [{ keyFingerprint: HEX64_A, userId: USER_ID }],
+      userId: OTHER_USER_ID,
+      userTargets: [{ userId: OTHER_USER_ID, userKeyEpoch: 3 }],
+    });
+    // The signing key and the one unwrap key are wiped once encoded.
+    expect(secrets).toHaveLength(2);
+  });
+
+  test("each group commit sends only the fields its change names", () => {
+    const changeFields = [
+      "accessLevel",
+      "containerId",
+      "identityBundleFingerprint",
+      "payloadCiphertext",
+      "userId",
+    ];
+    for (const change of GROUP_CHANGES) {
+      const { request } = buildRemoteOrgWorkflowRequest({
+        ...GROUP_COMMIT,
+        ...change,
+      });
+      const { operation: _, ...fields } = change;
+      const sent = Object.entries(request.groupCommit ?? {}).filter(([field]) =>
+        changeFields.includes(field),
+      );
+      expect(Object.fromEntries(sent)).toEqual(fields);
+    }
+  });
+
+  test("all 22 RemoteOrgWorkflow operations + finalize/leave emit expected outcomes", () => {
     const host = openAuthedRemoteHost();
     try {
       const cases: ReadonlyArray<
@@ -144,7 +193,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
         [
           {
             operation: "policyJournalRecover",
-            scope: JOURNAL.scope,
+            scope: GROUP_COMMIT.scope,
             signingPublicKeyBase64: SIG_PUB_B64,
           },
           { kind: "local", ok: true },
@@ -245,56 +294,17 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
             path: `/organization-memberships/${ORG_ID}`,
           },
         ],
-        [
-          { ...JOURNAL, operation: "createGroup", request: { name: "G" } },
-          {
-            errorIncludes: "group_create: field 'groupId' is required",
-            kind: "local",
-            ok: false,
-          },
-        ],
-        [
-          { ...JOURNAL, operation: "deleteGroup", request: {} },
-          {
-            errorIncludes: "journal policy section missing",
-            kind: "local",
-            ok: false,
-          },
-        ],
-        [
-          { ...JOURNAL, operation: "addUserToGroup", request: {} },
-          {
-            errorIncludes: "journal policy section missing",
-            kind: "local",
-            ok: false,
-          },
-        ],
-        [
-          { ...JOURNAL, operation: "removeUserFromGroup", request: {} },
-          {
-            errorIncludes: "journal policy section missing",
-            kind: "local",
-            ok: false,
-          },
-        ],
-        [
-          {
-            containerId: CONTAINER_ID,
-            operation: "revokeGrant",
-            request: { subjectId: GROUP_ID },
-            retirementPin: {
-              organizationId: ORG_ID,
-              policyStateHash: HEX64_A,
-              principalId: GROUP_ID,
-            },
-          },
-          {
-            bodyMatch: { subjectId: GROUP_ID },
-            kind: "http",
-            method: "POST",
-            path: `/containers/${CONTAINER_ID}/revoke`,
-          },
-        ],
+        ...GROUP_CHANGES.map(
+          (change) =>
+            [
+              { ...GROUP_COMMIT, ...change },
+              {
+                errorIncludes: "organization policy",
+                kind: "local",
+                ok: false,
+              },
+            ] as const,
+        ),
         [
           {
             operation: "updateOrgProfile",
@@ -365,22 +375,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
         ],
         [
           {
-            currentMemberEnvelopes: [ENVELOPE],
-            expectedEncapsulationPublicKey: KEM_PUB_B64,
-            operation: "rewrapPrincipalMemberEnvelopes",
-            targets: [
-              {
-                publicKeyBase64: KEM_PUB_B64,
-                userDeviceStateHash: HEX64_A,
-                userId: USER_ID,
-                userKeyEpoch: 1,
-              },
-            ],
-          },
-          { kind: "local", ok: true },
-        ],
-        [
-          {
             operation: "verifyRosterRecipient",
             organizationId: ORG_ID,
             signers: [{ signingPublicKeyBase64: SIG_PUB_B64, userId: USER_ID }],
@@ -411,80 +405,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
       expect(cases).toHaveLength(25);
 
       assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>
-        host.remoteOrgWorkflow(input),
-      );
-
-      const proj = {
-        identityBundleFingerprint: HEX64_B,
-        role: "member",
-        userId: USER_ID,
-      } as const;
-      const target = {
-        publicKeyBase64: KEM_PUB_B64,
-        userDeviceStateHash: HEX64_A,
-        userId: USER_ID,
-        userKeyEpoch: 1,
-      } as const;
-      const snap = {
-        encapsulationPublicKey: KEM_PUB_B64,
-        grants: [],
-        head: HEAD,
-        memberEnvelopes: [ENVELOPE],
-        payloadCiphertext: "c",
-        projection: [proj],
-      } as const;
-      const authorCases: ReadonlyArray<
-        readonly [EngineRemoteOrgWorkflowInput, ExpectedRemoteOutcome]
-      > = [
-        [
-          {
-            ...JOURNAL,
-            initialMemberTargets: [target],
-            initialProjection: [proj],
-            operation: "createGroup",
-            payloadCiphertext: "c",
-            signer: SIGNER,
-          },
-          {
-            errorIncludes: "journal target or signer differs",
-            kind: "local",
-            ok: false,
-          },
-        ],
-        [
-          {
-            ...JOURNAL,
-            current: snap,
-            currentMemberTargets: [target],
-            operation: "addUserToGroup",
-            rematerialize: { ...BASE_CREDS, groupKeyRotated: true },
-            signer: SIGNER,
-            targetEncryption: target,
-            targetMember: proj,
-          },
-          {
-            errorIncludes: "user is already a group member",
-            kind: "local",
-            ok: false,
-          },
-        ],
-        [
-          {
-            ...JOURNAL,
-            current: snap,
-            operation: "removeUserFromGroup",
-            remainingMemberTargets: [target],
-            removedUserId: USER_ID,
-            signer: SIGNER,
-          },
-          {
-            errorIncludes: "must match principal projection users 1:1",
-            kind: "local",
-            ok: false,
-          },
-        ],
-      ];
-      assertRemoteRoundTrips(host, "remoteOrgWorkflow", authorCases, (input) =>
         host.remoteOrgWorkflow(input),
       );
     } finally {

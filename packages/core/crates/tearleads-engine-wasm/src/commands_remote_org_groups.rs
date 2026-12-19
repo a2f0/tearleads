@@ -1,325 +1,293 @@
-//! Group & principal-policy mutation executors (`createGroup`, `deleteGroup`,
-//! `addUserToGroup`, `removeUserFromGroup`) backed by the write-ahead
-//! `principal_mutation_journal`.
+//! Executor for group commits (`createGroup`, `deleteGroup`,
+//! `addUserToGroup`, `removeUserFromGroup`, `setGrant`, `revokeGrant`): authors
+//! the policies, plans the containers they change, and submits both through the
+//! write-ahead `principal_mutation_journal`.
 
 use serde_json::{Value, json};
+use tearleads_client::repos::org_anchors::record_principal_grant_retirement;
+use tearleads_engine::admin::group_commit::{
+    AuthoredGroupCommit, GrantedContainers, GroupCommitInput, author_group_commit,
+};
 use tearleads_engine::admin::http::AdminHttpClient;
+use tearleads_engine::admin::org_read_model::apply_committed_read_model_delta;
 use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation, JournalSigningKeypair, JournalSubmitOutcome,
     submit_journaled_principal_mutation,
 };
-use tearleads_engine::admin::policy_mutations::{
-    AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput, RemoveGroupMemberInput,
-    build_add_group_member_policy, build_initial_group_policy, build_remove_group_member_policy,
-};
+use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, PrincipalSigner};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
-use crate::commands_remote_org_groups_parse::{
-    AddGroupMemberPayload, GroupCreatePayload, JournalSubmissionSpec, RemoveGroupMemberPayload,
+use crate::commands_remote_containers::{
+    merge_caller_keys, merge_group_policies, merge_signer_public_keys,
 };
-use crate::commands_remote_org_local::OrgWorkflowSpec;
+use crate::commands_remote_org_group_keys::adopt_committed_groups;
+use crate::commands_remote_org_groups_parse::GroupCommitSpec;
 use crate::commands_remote_org_remat::{
-    apply_optional_committed_read_model, execute_rematerialized_group_commit,
+    persist_container_rewrite, plan_container_rewrite, submit_with_carried_retries,
 };
-use crate::commands_remote_org_rewrap::{
-    persist_committed_group_policy_bundles, warm_executor_from_committed_group_policies,
-};
+use crate::commands_remote_org_remat_plan::{RematClientPorts, RematMutationInputs};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::encode_sync_error_payload;
 use crate::sync_effects::StepHttpPort;
 
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-fn submit_and_encode_journal<H: EngineHostCallbacks>(
+type CommitResult = Result<(Value, Vec<&'static str>), SyncError>;
+
+/// The signed request that `mutation` submits.
+pub(crate) const fn request_of(mutation: &AuthoredPrincipalMutation) -> &Value {
+    match mutation {
+        AuthoredPrincipalMutation::Compound { request, .. }
+        | AuthoredPrincipalMutation::GroupCreate { request, .. }
+        | AuthoredPrincipalMutation::GroupDelete { request, .. } => request,
+    }
+}
+
+pub(crate) fn submit_group_commit<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
-    journal: &JournalSubmissionSpec,
+    spec: &GroupCommitSpec,
     mutation: &AuthoredPrincipalMutation,
-    warm_request: Option<&Value>,
-    now_iso: &str,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let outcome = submit_journaled_principal_mutation(
+) -> Result<JournalSubmitOutcome, SyncError> {
+    submit_journaled_principal_mutation(
         storage,
         client,
         rng,
-        &journal.scope,
+        &spec.scope,
         mutation,
         JournalSigningKeypair {
-            public_key: &journal.signing_public_key,
-            secret_key: &journal.signing_secret_key,
+            public_key: &spec.author.signer_public_key,
+            secret_key: &spec.author.signer_secret_key,
         },
-        journal.read_model_cursor.as_deref(),
-    )?;
-    let (data, slices) = match outcome {
-        JournalSubmitOutcome::Committed { response } => {
-            if let Some(req) = warm_request {
-                persist_committed_group_policy_bundles(
-                    storage,
-                    &journal.scope.organization_id,
-                    req,
-                    &response,
-                    now_iso,
-                );
-                if let Some(exec) = executor {
-                    warm_executor_from_committed_group_policies(exec, None, req, &response);
-                }
-            }
-            let read_model_applied =
-                apply_optional_committed_read_model(storage, journal, &response, now_iso)?;
-            (
-                json!({
-                    "outcome": "committed",
-                    "groupId": journal.group_id,
-                    "response": response,
-                    "readModelApplied": read_model_applied,
-                }),
-                vec!["org-manager", "explorer", "system-monitor"],
-            )
-        }
-        JournalSubmitOutcome::InitialRefusal { error } => {
-            let mut obj = encode_sync_error_payload(&error, false);
-            if let Some(m) = obj.as_object_mut() {
-                m.insert(
-                    "outcome".to_owned(),
-                    Value::String("initial_refusal".to_owned()),
-                );
-                m.insert(
-                    "groupId".to_owned(),
-                    Value::String(journal.group_id.clone()),
-                );
-            }
-            (obj, Vec::new())
-        }
-        JournalSubmitOutcome::OutcomeUnknown { error } => {
-            let mut obj = encode_sync_error_payload(&error, true);
-            if let Some(m) = obj.as_object_mut() {
-                m.insert(
-                    "outcome".to_owned(),
-                    Value::String("outcome_unknown".to_owned()),
-                );
-                m.insert(
-                    "groupId".to_owned(),
-                    Value::String(journal.group_id.clone()),
-                );
-            }
-            (obj, vec!["org-manager", "system-monitor"])
-        }
-    };
-    Ok((data, slices))
+        spec.read_model_cursor.as_deref(),
+    )
 }
 
-fn wrap_compound_policy(group_policy: Value, organization_policy: Option<&Value>) -> Value {
-    let mut map = serde_json::Map::new();
-    map.insert("groupPolicy".to_owned(), group_policy);
-    if let Some(op) = organization_policy {
-        map.insert("organizationPolicy".to_owned(), op.clone());
+/// Reports a commit the server refused, or may not have seen.
+fn encode_uncommitted(
+    outcome: &'static str,
+    spec: &GroupCommitSpec,
+    error: &SyncError,
+    may_have_committed: bool,
+) -> (Value, Vec<&'static str>) {
+    let mut payload = encode_sync_error_payload(error, may_have_committed);
+    if let Some(fields) = payload.as_object_mut() {
+        fields.insert("outcome".to_owned(), Value::from(outcome));
+        fields.insert("groupId".to_owned(), Value::from(spec.group_id.as_str()));
     }
-    Value::Object(map)
+    let slices = if may_have_committed {
+        vec!["org-manager", "system-monitor"]
+    } else {
+        Vec::new()
+    };
+    (payload, slices)
 }
 
+/// Stores what the server committed and reports it.
+fn finish_commit<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
+    spec: &GroupCommitSpec,
+    mutation: &AuthoredPrincipalMutation,
+    group_head: Option<&PrincipalHeadRef>,
+    response: &Value,
+    now_iso: &str,
+) -> CommitResult {
+    let scope = &spec.scope;
+    let read_model = response.get("readModel").filter(|v| !v.is_null());
+    let read_model_applied = match (spec.read_model_cursor.as_deref(), read_model) {
+        (Some(cursor), Some(delta)) => apply_committed_read_model_delta(
+            storage,
+            &scope.organization_id,
+            &scope.user_id,
+            cursor,
+            delta,
+            now_iso,
+        )?
+        .is_some(),
+        _ => false,
+    };
+    adopt_committed_groups(
+        storage,
+        executor,
+        &spec.caller_keys,
+        &scope.organization_id,
+        request_of(mutation),
+        response,
+        now_iso,
+    );
+    Ok((
+        json!({
+            "outcome": "committed",
+            "groupId": spec.group_id,
+            "groupHead": group_head.map(PrincipalHeadRef::to_json),
+            "response": response,
+            "readModelApplied": read_model_applied,
+        }),
+        vec!["org-manager", "explorer", "system-monitor"],
+    ))
+}
+
+/// Authors, submits and stores one group commit.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(crate) fn execute_org_group_workflow<H: EngineHostCallbacks>(
+pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
+    mut executor: Option<&mut DefaultSyncLaneExecutor>,
+    spec: &GroupCommitSpec,
+    now_iso: &str,
+) -> CommitResult {
+    let author = &spec.author;
+    let caller_keys = merge_caller_keys(
+        &spec.caller_keys,
+        executor
+            .as_deref()
+            .map(DefaultSyncLaneExecutor::caller_keys),
+    );
+    let AuthoredGroupCommit {
+        mut mutation,
+        group_head,
+        containers,
+    } = author_group_commit(
+        storage,
+        rng,
+        &PrincipalSigner {
+            user_id: &author.signer_user_id,
+            // Containers name a root signer by its key, and policies as `root`.
+            device_id: match spec.scope.device_signer {
+                Some(_) => &author.signer_device_id,
+                None => "root",
+            },
+            signing_public_key: &author.signer_public_key,
+            signing_secret_key: &author.signer_secret_key,
+        },
+        &GroupCommitInput {
+            organization_id: &spec.scope.organization_id,
+            organization_state_hash: &spec.organization_state_hash,
+            group_id: &spec.group_id,
+            change: &spec.change,
+            user_targets: &spec.user_targets,
+            caller_keys: &caller_keys,
+            signed_at: now_iso,
+        },
+    )?;
+    let outcome = match &containers {
+        None => submit_group_commit(storage, client, rng, spec, &mutation)?,
+        Some(containers) => submit_with_containers(
+            storage,
+            client,
+            rng,
+            held,
+            executor.as_deref_mut(),
+            spec,
+            containers,
+            &mut mutation,
+            group_head.as_ref(),
+            now_iso,
+        )?,
+    };
+    match outcome {
+        JournalSubmitOutcome::Committed { response } => finish_commit(
+            storage,
+            executor,
+            spec,
+            &mutation,
+            group_head.as_ref(),
+            &response,
+            now_iso,
+        ),
+        JournalSubmitOutcome::InitialRefusal { error } => {
+            Ok(encode_uncommitted("initial_refusal", spec, &error, false))
+        }
+        JournalSubmitOutcome::OutcomeUnknown { error } => {
+            Ok(encode_uncommitted("outcome_unknown", spec, &error, true))
+        }
+    }
+}
+
+/// Submits a commit together with the containers it rewrites, and stores the
+/// containers the server acknowledged.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn submit_with_containers<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
     held: &mut HeldProjectionCitations,
     executor: Option<&mut DefaultSyncLaneExecutor>,
-    spec: &OrgWorkflowSpec,
+    spec: &GroupCommitSpec,
+    containers: &GrantedContainers,
+    mutation: &mut AuthoredPrincipalMutation,
+    group_head: Option<&PrincipalHeadRef>,
     now_iso: &str,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    match spec {
-        OrgWorkflowSpec::CreateGroup { journal, payload } => {
-            let request = build_create_group_request(rng, &journal.group_id, payload, now_iso)?;
-            let mutation = AuthoredPrincipalMutation::GroupCreate {
-                group_id: journal.group_id.clone(),
-                request: request.clone(),
-            };
-            submit_and_encode_journal(
-                storage,
-                client,
-                rng,
-                executor,
-                journal,
-                &mutation,
-                Some(&request),
-                now_iso,
-            )
-        }
-        OrgWorkflowSpec::DeleteGroup { journal, request } => {
-            let mutation = AuthoredPrincipalMutation::GroupDelete {
-                group_id: journal.group_id.clone(),
-                request: request.clone(),
-            };
-            submit_and_encode_journal(
-                storage, client, rng, executor, journal, &mutation, None, now_iso,
-            )
-        }
-        OrgWorkflowSpec::AddUserToGroup {
-            journal,
-            payload,
-            rematerialize,
-        } => {
-            let request = build_add_member_request(rng, payload, now_iso)?;
-            if let Some(remat) = rematerialize.as_deref() {
-                return execute_rematerialized_group_commit(
-                    storage, client, rng, held, executor, journal, request, remat, now_iso,
-                );
-            }
-            let mutation = AuthoredPrincipalMutation::Compound {
-                group_id: journal.group_id.clone(),
-                request: request.clone(),
-            };
-            submit_and_encode_journal(
-                storage,
-                client,
-                rng,
-                executor,
-                journal,
-                &mutation,
-                Some(&request),
-                now_iso,
-            )
-        }
-        OrgWorkflowSpec::RemoveUserFromGroup {
-            journal,
-            payload,
-            rematerialize,
-        } => {
-            let request = build_remove_member_request(rng, payload, now_iso)?;
-            if let Some(remat) = rematerialize.as_deref() {
-                return execute_rematerialized_group_commit(
-                    storage, client, rng, held, executor, journal, request, remat, now_iso,
-                );
-            }
-            let mutation = AuthoredPrincipalMutation::Compound {
-                group_id: journal.group_id.clone(),
-                request: request.clone(),
-            };
-            submit_and_encode_journal(
-                storage,
-                client,
-                rng,
-                executor,
-                journal,
-                &mutation,
-                Some(&request),
-                now_iso,
-            )
-        }
-        _ => Err(SyncError::Protocol(
-            "unexpected org workflow variant in group handler".to_owned(),
-        )),
+) -> Result<JournalSubmitOutcome, SyncError> {
+    let group_policies = merge_group_policies(
+        &containers.group_policies,
+        executor
+            .as_deref()
+            .map(DefaultSyncLaneExecutor::group_policies),
+    );
+    let mut signers = merge_signer_public_keys(
+        &spec.signer_public_keys,
+        executor
+            .as_deref()
+            .map(DefaultSyncLaneExecutor::signer_public_keys),
+    );
+    let mut warmed_chains = Vec::new();
+    let inputs = RematMutationInputs {
+        author: &spec.author,
+        user_targets: &spec.user_targets,
+        caller_keys: &containers.caller_keys,
+        group_policies: &group_policies,
+        now_iso,
+    };
+    let mut ports = RematClientPorts {
+        storage,
+        client,
+        rng,
+        held,
+        signers: &mut signers,
+        warmed_chains: &mut warmed_chains,
+    };
+    let mut rewrite =
+        plan_container_rewrite(&mut ports, &inputs, &spec.group_id, containers, mutation)?;
+    let outcome = submit_with_carried_retries(
+        &mut ports,
+        &inputs,
+        &mut rewrite,
+        spec,
+        containers.member.is_none(),
+        mutation,
+    )?;
+    let JournalSubmitOutcome::Committed { response } = &outcome else {
+        return Ok(outcome);
+    };
+    let evicted = persist_container_rewrite(&mut ports, &inputs, &rewrite, response)?;
+    if let (Some(container_id), Some(head)) = (&containers.revoked_container_id, group_head) {
+        record_principal_grant_retirement(
+            storage,
+            &spec.scope.organization_id,
+            container_id,
+            &spec.group_id,
+            &head.state_hash,
+        )?;
     }
-}
-
-#[inline(never)]
-fn build_create_group_request<H: EngineHostCallbacks>(
-    rng: &mut HostRng<'_, H>,
-    group_id: &str,
-    payload: &GroupCreatePayload,
-    now_iso: &str,
-) -> Result<Value, SyncError> {
-    match payload {
-        GroupCreatePayload::PreAuthored(req) => Ok(req.clone()),
-        GroupCreatePayload::Author(a) => {
-            let borrowed = a.signer.borrow();
-            let signed = build_initial_group_policy(
-                rng,
-                &borrowed,
-                &InitialGroupPolicyInput {
-                    group_id,
-                    payload_ciphertext: &a.payload_ciphertext,
-                    initial_projection: &a.initial_projection,
-                    initial_member_targets: &a.initial_member_targets,
-                    initial_grants: &a.initial_grants,
-                    external_authority: a.external_authority.as_ref(),
-                    signed_at: now_iso,
-                },
-            )?;
-            let mut map = serde_json::Map::new();
-            map.insert("groupId".to_owned(), Value::String(group_id.to_owned()));
-            if let Some(n) = &a.name {
-                map.insert("name".to_owned(), Value::String(n.clone()));
-            }
-            map.insert("initialGroupPolicy".to_owned(), signed.request_json);
-            if let Some(op) = &a.organization_policy {
-                map.insert("organizationPolicy".to_owned(), op.clone());
-            }
-            Ok(Value::Object(map))
+    if let Some(exec) = executor {
+        for (root_sig, synced) in &warmed_chains {
+            let _ = exec.register_synced_user_chain(root_sig, synced);
+        }
+        for (epoch_id, kek) in &rewrite.state.temp_keks {
+            let _ = exec
+                .known_container_keks_mut()
+                .insert(epoch_id.clone(), kek.clone());
+        }
+        if !evicted.is_empty() {
+            exec.evict_container_projections(&evicted);
         }
     }
-}
-
-#[inline(never)]
-fn build_add_member_request<H: EngineHostCallbacks>(
-    rng: &mut HostRng<'_, H>,
-    payload: &AddGroupMemberPayload,
-    now_iso: &str,
-) -> Result<Value, SyncError> {
-    match payload {
-        AddGroupMemberPayload::PreAuthored(req) => Ok(req.clone()),
-        AddGroupMemberPayload::Author(a) => {
-            let borrowed = a.signer.borrow();
-            let signed = build_add_group_member_policy(
-                rng,
-                &borrowed,
-                &AddGroupMemberInput {
-                    context: GroupPolicyUpdateContext {
-                        current: &a.current,
-                        external_authority: a.external_authority.as_ref(),
-                        signed_at: now_iso,
-                        container_mutations: a.container_mutations.as_deref(),
-                    },
-                    target_member: &a.target_member,
-                    target_encryption: &a.target_encryption,
-                    current_member_targets: &a.current_member_targets,
-                    signer_encryption_secret_key: a
-                        .signer_encryption_secret_key
-                        .as_deref()
-                        .map(Vec::as_slice),
-                },
-            )?;
-            Ok(wrap_compound_policy(
-                signed.request_json,
-                a.organization_policy.as_ref(),
-            ))
-        }
-    }
-}
-
-#[inline(never)]
-fn build_remove_member_request<H: EngineHostCallbacks>(
-    rng: &mut HostRng<'_, H>,
-    payload: &RemoveGroupMemberPayload,
-    now_iso: &str,
-) -> Result<Value, SyncError> {
-    match payload {
-        RemoveGroupMemberPayload::PreAuthored(req) => Ok(req.clone()),
-        RemoveGroupMemberPayload::Author(a) => {
-            let borrowed = a.signer.borrow();
-            let signed = build_remove_group_member_policy(
-                rng,
-                &borrowed,
-                &RemoveGroupMemberInput {
-                    context: GroupPolicyUpdateContext {
-                        current: &a.current,
-                        external_authority: a.external_authority.as_ref(),
-                        signed_at: now_iso,
-                        container_mutations: a.container_mutations.as_deref(),
-                    },
-                    removed_user_id: &a.removed_user_id,
-                    remaining_member_targets: &a.remaining_member_targets,
-                },
-            )?;
-            Ok(wrap_compound_policy(
-                signed.request_json,
-                a.organization_policy.as_ref(),
-            ))
-        }
-    }
+    Ok(outcome)
 }

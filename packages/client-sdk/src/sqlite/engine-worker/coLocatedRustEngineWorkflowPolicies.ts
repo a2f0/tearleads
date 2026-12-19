@@ -106,7 +106,7 @@ export const ENGINE_WORKFLOW_POLICIES: {
     provisionOrganization: "exclusive",
     removeUserFromGroup: "exclusive",
     revokeGrant: "exclusive",
-    rewrapPrincipalMemberEnvelopes: "local",
+    setGrant: "exclusive",
     setRosterTwoFactorRequired: "exclusive",
     syncDataUsage: "concurrent",
     syncReadModel: "concurrent",

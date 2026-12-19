@@ -29,8 +29,7 @@ export type {
 export {
   canonicalGroupNameKey,
   decryptEngineSignedGroupName,
-  encodeEngineOrgAuthorityDescriptor,
-  hasForbiddenGroupNameCharacter,
+  encryptEngineGroupName,
   loadEngineOrgMetadataKeyring,
   parseEngineOrgAuthorityDescriptor,
 } from "./enginePolicyMetadata";

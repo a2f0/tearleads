@@ -122,16 +122,11 @@ export type {
   EngineSetIdentityAccountBindingInput,
 } from "./engineQueryTypes";
 export type {
-  EngineRemoteCurrentPrincipalSnapshotInput,
-  EngineRemoteGroupCommitRematInput,
-  EngineRemoteJournalSubmissionInput,
-  EngineRemoteMemberEncryptionTargetInput,
+  EngineRemoteGroupCommitBaseInput,
+  EngineRemoteGroupCommitChange,
   EngineRemoteOrgWorkflowInput,
   EngineRemotePolicyHistorySignerInput,
-  EngineRemotePrincipalGrantEntryInput,
   EngineRemotePrincipalHeadRefInput,
-  EngineRemotePrincipalMemberEnvelopeInput,
-  EngineRemotePrincipalProjectionEntryInput,
   EngineRemotePrincipalSignerInput,
 } from "./engineRemoteOrgWorkflowTypes";
 export type {

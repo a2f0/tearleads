@@ -349,8 +349,7 @@ fields as opaque JSON without mutating key names or schema structure:
 - **Request fields** (`UnwrapContainerKeksRequest.projection_json`,
   `parent_projection_json`, `projection_json`, `source_projection_json`,
   `dest_projection_json`, `pairing_session_handoff_json`, `request_body_json`,
-  `leave_request_json`, `request_json`, `organization_policy_json`,
-  `container_mutations_json`, `known_current_state_json`,
+  `leave_request_json`, `known_current_state_json`,
   `external_authority_json`): carry both `[(require_well_formed) = true]` and
   `[(zeroize) = true]`.
 - **Workflow result payload** (`data_json` on `TakeRemoteWorkflowResultResponse`

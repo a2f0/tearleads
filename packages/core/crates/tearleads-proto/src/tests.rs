@@ -224,8 +224,6 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
     assert_zeroize_on_drop::<engine_v1::RemoteTwoFactorInput>();
     assert_zeroize_on_drop::<engine_v1::RemoteAuthWorkflowRequest>();
     assert_zeroize_on_drop::<engine_v1::RemotePrincipalSigner>();
-    assert_zeroize_on_drop::<engine_v1::RemoteJournalSubmission>();
-    assert_zeroize_on_drop::<engine_v1::RemoteGroupCommitRemat>();
     assert_zeroize_on_drop::<engine_v1::RemoteOrgWorkflowRequest>();
     assert_zeroize_on_drop::<engine_v1::RemoteRootAdminRequest>();
     assert_zeroize_on_drop::<engine_v1::TakeRemoteWorkflowResultRequest>();

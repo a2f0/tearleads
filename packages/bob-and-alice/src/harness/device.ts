@@ -21,6 +21,7 @@ import {
   forgeQueuedUpdateSpansInDb,
   openDeviceEngineClient,
   readFailedDocumentLanesFromDb,
+  readRetiredGroupGrantsFromDb,
   readSecurityIncidentsFromDb,
   readUserEncryptionSecretKeysFromDb,
   readVoidedUpdateErrorsFromDb,
@@ -182,6 +183,10 @@ export class Device {
       ...this.storage.incidents,
       ...readSecurityIncidentsFromDb(this.storage.sql),
     ];
+  }
+
+  get retiredGroupGrants(): readonly string[] {
+    return readRetiredGroupGrantsFromDb(this.storage.sql);
   }
 
   /** Completed downloads recorded by the Rust engine on this install. */
