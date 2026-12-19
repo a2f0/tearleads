@@ -17,6 +17,8 @@ audits. For routine local validation and lint gates, see
 
 ## Optimization findings
 
+- [Page WASM callers](page-wasm-callers.md): what still needs
+  `tearleads_wasm_bg.wasm` in the browser page, and an order for removing it.
 - [Test optimization findings](test-optimization.md): shard balancing, timing
   tables, and suite runtime reductions.
 - [Bob and Alice coverage map](bob-and-alice-coverage.md): what each
