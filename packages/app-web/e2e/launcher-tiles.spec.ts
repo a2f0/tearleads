@@ -45,6 +45,18 @@ async function installTestVisualViewport(page: Page) {
   };
 }
 
+/**
+ * Opens Explorer and waits for its folder search, which takes focus when the
+ * folder loads. The stand-in keyboard never closes by itself, so a folder that
+ * loaded later would count as typing again and hide the taskbar.
+ */
+async function openLoadedExplorer(page: Page) {
+  await page.goto("/app/explorer");
+  await expect(
+    page.getByRole("searchbox", { name: "Search this folder" }),
+  ).toBeVisible({ timeout: 20_000 });
+}
+
 for (const { name, width, height, moveToBottom } of [
   { name: "narrow phone", width: 320, height: 700, moveToBottom: false },
   { name: "phone", width: 360, height: 800, moveToBottom: false },
@@ -110,7 +122,7 @@ test("phone launcher rises above a software keyboard into the room left", async 
   // A phone browser keeps the layout viewport when its keyboard opens and
   // shrinks only the visual viewport, which this stand-in reports.
   const { setKeyboardHeight } = await installTestVisualViewport(page);
-  await page.goto("/app/explorer");
+  await openLoadedExplorer(page);
   await page.getByRole("button", { name: "Menu", exact: true }).click();
 
   const sheet = page.locator(".routed-pane-sheet");
@@ -157,7 +169,7 @@ test("iPhone SE launcher does not double keyboard spacing when layout resizes or
   await page.setViewportSize({ width: 375, height: 667 });
   const { setViewport } = await installTestVisualViewport(page);
 
-  await page.goto("/app/explorer");
+  await openLoadedExplorer(page);
   await page.getByRole("button", { name: "Menu", exact: true }).click();
   const sheet = page.locator(".routed-pane-sheet");
   const search = sheet.getByRole("searchbox", { name: "Search apps" });
@@ -296,7 +308,7 @@ test("phone launcher animates continuously when the keyboard opens mid-slide and
   await page.setViewportSize({ width: 390, height: 844 });
   await installTestVisualViewport(page);
 
-  await page.goto("/app/explorer");
+  await openLoadedExplorer(page);
   const sheet = page.locator(".routed-pane-sheet");
   await expect(sheet).toHaveAttribute("data-open", "false");
 
