@@ -1,11 +1,17 @@
 export type EngineDocumentCloseMode = "exclusive" | "release";
 
 export type EngineDocumentSessionState =
-  | { readonly status: "idle" }
+  | {
+      readonly reopening?: true;
+      readonly status: "idle";
+    }
   | {
       readonly closeWhenDone: "none" | EngineDocumentCloseMode;
       readonly reopenAfterExclusive: boolean;
-      /** It was open in an engine before, so it must not be created again. */
+      /**
+       * It was open in an engine before, so it must not be created again. This
+       * holds until it is open once more, however many attempts that takes.
+       */
       readonly reopening?: true;
       readonly requestId: number;
       readonly status: "opening";
@@ -21,11 +27,15 @@ export type EngineDocumentSessionState =
       readonly status: "closing";
     }
   | {
+      readonly reopening?: true;
       readonly resumeWhenReleased: boolean;
       readonly status: "suspended";
     }
   /** Deleted while it was open here. Only a new store can create it again. */
   | { readonly status: "gone" };
+
+/** "missing": the engine holds no such document. The others say nothing of it. */
+export type EngineDocumentOpenFailure = "engine-lost" | "missing" | "refused";
 
 export type EngineDocumentSessionEvent =
   | { readonly requestId: number; readonly type: "open-requested" }
@@ -35,8 +45,7 @@ export type EngineDocumentSessionEvent =
       readonly type: "open-succeeded";
     }
   | {
-      /** The engine holds no such document. */
-      readonly missing?: boolean;
+      readonly cause: EngineDocumentOpenFailure;
       readonly requestId: number;
       readonly type: "open-failed";
     }
@@ -78,27 +87,23 @@ export const INITIAL_ENGINE_DOCUMENT_SESSION_STATE: EngineDocumentSessionState =
 
 const NO_EFFECT: EngineDocumentSessionEffect = { kind: "none" };
 
-function openingTransition(requestId: number): EngineDocumentSessionTransition {
-  return {
-    effect: { kind: "dispatch-open", requestId },
-    state: {
-      closeWhenDone: "none",
-      reopenAfterExclusive: false,
-      requestId,
-      status: "opening",
-    },
-  };
+interface Reopening {
+  readonly reopening?: true;
 }
 
-function reopeningTransition(
+const WAS_OPEN: Reopening = { reopening: true };
+const NEVER_OPEN: Reopening = {};
+
+function openingTransition(
   requestId: number,
+  { reopening }: Reopening,
 ): EngineDocumentSessionTransition {
   return {
     effect: { kind: "dispatch-open", requestId },
     state: {
       closeWhenDone: "none",
       reopenAfterExclusive: false,
-      reopening: true,
+      ...(reopening ? { reopening } : {}),
       requestId,
       status: "opening",
     },
@@ -127,18 +132,20 @@ function settleOpeningState(
     return { effect: NO_EFFECT, state };
   }
   if (event.type === "open-failed") {
-    if (state.reopening && event.missing) {
+    if (state.reopening && event.cause === "missing") {
       return { effect: NO_EFFECT, state: { status: "gone" } };
     }
+    const reopening = state.reopening ? WAS_OPEN : NEVER_OPEN;
     return state.closeWhenDone === "exclusive"
       ? {
           effect: NO_EFFECT,
           state: {
+            ...reopening,
             resumeWhenReleased: state.reopenAfterExclusive,
             status: "suspended",
           },
         }
-      : { effect: NO_EFFECT, state: { status: "idle" } };
+      : { effect: NO_EFFECT, state: { ...reopening, status: "idle" } };
   }
   if (state.closeWhenDone !== "none") {
     return closingTransition(
@@ -223,7 +230,7 @@ function transitionClosingState(
       };
     }
     return state.reopenWhenDone
-      ? openingTransition(event.nextRequestId)
+      ? openingTransition(event.nextRequestId, NEVER_OPEN)
       : { effect: NO_EFFECT, state: { status: "idle" } };
   }
   return { effect: NO_EFFECT, state };
@@ -245,8 +252,14 @@ function transitionSuspendedState(
   }
   if (event.type === "exclusive-released") {
     return state.resumeWhenReleased || event.retainHeld
-      ? openingTransition(event.requestId)
-      : { effect: NO_EFFECT, state: { status: "idle" } };
+      ? openingTransition(event.requestId, state)
+      : {
+          effect: NO_EFFECT,
+          state: {
+            ...(state.reopening ? WAS_OPEN : NEVER_OPEN),
+            status: "idle",
+          },
+        };
   }
   return { effect: NO_EFFECT, state };
 }
@@ -258,12 +271,12 @@ export function transitionEngineDocumentSession(
   switch (state.status) {
     case "idle":
       if (event.type === "open-requested") {
-        return openingTransition(event.requestId);
+        return openingTransition(event.requestId, state);
       }
       if (event.type === "exclusive-close-requested") {
         return {
           effect: NO_EFFECT,
-          state: { resumeWhenReleased: false, status: "suspended" },
+          state: { ...state, resumeWhenReleased: false, status: "suspended" },
         };
       }
       return { effect: NO_EFFECT, state };
@@ -280,7 +293,7 @@ export function transitionEngineDocumentSession(
         event.type === "engine-restarted" ||
         (event.type === "session-lost" && event.sessionId === state.sessionId)
       ) {
-        return reopeningTransition(event.requestId);
+        return openingTransition(event.requestId, WAS_OPEN);
       }
       return { effect: NO_EFFECT, state };
     case "closing":

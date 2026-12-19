@@ -9,17 +9,28 @@ import type { DocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes"
 
 type StoredDocument = Pick<
   EngineDocumentSessionSnapshot,
-  "attachments" | "canWrite" | "icon" | "rows" | "structuredFields" | "text"
+  | "attachments"
+  | "canWrite"
+  | "documentKind"
+  | "icon"
+  | "rows"
+  | "structuredFields"
+  | "text"
 >;
 type EditCommand = Extract<
   EngineClientCommand,
   { readonly method: "applyDocumentSessionEdit" }
+>;
+type SaveCommand = Extract<
+  EngineClientCommand,
+  { readonly method: "saveDocument" }
 >;
 type Edit = Extract<EditCommand["params"], { readonly edit: unknown }>["edit"];
 
 const EMPTY: StoredDocument = {
   attachments: [],
   canWrite: true,
+  documentKind: "note",
   icon: null,
   rows: [],
   structuredFields: {},
@@ -65,6 +76,8 @@ export class ReplaceableEngine {
   readonly disk = new Map<string, StoredDocument>();
   readonly edits: Edit[] = [];
   readonly openings: boolean[] = [];
+  /** How many of the next openings find no engine. */
+  lostOpenings = 0;
   /** What happens to the next edits, one each: the default is to store them. */
   readonly nextEdits: Array<"lost-after" | "lost-before" | "refused"> = [];
   /** No engine answers while this is false. */
@@ -131,6 +144,8 @@ export class ReplaceableEngine {
         return this.open(command.params);
       case "applyDocumentSessionEdit":
         return this.edit(command.params);
+      case "saveDocument":
+        return this.save(command.params);
       case "closeDocumentSession": {
         const closed = this.sessions.delete(command.localId);
         return {
@@ -152,6 +167,10 @@ export class ReplaceableEngine {
     readonly localId: string;
   }): EngineClientCommandResult {
     this.openings.push(params.createIfMissing !== false);
+    if (this.lostOpenings > 0) {
+      this.lostOpenings -= 1;
+      throw new EngineLostError("The engine stopped.");
+    }
     if (!this.disk.has(params.localId)) {
       if (params.createIfMissing === false) {
         throw new Error("[NOT_FOUND] [not_found] document not found");
@@ -160,6 +179,30 @@ export class ReplaceableEngine {
     }
     this.sessions.add(params.localId);
     return this.answer(params.localId);
+  }
+
+  private save(params: SaveCommand["params"]): EngineClientCommandResult {
+    const { documentKind = "note", fields = {}, localId, text = "" } = params;
+    const patch = { kind: "patchFields", patch: fields } as const;
+    this.store(localId, {
+      ...applied({ ...EMPTY, documentKind }, patch),
+      text,
+    });
+    return {
+      kind: "documentSaved",
+      result: {
+        calendarChanged: false,
+        calendarItemCount: 0,
+        contactChanged: false,
+        contactProjected: false,
+        documentKind,
+        localId,
+        queuedUpdateId: "update-1",
+        searchIndexed: false,
+        snapshotEndVersion: "{}",
+        title: text,
+      },
+    };
   }
 
   private edit(params: EditCommand["params"]): EngineClientCommandResult {
@@ -198,7 +241,6 @@ export class ReplaceableEngine {
         containerId: "c-1",
         deferInitialUpdate: false,
         documentId: null,
-        documentKind: "note",
         effectiveAccessLevel: document.canWrite ? "admin" : "read",
         fieldValidationIssues: [],
         hasPendingLocalWrites: false,

@@ -77,6 +77,19 @@ function remainingAttachments(
   return attachments.length > 0 || settles ? { ...edit, attachments } : null;
 }
 
+function remainingReplacement(
+  edit: EditOf<"replaceAttachment">,
+  session: EngineDocumentSessionSnapshot,
+): EngineDocumentSessionEdit | null {
+  const { contentSha256, slotId } = edit.attachment;
+  const isReplaced = session.attachments.some(
+    (held) => held.slotId === slotId && held.contentSha256 === contentSha256,
+  );
+  const settles =
+    edit.settleDeferredInitialUpdate && session.deferInitialUpdate;
+  return isReplaced && !settles ? null : edit;
+}
+
 function remainingRemovals(
   edit: EditOf<"removeAttachments">,
   session: EngineDocumentSessionSnapshot,
@@ -113,13 +126,7 @@ export function remainingDocumentEdit(
     case "addAttachments":
       return remainingAttachments(edit, session);
     case "replaceAttachment":
-      return session.attachments.some(
-        (held) =>
-          held.slotId === edit.attachment.slotId &&
-          held.contentSha256 === edit.attachment.contentSha256,
-      )
-        ? null
-        : edit;
+      return remainingReplacement(edit, session);
     case "removeAttachments":
       return remainingRemovals(edit, session);
     case "batch": {

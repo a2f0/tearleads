@@ -22,6 +22,7 @@ import {
   prepareAttachmentUploadPayload,
   probeEngineAttachmentBlobKey,
 } from "./engineDocumentStoreHelpers";
+import type { EngineDocumentFieldPatch } from "./engineDocumentTypedFields";
 import type { EngineDocumentWriter } from "./engineDocumentWrites";
 
 export interface EngineDocumentOpsContext {
@@ -29,13 +30,10 @@ export interface EngineDocumentOpsContext {
   readonly applySessionSnapshot: (
     session: EngineDocumentSessionSnapshot,
   ) => void;
-  readonly beginOptimisticFields: (
-    kind: string,
-    patch: Readonly<Record<string, string | null>>,
-  ) => number | null;
-  readonly clearOptimisticFields: (seq: number) => void;
   readonly client: EngineClient;
   readonly ensureInitialized: () => Promise<boolean>;
+  /** Keeps the values of an edit, and shows that they are not stored. */
+  readonly failTypedFields: (edit: number) => void;
   readonly getContainerId: () => string | null;
   readonly getDocumentId: () => string | null;
   readonly getSnapshot: () => DocumentSnapshot;
@@ -46,6 +44,7 @@ export interface EngineDocumentOpsContext {
   readonly getUserId: () => string | null;
   readonly isDeferredBirth: () => boolean;
   readonly localId: string;
+  readonly openForWriting: EngineDocumentWriter["openForWriting"];
   readonly refreshOpenSnapshot: () => Promise<void>;
   readonly runExclusiveWhileClosed: <T>(work: () => Promise<T>) => Promise<T>;
   readonly setAttachmentMeta: (
@@ -53,13 +52,17 @@ export interface EngineDocumentOpsContext {
     statuses: Readonly<Record<string, DocumentAttachmentStatus>>,
   ) => void;
   readonly setContainerId: (containerId: string | null) => void;
-  /** Keeps field values that could not be stored, or forgets them. */
-  readonly setUnsavedFields: (
-    patch: Readonly<Record<string, string | null>> | null,
-  ) => void;
   readonly settleDeferredInitialUpdate: () => Promise<void>;
+  /** Shows the values at once if the document can take them. Returns the edit. */
+  readonly showTypedFields: (
+    kind: string,
+    patch: EngineDocumentFieldPatch,
+  ) => number;
   readonly showTypedText: EngineDocumentWriter["showTypedText"];
-  readonly unsavedFieldPatch: () => Readonly<Record<string, string | null>>;
+  /** The next snapshot to be shown holds the edit's values. */
+  readonly storedTypedFields: (edit: number) => void;
+  readonly unsavedFieldPatch: () => EngineDocumentFieldPatch;
+  readonly withdrawTypedFields: (edit: number) => void;
   readonly writeTypedText: EngineDocumentWriter["writeTypedText"];
 }
 
@@ -67,8 +70,7 @@ export async function runEngineAttachFiles(
   ctx: EngineDocumentOpsContext,
   files: ReadonlyArray<DocumentAttachmentUpload>,
 ): Promise<void> {
-  const ready = await ctx.ensureInitialized();
-  if (!ready || !ctx.getSnapshot().canWrite) return;
+  if (!(await ctx.openForWriting(() => true))) return;
   if (files.length === 0) {
     await ctx.settleDeferredInitialUpdate();
     return;
@@ -100,8 +102,7 @@ export async function runEngineReplaceAttachment(
   slotId: string,
   file: DocumentAttachmentUpload,
 ): Promise<void> {
-  const ready = await ctx.ensureInitialized();
-  if (!ready || !ctx.getSnapshot().canWrite) return;
+  if (!(await ctx.openForWriting(() => true))) return;
   const prepared = await prepareAttachmentUploadPayload(file, slotId);
   await ctx.client.dispatch({
     bytes: prepared.bytes,

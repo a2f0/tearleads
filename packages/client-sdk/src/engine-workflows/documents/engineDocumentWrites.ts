@@ -48,6 +48,8 @@ interface SessionWrite {
 }
 
 export interface EngineDocumentWriter {
+  /** Opens the document and waits while no engine runs. False: it cannot be written. */
+  readonly openForWriting: (isCurrent: () => boolean) => Promise<boolean>;
   readonly applyEdit: (
     edit: EngineDocumentSessionEdit,
     options?: EngineDocumentEditOptions,
@@ -81,14 +83,19 @@ interface WriterContext {
   readonly state: EngineDocumentStoreState;
 }
 
-async function openForWriting(ctx: WriterContext): Promise<boolean> {
+async function openForWriting(
+  ctx: WriterContext,
+  isCurrent: () => boolean,
+): Promise<boolean> {
   let delayMs = FIRST_ENGINE_WAIT_MS;
-  while (!(await ctx.lifecycle.ensureInitialized())) {
-    if (!ctx.state.openLostEngine) return false;
+  while (isCurrent()) {
+    const outcome = await ctx.lifecycle.openSession();
+    if (outcome === "open") return isCurrent() && ctx.state.snapshot.canWrite;
+    if (outcome === "failed") return false;
     await waitForEngine(ctx.client, delayMs);
     delayMs = Math.min(delayMs * 2, MAX_ENGINE_WAIT_MS);
   }
-  return ctx.state.snapshot.canWrite;
+  return false;
 }
 
 type WriteOutcome = "lost" | "refused" | "stored";
@@ -138,9 +145,7 @@ async function writeToSession(
 ): Promise<boolean> {
   const isCurrent = () => !input.stillCurrent || input.stillCurrent();
   for (let attempt = 1; ; attempt += 1) {
-    if (!isCurrent() || !(await openForWriting(ctx)) || !isCurrent()) {
-      return false;
-    }
+    if (!(await openForWriting(ctx, isCurrent))) return false;
     const outcome = await tryWrite(ctx, input, attempt);
     if (outcome !== "lost") return outcome === "stored";
   }
@@ -257,6 +262,7 @@ export function createEngineDocumentWriter(
             : { action: "settleDeferredInitialUpdate", localId },
       });
     },
+    openForWriting: (isCurrent) => openForWriting(ctx, isCurrent),
     showTypedText: (text) => showTypedText(ctx, text),
     unsavedReason: () => unsavedReason(state),
     writeTypedText: (text, seq) => writeTypedText(ctx, text, seq),

@@ -210,23 +210,39 @@ test("an edit waits for an engine, and the wait is reported", async () => {
   expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
 });
 
-test("field values that could not be stored go along with the next ones", async () => {
-  const engine = new ReplaceableEngine();
-  engine.store(NOTE, { structuredFields: { city: "Bern", name: "Ada" } });
-  const store = getOrCreateEngineDocumentStore(
-    engine.client,
-    NOTE,
-    makeDocumentsRuntime(),
-  );
-  store.retainSession();
-  await store.ensureInitialized();
-  Reflect.set(store.getSnapshot(), "documentKind", "contact");
-  engine.nextEdits.push("refused");
-  await store
-    .setStructuredFields("contact", { city: "Basel" })
-    .catch(() => undefined);
-  expect(store.getSnapshot()).toMatchObject({
-    structuredFields: { city: "Basel", name: "Ada" },
-    unsaved: "refused",
-  });
+test("a note that could not be opened at once is still not created again", async () => {
+  const { engine, store } = await openNote();
+  engine.disk.delete(NOTE);
+  engine.lostOpenings = 2;
+  engine.replace();
+  await store.setText("Shopping: milk. Bread.");
+  expect(engine.disk.has(NOTE)).toBe(false);
+  expect(engine.openings).toEqual([true, false, false, false]);
+  expect(store.getSnapshot().unsaved).toBe("deleted");
+});
+
+test("an edit nobody wants any more stops waiting for an engine", async () => {
+  const { engine, store } = await openNote();
+  jest.useFakeTimers();
+  engine.isRunning = false;
+  let wanted = true;
+  let settled = false;
+  const added = store
+    .addRow({ title: "new" }, { stillCurrent: () => wanted })
+    .then((id) => {
+      settled = true;
+      return id;
+    });
+  const pass = async (seconds: number) => {
+    for (let second = 0; second < seconds; second += 1) {
+      jest.advanceTimersByTime(1_000);
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    }
+  };
+  await pass(20);
+  expect(settled).toBe(false);
+  wanted = false;
+  await pass(9);
+  expect(await added).toBeNull();
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
 });

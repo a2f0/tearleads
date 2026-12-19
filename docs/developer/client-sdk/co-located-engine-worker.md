@@ -200,7 +200,9 @@ text, so that nothing appears twice and a change from another device stays
 ([`engineDocumentTypedText.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentTypedText.ts),
 [`textMerge.ts`](../../../packages/client-sdk/src/engine-workflows/documents/textMerge.ts)).
 
-Text that cannot be stored stays in the editor, and
+Text and field values that cannot be stored stay in view and go along with the
+next edit
+([`engineDocumentTypedFields.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentTypedFields.ts)).
 `DocumentSnapshot.unsaved` says why: `refused`, `read-only`, or `deleted`.
 `subscribeEngineUnsavedDocuments` tells the same for all open documents
 together, also when a write has been waiting for an engine for three seconds.

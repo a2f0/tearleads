@@ -14,6 +14,11 @@ import {
 } from "./engineDocumentSessionMachine";
 import { createInitialEngineDocumentSnapshot } from "./engineDocumentStoreHelpers";
 import {
+  type EngineDocumentTypedFields,
+  NO_TYPED_FIELDS,
+  unsavedFieldsReason,
+} from "./engineDocumentTypedFields";
+import {
   type EngineDocumentTypedText,
   NO_TYPED_TEXT,
   type UnsavedReason,
@@ -37,6 +42,9 @@ export interface EngineDocumentSessionConfig {
   initialText: string;
 }
 
+/** How an attempt to open the document ended. Only a lost engine is waited for. */
+export type EngineDocumentOpenOutcome = "engine-lost" | "failed" | "open";
+
 export interface EngineDocumentStoreState {
   readonly closeWaiters: Array<() => void>;
   readonly config: EngineDocumentSessionConfig;
@@ -44,10 +52,7 @@ export interface EngineDocumentStoreState {
   engineSession: EngineDocumentSessionSnapshot | null;
   readonly listeners: Set<() => void>;
   nextRequestId: number;
-  /** The last attempt to open the document found no engine to do it. */
-  openLostEngine: boolean;
-  readonly openWaiters: Array<(ok: boolean) => void>;
-  optimisticStructuredFields: Record<string, string> | null;
+  readonly openWaiters: Array<(outcome: EngineDocumentOpenOutcome) => void>;
   fieldWriteSeq: number;
   queuedWriteCount: number;
   retainCount: number;
@@ -61,12 +66,8 @@ export interface EngineDocumentStoreState {
   storageKeysBySlot: Readonly<Record<string, string>>;
   syncing: boolean;
   textWriteSeq: number;
+  typedFields: EngineDocumentTypedFields;
   typedText: EngineDocumentTypedText;
-  /** Field values that could not be stored. They go along with the next ones. */
-  unsavedFields: {
-    readonly patch: Readonly<Record<string, string | null>>;
-    readonly reason: UnsavedReason;
-  } | null;
   unsavedLocalEdits: boolean;
   unsubscribeEngineRestart: (() => void) | null;
   unsubscribeSlice: (() => void) | null;
@@ -80,7 +81,7 @@ export function unsavedReasonOf(
 ): UnsavedReason | null {
   return state.typedText.status === "unsaved"
     ? state.typedText.reason
-    : (state.unsavedFields?.reason ?? null);
+    : unsavedFieldsReason(state.typedFields);
 }
 
 export function createInitialStoreState(
@@ -106,9 +107,7 @@ export function createInitialStoreState(
     engineSession: null,
     listeners: new Set(),
     nextRequestId: 0,
-    openLostEngine: false,
     openWaiters: [],
-    optimisticStructuredFields: null,
     fieldWriteSeq: 0,
     queuedWriteCount: 0,
     retainCount: 0,
@@ -125,8 +124,8 @@ export function createInitialStoreState(
     storageKeysBySlot: {},
     syncing: false,
     textWriteSeq: 0,
+    typedFields: NO_TYPED_FIELDS,
     typedText: NO_TYPED_TEXT,
-    unsavedFields: null,
     unsavedLocalEdits: false,
     unsubscribeEngineRestart: null,
     unsubscribeSlice: null,

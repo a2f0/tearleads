@@ -244,7 +244,7 @@ describe("transitionEngineDocumentSession when an engine is replaced", () => {
 
   test("a document deleted meanwhile stays gone, whoever asks for it", () => {
     const gone = transitionEngineDocumentSession(reopening.state, {
-      missing: true,
+      cause: "missing",
       requestId: 2,
       type: "open-failed",
     });
@@ -253,6 +253,33 @@ describe("transitionEngineDocumentSession when an engine is replaced", () => {
       expect(
         transitionEngineDocumentSession(gone.state, { requestId: 3, type }),
       ).toEqual({ effect: { kind: "none" }, state: gone.state });
+    }
+  });
+
+  test("an attempt that failed does not let the document be created again", () => {
+    const failed = transitionEngineDocumentSession(reopening.state, {
+      cause: "engine-lost",
+      requestId: 2,
+      type: "open-failed",
+    });
+    expect(failed.state).toEqual({ reopening: true, status: "idle" });
+    // Closed for good or for a while, it is still a document that was open.
+    const suspended = transitionEngineDocumentSession(failed.state, {
+      requestId: 3,
+      type: "exclusive-close-requested",
+    });
+    for (const again of [
+      transitionEngineDocumentSession(failed.state, {
+        requestId: 4,
+        type: "open-requested",
+      }),
+      transitionEngineDocumentSession(suspended.state, {
+        requestId: 4,
+        retainHeld: true,
+        type: "exclusive-released",
+      }),
+    ]) {
+      expect(again.state).toMatchObject({ reopening: true, status: "opening" });
     }
   });
 
@@ -269,7 +296,7 @@ describe("transitionEngineDocumentSession when an engine is replaced", () => {
     // It was never open, so a missing document is no deleted one.
     expect(
       transitionEngineDocumentSession(again.state, {
-        missing: true,
+        cause: "missing",
         requestId: 2,
         type: "open-failed",
       }).state,

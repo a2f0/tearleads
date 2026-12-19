@@ -12,12 +12,14 @@ import {
 import { mapEngineSessionToDocumentSnapshot } from "./engineDocumentStoreHelpers";
 import {
   createInitialStoreState,
+  type EngineDocumentOpenOutcome,
   type EngineDocumentStoreOptions,
   type EngineDocumentStoreState,
   unsavedReasonOf,
 } from "./engineDocumentStoreState";
 
 import { attachEngineDocumentSubscriptions } from "./engineDocumentSubscriptions";
+import { showTypedFields } from "./engineDocumentTypedFields";
 
 export {
   createInitialStoreState,
@@ -27,10 +29,19 @@ export {
 
 function flushOpenWaiters(
   state: EngineDocumentStoreState,
-  result: boolean,
+  outcome: EngineDocumentOpenOutcome,
 ): void {
   const waiters = state.openWaiters.splice(0, state.openWaiters.length);
-  for (const resolve of waiters) resolve(result);
+  for (const resolve of waiters) resolve(outcome);
+}
+
+/** The outcome for everybody who waits for a document that is not open now. */
+function closedOutcome(
+  event: EngineDocumentSessionEvent,
+): EngineDocumentOpenOutcome {
+  return event.type === "open-failed" && event.cause === "engine-lost"
+    ? "engine-lost"
+    : "failed";
 }
 
 function flushCloseWaiters(state: EngineDocumentStoreState): void {
@@ -75,9 +86,10 @@ function applyEngineSessionSnapshotToState(
     ...(state.typedText.status !== "none"
       ? { text: state.typedText.text }
       : {}),
-    ...(state.optimisticStructuredFields !== null
-      ? { structuredFields: state.optimisticStructuredFields }
-      : {}),
+    structuredFields: showTypedFields(
+      state.typedFields,
+      mapped.structuredFields,
+    ),
     unsaved: unsavedReasonOf(state) ?? undefined,
   };
   emit();
@@ -137,12 +149,12 @@ function createSessionMachineDriver(input: {
     const next = transitionEngineDocumentSession(state.sessionState, event);
     state.sessionState = next.state;
     if (next.state.status === "open") {
-      flushOpenWaiters(state, true);
+      flushOpenWaiters(state, "open");
       scheduleCloseIfUnretainedIdle();
     } else if (next.state.status === "suspended") {
       flushCloseWaiters(state);
     } else if (next.state.status === "idle" || next.state.status === "gone") {
-      flushOpenWaiters(state, false);
+      flushOpenWaiters(state, closedOutcome(event));
       flushCloseWaiters(state);
       releaseSubscriptionsIfUnused();
     } else if (
@@ -150,7 +162,7 @@ function createSessionMachineDriver(input: {
       next.state.mode === "release" &&
       !next.state.reopenWhenDone
     ) {
-      flushOpenWaiters(state, false);
+      flushOpenWaiters(state, "failed");
     }
     if (next.effect.kind === "dispatch-open") {
       void runEngineOpenSessionEffect({
@@ -216,13 +228,13 @@ function showUnconfirmedInput(
   state: EngineDocumentStoreState,
   emit: () => void,
 ): void {
-  const { engineSession, optimisticStructuredFields, typedText } = state;
+  const { engineSession, typedFields, typedText } = state;
   state.snapshot = {
     ...state.snapshot,
-    structuredFields:
-      optimisticStructuredFields ??
-      engineSession?.structuredFields ??
-      state.snapshot.structuredFields,
+    structuredFields: showTypedFields(
+      typedFields,
+      engineSession?.structuredFields ?? state.snapshot.structuredFields,
+    ),
     text:
       typedText.status === "none"
         ? (engineSession?.text ?? state.snapshot.text)
@@ -313,19 +325,18 @@ export function createDocumentStoreLifecycle(
     state,
   });
 
-  const ensureInitialized = (): Promise<boolean> => {
+  const openSession = (): Promise<EngineDocumentOpenOutcome> => {
     if (state.sessionState.status === "open" && state.snapshot.ready) {
       scheduleCloseIfUnretainedIdle();
-      return Promise.resolve(true);
+      return Promise.resolve("open");
     }
     if (
       state.runtime.infra.dbStatus !== "ready" ||
       state.sessionState.status === "gone"
     ) {
-      state.openLostEngine = false;
-      return Promise.resolve(false);
+      return Promise.resolve("failed");
     }
-    return new Promise<boolean>((resolve) => {
+    return new Promise((resolve) => {
       state.openWaiters.push(resolve);
       dispatchEvent({
         requestId: ++state.nextRequestId,
@@ -333,6 +344,8 @@ export function createDocumentStoreLifecycle(
       });
     });
   };
+
+  const ensureInitialized = async () => (await openSession()) === "open";
 
   const driver: SessionDriver = { dispatchEvent, ensureInitialized, state };
   const refreshOpenSnapshot = (): Promise<void> =>
@@ -360,6 +373,7 @@ export function createDocumentStoreLifecycle(
         sessionId,
         type: "session-lost",
       }),
+    openSession,
     refreshOpenSnapshot,
     releaseSubscriptionsIfUnused,
     requestCloseIfUnretained,

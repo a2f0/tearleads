@@ -6,7 +6,10 @@ import type {
 import type { EngineClient } from "../../engine";
 import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import { isDocumentGoneError } from "./engineDocumentEditRecovery";
-import type { EngineDocumentSessionEvent } from "./engineDocumentSessionMachine";
+import type {
+  EngineDocumentOpenFailure,
+  EngineDocumentSessionEvent,
+} from "./engineDocumentSessionMachine";
 import { normalizeInitialFields } from "./engineDocumentStoreHelpers";
 import type { EngineDocumentStoreState } from "./engineDocumentStoreState";
 
@@ -66,6 +69,11 @@ async function applyInitialRowsToCreatedSession(input: {
   }
 }
 
+function openFailureOf(error: unknown): EngineDocumentOpenFailure {
+  if (isEngineLostError(error)) return "engine-lost";
+  return isDocumentGoneError(error) ? "missing" : "refused";
+}
+
 export async function runEngineOpenSessionEffect(input: {
   readonly applySessionSnapshot: (
     session: EngineDocumentSessionSnapshot,
@@ -81,7 +89,6 @@ export async function runEngineOpenSessionEffect(input: {
   const { state } = input;
   const reopening =
     state.sessionState.status === "opening" && state.sessionState.reopening;
-  state.openLostEngine = false;
   try {
     const response = await client.dispatch({
       method: "openDocumentSession",
@@ -92,7 +99,7 @@ export async function runEngineOpenSessionEffect(input: {
       ),
     });
     if (response.kind !== "documentSessionSnapshot") {
-      dispatchEvent({ requestId, type: "open-failed" });
+      dispatchEvent({ cause: "refused", requestId, type: "open-failed" });
       return;
     }
     const stillWantsOpen =
@@ -121,14 +128,8 @@ export async function runEngineOpenSessionEffect(input: {
       "Failed to open engine document session",
       error,
     );
-    if (
-      state.sessionState.status === "opening" &&
-      state.sessionState.requestId === requestId
-    ) {
-      state.openLostEngine = isEngineLostError(error);
-    }
     dispatchEvent({
-      missing: isDocumentGoneError(error),
+      cause: openFailureOf(error),
       requestId,
       type: "open-failed",
     });

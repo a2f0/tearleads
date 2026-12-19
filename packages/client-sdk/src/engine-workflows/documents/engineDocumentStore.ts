@@ -1,5 +1,4 @@
 import type { DocumentStore, DocumentsRuntime } from "../../client";
-import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
 import type { EngineClient } from "../../engine";
 import {
   refreshEngineUnsavedDocuments,
@@ -18,6 +17,11 @@ import {
 } from "./engineDocumentStoreMutations";
 import type { EngineDocumentOpsContext } from "./engineDocumentStoreOps";
 import { unsavedReasonOf } from "./engineDocumentStoreState";
+import {
+  type EngineDocumentTypedFieldsEvent,
+  transitionEngineDocumentTypedFields,
+  unsavedFieldPatch,
+} from "./engineDocumentTypedFields";
 import { createEngineDocumentWriter } from "./engineDocumentWrites";
 
 export type { EngineDocumentStoreOptions };
@@ -51,33 +55,6 @@ const storesByClient = new WeakMap<
   Map<string, EngineDocumentStore>
 >();
 
-function applyOptimisticFieldsToState(
-  state: EngineDocumentStoreState,
-  lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
-  kind: Exclude<StoredDocumentKind, "note">,
-  patch: Record<string, string | null>,
-): number | null {
-  if (
-    !state.snapshot.ready ||
-    !state.snapshot.canWrite ||
-    state.snapshot.documentKind !== kind
-  ) {
-    return null;
-  }
-  const seq = ++state.fieldWriteSeq;
-  const nextFields: Record<string, string> = {
-    ...(state.optimisticStructuredFields ?? state.snapshot.structuredFields),
-  };
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === null) delete nextFields[key];
-    else nextFields[key] = value;
-  }
-  state.optimisticStructuredFields = nextFields;
-  state.snapshot = { ...state.snapshot, structuredFields: nextFields };
-  lifecycle.emit();
-  return seq;
-}
-
 function createOpsContext(
   client: EngineClient,
   localId: string,
@@ -85,30 +62,22 @@ function createOpsContext(
   lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
 ): EngineDocumentOpsContext {
   const writer = createEngineDocumentWriter(client, localId, state, lifecycle);
-  const unsavedFieldValues = () => {
-    const fields = { ...(state.engineSession?.structuredFields ?? {}) };
-    for (const [key, value] of Object.entries(
-      state.unsavedFields?.patch ?? {},
-    )) {
-      if (value === null) delete fields[key];
-      else fields[key] = value;
-    }
-    return fields;
+  const changeTypedFields = (event: EngineDocumentTypedFieldsEvent) => {
+    state.typedFields = transitionEngineDocumentTypedFields(
+      state.typedFields,
+      event,
+    );
   };
   return {
     applyEdit: writer.applyEdit,
     applySessionSnapshot: lifecycle.applySessionSnapshot,
-    beginOptimisticFields: (kind, patch) =>
-      applyOptimisticFieldsToState(state, lifecycle, kind, patch),
-    clearOptimisticFields(seq) {
-      if (state.fieldWriteSeq === seq) {
-        state.optimisticStructuredFields = state.unsavedFields
-          ? unsavedFieldValues()
-          : null;
-      }
-    },
     client,
     ensureInitialized: lifecycle.ensureInitialized,
+    failTypedFields(edit) {
+      const reason = writer.unsavedReason();
+      changeTypedFields({ edit, reason, type: "failed" });
+      lifecycle.showUnconfirmed();
+    },
     getContainerId: () => state.config.containerId,
     getDocumentId: () => state.config.documentId,
     getSnapshot: () => state.snapshot,
@@ -117,6 +86,7 @@ function createOpsContext(
     getUserId: () => state.runtime.auth.userId,
     isDeferredBirth: () => state.config.deferInitialUpdate,
     localId,
+    openForWriting: writer.openForWriting,
     refreshOpenSnapshot: lifecycle.refreshOpenSnapshot,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
     setAttachmentMeta(nextKeys, nextStatuses) {
@@ -132,15 +102,23 @@ function createOpsContext(
     setContainerId(nextId) {
       state.config.containerId = nextId;
     },
-    setUnsavedFields(patch) {
-      state.unsavedFields = patch
-        ? { patch, reason: writer.unsavedReason() }
-        : null;
+    settleDeferredInitialUpdate: writer.settleDeferredInitialUpdate,
+    showTypedFields(kind, patch) {
+      const edit = ++state.fieldWriteSeq;
+      const { canWrite, documentKind, ready } = state.snapshot;
+      if (ready && canWrite && documentKind === kind) {
+        changeTypedFields({ edit, patch, type: "typed" });
+        lifecycle.showUnconfirmed();
+      }
+      return edit;
+    },
+    showTypedText: writer.showTypedText,
+    storedTypedFields: (edit) => changeTypedFields({ edit, type: "stored" }),
+    unsavedFieldPatch: () => unsavedFieldPatch(state.typedFields),
+    withdrawTypedFields(edit) {
+      changeTypedFields({ edit, type: "withdrawn" });
       lifecycle.showUnconfirmed();
     },
-    settleDeferredInitialUpdate: writer.settleDeferredInitialUpdate,
-    showTypedText: writer.showTypedText,
-    unsavedFieldPatch: () => state.unsavedFields?.patch ?? {},
     writeTypedText: writer.writeTypedText,
   };
 }
