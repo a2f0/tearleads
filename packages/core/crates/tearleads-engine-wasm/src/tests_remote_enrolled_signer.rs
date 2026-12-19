@@ -224,7 +224,7 @@ fn a_forked_device_list_is_a_security_incident_at_once() {
     assert_ne!(forked.head, server.head);
     let result = phone.leave(&mut forked);
     assert_eq!(result["ok"], false, "{result}");
-    assert!(forked.leave_requests.is_empty());
+    assert_eq!(forked.leave_requests.len(), 0);
     assert_eq!(phone.incidents(), 1, "{result}");
 }
 
