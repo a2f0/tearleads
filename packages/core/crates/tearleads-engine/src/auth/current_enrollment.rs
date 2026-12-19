@@ -7,10 +7,9 @@ use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
     save_user_device_enrollment,
 };
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
-use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
+use super::device_chain_pins::pinned_root_keys;
 use super::device_enrollment::{
     decode_enrollment_keys, decode_key_epoch_secrets, encode_key_epoch_secrets,
 };
@@ -137,14 +136,7 @@ where
         return Ok(enrollment);
     }
 
-    let pin = get_trusted_user_identity_pin(storage, &api_origin, user_id)?
-        .ok_or_else(|| SyncError::protocol("the user has no trusted identity pin"))?;
-    let (Some(root_signing), Some(root_recovery)) = (
-        decode_canonical_base64(&pin.signing_public_key),
-        decode_canonical_base64(&pin.encapsulation_public_key),
-    ) else {
-        return Err(SyncError::crypto("pinned root key is not canonical base64"));
-    };
+    let (root_signing, root_recovery) = pinned_root_keys(storage, &api_origin, user_id)?;
     let synced = sync_user_device_chain(
         storage,
         client,

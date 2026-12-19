@@ -8,15 +8,16 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::sync::crypto_kek_seal::ContainerKekKeyringEntryInput;
 #[cfg(test)]
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
-#[cfg(test)]
-use tearleads_engine::sync::mutations::HistoricalGroupPrincipalHead;
 use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
+    CallerUnwrapKeys, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
+#[cfg(test)]
+use tearleads_engine::sync::mutations::{ContainerMutationAuthor, HistoricalGroupPrincipalHead};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
+use crate::commands_sync_creds::SyncAuthorInputCore;
 #[cfg(test)]
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};
 
@@ -68,7 +69,7 @@ pub(crate) enum ContainerMutationOp {
 
 /// Parsed `remoteContainerMutation` specification (all secret material zeroized on drop).
 pub(crate) struct ContainerMutationSpec {
-    pub(crate) author: ContainerMutationAuthor,
+    pub(crate) author: SyncAuthorInputCore,
     pub(crate) caller_keys: CallerUnwrapKeys,
     pub(crate) user_targets: tearleads_core::canonical::StringMap<UserEncryptionTarget>,
     pub(crate) group_policies: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
@@ -475,7 +476,7 @@ pub(crate) fn parse_container_mutation_spec(
         other => parse_rekey_or_revoke_op(other, params)?,
     };
     Ok(ContainerMutationSpec {
-        author: parse_author(params)?,
+        author: crate::commands_sync_creds::parse_author_input_json(params)?,
         caller_keys: parse_caller_keys(params)?,
         user_targets: parse_user_targets(params)?,
         group_policies: parse_group_policies(params)?,

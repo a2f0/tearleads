@@ -33,7 +33,7 @@ import {
 
 interface ShareContainerWithGroupInput {
   readonly accessLevel: "admin" | "read" | "write";
-  readonly apiBaseUrl?: string | undefined;
+  readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
   readonly containerId: string;
   readonly expectedGroupName: string;
@@ -63,7 +63,6 @@ async function commitOrDispatchGroupShare(
     expectedGroupName,
     groupId,
     organizationId,
-    runtime,
   } = input;
   const {
     adminsHistory,
@@ -98,7 +97,7 @@ async function commitOrDispatchGroupShare(
         organizationId,
         readModel,
         rootSigningKeyFingerprint: ctx.rootSigningKeyFingerprint,
-        runtime,
+        signer: ctx.signer,
         signerPublicKeys: shareSigners,
         signers,
       });
@@ -215,15 +214,15 @@ async function dispatchUserShareWithRetries(input: {
 
 export async function runEngineShareContainerWithUser(input: {
   readonly accessLevel: "admin" | "read" | "write";
+  readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
   readonly containerId: string;
   readonly organizationId: string;
   readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
   readonly userId: string;
 }): Promise<boolean> {
-  const { accessLevel, client, containerId, organizationId, runtime, userId } =
-    input;
-  const ctx = await resolveShareAuthorContext(runtime, organizationId);
+  const { accessLevel, client, containerId, organizationId, userId } = input;
+  const ctx = await resolveShareAuthorContext(input);
   if (!ctx) return false;
   const recipientInfo = await resolveUserShareRecipientFingerprint({
     callerUserId: ctx.callerUserId,
@@ -387,8 +386,8 @@ async function runGroupShareAttempt(
 export async function runEngineShareContainerWithGroup(
   input: ShareContainerWithGroupInput,
 ): Promise<boolean> {
-  const { client, expectedGroupName, groupId, organizationId, runtime } = input;
-  const ctx = await resolveShareAuthorContext(runtime, organizationId);
+  const { client, expectedGroupName, groupId, organizationId } = input;
+  const ctx = await resolveShareAuthorContext(input);
   if (!ctx) return false;
 
   let loaded = await loadGroupShareReadModelTarget({

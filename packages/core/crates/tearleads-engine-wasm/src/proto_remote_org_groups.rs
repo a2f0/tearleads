@@ -15,7 +15,7 @@ use crate::proto_org_encode::decode_journal_scope_proto;
 use crate::proto_remote_auth_shared::opt_string;
 use crate::proto_remote_containers::decode_req_json_object;
 use crate::proto_sync_creds::{
-    decode_caller_keys_proto, decode_explicit_author_proto, decode_signer_public_keys_proto,
+    decode_author_proto, decode_caller_keys_proto, decode_signer_public_keys_proto,
     decode_user_targets_proto,
 };
 
@@ -72,8 +72,8 @@ pub(crate) fn decode_group_commit(
         .ok_or_else(|| EngineProtoError::invalid_argument("missing required 'groupCommit'"))?;
     let change = decode_change(commit, operation)?;
     let scope = decode_journal_scope_proto(commit.scope.as_ref())?;
-    let author = decode_explicit_author_proto(commit.author.as_ref())?;
-    if author.organization_id != scope.organization_id || author.signer_user_id != scope.user_id {
+    let author = decode_author_proto(commit.author.as_ref())?;
+    if author.identity() != (&scope.organization_id, &scope.user_id) {
         return Err(EngineProtoError::invalid_argument(
             "'groupCommit.author' does not match its journal scope",
         ));

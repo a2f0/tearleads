@@ -70,6 +70,9 @@ message SyncAuthorCredentials {
   string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   string signer_user_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   optional string signer_device_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  // The engine signs with the key of its enrolled device, so neither key below is
+  // sent. `signer_device_id` then names that device, and a workflow refuses
+  // another one.
   bool use_enrolled_device_signer = 4;
   optional bytes signer_public_key = 5;
   optional bytes signer_secret_key = 6 [(tearleads.core.v1.zeroize) = true];

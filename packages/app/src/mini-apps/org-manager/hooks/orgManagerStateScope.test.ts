@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import {
-  deriveOrgManagerCryptoCapabilities,
-  deriveOrgManagerState,
-} from "../deriveOrgManagerState";
+  generateKemSeedAndKeyPair,
+  generateSigningSeedAndKeyPair,
+} from "@tearleads/crypto";
+import { deriveUserKeyCapabilities } from "../../../providers/engine/useUserKeyCapabilities";
+import { deriveOrgManagerState } from "../deriveOrgManagerState";
 import {
   getOrgManagerDataUsageScopeKey,
   scopeOrganizationDirectory,
@@ -110,19 +112,28 @@ test("org-manager state scope hides detail from a previous selection", () => {
   ).toBeNull();
 });
 
-test("deriveOrgManagerCryptoCapabilities and mutation permissions support seedless device-backed installs", () => {
-  const capabilities = deriveOrgManagerCryptoCapabilities({
-    artifactSigner: { publicKey: new Uint8Array([1, 2, 3]) },
+test("mutation permissions follow what the install can sign and decrypt", () => {
+  // What the app's runtime holds on an install that was paired or recovered.
+  const paired = {
     encapsulationKeyPair: null,
     signingFingerprint: "a".repeat(64),
     signingKeyPair: null,
-    userEncryptionSecretKeys: [new Uint8Array([4, 5, 6])],
-  });
-  expect(capabilities).toEqual({
-    hasEncapsulationKeyPair: true,
-    hasSigningFingerprint: true,
-    hasSigningKeyPair: true,
-  });
+  };
+  const enrolled = { keyEpochCount: 1, status: "enrolled" };
+  const keyCapabilities = deriveUserKeyCapabilities(paired, enrolled);
+  expect(keyCapabilities).toEqual({ canDecrypt: true, canSign: true });
+  const none = { canDecrypt: false, canSign: false };
+  expect(deriveUserKeyCapabilities(paired, null)).toEqual(none);
+  // Root keys do not bring a removed device back.
+  const root = {
+    ...paired,
+    encapsulationKeyPair: generateKemSeedAndKeyPair(),
+    signingKeyPair: generateSigningSeedAndKeyPair(),
+  };
+  expect(deriveUserKeyCapabilities(root, null)).toEqual(keyCapabilities);
+  expect(
+    deriveUserKeyCapabilities(root, { keyEpochCount: 0, status: "removed" }),
+  ).toEqual(none);
   const state = deriveOrgManagerState({
     activeDirectory: {
       currentUser: { isOrgAdmin: true },
@@ -132,12 +143,12 @@ test("deriveOrgManagerCryptoCapabilities and mutation permissions support seedle
     },
     activeGroups: [],
     canLoadAuthenticatedOrgData: true,
-    crypto: capabilities,
     dataUsage: null,
     databaseReady: true,
     grants: null,
     groupContainers: null,
     groupPolicyHistory: null,
+    keyCapabilities,
     memberGroupId: "members-1",
     members: null,
     organizationId: "org-1",

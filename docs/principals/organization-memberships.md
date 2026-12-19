@@ -153,8 +153,8 @@ current policy, then signs `{organizationId, userId, requestedAt, membersHead,
 signerDeviceId, signerKeyFingerprint}` under the
 `tearleads.organization-leave-request.v3` domain
 ([`organization.rs`](../../packages/core/crates/tearleads-core/src/keying/principal/organization.rs))
-using the install's active device `artifactSigner` (or the root key when no
-device signer is active;
+with the install's enrolled device key, which stays in the engine (or with the
+root key when no device is enrolled;
 [`org_leave.rs`](../../packages/core/crates/tearleads-engine/src/admin/org_leave.rs)).
 `membersHead` is the exact [head](../glossary/sync.md#head)
 of the reserved Members group in that policy. The member files it with

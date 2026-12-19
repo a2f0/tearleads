@@ -9,7 +9,6 @@ use tearleads_core::keying::{KeyingRefusal, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::sync::{artifact_from_json, hex_lower};
 
-use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
@@ -43,9 +42,9 @@ pub(crate) fn enroll_root(
     keys: &RootKeys,
 ) -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state) = setup_host(TEST_USER_ID, true);
-    // Every host counts up from the same number, and no two devices share a key.
-    let mut used = vec![0_u8; server.links.len() * 100_000];
-    host.fill_random(&mut used).unwrap();
+    // Each install makes device keys of its own.
+    host.start_rng_at(1 + server.installs * 1_000_000);
+    server.installs += 1;
     let _ = call_ok(
         &host,
         &mut state,
@@ -122,11 +121,15 @@ pub(crate) fn start_sync(
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct MockAuthServer {
     user_id: String,
+    /// Seeds the keys of the next install that enrolls.
+    pub(crate) installs: u64,
     pub(crate) links: Vec<Value>,
     pub(crate) head: Option<Value>,
+    /// Bodies of the leave requests that were filed.
+    pub(crate) leave_requests: Vec<Value>,
     key_envelopes: Value,
     sealed_keyring: Value,
     pairing_seq: u32,
@@ -287,12 +290,32 @@ impl MockAuthServer {
         None
     }
 
+    fn handle_leave_request(
+        &mut self,
+        method: &str,
+        url: &str,
+        body: &Value,
+    ) -> Option<(u16, Value)> {
+        if method != "PUT" || !url.ends_with("/leave-request") {
+            return None;
+        }
+        self.leave_requests.push(body.clone());
+        Some((
+            200,
+            json!({
+                "organizationId": body["organizationId"],
+                "isPersonalOrganizationOwner": false, "syncPaused": true, "leaveRequestedAt": body["requestedAt"],
+            }),
+        ))
+    }
+
     fn handle(&mut self, method: &str, url: &str, body: &Value) -> (u16, Value) {
         if method == "POST" && url.ends_with("/organizations") {
             return self.create_organization(body);
         }
         self.handle_auth_and_chain(method, url, body)
             .or_else(|| self.handle_pairing(method, url, body))
+            .or_else(|| self.handle_leave_request(method, url, body))
             .unwrap_or_else(|| panic!("unexpected HTTP route: {method} {url}"))
     }
 }

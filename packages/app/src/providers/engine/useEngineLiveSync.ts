@@ -58,8 +58,8 @@ function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
   });
   const enrolledDevice = enrollment?.status === "enrolled" ? enrollment : null;
   const signer = useMemo<LiveSyncSigner | null>(
-    () => resolveLiveSyncSigner(enrolledDevice, crypto, signingFingerprint),
-    [crypto, enrolledDevice, signingFingerprint],
+    () => resolveLiveSyncSigner(enrollment, crypto, signingFingerprint),
+    [crypto, enrollment, signingFingerprint],
   );
   const encryptionKeys = useMemo(
     () => resolveEncryptionSecretKeys(crypto),

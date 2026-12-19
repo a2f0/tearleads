@@ -291,7 +291,7 @@ async function runHydrateCustomGroupNames(
   cache: Map<string, string | null>,
   unresolved: ReadonlyArray<OrganizationDirectoryAndGroups["groups"][number]>,
 ): Promise<void> {
-  const auth = resolvePolicyReader(input.tearleads);
+  const auth = await resolvePolicyReader(input).catch(() => null);
   if (!auth) return;
   try {
     await ensureAuthenticatedEngineSyncSession(
@@ -305,7 +305,7 @@ async function runHydrateCustomGroupNames(
   const credentials = await buildSyncCredentialsPayload({
     encryptionKeys: resolveEncryptionSecretKeys(auth.runtime.crypto),
     organizationId: auth.organizationId,
-    signer: auth.liveSigner,
+    signer: auth.signer.credentials,
     userId: auth.userId,
   });
   const readModelRes = await input.client.dispatch({
@@ -326,9 +326,9 @@ async function runHydrateCustomGroupNames(
     apiBaseUrl: input.apiBaseUrl,
     client: input.client,
     directoryUsers: readModelRes.readModel.directoryUsers,
-    liveSigner: auth.liveSigner,
     rootSigningFingerprint: auth.rootSigningFingerprint,
     runtime: auth.runtime,
+    signer: auth.signer,
     userId: auth.userId,
   });
   const adminsExternalAuthority = await resolveAdminsExternalAuthority({

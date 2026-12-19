@@ -31,21 +31,12 @@ export interface WorkflowRuntimeAuthInput {
 }
 
 export interface WorkflowRuntimeCryptoInput {
-  /**
-   * The device key access events and write headers are signed with, and the
-   * device name they carry. Null or absent signs them with the root key.
-   */
-  readonly artifactSigner?:
-    | {
-        readonly deviceName: string;
-        readonly fingerprint: string;
-        readonly privateKey: Uint8Array;
-        readonly publicKey?: Uint8Array | undefined;
-      }
-    | null
-    | undefined;
   readonly encapsulationKeyPair: EncapsulationKeyPair | null;
   readonly signingFingerprint: string | null;
+  /**
+   * The root signing key, or null on an install that was paired or recovered.
+   * Where a device is enrolled, its key signs instead, and the engine holds it.
+   */
   readonly signingKeyPair: SigningKeyPair | null;
   /**
    * Enrolled user-key-epoch encryption secret keys, newest epoch first.
