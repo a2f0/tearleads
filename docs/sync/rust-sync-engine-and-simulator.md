@@ -106,8 +106,10 @@ in a deterministic seeded multi-device cluster:
   injectable partitions, crashes, clock skew, dropped/reordered WebSocket hints,
   and dishonest-API faults. Like the API, its discovery lanes
   (`server_discovery.rs`) page, resume from a watermark that only their own lane
-  reads, and list a folder again after an upload to a document in it. Its hints
-  go to peers that declared the document's folder or one above it.
+  reads, and list a folder again after an upload to a document in it. It accepts
+  an update ID again only with the same content and write header, and otherwise
+  answers with the API's two `409` codes. Its hints go to peers that declared the
+  document's folder or one above it.
 - **`SimRequestLog` & `RequestBudget`** (`request_log.rs`): every request the
   devices send, and budgets over them: an exact or highest count per route, and
   a cap on request bytes. A request that the budget does not name fails it.
