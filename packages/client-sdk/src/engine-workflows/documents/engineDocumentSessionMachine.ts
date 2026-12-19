@@ -191,6 +191,14 @@ function transitionOpeningState(
     return settleOpeningState(state, event);
   }
   if (event.type === "engine-restarted") {
+    if (state.closeWhenDone !== "none") {
+      // It was only awaited to be closed, and the new engine has it closed.
+      return settleOpeningState(state, {
+        cause: "engine-lost",
+        requestId: state.requestId,
+        type: "open-failed",
+      });
+    }
     // The engine before this one may have taken the request and never answers.
     return {
       effect: { kind: "dispatch-open", requestId: event.requestId },

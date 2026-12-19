@@ -39,9 +39,10 @@ function flushOpenWaiters(
 function closedOutcome(
   event: EngineDocumentSessionEvent,
 ): EngineDocumentOpenOutcome {
-  return event.type === "open-failed" && event.cause === "engine-lost"
-    ? "engine-lost"
-    : "failed";
+  const isEngineLost =
+    event.type === "engine-restarted" ||
+    (event.type === "open-failed" && event.cause === "engine-lost");
+  return isEngineLost ? "engine-lost" : "failed";
 }
 
 function flushCloseWaiters(state: EngineDocumentStoreState): void {

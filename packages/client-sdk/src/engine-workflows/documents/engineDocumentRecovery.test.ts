@@ -91,6 +91,24 @@ test.each(["lost-before", "lost-after"] as const)(
   },
 );
 
+test("an edit survives a new engine at whatever moment it takes over", async () => {
+  // Counted in turns of the event loop's microtasks, up to the answer.
+  for (let turn = 0; turn < 24; turn += 1) {
+    const { engine, store } = await openNote();
+    const edits = [store.setText("Shopping: bread."), store.addRow({ a: "1" })];
+    for (let n = 0; n < turn; n += 1) await Promise.resolve();
+    engine.replace();
+    const [, row] = await Promise.all(edits);
+    const { rows, text } = engine.disk.get(NOTE) ?? {};
+    expect({ rows: rows?.map(({ id }) => id), text, turn }).toEqual({
+      rows: [String(row)],
+      text: "Shopping: bread.",
+      turn,
+    });
+    expect(store.getSnapshot().unsaved).toBeUndefined();
+  }
+});
+
 test("a row that was deleted meanwhile is not created again", async () => {
   const { engine, store } = await openNote();
   const id = await store.addRow({ title: "old" });
@@ -224,6 +242,19 @@ test("a note that could not be opened at once is still not created again", async
   expect(engine.disk.has(NOTE)).toBe(false);
   expect(engine.openings).toEqual([true, false, false, false]);
   expect(store.getSnapshot().unsaved).toBe("deleted");
+});
+
+test("a note closed before it was open is not opened by the next engine", async () => {
+  const engine = new ReplaceableEngine();
+  engine.store(NOTE, { text: "Shopping: milk." });
+  const open = () =>
+    getOrCreateEngineDocumentStore(engine.client, NOTE, makeDocumentsRuntime());
+  const store = open();
+  store.retainSession()();
+  engine.replace();
+  for (let turn = 0; turn < 24; turn += 1) await Promise.resolve();
+  expect(engine.openings).toHaveLength(1);
+  expect(open()).not.toBe(store);
 });
 
 test("an edit nobody wants any more stops waiting for an engine", async () => {

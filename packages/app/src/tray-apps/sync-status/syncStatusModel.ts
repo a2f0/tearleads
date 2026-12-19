@@ -10,10 +10,12 @@ import { formatSyncLaneError } from "../../components/shared/syncRefusalLabels";
 // The states the Sync Status tray app can be in. `inactive` outranks
 // everything: with no identity on this device yet, or its keys locked, there is
 // no local data to read or sync until the user acts, so waiting for the queue's
-// first read would leave the indicator "checking" forever. `billing` outranks
-// everything else: when the org cannot sync because billing lapsed, that is the
-// reason nothing flushes, so it is the more useful thing to surface than a
-// queued write count. `error` outranks `offline`/`reconnecting`/`pending`: a
+// first read would leave the indicator "checking" forever. A change in an open
+// document that is not stored on this device comes next, as `error` or
+// `pending`: it is lost when the app closes. `billing` outranks everything
+// else: when the org cannot sync because billing lapsed, that is the reason
+// nothing flushes, so it is the more useful thing to surface than a queued
+// write count. `error` outranks `offline`/`reconnecting`/`pending`: a
 // durable write refusal or non-transient lane refusal will not fix itself when
 // connectivity returns. `offline` covers a disconnected device calmly without
 // showing a misleading green dot or an alarming red pending dot. `reconnecting`

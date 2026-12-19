@@ -98,7 +98,8 @@ async function openForWriting(
   return false;
 }
 
-type WriteOutcome = "lost" | "refused" | "stored";
+/** "not-open": nothing was sent, since the document closed just before. */
+type WriteOutcome = "lost" | "not-open" | "refused" | "stored";
 
 /** One attempt on the open session. Throws what opening again cannot help. */
 async function tryWrite(
@@ -108,7 +109,8 @@ async function tryWrite(
 ): Promise<WriteOutcome> {
   const { client, lifecycle, state } = ctx;
   const session = state.engineSession;
-  if (!session || state.sessionState.status !== "open") return "refused";
+  if (state.sessionState.status !== "open") return "not-open";
+  if (!session) return "refused";
   const { sessionId } = state.sessionState;
   const params = input.prepare(session, attempt > 1);
   if (params === null) {
@@ -144,11 +146,15 @@ async function writeToSession(
   input: SessionWrite,
 ): Promise<boolean> {
   const isCurrent = () => !input.stillCurrent || input.stillCurrent();
-  for (let attempt = 1; ; attempt += 1) {
-    if (!(await openForWriting(ctx, isCurrent))) return false;
+  let attempt = 1;
+  while (await openForWriting(ctx, isCurrent)) {
     const outcome = await tryWrite(ctx, input, attempt);
-    if (outcome !== "lost") return outcome === "stored";
+    if (outcome === "stored" || outcome === "refused") {
+      return outcome === "stored";
+    }
+    if (outcome === "lost") attempt += 1;
   }
+  return false;
 }
 
 function editParams(

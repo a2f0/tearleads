@@ -282,6 +282,22 @@ describe("transitionEngineDocumentSession when an engine is replaced", () => {
     }
   });
 
+  test.each([
+    { after: { status: "idle" }, close: "close-requested" },
+    {
+      after: { resumeWhenReleased: false, status: "suspended" },
+      close: "exclusive-close-requested",
+    },
+  ] as const)("an opening awaited for $close ends with its engine", (run) => {
+    const closing = runEvents([
+      { requestId: 1, type: "open-requested" },
+      { requestId: 2, type: run.close },
+      { requestId: 3, type: "engine-restarted" },
+    ]);
+    expect(closing.effect).toEqual({ kind: "none" });
+    expect(closing.state).toEqual(run.after);
+  });
+
   test("an opening that the old engine took is asked of the new one", () => {
     const { state } = transitionEngineDocumentSession(
       INITIAL_ENGINE_DOCUMENT_SESSION_STATE,
