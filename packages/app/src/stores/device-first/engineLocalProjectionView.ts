@@ -100,13 +100,6 @@ export function createEngineLocalProjectionView(
     notify();
   };
 
-  const readDocuments = async () => {
-    const change = await readChanges(client, opened, snapshot);
-    if (change) publish(change);
-    // A reader whose own read failed takes this as a reason to try again.
-    else notify();
-  };
-
   const send = (event: DocumentSummaryDirectoryEvent) => {
     loading = transitionDocumentSummaryDirectory(loading, event);
   };
@@ -115,12 +108,20 @@ export function createEngineLocalProjectionView(
     const startsLoop = loading.status === "idle";
     send({ type: "load-requested" });
     if (!startsLoop) return;
-    do {
-      send({ type: "pass-started" });
-      // A closed engine answers nothing more; the next change tries again.
-      await readDocuments().catch(() => undefined);
-    } while (loading.status === "loading-with-reload");
-    send({ type: "loop-finished" });
+    try {
+      do {
+        send({ type: "pass-started" });
+        // A closed engine answers nothing more; the next change tries again.
+        const change = await readChanges(client, opened, snapshot).catch(
+          () => undefined,
+        );
+        if (change) publish(change);
+        // A reader whose own read failed takes this as a reason to try again.
+        else if (change === null) notify();
+      } while (loading.status === "loading-with-reload");
+    } finally {
+      send({ type: "loop-finished" });
+    }
   };
 
   const follow = () => {
