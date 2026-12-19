@@ -22,6 +22,8 @@ use super::purge_selection::PurgeSelection;
 /// while the server answers, and a workflow starts over after every answer. So
 /// what they said is remembered by how many requests the run had sent: a move
 /// counts for every request after it, and changes none that was sent before it.
+/// What is removed here without a request is removed again each time the workflow
+/// starts over, so there the rows decide as they are: see [`Self::place_now`].
 #[derive(Debug, Clone)]
 pub struct PurgeRun {
     selection: PurgeSelection,
@@ -77,7 +79,7 @@ impl PurgeRun {
         if let Some(known) = places.get(&requests) {
             return Ok(Arc::clone(known));
         }
-        let now = self.shown_place(storage)?;
+        let now = self.place_now(storage)?;
         let place = match places.values().next_back() {
             Some(last) if **last == now => Arc::clone(last),
             _ => Arc::new(now),
@@ -145,7 +147,22 @@ impl PurgeRun {
         Ok(shown)
     }
 
-    fn shown_place<S: StoragePort + ?Sized>(
+    /// Whether a document that was never sent may still go: it is in `now`, and no
+    /// copy of it is on the server. One whose rows are gone needs nothing.
+    pub(super) fn is_unsent_in<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        local_id: &str,
+        now: &Arc<ExpectedPurgePlacement>,
+    ) -> Result<bool, SyncError> {
+        let Some(row) = get_document_projection(storage, local_id)? else {
+            return Ok(true);
+        };
+        let shown = ShownDocument::of(storage, row, Arc::clone(now))?;
+        Ok(!shown.is_taken_out && shown.document_id.is_none())
+    }
+
+    /// The expected place, with only the folders that this device shows in it now.
+    pub(super) fn place_now<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
     ) -> Result<ExpectedPurgePlacement, SyncError> {

@@ -66,6 +66,17 @@ fn add_home(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     upsert_synced_ctr(host, state, HOME, Some(ROOT_ID), "Home", None);
 }
 
+/// A folder that was never sent.
+const NEW_FOLDER: &str = "20000000-0000-4000-8000-0000000000b4";
+
+fn put_new_folder_in(host: &NativeCallbackHost, state: &mut WasmEngineState, parent: &str) {
+    let input = json!({
+        "id": NEW_FOLDER, "organizationId": ORG_ID, "parentId": parent, "displayName": "New",
+        "effectiveAccessLevel": "admin",
+    });
+    let _ = call_ok(host, state, "upsertContainer", &input);
+}
+
 /// Puts `HOME` outside the Trash, and empties the Trash while the user does
 /// `edit` as the server gets the first request at `path`.
 fn run_with_an_edit(
@@ -266,18 +277,13 @@ fn a_folder_that_is_filled_or_gone_here_while_the_server_deletes_does_not_end_th
 #[test]
 fn a_new_folder_that_is_sent_during_a_run_does_not_end_it() {
     let mut trash = LargeTrash::with(0, 0);
-    let new_folder = "20000000-0000-4000-8000-0000000000b4";
-    let input = json!({
-        "id": new_folder, "organizationId": ORG_ID, "parentId": CHILD, "displayName": "New",
-        "effectiveAccessLevel": "admin",
-    });
-    let _ = call_ok(&trash.host, &mut trash.state, "upsertContainer", &input);
-    save_in(&trash.host, &mut trash.state, new_folder, "c-unsent", None);
+    put_new_folder_in(&trash.host, &mut trash.state, CHILD);
+    save_in(&trash.host, &mut trash.state, NEW_FOLDER, "c-unsent", None);
     let (data, ops) = run_with_an_edit(&mut trash, "/purge", |host, state| {
-        upsert_synced_ctr(host, state, new_folder, Some(CHILD), "New", None);
+        upsert_synced_ctr(host, state, NEW_FOLDER, Some(CHILD), "New", None);
     });
     assert_eq!(data["purgedDocumentCount"], 2);
-    let deleted = json!([new_folder, CHILD, PARENT]);
+    let deleted = json!([NEW_FOLDER, CHILD, PARENT]);
     assert_eq!(data["deletedContainerIds"], deleted, "{ops:?}");
 }
 
@@ -328,13 +334,73 @@ fn a_folder_outside_the_trash_goes_with_a_folder_in_it_that_was_never_sent() {
         "Emptied",
         None,
     );
-    let new_folder = "20000000-0000-4000-8000-0000000000b6";
-    let input = json!({
-        "id": new_folder, "organizationId": ORG_ID, "parentId": emptied, "displayName": "New",
-        "effectiveAccessLevel": "admin",
-    });
-    let _ = call_ok(&trash.host, &mut trash.state, "upsertContainer", &input);
+    put_new_folder_in(&trash.host, &mut trash.state, emptied);
     let (data, ops) = trash.purge_folder(emptied);
-    assert_eq!(data["deletedContainerIds"], json!([new_folder, emptied]));
+    assert_eq!(data["deletedContainerIds"], json!([NEW_FOLDER, emptied]));
     assert_eq!(ops.len(), 1, "{ops:?}");
+}
+
+#[test]
+fn what_was_never_sent_and_is_restored_while_the_server_deletes_the_rest_is_kept() {
+    // No request deletes it, so it can be restored until the last answer is in.
+    let mut trash = LargeTrash::with(0, 0);
+    add_home(&trash.host, &mut trash.state);
+    for local_id in ["l-only", "l-shared"] {
+        move_home(&trash.host, &mut trash.state, local_id);
+    }
+    save_in(&trash.host, &mut trash.state, CHILD, "c-unsent", None);
+    let at_child = format!("/containers/{CHILD}");
+    let (data, _) = run_with_an_edit(&mut trash, &at_child, |host, state| {
+        move_home(host, state, "c-unsent");
+    });
+    assert!(trash.is_shown("c-unsent"));
+    assert_eq!(data["keptDocumentCount"], 1);
+    assert_eq!(data["deletedContainerIds"], json!([CHILD, PARENT]));
+
+    let mut trash = LargeTrash::with(0, 0);
+    put_new_folder_in(&trash.host, &mut trash.state, CHILD);
+    let (data, _) = run_with_an_edit(&mut trash, &at_child, |host, state| {
+        put_new_folder_in(host, state, HOME);
+    });
+    assert!(trash.has_folder(NEW_FOLDER));
+    assert_eq!(data["keptContainerIds"], json!([NEW_FOLDER]));
+    assert_eq!(data["deletedContainerIds"], json!([CHILD, PARENT]));
+}
+
+#[test]
+fn what_is_sent_while_the_server_deletes_the_rest_is_not_only_removed_here() {
+    let at_child = format!("/containers/{CHILD}");
+    let mut trash = LargeTrash::with(0, 0);
+    save_in(&trash.host, &mut trash.state, CHILD, "c-unsent", None);
+    let (data, _) = run_with_an_edit(&mut trash, &at_child, |host, state| {
+        purge_local_document_rows(&mut HostStoragePort::new(host), "c-unsent").unwrap();
+        save_in(host, state, CHILD, "c-unsent", Some(&doomed_id(0)));
+    });
+    assert_eq!(data["keptDocumentCount"], 1);
+    assert!(trash.is_shown("c-unsent") && trash.has_folder(CHILD));
+
+    let mut trash = LargeTrash::with(0, 0);
+    put_new_folder_in(&trash.host, &mut trash.state, CHILD);
+    let (data, _) = run_with_an_edit(&mut trash, &at_child, |host, state| {
+        upsert_synced_ctr(host, state, NEW_FOLDER, Some(CHILD), "New", None);
+    });
+    assert_eq!(data["deletedContainerIds"], json!([]));
+    assert!(trash.has_folder(NEW_FOLDER) && trash.has_folder(CHILD));
+}
+
+#[test]
+fn a_folder_that_is_sent_while_the_selected_one_is_checked_is_deleted_on_the_server() {
+    let mut trash = LargeTrash::with(0, 0);
+    add_home(&trash.host, &mut trash.state);
+    for local_id in ["l-only", "l-shared"] {
+        move_home(&trash.host, &mut trash.state, local_id);
+    }
+    put_new_folder_in(&trash.host, &mut trash.state, CHILD);
+    let read = "/containers/writer-projections/query";
+    let (data, ops) = run_with_an_edit(&mut trash, read, |host, state| {
+        upsert_synced_ctr(host, state, NEW_FOLDER, Some(CHILD), "New", None);
+    });
+    let deleted = json!([NEW_FOLDER, CHILD, PARENT]);
+    assert_eq!(data["deletedContainerIds"], deleted, "{ops:?}");
+    assert!(ops.iter().any(|op| op.contains(NEW_FOLDER)), "{ops:?}");
 }

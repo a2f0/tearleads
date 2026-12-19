@@ -94,6 +94,8 @@ hands back what it has not reached, and the caller starts the next run with that
   even if the move is not sent yet and no signed path shows it. This also holds
   during a run, until the request that deletes the item is sent
   ([`sync/purge_run.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_run.rs)).
+  What was never sent is deleted without a request, so it can be moved out until
+  the last answer of its run is in.
 - What the user may no longer read or change is kept, and the rest is deleted.
 - Each item is tried once. What a run kept is not tried again by the next one, so
   it cannot use up the requests of the items after it.

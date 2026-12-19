@@ -2,6 +2,7 @@
 //! (`purgeContainer`), and Trash emptying (`emptyTrash`).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -15,7 +16,7 @@ use super::super::executor_trust::fetch_and_verify_document_projection;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::{
-    DocumentPurgeOutcome, PlacementLinks, settle_document_reported_gone,
+    DocumentPurgeOutcome, ExpectedPurgePlacement, PlacementLinks, settle_document_reported_gone,
 };
 use super::super::purge_run::{PurgeRun, ShownDocument};
 pub use super::delete_container_local::{
@@ -24,10 +25,9 @@ pub use super::delete_container_local::{
     purge_container_tree_local, purge_local_document_rows, selection_for_remote_purge,
 };
 pub use super::delete_container_remote::delete_container_on_server;
-use super::delete_container_remote::delete_selected_folder;
+use super::delete_container_remote::{delete_folder_in_its_place, false_if_out_of_reach};
 use super::wire_types::{
-    is_already_deleted_container_error, is_already_purged_or_missing_doc_error, is_forbidden_error,
-    keeps_one_item,
+    is_already_deleted_container_error, is_already_purged_or_missing_doc_error, keeps_one_item,
 };
 
 enum DocPurgeDisposition {
@@ -285,6 +285,7 @@ fn purge_unsent_doc<S, H, K>(
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     run: &PurgeRun,
+    place_now: &Arc<ExpectedPurgePlacement>,
     local_id: &str,
     shown: &ShownDocument,
     signed_places: &mut BTreeMap<String, bool>,
@@ -312,19 +313,13 @@ where
     if !in_place || now.is_none_or(|now| now.is_taken_out || now.document_id.is_some()) {
         return Ok(DocPurgeDisposition::Kept);
     }
+    // Also if it is kept below: a workflow that starts over asks for the same again.
+    let _ = signed_places.insert(run.selection().root_id.clone(), true);
+    if !PurgeRun::is_unsent_in(storage, local_id, place_now)? {
+        return Ok(DocPurgeDisposition::Kept);
+    }
     purge_local_document_rows(storage, local_id)?;
     Ok(DocPurgeDisposition::Purged)
-}
-
-/// A folder that the server says is gone or not this user's has no signed place to
-/// check, and that answer is not signed, so nothing is deleted on it.
-fn false_if_out_of_reach(held: Result<bool, SyncError>) -> Result<bool, SyncError> {
-    match held {
-        Err(ref err) if is_already_deleted_container_error(err) || is_forbidden_error(err) => {
-            Ok(false)
-        }
-        held => held,
-    }
 }
 
 /// The requests that one document or folder usually stays below. A new one is not
@@ -369,6 +364,7 @@ where
 {
     let selection = run.selection();
     let root_id = &selection.root_id;
+    let now = Arc::new(run.place_now(storage)?);
     let mut documents_left = Vec::new();
     let mut purged_document_count = 0_usize;
     let mut unlinked_document_count = 0_usize;
@@ -393,6 +389,7 @@ where
                 client,
                 held,
                 run,
+                &now,
                 local_id,
                 &shown,
                 &mut signed_places,
@@ -430,38 +427,20 @@ where
             folders_left.push(folder.clone());
             continue;
         }
-        let Some(was_sent) = run.was_sent_at(storage, client.requests_sent(), folder)? else {
-            continue;
-        };
-        let mut is_deletable = run.is_deletable_at(storage, client.requests_sent(), folder)?;
-        if is_deletable && !signed_places.contains_key(root_id) {
-            let expected = &selection.expected;
-            let root_was_sent = run.was_sent_at(storage, client.requests_sent(), root_id)?;
-            let known = false_if_out_of_reach(expected.root_is_in_signed_trash(
-                exec,
-                storage,
-                client,
-                held,
-                root_was_sent,
-                now_iso,
-            ))?;
-            let _ = signed_places.insert(root_id.clone(), known);
-            if run
-                .was_sent_at(storage, client.requests_sent(), folder)?
-                .is_none()
-            {
-                continue;
-            }
-            is_deletable = run.is_deletable_at(storage, client.requests_sent(), folder)?;
-        }
-        let ancestor = selection.required_ancestor(folder);
-        let deleted = is_deletable
-            && signed_places.get(root_id) != Some(&false)
-            && delete_selected_folder(storage, client, folder, was_sent, ancestor, now_iso)?;
-        if deleted {
-            deleted_container_ids.push(folder.clone());
-        } else {
-            kept_container_ids.push(folder.clone());
+        match delete_folder_in_its_place(
+            exec,
+            storage,
+            client,
+            held,
+            run,
+            &now,
+            folder,
+            &mut signed_places,
+            now_iso,
+        )? {
+            Some(true) => deleted_container_ids.push(folder.clone()),
+            Some(false) => kept_container_ids.push(folder.clone()),
+            None => {}
         }
     }
 
