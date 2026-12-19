@@ -255,11 +255,11 @@ These are baselines, not claimed optimizations or outage/retry limits.
 
 ## Checks for stale keys
 
-After somebody removes a device, their other installs
-[look for groups](../developer/client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
-in the personal organization that are still wrapped to the old key. An install
-whose user never got a new key sends nothing, so the restarts above include none
-of this. Any other install looks once per start. If it finds nothing, that costs
+After somebody removes a device, an install that knows of their new key
+[looks for groups](../developer/client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
+in the personal organization that are still wrapped to the old one, once per
+start. An install that knows of none sends nothing, so the restarts above
+include none of this. A look that finds nothing costs
 two reads: the user's own `GET /auth/device-states/:userId`, and
 `GET /principals/organization/:organizationId/policy`. The groups come from
 local state as long as that policy names the versions held there.

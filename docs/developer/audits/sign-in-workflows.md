@@ -120,11 +120,19 @@ wrote itself.
 
 ### 1. Removed devices keep their access
 
-**Half closed.** The SDK finishes the rotation of the personal organization
-again, after a restart and on the user's other installs too
+**Half closed.** If the rotation of the personal organization fails, the install
+that removed the device finishes it, after a restart too, and so does any other
+install once it signs in with its root keys
 ([when it runs](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)).
-Two cases are still open, and both need a change in the engine's rotation:
+These cases are still open, and each needs a change in the engine:
 
+- **The user's other installs do not hear of the new key** if they were paired or
+  recovered, or restart with a stored session. Only `enrollDevice` refreshes the
+  stored keys, and it needs root keys. Nothing they receive says that the keys
+  changed, so they do not look.
+- **A removal whose answer was lost** leaves the marker ahead of the stored keys
+  on the install that sent it. `flushPersonalOrgRotation` then does nothing until
+  a sign-in with root keys brings the new key.
 - **Shared organizations never rotate.** Nothing starts it. Starting it showed
   that an administrator cannot rotate what another one has signed, and that a
   failed read counts as nothing to do.

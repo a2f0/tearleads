@@ -55,18 +55,22 @@ it in `CryptoSessionProvider`, and the
 
 It looks for stale groups on every acknowledged connection, and after a removal
 on this install whose rotation failed. A check reads local state first. It sends
-nothing when the user has never been given a new key, or when this host has
-already checked the groups against the newest one. Otherwise the engine reads
-the groups again and rotates those that are still wrapped to an old key.
+nothing when this install knows of no new key, or when this host has already
+checked the groups against the newest one. Otherwise the engine reads the groups
+again and rotates those that are still wrapped to an old key.
+
+An install knows of a new key if it removed the device itself, or if it has
+signed in with its root keys since. Others do not look yet, and the
+[sign-in audit](../audits/sign-in-workflows.md#1-removed-devices-keep-their-access)
+lists them.
 
 A check waits until sync is quiet, for at most 10 seconds, and checks are at
 least 30 seconds apart. A failed one stays due; its retries start at 30 seconds
 and grow to 30 minutes. What a check costs is in the
 [request budgets](../../sync/request-budgets.md#checks-for-stale-keys).
 
-Nothing does this for shared organizations yet. The
-[sign-in audit](../audits/sign-in-workflows.md#1-removed-devices-keep-their-access)
-says why.
+Nothing does this for shared organizations yet, for the reasons in the same
+audit.
 
 ## Request scope
 

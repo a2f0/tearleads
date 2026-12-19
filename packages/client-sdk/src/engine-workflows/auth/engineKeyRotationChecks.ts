@@ -34,7 +34,7 @@ async function readOwnKeyEpochCount(
 
 /**
  * Returns the function that runs one check. It reads local state first, and
- * sends nothing if the user was never given a new key, or if this host has
+ * sends nothing if this install knows of no new key, or if this host has
  * checked the groups against the newest one already. The engine does the rest:
  * it reads the groups again and rotates those still wrapped to an old key.
  */
