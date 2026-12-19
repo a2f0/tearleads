@@ -24,7 +24,7 @@ The app subscribes rather than orchestrating network:
   `reconciler.reconcileRootContainersNow()`, each with a signal. Rebuild Sync
   State, a toolbar action while the Sync Lanes view is open (so both the
   windowed and the routed shell offer it), runs `reconciler.reconcileNow()`:
-  a Refresh, then a sync of every document the device holds, a repair rather
+  a Refresh, then a sync of every document the device lists, a repair rather
   than a routine action. The Refresh button's context menu (or a long press)
   offers Cancel Refresh while one runs; cancelling withdraws Explorer from the shared
   refresh. In the Sync Lanes view the panel's own Refresh keeps the toolbar,

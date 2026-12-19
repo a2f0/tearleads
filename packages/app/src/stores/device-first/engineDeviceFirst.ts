@@ -328,8 +328,13 @@ async function runAwaitedEngineRefresh(
 const HELD_DOCUMENT_PAGE_SIZE = 1_000;
 
 /**
- * What Rebuild Sync State adds to Refresh: syncs every document this device
- * holds, so it also finds an update that no listing reported.
+ * What Rebuild Sync State adds to Refresh: asks to sync every document this
+ * device lists, so it also finds an update that no listing reported. That
+ * leaves out organization profiles and the documents that name folders, which
+ * only a listing has read. Like Refresh, it does not wait for the answers.
+ *
+ * A document changed between two pages moves to the front, so it can repeat
+ * another one but hide none.
  */
 async function revalidateEngineHeldDocuments(
   client: EngineClient,

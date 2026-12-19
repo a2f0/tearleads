@@ -52,6 +52,7 @@ interface Sweeps {
 async function openSweeps(
   listingConfirmed: boolean,
   documents: readonly HeldDocument[] = [],
+  onCommand: (command: EngineClientCommand) => void = () => undefined,
 ): Promise<Sweeps> {
   const client: EngineClient = await openEngineClientForTest({
     allowLocalSeeding: true,
@@ -108,6 +109,7 @@ async function openSweeps(
     if (!command.method.startsWith("sync")) return local(command);
     if (command.method === "syncStatus") return status();
     commands.push(command);
+    onCommand(command);
     if (command.method === "syncRefreshRootLane" && listingConfirmed) {
       generation += 1;
     }
@@ -149,7 +151,7 @@ test("Refresh lists the folders once, and the documents of each folder the serve
   expect(byFolder(rest)).toEqual([...listsDocuments]);
 });
 
-test("Rebuild Sync State does what Refresh does, then syncs every document the device holds", async () => {
+test("Rebuild Sync State does what Refresh does, then syncs every document the device lists", async () => {
   // More than the engine answers with at once.
   const held = Array.from({ length: 1_001 }, (_, index) => heldNote(index));
   const { commands, reconciler } = await openSweeps(true, [
@@ -171,9 +173,16 @@ test("Rebuild Sync State does what Refresh does, then syncs every document the d
 });
 
 test("a cancelled Rebuild syncs no more documents", async () => {
-  const { commands, reconciler } = await openSweeps(true, [heldNote(0)]);
-  await reconciler.reconcileNow({ signal: AbortSignal.abort() });
-  expect(commands()).toEqual([]);
+  const cancel = new AbortController();
+  const held = [heldNote(0), heldNote(1), heldNote(2)];
+  const { commands, reconciler } = await openSweeps(true, held, (command) => {
+    if (command.method === "syncRequestDocumentSync") cancel.abort();
+  });
+  await reconciler.reconcileNow({ signal: cancel.signal });
+  const synced = commands().filter(
+    ({ method }) => method === "syncRequestDocumentSync",
+  );
+  expect(synced).toHaveLength(1);
 });
 
 test("opening Explorer lists the folders, and no documents", async () => {

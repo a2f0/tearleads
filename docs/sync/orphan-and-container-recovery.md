@@ -123,7 +123,7 @@ move, link, and target rows and asserts the container has not been rehydrated
 inside an immediate serialized transaction, refusing the discard if concurrent
 work or rehydration occurred. Rebuild Sync State (a toolbar action while
 Explorer's Sync Lanes view is open) runs Explorer's Refresh and then syncs every
-document the device holds. Refresh alone runs a reconnect's catch-up, and reads
+document the device lists. Refresh alone runs a reconnect's catch-up, and reads
 only the documents that its listings owe.
 
 ## Deletion resurrect races and orphan cleanup

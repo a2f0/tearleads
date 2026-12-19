@@ -196,7 +196,7 @@ function renderRefreshLifecyclePane() {
   };
 }
 
-test("Refresh on a settled pane costs one tree crawl; Rebuild lists and revalidates everything", async () => {
+test("Refresh on a settled pane reads no document; Rebuild reads every one it lists", async () => {
   useTestApiAppHandlers();
   const fixture = renderRefreshLifecyclePane();
   await seedLifecycleTree(fixture.pane);
@@ -262,7 +262,9 @@ test("Refresh on a settled pane costs one tree crawl; Rebuild lists and revalida
     const engine = fixture.engineClient();
     invariant(engine, "Expected Rust engine client");
     const held = await listEngineAllDocuments(engine);
-    expect(held.length).toBeGreaterThanOrEqual(2);
+    expect(held.map(({ title }) => title)).toEqual(
+      expect.arrayContaining(["Note in Canary A", "Note in Canary B"]),
+    );
     const pull = requests.find((request) =>
       request.url.endsWith("/documents/pulls/query"),
     );
