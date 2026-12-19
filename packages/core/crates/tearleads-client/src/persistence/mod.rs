@@ -8,6 +8,7 @@ pub mod availability;
 pub mod calendar;
 /// Local SQLite schema migration ledger validation and state classification.
 pub mod migrations;
+mod nfd;
 /// Document search projection text normalization and secret-field filtering.
 pub mod projections;
 /// FTS5 hybrid query parsing and NFD diacritic folding.
