@@ -2,7 +2,8 @@
 //! views render and on the requests each device sends.
 //!
 //! Every budget names the exact requests the engine needs. The app's own views
-//! add to them: Explorer, for one, asks for a listing when it opens.
+//! can add to them: Explorer asks for a listing when it opens, though an open
+//! one adds nothing when its data changes.
 
 use tearleads_proto::engine::v1 as pb;
 
@@ -226,9 +227,9 @@ fn folder_changes_missed_while_offline_are_recovered() -> Result<(), SimError> {
     )?;
     assert_eq!(app.folder_names(PHONE), ["Home", "Plans"]);
     let shown = app.explorer_revision(PHONE);
-    app.expect_requests(
+    app.expect_phone_reads(
         "reconnect after the rename",
-        &[(PHONE, and_finds_one(settled_reconnect(), FOLDER_PROJECTION))],
+        and_finds_one(settled_reconnect(), FOLDER_PROJECTION),
         |app| app.device(PHONE).go_online(),
     )?;
     assert_eq!(app.folder_names(PHONE), ["Home", "Projects"]);
@@ -237,9 +238,10 @@ fn folder_changes_missed_while_offline_are_recovered() -> Result<(), SimError> {
 
     app.device(PHONE).go_offline()?;
     app.world.add_folder("Archive")?;
-    app.expect_requests(
+    assert_eq!(app.folder_names(PHONE), ["Home", "Projects"]);
+    app.expect_phone_reads(
         "reconnect after a peer added a folder",
-        &[(PHONE, and_finds_one(settled_reconnect(), FOLDER_PROJECTION))],
+        and_finds_one(settled_reconnect(), FOLDER_PROJECTION),
         |app| app.device(PHONE).go_online(),
     )?;
     assert_eq!(app.folder_names(PHONE), ["Archive", "Home", "Projects"]);
@@ -330,6 +332,31 @@ fn an_idle_device_lists_folders_once() -> Result<(), SimError> {
         &[(PHONE, RequestBudget::none().exactly(FOLDER_LISTING, 1))],
         |app| app.device(PHONE).sync_now(),
     )?;
+    app.expect_healthy(PHONE);
+    Ok(())
+}
+
+#[test]
+fn a_reconnect_lists_the_folder_of_an_own_edit_once() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0007)?;
+    let note = app.note.clone();
+    app.device(PHONE).write_text(&note, "Market\nmilk")?;
+    app.world.settle()?;
+    assert_eq!(app.queued_updates(PHONE, &note), 0);
+
+    app.expect_silent_phone("disconnect", |app| app.device(PHONE).go_offline())?;
+    // The edit moved its folder, and the listing names an update the phone
+    // wrote itself, so no note is read.
+    app.expect_phone_reads(
+        "reconnect after an edit",
+        settled_reconnect().exactly(DOCUMENT_LISTING, 1),
+        |app| app.device(PHONE).go_online(),
+    )?;
+    app.expect_phone_reads("reconnect again", settled_reconnect(), |app| {
+        app.device(PHONE).go_offline()?;
+        app.device(PHONE).go_online()
+    })?;
+    assert_eq!(app.titles(PHONE), ["Books", "Market"]);
     app.expect_healthy(PHONE);
     Ok(())
 }

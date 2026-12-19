@@ -1,9 +1,13 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import type { EngineClient } from "@tearleads/client-sdk";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect } from "react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+import {
+  expectOnlyLocalReads,
+  storePeerFolder,
+} from "../../../../test/helpers/openExplorerReads";
 import {
   cleanupPaneTestEnvironment,
   createExplorerChildContainer,
@@ -32,6 +36,8 @@ function EngineProbe({
 // `tearleads-sim`'s `app_scenario_tests.rs`, which also checks that the
 // explorer slice moves. This is the app's half: Explorer stays open and nobody
 // touches it, and it shows what the engine now holds instead of what it held.
+// It reads that from the engine alone: the request budgets of those scenarios
+// do not see what a view asks the engine to send.
 test(
   "an open Explorer shows changes the engine makes beneath it",
   async () => {
@@ -56,10 +62,14 @@ test(
     );
     invariant(folder?.parentId, "Expected the new folder under the root.");
     const containerId = folder.id;
+    using dispatch = spyOn(client, "dispatch");
 
-    await client.dispatch({
-      method: "createChildContainer",
-      params: { name: "Created by a peer", parentId: folder.parentId },
+    // This pane never reached a server and so has no organization: the folder
+    // brings one.
+    await storePeerFolder(client, {
+      displayName: "Created by a peer",
+      organizationId: crypto.randomUUID(),
+      parentId: folder.parentId,
     });
     await waitFor(() =>
       expect(
@@ -97,6 +107,12 @@ test(
     );
     expect(() => getExplorerContainerItem(explorer, "Canary A")).toThrow();
     expect(titles()).toEqual(["Edited while away"]);
+    await expectOnlyLocalReads(dispatch, [
+      "upsertContainer",
+      "saveDocument",
+      "saveDocument",
+      "renameContainer",
+    ]);
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );

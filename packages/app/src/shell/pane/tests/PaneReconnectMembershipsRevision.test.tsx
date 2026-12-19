@@ -1,6 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import { waitFor } from "@testing-library/react";
 import invariant from "invariant";
+import { getExplorerSidebarItem } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
 import {
   listProxiedApiRequests,
@@ -9,6 +11,14 @@ import {
 } from "../../../../test/helpers/msw/server";
 import { ensureTestApiApp } from "../../../../test/helpers/msw/testApiApp";
 import {
+  expectOnlyLocalReads,
+  storePeerFolder,
+} from "../../../../test/helpers/openExplorerReads";
+import {
+  expectLifecycleNotes,
+  expectLifecycleReads,
+  expectNoLateLifecycleRequests,
+  listLifecyclePendingWritesCount,
   observeReconnectSweep,
   renderLifecyclePane,
   seedLifecycleTree,
@@ -22,6 +32,7 @@ import {
   cleanupPaneTestEnvironment,
   waitForPaneRuntimeToSettle,
 } from "../../../../test/helpers/paneTestUtils";
+import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
@@ -42,6 +53,99 @@ async function readAppliedMembershipsState(engineClient: EngineClient) {
     memberships: status.status.organizationMemberships ?? [],
     revision: status.status.organizationMembershipsRevision ?? null,
   };
+}
+
+/**
+ * Everything a settled pane sends to disconnect and reconnect when nothing
+ * changed. The engine's share is pinned on the simulator; this also counts
+ * what the app's own views and billing would add.
+ */
+async function measureUnchangedReconnect(
+  pane: HTMLElement,
+  sdk: Tearleads,
+  engineClient: EngineClient,
+): Promise<void> {
+  using sweep = observeReconnectSweep(sdk, engineClient);
+  await measureWorkflowRequests({
+    label: "disconnect without pending work",
+    budget: { total: 0, byRequest: {} },
+    mutations: [],
+    operation: async () => {
+      await setLifecycleNetworkMode(pane, true);
+      await waitForLifecycleDisconnect(sdk, engineClient);
+    },
+  });
+  const requests = await measureWorkflowRequests({
+    label: "reconnect without pending work",
+    budget: {
+      // Measured 3 in every run, with and without CPU load: no ordering adds
+      // a request, so there is no headroom.
+      total: 3,
+      byRequest: {
+        "POST /auth/ws-ticket": 1,
+        // The acknowledgement names the revision of the list this pane
+        // holds, so the unchanged list is applied without a read.
+        "GET /organization-memberships": 0,
+        "GET /organizations/:organizationId/billing": 0,
+        // One crawl per connect, one request per crawl: the crawl that going
+        // online starts gives way to the acknowledgement's.
+        "POST /containers/parent-lanes/query": 1,
+        // Owed once for the folders this pane wrote to.
+        "POST /containers/documents/query": 1,
+        "GET /principals/organization/:organizationId/policy": 0,
+        "GET /principals/group/:groupId/policy": 0,
+        "GET /principals/history": 0,
+        "POST /containers/writer-projections/query": 0,
+        // Each listed head is one this device's creates authored and cached.
+        "POST /documents/writer-projections/query": 0,
+        // Unchanged documents, the self contact included, are not synced.
+        "POST /documents/:documentId/sync": 0,
+      },
+    },
+    mutations: [],
+    operation: async () => {
+      await setLifecycleNetworkMode(pane, false);
+      await waitForLifecycleConnection(sdk, 2, engineClient);
+      await sweep.wait();
+      await waitForLifecycleTreeCrawl(sdk, engineClient);
+      expect(await listLifecyclePendingWritesCount(sdk, engineClient)).toBe(0);
+    },
+  });
+  expectLifecycleReads(requests);
+  await expectNoLateLifecycleRequests();
+}
+
+/**
+ * What an open, connected Explorer sends when sync stores a peer's folder:
+ * nothing. The simulator budgets how the engine finds the folder.
+ */
+async function expectPeerFolderCostsNoRequest(
+  pane: HTMLElement,
+  engineClient: EngineClient,
+  organizationId: string,
+): Promise<void> {
+  const { state } = await engineClient.refreshSlice("explorer");
+  const parentId = state?.containers.find(
+    ({ displayName }) => displayName === "Canary A",
+  )?.parentId;
+  invariant(parentId, "Expected Canary A under the root");
+  const start = listProxiedApiRequests().length;
+  using dispatch = spyOn(engineClient, "dispatch");
+  const displayName = "Created by a peer";
+  await storePeerFolder(engineClient, {
+    displayName,
+    organizationId,
+    parentId,
+  });
+  await waitFor(() =>
+    expect(getExplorerSidebarItem(pane, displayName)).toBeTruthy(),
+  );
+  await expectOnlyLocalReads(dispatch, ["upsertContainer"]);
+  expect(
+    listProxiedApiRequests()
+      .slice(start)
+      .map((request) => requestPath(request.url)),
+  ).toEqual([]);
 }
 
 /** One disconnect and acknowledged reconnect; returns the list reads it made. */
@@ -90,7 +194,7 @@ async function pauseOnAnotherDevice(
   expect(response.status).toBe(200);
 }
 
-test("a reconnect reads the membership list only when it changed while disconnected", async () => {
+test("a settled pane reconnects with three requests, reads the membership list only when it changed, and nothing for a peer's folder", async () => {
   useTestApiAppHandlers();
   const fixture = renderLifecyclePane();
   await seedLifecycleTree(fixture.pane);
@@ -111,7 +215,8 @@ test("a reconnect reads the membership list only when it changed while disconnec
   });
 
   // Unchanged: the acknowledgement names the held list, so no HTTP read runs.
-  expect(await reconnect(fixture.pane, sdk, engineClient, 2)).toBe(0);
+  expect(await listLifecyclePendingWritesCount(sdk, engineClient)).toBe(0);
+  await measureUnchangedReconnect(fixture.pane, sdk, engineClient);
   const unchangedState = await readAppliedMembershipsState(engineClient);
   expect(unchangedState.revision).toBe(initial);
   expect(unchangedState.memberships[0]?.syncPaused).toBe(false);
@@ -151,5 +256,12 @@ test("a reconnect reads the membership list only when it changed while disconnec
     syncPaused: false,
   });
 
+  await expectLifecycleNotes(fixture.pane);
+  await expectPeerFolderCostsNoRequest(
+    fixture.pane,
+    engineClient,
+    organizationId,
+  );
   await unmountLifecyclePane(fixture);
+  await expectNoLateLifecycleRequests();
 }, 120_000);

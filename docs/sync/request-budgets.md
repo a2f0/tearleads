@@ -82,7 +82,7 @@ unless noted.
 | [`DualPaneProvider.activePeerRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.activePeerRequestVolume.test.tsx) | An active peer reconciles an ungranted custom-group change | Exactly 4 | One read-model read, two organization-policy reads and one group-policy read; no container or document request and no Admins-policy read |
 | [`DeviceFirstOfflineRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DeviceFirstOfflineRequestVolume.test.tsx) | Offline folder create, cached note edit, and move to Trash | 0 each | After reconnect the queued create, link and unlink commit |
 | [`PaneRestartRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx) | Restart on the existing local database, server unchanged: the first restart after local creates / a later one / the first after a local edit | 8 / 6 / 7 | Two user folders; fresh SDK and SQLite worker; no replayed writes; the interest acknowledgement arrives 300 ms after the declaration, and no document listing or sync is sent before it; each ceiling includes one listing that a restart sends only when Explorer opens ahead of the probe, and the restart costs one less (7 / 5 / 6) when Explorer opens after the probe settles; no unchanged document (including the self contact) is synced; the later restart costs at most 6 with two notes, with eight notes, and with eight folders; a root refresh requested before the tree crawl answers adds one tree request and leaves the probe as the one document listing (6); the probe lists heads only, and the later restart's bytes are pinned: measured 1,980 request and 4,887 response bytes with two notes (ceilings 2,363 and 5,902), 5,949 response bytes with eight (8,884), and 3,269 and 8,144 with eight folders (3,652 and 9,159), where each ceiling adds the one request the count allows beyond the measured five, a second one-lane listing in full rows, and full rows measure 2,505, 5,283 and 5,217 response bytes more; read-path policy warmers and locally held history eliminate policy and history reads across all restart cases |
-| [`PaneReconnectRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx) | Reconnect without pending work / after one peer folder create | 3 / 6 | Measured exactly, with no headroom; disconnect costs zero; one WebSocket ticket, no memberships read (the acknowledgement names the revision of the list the pane holds), one tree crawl (two when discovering a new folder's child lane) and one batched document listing each; batched container+metadata projection query (`includeMetadataDocument: true`) saves a separate document projection read; zero policy or history reads; no write-bearing syncs |
+| [`PaneReconnectMembershipsRevision.test.tsx`](../../packages/app/src/shell/pane/tests/PaneReconnectMembershipsRevision.test.tsx) | Reconnect without pending work | 3 | Measured exactly, with no headroom; disconnect costs zero; one WebSocket ticket, no memberships read (the acknowledgement names the revision of the list the pane holds), one tree crawl and one batched document listing; zero policy or history reads; no write-bearing syncs. The simulator pins the engine's share, and a reconnect after a peer's changes ([restart and reconnect](#restart-and-reconnect)) |
 | [`PaneRefreshRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneRefreshRequestVolume.test.tsx) | Explorer Refresh: the first after local creates / settled / after a peer note whose hints were lost; Rebuild Sync State, settled | 2 / 1 / 4; 9 | Measured exactly, with no headroom; a Refresh is one tree crawl, a listing of each lane that moved or is owed, and a read of each document the listing owes; no ticket, policy or history read; the peer case recovers the note on a socket that stayed connected; Rebuild sends one read-only sync for each of the seven registered documents; byte ceilings keep about 15% headroom ([Explorer refresh and rebuild](request-budgets/explorer-refresh.md)) |
 
 [`DualPaneProvider.sidebarReloadBudget.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.sidebarReloadBudget.test.tsx)
@@ -105,19 +105,24 @@ send, is in
 
 ## Restart and reconnect
 
-These fixtures start with one personal organization, two user folders and one
+The pane fixtures start with one personal organization, two user folders and one
 note in each, in addition to its system containers and self contact. Setup and
 all writes finish before measurement. The restart slice mounts a new pane and
-opens Explorer at the root; the reconnect slices keep Explorer mounted at the
+opens Explorer at the root; the reconnect slice keeps Explorer mounted at the
 root. They measure completed HTTP calls, not WebSocket frames or a real socket
 server's CPU: the app uses the suite's MSW interest/acknowledgement transport
 twin and the real proxied test API.
 
-The restart and unchanged reconnect use one pane with the `app` host profile
-and shared runtime policy. The peer-create case uses two panes with the `demo`
-profile, isolated runtimes and peer-sharing features enabled, but no demo
-identity seeding. These are distinct fixtures: the difference between 3 and
-6 is not a measured incremental cost of creating one folder.
+The restart and the unchanged reconnect use one pane with the `app` host profile
+and shared runtime policy. The peer-create case runs on [the
+simulator](./rust-sync-engine-and-simulator.md#the-apps-runtime-on-the-simulator)
+(`folder_changes_missed_while_offline_are_recovered` in
+[`app_scenario_tests.rs`](../../packages/core/crates/tearleads-sim/src/app_scenario_tests.rs)):
+two devices of one user on the app's engine, without its views, start with one
+folder of two notes on a simulated server. An open Explorer adds nothing to that
+budget: when a peer's folder appears in a connected pane, the app asks the
+engine for local reads alone
+([`PaneReconnectMembershipsRevision.test.tsx`](../../packages/app/src/shell/pane/tests/PaneReconnectMembershipsRevision.test.tsx)).
 
 The restart closes the SQLite connection, terminates its worker and disposes
 the SDK before mounting another instance with the persisted identity/session
@@ -127,14 +132,11 @@ test SQLite WASM VFS, not browser OPFS: this covers a pane/runtime restart, not
 an operating-system process restart or browser persistence durability.
 
 Reconnect uses Force Offline then Automatic Network, with no offline intents.
-It waits for a new acknowledged connection generation and the actual
-reconciliation promise started by that acknowledgement; it never calls an
-extra refresh to make the test converge. A network-quiet interval alone can end
-between the sweep's requests. The peer case creates one folder in another pane
-using a distinct session of the same identity and an independent local database
-while the observer is disconnected. The create and peer convergence are outside
-the measured window; every request inside it belongs to the observer, which
-must discover the previously absent folder.
+It waits for a new acknowledged connection generation and the crawl started by
+that acknowledgement; it never calls an extra refresh to make the test
+converge. A network-quiet interval alone can end between the crawl's requests.
+In the peer case another device adds one folder while the observer is
+disconnected, and the observer must discover it.
 
 The counts below are the enforced per-route ceilings, and each is the highest
 count measured for its route. A reconnect has one ordering, so its columns
@@ -142,16 +144,17 @@ have no headroom. A restart has two. Usually Explorer opens after the initial
 probe has listed its lane. When Explorer opens first, its lane is listed on
 its own and the probe lists the rest: the first restart then sends 3 listings
 instead of 2, and a settled restart 2 instead of 1. That extra listing is the
-last request each restart ceiling allows. The ceilings are upper bounds, not
-equality assertions: a reduction passes and should be remeasured and
-documented when an optimization changes the baseline.
+last request each restart ceiling allows. The ceilings of the panes are upper
+bounds, not equality assertions: a reduction passes and should be remeasured and
+documented when an optimization changes the baseline. The simulator's counts are
+exact, so a reduction fails there until the budget is lowered.
 
-| Method and route | First restart | Settled restart | Reconnect unchanged | Reconnect after peer create |
+| Method and route | First restart | Settled restart | Reconnect unchanged | Reconnect after peer create (simulator) |
 | --- | ---: | ---: | ---: | ---: |
 | `POST /auth/ws-ticket` | 1 | 1 | 1 | 1 |
 | `GET /organization-memberships` | 1 | 1 | 0 | 0 |
 | `GET /organizations/:organizationId/billing` | 1 | 1 | 0 | 0 |
-| `POST /containers/parent-lanes/query` | 1 | 1 | 1 | 2 |
+| `POST /containers/parent-lanes/query` | 1 | 1 | 1 | 1 |
 | `POST /containers/documents/query` | 3 | 2 | 1 | 1 |
 | `GET /principals/organization/:organizationId/policy` | 0 | 0 | 0 | 0 |
 | `GET /principals/group/:groupId/policy` | 0 | 0 | 0 | 0 |
@@ -159,7 +162,7 @@ documented when an optimization changes the baseline.
 | `POST /containers/writer-projections/query` | 1 | 0 | 0 | 1 |
 | `POST /documents/writer-projections/query` | 0 | 0 | 0 | 0 |
 | `POST /documents/:documentId/sync` (all read-only) | 0 | 0 | 0 | 1 |
-| **Total** | **8** | **6** | **3** | **6** |
+| **Total** | **8** | **6** | **3** | **5** |
 
 A reconnect reads the membership list only when it changed. The pane keeps
 the list it last applied under the `revision` the read returned, names that
@@ -175,14 +178,16 @@ covers the other case: a choice made on another device while the pane was
 disconnected, whose hint the pane never received, costs the reconnect its one
 read.
 
-No note or unchanged self contact is synced in any column. A listing
-[covers each document](./document-listing-coverage.md): its row carries the
-document's update count, and a document whose count the device's cursor covers
-owes no read. Only the peer case sends a sync: one read of the metadata
-document of the folder the peer created, after resolving that folder's
-container and metadata writer projections in one
-`POST /containers/writer-projections/query`. The first restart's container
-projection is the Contacts container's.
+No note or unchanged self contact is synced in any column. A listing [covers
+each document](./document-listing-coverage.md): its row carries the document's
+update count, and a document whose count the device's cursor covers owes no
+read. Only the peer case sends a sync: one read of the metadata document of the
+folder the peer created, after resolving that folder's container and metadata
+writer projections in one `POST /containers/writer-projections/query`. That
+folder is empty: one with subfolders costs another tree request, which lists
+them. The simulator answers in the API's place there, so the API's own tests pin
+the rows it serves. The first restart's container projection is the Contacts
+container's.
 
 The initial probe, the one listing every restart makes from no watermark,
 asks for [heads only](./document-listing-coverage.md): about 180 response
@@ -192,38 +197,37 @@ responses total 4,887 bytes with two notes and 5,949 with eight (2,505 and
 reconnects list from their watermarks and apply the rows they are served, so
 they keep full rows and their bytes are unchanged.
 
-The first restart is the first launch after the notes were created. Their
-lanes list the rows those creates published, and no listed row's head is read
-back: each is the head its create authored, which the create saved to the
-discovery head cache once the server's acknowledgement matched it, as
-provisioning does for the documents it seeds. The reconnects list those rows
-too and read none of their heads; the peer case reads one head, of a document
-the peer created. The settled restart is every launch after that: the tree
-crawl is served no folder's row, so the catch-up after the acknowledgement
-lists no document lane at all, and the cost is the same with two
-notes and with eight, which the canary runs at both sizes. Nothing lists before
-the acknowledgement, which the canary delays by 300 ms as a hub's round trip
-would: the known lanes a regain queues wait for the connect attempt in flight,
-and so do the startup probes of the documents the restart opens, and the
+The first restart is the first launch after the notes were created. Their lanes
+list the rows those creates published, and no listed row's head is read back:
+each is the head its create authored, which the create saved to the discovery
+head cache once the server's acknowledgement matched it, as provisioning does
+for the documents it seeds. The unchanged reconnect lists those rows too and
+reads none of their heads; the peer case lists the new folder and reads one
+head, of the document that holds its name. The settled restart is every launch
+after the first: the tree crawl is served no folder's row, so the catch-up after
+the acknowledgement lists no document lane at all, and the cost is the same with
+two notes and with eight, which the canary runs at both sizes. Nothing lists
+before the acknowledgement, which the canary delays by 300 ms as a hub's round
+trip would: the known lanes a regain queues wait for the connect attempt in
+flight, and so do the startup probes of the documents the restart opens, and the
 acknowledgement's catch-up then covers both. The socket's attempt stays pending
 while its declaration waits for the local tree to load, bounded by the 15-second
 acknowledgement deadline. Up to two listing requests cover the lane Explorer
 opens (if it opens ahead of the probe) and one unwatermarked batch for the
 initial document probe, which reads up to 32 lanes per request. The two
-orderings cost nearly the same bytes, because the lane Explorer lists leaves
-the probe's batch: the settled restart with eight notes sent 816 request and
-3,517 response bytes in one listing, and 813 and 3,521 in two. A settled
-restart sends no sync. Before
-they waited, queued lanes and startup probes ran ahead of the catch-up, and
-with the acknowledgement 300 ms late a settled restart cost 14 to 16 requests.
-A third size, eight folders of one note each, costs no more: the tree crawl
-lists the root lane and each known folder's child lane, up to 32 parent lanes
-per request, so it is one request here too. The root lane's second listing, for
-membership, takes one of the 32, so a tree of 31 folders or more needs a second
-request. The first restart after a local edit is served the edited note's
-folder, whose lane the catch-up then lists: one more listing than a settled
-restart; the note is not synced and its head is not read, because the device's
-own accepted update is behind its cursor.
+orderings cost nearly the same bytes, because the lane Explorer lists leaves the
+probe's batch: the settled restart with eight notes sent 816 request and 3,517
+response bytes in one listing, and 813 and 3,521 in two. A settled restart sends
+no sync. Before they waited, queued lanes and startup probes ran ahead of the
+catch-up, and with the acknowledgement 300 ms late a settled restart cost 14 to
+16 requests. A third size, eight folders of one note each, costs no more: the
+tree crawl lists the root lane and each known folder's child lane, up to 32
+parent lanes per request, so it is one request here too. The root lane's second
+listing, for membership, takes one of the 32, so a tree of 31 folders or more
+needs a second request. The first restart after a local edit is served the
+edited note's folder, whose lane the catch-up then lists: one more listing than
+a settled restart; the note is not synced and its head is not read, because the
+device's own accepted update is behind its cursor.
 
 A connect costs one tree crawl. Going online starts a crawl, and so does the
 interest acknowledgement that follows, which must list after the

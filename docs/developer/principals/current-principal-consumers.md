@@ -202,20 +202,22 @@ no read
 caps a persisted-database pane restart in three cases: the first restart
 after local creates, a settled restart (also when a root refresh arrives
 before the tree crawl answers), and the first restart after a local edit.
-[`PaneReconnectRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx)
-caps an unchanged reconnect and the discovery of one peer-created folder.
+[`PaneReconnectMembershipsRevision.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneReconnectMembershipsRevision.test.tsx)
+caps an unchanged reconnect, and the simulator's
+[`app_scenario_tests.rs`](../../../packages/core/crates/tearleads-sim/src/app_scenario_tests.rs)
+the discovery of one peer-created folder.
 Every one of these cases pins organization-policy, group-policy and public
 history reads at zero. Each reconnect makes one WebSocket ticket request and
 no memberships read, since the acknowledgement names the revision of the list
-the pane holds. The ceilings are upper bounds, not required minimum
-counts; they and the per-route table are in
+the pane holds. The ceilings of the panes are upper bounds, not required
+minimum counts, and the simulator's counts are exact; they and the per-route
+table are in
 [restart and reconnect](../../sync/request-budgets.md#restart-and-reconnect),
-with the persistence boundary. All three fixtures contain two user folders and
-two notes and exclude pending mutations. Only the reconnect slices await the
-real acknowledged reconnect sweep; restart uses the initial connection and
-checks for late requests after network quiet. The unchanged and peer-create
-reconnects use different host profiles, so their totals are not an incremental
-cost comparison.
+with the persistence boundary. The two pane fixtures contain two user folders
+and two notes and exclude pending mutations. The reconnect awaits the crawl of
+the real acknowledgement; restart uses the initial connection and checks for
+late requests after network quiet. The peer-create reconnect runs on a fixture
+of its own, so the totals are not an incremental cost comparison.
 
 [`GroupMutationRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx)
 caps creating the first group and a later one, adding a peer to each, and
