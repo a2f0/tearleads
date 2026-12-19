@@ -29,6 +29,8 @@ pub mod containers_wire;
 #[cfg(test)]
 mod content_key_authority_tests;
 #[cfg(test)]
+mod content_key_rotation_tests;
+#[cfg(test)]
 mod content_key_signer_device;
 #[cfg(test)]
 mod content_key_signer_fixture;

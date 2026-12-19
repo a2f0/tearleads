@@ -127,15 +127,15 @@ pub(super) fn verify_content_key_bundle_authority(
 
     let opened = opening_folders(&opening, document, evidence.organization_id, &entries)?;
     assert_container_heads_descend_from_floors(&opened, &entries, &floors)?;
-    assert_targets_match(key_targets(bundle)?, &opened, &entries)?;
+    assert_targets_match(key_targets(bundle)?, &opened, &evidence.documents, &entries)?;
 
-    let signer = req_str(signed, "signerUserId", "signedBundle")?;
+    let author = req_str(signed, "signerUserId", "signedBundle")?;
     for path in &reconstruct_cited_container_paths(&authorizing, &entries, &floors)? {
         let is_opening = path
             .last()
             .and_then(|leaf| leaf.get("manifestHash")?.as_str())
             .is_some_and(|hash| opening.contains(&hash));
-        if is_opening && container_path_allows_write(path, signer, group_policies)? {
+        if is_opening && container_path_allows_write(path, author, group_policies)? {
             return Ok(());
         }
     }
@@ -184,7 +184,7 @@ fn opening_folders<'a>(
 ) -> Result<StringMap<&'a Value>, SyncError> {
     let mut opened = StringMap::new();
     for hash in opening {
-        let entry = entries.get(*hash).copied().ok_or_else(|| {
+        let entry = entries.get(hash).copied().ok_or_else(|| {
             refusal(
                 KeyingVerificationCode::MissingDependency,
                 format!("cites unverified opening container manifest {hash}"),
@@ -221,11 +221,13 @@ fn opening_folders<'a>(
     Ok(opened)
 }
 
-/// Every opening folder has one target, wrapped to the folder key of its opening
-/// state, at that state or a later one with the same key.
+/// Every opening folder has one target, and every target is wrapped to the
+/// folder key that the document's writers signed for, at the signed state of the
+/// folder or a later one with the same key.
 fn assert_targets_match(
     targets: &[Value],
     opened: &StringMap<&Value>,
+    documents: &StringMap<&Value>,
     entries: &StringMap<&Value>,
 ) -> Result<(), SyncError> {
     let mut by_folder: BTreeMap<&str, &Value> = BTreeMap::new();
@@ -238,38 +240,69 @@ fn assert_targets_match(
             ));
         }
     }
-    for (folder, opening) in opened {
+    if let Some(folder) = opened
+        .keys()
+        .find(|it| !by_folder.contains_key(it.as_str()))
+    {
+        return Err(refusal(
+            KeyingVerificationCode::ObjectMismatch,
+            format!("target for container {folder} is missing"),
+        ));
+    }
+    for (folder, target) in by_folder {
         let mismatch = |what: &str| {
             refusal(
                 KeyingVerificationCode::ObjectMismatch,
                 format!("target for container {folder} {what}"),
             )
         };
-        let target = by_folder
-            .get(folder.as_str())
-            .ok_or_else(|| mismatch("is missing"))?;
-        let key = state_str(opening, "containerKeyEpochId")?;
+        let signed = opened
+            .get(folder)
+            .copied()
+            .or_else(|| linked_state(folder, documents, entries))
+            .ok_or_else(|| mismatch("is not for a linked container"))?;
+        let key = state_str(signed, "containerKeyEpochId")?;
         if req_str(target, "containerKeyEpochId", "contentKeyBundle target")? != key {
-            return Err(mismatch("has another key than its signed opening manifest"));
+            return Err(mismatch("has another key than its signed manifest"));
         }
         let hash = req_str(target, "containerManifestHash", "contentKeyBundle target")?;
         let served = entries
             .get(hash)
             .copied()
             .ok_or_else(|| mismatch("cites an unverified manifest"))?;
-        if state_str(served, "containerId")? != folder.as_str()
+        if state_str(served, "containerId")? != folder
             || state_str(served, "containerKeyEpochId")? != key
         {
-            return Err(mismatch("does not match its signed opening manifest"));
+            return Err(mismatch("does not match its signed manifest"));
         }
-        if !descends_from(entries, served, opening) {
+        if !descends_from(entries, served, signed) {
             return Err(refusal(
                 KeyingVerificationCode::Rollback,
-                format!("target for container {folder} does not descend from its opening manifest"),
+                format!("target for container {folder} does not descend from its signed manifest"),
             ));
         }
     }
     Ok(())
+}
+
+/// The state that `folder` had when the document was last linked to it. A key
+/// is carried to a folder that is linked later, with no new signature on it.
+fn linked_state<'a>(
+    folder: &str,
+    documents: &StringMap<&Value>,
+    entries: &StringMap<&'a Value>,
+) -> Option<&'a Value> {
+    let link = documents
+        .values()
+        .filter_map(|manifest| {
+            let body = manifest.pointer("/event/body")?;
+            let is_link = body.get("eventType")?.as_str()? == "document.link"
+                && body.get("containerId")?.as_str()? == folder;
+            is_link.then_some((manifest.pointer("/state/epoch")?.as_u64()?, body))
+        })
+        .max_by_key(|(epoch, _)| *epoch)?;
+    let hash = link.1.get("containerManifestHash")?.as_str()?;
+    entries.get(hash).copied()
 }
 
 fn state_str<'a>(entry: &'a Value, field: &str) -> Result<&'a str, SyncError> {

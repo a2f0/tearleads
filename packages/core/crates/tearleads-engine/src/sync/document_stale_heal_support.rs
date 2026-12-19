@@ -96,6 +96,45 @@ pub(super) fn resolve_verified_wrap_targets(
     Ok(out)
 }
 
+/// Whether the targets of `bundle` are the document's linked folders, each at
+/// its verified head.
+pub(super) fn is_wrapped_to_verified_heads(
+    bundle: &Value,
+    doc_projection: &Value,
+) -> Result<bool, SyncError> {
+    let heads = collect_verified_container_heads(doc_projection)?;
+    let linked = doc_projection
+        .pointer("/documentManifest/state/linkedContainerIds")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::protocol("documentManifest missing linkedContainerIds"))?;
+    let targets = bundle
+        .get("targets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing targets"))?;
+    if targets.len() != linked.len() {
+        return Ok(false);
+    }
+    for folder in linked.iter().filter_map(Value::as_str) {
+        let (manifest_hash, key_epoch_id, key_epoch, _) = heads.get(folder).ok_or_else(|| {
+            SyncError::Protocol(format!(
+                "missing verified container head for linked {folder}"
+            ))
+        })?;
+        let wrapped = targets.iter().any(|target| {
+            let says = |field: &str| target.get(field).and_then(Value::as_str);
+            says("containerId") == Some(folder)
+                && says("containerManifestHash") == Some(manifest_hash)
+                && says("containerKeyEpochId") == Some(key_epoch_id)
+                && target.get("containerKeyEpoch").and_then(Value::as_u64)
+                    == Some(u64::from(*key_epoch))
+        });
+        if !wrapped {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn collect_verified_container_heads(doc_projection: &Value) -> Result<VerifiedHeadMap, SyncError> {
     let mut head_by_container: VerifiedHeadMap = StringMap::new();
     if let Some(paths) = doc_projection

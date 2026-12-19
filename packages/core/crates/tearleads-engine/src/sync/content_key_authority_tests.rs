@@ -162,7 +162,7 @@ fn a_key_is_not_wrapped_for_a_state_before_the_one_it_was_signed_at() {
     assert_refusal(
         judge_key(&mut folder, &alice, &[&shared], &[&created], &[&shared]),
         "rollback",
-        "does not descend from its opening manifest",
+        "does not descend from its signed manifest",
     );
 }
 
@@ -174,7 +174,7 @@ fn a_key_is_wrapped_to_the_folder_key_it_was_signed_for() {
     assert_refusal(
         judge_key(&mut folder, &alice, &[&created], &[&current], &[&current]),
         "object_mismatch",
-        "has another key than its signed opening manifest",
+        "has another key than its signed manifest",
     );
 }
 

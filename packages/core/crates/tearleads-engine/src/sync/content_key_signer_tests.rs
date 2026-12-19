@@ -83,7 +83,7 @@ fn an_edit_is_sent_under_the_key_of_the_folders_owner() {
     pass.result.as_ref().unwrap();
     assert!(opens(&pass, 1, &FIRST_KEY));
     assert!(!opens(&pass, 1, &PLANTED_KEY));
-    assert!(incident_codes(&mut device).is_empty());
+    assert_eq!(incident_codes(&mut device), [] as [String; 0]);
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn sync_with_older_key(signer: &UserActor) -> (Device, Pass) {
 fn an_older_key_beside_pulled_edits_needs_a_writers_signature_too() {
     let (mut device, pass) = sync_with_older_key(&Folder::new().alice);
     pass.result.unwrap();
-    assert!(incident_codes(&mut device).is_empty());
+    assert_eq!(incident_codes(&mut device), [] as [String; 0]);
 
     let (mut device, pass) = sync_with_older_key(&made_up_account());
     assert!(pass.result.is_err());
