@@ -6,6 +6,7 @@ import {
   type FakeEngineClientHandle,
 } from "../../../test/helpers/fakeEngineClient";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
   type EngineHostContextValue,
@@ -132,20 +133,20 @@ test("EngineProvider reports unavailable when hostConfig omits createEngineClien
   ).rejects.toThrow("unavailable");
 });
 
-test("EngineProvider wires deleteDatabase, purgeIdentityDatabase (active and unopened), terminateNow, and waitingForAnotherTab", async () => {
+test("EngineProvider wires deleteDatabase, purgeIdentityDatabase (active and unopened), terminateNow, and engineWait", async () => {
   const created = makeFakeClient();
   const unopenedDeletes: Array<{
     readonly dbName: string;
     readonly persistence: string;
     readonly scopeKey: string;
   }> = [];
-  let emitWaiting: ((waiting: boolean) => void) | undefined;
+  let emitWaiting: CreateEngineClientOptions["onEngineWait"];
   let resolveOpen!: (client: EngineClient) => void;
   const { captured, view } = renderEngineHost(
     createHostConfigForTest({
       apiBaseUrl: "http://localhost:3001",
       createEngineClient: (options) => {
-        emitWaiting = options.onWaitingForAnotherTab;
+        emitWaiting = options.onEngineWait;
         return new Promise<EngineClient>((resolve) => {
           resolveOpen = resolve;
         });
@@ -173,16 +174,16 @@ test("EngineProvider wires deleteDatabase, purgeIdentityDatabase (active and uno
   });
 
   act(() => {
-    emitWaiting?.(true);
+    emitWaiting?.("busy");
   });
-  expect(captured.host?.waitingForAnotherTab).toBe(true);
+  expect(captured.host?.engineWait).toBe("busy");
 
   await act(async () => {
     resolveOpen(created.client);
     await openPromise;
   });
   expect(captured.host?.state.status).toBe("ready");
-  expect(captured.host?.waitingForAnotherTab).toBe(false);
+  expect(captured.host?.engineWait).toBeNull();
 
   // Purging a different identity delegates to hostConfig.deleteEngineDatabase without closing active engine.
   await act(async () => {

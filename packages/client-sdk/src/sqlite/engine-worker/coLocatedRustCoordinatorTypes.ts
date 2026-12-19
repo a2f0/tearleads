@@ -1,5 +1,5 @@
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
-import type { CoLocatedRustBroadcastChannel } from "./coLocatedRustCrossTab";
+import type { CoLocatedRustBroadcastChannel } from "./coLocatedRustCrossTabMessages";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import type { EngineHttpMetricEvent } from "./coLocatedRustSyncHttp";
 import type {
@@ -66,6 +66,11 @@ export interface CoLocatedRustLeaderChangeEvent {
 export interface CreateCoLocatedRustEngineCoordinatorOptions {
   readonly openOptions: CoLocatedEngineOpenOptions;
   readonly createWorker: () => CoLocatedRustDedicatedWorker;
+  /**
+   * Names the engine that `createWorker` starts. A tab neither uses nor serves
+   * another one. Without it, every tab counts as having the same engine.
+   */
+  readonly engineId?: string;
   readonly tabId?: string;
   readonly channelName?: string;
   readonly lockName?: string;

@@ -6,7 +6,9 @@
  * Dedicated Worker + OPFS sync access handles (`status: "leader"`). Other tabs
  * forward coarse commands over `BroadcastChannel` (`status: "follower"`) while
  * holding a queued Web Lock request so the browser automatically promotes the
- * next tab if the leader closes or crashes.
+ * next tab if the leader closes or crashes. A tab whose own engine differs from
+ * the leader's keeps that request too, but sends the leader nothing
+ * (`status: "other-engine"`).
  */
 export type EngineWorkerLeaderState =
   | { readonly status: "idle" }
@@ -29,6 +31,12 @@ export type EngineWorkerLeaderState =
       readonly leaderId: string | null;
     }
   | {
+      readonly status: "other-engine";
+      readonly epoch: number;
+      readonly leaderEpoch: number;
+      readonly latestRevision: number;
+    }
+  | {
       readonly status: "failed";
       readonly epoch: number;
       readonly reason: string;
@@ -47,6 +55,7 @@ export type EngineWorkerLeaderEvent =
       readonly leaderEpoch: number;
       readonly latestRevision: number;
     }
+  | { readonly type: "OTHER_ENGINE_ANNOUNCED"; readonly leaderEpoch: number }
   | {
       readonly type: "SNAPSHOT_OBSERVED";
       readonly revision: number;
@@ -54,6 +63,7 @@ export type EngineWorkerLeaderEvent =
     }
   | { readonly type: "DATABASE_DELETED"; readonly leaderEpoch: number }
   | { readonly type: "LEADER_LOST" }
+  | { readonly type: "WORKER_SETTLED"; readonly epoch: number }
   | { readonly type: "WORKER_FAILED"; readonly reason: string }
   | { readonly type: "SCOPE_CONFLICT"; readonly reason: string }
   | { readonly type: "BEGIN_CLOSE" }
@@ -84,6 +94,20 @@ export const INITIAL_ENGINE_WORKER_LEADER_STATE: EngineWorkerLeaderState = {
   status: "idle",
 };
 
+/** A tab that has asked for the leader lock and does not hold it yet. */
+export function isAwaitingLeaderLock(
+  state: EngineWorkerLeaderState,
+): state is Extract<
+  EngineWorkerLeaderState,
+  { readonly status: "electing" | "follower" | "other-engine" }
+> {
+  return (
+    state.status === "electing" ||
+    state.status === "follower" ||
+    state.status === "other-engine"
+  );
+}
+
 function noop(state: EngineWorkerLeaderState): EngineWorkerLeaderTransition {
   return { effects: [], state };
 }
@@ -102,7 +126,7 @@ function onLockAcquired(
       },
     };
   }
-  if (state.status === "follower") {
+  if (state.status === "follower" || state.status === "other-engine") {
     const epoch = Math.max(state.epoch, state.leaderEpoch) + 1;
     return {
       effects: [
@@ -128,7 +152,7 @@ function onLeaderAnnounced(
   state: EngineWorkerLeaderState,
   event: Extract<EngineWorkerLeaderEvent, { type: "LEADER_ANNOUNCED" }>,
 ): EngineWorkerLeaderTransition {
-  if (state.status === "electing") {
+  if (state.status === "electing" || state.status === "other-engine") {
     return {
       effects: [],
       state: {
@@ -179,6 +203,60 @@ function onLeaderAnnounced(
         leaderId: event.leaderId,
         status: "follower",
       },
+    };
+  }
+  return noop(state);
+}
+
+/**
+ * The epochs of two engines do not follow each other: a release before
+ * {@link EngineLobby} does not see ours. So the announcement counts whatever its
+ * epoch is. Should it be an old one that arrives late, the ping brings our
+ * leader's answer, which ends the wait.
+ */
+function onOtherEngineAnnounced(
+  state: EngineWorkerLeaderState,
+  leaderEpoch: number,
+): EngineWorkerLeaderTransition {
+  if (state.status === "electing") {
+    return {
+      effects: [],
+      state: {
+        epoch: state.epoch,
+        latestRevision: 0,
+        leaderEpoch,
+        status: "other-engine",
+      },
+    };
+  }
+  if (state.status === "follower") {
+    return {
+      effects: [
+        {
+          reason: "Another tab took over with a different engine version.",
+          type: "FAIL_FORWARDED_COMMANDS",
+        },
+        { type: "PING_LEADER" },
+      ],
+      state: {
+        epoch: state.epoch,
+        latestRevision: state.latestRevision,
+        leaderEpoch: Math.max(state.leaderEpoch, leaderEpoch),
+        status: "other-engine",
+      },
+    };
+  }
+  if (state.status === "other-engine" && leaderEpoch > state.leaderEpoch) {
+    return { effects: [], state: { ...state, leaderEpoch } };
+  }
+  if (state.status === "failed") {
+    const epoch = Math.max(state.epoch, leaderEpoch) + 1;
+    return {
+      effects: [
+        { type: "CANCEL_RETRY" },
+        { epoch, type: "REQUEST_LEADER_LOCK" },
+      ],
+      state: { epoch, latestRevision: 0, leaderEpoch, status: "other-engine" },
     };
   }
   return noop(state);
@@ -259,8 +337,7 @@ function onClose(state: EngineWorkerLeaderState): EngineWorkerLeaderTransition {
   if (
     state.status === "leader" ||
     state.status === "closing" ||
-    state.status === "electing" ||
-    state.status === "follower"
+    isAwaitingLeaderLock(state)
   ) {
     effects.push(
       { type: "RELEASE_LEADER_LOCK" },
@@ -271,6 +348,35 @@ function onClose(state: EngineWorkerLeaderState): EngineWorkerLeaderTransition {
     );
   }
   return { effects, state: { epoch, status: "closed" } };
+}
+
+function onWorkerFailed(
+  state: EngineWorkerLeaderState,
+  reason: string,
+): EngineWorkerLeaderTransition {
+  if (state.status !== "leader") {
+    return noop(state);
+  }
+  const nextAttempt = state.retryAttempt + 1;
+  return {
+    effects: [
+      { epoch: state.epoch, type: "ANNOUNCE_CLOSING" },
+      { type: "STOP_WORKER" },
+      { type: "RELEASE_LEADER_LOCK" },
+      { reason, type: "FAIL_PENDING_COMMANDS" },
+      {
+        attempt: nextAttempt,
+        epoch: state.epoch,
+        type: "SCHEDULE_RETRY",
+      },
+    ],
+    state: {
+      epoch: state.epoch,
+      reason,
+      retryAttempt: nextAttempt,
+      status: "failed",
+    },
+  };
 }
 
 /** Pure transition function for {@link EngineWorkerLeaderState}. */
@@ -311,6 +417,8 @@ export function transitionEngineWorkerLeader(
       return onLockAcquired(state);
     case "LEADER_ANNOUNCED":
       return onLeaderAnnounced(state, event);
+    case "OTHER_ENGINE_ANNOUNCED":
+      return onOtherEngineAnnounced(state, event.leaderEpoch);
     case "SNAPSHOT_OBSERVED":
       return onSnapshotObserved(
         state,
@@ -331,33 +439,16 @@ export function transitionEngineWorkerLeader(
             state: { ...state, leaderId: null },
           }
         : noop(state);
-    case "WORKER_FAILED": {
-      if (state.status !== "leader") {
-        return noop(state);
-      }
-      const nextAttempt = state.retryAttempt + 1;
-      return {
-        effects: [
-          { epoch: state.epoch, type: "ANNOUNCE_CLOSING" },
-          { type: "STOP_WORKER" },
-          { type: "RELEASE_LEADER_LOCK" },
-          { reason: event.reason, type: "FAIL_PENDING_COMMANDS" },
-          {
-            attempt: nextAttempt,
-            epoch: state.epoch,
-            type: "SCHEDULE_RETRY",
-          },
-        ],
-        state: {
-          epoch: state.epoch,
-          reason: event.reason,
-          retryAttempt: nextAttempt,
-          status: "failed",
-        },
-      };
-    }
+    case "WORKER_SETTLED":
+      return state.status === "leader" &&
+        state.epoch === event.epoch &&
+        state.retryAttempt > 0
+        ? { effects: [], state: { ...state, retryAttempt: 0 } }
+        : noop(state);
+    case "WORKER_FAILED":
+      return onWorkerFailed(state, event.reason);
     case "SCOPE_CONFLICT":
-      if (state.status !== "electing" && state.status !== "follower") {
+      if (!isAwaitingLeaderLock(state)) {
         return noop(state);
       }
       return {

@@ -10,7 +10,10 @@ import type {
   WrappingKeyKeystore,
   WrappingKeyMaterialStorage,
 } from "@tearleads/client-sdk";
-import type { StoragePersistencePolicy } from "@tearleads/client-sdk/sqlite";
+import type {
+  EngineWaitReason,
+  StoragePersistencePolicy,
+} from "@tearleads/client-sdk/sqlite";
 import type { NavigationMode } from "@tearleads/windowing";
 import type { AppBuildInfo } from "./AppBuildInfo";
 import type { AppDiagnostics } from "./AppDiagnostics";
@@ -54,7 +57,10 @@ export interface CreateEngineClientOptions {
    * enforce identical key format validation.
    */
   readonly key: string;
-  readonly onWaitingForAnotherTab?: ((waiting: boolean) => void) | undefined;
+  /** Reports why the engine does not serve this tab, and `null` once it does. */
+  readonly onEngineWait?:
+    | ((reason: EngineWaitReason | null) => void)
+    | undefined;
   readonly persistence: "memory" | "opfs-sahpool";
   readonly runtimePeerSeed?: string | undefined;
   readonly scopeKey: string;

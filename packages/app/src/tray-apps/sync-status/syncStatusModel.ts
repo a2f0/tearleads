@@ -3,6 +3,7 @@ import type {
   OrganizationBillingView,
   PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
+import type { EngineWaitReason } from "@tearleads/client-sdk/sqlite";
 import { formatSyncLaneError } from "../../components/shared/syncRefusalLabels";
 
 // The states the Sync Status tray app can be in. `inactive` outranks
@@ -35,12 +36,19 @@ type BillingStatus = OrganizationBillingView["status"];
 /**
  * Why this device's data cannot be read at all, so nothing syncs until the
  * user acts: it has no identity yet (first launch, or after a device reset),
- * or its keys are locked behind the PIN.
+ * its keys are locked behind the PIN, another tab holds the database with a
+ * different version of the app, or the database engine stopped.
  */
-export type SyncUnavailableReason = "no-identity" | "locked";
+export type SyncUnavailableReason =
+  | "no-identity"
+  | "locked"
+  | "other-version"
+  | "stopped";
 
 export function resolveSyncUnavailableReason(input: {
   readonly databaseStatus: DatabaseStatus;
+  /** Why the engine does not serve this tab, if it does not. */
+  readonly engineWait: EngineWaitReason | null;
   readonly hasIdentity: boolean;
   /** The stored identity has been looked for. */
   readonly identityRestoreSettled: boolean;
@@ -48,6 +56,10 @@ export function resolveSyncUnavailableReason(input: {
   readonly identityTransitionInFlight: boolean;
   readonly isLocked: boolean;
 }): SyncUnavailableReason | null {
+  // Before the status: an open database stays "ready" when its engine is gone.
+  if (input.engineWait !== null && input.engineWait !== "busy") {
+    return input.engineWait;
+  }
   if (input.databaseStatus === "ready") return null;
   if (input.isLocked) return "locked";
   // A database that failed to open is retried a few times on its own
@@ -215,6 +227,8 @@ export const SYNC_STATUS_OFFLINE_SYNCED_LABEL = "Offline — all changes synced"
 const SYNC_STATUS_LABELS = {
   noIdentity: "Not syncing — this device has no identity yet",
   locked: "Not syncing — this device is locked",
+  otherVersion: "Not syncing — another tab uses a different version",
+  stopped: "Not syncing — the local database stopped",
   loading: "Checking sync status…",
   synced: "All changes synced",
   syncing: "Syncing updates…",
@@ -364,13 +378,24 @@ function describePendingCount(input: SyncStatusDescriptionInput): string {
     : `${count} ${SYNC_STATUS_LABELS.pendingOther}`;
 }
 
+function describeUnavailable(reason: SyncUnavailableReason | null): string {
+  switch (reason) {
+    case "locked":
+      return SYNC_STATUS_LABELS.locked;
+    case "other-version":
+      return SYNC_STATUS_LABELS.otherVersion;
+    case "stopped":
+      return SYNC_STATUS_LABELS.stopped;
+    default:
+      return SYNC_STATUS_LABELS.noIdentity;
+  }
+}
+
 /** Human-readable tooltip / accessible label for the current status. */
 export function describeSyncStatus(input: SyncStatusDescriptionInput): string {
   switch (input.status) {
     case "inactive":
-      return input.unavailableReason === "locked"
-        ? SYNC_STATUS_LABELS.locked
-        : SYNC_STATUS_LABELS.noIdentity;
+      return describeUnavailable(input.unavailableReason);
     case "loading":
       return SYNC_STATUS_LABELS.loading;
     case "synced":
