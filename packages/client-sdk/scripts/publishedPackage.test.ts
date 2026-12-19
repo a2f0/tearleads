@@ -95,12 +95,13 @@ test("the engine worker bundles no client for the calls it forwards", () => {
     "EngineDocumentService/SaveDocument",
     "EngineContainerService/UpsertContainer",
     "EngineQueryService/",
+    "EngineSliceService/GetSliceSnapshot",
     "EngineOrgService/",
     "EngineBackupService/",
     "EngineDocumentSessionService/",
   ];
   expect(forwarded.filter((name) => engineWorker.includes(name))).toEqual([]);
-  expect(Buffer.byteLength(engineWorker)).toBeLessThan(520_000);
+  expect(Buffer.byteLength(engineWorker)).toBeLessThan(450_000);
 });
 
 // Workspace packages ship compiled under internal/, so a module reaches only

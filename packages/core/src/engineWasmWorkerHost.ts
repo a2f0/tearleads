@@ -1,5 +1,5 @@
-import { mapSliceRevisionsResponse } from "./engineProtoSliceMappers";
 import { createSyncProtoMethods } from "./engineProtoSyncMethods";
+import { listSliceRevisionsOverWire } from "./engineSliceRevisionsWire";
 import type { EngineSliceRevisionEntry } from "./engineSliceTypes";
 import { EngineWasmHostImpl } from "./engineWasmHostImpl";
 import type { EngineWasmHostState } from "./engineWasmState";
@@ -8,7 +8,6 @@ import type {
   CreateEngineWasmHostOptions,
   EngineWasmVersionInfo,
 } from "./engineWasmTypes";
-import { createEngineSliceServiceClient } from "./generated/tearleads/engine/v1/slices_client";
 import { createEngineSyncServiceClient } from "./generated/tearleads/engine/v1/sync_client";
 import { createEngineSystemServiceClient } from "./generated/tearleads/engine/v1/system_client";
 
@@ -52,9 +51,8 @@ export interface EngineWasmWorkerHost extends EngineWasmWorkerSyncMethods {
 
 /**
  * Instantiates `tearleads_engine_wasm.wasm` for a host that forwards encoded
- * requests instead of building them, so its bundle carries the sync, slice
- * revision, and system messages but none of the other generated clients or
- * mappers. {@link createEngineWasmHost} is the same engine with every typed
+ * requests instead of building them, so its bundle carries the sync and system
+ * messages but none of the other generated clients or mappers. {@link createEngineWasmHost} is the same engine with every typed
  * method.
  */
 export function createEngineWasmWorkerHost(
@@ -62,7 +60,6 @@ export function createEngineWasmWorkerHost(
 ): EngineWasmWorkerHost {
   const core = new EngineWasmHostImpl(options);
   const transport = core.protoTransport();
-  const slices = createEngineSliceServiceClient(transport);
   const system = createEngineSystemServiceClient(transport);
   const sync = createSyncProtoMethods(
     { sync: createEngineSyncServiceClient(transport) },
@@ -71,8 +68,7 @@ export function createEngineWasmWorkerHost(
   return {
     callRawProto: (requestBytes) => core.callRawProto(requestBytes),
     dispose: () => core.dispose(),
-    listSliceRevisions: () =>
-      mapSliceRevisionsResponse(slices.listSliceRevisions({})),
+    listSliceRevisions: () => listSliceRevisionsOverWire(transport),
     get state() {
       return core.state;
     },
