@@ -141,10 +141,11 @@ export function createEngineLocalProjectionView(
   };
 
   const follow = () => {
-    // Subscribers hear of new containers at the end of the pass.
     const refresh = () => {
       const { nodes, ready } = containerStore.getSnapshot();
-      snapshot = { ...snapshot, containers: nodes, ready };
+      if (nodes !== snapshot.containers || ready !== snapshot.ready) {
+        publish({ containers: nodes, ready });
+      }
       void refreshDocuments();
     };
     const stopStore = containerStore.subscribe(refresh);
