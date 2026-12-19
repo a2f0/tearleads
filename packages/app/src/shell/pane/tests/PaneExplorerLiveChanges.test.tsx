@@ -50,7 +50,7 @@ test(
     await createExplorerChildContainer(view, explorer, "Canary A");
     const client = engine as EngineClient | null;
     invariant(client, "Expected the identity's engine client.");
-    const { state } = await client.getSnapshot("explorer");
+    const { state } = await client.refreshSlice("explorer");
     const folder = state?.containers.find(
       ({ displayName }) => displayName === "Canary A",
     );

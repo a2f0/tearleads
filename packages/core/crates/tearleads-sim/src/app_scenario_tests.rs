@@ -232,7 +232,8 @@ fn folder_changes_missed_while_offline_are_recovered() -> Result<(), SimError> {
         |app| app.device(PHONE).go_online(),
     )?;
     assert_eq!(app.folder_names(PHONE), ["Home", "Projects"]);
-    assert!(app.explorer_revision(PHONE) > shown);
+    let renamed = app.explorer_revision(PHONE);
+    assert!(renamed > shown);
 
     app.device(PHONE).go_offline()?;
     app.world.add_folder("Archive")?;
@@ -242,6 +243,7 @@ fn folder_changes_missed_while_offline_are_recovered() -> Result<(), SimError> {
         |app| app.device(PHONE).go_online(),
     )?;
     assert_eq!(app.folder_names(PHONE), ["Archive", "Home", "Projects"]);
+    assert!(app.explorer_revision(PHONE) > renamed);
     app.expect_healthy(PHONE);
     Ok(())
 }
