@@ -4,7 +4,7 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
-import { World } from "../harness/world";
+import { type User, World } from "../harness/world";
 
 let world: World | null = null;
 afterEach(() => {
@@ -32,27 +32,42 @@ function holdDirectory(device: Device): { restore: () => void } {
   };
 }
 
+/** Alice's organization with a new user per name, each in her Editors group. */
+async function organizationWithEditors(
+  current: World,
+  names: ReadonlyArray<string>,
+) {
+  const alice = await current.register("alice");
+  const editors = await current.createGroup(alice, "Editors");
+  const members: User[] = [];
+  for (const name of names) {
+    const member = await current.register(name);
+    await current.addToOrganization(alice, member);
+    await current.addToGroup(alice, editors, member);
+    members.push(member);
+  }
+  return { alice, editors, members };
+}
+
 // Two of Alice's devices change one organization. The second has not heard
 // what the first did, so it starts from a directory that is out of date.
 test("a device with an old directory catches up with a changed group", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const carol = await world.register("carol");
-  for (const member of [bob, carol])
-    await world.addToOrganization(alice, member);
+  const { alice, editors, members } = await organizationWithEditors(world, [
+    "bob",
+    "carol",
+  ]);
   const root = world.root(alice);
   const first = await world.createFolder(alice, root, "First");
   const second = await world.createFolder(alice, root, "Second");
   const document = await world.createDocument(alice, second, "for editors");
-  const editors = await world.createGroup(alice, "Editors");
-  for (const member of [bob, carol])
-    await world.addToGroup(alice, editors, member);
   const behind = await world.newDevice(alice);
   await world.shareWithGroup(alice, first, editors, "write", behind);
 
   // It still holds the group's policy from before Carol left, and shares with
   // the group as it now stands.
+  const carol = members[1];
+  if (!carol) throw new Error("Carol did not register");
   const directory = holdDirectory(behind);
   await world.removeFromGroup(alice, editors, carol);
   directory.restore();
@@ -64,11 +79,11 @@ test("a device with an old directory catches up with a changed group", async () 
 
 test("a device that has not heard of a new admin removes them from a group", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const editors = await world.createGroup(alice, "Editors");
-  await world.addToGroup(alice, editors, bob);
+  const { alice, editors, members } = await organizationWithEditors(world, [
+    "bob",
+  ]);
+  const bob = members[0];
+  if (!bob) throw new Error("Bob did not register");
   const behind = await world.newDevice(alice);
   const known = await behind.sdk.organizations.loadDirectoryAndGroups();
   const admins = known?.groups.find((group) => group.name === "Admins");
