@@ -2,6 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
+import {
+  loadBuiltinGroupIds,
+  readMemberKeyEpoch,
+} from "../harness/groupKeyEpochs";
 import { registerSeedIdentity } from "../harness/registration";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
@@ -234,6 +238,16 @@ test("explicit cold recovery mints a new device, discards root keys, and optiona
       label: "Recovered Laptop",
     },
   ]);
+
+  // The old devices still hold the first key, so the recovered install rotates
+  // the user's own groups to the new one.
+  const groupIds = await loadBuiltinGroupIds(recovered);
+  await until(async () => {
+    const epochs = await Promise.all(
+      groupIds.map((id) => readMemberKeyEpoch(recovered, id, outcome.userId)),
+    );
+    return epochs.every((epoch) => epoch === 2);
+  }, "the recovered install to rotate Admins and Members to the new key");
 
   expect(first.incidents).toEqual([]);
   expect(recovered.incidents).toEqual([]);

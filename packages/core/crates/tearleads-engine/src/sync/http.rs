@@ -48,6 +48,7 @@ pub struct SyncHttpClient<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> {
     clock: &'a K,
     session: Option<SessionContext>,
     last_api_version: Option<u64>,
+    requests_sent: usize,
     max_preparation_attempts: u32,
     preparation_wait: Option<Box<dyn FnMut(u64)>>,
 }
@@ -78,6 +79,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             clock,
             session: None,
             last_api_version: None,
+            requests_sent: 0,
             max_preparation_attempts: DEFAULT_MAX_PREPARATION_ATTEMPTS,
             preparation_wait: None,
         })
@@ -131,6 +133,12 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
     /// Clears the active session (logout / explicit account switch).
     pub fn clear_session(&mut self) {
         self.session = None;
+    }
+
+    /// How many JSON requests this client has sent.
+    #[must_use]
+    pub const fn requests_sent(&self) -> usize {
+        self.requests_sent
     }
 
     /// Highest/latest positive integer observed in `X-Tearleads-Api-Version`.
@@ -310,6 +318,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
     ) -> Result<Result<HttpResponse, tearleads_client::ports::PortError>, SyncError> {
         let mut prep_state = PrepAttemptState::Initial;
         loop {
+            self.requests_sent += 1;
             let resp = match self.http.send(request) {
                 Ok(resp) => resp,
                 Err(err) => return Ok(Err(err)),
@@ -383,6 +392,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             if authenticated {
                 headers.push(self.bearer_header()?);
             }
+            self.requests_sent += 1;
             let resp = self.http.send(&HttpRequest {
                 method,
                 url: url.clone(),

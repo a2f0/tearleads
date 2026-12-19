@@ -282,8 +282,10 @@ impl ContainerDeletePurgeSpec {
     pub(crate) const fn operation(&self) -> DeletePurgeOperation {
         match self {
             Self::Delete { .. } => DeletePurgeOperation::DeleteContainer,
-            Self::Purge { .. } => DeletePurgeOperation::PurgeContainer,
-            Self::EmptyTrash { .. } => DeletePurgeOperation::EmptyTrash,
+            Self::PurgeTree {
+                keep_root: false, ..
+            } => DeletePurgeOperation::PurgeContainer,
+            Self::PurgeTree { .. } => DeletePurgeOperation::EmptyTrash,
             Self::PurgeDocument { .. } => DeletePurgeOperation::PurgeDocument,
         }
     }
