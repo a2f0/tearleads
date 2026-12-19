@@ -89,7 +89,7 @@ These run after the database opens and can wait for an answer.
 | Caller | Reached from | RPC |
 | --- | --- | --- |
 | Two-factor setup and enable signatures | [`useTwoFactorPanel.ts:82` and `:108`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts), only when there is no engine client | `RemoteAuthWorkflow`, two-factor setup and enable; the panel already prefers it |
-| Own identity link | [`useIdentityLinks.ts:55`](../../../packages/app/src/providers/identity-links/useIdentityLinks.ts), [`usePublishIdentityLink.ts:41`](../../../packages/app/src/shell/pane/dual-pane/usePublishIdentityLink.ts) | none; needs one fingerprint, a SHA-256 over a framed tuple |
+| Own identity link | [`useIdentityLinks.ts:55`](../../../packages/app/src/providers/identity-links/useIdentityLinks.ts), and `:38` only when there is no engine client; [`usePublishIdentityLink.ts:41`](../../../packages/app/src/shell/pane/dual-pane/usePublishIdentityLink.ts) | none; needs one fingerprint, a SHA-256 over a framed tuple |
 | Security incident id | [`securityIncidents/index.ts:118`](../../../packages/client-sdk/src/client/securityIncidents/index.ts), from a failed check while document info loads | `RecordSecurityIncident` |
 | Backup file header | [`BackupRestoreController.ts:261`](../../../packages/app/src/mini-apps/backup-restore/BackupRestoreController.ts) | `InspectBackup`, but it takes the whole archive; the page wants one flag from the header |
 | Seeding digests and ids (demo and development) | [`engineSeedRunner.ts:116` and `:319`](../../../packages/app/src/providers/seed/engineSeedRunner.ts) | none; SHA-256 and HMAC only |
@@ -210,8 +210,11 @@ engine also uses. Deleting the Rust copies would be Team A's work.
 7. **Two-factor fallback.** Let the panel use only the engine client, and delete
    the signing in the SDK's
    [`twoFactor/index.ts`](../../../packages/client-sdk/src/client/twoFactor/index.ts),
-   which no other production code calls. Safe once the step has shown
-   that the panel never needs to work without an engine client.
+   which no other production code calls. That changes the exported `TwoFactor`
+   type, so it changes the [public API](../client-sdk/public-api.md). Scenarios
+   in `bob-and-alice` and `chaos-monkey` call `beginSetup` and `enable` too and
+   have to keep working. Safe once the step has shown that the panel never needs
+   to work without an engine client.
 8. **Unlock paths for root-key identities.** Blocked. They need an engine RPC
    that derives and checks identity keys and, for all but the exports, a worker
    that answers it before a database is open. The RPC changes the engine's WASM
