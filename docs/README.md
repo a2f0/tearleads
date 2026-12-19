@@ -159,6 +159,7 @@ shared terms.
   [dependency audit policy](developer/audits/dependency-audit.md).
 - [Audits](developer/audits/README.md):
   [test optimization findings](developer/audits/test-optimization.md),
+  [Bob and Alice coverage map](developer/audits/bob-and-alice-coverage.md),
   [combined efficiency audits](developer/audits/combined-efficiency-audits.md),
   and [audit usage receipts](developer/audits/audit-usage-receipts.md).
 - [Script index](../scripts/README.md).
