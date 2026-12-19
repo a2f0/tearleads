@@ -1,5 +1,7 @@
 //! The runtime releases a document that an import held back for too long.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::history::list_queued_history_updates;
@@ -228,6 +230,10 @@ fn an_unreadable_document_neither_stops_the_others_nor_loops() {
         reported.iter().any(|text| text.contains("doc-broken")),
         "the sync status names it: {reported:?}"
     );
+    let dropped = BTreeSet::from(["another-folder".to_owned()]);
+    let sync = state.sync.as_mut().unwrap();
+    sync.engine.drop_container_lanes(&dropped);
+    assert_eq!(failures(&mut state), reported, "it still cannot be sent");
 
     let removed = storage
         .exec(&SqlQuery {

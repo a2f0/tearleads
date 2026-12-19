@@ -9,10 +9,10 @@ use tearleads_client::repos::attachments::{
     upsert_attachment_blob_projection, upsert_pending_attachment,
 };
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, HeldBirth,
-    REMOTELY_PURGED_REFUSAL_CODE, find_document_by_server_id, get_document,
-    list_document_projections_in_container, list_held_births, replace_document_container_links,
-    set_document_sync_failure, upsert_document, upsert_document_projection,
+    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, REMOTELY_PURGED_REFUSAL_CODE,
+    find_document_by_server_id, get_document, list_document_projections_in_container,
+    replace_document_container_links, set_document_sync_failure, upsert_document,
+    upsert_document_projection,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
@@ -54,11 +54,6 @@ fn document_records_deferred_tail_index_and_clearable_sync_failure() {
             .unwrap()
             .local_id,
         "loc-1"
-    );
-    assert_eq!(
-        list_held_births(&mut conn, "documents", "").unwrap(),
-        [] as [HeldBirth; 0],
-        "a document with a server id is not held back"
     );
 
     // Non-terminal sync failures can be recorded and cleared before terminal purge.

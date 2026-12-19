@@ -5,6 +5,7 @@ import type { Device } from "../harness/device";
 import { readDocument } from "../harness/documentReads";
 import { keepWasmEngineHost } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
+import { documentWrite } from "../harness/transport";
 import { until } from "../harness/until";
 import { type User, World } from "../harness/world";
 
@@ -200,12 +201,8 @@ test("an ordinary import sends its document once, with the file", async () => {
   await attachFile(store);
   const documentId = await sentBy(first, localId);
   await readUntil(second, documentId, (copy) => holdsFile(second, copy));
-  const sent = first.transport.history
-    .slice(before)
-    .filter(({ body }) => JSON.stringify(body ?? "").includes("Updates"));
+  const sent = first.transport.history.slice(before);
   expect(creations(first)).toBe(1);
-  expect(
-    sent.filter(({ path }) => path.endsWith(`/documents/${documentId}/sync`)),
-  ).toEqual([]);
+  expect(sent.filter(documentWrite(documentId))).toEqual([]);
   expectNoSecurityIncidents(world);
 }, 180_000);

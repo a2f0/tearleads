@@ -1,6 +1,6 @@
 //! Release of documents that an import held back and never sent.
 
-use tearleads_client::repos::documents::{get_document, list_held_births};
+use tearleads_client::repos::documents::{get_document, list_held_births, upsert_document};
 use tearleads_client::repos::history::{
     HistoryUpdateState, PartialVersionRange, list_queued_history_updates,
 };
@@ -211,5 +211,28 @@ fn the_own_contact_keeps_waiting_for_the_sign_in() -> TestResult {
 
     let ids: Vec<&str> = held.iter().map(|birth| birth.local_id.as_str()).collect();
     assert_eq!(ids, [LOCAL_ID]);
+    Ok(())
+}
+
+#[test]
+fn a_document_that_the_server_has_is_not_held_back() -> TestResult {
+    let dir = TempTestDir::new("held-birth-sent");
+    let mut conn = open_chacha_db(&dir, "sent.db", 0x25);
+    let mut mgr = DocumentSessionManager::new();
+    let _ = mgr.open_session(&mut conn, &mut TestRng(13), &import_options(LOCAL_ID))?;
+    let nothing_sent = empty_version_vector();
+    assert_eq!(
+        list_held_births(&mut conn, DOCUMENTS_APP_KIND, &nothing_sent)?.len(),
+        1
+    );
+
+    let mut record = get_document(&mut conn, DOCUMENTS_APP_KIND, LOCAL_ID)?.ok_or("missing")?;
+    record.document_id = Some("document-1".to_owned());
+    assert!(upsert_document(&mut conn, &record)?);
+
+    assert_eq!(
+        list_held_births(&mut conn, DOCUMENTS_APP_KIND, &nothing_sent)?.len(),
+        0
+    );
     Ok(())
 }

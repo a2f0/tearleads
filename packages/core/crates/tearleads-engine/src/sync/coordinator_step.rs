@@ -150,11 +150,15 @@ impl SyncEngine {
     }
 
     /// Drops the failures of lanes the scheduler no longer holds: they never run
-    /// again, so no success would clear them.
+    /// again, so no success would clear them. A step inside a lane runs again
+    /// with that lane, and clears its own.
     fn forget_cancelled_lane_failures(&mut self) {
         let lanes = &self.scheduler.lanes;
-        self.lane_failures
-            .retain(|key, _| key.starts_with("realtime:") || lanes.contains_key(key));
+        self.lane_failures.retain(|key, _| {
+            key.starts_with("realtime:")
+                || key.starts_with("local_intents:")
+                || lanes.contains_key(key)
+        });
     }
 
     /// Returns `true` when sync for a document identified by `(local_id, document_id)`
