@@ -204,10 +204,11 @@ whose organization is paused is skipped and left unmarked, so resuming opens it,
 and while the pause set cannot be read nothing is opened. Pausing does not close
 stores already open; their pulls are held as usual.
 
-Two bounded probes close gaps that container discovery cannot observe. A launch
-itself lists only the lanes whose containers moved or that an earlier launch
+A launch lists only the lanes whose containers moved or that an earlier launch
 left owed, and
 [no longer lists every lane once](../../../sync/document-listing-coverage.md).
+
+Two bounded probes close gaps that container discovery cannot observe:
 
 - opening a persisted remote document arms an initialization probe, unless a
   listing covers it. Websocket invalidations live only in process memory, so a
