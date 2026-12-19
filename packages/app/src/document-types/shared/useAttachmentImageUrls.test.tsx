@@ -22,7 +22,8 @@ beforeEach(() => {
     return url;
   });
   const revoke = spyOn(URL, "revokeObjectURL").mockImplementation((url) => {
-    revokedUrls.push(url);
+    // A download from an earlier test file may revoke its own URL late.
+    if (createdUrls.includes(url)) revokedUrls.push(url);
   });
   restoreUrls = [() => create.mockRestore(), () => revoke.mockRestore()];
 });

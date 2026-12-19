@@ -17,6 +17,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { recordObjectUrlRevokes } from "../../../../../test/helpers/objectUrlRecorder";
 import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
 
 afterEach(cleanup);
@@ -97,12 +98,7 @@ function ToolbarActionObserver(params: {
 
 test("sync refreshes do not reload or flicker an active blob detail preview or close its viewer", async () => {
   const readKeys: string[] = [];
-  const revokedUrls: string[] = [];
-  const originalRevoke = URL.revokeObjectURL;
-  URL.revokeObjectURL = (url: string) => {
-    revokedUrls.push(url);
-    originalRevoke.call(URL, url);
-  };
+  const { restore, revokedUrls } = recordObjectUrlRevokes();
 
   try {
     const blobStore = createBlobStore({
@@ -227,18 +223,13 @@ test("sync refreshes do not reload or flicker an active blob detail preview or c
     expect(view.getByRole("dialog")).toBeTruthy();
     expect(latestActions).toBe(actionsBeforeSync);
   } finally {
-    URL.revokeObjectURL = originalRevoke;
+    restore();
   }
 });
 
 test("route-selected blob detail stays stable across sync refreshes and reloads when switching blobs", async () => {
   const readKeys: string[] = [];
-  const revokedUrls: string[] = [];
-  const originalRevoke = URL.revokeObjectURL;
-  URL.revokeObjectURL = (url: string) => {
-    revokedUrls.push(url);
-    originalRevoke.call(URL, url);
-  };
+  const { restore, revokedUrls } = recordObjectUrlRevokes();
 
   try {
     const blobStore = createBlobStore({
@@ -301,7 +292,7 @@ test("route-selected blob detail stays stable across sync refreshes and reloads 
     expect(readKeys).toContain("storage-other");
     expect(revokedUrls).toContain(firstSrc as string);
   } finally {
-    URL.revokeObjectURL = originalRevoke;
+    restore();
   }
 });
 
@@ -364,12 +355,7 @@ test("sync refreshes do not cancel an in-flight download or clear its message on
 });
 
 test("missing blob detail preview recovers when sync hydrates bytes under the same storageKey", async () => {
-  const revokedUrls: string[] = [];
-  const originalRevoke = URL.revokeObjectURL;
-  URL.revokeObjectURL = (url: string) => {
-    revokedUrls.push(url);
-    originalRevoke.call(URL, url);
-  };
+  const { restore, revokedUrls } = recordObjectUrlRevokes();
 
   try {
     let availableBytes: BlobBytes | null = null;
@@ -435,6 +421,6 @@ test("missing blob detail preview recovers when sync hydrates bytes under the sa
     view.unmount();
     expect(revokedUrls).toEqual([recoveredSrc as string]);
   } finally {
-    URL.revokeObjectURL = originalRevoke;
+    restore();
   }
 });
