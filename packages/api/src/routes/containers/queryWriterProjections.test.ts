@@ -11,11 +11,13 @@ import {
   documentManifestObservations,
   documents,
 } from "@tearleads/api-shared/schema";
-import { prepareHeldProjectionCitations } from "@tearleads/crypto";
+import { computeContainerKekLevelDigest } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import {
+  type ContainerKekWireLevel,
   decodeContainerWriterProjectionBatch,
   decodeDocumentWriterProjectionBatch,
+  isContainerKekWireLevel,
   isDocumentCreateResponse,
   isQueryContainerWriterProjectionsWireResponse,
   isQueryDocumentWriterProjectionsWireResponse,
@@ -194,11 +196,15 @@ test("POST /containers/writer-projections/query omits knownCitations manifests, 
   const warmDecoded = decodeContainerWriterProjectionBatch(warmWire);
   invariant(warmDecoded, "expected warm batch to decode");
 
-  const rawEntries: unknown[] = [...Object.values(warmWire.bundles)];
+  const heldBundles = new Map(Object.entries(warmWire.bundles));
+  const heldLevels = new Map<string, ContainerKekWireLevel>();
   for (const item of warmWire.results) {
     if ("projection" in item) {
       for (const kek of item.projection.containerKeks) {
-        if ("containerId" in kek) rawEntries.push(kek);
+        if (!isContainerKekWireLevel(kek)) continue;
+        const digest = await computeContainerKekLevelDigest(kek);
+        invariant(digest, "expected a KEK level digest");
+        heldLevels.set(digest, kek);
       }
     }
   }
@@ -215,12 +221,8 @@ test("POST /containers/writer-projections/query omits knownCitations manifests, 
       }
     }
   }
-  const held = await prepareHeldProjectionCitations(rawEntries, {
-    maxDirectoryHints: 64,
-    maxManifestHints: 512,
-  });
-  expect(held.bundles.size).toBeGreaterThan(0);
-  expect(held.kekLevels.size).toBeGreaterThan(0);
+  expect(heldBundles.size).toBeGreaterThan(0);
+  expect(heldLevels.size).toBeGreaterThan(0);
   expect(heldDirectories.size).toBeGreaterThan(0);
 
   const citedRes = await routeApp.request(
@@ -230,8 +232,8 @@ test("POST /containers/writer-projections/query omits knownCitations manifests, 
         containerIds,
         knownCitations: {
           directories: [...heldDirectories.keys()],
-          kekLevels: [...held.kekLevels.keys()],
-          manifests: [...held.bundles.keys()],
+          kekLevels: [...heldLevels.keys()],
+          manifests: [...heldBundles.keys()],
         },
       }),
       headers: {
@@ -262,8 +264,8 @@ test("POST /containers/writer-projections/query omits knownCitations manifests, 
   }
   const rehydrated = decodeContainerWriterProjectionBatch(
     citedWire,
-    held.bundles,
-    held.kekLevels,
+    heldBundles,
+    heldLevels,
     heldDirectories,
   );
   expect(rehydrated).toEqual(warmDecoded);

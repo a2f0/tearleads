@@ -18,8 +18,8 @@ import { SharedRequestScope } from "../sharedRequestScope";
 import type { RequestResult } from "../types";
 import {
   type ContainerBatchTarget,
-  citedContainerProjectionBatchRead,
-  citedDocumentProjectionBatchRead,
+  containerProjectionBatchRead,
+  documentProjectionBatchRead,
 } from "../writerProjectionBatchRequests";
 import type { ApiClientContext } from "./apiClientContext";
 import {
@@ -75,9 +75,7 @@ export class WriterProjectionBatchCoalescer {
   constructor(private readonly context: ApiClientContext) {}
 
   /**
-   * Coalesce status-bearing `getContainerWriterProjectionResult` reads (which
-   * never carry `listing`; unstored listing-hinted reads go through
-   * `queryContainers` or plain `getContainerWriterProjection`).
+   * Coalesce status-bearing `getContainerWriterProjectionResult` reads.
    */
   readContainer(
     containerId: string,
@@ -102,9 +100,8 @@ export class WriterProjectionBatchCoalescer {
           void this.flushQueue(
             this.containerQueue.splice(0),
             (ids, stillCurrentScope) =>
-              citedContainerProjectionBatchRead(
+              containerProjectionBatchRead(
                 this.context.runtime,
-                this.context.verifiedManifestCitations,
                 { targets: ids.map((id) => ({ id })) },
                 { reportErrors: false, stillCurrent: stillCurrentScope },
               ),
@@ -141,12 +138,10 @@ export class WriterProjectionBatchCoalescer {
     void this.flushQueue(
       drained,
       (ids, stillCurrentScope) =>
-        citedDocumentProjectionBatchRead(
-          this.context.runtime,
-          this.context.verifiedManifestCitations,
-          ids,
-          { reportErrors: false, stillCurrent: stillCurrentScope },
-        ),
+        documentProjectionBatchRead(this.context.runtime, ids, {
+          reportErrors: false,
+          stillCurrent: stillCurrentScope,
+        }),
       (item) => item.documentId,
       (entryCount, run) =>
         this.documentFlusher.runTrackedBatch(entryCount, run),
@@ -189,9 +184,8 @@ export class WriterProjectionBatchCoalescer {
           slice.map((t) => [t.id, cache.invalidationStamp(t.id)]),
         );
         const docTickBefore = docCache.currentInvalidationTick;
-        const result = await citedContainerProjectionBatchRead(
+        const result = await containerProjectionBatchRead(
           this.context.runtime,
-          this.context.verifiedManifestCitations,
           {
             includeMetadataDocument: options.includeMetadataDocument,
             targets: slice,

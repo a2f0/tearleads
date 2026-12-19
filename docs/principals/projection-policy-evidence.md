@@ -111,67 +111,48 @@ advancing principal checkpoints. See [principal-history
 recovery](../developer/principals/principal-history-recovery.md) for the private
 lease, checkpoint and availability contracts.
 
-Writer projections carry each [access-manifest](../glossary/access.md#access-manifest)
-bundle once, cited by hash (see the
-[protocol specification](../protocol-specification/tlp-03-container-access.md#writer-projections-and-known-citations)).
+Writer projections carry each
+[access-manifest](../glossary/access.md#access-manifest) bundle once, cited by
+hash (see the [protocol
+specification](../protocol-specification/tlp-03-container-access.md#writer-projections-and-known-citations)).
 After a projection verifies, the SDK stores its verified bundles, as served
 (with the state fields their signed bytes name left off, which a refill fills
-back), in the local
-`verified_access_manifest_bundles` table, keyed by manifest hash, and each
-verified container KEK level as a typed row keyed by the domain-separated hash
-of its canonical wire bytes (one level per container, its latest). A later
-projection query (`POST /containers/writer-projections/query` or
-`POST /documents/writer-projections/query`) may send `knownCitations` in its
+back), in the local `verified_access_manifest_bundles` table, keyed by manifest
+hash, and each verified container KEK level as a typed row keyed by the
+domain-separated hash of its canonical wire bytes (one level per container, its
+latest). A later projection query (`POST /containers/writer-projections/query`
+or `POST /documents/writer-projections/query`) may send `knownCitations` in its
 JSON body listing [up to 512](../limits-hard.md#container-keying) manifest
 hashes (`manifests`) and KEK-level digests (`kekLevels`)
 ([`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts))
 plus up to 64 organization directory state hashes (`directories`,
-`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`); each target in the batch
-contributes up to 48 manifest/KEK citations
-([`KNOWN_MANIFEST_HINT_LIMIT`](../../packages/validators/src/util/knownManifestWire.ts))
-and 8 directory citations
-([`KNOWN_DIRECTORY_HINT_LIMIT`](../../packages/validators/src/util/knownManifestWire.ts)):
-the latest level of each container its projection walks first, then the
-requested object's own lineage, then the lineages of the containers its
-projection walks (its local ancestors, or the containers a document is linked
-to, listed in, or describes as metadata, and their ancestors), then the
-organization's most recently verified bundles. A container not yet stored
-locally, such as a folder a hydration pass prefetches from a listing, follows
-its listed parent's stored lineage. Citations never leave the object's
-organization: every local source (verified bundles of the object and of the
-containers on its walk, a document's verified discovery head, listed container
-rows, and the listing that placed an unstored container) must name the same
-single organization, and any disagreement or absence cites nothing. Citing is
-bounded: a source that has not answered within 250 ms
-([`MANIFEST_CITATION_DEADLINE_MS`](../../packages/api-client/src/verifiedManifestCitations.ts)),
-fails, or is overtaken by the caller's abort leaves the read uncited, and a late
-answer is discarded. The citation is therefore shared across objects and
-survives restarts and reconnects. The server performs its ordinary
-authorization, lineage walk, stored-evidence verification and policy evidence
-loading, then omits the bundle bytes of exactly the cited hashes it would have
-served and lists them in the response's `omittedBundles`, and replaces each KEK
-level whose served bytes have a cited digest with
+`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`). The Rust engine cites from an
+in-memory cache
+([`HeldProjectionCitations`](../../packages/core/crates/tearleads-engine/src/sync/projections_citations.rs))
+of the bundles, KEK levels and directory payloads of projections it verified or
+built itself for a new account, and of the bundles it authored once the server
+acknowledged them. The cache takes no more of a kind once that kind's limit is
+reached. Signing out, an organization's remote reset and a restart empty the
+cache, and the next reads are then served in full. The server performs its
+ordinary authorization, lineage walk, stored-evidence verification and policy
+evidence loading, then omits the bundle bytes of exactly the cited hashes it
+would have served and lists them in the response's `omittedBundles`, and
+replaces each KEK level whose served bytes have a cited digest with
 `{levelDigest, containerManifestHistory}`. Unknown hashes are ignored; a rotated
 or rewrapped level has a new digest and travels in full. The routes disable HTTP
 response caching.
 
-The client fills each omission only from the exact bytes it cited for that
-request, copied before the request was sent, and rejects a response that omits
-anything else. The read binds its authentication context before citations
-load; an account switch while they load, or before the refetch, cancels the
-read rather than sending one identity's hints or answer under another's
-session. A response it cannot rebuild is refetched once with no hints, which an
-honest server answers in full; losing or emptying the table likewise yields
-complete responses, so no device depends on a cache to read. Rebuilt
-projections are verified from scratch: manifest hashes are recomputed, and
-signatures, authorization, policy commitments, signer resolution, predecessor
-links, directory binding, and durable rollback and conflict checks all run. A
-stored bundle is evidence bytes, never a verification result, and a
-server-supplied hash or marker never becomes a client trust anchor. Policy
-evidence sources and current heads, keys and key material always travel; a
-directory payload travels unless the request cites it (below). Stored rows
-carry a SHA-256 digest of their exact JSON; a mismatched row is dropped instead
-of cited.
+The client fills each omission only from bytes it holds under the cited hash,
+and rejects a response that omits anything else. A response it cannot rebuild is
+refetched once with no hints, which an honest server answers in full, so no
+device depends on a cache to read. Rebuilt projections are verified from
+scratch: manifest hashes are recomputed, and signatures, authorization, policy
+commitments, signer resolution, predecessor links, directory binding, and
+durable rollback and conflict checks all run. A stored bundle is evidence bytes,
+never a verification result, and a server-supplied hash or marker never becomes
+a client trust anchor. Policy evidence sources and current heads, keys and key
+material always travel; a directory payload travels unless the request cites it
+(below).
 
 A head the device authored is stored the same way when its mutation is
 acknowledged: every container mutation, document create, link and unlink,
@@ -179,15 +160,17 @@ recitation, registration and `POST /organizations` acknowledgement names the
 `bundleDigest` of the bundle a projection would serve for the new head, and the
 SDK stores the bundle it builds from its own signed plan only when that bundle
 has exactly this digest, inside the transaction that advances the head's
-checkpoint. Such a row holds the bytes a projection would serve; citing it is
-still only a request to omit them, and the refilled projection is verified
-from scratch. A projection that took held bundles and fails verification on a
-bundle's own bytes drops those rows and reports the read as unavailable, so
-the next read fetches them from the server and its verification decides; a
-stored row never refuses a device permanently. KEK levels are stored only
-from verified projections: seeding an authored level would add a walk of the
-level's manifest history to every server mutation, which costs more than the
-bytes it saves.
+checkpoint. Such a row holds the bytes a projection would serve. The engine does
+not cite from the table: it reads a stored container bundle only to re-cite the
+descendants of a folder whose access changed, when the bundle is the one the
+device has pinned
+([`load_pinned_container_bundle`](../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)).
+When a projection that used held citations fails verification, the engine drops
+those citations, so the next read fetches the bytes from the server and its
+verification decides; a held citation never refuses a device permanently. KEK
+levels are stored only from verified projections: seeding an authored level
+would add a walk of the level's manifest history to every server mutation, which
+costs more than the bytes it saves.
 
 Verified bundles are stored inside the transaction that advances, or for a move
 destination re-validates, the projection's checkpoints. They commit only under
@@ -195,38 +178,33 @@ that transaction's generation and lease guard, and no cache write outlives the
 verification or holds the database after it settles. The table keeps at most
 1,024 bundles
 ([`MAX_VERIFIED_MANIFEST_BUNDLES`](../../packages/core/crates/tearleads-client/src/repos/verified_manifests.rs))
-and evicts the least recently verified first; eviction and an organization's
-remote reset only remove citations. The API cannot skip loading a cited
-manifest: its own KEK verification consumes the same states, and the policy
-evidence it serves must cover every bundle the device re-verifies. Citation
-saves response bytes, not server work. The [manifest history
-model](../../formal/tla/container-keying/ManifestHistory.md) checks that citing
-only held bytes and omitting only cited hashes keep every honest read available
-under any eviction.
+and evicts the least recently verified first. No read depends on a row; the
+engine only skips re-citing a descendant whose path lacks one. The API cannot
+skip loading a cited manifest: its own KEK verification consumes the same
+states, and the policy evidence it serves must cover every bundle the device
+re-verifies. Citation saves response bytes, not server work. The [manifest
+history model](../../formal/tla/container-keying/ManifestHistory.md) checks that
+citing only held bytes and omitting only cited hashes keep every honest read
+available under any eviction.
 
 ### Directory payload citations
 
 `knownCitations.directories` may cite up to 64
 ([`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts))
-organization states per batch request (up to 8 per target via
-`KNOWN_DIRECTORY_HINT_LIMIT`) whose directory payloads the device holds in its
-verified policy bundles (`principal_policy_bundles`), its current organization
-state first, then the most recently stored. These sit beside the 512 manifest
-and 512 KEK-level hints and never take their place. The API client cites a held
-payload only when its signed state recomputes to the state hash and the
-payload's bytes hash to the `payloadCiphertextHash` that state signs; the state
-hash commits that payload hash, so a refill is exactly the payload the server
-would serve for that state. A payload is only its ciphertext, so the state's
-signed hash is its whole identity: the client checks every payload, refilled or
-served, against it. The API loads and checks the evidence as for any reader,
-then serves `payload: null` for each directory payload whose organization state
-the request cited, and ignores unknown hashes. The client fills each null from
-the bytes it cited for that request and verifies the evidence exactly as when
-every payload travels: each payload is hashed against its signed organization
-state and bound to the group heads it lists. A null the request did not cite
-makes the response unusable, and the client refetches once with no hints. A
-device that holds no policy bundle, or cannot read them, cites no directory and
-receives every payload.
+organization states per batch request. These sit beside the 512 manifest and 512
+KEK-level hints and never take their place. The engine holds a payload only from
+a projection it verified or built itself, under the hash of the signed state
+that commits the payload's own hash, so a refill is exactly the payload the
+server would serve for that state. A payload is only its ciphertext, so the
+state's signed hash is its whole identity: the client checks every payload,
+refilled or served, against it. The API loads and checks the evidence as for any
+reader, then serves `payload: null` for each directory payload whose
+organization state the request cited, and ignores unknown hashes. The client
+fills each null from the bytes it cited for that request and verifies the
+evidence exactly as when every payload travels: each payload is hashed against
+its signed organization state and bound to the group heads it lists. A null the
+request did not cite makes the response unusable, and the client refetches once
+with no hints.
 
 Principal-state and [access-event](../glossary/access.md#access-event) signature
 results are separately memoized by the exact signature, message bytes, and resolved

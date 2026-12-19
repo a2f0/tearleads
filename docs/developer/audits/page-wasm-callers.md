@@ -139,9 +139,9 @@ sync refusal class, but never with a refusal code or an error. Only
 
 A symbol-level search of every `packages/*/src`, then a text search of
 `packages` and `scripts`, found page code with no production caller. Slice B6b
-removed most of it: sign-in and the principal policy readers in the API client,
-the sync refusal helpers in the SDK, and the contact projection and seed helpers
-in the app domain. These are left:
+removed most of it: sign-in, the principal policy readers and manifest citations
+in the API client, the sync refusal helpers in the SDK, and the contact
+projection and seed helpers in the app domain. These are left:
 
 - Document projectors: `extractStoredDocumentSearchProjection`,
   `extractStoredDocumentCalendarProjection` and `projectStoredDocumentState` in
@@ -149,9 +149,7 @@ in the app domain. These are left:
   and with them every definition's `project`, `extractSearchText` and
   `extractCalendarItems`. The page reads only labels, titles and whether a kind
   has a calendar. The definition type is public.
-- API client: `prepareHeldProjectionCitations`, whose source
-  (`setVerifiedManifestCitations`) is only set in tests, and
-  `getProjectionPolicyHistoryPages`, which only the API's tests call.
+- API client: `getProjectionPolicyHistoryPages`, which only the API's tests call.
 - SDK: `IdentityService.generate` and `importSeedPhrase`, which the
   [initialization guide](../client-sdk/sdk-initialization.md) documents, and
   `buildInitialGroupPolicyRequest`.

@@ -36,7 +36,6 @@ export const apiClientRootExports: readonly string[] = [
   "ProjectionPolicyHistoryReadOptions",
   "RequestResultOptions",
   "UploadMultipartBlobPartBytesRequest",
-  "VerifiedManifestCitations",
   // The part description a multipart upload's signed URLs bind.
   "describeMultipartBlobPart",
   // Reachability, request metrics and the server-events socket.

@@ -13,14 +13,14 @@ that reaching a verification budget never prevents revocation.
 | `TargetsResolvable` | [`resolveCurrentContainerKekTargets`](../../../packages/api/src/access/shared/internal/containerKekTargets.ts) refuses to resolve a container as a KEK target past [`MAX_SAME_EPOCH_MANIFEST_HISTORY`](../../../packages/api/src/access/shared/internal/containerManifestBindingHistory.ts) (1,024) manifests under one key, with "rekey required" |
 | `Rekey` / `RotationAllowed` | a rekey or revoke starts a new key; its own minting resolves only its parent's targets through [`assertParentKekStateCurrent`](../../../packages/api/src/workflows/containers/mutations/shared/parentKekState.ts), so its own overflow never refuses it |
 | `Recite` | [`verifyContainerAccessManifest`](../../../packages/crypto/src/keying/containerAccess/containerAccess.ts), answered by the Rust core's [grant and re-citation rule](../../../packages/core/crates/tearleads-core/src/keying/container/grants/change.rs), refuses a recite at or past [`MAX_CONTAINER_RECITATION_EPOCH`](../../../packages/crypto/src/keying/containerAccess/containerAccessReciteBody.ts) (512), an absolute epoch ceiling a rekey does not reset |
-| `held` / `Evict` | [`write_verified_manifest_bundles`](../../../packages/core/crates/tearleads-client/src/repos/verified_manifests.rs) stores bundles in the savepoint that finalizes their projection's checkpoints, bounded by `MAX_VERIFIED_MANIFEST_BUNDLES` and pruned oldest first; damaged or stale rows are dropped by [`drop_manifest_bundles_by_hashes`](../../../packages/core/crates/tearleads-client/src/repos/verified_manifests.rs) and [`drop_held_manifest_bundles_matching_digest`](../../../packages/core/crates/tearleads-client/src/repos/verified_manifests.rs) |
-| `Citable` / `CiteHeldBytes` | [`heldManifestCitationsBatch`](../../../packages/api-client/src/verifiedManifestCitations.ts) copies the exact stored bytes a request cites, at most [`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`](../../../packages/validators/src/request/writerProjectionQuery.ts) hashes, plus at most [`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`](../../../packages/validators/src/request/writerProjectionQuery.ts) held directory payloads that hash to their own signed organization states |
+| `held` / `Evict` | [`HeldProjectionCitations`](../../../packages/core/crates/tearleads-engine/src/sync/projections_citations.rs) keeps bundles the engine verified or authored, in memory; a failed check drops the entries it used, and signing out, an organization's remote reset or a restart empties it |
+| `Citable` / `CiteHeldBytes` | [`HeldProjectionCitations`](../../../packages/core/crates/tearleads-engine/src/sync/projections_citations.rs) lists only what the engine holds in memory, at most [`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`](../../../packages/validators/src/request/writerProjectionQuery.ts) hashes, plus at most [`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`](../../../packages/validators/src/request/writerProjectionQuery.ts) held directory payloads |
 | `Omitted` / `OmitOnlyCited` | [`encodeContainerWriterProjectionBatch`](../../../packages/validators/src/response/writerProjectionBatchWire.ts) and [`encodeDocumentWriterProjectionBatch`](../../../packages/validators/src/response/writerProjectionBatchWire.ts) omit only hashes (and directory payloads of states) the request cited, after the ordinary build, authorization and stored-evidence verification |
-| `Rebuilds` / `RefetchUncited` | [`decodeContainerWriterProjectionBatch`](../../../packages/validators/src/response/writerProjectionBatchWire.ts) and [`decodeDocumentWriterProjectionBatch`](../../../packages/validators/src/response/writerProjectionBatchWire.ts) fill omissions, directory payloads included, only from the cited bytes; a gap makes [`runCitedBatchRead`](../../../packages/api-client/src/writerProjectionBatchRequests.ts) refetch once with no hints |
+| `Rebuilds` / `RefetchUncited` | [`decodeContainerWriterProjectionBatch`](../../../packages/validators/src/response/writerProjectionBatchWire.ts) and [`decodeDocumentWriterProjectionBatch`](../../../packages/validators/src/response/writerProjectionBatchWire.ts) fill omissions, directory payloads included, only from the cited bytes; a gap makes [`query_container_writer_projections`](../../../packages/core/crates/tearleads-engine/src/sync/projections.rs) and [`query_document_writer_projections`](../../../packages/core/crates/tearleads-engine/src/sync/projections.rs) refetch once with no hints |
 
 The model abstracts one valid object history, with complete retained evidence
-and an authorized actor. A device's durable verified-bundle table is the set
-`held` of versions whose bytes it stores; `known` models the rejected design of
+and an authorized actor. A device's in-memory citation cache is the set `held`
+of versions whose bytes it has; `known` models the rejected design of
 a hash-only table whose bytes may be gone. It does not model signatures,
 missing dependencies, cycles, hierarchy depth, or storage corruption. Runtime
 regressions exercise the real signature verifier and histories longer than
@@ -66,26 +66,25 @@ takes O(log N). The index expands only down to requested floors.
 
 Writer projections cite each manifest by hash. A projection query may list, in
 its `knownCitations` body field, manifest hashes whose verified bundles the
-device durably holds; the API omits exactly those it would have served and names
-them in `omittedBundles`. The device refills each omission from the bytes it
-cited and verifies the rebuilt projection as if it had arrived whole, so a
-held bundle is evidence bytes, never a verification result. `Read` checks the
-two rules that keep honest reads available whatever the device evicted: cite
-only held bytes (`CiteHeldBytes`) and omit only what was cited
-(`OmitOnlyCited`). The registered configuration proves them sufficient without
-the production refetch; each negative control drops one rule and TLC finds an
-honest refusal. `Read` lets a request cite any subset of held bytes, so the
-production selection (the read object's lineage and its organization's recent
-rows, never another organization's) needs no separate abstraction; the identity
-a read is bound to is outside this model. `RefetchUncited` models the production
-fallback: a rebuild gap refetches once with no citations, which an honest API
-serves in full. Losing the table (`Evict` to nothing) therefore yields a
-complete response, and no device depends on another's cache. The API still walks
-and verifies every manifest it cites, because its own KEK verification consumes
+device holds; the API omits exactly those it would have served and names them in
+`omittedBundles`. The device refills each omission from the bytes it cited and
+verifies the rebuilt projection as if it had arrived whole, so a held bundle is
+evidence bytes, never a verification result. `Read` checks the two rules that
+keep honest reads available whatever the device evicted: cite only held bytes
+(`CiteHeldBytes`) and omit only what was cited (`OmitOnlyCited`). The registered
+configuration proves them sufficient without the production refetch; each
+negative control drops one rule and TLC finds an honest refusal. `Read` lets a
+request cite any subset of held bytes, so the production choice, which is
+everything held, needs no separate abstraction; the identity a read is bound to
+is outside this model. `RefetchUncited` models the production fallback: a
+rebuild gap refetches once with no citations, which an honest API serves in
+full. Losing the cache (`Evict` to nothing) therefore yields a complete
+response, and no device depends on another's cache. The API still walks and
+verifies every manifest it cites, because its own KEK verification consumes
 those states and the served policy evidence must cover every bundle the device
 re-verifies; citation saves bytes, not server work. See [the transport
 contract](../../../docs/principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff).
-No existing history is trusted merely because its depth is large.
-Regressions cover a full 4,098-entry verification without markers, a marked
-history that is neither walked nor re-signed, edited rows, forged markers and a
-rotated secret. The model does not abstract markers.
+No existing history is trusted merely because its depth is large. Regressions
+cover a full 4,098-entry verification without markers, a marked history that is
+neither walked nor re-signed, edited rows, forged markers and a rotated secret.
+The model does not abstract markers.

@@ -25,7 +25,6 @@ import type {
   RequestResult,
   RequestResultOptions,
 } from "../types";
-import type { VerifiedManifestCitations } from "../verifiedManifestCitations";
 import {
   CitingProjectionCache,
   evictWriterProjectionsCiting,
@@ -66,7 +65,6 @@ export class ApiClientContext {
   readonly transport: OperationTransport;
   readonly request: OperationRequestFn;
   readonly requestResult: OperationRequestResultFn;
-  verifiedManifestCitations: VerifiedManifestCitations | null = null;
   readonly containerDocumentLaneRequestsByKey = new Map<
     string,
     Promise<RequestResult<ListContainerDocumentLanesResponse>>

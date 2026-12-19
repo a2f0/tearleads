@@ -15,7 +15,6 @@ export { ACCESS_MANIFEST_VERIFICATION_REVISION } from "./access/accessManifestVe
 export * from "./access/accessManifestVerificationTypes";
 export * from "./access/checkpoints";
 export * from "./access/checkpointTypes";
-export { prepareHeldProjectionCitations } from "./access/heldProjectionCitations";
 export * from "./containerAccess/containerAccess";
 export { MAX_CONTAINER_RECITATION_EPOCH } from "./containerAccess/containerAccessReciteBody";
 export * from "./containerAccess/containerAccessTypes";

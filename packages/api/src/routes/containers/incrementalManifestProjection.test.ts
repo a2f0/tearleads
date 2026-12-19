@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import { createTestUser } from "@tearleads/test-utils";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
   isCitedContainerKekLevel,
   QueryContainerWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
-import { createHeldManifestCitations } from "../../../test/helpers/heldManifestCitations";
+import { createCitingDevice } from "../../../test/helpers/citingDevice";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { buildBareRekeyMutation } from "../../../test/helpers/pureApiContainerOps";
@@ -62,20 +61,18 @@ test("cited manifest projections verify rotations while hints never grant access
       return response;
     },
   });
-  const client = new ApiClient(server.url.origin);
-  client.setAuthToken(tree.owner.token);
-  const held = createHeldManifestCitations();
-  client.setVerifiedManifestCitations(held.citations);
+  const device = createCitingDevice({
+    origin: server.url.origin,
+    token: tree.owner.token,
+  });
   const read = async () => {
-    client.clearWriterProjectionCaches();
-    const projection = await client.getContainerWriterProjection(tree.rootId);
-    if (!projection) throw new Error("Expected root projection");
+    const projection = await device.readContainer(tree.rootId);
     // Verify the projected head builds a valid signed successor mutation.
     const planned = await buildBareRekeyMutation(tree.owner, tree.rootId);
     expect(planned.request.previousManifestRef?.manifestHash).toBe(
       projection.path.at(-1)?.manifestHash,
     );
-    held.holdContainer(projection);
+    device.holdContainer(projection);
     return projection;
   };
   try {

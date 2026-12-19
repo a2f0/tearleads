@@ -44,23 +44,6 @@ export class PrincipalHistoryRequestContext {
     };
   }
 
-  /**
-   * Another request of the same operation, with its own options: an account
-   * switch at any point cancels both, while a session renewal in either
-   * carries over.
-   */
-  derive(options: RequestResultOptions): PrincipalHistoryRequestContext {
-    return new PrincipalHistoryRequestContext(
-      this.runtime,
-      this.method,
-      this.path,
-      options,
-      this.operation,
-      this.identity,
-      this.readOnly,
-    );
-  }
-
   cancelled(): boolean {
     return (
       this.identity.session?.aborted === true ||

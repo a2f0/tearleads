@@ -2,8 +2,8 @@ import { expect } from "bun:test";
 import {
   encodeContainerWriterProjectionBatch,
   encodeDocumentWriterProjectionBatch,
+  rejectDecodedProjection,
 } from "@tearleads/validators/response";
-import { toServedAccessManifestBundle } from "@tearleads/validators/util";
 import { HttpResponse, http } from "msw";
 import {
   createContainerWriterProjectionResponse,
@@ -382,61 +382,25 @@ testApiClient(
 );
 
 testApiClient(
-  "citation-hinted batch read falls back to plain request on shape mismatch",
+  "a projection a verifier refused is read again instead of served from cache",
   async () => {
-    const validHash = "a".repeat(64);
-    const c1 = {
-      ...containerFixture("cited-c-1"),
-      path: [
-        {
-          event: {
-            body: { eventType: "container.create" },
-            event: { eventType: "container.create" },
-            eventHash: "e".repeat(64),
-          },
-          manifest: { objectId: "cited-c-1", objectKind: "container" },
-          manifestHash: validHash,
-          state: { containerId: "cited-c-1" },
-        },
-      ],
-    };
-    const seenKnownCounts: number[] = [];
-
+    const served = containerFixture("refused-c-1");
+    let reads = 0;
     server.use(
-      http.post(
-        `${apiBaseUrl}/containers/writer-projections/query`,
-        async ({ request }) => {
-          const body = (await request.json()) as {
-            knownCitations?: { manifests?: string[] };
-          };
-          const count = body.knownCitations?.manifests?.length ?? 0;
-          seenKnownCounts.push(count);
-          if (count > 0) {
-            // Dishonestly omit an unheld manifest hash to trigger shape fallback.
-            return HttpResponse.json({
-              ...encodeSingleContainerProjectionBatch(c1),
-              bundles: {},
-              omittedBundles: ["f".repeat(64)],
-            });
-          }
-          return HttpResponse.json(encodeSingleContainerProjectionBatch(c1));
-        },
-      ),
+      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () => {
+        reads += 1;
+        return HttpResponse.json(encodeSingleContainerProjectionBatch(served));
+      }),
     );
-
-    const leaf = c1.path[0];
-    if (!leaf) throw new Error("missing leaf");
     const client = new ApiClient(apiBaseUrl);
-    client.setVerifiedManifestCitations({
-      cite: async () => [toServedAccessManifestBundle(leaf)],
-    });
-    const res = await client.queryContainerWriterProjections([
-      { id: c1.containerId },
-    ]);
-    expect(seenKnownCounts).toEqual([1, 0]);
-    expect(res.get(c1.containerId)).toMatchObject({
-      containerId: c1.containerId,
-    });
+    const read = () => client.getContainerWriterProjection(served.containerId);
+    const first = await read();
+    if (!first) throw new Error("projection did not load");
+    expect(await read()).toBe(first);
+    expect(reads).toBe(1);
+    rejectDecodedProjection(first);
+    expect(await read()).toEqual(first);
+    expect(reads).toBe(2);
   },
 );
 

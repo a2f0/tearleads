@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import { createTestUser } from "@tearleads/test-utils";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
   isCitedContainerKekLevel,
   QueryDocumentWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
-import { createHeldManifestCitations } from "../../../test/helpers/heldManifestCitations";
+import { createCitingDevice } from "../../../test/helpers/citingDevice";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import {
@@ -80,10 +79,9 @@ test("real document projections cite held manifests through links, rotations and
       return response;
     },
   });
-  const client = new ApiClient(server.url.origin);
-  client.setAuthToken(owner.token);
-  const held = createHeldManifestCitations();
-  client.setVerifiedManifestCitations(held.citations);
+  const signIn = () =>
+    createCitingDevice({ origin: server.url.origin, token: owner.token });
+  const device = signIn();
   try {
     const created = await createPureApiDocument({
       containerId: root.kekState.containerId,
@@ -100,13 +98,9 @@ test("real document projections cite held manifests through links, rotations and
         targetContainerId: childId,
       });
     };
-    const read = async (apiClient = client) => {
-      apiClient.clearWriterProjectionCaches();
-      const projection = await apiClient.getDocumentWriterProjection(
-        created.documentId,
-      );
-      if (!projection) throw new Error("Expected document projection");
-      if (apiClient === client) held.holdDocument(projection);
+    const read = async (reader = device) => {
+      const projection = await reader.readDocument(created.documentId);
+      reader.holdDocument(projection);
       return projection;
     };
     await linkChild();
@@ -138,9 +132,7 @@ test("real document projections cite held manifests through links, rotations and
     expect(samples[3]?.omitted).toBeGreaterThan(0);
     // The rotated root's level is new; levels below it may still be held.
     expect(samples[3]?.citedLevels).toBeLessThan(samples[3]?.levels ?? 0);
-    const fresh = new ApiClient(server.url.origin);
-    fresh.setAuthToken(owner.token);
-    const recovered = await read(fresh);
+    const recovered = await read(signIn());
     expect(samples).toHaveLength(5);
     expect(recitedContainerIds).toEqual([]);
     expect(samples.at(-1)?.hinted).toBe(false);
