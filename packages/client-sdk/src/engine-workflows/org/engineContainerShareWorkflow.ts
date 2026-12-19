@@ -33,7 +33,7 @@ import {
 
 interface ShareContainerWithGroupInput {
   readonly accessLevel: "admin" | "read" | "write";
-  readonly apiBaseUrl?: string | undefined;
+  readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
   readonly containerId: string;
   readonly expectedGroupName: string;
@@ -214,7 +214,7 @@ async function dispatchUserShareWithRetries(input: {
 
 export async function runEngineShareContainerWithUser(input: {
   readonly accessLevel: "admin" | "read" | "write";
-  readonly apiBaseUrl?: string | undefined;
+  readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
   readonly containerId: string;
   readonly organizationId: string;

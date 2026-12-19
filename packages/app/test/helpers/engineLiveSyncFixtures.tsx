@@ -20,6 +20,8 @@ export function LiveSyncHarness({
 }
 
 export function makeLiveSyncFixture(options?: {
+  /** What the engine stored for this install's device, if it has one. */
+  readonly deviceStatus?: "enrolled" | "removed";
   readonly failFirstStart?: boolean;
   readonly startRetryBaseDelayMs?: number;
 }) {
@@ -33,7 +35,21 @@ export function makeLiveSyncFixture(options?: {
     async dispatch(command) {
       if (command.method === "getDeviceEnrollment") {
         return {
-          enrollment: null,
+          enrollment: options?.deviceStatus
+            ? {
+                chainStateHash: "hash-1",
+                chainVersion: 2,
+                contactsSystemSlotV2: "sys_v1_enrolled",
+                deviceId: "paired-dev-1",
+                encapsulationPublicKey: "enc-pub",
+                identityTrustDomain: "https://api.tearleads.com",
+                keyEpochCount: 1,
+                signingPublicKey: "sig-pub",
+                status: options.deviceStatus,
+                updatedAt: "2026-01-01T00:00:00Z",
+                userId: "user-1",
+              }
+            : null,
           kind: "deviceEnrollment",
         };
       }

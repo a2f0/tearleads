@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import type { EngineClientCommand } from "@tearleads/client-sdk";
 import {
   INITIAL_ENGINE_LIVE_SYNC_STATE,
   transitionEngineLiveSyncState,
@@ -15,7 +14,6 @@ import {
   makeLiveSyncFixture,
   makeTarget,
 } from "../../../test/helpers/engineLiveSyncFixtures";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import { resolveCanonicalApiOrigin } from "./useEngineLiveSync";
 
 afterEach(cleanup);
@@ -266,67 +264,20 @@ test("useEngineLiveSync retries after a transient syncStart failure and installs
 });
 
 test("useEngineLiveSync uses enrolled device signer on paired seedless installs", async () => {
-  const dispatched: EngineClientCommand[] = [];
-  const { client } = createFakeEngineClient({
-    async dispatch(command) {
-      if (command.method === "getDeviceEnrollment") {
-        return {
-          enrollment: {
-            chainStateHash: "hash-1",
-            chainVersion: 2,
-            contactsSystemSlotV2: "sys_v1_enrolled",
-            deviceId: "paired-dev-1",
-            encapsulationPublicKey: "enc-pub",
-            identityTrustDomain: "https://api.tearleads.com",
-            keyEpochCount: 1,
-            signingPublicKey: "sig-pub",
-            status: "enrolled",
-            updatedAt: "2026-01-01T00:00:00Z",
-            userId: "user-1",
-          },
-          kind: "deviceEnrollment",
-        };
-      }
-      dispatched.push(command);
-      return {
-        kind: "syncStatus",
-        status: {
-          authenticated: true,
-          credentialsInstalled: command.method === "syncInstallCredentials",
-          effects: [],
-          lastWorkflowResult: null,
-          lifecycle: "active",
-          pendingAttachmentSyncs: [],
-          pendingDocumentSyncs: [],
-          pendingHttpRequestId: null,
-          primaryAttention: null,
-          realtimeState: "disconnected",
-          treeReady: false,
-        },
-      };
-    },
+  const { baseInput, dispatched } = makeLiveSyncFixture({
+    deviceStatus: "enrolled",
   });
-
   const view = render(
     <LiveSyncHarness
       input={{
-        apiBaseUrl: "https://api.tearleads.com/v1",
-        authToken: "token-paired",
+        ...baseInput,
         crypto: {
           encapsulationKeyPair: null,
           signingFingerprint: "fp-root-1",
           signingKeyPair: null,
           userEncryptionSecretKeys: [],
         },
-        enabled: true,
-        engineClient: client,
-        isAuthenticated: true,
-        logError: () => undefined,
-        online: true,
-        organizationId: "org-1",
         signingFingerprint: "fp-root-1",
-        syncEnabled: true,
-        userId: "user-1",
       }}
     />,
   );
@@ -350,5 +301,28 @@ test("useEngineLiveSync uses enrolled device signer on paired seedless installs"
       useEnrolledDeviceSigner: true,
     });
   }
+  view.unmount();
+});
+
+test("useEngineLiveSync gives a removed device no signer, even with the root key on the page", async () => {
+  const { baseInput, dispatched } = makeLiveSyncFixture({
+    deviceStatus: "removed",
+  });
+  expect(baseInput.crypto?.signingKeyPair).toBeTruthy();
+  const view = render(<LiveSyncHarness input={baseInput} />);
+  await waitFor(() => {
+    expect(dispatched.map((c) => c.method)).toEqual(["syncStart"]);
+  });
+  // A new token is sent only once the start, and what follows it, is done.
+  view.rerender(
+    <LiveSyncHarness input={{ ...baseInput, authToken: "token-b" }} />,
+  );
+  await waitFor(() => {
+    expect(dispatched.at(-1)?.method).toBe("syncSetSession");
+  });
+  expect(dispatched.map((c) => c.method)).toEqual([
+    "syncStart",
+    "syncSetSession",
+  ]);
   view.unmount();
 });

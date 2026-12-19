@@ -250,15 +250,20 @@ export function buildLiveSyncTarget(params: {
   };
 }
 
+/**
+ * The enrolled device signs where there is one, and the root key where none was
+ * ever enrolled. The root key does not stand in for a removed device.
+ */
 export function resolveLiveSyncSigner(
-  enrolledDevice: EngineDeviceEnrollmentSummary | null,
+  enrollment: EngineDeviceEnrollmentSummary | null,
   crypto: SigningCrypto | null,
   signingFingerprint: string | null,
 ): LiveSyncSigner | null {
-  if (enrolledDevice) {
+  if (enrollment?.status === "removed") return null;
+  if (enrollment?.status === "enrolled") {
     return {
-      deviceId: enrolledDevice.deviceId,
-      keyTag: `enrolled:${enrolledDevice.deviceId}:${enrolledDevice.chainVersion}:${enrolledDevice.chainStateHash}:${enrolledDevice.keyEpochCount ?? 0}`,
+      deviceId: enrollment.deviceId,
+      keyTag: `enrolled:${enrollment.deviceId}:${enrollment.chainVersion}:${enrollment.chainStateHash}:${enrollment.keyEpochCount ?? 0}`,
       mode: "enrolled",
     };
   }

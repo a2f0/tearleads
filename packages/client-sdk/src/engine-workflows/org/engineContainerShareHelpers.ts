@@ -103,7 +103,7 @@ export function parseGroupPolicyHead(
 }
 
 export async function resolveShareAuthorContext(input: {
-  readonly apiBaseUrl?: string | undefined;
+  readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
   readonly organizationId: string;
   readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;

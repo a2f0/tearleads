@@ -45,6 +45,7 @@ async function resolvePolicyJournalContexts(
   tearleads: Tearleads,
   apiBaseUrl: string,
   organizationId: string,
+  purpose: "inspect" | "send",
 ): Promise<readonly PolicyJournalContext[]> {
   const runtime = tearleads.runtime.input();
   const userId = runtime.auth.userId ?? tearleads.session.userId;
@@ -61,8 +62,10 @@ async function resolvePolicyJournalContexts(
     rootFingerprint,
     userId,
   }).catch((error: unknown) => {
-    // It signs nothing more, but what the root key left unfinished remains.
-    if (error instanceof DeviceRemovedError) return null;
+    // It sends nothing more, but can still drop what the root key left.
+    if (purpose === "inspect" && error instanceof DeviceRemovedError) {
+      return null;
+    }
     throw error;
   });
   const root =
@@ -152,6 +155,7 @@ async function retryEnginePendingPolicyMutation(
     tearleads,
     apiBaseUrl,
     organizationId,
+    "send",
   );
   const ctx =
     (await findPolicyJournalEntry(client, contexts))?.context ?? contexts[0];
@@ -203,6 +207,7 @@ export function createEnginePolicyJournalActions(
         tearleads,
         apiBaseUrl,
         organizationId,
+        "inspect",
       ),
     );
   return {

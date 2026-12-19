@@ -333,7 +333,7 @@ export async function setEngineOrganizationLeaveRequested(
   tearleads: Tearleads,
   organizationId: string,
   requested: boolean,
-  apiBaseUrl?: string,
+  apiBaseUrl: string | undefined,
 ): Promise<OrganizationLeaveRequestResult> {
   try {
     if (apiBaseUrl) {

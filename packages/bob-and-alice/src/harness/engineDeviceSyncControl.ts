@@ -69,14 +69,11 @@ async function resolveSyncSigner(
       userId,
     })
     .catch(() => null);
-  const enrolledDevice =
-    enrolledRes?.kind === "deviceEnrollment" &&
-    enrolledRes.enrollment?.status === "enrolled"
-      ? enrolledRes.enrollment
-      : null;
+  const enrollment =
+    enrolledRes?.kind === "deviceEnrollment" ? enrolledRes.enrollment : null;
   const { crypto } = shell.runtime.input();
   const signer = resolveLiveSyncSigner(
-    enrolledDevice,
+    enrollment,
     crypto,
     shell.identity.signingFingerprint,
   );

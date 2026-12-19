@@ -39,6 +39,7 @@ function engineWith(
 ): EngineClient {
   return {
     dispatch: async (command: EngineClientCommand) => dispatch(command),
+    onSyncStatus: () => () => undefined,
   } as unknown as EngineClient;
 }
 
@@ -246,4 +247,71 @@ test("with a commit pending in each journal, the device's comes first and hides 
     ).toBe(true);
   }
   expect(await actions.readPendingPolicyMutation("org-1")).toBeNull();
+});
+
+describe("a commit that the root key left unfinished", () => {
+  const mutation = { groupId: "group-1", kind: "group-create", request: {} };
+
+  /** Records which key's journal each action names. */
+  function actionsOn(status: EngineDeviceEnrollmentSummary["status"]) {
+    const used: string[] = [];
+    const actions = createEnginePolicyJournalActions(
+      engineWith((command) => {
+        switch (command.method) {
+          case "getDeviceEnrollment":
+            return {
+              enrollment: enrollmentOf(status),
+              kind: "deviceEnrollment",
+            };
+          case "getPolicyJournalStatus":
+            return {
+              kind: "policyJournalStatus",
+              status:
+                command.scope.signingFingerprint === rootFingerprint
+                  ? { mutation, status: "pending" }
+                  : { status: "empty" },
+            };
+          case "abandonPolicyJournal":
+            used.push(`abandon:${command.params.scope.signingFingerprint}`);
+            return { abandoned: true, kind: "policyJournalAbandoned" };
+          case "remoteOrgWorkflow":
+            if (command.input.operation === "policyJournalRecover") {
+              used.push(`retry:${command.input.scope.signingFingerprint}`);
+            }
+            throw new Error("the retry was sent");
+          default:
+            return { kind: "other" };
+        }
+      }),
+      {
+        ...tearleads,
+        session: { captureSignIn: () => () => true, userId: USER },
+      } as unknown as Tearleads,
+      API,
+    );
+    const abandon = () =>
+      actions.abandonPendingPolicyMutation({
+        acknowledgeUnknownOutcome: true,
+        mutation: mutation as never,
+        organizationId: "org-1",
+      });
+    return { abandon, retry: actions.retryPendingPolicyMutation, used };
+  }
+
+  test("can be retried or abandoned once the device signs", async () => {
+    const { abandon, retry, used } = actionsOn("enrolled");
+    await expect(retry("org-1")).rejects.toThrow("the retry was sent");
+    expect(await abandon()).toBe(true);
+    expect(used).toEqual([
+      `retry:${rootFingerprint}`,
+      `abandon:${rootFingerprint}`,
+    ]);
+  });
+
+  test("can be abandoned but not sent from a removed device", async () => {
+    const { abandon, retry, used } = actionsOn("removed");
+    await expect(retry("org-1")).rejects.toThrow("This device was removed");
+    expect(await abandon()).toBe(true);
+    expect(used).toEqual([`abandon:${rootFingerprint}`]);
+  });
 });
