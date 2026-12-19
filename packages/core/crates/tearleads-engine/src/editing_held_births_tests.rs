@@ -1,7 +1,9 @@
 //! Release of documents that an import held back and never sent.
 
 use tearleads_client::repos::documents::{get_document, list_held_births};
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::history::{
+    HistoryUpdateState, PartialVersionRange, list_queued_history_updates,
+};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::crdt::document_shape::{
@@ -54,6 +56,23 @@ fn queued_count(conn: &mut NativeSqliteConnection) -> Result<usize, Box<dyn std:
     Ok(list_queued_history_updates(conn, DOCUMENTS_APP_KIND, LOCAL_ID)?.len())
 }
 
+/// The second queued update carries only what the first one lacks.
+fn assert_second_update_follows_the_first(conn: &mut NativeSqliteConnection) -> TestResult {
+    let mut ranges: Vec<PartialVersionRange> = Vec::new();
+    for update in list_queued_history_updates(conn, DOCUMENTS_APP_KIND, LOCAL_ID)? {
+        let HistoryUpdateState::QueuedLocal { partial, .. } = update.state else {
+            return Err("not a queued edit".into());
+        };
+        ranges.push(partial.ok_or("no range")?);
+    }
+    let [birth, later] = ranges.as_slice() else {
+        return Err(format!("{} updates are queued", ranges.len()).into());
+    };
+    assert_eq!(birth.start_version_vector, empty_version_vector());
+    assert_eq!(later.start_version_vector, birth.end_version_vector);
+    Ok(())
+}
+
 #[test]
 fn an_abandoned_import_is_queued_with_the_text_typed_since() -> TestResult {
     let dir = TempTestDir::new("held-birth-release");
@@ -100,9 +119,13 @@ fn an_abandoned_import_is_queued_with_the_text_typed_since() -> TestResult {
         LOCAL_ID
     )?);
     assert_eq!(queued_count(&mut conn)?, 1);
+    assert_eq!(mgr.sync_refresh_all(&mut conn).len(), 0);
+    let (unsaved, queued_up_to, current) =
+        mgr.get(LOCAL_ID).ok_or("closed")?.persistence_fingerprint();
+    assert!(!unsaved);
+    assert_eq!(queued_up_to, current, "the open session knows of it");
     type_text(&mut mgr, &mut conn, &mut rng, "another remark")?;
-    assert_eq!(queued_count(&mut conn)?, 2, "later text is queued at once");
-    Ok(())
+    assert_second_update_follows_the_first(&mut conn)
 }
 
 #[test]
@@ -138,7 +161,7 @@ fn an_import_that_is_still_running_attaches_its_file_after_the_release() -> Test
     )?;
 
     assert!(attached.queued_update_id.is_some());
-    assert_eq!(queued_count(&mut conn)?, 2, "the file follows the document");
+    assert_second_update_follows_the_first(&mut conn)?;
     let live = list_document_attachments(mgr.get(LOCAL_ID).ok_or("closed")?.doc());
     assert_eq!(live.len(), 1);
     Ok(())

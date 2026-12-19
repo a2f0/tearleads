@@ -158,6 +158,15 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
             next_pending_base = merge_version_vectors(&[pending_base_version, marker])?;
         }
     }
+    // The birth that this session holds back was queued without it, so its next
+    // update starts after what was queued.
+    if defer_initial_update
+        && let Some(released) = fresh.pending_base_version.as_deref()
+        && !released.is_empty()
+        && released != empty_version_vector()
+    {
+        next_pending_base = merge_version_vectors(&[&next_pending_base, released])?;
+    }
     let projection = if app_kind == DOCUMENTS_APP_KIND {
         get_document_projection(storage, local_id)?
     } else {
