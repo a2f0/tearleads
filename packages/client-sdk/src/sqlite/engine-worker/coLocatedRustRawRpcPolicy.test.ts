@@ -61,10 +61,14 @@ describe("coLocatedRustRawRpcRule", () => {
     expect(rulesOf(Object.keys(owned))).toEqual(owned);
   });
 
-  test("refuses a sync or system method it has no rule for", () => {
+  test("refuses a method it has no rule for in a service it rules", () => {
     const unknown = {
       ...allRuled("refuse", SYNC, ["SyncAddedLater"]),
       ...allRuled("refuse", SYSTEM, ["AddedLater"]),
+      ...allRuled("refuse", `${ENGINE}EngineRemoteWorkflowService/`, [
+        "SeedAddedLater",
+      ]),
+      ...allRuled("refuse", BILLING, ["WorkflowAddedLater"]),
     };
     expect(rulesOf(Object.keys(unknown))).toEqual(unknown);
   });
@@ -87,6 +91,7 @@ describe("coLocatedRustRawRpcRule", () => {
         "EngineDocumentService/SaveDocument",
         "EngineSliceService/GetSliceSnapshot",
         "EngineRemoteWorkflowService/TakeRemoteWorkflowResult",
+        "EngineRemoteWorkflowService/SeedVerifyLocal",
         "EngineServiceAddedLater/AnyMethod",
       ]),
       ...allRuled("forward", BILLING, ["ResolveBillingView"]),

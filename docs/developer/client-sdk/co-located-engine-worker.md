@@ -74,8 +74,9 @@ some of them
 - the effect answers (`SyncDeliverHttpResponse`, `SyncDeliverHttpError`,
   `SyncOnWsOpen`, `SyncOnWsFrame`, `SyncOnWsClose`, `SyncOnTimer`), which
   only the runner's own `fetch`, `WebSocket`, and timers may produce;
-- any other sync or system method that has no rule, so a call added to either
-  service later is refused until it is given one;
+- any other method of the sync, system, remote workflow, or billing service
+  that has no rule, so a call added to one of them later is refused until it
+  is given one;
 - the local seed calls, unless the worker was started with
   `allowLocalSeeding`;
 - a frame that is not exactly one method followed by at most one payload.

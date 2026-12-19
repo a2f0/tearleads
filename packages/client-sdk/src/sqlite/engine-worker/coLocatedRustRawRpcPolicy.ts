@@ -60,8 +60,11 @@ const RULES = new Map<string, CoLocatedRustRawRpcRule>([
   [`${REMOTE_SERVICE}RemoteAuthWorkflow`, { ...STATUS, maySignOut: true }],
   [`${REMOTE_SERVICE}RemoteOrgWorkflow`, STATUS],
   [`${REMOTE_SERVICE}RemoteRootAdmin`, STATUS],
+  [`${REMOTE_SERVICE}TakeRemoteWorkflowResult`, FORWARD],
+  [`${REMOTE_SERVICE}SeedVerifyLocal`, FORWARD],
   [`${REMOTE_SERVICE}SeedLocalContinuity`, LOCAL_SEED],
   [`${REMOTE_SERVICE}SeedLocalSyncRefusals`, LOCAL_SEED],
+  [`${BILLING_SERVICE}ResolveBillingView`, FORWARD],
   [`${BILLING_SERVICE}RemoteBillingWorkflow`, STATUS],
   [`${BILLING_SERVICE}RemoteRootBillingAdmin`, STATUS],
 
@@ -71,10 +74,21 @@ const RULES = new Map<string, CoLocatedRustRawRpcRule>([
   [`${DOCUMENT_SERVICE}PurgeDocument`, REMOTE_STATUS],
 ]);
 
+/** Services whose every call needs a rule: an unlisted one is refused. */
+const RULED_SERVICES = [
+  SYNC_SERVICE,
+  SYSTEM_SERVICE,
+  REMOTE_SERVICE,
+  BILLING_SERVICE,
+];
+
 /**
- * The rule for one RPC method. A sync or system method that is not listed is
- * refused, so a call added to either service later stays with the worker
- * until it is given a rule here. Every other service is forwarded.
+ * The rule for one RPC method. The sync and system services hold the calls
+ * the worker keeps, and the remote workflow and billing services hold the
+ * calls that answer with a status or seed local data. A method of one of
+ * them that is not listed is refused, so a call added later cannot skip the
+ * seed gate or lose its status before it is given a rule here. Every other
+ * service is forwarded.
  */
 export function coLocatedRustRawRpcRule(
   method: string,
@@ -83,7 +97,7 @@ export function coLocatedRustRawRpcRule(
   if (listed !== undefined) {
     return listed;
   }
-  return method.startsWith(SYNC_SERVICE) || method.startsWith(SYSTEM_SERVICE)
+  return RULED_SERVICES.some((service) => method.startsWith(service))
     ? REFUSE
     : FORWARD;
 }

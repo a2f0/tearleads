@@ -204,9 +204,12 @@ async function openAndMigrateEngine(params: EngineColdInitParams): Promise<{
     workerUrl: params.workerUrl,
   });
 
+  let tableCount = 0;
   try {
     coordinator.start();
     await waiter.promise;
+    const version = await coordinator.execute({ method: "version" });
+    tableCount = version.kind === "version" ? version.version.tableCount : 0;
   } catch (error) {
     waiter.clear();
     await coordinator.close().catch(() => undefined);
@@ -215,9 +218,6 @@ async function openAndMigrateEngine(params: EngineColdInitParams): Promise<{
 
   const endAt = migratedAt ?? performance.now();
   const midAt = openedAt ?? endAt;
-  const version = await coordinator.execute({ method: "version" });
-  const tableCount =
-    version.kind === "version" ? version.version.tableCount : 0;
   return {
     coordinator,
     getWorker: () => capturedWorker,
