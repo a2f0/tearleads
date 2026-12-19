@@ -18,8 +18,9 @@ Line numbers are from `cdba601a7`. Re-check them before acting on any of it.
 - The page compiles the file while its modules load, before the first render.
   The host profile asks for it.
 - Most callers are small UI helpers that need a synchronous answer, so they
-  cannot become worker calls as they are. The main exception is identity code
-  that runs before a database is open, which the worker cannot answer today.
+  cannot become worker calls as they are. The main exception is identity code,
+  which mostly runs before a database is open and which the worker cannot answer
+  today.
 - Removing the file depends on Phase 4 and on an engine change that B6 may not
   make. See [what must go first](#before-the-page-can-drop-the-file).
 
@@ -49,13 +50,16 @@ engine RPC that already does the job.
 
 ### Unlock only
 
-These run before the database opens, or while no database exists yet. All of
-them use the identity, signing and envelope clients.
+These handle identity keys before the database opens, while no database exists
+yet, or while one identity replaces another. Between them they use the identity,
+signing and envelope clients; the seed phrase functions use only the identity
+client.
 
 | Caller | Reached from | Sync | RPC |
 | --- | --- | --- | --- |
 | `importKeyPackage`: checks both key pairs and the seed phrase | [`localIdentityPersistence.ts:91`](../../../packages/app/src/providers/identity/localIdentityPersistence.ts), on every start with a saved identity; `localIdentityTransition.ts:97`; `identityPairingRollback.ts:97` | no | none |
-| `createIdentityKeyPackage`, `parseIdentityKeyPackage` | [`localIdentitySwitching.ts:246`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts), `localIdentityPersistence.ts:232`, `localIdentityTransition.ts:64`, `identityPairingRollback.ts:38` | no | none |
+| `parseIdentityKeyPackage`, `createIdentityKeyPackage`: check an imported package | [`localIdentitySwitching.ts:246`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts) | no | none |
+| `exportKeyPackage`: the current identity's package. A database can be open: the previous identity's during a switch, or the new one after pairing or recovery | `localIdentityPersistence.ts:232`, `localIdentityTransition.ts:64`, `identityPairingRollback.ts:38` | no | none |
 | New seed phrase and its key pairs | [`localIdentityGeneration.ts:39`](../../../packages/app/src/providers/identity/localIdentityGeneration.ts) | no | none |
 | Key pairs from a typed seed phrase | [`localIdentitySeedPhraseRestore.ts:6`](../../../packages/app/src/providers/identity/localIdentitySeedPhraseRestore.ts), [`useDevicePairingAndRecoveryActions.ts:276`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no | none |
 | Seed phrase check | `useDevicePairingAndRecoveryActions.ts:372`, [`recoveryKeyScanPhrase.ts:7`](../../../packages/app/src/identity/recoveryKeyScanPhrase.ts) | scan only | none |
@@ -63,8 +67,8 @@ them use the identity, signing and envelope clients.
 
 The worker cannot take these over yet, for two reasons:
 
-- It refuses every RPC until a database is open
-  (`requireOpen` in
+- It refuses every RPC until a database is open. This stops all of them but the
+  exports (`requireOpen` in
   [`coLocatedRustEngineWorker.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts)).
 - The engine answers only `tearleads.engine.*` methods
   ([`proto_dispatch.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/proto_dispatch.rs)),
@@ -115,7 +119,7 @@ proposes no change to them.
 | `auth/engineIdentityLinks.ts:99`, `:215` | identity bundle fingerprint |
 | `auth/enginePairingAndDevices.ts:414` | key pairs from a seed phrase, for recovery |
 | `documents/engineDocumentStoreHelpers.ts:140` | SHA-256 of an attachment |
-| `documents/engineDocumentQueries.ts:187`, `documents/engineDocumentQueryMappers.ts:226`, `documents/engineContainerItemWindow.ts:68`, `containers/engineContainerMappers.ts:26` | sync refusal class, shared with the UI helper above |
+| `documents/engineDocumentQueries.ts:187`, `:202`, `documents/engineDocumentQueryMappers.ts:226`, `:364`, `documents/engineContainerItemWindow.ts:68`, `containers/engineContainerMappers.ts:26` | sync refusal class, shared with the UI helper above |
 | `org/engineLocalOrganizations.ts:133`, `org/enginePolicyMetadata.ts:122` | metadata slot |
 | `org/engineOrgMutationEnv.ts:94`, `org/engineOrgPolicyWorkflows.ts:52` | artifact signer name |
 | `org/enginePolicyResolution.ts:203` | identity bundle fingerprint |
@@ -192,9 +196,10 @@ also uses. Deleting the Rust copies would be Team A's work.
    for seeding, incident ids and the identity link too. Blocked only by the
    callers becoming asynchronous where they are not.
 7. **Unlock paths.** Blocked. They need an engine RPC that derives and checks
-   identity keys, and a worker that answers it before a database is open. Both
-   change the engine's WASM file, so they wait for B7 or for Team A. They should
-   not be ported to TypeScript: they handle private keys.
+   identity keys and, for all but the exports, a worker that answers it before a
+   database is open. The RPC changes the engine's WASM file, so they wait for B7
+   or for Team A. They should not be ported to TypeScript: they handle private
+   keys.
 
 ## Before the page can drop the file
 
