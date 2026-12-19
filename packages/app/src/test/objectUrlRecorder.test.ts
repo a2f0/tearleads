@@ -18,8 +18,12 @@ test("only revokes of URLs created while recording are recorded", () => {
 test("restoring puts the original functions back", () => {
   const { createObjectURL, revokeObjectURL } = URL;
   const { restore } = recordObjectUrlRevokes();
-  expect(URL.revokeObjectURL).not.toBe(revokeObjectURL);
-  restore();
+  try {
+    expect(URL.createObjectURL).not.toBe(createObjectURL);
+    expect(URL.revokeObjectURL).not.toBe(revokeObjectURL);
+  } finally {
+    restore();
+  }
   expect(URL.createObjectURL).toBe(createObjectURL);
   expect(URL.revokeObjectURL).toBe(revokeObjectURL);
 });
