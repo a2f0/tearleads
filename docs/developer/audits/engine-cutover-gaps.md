@@ -6,7 +6,8 @@ now, the jobs the test harness does in the app's place, and what took over the
 rest. It is slice B9 of
 [#4105](https://github.com/a2f0/tearleads/issues/4105).
 
-Line numbers are from `15752a743`. Re-check them before acting on any of it.
+Line numbers are from `15752a743`, and from `fd9aec217` in entries 14 to 20.
+Re-check them before acting on any of it.
 "Before" is `f55c81e03^`, the last commit before pull request #3960.
 
 **Run** means a temporary scenario showed it, with a control, and was removed
@@ -16,23 +17,27 @@ afterwards. **Read** means it comes from the code alone.
 
 - A function in the engine does not mean the job is done. Most losses here have
   a working Rust function that only tests call.
-- Two losses matter for security: folder listings are believed without a
-  signature ([1](#1-folder-listings-are-believed)), and removed devices keep
-  their keys ([2](#2-nothing-rotates-keys-after-a-device-removal)).
+- Four losses matter for security. Folder listings are believed without a
+  signature ([1](#1-folder-listings-are-believed)), also about which folder is
+  Trash ([14](#14-the-listing-says-which-folder-is-trash)). Removed devices keep
+  their keys ([2](#2-nothing-rotates-keys-after-a-device-removal)). Nobody
+  checks who signed a leave request ([16](#16-leave-requests-are-not-checked)).
 - Three leave a user stuck: a group member who cannot be removed
   ([3](#3-a-deleted-folder-blocks-group-changes)), an edit that never shows
   ([4](#4-an-edit-listed-before-a-restart-is-never-read)), and a refused move
   that Retry cannot send ([7](#7-a-refused-move-is-never-sent-again)).
 - The scenarios stayed green because the harness does some of these jobs itself.
   See [What the harness supplies](#what-the-harness-supplies).
+- [Engine functions that nothing calls](engine-uncalled-functions.md) goes
+  through the rest of the engine's unused functions.
 
 | # | Lost | Evidence | Owner |
 | --- | --- | --- | --- |
-| 1 | Checking folder listings against the signed head | Run | B12; Team A for the purge, in `fix/purge-placement-check` |
-| 2 | Key rotation after a device removal | Run, see the sign-in audit | B7b, `fix/device-removal-rotations` |
-| 3 | Changing a group after its folder was deleted | Run | none yet |
-| 4 | Remembering a listed edit across a restart | Run | none yet |
-| 5 | Catching up while the live connection is down | Run | none yet |
+| 1 | Checking folder listings against the signed head | Run | B12, design approved; Team A for the purge, in `fix/purge-placement-check` |
+| 2 | Key rotation after a device removal | Run, see the sign-in audit | B7b, the personal organization first; shared ones after Team A's `fix/new-organization-current-key-stack` |
+| 3 | Changing a group after its folder was deleted | Run | Team A |
+| 4 | Remembering a listed edit, or a folder's name, across a restart | Run, folder names read | B15, [#4129](https://github.com/a2f0/tearleads/pull/4129) |
+| 5 | Catching up while the live connection is down | Run | Team A (B16) |
 | 6 | Changing an organization from a paired install | Read | Team A, `fix/enrolled-device-org-signer` |
 | 7 | Sending a refused move again | Run, folder moves read | B10 |
 | 8 | Sending parked writes after two-factor is turned on | Run | B7d |
@@ -41,13 +46,23 @@ afterwards. **Read** means it comes from the code alone.
 | 11 | Leaving rejected updates out of attribution | Run | B13 |
 | 12 | Deleting attachment bytes nothing names | Read | B14 |
 | 13 | Smaller ones | Read | see the entry |
+| 14 | Checking a listed folder's role and name | Run | B17 |
+| 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
+| 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
+| 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Read | none yet |
+| 18 | [Checking a folder that comes back](engine-uncalled-functions.md#a-folder-comes-back-without-proof) | Read | none yet |
+| 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | none yet |
+| 20 | Restoring a store subscription | Read | none yet |
 
-Two more are covered by work already under way, and are not described below:
+Three more are covered by work already under way, and are not described below:
 
 - The organization policy history, by
   [#4125](https://github.com/a2f0/tearleads/pull/4125).
 - The engine's default limit of 200 documents, which about ten callers do not
   set, the Notes list among them. Team A is fixing it.
+- The Organization view says "The organization profile hasn't synced yet" on
+  every device except the one that created the organization. Team A's
+  `fix/list-all-documents` covers it.
 
 "Rebuild Sync State" was lost too. #4116 restored it.
 
@@ -73,10 +88,14 @@ Retry did not put it back. It returned when the document itself synced.
 
 What a dishonest server gains:
 
-- **Deletion: yes.** Read by Team A. `purge_or_unlink_synced_doc`
+- **Deletion: yes.** Run. `purge_or_unlink_synced_doc`
   ([`delete_container.rs:98`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container.rs))
   decides from the local folder links whether deleting a folder or emptying
-  Trash purges a document. A false or stale link can purge it for good.
+  Trash purges a document. In the run, a listing named Trash as the parent of a
+  folder that was never there, and "Empty Trash" purged the folder's note on the
+  server for good. **An honest server is enough:** one device moved a folder out
+  of Trash, a second had not heard of it and emptied Trash, and the note was
+  gone. The server refused to delete the folder itself (409), after the note.
 - **Keys: no.** Read by Team A. No code wraps a key because of a false link.
   Documents are sealed again from their verified head. In the run, the sync
   requests never named the forged folder.
@@ -108,7 +127,7 @@ runs. Pull request #4006 removed the callers.
 Starting the rotation again is not enough for shared organizations. With the
 caller back in place, the engine's own rotation
 ([`shared_org_rotation.rs`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation.rs))
-showed four faults:
+showed five faults:
 
 - **Only a sole signer can rotate.** Run: a second administrator, with everybody's
   identity pinned, fails with `missing_dependency`, and the engine records a
@@ -118,6 +137,12 @@ showed four faults:
   key, nothing was tried again in 61 seconds.
 - **About 62 members are the limit.** Read: each member costs one request, and a
   workflow may send 64 (`MAX_REMOTE_WORKFLOW_STEPS`).
+- **A member this install never verified stops it.** Run, in a personal
+  organization as well: the rotation ends with "missing trusted identity pin for
+  member"
+  ([`personal_org_rotation_trust.rs:198`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_trust.rs)),
+  the group stays at epoch 1, and no incident is recorded. Sharing a folder asks
+  the signed member list in that case (`verifyRosterRecipient`).
 
 **Fix:** under way as B7b, for the personal organization first.
 
@@ -307,7 +332,104 @@ name it are deleted.
 | `documents.retryDownload`, which always rejects now. "Refresh" in Explorer's Downloads panel calls it | A file whose download ended without its bytes waits for a reconnect, a restart, or the file's own Retry button | Ask for the attachment sync from the panel |
 | The API version and network failures of sync. The engine keeps the version and nothing reads it ([`http.rs:138`](../../../packages/core/crates/tearleads-engine/src/sync/http.rs)) | The System Monitor can show the API version as unknown | Put it in the engine's status |
 | Dropping the cached key projection behind Document Info. It hung on the events feed (`engineRuntimeShell.ts:292`) | Document Info can show old access details until the app restarts | Read it from the engine |
+| The names of custom groups while offline. They are kept in memory only ([`engineGroupNameHydration.ts:22`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNameHydration.ts)), and `save_org_group_display_names` ([`org_read_model.rs:241`](../../../packages/core/crates/tearleads-client/src/repos/org_read_model.rs)) has no caller | After a restart without a network, the group is called "Group name unavailable" | Save the names |
+| Sending a new note whose first edit is held back until its file is attached. Nothing looks for such notes at start (`list_deferred_tail_document_scopes`, [`documents.rs:243`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs)) | If the app closes while a file is being imported, its note stays on the device, unsent and not listed as unsynced, until it is opened and edited | List them in `select_local_document_create` ([`sync_intent_eligible.rs:364`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_eligible.rs)) |
+| Signing the folders below a moved, rekeyed or unshared folder again, so that they cite its new head. Sharing and group changes still do ([`commands_remote_containers.rs:398`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers.rs)), the other three do not ([`commands_remote_containers_rotate.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_rotate.rs)) | Nothing. A dishonest server can show the older evidence beside those folders for longer | Call `recite_held_pinned_descendants` there too |
 | Wiping a database that cannot be decrypted. #3970 removed this on purpose | The open fails and shows an error | Correct [the Sentry runbook](../operations/sentry.md), which still describes the wipe |
+
+### 14. The listing says which folder is Trash
+
+A folder's signed head names its parent, its role (Trash, Contacts and so on)
+and the document that holds its name. Before, the client checked a listed folder
+against that head. The engine stores what the listing says
+(`build_hydrated_container_record`,
+[`containers_types.rs:353`](../../../packages/core/crates/tearleads-engine/src/sync/containers_types.rs)),
+and looks a role up by the stored value alone (`find_existing_system_container`,
+[`container_mutations.rs:184`](../../../packages/core/crates/tearleads-engine/src/editing/container_mutations.rs)).
+
+What a dishonest server gains, without any security incident on the device:
+
+- **It can read what a user deletes.** Run: the listing named a folder shared
+  with Bob as Trash. Alice deleted a private note, the note went to that folder,
+  and Bob read it. The server needs one person who can open the shared folder.
+- **It can have notes deleted for good.** Run: the listing named an ordinary
+  folder as Trash. "Empty Trash" purged its note on the server.
+- **It can read a new contact.** Run: the same with Contacts. Alice added a
+  contact, and Bob opened it.
+- **It can choose a folder's name, with the help of a writer.** Run: Bob may
+  write in Alice's folder and put a folder name into a note there, with a
+  modified client. The server named that note as the folder's name document, and
+  Alice saw Bob's name. Bob could also rename the folder openly.
+- **It can take a name away.** Run: a wrong name document in the listing alone
+  left the folder without a name, and no error.
+
+Whether the server can show the name of *another* folder is not answered yet. In
+the run, the swapped document never reached the client.
+
+**Fix:** count a listed role or name document only when the signed head of the
+folder confirms it. B17.
+
+### 15. The listing sets a folder's access level
+
+The listing also says whether the user may read, write or administer a folder.
+The engine stores that level as it comes
+([`containers_wire.rs:324`](../../../packages/core/crates/tearleads-engine/src/sync/containers_wire.rs))
+and decides from it what the user may edit. B12 leaves this out on purpose.
+
+A level that is too high gives nobody access: the keys do not change, and in the
+run for entry 1 the API refused such a write. A level that is too low makes a
+folder read-only, and the user cannot tell why.
+
+### 16. Leave requests are not checked
+
+A member can ask to leave an organization. The request is signed and goes
+through the server.
+[Organization memberships](../../principals/organization-memberships.md)
+promises that an administrator sees it only if the member signed it, and only
+for the current membership.
+
+Before, the client checked both for every request before it showed one
+(`leaveRequestVerification.ts`, in `workflows/organizations/memberships`). The
+check was ported
+(`verify_organization_leave_request`,
+[`org_leave.rs:177`](../../../packages/core/crates/tearleads-engine/src/admin/org_leave.rs)),
+and only tests call it. The engine stores what the server sends
+([`org_read_model_parse.rs:146`](../../../packages/core/crates/tearleads-engine/src/admin/org_read_model_parse.rs)),
+and the app shows it
+([`UserDetailView.tsx:200`](../../../packages/app/src/mini-apps/org-manager/directory/UserDetailView.tsx)).
+
+**Run:** Bob asked to leave, was removed, and was added again. The server then
+served his old request to a fresh install of Alice, and Alice saw it as open. No
+incident was recorded. By reading, a request that nobody signed is shown as
+well. That was not run. An administrator could remove a member who never asked,
+or who has come back since.
+
+`leaveRequestMembership.test.ts` covers the old request and passes, but only
+because its altered directory never reaches the client. The directory comes with
+the answer to Alice's own group change, where
+`apply_committed_read_model_delta`
+([`org_read_model_apply.rs:26`](../../../packages/core/crates/tearleads-engine/src/admin/org_read_model_apply.rs))
+stores it. The scenario alters only the later reads, and those carry none.
+
+**Fix:** check the signature and the membership where a directory user is shown,
+as the old client did, so that both ways a directory arrives are covered. B18.
+
+### 20. A store subscription cannot be restored
+
+A user who bought a subscription in the App Store or Play Store and starts over
+with a new identity can move it to a new organization. Both steps now throw
+([`engineShellSession.ts:136`](../../../packages/client-sdk/src/client/session/engineShellSession.ts)
+and `:210`), while Billing still offers the button
+([`useRestoreOrganizationWiring.ts:22`](../../../packages/app/src/mini-apps/org-manager/billing/useRestoreOrganizationWiring.ts)).
+The store does not sell the product twice, so the user has paid and gets
+nothing. Moving a subscription to the replacement of a purged organization is a
+different path and is not affected. Pull request #3975 put the two stubs in.
+[Local keyring](../client-sdk/local-keyring.md) and
+[RevenueCat billing](../billing/revenuecat-billing.md) still promise the
+restore.
+
+**Fix:** create the organization through the engine, which can already do it for
+a normal new organization.
 
 ## What the harness supplies
 
@@ -361,15 +483,9 @@ These were checked and are covered.
 
 ## Not settled
 
-- **Folders with leftover metadata.** A sweep asked the server again for folders
-  that only left metadata behind. The Rust functions have no caller
-  ([`dormant_metadata.rs:153`](../../../packages/core/crates/tearleads-client/src/repos/dormant_metadata.rs)),
-  and `orphan-and-container-recovery.md` still promises the sweep. Listing the
-  folder normally clears the mark, so a user may never notice.
-- **Other ported functions without a caller.** `reclaim_principal_history_nodes`,
-  `list_org_kek_level_headers`, `delete_matching_org_resume_resets` and
-  `write_loro_window` are used only by tests. Nobody has checked yet whether the
-  old client needed what they do.
+- **Three groups of unused functions** (older group keys, a damaged saved policy
+  history, and saved folder evidence). See
+  [the list](engine-uncalled-functions.md#not-settled).
 - **Incidents from Document Info.** Those found while the page loads a document's
   details go to a list in memory that the app does not show.
 - **Harness files not read line by line:** `forgeOutgoingUpdate.ts`,
