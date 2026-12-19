@@ -1,8 +1,6 @@
 //! Stateful Protobuf handler implementation for `EngineDocumentService`.
 
-use tearleads_client::repos::documents::{
-    list_document_container_links, list_document_projections_in_container,
-};
+use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_client::repos::history::list_history_tail_updates_bounded;
 use tearleads_engine::editing::{
     DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND, MAX_BLAME_CHARACTER_COUNT,
@@ -21,9 +19,9 @@ use tearleads_proto::engine::v1::{
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_doc_lifecycle::{delete_document_core, set_document_container_links_core};
+use crate::commands_document_summaries::list_container_document_summaries_proto;
 use crate::commands_documents::read_document_core;
 use crate::commands_projection::inspect_document_blame_core;
-use crate::commands_queries::encode_rich_document_summaries_proto;
 use crate::commands_sessions_history::run_index_backfill_batch_core;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_containers_recovery::{reconcile_editing_sessions_refresh, usize_to_u64};
@@ -131,11 +129,8 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         request: ListDocumentsRequest,
     ) -> Result<ListDocumentsResponse, Self::Error> {
         let container_id = require_non_empty(&request.container_id, "containerId")?;
-        let _read = ReadTransaction::begin(self.host);
         let mut storage = HostStoragePort::new(self.host);
-        let docs = list_document_projections_in_container(&mut storage, container_id)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
-        let documents = encode_rich_document_summaries_proto(&mut storage, &docs)
+        let documents = list_container_document_summaries_proto(&mut storage, container_id)
             .map_err(EngineProtoError::from_cmd_err)?;
         Ok(ListDocumentsResponse { documents })
     }
