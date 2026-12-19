@@ -152,12 +152,12 @@ test("Refresh lists the folders once, and the documents of each folder the serve
 });
 
 test("Rebuild Sync State does what Refresh does, then syncs every document the device lists", async () => {
-  // More than the engine answers with at once.
-  const held = Array.from({ length: 1_001 }, (_, index) => heldNote(index));
+  // More than the engine lists at once.
+  const held = Array.from({ length: 2_001 }, (_, index) => heldNote(index));
   const { commands, reconciler } = await openSweeps(true, [
     ...held,
     // Written here and not on the server yet: it has nothing to check against.
-    { ...heldNote(2_000), documentId: null },
+    { ...heldNote(3_000), documentId: null },
   ]);
   await reconciler.reconcileNow();
   const [first, ...rest] = commands();
@@ -170,6 +170,23 @@ test("Rebuild Sync State does what Refresh does, then syncs every document the d
       method: "syncRequestDocumentSync",
     })),
   );
+});
+
+test("a document deleted while a Rebuild lists documents hides no other", async () => {
+  const held = Array.from({ length: 2_001 }, (_, index) => heldNote(index));
+  let pages = 0;
+  const { commands, reconciler } = await openSweeps(true, held, (command) => {
+    if (command.method !== "listAllDocuments") return;
+    pages += 1;
+    if (pages === 2) held.shift();
+  });
+  await reconciler.reconcileNow();
+  const synced = commands().flatMap((command) =>
+    command.method === "syncRequestDocumentSync" ? [command.localId] : [],
+  );
+  // The deleted one was listed before it went.
+  expect(synced).toHaveLength(2_001);
+  expect(synced).toContain("note-2000");
 });
 
 test("a Rebuild cancelled while it lists documents lists no more", async () => {

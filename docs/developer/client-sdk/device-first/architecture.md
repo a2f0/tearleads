@@ -279,12 +279,11 @@ observed version per container/document pair, so historical `updatedAt` values
 do not accumulate for its lifetime. Rebuild Sync State can retry the same
 version after a failed pull.
 
-A full or root refresh settles only after its tree crawl and document sweep.
-When a container or document listing request it depends on fails or hits its
-deadline, the refresh rejects instead of resolving as if nothing changed; the
-sweep still reconciles every known container before it does. The
-single-container `discoverContainerDocuments` keeps reporting an unavailable
-listing as `null`.
+A refresh settles after its folder listing and the names of the listed folders,
+which it waits for at most 2.5 seconds. It does not wait for the document
+listings and reads it asks for. When the folder listing fails, the refresh asks
+for one more crawl and resolves. The single-container
+`discoverContainerDocuments` keeps reporting an unavailable listing as `null`.
 
 A full sweep takes over the reconcile queue so each container is fetched once,
 then hands back each one it did not settle, after its retry backoff. One it
