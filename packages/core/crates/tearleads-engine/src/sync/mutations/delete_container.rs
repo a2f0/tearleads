@@ -4,19 +4,16 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
 
 use super::super::SyncError;
-use super::super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_doc_purge::{submit_and_commit_document_purge, sync_document_links};
 use super::super::executor_trust::fetch_and_verify_document_projection;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::{
-    DocumentPurgeOutcome, ExpectedPurgePlacement, PlacementLinks, settle_document_reported_gone,
+    DocumentPurgeOutcome, ExpectedPurgePlacement, settle_document_reported_gone,
 };
 use super::super::purge_run::{PurgeRun, ShownDocument};
 pub use super::delete_container_local::{
@@ -26,6 +23,7 @@ pub use super::delete_container_local::{
 };
 pub use super::delete_container_remote::delete_container_on_server;
 use super::delete_container_remote::{delete_folder_in_its_place, false_if_out_of_reach};
+use super::delete_container_unlink::{next_unlink, show_where_still_linked, take_out_of};
 use super::wire_types::{
     is_already_deleted_container_error, is_already_purged_or_missing_doc_error, keeps_one_item,
 };
@@ -42,51 +40,6 @@ enum DocPurgeDisposition {
 /// How often a document's head is read before a document whose links keep
 /// changing is left alone.
 const MAX_HEAD_READS: usize = 3;
-
-/// The folder that `head` allows a document to be taken out of next, if any.
-/// Its last folder is left for a purge. None is taken if this device showed the
-/// document elsewhere and the head says that it would not survive.
-fn next_unlink(shown: &ShownDocument, head: &Value) -> Result<Option<String>, SyncError> {
-    let links = shown.expected.split_links(head)?;
-    let survives = !links.outside.is_empty();
-    Ok(if survives || !shown.is_elsewhere {
-        links.inside.into_iter().nth(usize::from(!survives))
-    } else {
-        None
-    })
-}
-
-/// Like [`next_unlink`], with what this device showed once `requests` requests
-/// were sent. None is taken if the document was taken out here by then.
-fn next_unlink_at<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    run: &PurgeRun,
-    requests: usize,
-    local_id: &str,
-    head: &Value,
-) -> Result<Option<String>, SyncError> {
-    match run.document_at(storage, requests, local_id)? {
-        Some(shown) if !shown.is_taken_out => next_unlink(&shown, head),
-        _ => Ok(None),
-    }
-}
-
-/// Shows a document that was just taken out of a folder in one that its verified
-/// head still names, so that it does not hold back the folder it has left.
-fn show_where_still_linked<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    run: &PurgeRun,
-    local_id: &str,
-    links: &PlacementLinks,
-    now_iso: &str,
-) -> Result<(), SyncError> {
-    if let Some(next) = links.shown_first(storage)? {
-        let mut left = run.selection().expected.folders().clone();
-        left.retain(|folder| links.all().all(|linked| linked != folder));
-        repoint_unlinked_doc_primary(storage, local_id, &left, next, now_iso)?;
-    }
-    Ok(())
-}
 
 /// Deletes or unlinks one synced document as its verified head allows. Only
 /// signed links that are still `expected` are removed, and the document is
@@ -156,19 +109,17 @@ where
         }
         if let Some(folder) = next_unlink(&shown, &current)? {
             exec.insert_verified_doc_projection(document_id.to_owned(), current);
-            let outcome = match mutate_document_link_set(
+            let outcome = match take_out_of(
                 exec,
                 storage,
                 client,
                 crypto,
                 rng,
                 held,
+                run,
+                local_id,
                 document_id,
                 &folder,
-                DocumentLinkSetOp::Unlink.only_if(&|storage: &mut S, requests, head: &Value| {
-                    let next = next_unlink_at(storage, run, requests, local_id, head)?;
-                    Ok(next.as_ref() == Some(&folder))
-                }),
                 now_iso,
             ) {
                 // The folder is gone, so the head that names it must be old.

@@ -19,6 +19,7 @@ mod create_adoption_verify;
 pub mod delete_container;
 mod delete_container_local;
 mod delete_container_remote;
+mod delete_container_unlink;
 /// `container.move` local-intent replay with structural refusal reversion.
 pub mod move_intent_replay;
 mod plan_create;

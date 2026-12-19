@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 
 use serde_json::{Value, json};
 use tearleads_client::repos::containers::delete_containers_cascade;
+use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
 use tearleads_engine::sync::mutations::purge_local_document_rows;
@@ -177,10 +178,10 @@ fn what_this_device_takes_out_while_its_folder_is_checked_is_kept() {
 }
 
 /// Empties a Trash with `SHARED` in two of its folders, `CHILD` and `KEEP`, while
-/// the user restores `restored` when the server is asked at `path`.
+/// the user does `edit` when the server is asked at `path`.
 fn empty_two_folders(
-    restored: (&str, &str),
     path: &str,
+    edit: impl Fn(&NativeCallbackHost, &mut WasmEngineState),
 ) -> (NativeCallbackHost, Value, Vec<String>) {
     let (host, mut state, actor) = engine_with_trash_tree();
     add_home(&host, &mut state);
@@ -191,14 +192,14 @@ fn empty_two_folders(
     let signed = (Some(slot.as_str()), true);
     let projs = build_trash_purge_projections(&host, ORG_ID, folders, documents, signed, &actor);
     let proof = RefCell::new(None);
-    let restore: &Meanwhile<'_> = &|host, state, url| {
+    let edit: &Meanwhile<'_> = &|host, state, url| {
         if url.contains(path) {
-            upsert_synced_ctr(host, state, restored.0, Some(HOME), restored.1, None);
+            edit(host, state);
         }
     };
     let mock = PurgeMock {
         shared_proj: &projs.shared_proj,
-        meanwhile: Some(restore),
+        meanwhile: Some(edit),
         ..serving(&projs, &proof)
     };
     let input = json!({ "trashContainerId": TRASH });
@@ -210,7 +211,9 @@ fn empty_two_folders(
 
 #[test]
 fn a_document_in_two_selected_folders_stays_in_the_one_restored_during_its_unlink() {
-    let (host, data, asked) = empty_two_folders((PARENT, "Parent"), "/unlink");
+    let (host, data, asked) = empty_two_folders("/unlink", |host, state| {
+        upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
+    });
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(data["unlinkedDocumentCount"], 1);
     assert_eq!(shown_folder(&host, "l-shared").as_deref(), Some(CHILD));
@@ -220,11 +223,36 @@ fn a_document_in_two_selected_folders_stays_in_the_one_restored_during_its_unlin
 fn a_document_is_not_taken_out_of_a_folder_restored_before_the_unlink_is_sent() {
     // It would be taken out of KEEP first, and then purged from CHILD.
     let read = "/containers/writer-projections/query";
-    let (host, data, asked) = empty_two_folders((KEEP, "Keep"), read);
+    let (host, data, asked) = empty_two_folders(read, |host, state| {
+        upsert_synced_ctr(host, state, KEEP, Some(HOME), "Keep", None);
+    });
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(data["unlinkedDocumentCount"], 1);
     assert_eq!(shown_folder(&host, "l-shared").as_deref(), Some(KEEP));
     assert_eq!(data["deletedContainerIds"], json!([CHILD, PARENT]));
+}
+
+#[test]
+fn a_document_that_the_user_puts_elsewhere_during_its_unlink_is_not_purged() {
+    // Out of CHILD, the last folder that it would be purged from, or besides it.
+    for (left, shown) in [(&[CHILD][..], vec![HOME]), (&[][..], vec![CHILD, HOME])] {
+        let (host, data, asked) = empty_two_folders("/unlink", |host, state| {
+            let saved_sync = state.sync.take();
+            let input = json!({
+                "localId": "l-shared", "addContainerIds": [HOME], "removeContainerIds": left,
+            });
+            let _ = call_ok(host, state, "relinkDocument", &input);
+            state.sync = saved_sync;
+        });
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(data["keptDocumentCount"], 1);
+        let mut links =
+            list_document_container_links(&mut HostStoragePort::new(&host), SHARED).unwrap();
+        links.sort();
+        let mut shown = shown;
+        shown.sort_unstable();
+        assert_eq!(links, shown);
+    }
 }
 
 #[test]
