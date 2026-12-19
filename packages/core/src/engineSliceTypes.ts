@@ -20,6 +20,7 @@ import type {
 } from "./engineWasmTypes";
 
 export const CONTAINER_TREE_ENGINE_SLICE_ID: "explorer" = "explorer";
+export const ORGANIZATION_ENGINE_SLICE_ID: "org-manager" = "org-manager";
 
 export const ENGINE_SLICE_IDS = [
   "runtime",
@@ -28,7 +29,7 @@ export const ENGINE_SLICE_IDS = [
   "document-history",
   "calendar",
   "sync-queues",
-  "org-manager",
+  ORGANIZATION_ENGINE_SLICE_ID,
   "favorites",
   "contacts",
   "system-monitor",

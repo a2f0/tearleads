@@ -32,10 +32,10 @@ so they are not elapsed time.
   for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 62 test files: 56 scenarios, 5 harness tests, and
+There are 63 test files: 57 scenarios, 5 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
-The timings table has 61. The missing one is `staleDirectory`, added by #4099
-a day after #4092 last refreshed the table.
+The timings table has 61. The missing ones are `staleDirectory`, added by #4099
+a day after #4092 last refreshed the table, and `deviceRemovalRotationRetry`.
 
 ## How the verdicts were given
 
@@ -59,12 +59,10 @@ repetition goes, and every assertion stays.
 The simulator checks no access and no signatures, so a server refusal is never
 counted as covered by it. Its other limits are in
 [where the simulator differs from the API](../../sync/rust-sync-engine-and-simulator.md#where-the-simulator-differs-from-the-api).
-One more was found here. The API accepts a resent update ID only if the
-ciphertext is the same
-([`outgoingUpdateVerification.ts`](../../../packages/api/src/workflows/documents/mutations/outgoingUpdateVerification.ts)).
-The simulator compares the device and the plaintext hash
-([`server_http_docs.rs`](../../../packages/core/crates/tearleads-sim/src/server_http_docs.rs)),
-so it accepts an update that was encrypted again and the API does not.
+One more was found here and is gone since #4111: both now accept a resent update
+ID only with the same ciphertext
+([`outgoingUpdateVerification.ts`](../../../packages/api/src/workflows/documents/mutations/outgoingUpdateVerification.ts),
+[`server_http_docs.rs`](../../../packages/core/crates/tearleads-sim/src/server_http_docs.rs)).
 
 ### Covering tests
 
@@ -205,12 +203,12 @@ No single test matches the whole file. Each assertion has its own:
 | [`multiLinkDocument`](../../../packages/bob-and-alice/src/scenarios/multiLinkDocument.test.ts) | 38.6 | Access to a document in two folders follows each link. | The refused edit. | None. |
 | [`healFromBehind`](../../../packages/bob-and-alice/src/scenarios/healFromBehind.test.ts) | 32.8 | A writer, or a rename, that comes after a revoke heals the old key bundle. | Accepting the healed bundle. | None. |
 | [`groupPaths`](../../../packages/bob-and-alice/src/scenarios/groupPaths.test.ts) | 31.4 | Access lasts while any group grants it. | Access per group. | None. |
-| [`deviceFirstCatchUp`](../../../packages/bob-and-alice/src/scenarios/deviceFirstCatchUp.test.ts) | 31.0 | A settled reload syncs no note, and an edit syncs only that note. A boot cut short still owes its listing. Sharing is setup. | Little. | Sim `a_restart_reads_only_what_changed` is the closest overlap in this table. Left out: the owed listing after a `503`, a restart without an acknowledgement, another user's folder. |
-| [`sharedGroupAutoRotation`](../../../packages/bob-and-alice/src/scenarios/sharedGroupAutoRotation.test.ts) | 30.4 | After a member removes a phone, an admin's next refresh rotates the groups, and the old key stops working. | The phone's refused sign-in. | None. |
+| [`deviceFirstCatchUp`](../../../packages/bob-and-alice/src/scenarios/deviceFirstCatchUp.test.ts) | 31.0 | A settled reload syncs no note, and an edit syncs only that note. A boot cut short still owes its listing. Sharing is setup. | Little. | Sim `a_restart_reads_only_what_changed`, `an_owed_listing_is_sent_once_and_before_the_acknowledgement`, and `a_settled_restart_lists_nothing_before_it_is_acknowledged`. Left out: a listing that fails with `503`, a peer's new note found without an acknowledgement, another user's folder. |
+| [`sharedGroupAutoRotation`](../../../packages/bob-and-alice/src/scenarios/sharedGroupAutoRotation.test.ts) | 30.4 | After a member removes a phone, an admin's next connection rotates the groups, and the old key stops working. | The phone's refused sign-in. | None. |
 | [`overlappingGrants`](../../../packages/bob-and-alice/src/scenarios/overlappingGrants.test.ts) | 30.1 | A direct grant outlives a group's, and an open editor becomes writable. | The refused edits. | Live 07 overlaps two direct grants, one on the folder above. Left out: a group's grant, the refused edits, the open editor. |
 | [`documentDekKeyring`](../../../packages/bob-and-alice/src/scenarios/documentDekKeyring.test.ts) | 29.2 | A new device opens three key epochs without asking for the key log, and recovers from a damaged keyring. | The key log. | None. |
 | [`allVoidUnlink`](../../../packages/bob-and-alice/src/scenarios/allVoidUnlink.test.ts) | 18.5 | A reader that voided every update can still unlink the document. | Accepting the unlink. | None. |
-| [`retryAfterRestart`](../../../packages/bob-and-alice/src/scenarios/retryAfterRestart.test.ts) | 15.9 | A committed edit whose response was lost is sent again with the same IDs and appears once. Sharing is setup. | Accepting the resend. | Sim `an_offline_queue_drains_on_reconnect`, and `a_retried_upload_is_accepted_once` for the simulator's server. Left out: the lost response, the same IDs. |
+| [`retryAfterRestart`](../../../packages/bob-and-alice/src/scenarios/retryAfterRestart.test.ts) | 15.9 | A committed edit whose response was lost is sent again with the same IDs and appears once. Sharing is setup. | Accepting the resend. | Sim `an_edit_whose_answer_was_lost_is_stored_once`. Left out: the restart. The phone there goes offline and back. |
 | [`leaveRequestMembership`](../../../packages/bob-and-alice/src/scenarios/leaveRequestMembership.test.ts) | 15.8 | A leave request outlives another member's removal, and a replayed old one is not believed. | The request's storage. | None. |
 | [`containerMoveReplay`](../../../packages/bob-and-alice/src/scenarios/containerMoveReplay.test.ts) | 15.2 | A folder move whose response was lost settles without a second move or rotation. | The committed move. | Live 02 moves a folder once. Left out: the lost response. |
 | [`falseSpanMetadata`](../../../packages/bob-and-alice/src/scenarios/falseSpanMetadata.test.ts) | 14.5 | A false rename is voided and reported once, and later listings owe nothing. Sharing is setup. | Storing the false update. | None. |
@@ -220,6 +218,7 @@ No single test matches the whole file. Each assertion has its own:
 | [`firstMemberAdd`](../../../packages/bob-and-alice/src/scenarios/firstMemberAdd.test.ts) | 10.8 | Adding a member sends no profile create and no profile read. | No `409` from provisioning. | None. |
 | [`adminsGroupRevoke`](../../../packages/bob-and-alice/src/scenarios/adminsGroupRevoke.test.ts) | 9.4 | Revoking an extra Admins grant rotates Admins and succeeds, and a refused revoke retires nothing. The test injects that refusal. | Accepting the combined commit. | None. |
 | [`staleDirectory`](../../../packages/bob-and-alice/src/scenarios/staleDirectory.test.ts) | not timed | A device with an old directory shares with the group as it is now, and removes a member from a group without knowing that they are now an admin. | Accepting the commits. | None. |
+| [`deviceRemovalRotationRetry`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts) | not timed | An install whose rotation failed after it removed a device finishes it after a restart. Later starts look once, with two reads. | Accepting the late commit. | The unit tests of the trigger, which use a fake engine. |
 
 ## Simulator features that would help
 
@@ -229,11 +228,11 @@ simulator take over device behavior from rows that now have another verdict.
 | Feature | Files |
 | --- | --- |
 | `POST /documents` and `/containers/with-metadata-document` | `downloadHistory`. Also the create retries and `oversizedCreate`. |
-| Commit a request, then lose its response | `retryAfterRestart`, `containerMoveReplay`, the create retries, `documentPurge`, `organizationCreationRetry` |
+| Commit a request other than an edit, then lose its response | `containerMoveReplay`, the create retries, `documentPurge`, `organizationCreationRetry` |
 | `/link`, `/unlink`, `/move`, and purge | `createRetryAfterPeerChange`, `createRetryAfterFolderChange`, `containerCreateRetryAfterPeerDelete`, `containerMoveReplay` |
 | A writer that signs a false span | The `falseSpan*` files and `allVoidUnlink` |
 | A second app user with grants that change | Every file that shares |
-| Fail one chosen route, and a socket that never acknowledges | `deviceFirstCatchUp` |
+| Fail one chosen route | `deviceFirstCatchUp` |
 
 ## Leads for speeding up scenarios
 

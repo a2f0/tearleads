@@ -253,6 +253,34 @@ Each canary also rejects data mutations and non-200 responses, checks for
 delayed follow-up traffic before other UI actions, and tears down the pane.
 These are baselines, not claimed optimizations or outage/retry limits.
 
+## Checks for stale keys
+
+After somebody removes a device, an install
+[looks for groups](../developer/client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
+that are still wrapped to that user's old key. When it finds none, a check costs:
+
+| Organization | Requests | When |
+| --- | ---: | --- |
+| Personal, the user never got a new key | 0 | never sent |
+| Personal, otherwise | 2 | once per start |
+| Shared, the user is no administrator or the only member | 0 | never sent |
+| Shared, otherwise | 1 per member, and 1 | on each connection, and after its feed moved |
+
+Each member costs one `GET /auth/device-states/:userId`, which tells the user's
+current key, and the organization one
+`GET /principals/organization/:organizationId/policy`. The groups are read from
+local state as long as that policy names the versions held there. The personal
+check reads the user's own device state and the same policy route.
+
+The restarts above include none of this, because their user never removed a
+device. The personal count is pinned in
+[`deviceRemovalRotationRetry.test.ts`](../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts).
+The shared count was measured once, with two members and one custom group.
+
+A check that sends requests is an exclusive workflow, so a write that the user
+makes meanwhile waits for it. In a large organization that is one request after
+another for each member.
+
 ## Explorer refresh and rebuild
 
 Explorer's Refresh lists the folders and their documents, and reads none when

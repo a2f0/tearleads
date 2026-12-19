@@ -43,6 +43,38 @@ deletes. Adapters pass it through to their backing store. The SDK's OPFS store
 checks before closing the staged file and aborts the write if its owning sign-in
 has ended.
 
+## Key rotation after a removed device
+
+Removing a device gives its user a new key, but the groups the user belongs to
+stay wrapped to the old one, which the removed device still holds, until an
+administrator's install rotates them. A host calls
+[`bindEngineKeyRotation`](../../../packages/client-sdk/src/engine-workflows/auth/engineKeyRotation.ts)
+once per engine to have this done. The app mounts it in `CryptoSessionProvider`,
+and the [scenarios](../../../packages/bob-and-alice/) mount the same binding.
+
+It looks for stale groups at three moments:
+
+- **On every acknowledged connection**, and when the user's list of
+  organizations changes: in the personal organization and in each shared one
+  that is not paused.
+- **After an organization's feed has moved.** Nothing tells administrators that
+  a member removed a device, so this is an occasion to look again on a
+  connection that stays open for long.
+- **After a removal on this install whose rotation failed.**
+
+A check reads local state first. It sends nothing when the user has never been
+given a new key, or, in a shared organization, when the user is no
+administrator there or is its only member. Otherwise the engine reads the groups
+again and rotates those that are still wrapped to an old key. Several
+administrators need no agreement: whoever comes second is refused or finds
+nothing left to do.
+
+Checks run one at a time and wait until sync is quiet, for at most 10 seconds.
+One organization is checked at most every 30 seconds, and at most every 10
+minutes when only its feed has moved. A failed check stays due; its retries
+start at 30 seconds and grow to 30 minutes. What such a check costs is in the
+[request budgets](../../sync/request-budgets.md#checks-for-stale-keys).
+
 ## Request scope
 
 A workflow can pass its `stillCurrent` predicate with a request. Once the

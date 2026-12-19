@@ -1,5 +1,8 @@
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
-import { bindEngineSessionRenewal } from "@tearleads/client-sdk/engine-workflows";
+import {
+  bindEngineKeyRotation,
+  bindEngineSessionRenewal,
+} from "@tearleads/client-sdk/engine-workflows";
 import {
   createEngineDevicesFacade,
   createEngineRuntimeFacade,
@@ -106,8 +109,12 @@ export function assembleEngineSdk(input: {
   });
 
   const unbindRenewal = bindEngineSessionRenewal(engine, shell);
+  const unbindKeyRotation = bindEngineKeyRotation(engine, shell, {
+    apiBaseUrl: origin,
+  });
 
   const dispose = () => {
+    unbindKeyRotation();
     unbindRenewal();
     unsubNetwork();
     unsubEvents();

@@ -13,7 +13,6 @@ import {
   ensureAuthenticatedEngineSyncSession,
   ensureUnauthenticatedEngineSyncActive,
   finishEngineDevicePairing,
-  flushEnginePersonalOrgRotation,
   inspectEngineDevicePairing,
   listEngineDevices,
   listEngineSessions,
@@ -30,11 +29,9 @@ import {
   startEngineDevicePairing,
   updateEngineDeviceDescriptor,
 } from "@tearleads/client-sdk/engine-workflows";
-import { readEnrolledDeviceCryptoFromDb } from "./engineDeviceDb";
 import {
   setEngineSyncOnline,
   syncLiveEngineCredentials,
-  waitForEngineIdle,
 } from "./engineDeviceSyncControl";
 import type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
 
@@ -47,40 +44,7 @@ export type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
 
 function createSyncAfterAuth(deps: EngineAuthFacadeDeps): () => Promise<void> {
   const { engine, origin, shell, storage } = deps;
-  let personalRotationInFlight = false;
-  return async () => {
-    await syncLiveEngineCredentials(engine, shell, origin, storage);
-    const userId = shell.session.userId;
-    if (
-      personalRotationInFlight ||
-      !userId ||
-      !shell.session.isAuthenticated ||
-      !shell.network.online ||
-      !shell.session.syncEnabled
-    ) {
-      return;
-    }
-    const dbCrypto = readEnrolledDeviceCryptoFromDb(
-      storage.sql,
-      userId,
-      origin,
-    );
-    if (dbCrypto.userEncryptionSecretKeys.length <= 1) return;
-    personalRotationInFlight = true;
-    void (async () => {
-      try {
-        await waitForEngineIdle(engine, 10_000).catch(() => undefined);
-        await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
-        await flushEnginePersonalOrgRotation(engine, shell, {
-          apiBaseUrl: origin,
-        });
-      } catch {
-        // Best-effort background rotation after sign-in.
-      } finally {
-        personalRotationInFlight = false;
-      }
-    })();
-  };
+  return () => syncLiveEngineCredentials(engine, shell, origin, storage);
 }
 
 function createSessionAuthActions(

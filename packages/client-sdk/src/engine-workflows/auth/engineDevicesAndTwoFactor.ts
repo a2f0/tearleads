@@ -22,6 +22,7 @@ import {
   resolveMutationActor,
   resolveRootPublicKeys,
 } from "./engineDeviceIdentityHelpers";
+import { reportUnfinishedRemoval } from "./engineKeyRotationRetries";
 
 export type { EngineTwoFactorSetupResult } from "./engineTwoFactorWorkflow";
 export {
@@ -284,6 +285,7 @@ export async function removeEngineDevice(
       tearleads,
       { apiBaseUrl },
     ).catch(() => false);
+    if (!personalOrgRotated) reportUnfinishedRemoval(client);
     return { ...outcome, personalOrgRotated };
   }
   return outcome;
