@@ -222,14 +222,23 @@ pub(crate) fn cmd_list_contact_identity_candidates<H: EngineHostCallbacks>(
 }
 
 /// What the document behind a contact says and `contact_projection` does not.
-#[derive(Default)]
 pub(crate) struct ContactDocument {
     pub(crate) document_id: Option<String>,
     pub(crate) effective_access_level: Option<String>,
 }
 
-/// The documents behind the contacts of one container, or of all, by local ID. A
-/// contact without one can only be read, since there is nothing to write to.
+/// A contact without a document can only be read: there is nothing to write to.
+impl Default for ContactDocument {
+    fn default() -> Self {
+        Self {
+            document_id: None,
+            effective_access_level: Some("read".to_owned()),
+        }
+    }
+}
+
+/// The documents behind the contacts of one container, or of all, by the local
+/// ID that both have.
 #[inline(never)]
 pub(crate) fn load_contact_documents<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -237,11 +246,9 @@ pub(crate) fn load_contact_documents<S: StoragePort + ?Sized>(
 ) -> Result<StringMap<ContactDocument>, (&'static str, String)> {
     let res = storage
         .exec(&SqlQuery {
-            sql: r#"SELECT c.local_id, p.document_id,
-                      CASE WHEN p.local_id IS NULL THEN 'read'
-                        ELSE d.effective_access_level END AS effective_access_level
+            sql: r#"SELECT c.local_id, p.document_id, d.effective_access_level
                     FROM "contact_projection" c
-                    LEFT JOIN "document_projection" p ON p.local_id = c.local_id
+                    JOIN "document_projection" p ON p.local_id = c.local_id
                     LEFT JOIN "documents" d
                       ON d.app_kind = 'documents' AND d.local_id = c.local_id
                     WHERE ?1 IS NULL OR c.container_id = ?1"#

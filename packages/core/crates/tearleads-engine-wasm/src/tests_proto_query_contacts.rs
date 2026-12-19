@@ -35,9 +35,11 @@ fn contacts_are_cut_off_only_at_a_limit_that_the_caller_states() -> TestRes<()> 
     };
     let all: ListContactsResponse = h.call(LIST, &request)?;
     assert_eq!(all.contacts.len(), 5200);
-    request.limit = Some(3);
-    let page: ListContactsResponse = h.call(LIST, &request)?;
-    assert_eq!(page.contacts.len(), 3);
+    for (limit, listed) in [(3, 3), (5100, 5100)] {
+        request.limit = Some(limit);
+        let page: ListContactsResponse = h.call(LIST, &request)?;
+        assert_eq!(page.contacts.len(), listed);
+    }
     Ok(())
 }
 

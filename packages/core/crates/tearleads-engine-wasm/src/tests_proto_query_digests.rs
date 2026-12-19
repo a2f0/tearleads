@@ -279,6 +279,14 @@ fn a_change_is_read_back_from_its_own_shard() -> TestRes<()> {
         ..Default::default()
     };
     let rows: ListAllDocumentsResponse = h.call(LIST, &request)?;
+    // With the same fingerprint, so that a caller can compare it next time.
+    let with_rows: Vec<_> = rows
+        .shards
+        .iter()
+        .map(|s| (s.shard.clone(), s.document_count, s.content.clone()))
+        .collect();
+    let expected: Vec<_> = after.into_iter().filter(|s| s.0 == "03").collect();
+    assert_eq!(with_rows, expected);
     let mut read: Vec<_> = rows
         .documents
         .iter()

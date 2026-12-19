@@ -91,14 +91,23 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
             offset: decode_opt_offset(request.offset)?,
             limit: validate_opt_limit(request.limit, "limit", 200, 2000)?,
         };
+        // The fingerprints have to be those of the rows that go with them.
+        let _read = ReadTransaction::begin(self.host);
         let (projs, total_count) =
             list_all_documents_core(self.host, &input).map_err(EngineProtoError::from_cmd_err)?;
         let mut storage = HostStoragePort::new(self.host);
         let documents = encode_rich_document_summaries_proto(&mut storage, &projs)
             .map_err(EngineProtoError::from_cmd_err)?;
+        let shards = match input.shards {
+            Some(_) => {
+                digest_documents(&mut storage, &input).map_err(EngineProtoError::from_cmd_err)?
+            }
+            None => Vec::new(),
+        };
         Ok(ListAllDocumentsResponse {
             documents,
             total_count,
+            shards,
         })
     }
 
@@ -106,11 +115,17 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         &mut self,
         request: DigestDocumentsRequest,
     ) -> Result<DigestDocumentsResponse, Self::Error> {
-        let container_id = validate_opt_non_empty(request.container_id.as_deref(), "containerId")?;
-        let kind = validate_opt_non_empty(request.document_kind.as_deref(), "documentKind")?;
+        let input = ListAllDocumentsCoreInput {
+            container_id: validate_opt_non_empty(request.container_id.as_deref(), "containerId")?,
+            document_kind: validate_opt_non_empty(
+                request.document_kind.as_deref(),
+                "documentKind",
+            )?,
+            ..ListAllDocumentsCoreInput::default()
+        };
         let mut storage = HostStoragePort::new(self.host);
-        let shards = digest_documents(&mut storage, container_id, kind)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let shards =
+            digest_documents(&mut storage, &input).map_err(EngineProtoError::from_cmd_err)?;
         Ok(DigestDocumentsResponse { shards })
     }
 
@@ -305,7 +320,8 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         request: ListContactsRequest,
     ) -> Result<ListContactsResponse, Self::Error> {
         let container_id = validate_opt_non_empty(request.container_id.as_deref(), "containerId")?;
-        let limit = validate_opt_limit(request.limit, "limit", usize::MAX, 5000)?;
+        let limit = validate_opt_limit(request.limit, "limit", usize::MAX, usize::MAX)?;
+        let _read = ReadTransaction::begin(self.host);
         let mut storage = HostStoragePort::new(self.host);
         let contacts = list_contact_projections(&mut storage, container_id, limit)
             .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;

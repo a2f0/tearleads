@@ -26,6 +26,8 @@ type EngineDocumentFilter = Pick<
 
 interface EngineDocumentPage {
   readonly rows: DocumentSummary[];
+  /** The fingerprints that the named shards had when `rows` were read. */
+  readonly shards: ReadonlyArray<EngineDocumentShardDigest>;
   /** How many documents match, of which `rows` may be only some. */
   readonly totalCount: number;
 }
@@ -42,9 +44,10 @@ async function listEngineDocumentPage(
   return response.kind === "allDocuments"
     ? {
         rows: response.result.documents.map(mapEngineDocumentSummary),
+        shards: response.result.shards,
         totalCount: response.result.totalCount,
       }
-    : { rows: [], totalCount: 0 };
+    : { rows: [], shards: [], totalCount: 0 };
 }
 
 function compareNewestFirst(
@@ -81,6 +84,27 @@ function* pagesOfShards(
   if (page.length > 0) yield page;
 }
 
+interface ShardsRead {
+  /**
+   * The fingerprint of each shard's documents, or null when the shard changed
+   * between two pages, so that no fingerprint stands for what was read.
+   */
+  readonly contents: ReadonlyMap<string, string | null>;
+  readonly rowsById: ReadonlyMap<string, DocumentSummary>;
+}
+
+/** Keeps a fingerprint only if every page came with the same one. */
+function addContents(
+  contents: Map<string, string | null>,
+  shards: ReadonlyArray<EngineDocumentShardDigest>,
+  isFirstPage: boolean,
+): void {
+  for (const { content, shard } of shards) {
+    const isSame = isFirstPage || contents.get(shard) === content;
+    contents.set(shard, isSame ? content : null);
+  }
+}
+
 /**
  * One page holds the documents of some shards, unless documents arrived since
  * the shards were counted or a single shard is larger than a page. A save
@@ -91,20 +115,27 @@ async function readShardsOnce(
   client: EngineClient,
   filter: EngineDocumentFilter,
   shards: ReadonlyArray<string>,
-): Promise<ReadonlyMap<string, DocumentSummary> | null> {
+  signal: AbortSignal | undefined,
+): Promise<ShardsRead | null> {
+  const contents = new Map<string, string | null>();
   const rowsById = new Map<string, DocumentSummary>();
   let expected = 0;
   for (let offset = 0; ; offset += MAX_PAGE_SIZE) {
-    const { rows, totalCount } = await listEngineDocumentPage(client, {
+    signal?.throwIfAborted();
+    const page = await listEngineDocumentPage(client, {
       ...filter,
       limit: MAX_PAGE_SIZE,
       offset,
       shards,
     });
-    if (offset === 0) expected = totalCount;
-    for (const row of rows) rowsById.set(row.id, row);
-    if (rows.length === 0 || offset + rows.length >= totalCount) {
-      return rowsById.size >= expected ? rowsById : null;
+    if (offset === 0) expected = page.totalCount;
+    addContents(contents, page.shards, offset === 0);
+    for (const row of page.rows) rowsById.set(row.id, row);
+    if (
+      page.rows.length === 0 ||
+      offset + page.rows.length >= page.totalCount
+    ) {
+      return rowsById.size >= expected ? { contents, rowsById } : null;
     }
   }
 }
@@ -114,10 +145,11 @@ async function readShards(
   client: EngineClient,
   filter: EngineDocumentFilter,
   shards: ReadonlyArray<string>,
-): Promise<Iterable<DocumentSummary>> {
+  signal?: AbortSignal | undefined,
+): Promise<ShardsRead> {
   for (let reads = 0; reads < MAX_READS; reads += 1) {
-    const rowsById = await readShardsOnce(client, filter, shards);
-    if (rowsById) return rowsById.values();
+    const read = await readShardsOnce(client, filter, shards, signal);
+    if (read) return read;
   }
   throw new Error("The documents kept changing while they were read.");
 }
@@ -168,29 +200,34 @@ export async function listEngineAllDocuments(
   signal?.throwIfAborted();
   const documents: DocumentSummary[] = [];
   for (const shards of pagesOfShards(await digestDocuments(client, filter))) {
-    signal?.throwIfAborted();
-    for (const row of await readShards(client, filter, shards)) {
-      documents.push(row);
-    }
+    const { rowsById } = await readShards(client, filter, shards, signal);
+    for (const row of rowsById.values()) documents.push(row);
   }
   return documents.sort(compareNewestFirst);
+}
+
+interface HeldShard {
+  /** The fingerprint of `documents`, or null to read them again next time. */
+  readonly content: string | null;
+  readonly documents: DocumentSummary[];
 }
 
 async function readByShard(
   client: EngineClient,
   filter: EngineDocumentFilter,
   digests: ReadonlyArray<EngineDocumentShardDigest>,
-): Promise<ReadonlyMap<string, ReadonlyArray<DocumentSummary>>> {
-  const rowsByShard = new Map<string, DocumentSummary[]>();
+): Promise<ReadonlyMap<string, HeldShard>> {
+  const read = new Map<string, HeldShard>();
   for (const shards of pagesOfShards(digests)) {
-    for (const row of await readShards(client, filter, shards)) {
-      const shard = shardOf(row.id);
-      const rows = rowsByShard.get(shard);
-      if (rows) rows.push(row);
-      else rowsByShard.set(shard, [row]);
+    const { contents, rowsById } = await readShards(client, filter, shards);
+    for (const [shard, content] of contents) {
+      read.set(shard, { content, documents: [] });
+    }
+    for (const row of rowsById.values()) {
+      read.get(shardOf(row.id))?.documents.push(row);
     }
   }
-  return rowsByShard;
+  return read;
 }
 
 export interface EngineDocumentList {
@@ -199,12 +236,6 @@ export interface EngineDocumentList {
    * changed since the last call, and returns the same array when none did.
    */
   read(): Promise<ReadonlyArray<DocumentSummary>>;
-}
-
-interface HeldShard {
-  /** The fingerprint of `documents`, or null to read them again next time. */
-  readonly content: string | null;
-  readonly documents: ReadonlyArray<DocumentSummary>;
 }
 
 /** A complete list for a view that stays open while documents change. */
@@ -224,19 +255,14 @@ export function createEngineDocumentList(
     );
     if (changed.length === 0 && digests.length === held.size) return documents;
 
-    const rowsByShard = await readByShard(client, filter, changed);
+    // With the fingerprints that came with the rows: a shard can change again
+    // between the first ones and its rows, and change back before the next.
+    const read = await readByShard(client, filter, changed);
     const changedShards = new Set(changed.map(({ shard }) => shard));
     const nextHeld = new Map<string, HeldShard>();
-    for (const { content, documentCount, shard } of digests) {
-      const kept = changedShards.has(shard) ? undefined : held.get(shard);
-      const rows = rowsByShard.get(shard) ?? [];
-      // A document that came after the count can be gone before the next one,
-      // which then finds the old fingerprint again.
-      const isCounted = rows.length === documentCount;
-      nextHeld.set(
-        shard,
-        kept ?? { content: isCounted ? content : null, documents: rows },
-      );
+    for (const { shard } of digests) {
+      const now = changedShards.has(shard) ? read.get(shard) : held.get(shard);
+      if (now) nextHeld.set(shard, now);
     }
     held = nextHeld;
     documents = Array.from(nextHeld.values())

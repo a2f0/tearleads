@@ -125,11 +125,13 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
   expect(
     inSub.map(({ documentCount, shard }) => [shard, documentCount]),
   ).toEqual([["ta", 1]]);
-  expect(
-    engine
-      .listAllDocuments({ shards: ["ta"] })
-      .documents.map(({ localId }) => localId),
-  ).toEqual(["doc-beta"]);
+  const shard = engine.listAllDocuments({
+    containerId: sub,
+    documentKind: "note",
+    shards: ["ta"],
+  });
+  expect(shard.documents.map(({ localId }) => localId)).toEqual(["doc-beta"]);
+  expect(shard.shards).toEqual(inSub);
   expect(engine.listAllDocuments({ shards: [] }).totalCount).toBe(0);
 
   expect(engine.searchDocuments("Query proto coverage")).toEqual(

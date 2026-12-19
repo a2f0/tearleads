@@ -44,6 +44,7 @@ pub(crate) struct DocExtraMeta {
     pub(crate) avatar: Option<DocAvatarMeta>,
 }
 
+#[derive(Default)]
 pub(crate) struct ListAllDocumentsCoreInput<'a> {
     pub(crate) container_id: Option<&'a str>,
     pub(crate) document_kind: Option<&'a str>,
@@ -175,26 +176,10 @@ pub(crate) fn decode_proj_row(row: &SqlRow) -> Option<DocumentProjectionRecord> 
 pub(crate) const HYDRATED_SQL: &str =
     "NOT (d.document_id IS NOT NULL AND COALESCE(d.snapshot_end_version, '') = '')";
 
-/// Lists documents across containers with optional filters.
-#[inline(never)]
-pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
-    host: &H,
+/// Selects the documents that match, as `p` with its `documents` row `d`.
+pub(crate) fn all_documents_filter(
     input: &ListAllDocumentsCoreInput<'_>,
-) -> Result<(Vec<DocumentProjectionRecord>, u64), (&'static str, String)> {
-    let order_sql = match input.sort {
-        "updated_desc" | "modified_desc" => "p.updated_at DESC, p.local_id ASC",
-        "updated_asc" | "modified_asc" => "p.updated_at ASC, p.local_id ASC",
-        "title_asc" | "name_asc" => "lower(p.title) ASC, p.local_id ASC",
-        "title_desc" | "name_desc" => "lower(p.title) DESC, p.local_id ASC",
-        "kind_asc" | "type_asc" => "p.document_kind ASC, lower(p.title) ASC, p.local_id ASC",
-        other => {
-            return Err((
-                "invalid_params",
-                format!("unsupported document sort '{other}'"),
-            ));
-        }
-    };
-
+) -> (String, Vec<SqlValue>) {
     let mut clauses = vec!["p.document_kind <> ?1".to_owned()];
     let mut bindings = vec![SqlValue::Text(
         ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),
@@ -225,7 +210,30 @@ pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
     if input.require_hydrated {
         clauses.push(HYDRATED_SQL.to_owned());
     }
-    let where_sql = clauses.join(" AND ");
+    (clauses.join(" AND "), bindings)
+}
+
+/// Lists documents across containers with optional filters.
+#[inline(never)]
+pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
+    host: &H,
+    input: &ListAllDocumentsCoreInput<'_>,
+) -> Result<(Vec<DocumentProjectionRecord>, u64), (&'static str, String)> {
+    let order_sql = match input.sort {
+        "updated_desc" | "modified_desc" => "p.updated_at DESC, p.local_id ASC",
+        "updated_asc" | "modified_asc" => "p.updated_at ASC, p.local_id ASC",
+        "title_asc" | "name_asc" => "lower(p.title) ASC, p.local_id ASC",
+        "title_desc" | "name_desc" => "lower(p.title) DESC, p.local_id ASC",
+        "kind_asc" | "type_asc" => "p.document_kind ASC, lower(p.title) ASC, p.local_id ASC",
+        other => {
+            return Err((
+                "invalid_params",
+                format!("unsupported document sort '{other}'"),
+            ));
+        }
+    };
+
+    let (where_sql, mut bindings) = all_documents_filter(input);
     let mut storage = HostStoragePort::new(host);
 
     let count_res = storage

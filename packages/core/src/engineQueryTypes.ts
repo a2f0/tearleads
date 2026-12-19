@@ -107,6 +107,11 @@ export interface EngineFindDocumentSummaryOptions {
 
 export interface EngineListAllDocumentsResult {
   readonly documents: ReadonlyArray<EngineWasmDocumentSummary>;
+  /**
+   * The fingerprints of the shards that the caller named, as they were when
+   * `documents` were read.
+   */
+  readonly shards: ReadonlyArray<EngineDocumentShardDigest>;
   /** How many match. More than `documents` holds means this is a page. */
   readonly totalCount: number;
 }

@@ -127,7 +127,8 @@ export function createEngineLocalProjectionView(
         // Subscribers also show what this view does not hold, and a reader
         // whose own read failed takes this as a reason to try again.
         else notify();
-      } while (loading.status === "loading-with-reload");
+        // Whoever follows next starts with a pass of their own.
+      } while (stopFollowing && loading.status === "loading-with-reload");
     } finally {
       send({ type: "loop-finished" });
     }

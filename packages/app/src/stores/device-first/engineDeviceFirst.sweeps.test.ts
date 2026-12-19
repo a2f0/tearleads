@@ -108,6 +108,7 @@ async function openSweeps(
         kind: "allDocuments",
         result: {
           documents: matching.slice(offset, offset + limit),
+          shards: [],
           totalCount: matching.length,
         },
       };

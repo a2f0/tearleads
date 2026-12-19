@@ -98,6 +98,7 @@ export function mapListAllDocumentsResponse(
 ): EngineListAllDocumentsResult {
   return {
     documents: res.documents.map(mapDocumentSummary),
+    shards: mapDigestDocumentsResponse(res),
     totalCount: Number(res.totalCount),
   };
 }
@@ -116,7 +117,7 @@ export function buildDigestDocumentsRequest(
 }
 
 export function mapDigestDocumentsResponse(
-  res: DigestDocumentsResponse,
+  res: Pick<DigestDocumentsResponse, "shards">,
 ): EngineDocumentShardDigest[] {
   return res.shards.map((digest) => ({
     content: digest.content,

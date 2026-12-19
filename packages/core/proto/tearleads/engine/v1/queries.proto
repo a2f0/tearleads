@@ -116,6 +116,9 @@ message ListAllDocumentsResponse {
   // How many documents match. When it is more than were returned, the caller
   // has a page and not the whole list.
   uint64 total_count = 2;
+  // The fingerprints of the shards that the request names, as they were when
+  // these documents were read.
+  repeated DocumentShardDigest shards = 3;
 }
 
 // Fingerprints the documents that ListAllDocuments returns for the same

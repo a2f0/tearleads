@@ -37,22 +37,25 @@ function notes(count: number): HeldDocument[] {
 function holding(initial: readonly HeldDocument[]) {
   const documents = new Map(initial.map((row) => [row.localId, row]));
   const commands: EngineClientCommand[] = [];
+  let afterDigest: () => void = () => undefined;
   let afterPage: () => void = () => undefined;
   const shardOf = (row: HeldDocument) => row.localId.slice(-2);
+  const digests = (rows: Iterable<HeldDocument>) =>
+    Array.from(Map.groupBy(rows, shardOf), ([shard, held]) => ({
+      content: JSON.stringify(
+        held.toSorted((left, right) => (left.localId < right.localId ? -1 : 1)),
+      ),
+      documentCount: held.length,
+      shard,
+    }));
   const dispatch = async (
     command: EngineClientCommand,
   ): Promise<EngineClientCommandResult> => {
     commands.push(command);
     if (command.method === "digestDocuments") {
-      const rows = Map.groupBy(documents.values(), shardOf);
-      return {
-        kind: "documentDigests",
-        shards: Array.from(rows, ([shard, held]) => ({
-          content: JSON.stringify(held),
-          documentCount: held.length,
-          shard,
-        })),
-      };
+      const shards = digests(documents.values());
+      afterDigest();
+      return { kind: "documentDigests", shards };
     }
     if (command.method !== "listAllDocuments") {
       throw new Error(`Unexpected command ${command.method}`);
@@ -68,6 +71,7 @@ function holding(initial: readonly HeldDocument[]) {
       );
     const result = {
       documents: matching.slice(offset, offset + limit),
+      shards: shards ? digests(matching) : [],
       totalCount: matching.length,
     };
     afterPage();
@@ -78,6 +82,9 @@ function holding(initial: readonly HeldDocument[]) {
     /** The commands since the last call. */
     commands: () => commands.splice(0),
     documents,
+    onDigest(listener: () => void) {
+      afterDigest = listener;
+    },
     onPage(listener: () => void) {
       afterPage = listener;
     },
@@ -227,20 +234,43 @@ test("an open list reads again only what changed", async () => {
   expect(await list.read()).toEqual([]);
 });
 
-test("a document that comes and goes during a read does not stay", async () => {
-  const engine = holding(notes(4_000));
+test("a change that is undone after a read does not stay", async () => {
+  const before = note("note-00007", 7);
+  const engine = holding([before, note("note-00008", 8)]);
   const list = createEngineDocumentList(engine.client);
-  // Comes between the count and the page with its shard.
-  engine.onPage(() => engine.documents.set("new-99", note("new-99", 9_000)));
-  expect(ids(await list.read())).toContain("new-99");
-  engine.onPage(() => undefined);
-  engine.documents.delete("new-99");
-  const after = ids(await list.read());
-  expect(after).toHaveLength(4_000);
-  expect(after).not.toContain("new-99");
+  const title = async () =>
+    (await list.read()).find((row) => row.id === before.localId)?.title;
+  // Comes between the fingerprints and the rows that they announce.
+  engine.onDigest(() =>
+    engine.documents.set(before.localId, { ...before, title: "Renamed" }),
+  );
+  expect(await title()).toBe("Renamed");
+  engine.onDigest(() => undefined);
+  engine.documents.set(before.localId, before);
+  expect(await title()).toBe(before.title);
 });
 
-test("an aborted listing asks for nothing", async () => {
+test("a shard that changes between its pages is read again", async () => {
+  const held = Array.from({ length: 2_100 }, (_, index) =>
+    note(`${index}-same`, index),
+  );
+  const engine = holding(held);
+  const list = createEngineDocumentList(engine.client);
+  let pages = 0;
+  engine.onPage(() => {
+    pages += 1;
+    if (pages !== 1) return;
+    engine.documents.set("2099-same", note("2099-same", 2_099, "Renamed"));
+  });
+  const titles = async () => (await list.read()).map(({ title }) => title);
+  await titles();
+  expect(await titles()).toContain("Renamed");
+  engine.commands();
+  await list.read();
+  expect(engine.commands()).toHaveLength(1);
+});
+
+test("an aborted listing asks for nothing more", async () => {
   const engine = holding(notes(3));
   const listing = listEngineAllDocuments(
     engine.client,
@@ -249,6 +279,21 @@ test("an aborted listing asks for nothing", async () => {
   );
   await expect(listing).rejects.toThrow("Stopped");
   expect(engine.commands()).toEqual([]);
+
+  // Between the pages of one shard.
+  for (let index = 0; index < 4_100; index += 1) {
+    engine.documents.set(`${index}-same`, note(`${index}-same`, index));
+  }
+  const abort = new AbortController();
+  let pages = 0;
+  engine.onPage(() => {
+    pages += 1;
+    if (pages === 2) abort.abort(new Error("Stopped"));
+  });
+  await expect(
+    listEngineAllDocuments(engine.client, {}, abort.signal),
+  ).rejects.toThrow("Stopped");
+  expect(pages).toBe(2);
 });
 
 test("calls during a read share the one that follows it", async () => {
