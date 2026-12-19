@@ -179,6 +179,8 @@ pub(crate) fn targets_of(users: &[&User]) -> StringMap<UserEncryptionTarget> {
 pub(crate) struct Organization {
     pub(crate) storage: NativeSqliteConnection,
     pub(crate) state_hash: String,
+    /// The signed request of the first directory.
+    pub(crate) first_directory: Value,
     pub(crate) alice: User,
     pub(crate) bob: User,
     pub(crate) carol: User,
@@ -243,16 +245,14 @@ impl Organization {
         let mut org = Self {
             storage: open_chacha_db(&dir, "engine.db", 7),
             state_hash: organization.head.state_hash,
+            first_directory: organization.request_json,
             alice,
             bob: User::new(BOB, 1),
             carol: User::new(CAROL, 1),
             _dir: dir,
         };
-        for request in [
-            &admins.request_json,
-            &members.request_json,
-            &organization.request_json,
-        ] {
+        let directory = org.first_directory.clone();
+        for request in [&admins.request_json, &members.request_json, &directory] {
             org.cache(request);
         }
         org

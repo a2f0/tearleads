@@ -143,7 +143,13 @@ pub(super) fn load_directory_group<S: StoragePort + ?Sized>(
                 "group {group_id} is not in the organization directory"
             ))
         })?;
-    load_cached_policy(storage, "group", group_id, &head.state_hash)
+    let policy = load_cached_policy(storage, "group", group_id, &head.state_hash)?;
+    if policy.snapshot.head != *head {
+        return Err(SyncError::Protocol(format!(
+            "the organization directory's entry for group {group_id} does not match its policy"
+        )));
+    }
+    Ok(policy)
 }
 
 fn member_targets(
@@ -458,6 +464,12 @@ fn author_successor<R: RngPort + ?Sized>(
             &grant.access_level,
         )?,
         GroupCommitChange::RevokeGrant { container_id } => {
+            let mut grants = current.snapshot.grants.iter();
+            if !grants.any(|g| g.container_id == *container_id) {
+                return Err(SyncError::protocol(
+                    "the group has no grant to that container",
+                ));
+            }
             build_revoke_group_container_grant_policy(
                 rng,
                 signer,

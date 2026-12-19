@@ -14,8 +14,8 @@ use crate::admin::policy_mutations::{
     sign_principal_policy_request,
 };
 use crate::admin_group_commit_fixtures::{
-    ADMINS, ALICE, Authoring, BOB, CAROL, CONTAINER, LabelRng, MEMBERS, ORG, Organization,
-    SIGNED_AT, TEAM, request_of,
+    ADMINS, ALICE, Authoring, BOB, CAROL, CONTAINER, LabelRng, MEMBERS, ORG, OTHER_CONTAINER,
+    Organization, SIGNED_AT, TEAM, request_of,
 };
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::sync::SyncError;
@@ -149,23 +149,18 @@ fn refuses_to_build_on_a_policy_the_directory_does_not_name() {
     assert!(error.contains("no verified organization policy"), "{error}");
 }
 
-#[test]
-fn refuses_a_directory_that_names_another_organization() {
-    const OTHER_ORG: &str = "99999999-9999-4999-8999-999999999999";
-    let mut org = Organization::new();
-    let created = org.author("create", TEAM, &create()).unwrap();
-    let request = request_of(&created)["organizationPolicy"].clone();
-    let descriptor = parse_organization_authority_descriptor(
+/// Replaces the first directory with a signed one whose descriptor `edit` changed.
+fn forge_directory(
+    org: &mut Organization,
+    edit: impl FnOnce(&mut OrganizationAuthorityDescriptor),
+) {
+    let request = org.first_directory.clone();
+    let mut descriptor = parse_organization_authority_descriptor(
         request["encryptedPayload"]["ciphertext"].as_str().unwrap(),
     )
     .unwrap();
-    let payload_ciphertext =
-        encode_organization_authority_descriptor(&OrganizationAuthorityDescriptor {
-            organization_id: OTHER_ORG.to_owned(),
-            ..descriptor
-        })
-        .unwrap();
-    let state = request["state"].clone();
+    edit(&mut descriptor);
+    let payload_ciphertext = encode_organization_authority_descriptor(&descriptor).unwrap();
     let directory = snapshot_from_output(
         &SignedPrincipalPolicyOutput {
             head: compute_authored_policy_head(&request).unwrap(),
@@ -181,9 +176,9 @@ fn refuses_a_directory_that_names_another_organization() {
         &SignPrincipalPolicyInput {
             principal_type: "organization",
             principal_id: ORG,
-            version: 2,
-            prev_state_hash: state["prevStateHash"].as_str(),
-            key_epoch: 1,
+            version: directory.head.version + 1,
+            prev_state_hash: Some(&directory.head.state_hash),
+            key_epoch: directory.head.key_epoch,
             encapsulation_public_key: &directory.encapsulation_public_key,
             key_fingerprint: &directory.head.key_fingerprint,
             payload_ciphertext: &payload_ciphertext,
@@ -199,8 +194,28 @@ fn refuses_a_directory_that_names_another_organization() {
     .unwrap();
     org.cache(&forged.request_json);
     org.state_hash = forged.head.state_hash;
+}
+
+#[test]
+fn refuses_a_directory_that_names_another_organization() {
+    let mut org = Organization::new();
+    forge_directory(&mut org, |descriptor| {
+        descriptor.organization_id = "99999999-9999-4999-8999-999999999999".to_owned();
+    });
     let error = refusal(&mut org, TEAM, &create());
     assert!(error.contains("names another organization"), "{error}");
+}
+
+#[test]
+fn refuses_a_directory_that_describes_a_group_wrongly() {
+    let mut org = Organization::new();
+    forge_directory(&mut org, |descriptor| {
+        for head in &mut descriptor.group_heads {
+            head.version += u64::from(head.principal_id == ADMINS);
+        }
+    });
+    let error = refusal(&mut org, TEAM, &create());
+    assert!(error.contains("does not match its policy"), "{error}");
 }
 
 #[test]
@@ -214,6 +229,13 @@ fn refuses_a_change_that_does_not_apply_to_the_group() {
         (unknown, bob.clone(), "not in the organization directory"),
         (TEAM, bob, "already a group member"),
         (TEAM, remove(CAROL), "not a group member"),
+        (
+            TEAM,
+            GroupCommitChange::RevokeGrant {
+                container_id: OTHER_CONTAINER.to_owned(),
+            },
+            "no grant to that container",
+        ),
         (ADMINS, remove(ALICE), "last group admin"),
         (ADMINS, GroupCommitChange::Delete, "must include Admins"),
         (MEMBERS, GroupCommitChange::Delete, "must include Admins"),
