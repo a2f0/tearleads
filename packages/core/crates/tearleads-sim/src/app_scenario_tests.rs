@@ -2,7 +2,8 @@
 //! views render and on the requests each device sends.
 //!
 //! Every budget names the exact requests the engine needs. The app's own views
-//! add to them: Explorer, for one, asks for a listing when it opens.
+//! can add to them: Explorer asks for a listing when it opens, though an open
+//! one adds nothing when its data changes.
 
 use tearleads_proto::engine::v1 as pb;
 
