@@ -75,6 +75,23 @@ impl Fixture {
         self.expect_requests(label, &[(PHONE, RequestBudget::none())], action)
     }
 
+    /// Closes the phone, runs `while_closed`, then opens the phone's database
+    /// again, starts sync, and checks what that sent.
+    pub(crate) fn expect_phone_restart(
+        &mut self,
+        label: &str,
+        budget: RequestBudget,
+        while_closed: impl FnOnce(&mut Self) -> Result<(), SimError>,
+    ) -> Result<(), SimError> {
+        self.device(PHONE).close();
+        while_closed(self)?;
+        self.world.settle()?;
+        self.expect_requests(label, &[(PHONE, budget)], |app| {
+            app.device(PHONE).open()?;
+            app.device(PHONE).start_sync()
+        })
+    }
+
     /// Titles of the notes the Explorer shows in the folder, sorted.
     pub(crate) fn titles(&mut self, device: &str) -> Vec<String> {
         let folder = self.folder.clone();
@@ -96,6 +113,12 @@ impl Fixture {
             .collect();
         names.sort();
         names
+    }
+
+    /// Revision of the Explorer slice, which moves when its views must redraw.
+    pub(crate) fn explorer_revision(&mut self, device: &str) -> u64 {
+        let params = pb::ExplorerSliceParams::default();
+        self.device(device).slice(params).unwrap().revision
     }
 
     pub(crate) fn text(&mut self, device: &str, local_id: &str) -> String {

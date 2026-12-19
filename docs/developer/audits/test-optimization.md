@@ -125,6 +125,19 @@ Some of that cost is deliberate:
   `data/keyingProjectionVerification` still fails that test. A stand-in run
   is for iteration only; see
   [fast local signatures](../verification.md#fast-local-signatures).
+- **Split a pane sync test where the engine meets the view.** A test that
+  renders panes to show that Explorer finds a peer's change proves two things.
+  That the engine finds it, and at what cost, is a scenario in the simulator's
+  [`app_scenario_tests.rs`](../../../packages/core/crates/tearleads-sim/src/app_scenario_tests.rs),
+  which takes milliseconds. That an open view then shows it is one test that
+  changes the engine underneath the view with no server:
+  [`PaneExplorerLiveChanges.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneExplorerLiveChanges.test.tsx)
+  runs in under a second. Together they replaced `PaneLostDocumentHint` and
+  `PaneLostMetadataHint` (about 21 s on CI). Before deleting the pane test,
+  break the engine and then the view, and check that the old test and its
+  replacement both fail. The simulator does not count requests that TypeScript
+  sends, so [a budget that the app owns](../../sync/rust-sync-engine-and-simulator.md#where-the-simulator-differs-from-the-api)
+  needs its own guard in the app.
 - **Wrap timer-backed retries and async UI actions in `act`.** Explorer's
   menu-retry waits run inside `act`, and the recovery-key actions use async
   `act` callbacks; awaiting a synchronous callback restores the act environment
