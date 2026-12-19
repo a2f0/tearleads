@@ -34,7 +34,7 @@ import {
   capturePostShareSyncBaseline,
   waitForNoPostShareSyncFailures,
 } from "../../../../test/helpers/dual-pane/dualPaneSyncKit";
-import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventDropRules";
+import { dropMswServerEventsWhere } from "../../../../test/helpers/msw/eventDropRules";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
@@ -104,12 +104,10 @@ test(
     const baseline = capturePostShareSyncBaseline();
 
     // Each accepted update publishes one hint, which is dropped here.
-    const dropped = Array.from({ length: BACKSPACES }, () =>
-      dropNextMswServerEventWhere(
-        (event) =>
-          Reflect.get(event, "type") === "document_update_created" &&
-          Reflect.get(event, "documentId") === documentId,
-      ),
+    using lostHints = dropMswServerEventsWhere(
+      (event) =>
+        Reflect.get(event, "type") === "document_update_created" &&
+        Reflect.get(event, "documentId") === documentId,
     );
     let text = initialText;
     for (let count = 0; count < BACKSPACES; count += 1) {
@@ -117,7 +115,8 @@ test(
       await editNoteAndWaitForUpload(secondaryNotes, documentId, text);
     }
     await waitForNoPostShareSyncFailures([primary, secondary], baseline);
-    expect(dropped.reduce((count, read) => count + read(), 0)).toBe(BACKSPACES);
+    lostHints.stop();
+    expect(lostHints.dropped()).toBe(BACKSPACES);
     await waitForSelectedNoteText(
       primaryNotes,
       initialText,
