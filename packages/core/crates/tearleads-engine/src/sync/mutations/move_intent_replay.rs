@@ -18,8 +18,7 @@ use super::super::SyncError;
 use super::super::document_write::random_uuid_v4;
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::{
-    cache_verified_container_projection, fetch_and_verify_container_projection,
-    fetch_and_verify_container_projections_pair,
+    cache_verified_container_projection, fetch_and_verify_container_projections_pair,
 };
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
@@ -128,44 +127,23 @@ where
             .cached_container_projection(ports.storage, container_id)?;
         Ok(found.cloned())
     };
-    let cached_source = cached(&intent.subject_id)?;
-    let cached_dest = cached(&intent.target_container_id)?;
-    let used_primed = cached_source.is_some() || cached_dest.is_some();
-    let (source_proj, dest_proj) = match (cached_source, cached_dest) {
-        (Some(s), Some(d)) => (s, d),
-        (Some(s), None) => (
-            s,
-            fetch_and_verify_container_projection(
-                ports.exec,
-                ports.storage,
-                ports.client,
-                ports.held,
-                &intent.target_container_id,
-                now_iso,
-            )?,
-        ),
-        (None, Some(d)) => (
-            fetch_and_verify_container_projection(
-                ports.exec,
-                ports.storage,
-                ports.client,
-                ports.held,
-                &intent.subject_id,
-                now_iso,
-            )?,
-            d,
-        ),
-        (None, None) => fetch_and_verify_container_projections_pair(
-            ports.exec,
-            ports.storage,
-            ports.client,
-            ports.held,
-            &intent.subject_id,
-            &intent.target_container_id,
-            now_iso,
-        )?,
-    };
-    Ok((source_proj, dest_proj, used_primed))
+    if let (Some(source), Some(dest)) = (
+        cached(&intent.subject_id)?,
+        cached(&intent.target_container_id)?,
+    ) {
+        return Ok((source, dest, true));
+    }
+    // Fetching only one of them can show that the other has changed too.
+    let (source, dest) = fetch_and_verify_container_projections_pair(
+        ports.exec,
+        ports.storage,
+        ports.client,
+        ports.held,
+        &intent.subject_id,
+        &intent.target_container_id,
+        now_iso,
+    )?;
+    Ok((source, dest, false))
 }
 
 fn execute_move_with_primed_retry<S, H, K, C, R>(

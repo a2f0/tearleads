@@ -329,9 +329,13 @@ where
 /// (handling carried descendant rekeys on `409`), correlating all batch acks,
 /// and persisting atomically in SQLite.
 ///
+/// The caller chooses `ctx.user_targets` and `ctx.group_policies` for the grants
+/// in `projection`. If this device has moved past that copy, they may not fit the
+/// current one, so the caller has to load both again.
+///
 /// # Errors
-/// Returns [`SyncError`] on access refusal, missing grant, HTTP error, ack mismatch,
-/// or SQLite persistence failure.
+/// Returns [`SyncError`] on access refusal, missing grant, a `projection` that is
+/// stale, HTTP error, ack mismatch, or SQLite persistence failure.
 #[allow(clippy::too_many_arguments)]
 pub fn revoke_container<S, H, K, C, R>(
     storage: &mut S,
@@ -352,7 +356,13 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let projection = &*ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
+    let Cow::Borrowed(projection) =
+        ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?
+    else {
+        return Err(SyncError::protocol(
+            "the container that the remaining recipients were chosen for is stale",
+        ));
+    };
     let input = ctx.rotation_input(projection, None, known_keks);
     let plan = build_container_revoke_plan(crypto, rng, &input, subject_type, subject_id)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;

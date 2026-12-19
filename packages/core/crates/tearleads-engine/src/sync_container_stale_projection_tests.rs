@@ -197,6 +197,23 @@ fn a_held_copy_behind_the_verified_state_is_fetched_again() {
     }
 }
 
+/// The caller chose who gets the new key by the copy it held, so a newer one
+/// needs another look at who that is.
+#[test]
+fn a_held_copy_behind_the_verified_state_is_not_revoked_from() {
+    let mut world = World::up_to_date();
+    let held = world.other.writer_projection.clone();
+    let (rng, alice) = (&mut SplitMixRng(9), &world.alice);
+    let (with_bob, _) = share_container_at(rng, &held, alice, &world.bob, "read", NOW);
+    let (current, _) = share_container_at(rng, &with_bob, alice, &world.carol, "read", NOW);
+    let signers = signer_keys_for(&[&world.alice]);
+    accept_container_projection(&mut world.db, &current, &signers, &StringMap::new(), NOW).unwrap();
+    let sent = run(&mut world, Op::Revoke(&with_bob), &[&current], None);
+    assert_eq!((sent.queries, sent.writes.len()), (1, 0));
+    let refusal = sent.result.unwrap_err().to_string();
+    assert!(refusal.contains("is stale"), "{refusal}");
+}
+
 /// The folder itself did not change, but the one above it did.
 #[test]
 fn a_held_copy_below_an_older_parent_is_fetched_again() {

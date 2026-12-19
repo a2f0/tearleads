@@ -48,7 +48,9 @@ transparency log.
   too long is fetched again first; a served state that is older, or of another
   history, is refused, and the app records a security incident. One that came
   beside the answer to another query is only left out, and judged when it is
-  asked for by itself.
+  asked for by itself. Not compared yet are folders that a document is linked to
+  and this user cannot open: the document's key is wrapped to the state of them
+  that the server names.
 - **Containers a device has not seen:** With no checkpoint there is nothing to
   compare. The server can then serve an older state of a container, or a
   different root with the same id signed by anyone whose identity the device has

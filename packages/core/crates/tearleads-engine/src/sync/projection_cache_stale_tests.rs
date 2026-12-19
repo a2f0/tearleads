@@ -6,19 +6,27 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::mutations::{ContainerCreatePlan, build_metadata_document_create_plan};
+use crate::editing::move_container;
+use crate::sync::mutations::{
+    ContainerCreatePlan, build_metadata_document_create_plan, rebase_container_writer_projection,
+    replay_container_move_intent,
+};
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_at,
 };
-use crate::sync_container_stale_projection_helpers::{NOW, World, assert_refused};
+use crate::sync_container_stale_projection_helpers::{
+    NOW, World, assert_refused, folder_in, rekeyed,
+};
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, status_resp,
 };
-use crate::test_support::FixedClock;
+use crate::test_support::{FixedClock, TestRng, seed_container};
 
 use super::SyncError;
 use super::crypto_dek_wrap::compute_document_content_key_target_hash;
@@ -192,4 +200,85 @@ fn a_kept_document_is_not_used_once_one_of_its_containers_has_changed() {
         "{refused:?}"
     );
     assert_refused("document", refused, KeyingVerificationCode::Rollback);
+}
+
+/// Moves `ctr-child` to `ctr-next` on this device and replays the queued move.
+fn replay_move(
+    world: &mut World,
+    exec: &mut DefaultSyncLaneExecutor,
+    served: &[&Value],
+) -> (Vec<RecordedRequest>, Result<(), SyncError>) {
+    seed_container(&mut world.db, "ctr-other", "org-1", None, true);
+    for id in ["ctr-child", "ctr-next"] {
+        seed_container(&mut world.db, id, "org-1", Some("ctr-other"), false);
+    }
+    move_container(&mut world.db, &mut TestRng(5), "ctr-child", "ctr-next", NOW).unwrap();
+    let intent = get_local_intent(&mut world.db, LocalIntentLane::ContainerMove, "ctr-child");
+    let intent = intent.unwrap().unwrap();
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
+        if !req.url.ends_with("/containers/writer-projections/query") {
+            return status_resp(500, &json!({ "error": "down" }));
+        }
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        let asked = body["containerIds"].as_array().unwrap();
+        let found: Vec<&Value> = asked
+            .iter()
+            .map(|id| *served.iter().find(|p| p["containerId"] == *id).unwrap())
+            .collect();
+        encode_container_query_response(&found)
+    });
+    let clock = FixedClock(2_000);
+    let result = replay_container_move_intent(
+        exec,
+        &mut world.db,
+        &mut authed_mock_client(&mut http, &clock),
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(0x30E),
+        &mut HeldProjectionCitations::default(),
+        &intent,
+        NOW,
+    );
+    (http.requests, result.map(drop))
+}
+
+/// The lane holds one of the two folders. The other one, once fetched, shows that
+/// the folder above both has changed. The one it holds may have changed as well,
+/// by someone the lane has yet to look up, so it comes with the same answer.
+#[test]
+fn a_queued_move_asks_for_both_folders_at_once() {
+    let world = World::up_to_date();
+    let other = world.other.writer_projection.clone();
+    let next = folder_in(&mut TestRng(77), &other, "ctr-next", &world.alice);
+    let next_other = rekeyed(&other, &world.alice);
+    let child = world.child_current.clone();
+    let (childs_by_carol, _) = share_container_at(
+        &mut SplitMixRng(9),
+        &child,
+        &world.alice,
+        &world.carol,
+        "admin",
+        NOW,
+    );
+    let (by_carol, _) = share_container_at(
+        &mut SplitMixRng(10),
+        &childs_by_carol,
+        &world.carol,
+        &world.bob,
+        "read",
+        NOW,
+    );
+    let rebase = |folder: &Value| rebase_container_writer_projection(folder, &next_other).unwrap();
+    for (label, child_now, then) in [
+        ("signed by Alice", &child, "/containers/ctr-child/move"),
+        ("signed by Carol", &by_carol, "carol"),
+    ] {
+        let mut world = World::up_to_date();
+        let mut exec = lane_of(&world.alice);
+        exec.prime_verified_container_projection("ctr-child".to_owned(), child.clone());
+        let served = [&rebase(child_now), &rebase(&next)];
+        let (sent, result) = replay_move(&mut world, &mut exec, &served);
+        let urls: Vec<_> = sent.iter().map(|r| r.url.as_str()).collect();
+        assert_eq!(urls.len(), 2, "{label}: {urls:?} {result:?}");
+        assert!(urls[1].contains(then), "{label}: {urls:?} {result:?}");
+    }
 }
