@@ -379,6 +379,11 @@ pub(crate) fn build_trash_purge_projections(
         .iter()
         .map(|id| (id.clone(), only_in_child(id)))
         .collect::<serde_json::Map<_, _>>();
+    let keep_path = if keep_is_in_trash {
+        vec![&root, &trash, &keep]
+    } else {
+        vec![&root, &keep]
+    };
     TrashPurgeProjections {
         shared_proj,
         only_proj,
@@ -386,14 +391,7 @@ pub(crate) fn build_trash_purge_projections(
         shared_after,
         child_ctr_batch: projection_batch(org_id, &[&root, &trash, &parent, &child]),
         trash_ctr_batch: projection_batch(org_id, &[&root, &trash]),
-        keep_ctr_batch: projection_batch(
-            org_id,
-            if keep_is_in_trash {
-                &[&root, &trash, &keep]
-            } else {
-                &[&root, &keep]
-            },
-        ),
+        keep_ctr_batch: projection_batch(org_id, &keep_path),
         child_path: [&root, &trash, &parent, &child]
             .map(|c| c.bundle.clone())
             .to_vec(),
