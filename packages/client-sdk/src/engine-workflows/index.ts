@@ -109,6 +109,7 @@ export {
   countOrgScopedItems,
   createEngineDocumentQueries,
   discardEngineDocumentLocalState,
+  findEngineDocumentOwner,
   listEngineAllDocuments,
   loadEngineDocumentSummary,
   loadEngineRecoverySummary,

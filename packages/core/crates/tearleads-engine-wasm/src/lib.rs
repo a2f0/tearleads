@@ -239,6 +239,8 @@ mod tests_proto_org_typed;
 #[cfg(test)]
 mod tests_proto_queries;
 #[cfg(test)]
+mod tests_proto_query_lookup;
+#[cfg(test)]
 mod tests_proto_sessions;
 #[cfg(test)]
 mod tests_proto_slices;

@@ -242,6 +242,7 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       // Query + Org Protobuf methods also route over CoreAsyncTransport with zero JSON calls.
       expect((await asyncHost.listAllDocuments()).totalCount).toBe(0);
       expect(await asyncHost.loadDocumentSummary("missing-doc")).toBeNull();
+      expect(await asyncHost.findDocumentSummary("missing-doc")).toBeNull();
       expect(await asyncHost.searchDocuments("async")).toEqual([]);
       expect(
         (

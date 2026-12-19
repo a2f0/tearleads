@@ -95,6 +95,14 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
   ]);
   expect(engine.loadDocumentSummary("doc-alpha")?.title).toBe("Alpha Design");
   expect(engine.loadDocumentSummary("missing-id")).toBeNull();
+  expect(engine.findDocumentSummary("doc-beta")?.title).toBe("Beta Spec");
+  expect(
+    engine.findDocumentSummary("doc-beta", { containerId: sub })?.localId,
+  ).toBe("doc-beta");
+  expect(
+    engine.findDocumentSummary("doc-beta", { containerId: root }),
+  ).toBeNull();
+  expect(engine.findDocumentSummary("missing-id")).toBeNull();
 
   expect(engine.searchDocuments("Query proto coverage")).toEqual(
     expect.arrayContaining(["doc-alpha", "doc-beta"]),

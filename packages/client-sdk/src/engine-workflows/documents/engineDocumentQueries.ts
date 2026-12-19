@@ -1,6 +1,10 @@
-import type { EngineListAllDocumentsOptions } from "@tearleads/core/engine-wasm";
+import type {
+  EngineFindDocumentSummaryOptions,
+  EngineListAllDocumentsOptions,
+} from "@tearleads/core/engine-wasm";
 import type { ContainerDocumentQueries } from "../../client";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
+import { deriveStableDocumentId } from "../../data/documents/shared/stableDocumentId";
 import {
   classifySyncRefusalCode,
   type LocalSyncNotice,
@@ -68,6 +72,53 @@ export async function loadEngineDocumentSummary(
     return null;
   }
   return mapEngineDocumentSummary(response.document);
+}
+
+/** The local row of one remote document, of any kind. */
+async function findEngineDocumentSummary(
+  client: EngineClient,
+  documentId: string,
+  options?: EngineFindDocumentSummaryOptions,
+): Promise<DocumentSummary | null> {
+  const response = await client.dispatch({
+    documentId,
+    method: "findDocumentSummary",
+    ...(options ? { options } : {}),
+  });
+  return response.kind === "documentSummary" && response.document
+    ? mapEngineDocumentSummary(response.document)
+    : null;
+}
+
+/**
+ * The local row of a document that has a well-known local ID, such as an
+ * organization's profile, or null while this device holds none. The device that
+ * made the document holds it under `preferredLocalId`; every other device holds
+ * it under its remote ID, as a folder listing brought it. Opening
+ * `preferredLocalId` there would make a second row, whose first values can win
+ * when the engine merges the two.
+ *
+ * `documentId` is the remote ID if the caller was told one. Without it, the
+ * answer is the document that `preferredLocalId` stands for.
+ */
+export async function findEngineDocumentOwner(
+  client: EngineClient,
+  input: {
+    readonly documentId: string | null;
+    readonly preferredLocalId: string;
+  },
+): Promise<DocumentSummary | null> {
+  const preferred = await loadEngineDocumentSummary(
+    client,
+    input.preferredLocalId,
+  );
+  const preferredDocumentId =
+    preferred?.documentId ??
+    (await deriveStableDocumentId(input.preferredLocalId));
+  const documentId = input.documentId ?? preferredDocumentId;
+  return preferred && preferredDocumentId === documentId
+    ? preferred
+    : findEngineDocumentSummary(client, documentId);
 }
 
 function buildAccessibleOrgSet(
@@ -343,12 +394,11 @@ export function createEngineDocumentQueries(
       return new Map(entries);
     },
     loadContainerDocumentWatermark: async () => null,
-    async loadContainerDocumentSummary(input) {
-      const docs = await listEngineAllDocuments(client, {
+    loadContainerDocumentSummary(input) {
+      return findEngineDocumentSummary(client, input.documentId, {
         containerId: input.containerId,
         requireHydrated: true,
       });
-      return docs.find((doc) => doc.documentId === input.documentId) ?? null;
     },
     loadDocumentSummary(localId, options) {
       return loadEngineDocumentSummary(client, localId, options);

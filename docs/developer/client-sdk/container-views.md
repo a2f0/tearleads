@@ -34,9 +34,10 @@ scan every pending draft or persist a device-local fallback.
 `loadContainerDocumentSummary({ containerId, documentId })` resolves the
 canonical reference independently of the current list page. It requires a
 hydrated stored document, accepts direct or secondary membership, and excludes
-hidden tombstone holds. Missing, unlinked, deleted and unhydrated targets
-display the normal listing without clearing the preference. A later
-projection revision can make a downloaded target available again.
+hidden tombstone holds. It finds a document of any kind, also one that this
+device holds only under that ID as its local ID. Missing, unlinked, deleted and
+unhydrated targets display the normal listing without clearing the preference. A
+later projection revision can make a downloaded target available again.
 
 Every resolved primary renders through a view in
 [container-views](../../../packages/app/src/document-types/container-views/).
