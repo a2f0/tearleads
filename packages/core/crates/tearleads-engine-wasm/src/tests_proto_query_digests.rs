@@ -198,7 +198,7 @@ fn the_containers_themselves_have_one_fingerprint() -> TestRes<()> {
     let _ = create_child(&mut h, &root, "org-d", "other-d", "Other", true)?;
     save(&mut h, "other-d", "note-01", "note")?;
     let read = |h: &mut ProtoHarness| -> TestRes<DigestDocumentFoldersResponse> {
-        Ok(h.call(FOLDERS, &DigestDocumentFoldersRequest::default())?)
+        h.call(FOLDERS, &DigestDocumentFoldersRequest::default())
     };
     let queued = |id: &str| {
         format!(
@@ -213,8 +213,8 @@ fn the_containers_themselves_have_one_fingerprint() -> TestRes<()> {
         // The folder was pending already, and stays so.
         queued("second"),
         "INSERT INTO local_intents \
-           (id, lane, intent_type, subject_id, sync_status, created_at, updated_at) \
-         VALUES ('i', 'container', 'container.move', 'other-d', 'pending', '2026', '2026')"
+           (id, lane, intent_type, subject_id, target_container_id, sync_status, created_at, updated_at) \
+         VALUES ('i', 'container', 'container.move', 'other-d', 'root-d', 'pending', '2026', '2026')"
             .to_owned(),
         "UPDATE local_intents SET last_error = 'refused' WHERE id = 'i'".to_owned(),
         "DELETE FROM document_history_updates WHERE id = 'first'".to_owned(),

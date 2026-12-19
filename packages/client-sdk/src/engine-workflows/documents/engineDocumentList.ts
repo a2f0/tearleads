@@ -198,16 +198,16 @@ export function createEngineDocumentList(
 
     const rowsByShard = await readByShard(client, filter, changed);
     const changedShards = new Set(changed.map(({ shard }) => shard));
-    const next = new Map<string, HeldShard>();
+    const nextHeld = new Map<string, HeldShard>();
     for (const { content, shard } of digests) {
       const kept = changedShards.has(shard) ? undefined : held.get(shard);
-      next.set(
+      nextHeld.set(
         shard,
         kept ?? { content, documents: rowsByShard.get(shard) ?? [] },
       );
     }
-    held = next;
-    documents = Array.from(next.values())
+    held = nextHeld;
+    documents = Array.from(nextHeld.values())
       .flatMap((shard) => shard.documents)
       .sort(compareNewestFirst);
     return documents;
