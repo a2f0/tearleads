@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::ports::{SqlQuery, SqlQueryResult, SqlValue, StoragePort};
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
     DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, get_document,
     touch_or_upsert_document, upsert_document, upsert_document_projection,
@@ -125,6 +125,34 @@ fn a_search_entry_with_any_text_changed_is_indexed_again() {
     }
 }
 
+/// Counts the upserts into `table` that `write` falls back to.
+fn upserts(
+    conn: &mut NativeSqliteConnection,
+    table: &str,
+    write: impl FnOnce(&mut Counting<'_>),
+) -> usize {
+    let mut counting = Counting {
+        inner: conn,
+        upsert: format!(r#"INSERT INTO "{table}""#),
+        seen: 0,
+    };
+    write(&mut counting);
+    counting.seen
+}
+
+struct Counting<'a> {
+    inner: &'a mut NativeSqliteConnection,
+    upsert: String,
+    seen: usize,
+}
+
+impl StoragePort for Counting<'_> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        self.seen += usize::from(query.sql.starts_with(&self.upsert));
+        self.inner.exec(query)
+    }
+}
+
 fn summary() -> DocumentProjectionRecord {
     DocumentProjectionRecord {
         local_id: "loc-1".to_owned(),
@@ -155,13 +183,19 @@ fn a_summary_is_stored_whichever_of_its_columns_moved() {
         let mut next = summary();
         change(&mut next);
         next.updated_at = "2026-01-02".to_owned();
-        let stored = |conn: &mut NativeSqliteConnection| {
-            upsert_document_projection(conn, &next, "text", None).unwrap();
-            query(conn, r#"SELECT * FROM "document_projection""#)
+        let store = |conn: &mut NativeSqliteConnection| {
+            let fell_back = upserts(conn, "document_projection", |conn| {
+                upsert_document_projection(conn, &next, "text", None).unwrap();
+            });
+            let stored = query(conn, r#"SELECT * FROM "document_projection""#);
+            (fell_back, stored)
         };
         let mut conn = open_migrated_db();
         upsert_document_projection(&mut conn, &summary(), "text", None).unwrap();
-        assert_eq!(stored(&mut conn), stored(&mut open_migrated_db()), "{at}");
+        let (fell_back, stored) = store(&mut conn);
+        assert_eq!((1, stored), store(&mut open_migrated_db()), "{at}");
+        // The first change is of `updated_at` alone.
+        assert_eq!(fell_back, usize::from(at > 0), "{at}");
     }
 }
 
@@ -210,7 +244,11 @@ fn a_document_is_stored_whichever_of_its_columns_moved() {
         next.updated_at = "2026-01-02".to_owned();
         let mut conn = open_migrated_db();
         assert!(upsert_document(&mut conn, &stored).unwrap());
-        assert!(touch_or_upsert_document(&mut conn, &next).unwrap());
+        let fell_back = upserts(&mut conn, "documents", |conn| {
+            assert!(touch_or_upsert_document(conn, &next).unwrap());
+        });
+        // The first two changes are of `updated_at` and `last_commit_lsn`.
+        assert_eq!(fell_back, usize::from(at > 1), "{at}");
         assert_eq!(
             get_document(&mut conn, &next.app_kind, &next.local_id).unwrap(),
             Some(next),
