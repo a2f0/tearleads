@@ -41,10 +41,10 @@ All stages of [#3503](https://github.com/a2f0/tearleads/issues/3503) and
   recovery phrase or root private keys on disk) via a short-lived rendezvous
   with out-of-band QR/token commitment and 8-character SAS verification.
 - Removing a device ends its sessions, advances the user encryption key epoch,
-  and rotates personal organization `Admins`/`Members` keys immediately, with
-  a durable marker for a retry. Online admins of shared organizations rotate
-  stale groups in `Admins -> Members -> custom` order without being asked. See
-  [when it runs](client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device).
+  and rotates personal organization `Admins`/`Members` keys immediately, or
+  [as soon as it can](client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device).
+  The engine can also rotate stale shared groups, `Admins -> Members -> custom`,
+  but [nothing starts that](audits/sign-in-workflows.md#1-removed-devices-keep-their-access).
 - Verified peer device-chain checkpoints, and the chain each pins, persist in
   SQLite (`user_device_chain_checkpoints`) with a bounded in-memory LRU cache
   and head-version-keyed negative cache: rollbacks and equivocations are caught
@@ -58,7 +58,7 @@ All stages of [#3503](https://github.com/a2f0/tearleads/issues/3503) and
 | Device-signed access events, write headers, policy states, leave requests, and replacement authorizations (see [Device signers](#device-signers)) | Shipped |
 | Wraps targeting the recipient's active user encryption key epoch | Shipped |
 | Public-key pairing rendezvous, `pair-device` tray app, Devices UI, and device removal (see [Managing devices](#managing-devices)) | Shipped |
-| Automatic admin-side shared-group rotation after member device removal | Shipped |
+| Automatic admin-side shared-group rotation after member device removal | Engine only; [the app does not start it yet](audits/sign-in-workflows.md#1-removed-devices-keep-their-access) |
 | Persisted peer device-chain checkpoints and verified chains, bounded LRU cache, and negative cache | Shipped |
 | Protocol model ([`UserDeviceChain`](../../formal/tla/local-trust/UserDeviceChain.md)) and multi-device scenarios in [`packages/bob-and-alice`](../../packages/bob-and-alice/) | Shipped |
 

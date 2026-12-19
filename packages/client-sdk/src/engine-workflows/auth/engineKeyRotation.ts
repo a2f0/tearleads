@@ -1,4 +1,3 @@
-import { ORGANIZATION_ENGINE_SLICE_ID } from "@tearleads/core/engine-wasm";
 import type { EngineClient, EngineWasmSyncStatus } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { readEngineSyncStatus } from "../engineSettledRenewal";
@@ -10,15 +9,13 @@ import {
   isCheckingKeyRotation,
   type KeyRotationCheck,
   type KeyRotationConnection,
-  type KeyRotationTarget,
   type KeyRotationTiming,
-  nextKeyRotationCheck,
+  nextKeyRotationCheckAt,
   transitionEngineKeyRotation,
 } from "./engineKeyRotationMachine";
 import { subscribeToUnfinishedRemovals } from "./engineKeyRotationRetries";
 
 const DEFAULT_TIMING: KeyRotationTiming = {
-  feedIntervalMs: 10 * 60_000,
   maxQuietWaitMs: 10_000,
   maxRetryMs: 30 * 60_000,
   minIntervalMs: 30_000,
@@ -33,18 +30,16 @@ function isQuiet(status: EngineWasmSyncStatus): boolean {
   );
 }
 
-/**
- * The connection that checks can run on, or null while there is none. An
- * acknowledged connection is also the point at which the engine compares its
- * membership list with the server's.
- */
+/** The connection that a check can run on, or null while there is none. */
 function readConnection(
   status: EngineWasmSyncStatus,
   { session }: Tearleads,
 ): KeyRotationConnection | null {
   const { userId } = session;
+  const organizationId = session.snapshot.defaultOrganizationId;
   if (
     !userId ||
+    !organizationId ||
     !session.isAuthenticated ||
     status.lifecycle !== "active" ||
     !status.authenticated ||
@@ -53,37 +48,16 @@ function readConnection(
   ) {
     return null;
   }
-  const personalId = session.snapshot.defaultOrganizationId;
-  const shared = (status.organizationMemberships ?? [])
-    .filter(
-      (membership) =>
-        !membership.isPersonalOrganizationOwner &&
-        !membership.syncPaused &&
-        membership.organizationId !== personalId,
-    )
-    .map(
-      ({ organizationId }): KeyRotationTarget => ({
-        kind: "shared",
-        organizationId,
-      }),
-    );
-  return {
-    membershipsRevision: status.organizationMembershipsRevision ?? null,
-    quiet: isQuiet(status),
-    targets: personalId
-      ? [{ kind: "personal", organizationId: personalId }, ...shared]
-      : shared,
-    userId,
-  };
+  return { organizationId, quiet: isQuiet(status), userId };
 }
 
 /**
- * Finishes the key rotations that a removed device calls for. Removing a device
- * gives its user a new key, but the groups the user belongs to stay wrapped to
- * the old one, which the removed device still holds, until an admin's install
- * rotates them. This looks for such groups when the install connects, when the
- * user's organizations or an organization's feed change, and after a removal
- * here that could not finish. Returns the unsubscribe function.
+ * Finishes the key rotation that a removed device calls for. Removing a device
+ * gives its user a new key, but the groups of the user's personal organization
+ * stay wrapped to the old one, which the removed device still holds, until an
+ * install rotates them. This looks for such groups when the install connects,
+ * and after a removal here that could not finish. Returns the unsubscribe
+ * function.
  */
 export function bindEngineKeyRotation(
   client: EngineClient,
@@ -118,19 +92,18 @@ export function bindEngineKeyRotation(
     state = transitionEngineKeyRotation(previous, event, now, timing);
     if (state === previous) return;
     clearTimeout(timer);
-    const next = nextKeyRotationCheck(state, timing);
-    if (next) {
+    const nextAt = nextKeyRotationCheckAt(state, timing);
+    if (nextAt !== null) {
       timer = setTimeout(
         () => dispatch({ type: "time-passed" }),
-        Math.max(0, next.at - now),
+        Math.max(0, nextAt - now),
       );
     }
-    const started = state.status === "checking" ? state.check : null;
     if (
-      started &&
-      !(previous.status === "checking" && previous.check === started)
+      state.status === "checking" &&
+      !isCheckingKeyRotation(previous, state.check)
     )
-      start(started);
+      start(state.check);
   };
   const onStatus =
     (type: "status-pushed" | "status-read") => (status: EngineWasmSyncStatus) =>
@@ -138,9 +111,6 @@ export function bindEngineKeyRotation(
 
   const unsubscribes = [
     client.onSyncStatus(onStatus("status-pushed")),
-    client.subscribe(ORGANIZATION_ENGINE_SLICE_ID, () =>
-      dispatch({ type: "feed-changed" }),
-    ),
     subscribeToUnfinishedRemovals(client, () =>
       dispatch({ type: "removal-unfinished" }),
     ),

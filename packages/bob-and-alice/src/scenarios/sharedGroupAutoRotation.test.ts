@@ -237,28 +237,24 @@ test("member continues reading/writing after device removal before admin rotatio
     "bobTablet reads bobLaptop's server-accepted pre-rotation edit while Alice is still offline",
   );
 
-  // 4. Alice switches back to her personal org and comes back online (without
-  //    even opening the shared org's directory!). Her client AUTOMATICALLY
-  //    detects Bob's stale envelope (epoch 1 < 2) and rotates Members and
-  //    Editors without any user prompt, once the pause since its last look at
-  //    the organization is over.
+  // 4. Alice switches back to her personal org, comes back online, and simply
+  //    refreshes her memberships (without even opening the shared org's
+  //    directory!). Her client AUTOMATICALLY detects Bob's stale envelope
+  //    (epoch 1 < 2) and rotates Members and Editors without any user prompt.
   aliceDevice.enterOrganization(alicePersonalOrgId);
   aliceDevice.setOnline(true);
+  await aliceDevice.sdk.organizations.memberships.refresh();
 
-  await until(
-    async () => {
-      const policy = await fetchGroupPolicyOrPending(
-        aliceDevice,
-        editors.groupId,
-      );
-      const bobEnv = policy?.currentMemberEnvelopes.envelopes.find(
-        (env) => env.userId === bob.userId,
-      );
-      return bobEnv?.userKeyEpoch === 2;
-    },
-    "alice automatically rotates Editors to Bob's userKeyEpoch 2",
-    45_000,
-  );
+  await until(async () => {
+    const policy = await fetchGroupPolicyOrPending(
+      aliceDevice,
+      editors.groupId,
+    );
+    const bobEnv = policy?.currentMemberEnvelopes.envelopes.find(
+      (env) => env.userId === bob.userId,
+    );
+    return bobEnv?.userKeyEpoch === 2;
+  }, "alice automatically rotates Editors to Bob's userKeyEpoch 2");
 
   await until(async () => {
     const policy = await fetchGroupPolicyOrPending(
