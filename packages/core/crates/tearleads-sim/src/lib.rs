@@ -14,6 +14,8 @@ mod app_recovery_tests;
 #[cfg(test)]
 mod app_refresh_tests;
 #[cfg(test)]
+mod app_restart_tests;
+#[cfg(test)]
 mod app_scenario_fixture;
 #[cfg(test)]
 mod app_scenario_tests;

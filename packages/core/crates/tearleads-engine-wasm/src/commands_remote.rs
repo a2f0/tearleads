@@ -156,6 +156,7 @@ pub(crate) fn start_org_workflow_decoded_raw<H: EngineHostCallbacks>(
                 *parsed,
                 OrgWorkflowSpec::ImportVerifiedUser { .. }
                     | OrgWorkflowSpec::LoadPolicyHistory { .. }
+                    | OrgWorkflowSpec::LoadPolicyHistoryPage(_)
             ) {
                 let resolved_now_iso = resolve_opt_now_iso(now_iso, host.now_ms())?;
                 return require_sync(state)?.start_verified_read(

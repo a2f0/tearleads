@@ -157,6 +157,9 @@ app does, the bytes first and then the edit that names them, and `read_file`
 returns the bytes a device holds.
 `AppWorld::refresh` sends the commands of Explorer's Refresh button, each at the
 point where the app sends it, and settles.
+`AppWorld::deliver_until_sent` stops while the answer to a given request is on its
+way, and `withheld_ack_devices` in the server's faults keeps a connected device
+waiting for its acknowledgement until `release_acknowledgements`.
 
 `AppDevice::slice` reads any of the ten slices through
 `EngineSliceService/GetSliceSnapshot` and returns the decoded state with its

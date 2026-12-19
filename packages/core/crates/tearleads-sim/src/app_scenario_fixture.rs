@@ -27,6 +27,27 @@ pub(crate) const FILE_LISTING: &str = "GET /documents/:documentId/attachments";
 /// The file that [`Fixture::before_recovery`] attaches to its note.
 pub(crate) const RECEIPT: (&str, &[u8]) = ("receipt.png", b"one carton of milk");
 
+/// What a restart costs when nothing changed. A restarted app holds no
+/// membership list, so it reads it once; a reconnecting one names its revision.
+pub(crate) fn settled_restart() -> RequestBudget {
+    RequestBudget::none()
+        .exactly(WS_TICKET, 1)
+        .exactly(MEMBERSHIPS, 1)
+        .exactly(FOLDER_LISTING, 1)
+}
+
+/// What `sent` costs with the read of one note or folder, resolved by
+/// `projection`.
+pub(crate) fn and_reads_one(sent: RequestBudget, projection: &str) -> RequestBudget {
+    sent.exactly(projection, 1).exactly(DOCUMENT_SYNC, 1)
+}
+
+/// What `connect` costs when it finds one changed note or folder, resolved by
+/// `projection`.
+pub(crate) fn and_finds_one(connect: RequestBudget, projection: &str) -> RequestBudget {
+    and_reads_one(connect, projection).exactly(DOCUMENT_LISTING, 1)
+}
+
 /// A laptop and a phone that have synced one folder with two notes.
 pub(crate) struct Fixture {
     pub(crate) world: AppWorld,
@@ -132,7 +153,7 @@ impl Fixture {
     }
 
     /// Closes the phone, runs `while_closed`, then opens the phone's database
-    /// again, starts sync, and checks what that sent.
+    /// again, starts sync, and checks what that read.
     pub(crate) fn expect_phone_restart(
         &mut self,
         label: &str,
@@ -142,7 +163,7 @@ impl Fixture {
         self.device(PHONE).close();
         while_closed(self)?;
         self.world.settle()?;
-        self.expect_requests(label, &[(PHONE, budget)], |app| {
+        self.expect_phone_reads(label, budget, |app| {
             app.device(PHONE).open()?;
             app.device(PHONE).start_sync()
         })
@@ -228,9 +249,7 @@ pub(crate) fn settled_refresh() -> RequestBudget {
 /// What a refresh costs when it finds one new or changed note, and reads only
 /// that one.
 pub(crate) fn refresh_that_finds_one_note() -> RequestBudget {
-    settled_refresh()
-        .exactly(DOCUMENT_PROJECTION, 1)
-        .exactly(DOCUMENT_SYNC, 1)
+    and_reads_one(settled_refresh(), DOCUMENT_PROJECTION)
 }
 
 fn explorer(device: &mut AppDevice, folder: &str) -> pb::ExplorerSliceState {

@@ -77,37 +77,16 @@ adding an update. The mechanism is the one
   listings start after the acknowledgement and revalidate nothing else: only
   Rebuild Sync State, or resuming a paused organization, still reads
   documents that no listing owes.
-- Each launch. The initial document probe lists every lane from no
-  watermark at least once a launch, one request for every 32 lanes. It lists
-  a lane again when that listing failed, and every lane once more when the
-  reconciler stops and starts again. Its rows owe reads as a watermarked
-  listing's do. A watermarked listing is served only
-  the rows that moved, so the probe is what notices a record whose cursor or
-  head fell behind a row it was served before, such as one a local backup
-  restore put back. Its debts are durable before the open store of each owed
-  record is asked to pull; it applies no row and moves no watermark, and a
-  failure to write them leaves the probe's own work as it was.
-
-  Because it applies no row, the probe asks each lane for heads only
-  (`headsOnly: true`): a row is then the document's id, access epoch, access
-  head and update count, which is everything a debt is decided from, in place
-  of the full summary with its link set, referenced principals, timestamps
-  and access level. The lane passes the same readable-container gate and
-  serves the same rows, in the same order, under the same cursor and page
-  bound; the API reads no link set and resolves no linked container for it. A
-  head is about 180 bytes where a summary is about 640, so the one listing
-  that grows with every document an account holds grows under a third as
-  fast. A heads listing only ever joins another heads listing in flight.
-
-  The API client accepts a response only when every lane's page is in the
-  shape that lane asked for. One lane in the wrong shape refuses the whole
-  response, so every lane that request carried, up to 32, counts as one that
-  could not be listed, like the lanes of a failed listing: the probe retries
-  them within its bounded attempts, and nothing is refused or thrown into
-  the launch. The SDK's own per-lane check behind the client is a backstop
-  for another implementation of the listing port; through the client it is
-  not reached. A catch-up or hinted listing applies its rows, so it still
-  asks for full summaries.
+- Each launch. A launch lists only the lanes whose containers moved or that an
+  earlier launch left owed, from their saved watermarks, so a settled one lists
+  no document
+  ([restart and reconnect](./request-budgets.md#restart-and-reconnect)). The
+  TypeScript runtime listed every lane's heads once a launch, which also
+  noticed a record whose cursor or head had fallen behind a row it was served
+  before. The Rust engine has no such probe: that record is read when its
+  document changes again, or on demand by Rebuild Sync State. The API still
+  serves compact heads to a lane that asks for them (`headsOnly: true`), but
+  the engine asks for full rows.
 - Hints. A store reads hints only once its record has loaded and while a view
   hands it runtimes. The scope remembers which documents the hints it saw
   named, and a store whose document was named before its record loaded probes
@@ -201,8 +180,7 @@ crawl that the same acknowledgement starts already says which folders moved.
   pending. A listing already in flight when the row was served may have been
   answered before the write behind it, so each listing of full rows is a
   request of its own: it carries lane ids no other request has, and the API
-  client never answers it from an identical request still in flight. Only
-  the probe's listing of heads, which settles nothing, may share one. A
+  client never answers it from an identical request still in flight. A
   request whose settling fails stays owed, and the listing still counts as
   applied. A lane's row is written only while its container is stored, so a
   listing in flight across the container's delete settles nothing after the

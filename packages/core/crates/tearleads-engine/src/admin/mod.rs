@@ -48,8 +48,12 @@ mod personal_org_rotation_trust;
 /// Paged principal & projection policy history verification and Merkle index persistence.
 pub mod policy_history;
 mod policy_history_bundle;
+mod policy_history_catch_up;
 /// Organization display policy history, directory payload hash verification, and diffs.
 pub mod policy_history_org;
+mod policy_history_page;
+/// Resumable read of one page of policy history for display.
+pub mod policy_history_page_step;
 mod policy_history_persist;
 /// Merkle inclusion-proof resolution and entry verification against persisted history.
 pub mod policy_history_proof;

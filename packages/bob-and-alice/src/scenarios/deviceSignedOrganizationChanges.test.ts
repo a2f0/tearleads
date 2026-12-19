@@ -53,6 +53,17 @@ function expectNoSecretKeyOnThePage(device: Device): void {
   expect(runtime.input().crypto.userEncryptionSecretKeys ?? []).toEqual([]);
 }
 
+/** The newest version in the organization's history, and in the group's. */
+async function newestHistoryVersions(device: Device, groupId: string) {
+  const { organizations } = device.sdk;
+  const organization = await organizations.loadPolicyHistory();
+  const group = await organizations.loadGroupPresentationDetails(groupId);
+  expect(group.policyHistoryError).toBeUndefined();
+  return [organization, group.policyHistory].map(
+    (history) => history?.entries[0]?.version ?? 0,
+  );
+}
+
 async function groupSignerKind(device: Device, groupId: string) {
   const response = await fetch(
     `${device.apiOrigin}/principals/group/${groupId}/policy?afterVersion=0`,
@@ -118,6 +129,11 @@ test("a recovered install changes its organization with its device key, and agai
   expect(
     reopened?.groups.find(({ groupId }) => groupId === group.groupId)?.name,
   ).toBe("Readers");
+  // The device signed these versions, so its public key must verify them.
+  const [organizationVersion = 0, groupVersion = 0] =
+    await newestHistoryVersions(restarted, group.groupId);
+  expect(organizationVersion).toBeGreaterThan(1);
+  expect(groupVersion).toBeGreaterThan(1);
   for (const subject of [
     { subjectId: bob.userId, subjectType: "user" },
     { subjectId: group.groupId, subjectType: "group" },

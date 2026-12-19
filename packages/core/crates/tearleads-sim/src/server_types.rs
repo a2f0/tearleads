@@ -16,6 +16,9 @@ pub struct FaultSchedule {
     pub partitioned_devices: BTreeSet<String>,
     /// Devices whose realtime hints are lost, though their socket stays open.
     pub lost_hint_devices: BTreeSet<String>,
+    /// Devices whose declarations are not acknowledged until
+    /// [`SimServer::release_acknowledgements`].
+    pub withheld_ack_devices: BTreeSet<String>,
     /// Number of transient HTTP 500 responses to inject per device before allowing traffic.
     pub transient_500_remaining: BTreeMap<String, u32>,
     /// Number of `409 document_sync_update_id_conflict` responses to inject per device.
@@ -172,6 +175,8 @@ pub struct SimWsSession {
     pub declared_containers: BTreeSet<String>,
     /// Pending server-to-client text frames awaiting deterministic delivery.
     pub outbound_frames: VecDeque<String>,
+    /// Acknowledgements that [`FaultSchedule::withheld_ack_devices`] holds back.
+    pub withheld_acks: VecDeque<String>,
     /// All client-to-server text frames sent (for protocol order assertions).
     pub observed_client_frames: Vec<String>,
 }

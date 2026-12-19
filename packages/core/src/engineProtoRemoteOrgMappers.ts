@@ -140,6 +140,29 @@ function applyPolicyHistoryFields(
   }
 }
 
+function applyPolicyHistoryPageFields(
+  req: OrgReqInit,
+  input: OrgOp<"loadPolicyHistoryPage">,
+): void {
+  req.operation = RemoteOrgWorkflowOperation.LOAD_POLICY_HISTORY_PAGE;
+  req.organizationId = input.organizationId;
+  req.principalId = input.principalId;
+  req.principalType = input.principalType;
+  req.pinnedStateHash = input.pinnedStateHash;
+  req.policySigners = encodePolicySigners(input.signers);
+  if (input.authority != null) {
+    req.authorityGroupId = input.authority.groupId;
+    req.authorityStateHash = input.authority.stateHash;
+  }
+  if (input.beforeVersion != null) {
+    req.beforeVersion = toRequiredBigInt(
+      input.beforeVersion,
+      "beforeVersion",
+      true,
+    );
+  }
+}
+
 function applyImportVerifiedUserFields(
   req: OrgReqInit,
   input: OrgOp<"importVerifiedUser">,
@@ -290,6 +313,9 @@ function applyOrgGroupsAndPolicy(
       return;
     case "loadPolicyHistory":
       applyPolicyHistoryFields(req, payload);
+      return;
+    case "loadPolicyHistoryPage":
+      applyPolicyHistoryPageFields(req, payload);
       return;
     case "importVerifiedUser":
       applyImportVerifiedUserFields(req, payload);

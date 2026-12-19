@@ -17,22 +17,23 @@ use tearleads_engine::admin::policy_mutations::{
     PrincipalProjectionEntry, PrincipalSigner, build_add_group_member_policy,
     build_initial_group_policy,
 };
+use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::hex_lower;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::tests_remote_auth_ops::{call_ok, call_raw, deliver_json, first_http, setup_sync};
 
-const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
+pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const OLD_ORG_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const NEW_ORG_ID: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ROOT_CTR_ID: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const ORG_META_CTR: &str = "12121212-1212-4121-8121-121212121212";
-const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
+pub(crate) const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
 const ADMIN_GRP: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const MEMBER_GRP: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const META_DOC_ID: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
-const USER_ID: &str = "u-1";
-const BOB_ID: &str = "44444444-4444-4444-8444-444444444444";
+pub(crate) const USER_ID: &str = "u-1";
+pub(crate) const BOB_ID: &str = "44444444-4444-4444-8444-444444444444";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
 
 pub(super) struct TestKeys {
@@ -315,14 +316,33 @@ impl TestKeys {
     }
 }
 
-fn build_two_version_group_chain(
+fn history_entry(out: &SignedPrincipalPolicyOutput) -> Value {
+    let request = &out.request_json;
+    let mut state = request["state"].clone();
+    state["stateHash"] = json!(out.head.state_hash);
+    json!({ "state": state, "projection": request["projection"], "grants": request["grants"] })
+}
+
+/// The server's answer for a two-version history.
+pub(crate) fn two_version_history(
+    g1: &SignedPrincipalPolicyOutput,
+    g2: &SignedPrincipalPolicyOutput,
+) -> Value {
+    let current = history_entry(g2);
+    json!({
+        "currentState": current["state"],
+        "currentProjection": current["projection"],
+        "currentGrants": current["grants"],
+        "previousStates": [history_entry(g1)],
+        "historyPage": { "afterVersion": 0, "nextAfterVersion": null },
+    })
+}
+
+pub(crate) fn build_two_version_group_chain(
     host: &crate::test_host::NativeCallbackHost,
     alice: &TestKeys,
     bob: &TestKeys,
-) -> (
-    tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput,
-    tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput,
-) {
+) -> (SignedPrincipalPolicyOutput, SignedPrincipalPolicyOutput) {
     let mut rng = HostRng::new(host);
     let signer = PrincipalSigner {
         user_id: USER_ID,
@@ -399,14 +419,6 @@ fn remote_org_load_verified_merkle_policy_history() {
     let alice = gen_keys(0x65);
     let bob = gen_keys(0x75);
     let (g1, g2) = build_two_version_group_chain(&host, &alice, &bob);
-    let wire_st = |out: &tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput| {
-        let mut st = out.request_json["state"].clone();
-        st.as_object_mut().unwrap().insert(
-            "stateHash".to_owned(),
-            Value::String(out.head.state_hash.clone()),
-        );
-        st
-    };
     let bad_fp = call_raw(
         &host,
         &mut state,
@@ -442,19 +454,8 @@ fn remote_org_load_verified_merkle_policy_history() {
     );
     let (h_id, hm, _, _) = first_http(&hist_start);
     assert_eq!(hm, "GET");
-    let hist_done = deliver_json(
-        &host,
-        &mut state,
-        h_id,
-        200,
-        &json!({
-            "currentState": wire_st(&g2),
-            "currentProjection": g2.request_json["projection"],
-            "currentGrants": g2.request_json["grants"],
-            "previousStates": [{ "state": wire_st(&g1), "projection": g1.request_json["projection"], "grants": g1.request_json["grants"] }],
-            "historyPage": { "afterVersion": 0, "nextAfterVersion": Value::Null }
-        }),
-    );
+    let history = two_version_history(&g1, &g2);
+    let hist_done = deliver_json(&host, &mut state, h_id, 200, &history);
     assert_eq!(hist_done["lastWorkflowResult"]["ok"], true);
     assert_eq!(hist_done["lastWorkflowResult"]["data"]["treeSize"], 2);
     let mut storage = HostStoragePort::new(&host);

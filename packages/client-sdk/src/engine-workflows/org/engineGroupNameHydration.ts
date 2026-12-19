@@ -1,4 +1,3 @@
-import { bytesToBase64 } from "@tearleads/encoding";
 import type { OrganizationDirectoryAndGroups } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
@@ -8,12 +7,11 @@ import {
   resolveEncryptionSecretKeys,
 } from "../engineLiveSyncCredentials";
 import {
-  callerDeviceSignerOf,
-  type EngineOrgSigner,
-  resolveEngineOrgSigner,
-} from "./engineOrgSigner";
+  resolvePolicyReader,
+  resolvePolicyReaderSigners,
+} from "./enginePolicyReader";
 import {
-  collectEnginePolicySigners,
+  type EngineCollectedPolicySigner,
   type EngineOrgMetadataContainer,
   loadEngineOrgMetadataContainer,
   loadEnginePrincipalPolicyBundle,
@@ -138,36 +136,6 @@ interface MetadataContainerState {
   wasCached: boolean;
 }
 
-async function resolveHydrationAuthContext(
-  client: EngineClient,
-  tearleads: Tearleads,
-  apiBaseUrl: string | undefined,
-) {
-  const runtime = tearleads.runtime.input();
-  const organizationId =
-    runtime.auth.organizationId ?? tearleads.session.organizationId;
-  const userId = runtime.auth.userId ?? tearleads.session.userId;
-  const rootSigningFingerprint =
-    runtime.crypto.signingFingerprint ?? tearleads.identity.signingFingerprint;
-  if (
-    !runtime.auth.isAuthenticated ||
-    !organizationId ||
-    !userId ||
-    !rootSigningFingerprint
-  ) {
-    return null;
-  }
-  const signer = await resolveEngineOrgSigner({
-    apiBaseUrl,
-    client,
-    crypto: runtime.crypto,
-    rootFingerprint: rootSigningFingerprint,
-    userId,
-  }).catch(() => null);
-  if (!signer) return null;
-  return { organizationId, rootSigningFingerprint, runtime, signer, userId };
-}
-
 type OrgMetadataCallerKeys = Parameters<
   typeof openEngineGroupName
 >[0]["callerKeys"];
@@ -193,47 +161,11 @@ async function loadOrGetCachedMetadataContainer(
   }
 }
 
-async function resolveHydrationPolicySigners(input: {
-  readonly apiBaseUrl: string | undefined;
-  readonly client: EngineClient;
-  readonly directoryUsers: ReadonlyArray<{
-    readonly signingKeyFingerprint: string | null;
-    readonly userId: string;
-  }>;
-  readonly rootSigningFingerprint: string;
-  readonly runtime: ReturnType<Tearleads["runtime"]["input"]>;
-  readonly signer: EngineOrgSigner;
-  readonly userId: string;
-}) {
-  const {
-    apiBaseUrl,
-    client,
-    directoryUsers,
-    rootSigningFingerprint,
-    runtime,
-    signer,
-    userId,
-  } = input;
-  return collectEnginePolicySigners({
-    apiBaseUrl,
-    callerDeviceSigner: callerDeviceSignerOf(signer, userId),
-    callerRootSigner: {
-      signingKeyFingerprint: rootSigningFingerprint,
-      signingPublicKeyBase64: runtime.crypto.signingKeyPair
-        ? bytesToBase64(runtime.crypto.signingKeyPair.signingPublicKey)
-        : null,
-      userId,
-    },
-    client,
-    directoryUsers,
-  });
-}
-
 async function resolveAdminsExternalAuthority(input: {
   readonly client: EngineClient;
   readonly directory: OrganizationDirectoryAndGroups;
   readonly organizationId: string;
-  readonly signers: Awaited<ReturnType<typeof collectEnginePolicySigners>>;
+  readonly signers: ReadonlyArray<EngineCollectedPolicySigner>;
 }): Promise<Readonly<Record<string, unknown>> | undefined> {
   const { client, directory, organizationId, signers } = input;
   const adminsGroup = directory.groups.find(
@@ -312,7 +244,7 @@ async function hydrateSingleGroupName(input: {
   readonly containerState: MetadataContainerState;
   readonly group: OrganizationDirectoryAndGroups["groups"][number];
   readonly organizationId: string;
-  readonly signers: Awaited<ReturnType<typeof collectEnginePolicySigners>>;
+  readonly signers: ReadonlyArray<EngineCollectedPolicySigner>;
 }): Promise<void> {
   const {
     adminsExternalAuthority,
@@ -359,11 +291,7 @@ async function runHydrateCustomGroupNames(
   cache: Map<string, string | null>,
   unresolved: ReadonlyArray<OrganizationDirectoryAndGroups["groups"][number]>,
 ): Promise<void> {
-  const auth = await resolveHydrationAuthContext(
-    input.client,
-    input.tearleads,
-    input.apiBaseUrl,
-  );
+  const auth = await resolvePolicyReader(input).catch(() => null);
   if (!auth) return;
   try {
     await ensureAuthenticatedEngineSyncSession(
@@ -394,7 +322,7 @@ async function runHydrateCustomGroupNames(
     auth.organizationId,
   );
   if (!containerState) return;
-  const signers = await resolveHydrationPolicySigners({
+  const signers = await resolvePolicyReaderSigners({
     apiBaseUrl: input.apiBaseUrl,
     client: input.client,
     directoryUsers: readModelRes.readModel.directoryUsers,

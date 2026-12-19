@@ -51,6 +51,23 @@ async function reloadWithoutPageSecrets(hostConfig: AppHostConfig) {
   return app;
 }
 
+/** Opens the organization's policy history and waits for its first version. */
+async function expectReadableHistory(pane: HTMLElement) {
+  const inPane = within(pane);
+  await interact(() => {
+    fireEvent.click(inPane.getByRole("button", { name: "Organization" }));
+  });
+  const tab = await inPane.findByRole("tab", { name: "Policy history" });
+  await interact(() => {
+    fireEvent.click(tab);
+  });
+  await inPane.findByText("Version 1", undefined, {
+    timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+  });
+  // Admins, Members, and the group that the paired device signed.
+  expect(inPane.getAllByText(/^Group created: /u)).toHaveLength(3);
+}
+
 /** Who signed each group state that the app sent from `start` on. */
 function sentGroupStateSigners(start: number): string[] {
   return listProxiedApiRequests()
@@ -65,7 +82,7 @@ function sentGroupStateSigners(start: number): string[] {
 }
 
 test(
-  "an install without root keys creates and shares with a group, and reads its name after a restart",
+  "an install without root keys creates and shares with a group, and reads its name and history after a restart",
   async () => {
     useTestApiAppHandlers();
     const namespace = `test-device-key-organization-${crypto.randomUUID()}`;
@@ -124,6 +141,7 @@ test(
     await within(restarted.pane).findByText(GROUP_NAME, undefined, {
       timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
     });
+    await expectReadableHistory(restarted.pane);
     await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
     await unmountLifecyclePane(restarted);
   },

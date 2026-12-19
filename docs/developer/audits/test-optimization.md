@@ -212,8 +212,8 @@ Some of that cost is deliberate:
   | `DualPaneProvider.miniAppWrites` | 25 s | 26-27 s | 22-23 s | 22 s |
   | `DualPaneProvider.sharing` | 16-17 s | 23-25 s | 12 s | 18 s |
 
-  `PaneRestartRequestVolume`, the directory's second-longest file, reads SQL
-  beside its live engine and stays on the WASM engine at 33 s.
+  `PaneRestartRequestVolume` reads SQL beside its live engine and stays on the
+  WASM engine.
 
 ## Balance shards by measured time
 

@@ -1,5 +1,5 @@
 //! Step-driven verified reads (`importVerifiedUser`, `loadPolicyHistory`,
-//! `deviceStateRead`, `listDevices`) on [`crate::sync_runtime::WasmSyncRuntime`].
+//! `loadPolicyHistoryPage`, `deviceStateRead`, `listDevices`) on [`crate::sync_runtime::WasmSyncRuntime`].
 //!
 //! Each response advances the read once and nothing is replayed, so a read may
 //! run beside background sync even though both fill the same caches.
@@ -14,6 +14,7 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::admin::policy_history::PolicyHistoryReadStep;
+use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageReadStep;
 use tearleads_engine::auth::{DeviceChainReadStep, DeviceListReadStep};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
@@ -28,7 +29,7 @@ use crate::commands_remote_org::OrgWorkflowSpec;
 use crate::commands_remote_org_group_keys::warm_executor_group;
 use crate::commands_remote_org_identity::{
     encode_imported_user, encode_policy_history, prepare_import_verified_user,
-    prepare_load_policy_history,
+    prepare_load_policy_history, prepare_load_policy_history_page,
 };
 use crate::commands_verified_device_read::{
     encode_device_list, encode_device_state, prepare_device_list, prepare_device_state_read,
@@ -67,6 +68,7 @@ pub(crate) enum VerifiedRead {
         /// Whether the sync executor should learn the group's keys.
         is_group: bool,
     },
+    PolicyHistoryPage(Box<PolicyHistoryPageReadStep>),
     DeviceState(Box<DeviceChainReadStep>),
     DeviceList(Box<DeviceListReadStep<'static, PureRustBulkCrypto>>),
 }
@@ -230,6 +232,9 @@ impl WasmSyncRuntime {
                 spec @ OrgWorkflowSpec::ImportVerifiedUser { .. } => {
                     prepare_import_verified_user(&mut storage, api_origin, &spec)
                 }
+                OrgWorkflowSpec::LoadPolicyHistoryPage(read) => Ok(
+                    prepare_load_policy_history_page(self.executor.as_ref(), *read, now_ms),
+                ),
                 spec => prepare_load_policy_history(self.executor.as_ref(), spec, now_ms),
             },
             VerifiedReadRequest::Auth(spec) => match *spec {
@@ -386,7 +391,9 @@ fn record_read_incident<H: EngineHostCallbacks>(
     err: &SyncError,
 ) {
     let operation = match st.read {
-        VerifiedRead::PolicyHistory { .. } => "principal.policy.recover",
+        VerifiedRead::PolicyHistory { .. } | VerifiedRead::PolicyHistoryPage(_) => {
+            "principal.policy.recover"
+        }
         _ => st.names.operation,
     };
     tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
@@ -405,6 +412,8 @@ fn record_read_incident<H: EngineHostCallbacks>(
 enum VerifiedReadResult {
     UserIdentity(Box<TrustedUserIdentityPin>),
     PolicyHistory(Box<tearleads_engine::admin::policy_history::VerifiedPrincipalHistorySummary>),
+    /// Only for display, and already encoded.
+    PolicyHistoryPage(Value),
     DeviceState(
         Option<Box<tearleads_engine::auth::device_enrollment::VerifiedDeviceChainSnapshot>>,
     ),
@@ -419,6 +428,8 @@ impl VerifiedReadResult {
                 encode_policy_history(*summary),
                 vec!["org-manager", "system-monitor"],
             ),
+            // Invalidating the view that asked would make it ask again.
+            Self::PolicyHistoryPage(page) => (page, Vec::new()),
             Self::DeviceState(snapshot) => (
                 encode_device_state(snapshot.as_deref()),
                 vec!["runtime", "system-monitor"],
@@ -456,6 +467,10 @@ impl VerifiedRead {
                     VerifiedReadResult::PolicyHistory(Box::new(summary))
                 })
             }
+            Self::PolicyHistoryPage(step) => done(
+                step.step(storage, api_origin, now_iso, body)?,
+                VerifiedReadResult::PolicyHistoryPage,
+            ),
             Self::DeviceState(step) => {
                 done(step.step(storage, api_origin, now_iso, body)?, |snapshot| {
                     VerifiedReadResult::DeviceState(snapshot.map(Box::new))

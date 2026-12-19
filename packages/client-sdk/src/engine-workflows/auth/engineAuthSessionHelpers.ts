@@ -146,7 +146,7 @@ export async function ensureUnauthenticatedEngineSyncActive(
   });
 }
 
-async function isEngineSyncAuthenticated(
+export async function isEngineSyncAuthenticated(
   client: EngineClient,
 ): Promise<boolean> {
   try {

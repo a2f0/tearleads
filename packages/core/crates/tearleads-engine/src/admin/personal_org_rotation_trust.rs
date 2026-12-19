@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_core::canonical::{StringMap, device_signer_name};
@@ -303,8 +303,5 @@ pub(super) fn find_group_head_hash<'a>(
 }
 
 pub(super) fn build_ext_auth_json(summary: &VerifiedPrincipalHistorySummary) -> Value {
-    json!({
-        "currentHead": summary.head.to_json(),
-        "states": summary.authority_states,
-    })
+    summary.external_authority()
 }

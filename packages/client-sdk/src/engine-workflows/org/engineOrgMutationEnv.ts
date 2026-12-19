@@ -23,11 +23,8 @@ import {
 import { hydrateEngineCustomGroupNames } from "./engineGroupNameHydration";
 import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
 import { projectEngineDirectoryAndGroups } from "./engineOrgReadModelAdapter";
-import {
-  type EngineOrgSigner,
-  policyJournalScopeOf,
-  resolveEngineOrgSigner,
-} from "./engineOrgSigner";
+import { type EngineOrgSigner, policyJournalScopeOf } from "./engineOrgSigner";
+import { resolvePolicyReader } from "./enginePolicyReader";
 import {
   type EngineResolvedUserTarget,
   resolveEngineUserEncryptionTarget,
@@ -52,7 +49,7 @@ export interface OrgMutationEnv {
   readonly userId: string;
 }
 
-async function loadOrSyncOrgReadModel(
+export async function loadOrSyncOrgReadModel(
   client: EngineClient,
   organizationId: string,
   userId: string,
@@ -87,32 +84,13 @@ export async function prepareOrgMutationEnv(
   tearleads: Tearleads,
   apiBaseUrl: string,
 ): Promise<OrgMutationEnv> {
-  const runtime = tearleads.runtime.input();
-  const organizationId =
-    runtime.auth.organizationId ?? tearleads.session.organizationId;
-  const userId = runtime.auth.userId ?? tearleads.session.userId;
+  const reader = await resolvePolicyReader({ apiBaseUrl, client, tearleads });
   const identityTrustDomain = resolveCanonicalApiOrigin(apiBaseUrl);
-  const rootSigningFingerprint =
-    runtime.crypto.signingFingerprint ?? tearleads.identity.signingFingerprint;
-  const signer =
-    runtime.auth.isAuthenticated && userId
-      ? await resolveEngineOrgSigner({
-          apiBaseUrl,
-          client,
-          crypto: runtime.crypto,
-          rootFingerprint: rootSigningFingerprint,
-          userId,
-        })
-      : null;
-  if (
-    !organizationId ||
-    !userId ||
-    !identityTrustDomain ||
-    !rootSigningFingerprint ||
-    !signer
-  ) {
+  if (!reader || !identityTrustDomain) {
     throw new Error("Organization signing context is unavailable");
   }
+  const { organizationId, rootSigningFingerprint, runtime, signer, userId } =
+    reader;
   await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
   const credentials = await buildSyncCredentialsPayload({
     encryptionKeys: resolveEncryptionSecretKeys(runtime.crypto),

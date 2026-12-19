@@ -194,6 +194,24 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
+      /** One page of a verified history, described for display. */
+      readonly operation: "loadPolicyHistoryPage";
+      readonly organizationId: string;
+      readonly principalType: "group" | "organization";
+      readonly principalId: string;
+      /** The head the page belongs to. */
+      readonly pinnedStateHash: string;
+      readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
+      /** The newest known head of Admins, if the principal's states cite it. */
+      readonly authority?: {
+        readonly groupId: string;
+        readonly stateHash: string;
+      };
+      /** The version after the newest one wanted; the newest page if omitted. */
+      readonly beforeVersion?: number;
+      readonly nowIso?: string;
+    }
+  | {
       readonly operation: "importVerifiedUser";
       readonly userId: string;
       readonly provenance?: "observed" | "link" | "self";

@@ -299,7 +299,6 @@ fn org_policy_history_payload_verification_rejects_tampered_ciphertext_and_windo
                 "reference": org1.head.to_json(),
                 "payload": {
                     "ciphertext": org1.request_json["encryptedPayload"]["ciphertext"],
-                    "createdAt": SIGNED_AT,
                 },
             }],
             "groups": [{ "head": g1.head.to_json(), "grant": "grant-grp" }],

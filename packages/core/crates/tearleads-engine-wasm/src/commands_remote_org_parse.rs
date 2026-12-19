@@ -10,6 +10,10 @@ use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::org_leave::OrganizationLeaveMembersHead;
 #[cfg(test)]
+use tearleads_engine::admin::policy_history::{PolicyHistoryRead, PolicyHistorySource};
+#[cfg(test)]
+use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageRead;
+#[cfg(test)]
 use tearleads_engine::sync::hex_lower;
 #[cfg(test)]
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
@@ -117,6 +121,7 @@ pub(crate) fn parse_extended_org_workflow_spec(
             })
         }
         "loadPolicyHistory" => parse_load_policy_history(params),
+        "loadPolicyHistoryPage" => parse_load_policy_history_page(params),
         "importVerifiedUser" => parse_import_verified_user(params),
         "verifyRosterRecipient" => {
             crate::commands_remote_org_admission::parse_verify_roster_recipient_spec(params)
@@ -270,6 +275,46 @@ pub(crate) fn parse_policy_signers_array(
         });
     }
     Ok(signers)
+}
+
+#[cfg(test)]
+#[inline(never)]
+fn parse_load_policy_history_page(
+    params: &Value,
+) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    let OrgWorkflowSpec::LoadPolicyHistory {
+        organization_id,
+        principal_type,
+        principal_id,
+        pinned_state_hash,
+        signers,
+        ..
+    } = parse_load_policy_history(params)?
+    else {
+        return Err(crate::cmd_errors::err_msg(
+            "invalid_params",
+            "not a history",
+        ));
+    };
+    Ok(OrgWorkflowSpec::LoadPolicyHistoryPage(Box::new(
+        PolicyHistoryPageRead {
+            history: PolicyHistoryRead {
+                organization_id,
+                principal_type,
+                principal_id,
+                source: PolicyHistorySource::Principal {
+                    pinned_state_hash,
+                    stage_id: None,
+                },
+                signers,
+                external_authority: None,
+                expected_references: Vec::new(),
+                now_epoch_ms: 0,
+            },
+            authority: None,
+            before_version: params.get("beforeVersion").and_then(Value::as_u64),
+        },
+    )))
 }
 
 #[cfg(test)]

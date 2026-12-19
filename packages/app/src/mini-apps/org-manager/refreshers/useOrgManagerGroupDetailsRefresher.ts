@@ -52,6 +52,9 @@ export function useOrgManagerGroupDetailsRefresher(input: {
                 setMembers(details.members);
               }
               setGroupPolicyHistory(details.policyHistory);
+              if (details.policyHistoryError) {
+                errors.push(details.policyHistoryError);
+              }
               if (errors.length > 0) {
                 setError(errors.join(" "));
               }

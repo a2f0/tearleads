@@ -1,0 +1,320 @@
+//! What each version on one page of a principal's policy history changed, and who
+//! signed it, for display.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value, json};
+
+use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_history_org::{
+    OrganizationGroupHeadDiff, OrganizationPolicyHistoryPage, bind_organization_directory_payload,
+    diff_organization_group_heads, diff_principal_projection_members,
+};
+use super::policy_snapshot::{parse_grant_entries, parse_projection_entries};
+use super::policy_types::PrincipalHeadRef;
+use super::wire::{req_field, req_non_empty_str, req_obj, req_u64};
+use crate::sync::SyncError;
+
+/// Most versions on one page, as many as the server sends directories for.
+const PAGE_SIZE: u64 = 32;
+
+/// Verified history entries by state hash.
+pub(super) type EntriesByHash = BTreeMap<String, Value>;
+
+/// The versions one page shows.
+pub(super) struct PageWindow {
+    /// Principal and head the history was verified up to.
+    pub(super) head: PrincipalHeadRef,
+    /// Version after the newest one shown.
+    pub(super) before_version: u64,
+    /// Oldest version shown.
+    first_version: u64,
+    /// Entry before the oldest one shown, which that one is compared with.
+    predecessor: Option<Value>,
+    /// Entries shown, oldest first.
+    entries: Vec<Value>,
+}
+
+/// Signed group directories of a page's organization versions.
+pub(super) struct PageDirectories {
+    pub(super) admin_group_id: String,
+    /// What each version shown changed in the directory, oldest first.
+    pub(super) changes: Vec<OrganizationGroupHeadDiff>,
+}
+
+/// The newest page of a history the server gave no answer about.
+pub(super) fn encode_unavailable(principal_type: &str, principal_id: &str) -> Value {
+    encode_page(principal_type, principal_id, None, &Value::Null)
+}
+
+fn encode_page(
+    principal_type: &str,
+    principal_id: &str,
+    next_before_version: Option<u64>,
+    entries: &Value,
+) -> Value {
+    json!({
+        "principalType": principal_type,
+        "principalId": principal_id,
+        "nextBeforeVersion": next_before_version,
+        "entries": entries,
+    })
+}
+
+impl PageWindow {
+    /// Selects the page of `summary` that ends before `before_version`, or the
+    /// newest page.
+    pub(super) fn new(
+        summary: &VerifiedPrincipalHistorySummary,
+        before_version: Option<u64>,
+    ) -> Result<Self, SyncError> {
+        let end = summary.head.version + 1;
+        let before_version = before_version.unwrap_or(end);
+        if before_version < 2 || before_version > end {
+            return Err(SyncError::protocol(
+                "policy history cursor is outside the history",
+            ));
+        }
+        let first_version = before_version.saturating_sub(PAGE_SIZE).max(1);
+        let entry_at = |version: u64| {
+            usize::try_from(version - 1)
+                .ok()
+                .and_then(|index| summary.entries.get(index))
+                .filter(|entry| {
+                    entry.pointer("/state/version").and_then(Value::as_u64) == Some(version)
+                })
+                .cloned()
+                .ok_or_else(|| SyncError::protocol("policy history is missing a version"))
+        };
+        Ok(Self {
+            head: summary.head.clone(),
+            before_version,
+            first_version,
+            predecessor: (first_version > 1)
+                .then(|| entry_at(first_version - 1))
+                .transpose()?,
+            entries: (first_version..before_version)
+                .map(entry_at)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    /// Checks that `page` holds the directory each version signed, and compares
+    /// every version's directory with the one before.
+    pub(super) fn bind_directories(
+        &self,
+        page: &OrganizationPolicyHistoryPage,
+    ) -> Result<PageDirectories, SyncError> {
+        let signed: Vec<&Value> = self.predecessor.iter().chain(&self.entries).collect();
+        if page.organization_payloads.len() != signed.len() {
+            return Err(SyncError::protocol(
+                "organization policy history is missing a directory",
+            ));
+        }
+        // Genesis is compared with an organization that had no groups.
+        let mut previous = self.predecessor.is_none().then(Vec::new);
+        let mut admin_group_id = String::new();
+        let mut changes = Vec::with_capacity(self.entries.len());
+        for (entry, payload) in signed.into_iter().zip(&page.organization_payloads) {
+            let directory = bind_organization_directory_payload(payload, entry)?.descriptor;
+            if let Some(previous) = previous {
+                changes.push(diff_organization_group_heads(
+                    &previous,
+                    &directory.group_heads,
+                ));
+            }
+            previous = Some(directory.group_heads);
+            admin_group_id = directory.admin_group_id;
+        }
+        Ok(PageDirectories {
+            admin_group_id,
+            changes,
+        })
+    }
+
+    /// The page as the client shows it, newest version first.
+    pub(super) fn encode(&self) -> Result<Value, SyncError> {
+        self.encode_entries(|_, _| Ok(()))
+    }
+
+    /// The page of an organization. `groups` holds what its versions changed in
+    /// their groups, or `None` if that could not be loaded.
+    pub(super) fn encode_organization(
+        &self,
+        groups: Option<(&PageDirectories, &EntriesByHash)>,
+    ) -> Result<Value, SyncError> {
+        self.encode_entries(|index, described| {
+            let group_changes = match groups {
+                Some((directories, states)) => directories
+                    .changes
+                    .get(index)
+                    .ok_or_else(|| SyncError::protocol("policy history is missing a directory"))
+                    .and_then(|diff| describe_group_changes(diff, states))?,
+                None => Value::Null,
+            };
+            described.insert("groupChanges".to_owned(), group_changes);
+            Ok(())
+        })
+    }
+
+    fn encode_entries(
+        &self,
+        extend: impl Fn(usize, &mut Map<String, Value>) -> Result<(), SyncError>,
+    ) -> Result<Value, SyncError> {
+        let mut entries = Vec::with_capacity(self.entries.len());
+        let mut previous = self.predecessor.as_ref();
+        for (index, entry) in self.entries.iter().enumerate() {
+            let mut described = describe_entry(previous, entry)?;
+            extend(index, &mut described)?;
+            entries.push(Value::Object(described));
+            previous = Some(entry);
+        }
+        entries.reverse();
+        Ok(encode_page(
+            &self.head.principal_type,
+            &self.head.principal_id,
+            (self.first_version > 1).then_some(self.first_version),
+            &Value::Array(entries),
+        ))
+    }
+}
+
+fn describe_entry(
+    previous: Option<&Value>,
+    entry: &Value,
+) -> Result<Map<String, Value>, SyncError> {
+    let ctx = "policy_history_entry";
+    let state = req_obj(req_field(req_obj(entry, ctx)?, "state", ctx)?, ctx)?;
+    let members = parse_projection_entries(entry.get("projection"))?;
+    let signed_at = req_non_empty_str(state, "signedAt", ctx)?;
+    let mut described = Map::new();
+    let mut put = |key: &str, value: Value| {
+        described.insert(key.to_owned(), value);
+    };
+    put("changes", describe_member_changes(previous, entry)?);
+    // A state this device committed itself has no server timestamp.
+    put(
+        "createdAt",
+        state
+            .get("createdAt")
+            .filter(|at| at.is_string())
+            .cloned()
+            .unwrap_or_else(|| json!(signed_at)),
+    );
+    put("keyEpoch", json!(req_u64(state, "keyEpoch", ctx)?));
+    put("memberCount", json!(members.len()));
+    put("signedAt", json!(signed_at));
+    for key in ["signerUserId", "signerUserKeyFingerprint", "stateHash"] {
+        put(key, json!(req_non_empty_str(state, key, ctx)?));
+    }
+    put("version", json!(req_u64(state, "version", ctx)?));
+    Ok(described)
+}
+
+fn describe_member_changes(previous: Option<&Value>, entry: &Value) -> Result<Value, SyncError> {
+    let before = match previous {
+        Some(entry) => parse_projection_entries(entry.get("projection"))?,
+        None => Vec::new(),
+    };
+    let after = parse_projection_entries(entry.get("projection"))?;
+    let diff = diff_principal_projection_members(&before, &after);
+    let mut changes = BTreeMap::new();
+    let mut put = |user_id: &str, kind: &str, previous: Option<&str>, next: Option<&str>| {
+        let change = json!({
+            "changeType": kind,
+            "userId": user_id,
+            "previousRole": previous,
+            "nextRole": next,
+        });
+        changes.insert(user_id.to_owned(), change);
+    };
+    for member in &diff.added {
+        put(&member.user_id, "added", None, Some(&member.role));
+    }
+    for member in &diff.removed {
+        put(&member.user_id, "removed", Some(&member.role), None);
+    }
+    for (user_id, previous, next) in &diff.role_changed {
+        put(user_id, "role_changed", Some(previous), Some(next));
+    }
+    Ok(Value::Array(changes.into_values().collect()))
+}
+
+fn describe_grant_changes(previous: Option<&Value>, entry: &Value) -> Result<Value, SyncError> {
+    let mut access: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
+    if let Some(previous) = previous {
+        for grant in parse_grant_entries(previous.get("grants"))? {
+            access.entry(grant.container_id).or_default().0 = Some(grant.access_level);
+        }
+    }
+    for grant in parse_grant_entries(entry.get("grants"))? {
+        access.entry(grant.container_id).or_default().1 = Some(grant.access_level);
+    }
+    let changes = access
+        .into_iter()
+        .filter(|(_, (previous, next))| previous != next)
+        .map(|(container_id, (previous, next))| {
+            json!({
+                "containerId": container_id,
+                "previousAccess": previous,
+                "nextAccess": next,
+            })
+        })
+        .collect();
+    Ok(Value::Array(changes))
+}
+
+fn describe_group_changes(
+    diff: &OrganizationGroupHeadDiff,
+    states: &EntriesByHash,
+) -> Result<Value, SyncError> {
+    let mut changes = BTreeMap::new();
+    for head in &diff.added {
+        let change = describe_group_change("created", None, head, Some(states))?;
+        changes.insert(head.principal_id.as_str(), change);
+    }
+    for (previous, head) in &diff.updated {
+        let change = describe_group_change("updated", Some(previous), head, Some(states))?;
+        changes.insert(head.principal_id.as_str(), change);
+    }
+    for head in &diff.removed {
+        // The directory dropped the group, whose own policy did not change.
+        let change = describe_group_change("deleted", Some(head), head, None)?;
+        changes.insert(head.principal_id.as_str(), change);
+    }
+    Ok(Value::Array(changes.into_values().collect()))
+}
+
+fn describe_group_change(
+    kind: &str,
+    previous: Option<&PrincipalHeadRef>,
+    head: &PrincipalHeadRef,
+    states: Option<&EntriesByHash>,
+) -> Result<Value, SyncError> {
+    let (changes, grant_changes) = match states {
+        Some(states) => {
+            let entry_of = |head: &PrincipalHeadRef| {
+                states
+                    .get(&head.state_hash)
+                    .ok_or_else(|| SyncError::protocol("group policy history is missing a version"))
+            };
+            let before = previous.map(entry_of).transpose()?;
+            let after = entry_of(head)?;
+            (
+                describe_member_changes(before, after)?,
+                describe_grant_changes(before, after)?,
+            )
+        }
+        None => (json!([]), json!([])),
+    };
+    Ok(json!({
+        "groupId": head.principal_id,
+        "changeType": kind,
+        "previousVersion": previous.map(|head| head.version),
+        "version": head.version,
+        "previousKeyEpoch": previous.map(|head| head.key_epoch),
+        "keyEpoch": head.key_epoch,
+        "changes": changes,
+        "grantChanges": grant_changes,
+    }))
+}
