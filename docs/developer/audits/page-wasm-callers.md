@@ -51,9 +51,9 @@ engine RPC that already does the job.
 ### Unlock only
 
 These handle identity keys before the database opens, while no database exists
-yet, or while one identity replaces another. Between them they use the identity,
-signing and envelope clients; the seed phrase functions use only the identity
-client.
+yet, or while one identity replaces another. Between them they use
+`identityClient`, `pqcClient` and `envelopeClient`; the seed phrase functions
+use only `identityClient`.
 
 | Caller | Reached from | Sync | RPC |
 | --- | --- | --- | --- |
@@ -142,8 +142,8 @@ of them.
 - SDK: `IdentityService.generate` and `importSeedPhrase`,
   `buildInitialGroupPolicyRequest`, `classifySyncSubmitRefusal` and
   `pickPrimarySyncRefusalCode`.
-- App domain: `extractContactProjectionWithRust`, `deriveSeedRecoveryKey` and
-  `deriveSeedLocalId`.
+- App domain: `extractContactProjectionWithRust`, `deriveSeedRecoveryKey`, and
+  `seedLocalId` with its helper `deriveSeedLocalId`.
 
 `projectStoredDocumentState` and `buildInitialGroupPolicyRequest` are public SDK
 exports, so removing them changes the [public API](../client-sdk/public-api.md).
