@@ -19,3 +19,6 @@ audits. For routine local validation and lint gates, see
 
 - [Test optimization findings](test-optimization.md): shard balancing, timing
   tables, and suite runtime reductions.
+- [Bob and Alice coverage map](bob-and-alice-coverage.md): what each
+  multi-party scenario establishes, what other suites cover, and a verdict for
+  each file.

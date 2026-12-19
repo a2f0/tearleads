@@ -145,13 +145,17 @@ request the API refuses with its error body.
 | `oversizedCreate` | A first write too large for one sync request stays queued with its reason and is refused by the harness rather than treated as a committed create. |
 | `rosterVouchedShare` | A member shares a folder or adds a group member using roster-vouched identities without a direct identity link, while rejecting unvouched users. |
 | `attachmentAccess` | Multi-party encrypted attachment upload, byte-accurate download and `downloadHistory` recording, confidentiality after revocation and content-key rotation, removal propagation, and a concurrent attachment bind racing a peer edit (`409 attachment_document_changed`). |
-| `documentPurge` | A signed remote document purge destroys a peer's copy and offline queued edit while a bare `404` retains both; a lost purge response completes teardown from the signed purge proof after restart; purging one folder of a multi-link document preserves the surviving link. |
+| `documentPurge` | A signed remote document purge removes a peer's clean copy and detaches a copy with unsent offline edits read-only, while a bare `404` removes nothing; a lost purge response completes teardown from the signed purge proof after restart; purging one folder of a multi-link document preserves the surviving link. |
 | `containerMoveReplay` | A committed folder move whose response is dropped (`after-response`) survives restart, settles via writer-projection replay with zero duplicate move requests or extra key rotations, and keeps the revoked peer excluded. |
 | `organizationSyncPause` | Pausing sync on a joined organization holds uploads and downloads across devices while personal organization sync continues normally, then drains held edits and merges peer edits on resume. |
 | `twoFactorEnforcement` | Admin 2FA enforcement returns `403 organization_two_factor_required` while holding queued edits; RFC 6238 TOTP setup with `rememberDevice` resumes sync and survives restart; a fresh install requires a second factor (`TwoFactorLoginError`) and signs in with a recovery code. |
-| `deviceFirstCatchUp` | A settled device-first reload issues zero document syncs or writer-projection reads; after a peer edit it pulls only the edited document; a cut-short boot leaves a shared folder lane durably owed across reload; plus a `test.failing` canary for [#3291](https://github.com/a2f0/tearleads/issues/3291). |
+| `deviceFirstCatchUp` | A settled device-first reload issues zero document syncs or writer-projection reads; after a peer edit it pulls only the edited document; a cut-short boot leaves a shared folder lane durably owed across reload. |
 | `realtimeHints` | Real WebSocket `/events` ticket auth and `known_containers` authorization (rejecting unreadable folders), live `document_update_created` driving device-first sync, `resync_required` and hint cessation after subtree move or revoke, `shared_with_you` on grant, and socket closure (`1008 Session revoked`) on session destruction. |
 | `billingPurgeRecovery` | Scheduled billing purge with owner multi-device convergence onto fresh deterministic replacement ids via `recoverPurgedOrganization` (including stale-offline plus fresh owner devices), re-invited members hydrating recreated folders as fresh shares without local SQLite collision or CRDT rebinding, and re-invited members syncing live via realtime without parking on pre-purge peers. |
+
+The table leaves out some scenarios. The
+[coverage map](../../docs/developer/audits/bob-and-alice-coverage.md) lists every
+test file, with what only the real API can show and what other suites cover.
 
 Pin a reproducible open issue in a scenario file as a `test.failing` case.
 It passes while the bug stands and fails once it is
@@ -194,9 +198,11 @@ for irreversible purge refusal, preserved newer local state and storage limits.
   accepting local edits that never sync, and keeps showing them. The harness
   records those as the device's own refused edits and accepts them on that
   device and document alone while it lacks write access.
-- Every device trusts identities on first use through the SDK's own pins; no
-  scenario models a malicious API. Database restores and tampering below the
-  API live in [chaos-monkey](../chaos-monkey/README.md).
+- Every device trusts identities on first use through the SDK's own pins. Some
+  scenarios rewrite or withhold responses at the device proxy, such as
+  `leaveRequestMembership`, whose server replays an old request. None models a
+  fully malicious API. Database restores and tampering below the API live in
+  [chaos-monkey](../chaos-monkey/README.md).
 
 ## Running
 
