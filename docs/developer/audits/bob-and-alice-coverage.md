@@ -28,7 +28,8 @@ so they are not elapsed time.
   [#4060](https://github.com/a2f0/tearleads/issues/4060), which moves the
   remaining TypeScript organization, sign-in, and container signing workflows
   into `tearleads-engine`.
-- The time that can be cut now is in the `speed up` rows and in the
+- Both cuts in the `speed up` rows that were worth making are done: a shared API
+  for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
 There are 62 test files: 56 scenarios, 5 harness tests, and
@@ -144,16 +145,18 @@ check them before adding a simulator test for the same thing.
 
 ## Speed up
 
-Each file repeats setup or a race. "Establishes" is only a summary here: every
-assertion in these files has to stay, whether the table names it or not.
+Each file repeats setup, or used to repeat a race. "Establishes" is only a
+summary here: every assertion in these files has to stay, whether the table names
+it or not. The seconds are from before any of the changes. The repeated worlds
+[stay on purpose](#leads-for-speeding-up-scenarios).
 
 | File | Seconds | Establishes | Only the real API shows | Nearest test, and what it leaves out | What to cut |
 | --- | --- | --- | --- | --- | --- |
-| [`rosterVouchedShare`](../../../packages/bob-and-alice/src/scenarios/rosterVouchedShare.test.ts) | 87.6 | A fresh install shares a folder, at each access level, with someone known only through the roster, and adds them to a group. Both still work after the user who vouched for them has left, and neither stores direct trust. A device whose own trust chain has no anchor for them refuses both, even for an organization admin, until it verifies one link. | Accepting the grants. | Live 06 lists a member. Left out: everything about trust. | It builds the same four-user chain three times. |
-| [`createRetryAfterFolderChange`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterFolderChange.test.ts) | 60.5 | A lost create is retried after its folder moved, after a member was revoked (without disclosing the queued edit), after its document left the author's reach (it waits, then settles), or after the device moved the document, which keeps a link a peer added. Four more cases lose no create: a document moved while its create is in flight settles in the new folder without a duplicate row, a refused move returns to the server's placement after a skipped listing, cancelling one does not link the old folder again, and cancelling a Keep+Unlink move keeps the peer's link. | Refusals, the committed create. | None. | Ten cases, each with its own world. |
-| [`shareAfterGroupShare`](../../../packages/bob-and-alice/src/scenarios/shareAfterGroupShare.test.ts) | 57.1 | A user share right after a group share above it lands. | Accepting the share on the newer head. | None. | It depends on timing and repeats on six chains. Holding a request at the proxy may force the order once. |
-| [`createRetryAfterPeerChange`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterPeerChange.test.ts) | 45.7 | A lost create adopts the committed document: unchanged, moved, in Trash, or linked twice. With a background reconciler, it is placed without another listing. | The committed create. | None. | Seven cases, each with its own world. |
-| [`containerCreateRetryAfterPeerDelete`](../../../packages/bob-and-alice/src/scenarios/containerCreateRetryAfterPeerDelete.test.ts) | 40.7 | A lost folder create is retried, before or after discovery, once another device has moved or purged the folder, also when this device moved it offline. A purged folder that this device renamed offline is kept for recovery. A refused adoption stays pending and then settles. One user. | The committed create, the `409` for an ID that is taken. One case injects its `403` and `409`. | None. | Ten cases, each with its own world. |
+| [`rosterVouchedShare`](../../../packages/bob-and-alice/src/scenarios/rosterVouchedShare.test.ts) | 87.6 | A fresh install shares a folder, at each access level, with someone known only through the roster, and adds them to a group. Both still work after the user who vouched for them has left, and neither stores direct trust. A device whose own trust chain has no anchor for them refuses both, even for an organization admin, until it verifies one link. | Accepting the grants. | Live 06 lists a member. Left out: everything about trust. | Nothing more. It builds the same four-user chain three times, which stays. |
+| [`createRetryAfterFolderChange`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterFolderChange.test.ts) | 60.5 | A lost create is retried after its folder moved, after a member was revoked (without disclosing the queued edit), after its document left the author's reach (it waits, then settles), or after the device moved the document, which keeps a link a peer added. Four more cases lose no create: a document moved while its create is in flight settles in the new folder without a duplicate row, a refused move returns to the server's placement after a skipped listing, cancelling one does not link the old folder again, and cancelling a Keep+Unlink move keeps the peer's link. | Refusals, the committed create. | None. | Nothing more. Ten cases keep a world each. |
+| [`shareAfterGroupShare`](../../../packages/bob-and-alice/src/scenarios/shareAfterGroupShare.test.ts) | 57.1 | A user share right after a group share above it lands, also when another device changes a folder above it while the share is on its way. | Refusing the share that cites the old head, and accepting it on the newer one. | None. | Done; the seconds are from before. It used to repeat a race on six chains and hope to meet it. A request held at the proxy now forces the order once. |
+| [`createRetryAfterPeerChange`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterPeerChange.test.ts) | 45.7 | A lost create adopts the committed document: unchanged, moved, in Trash, or linked twice. With a background reconciler, it is placed without another listing. | The committed create. | None. | Nothing more. Seven cases keep a world each. |
+| [`containerCreateRetryAfterPeerDelete`](../../../packages/bob-and-alice/src/scenarios/containerCreateRetryAfterPeerDelete.test.ts) | 40.7 | A lost folder create is retried, before or after discovery, once another device has moved or purged the folder, also when this device moved it offline. A purged folder that this device renamed offline is kept for recovery. A refused adoption stays pending and then settles. One user. | The committed create, the `409` for an ID that is taken. One case injects its `403` and `409`. | None. | Nothing more. Ten cases keep a world each. |
 
 ## Needs a simulator feature
 
@@ -255,9 +258,13 @@ fifths of a scenario is spent outside the engine host.
   `until` polls every 25 ms.
 - **Request history.** `DeviceTransport` parses a copy of every JSON body and
   keeps it.
-- **One world per case.** `createRetryAfterFolderChange` and
+- **One world per case (left alone).** `createRetryAfterFolderChange` and
   `containerCreateRetryAfterPeerDelete` build ten each,
-  `createRetryAfterPeerChange` seven, and `rosterVouchedShare` three.
+  `createRetryAfterPeerChange` seven, and `rosterVouchedShare` three. Now that
+  files share an API, a world costs little more than its users, each about 0.75
+  seconds to register on a busy host. Sharing worlds would save an estimated 30
+  seconds of CPU time over both shards, and one failing case could then break
+  the cases after it.
 - **Waits, which should stay.** `realtimeHints` has four of 150 ms, each before
   a check that no hint arrived. `deviceFirstCatchUp` has eleven quiet windows,
   which end once a device has sent no request for 200 to 400 ms, and its checks
