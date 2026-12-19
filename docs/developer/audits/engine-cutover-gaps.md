@@ -17,11 +17,16 @@ afterwards. **Read** means it comes from the code alone.
 
 - A function in the engine does not mean the job is done. Most losses here have
   a working Rust function that only tests call.
-- Four losses matter for security. Folder listings are believed without a
+- Six losses matter for security. Folder listings are believed without a
   signature ([1](#1-folder-listings-are-believed)), also about which folder is
-  Trash ([14](#14-the-listing-says-which-folder-is-trash)). Removed devices keep
-  their keys ([2](#2-nothing-rotates-keys-after-a-device-removal)). Nobody
-  checks who signed a leave request ([16](#16-leave-requests-are-not-checked)).
+  Trash ([14](#14-the-listing-says-which-folder-is-trash)). With the same
+  listings a dishonest server can put a folder back into an organization it left
+  ([17](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again)),
+  or bring back a folder the user lost
+  ([18](engine-uncalled-functions.md#a-folder-comes-back-without-proof)).
+  Removed devices keep their keys
+  ([2](#2-nothing-rotates-keys-after-a-device-removal)). Nobody checks who
+  signed a leave request ([16](#16-leave-requests-are-not-checked)).
 - Three leave a user stuck: a group member who cannot be removed
   ([3](#3-a-deleted-folder-blocks-group-changes)), an edit that never shows
   ([4](#4-an-edit-listed-before-a-restart-is-never-read)), and a refused move
@@ -49,10 +54,10 @@ afterwards. **Read** means it comes from the code alone.
 | 14 | Checking a listed folder's role and name | Run | B17 |
 | 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
-| 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Read | none yet |
-| 18 | [Checking a folder that comes back](engine-uncalled-functions.md#a-folder-comes-back-without-proof) | Read | none yet |
-| 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | none yet |
-| 20 | Restoring a store subscription | Read | none yet |
+| 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Read | Team B, after B17 |
+| 18 | [Checking a folder that comes back](engine-uncalled-functions.md#a-folder-comes-back-without-proof) | Read | Team B, after B17 |
+| 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | none, listed only |
+| 20 | Restoring a store subscription | Read | B19 |
 
 Three more are covered by work already under way, and are not described below:
 
@@ -89,7 +94,7 @@ Retry did not put it back. It returned when the document itself synced.
 What a dishonest server gains:
 
 - **Deletion: yes.** Run. `purge_or_unlink_synced_doc`
-  ([`delete_container.rs:98`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container.rs))
+  ([`delete_container.rs:79`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/delete_container.rs))
   decides from the local folder links whether deleting a folder or emptying
   Trash purges a document. In the run, a listing named Trash as the parent of a
   folder that was never there, and "Empty Trash" purged the folder's note on the
@@ -332,9 +337,9 @@ name it are deleted.
 | `documents.retryDownload`, which always rejects now. "Refresh" in Explorer's Downloads panel calls it | A file whose download ended without its bytes waits for a reconnect, a restart, or the file's own Retry button | Ask for the attachment sync from the panel |
 | The API version and network failures of sync. The engine keeps the version and nothing reads it ([`http.rs:138`](../../../packages/core/crates/tearleads-engine/src/sync/http.rs)) | The System Monitor can show the API version as unknown | Put it in the engine's status |
 | Dropping the cached key projection behind Document Info. It hung on the events feed (`engineRuntimeShell.ts:292`) | Document Info can show old access details until the app restarts | Read it from the engine |
-| The names of custom groups while offline. They are kept in memory only ([`engineGroupNameHydration.ts:22`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNameHydration.ts)), and `save_org_group_display_names` ([`org_read_model.rs:241`](../../../packages/core/crates/tearleads-client/src/repos/org_read_model.rs)) has no caller | After a restart without a network, the group is called "Group name unavailable" | Save the names |
-| Sending a new note whose first edit is held back until its file is attached. Nothing looks for such notes at start (`list_deferred_tail_document_scopes`, [`documents.rs:243`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs)) | If the app closes while a file is being imported, its note stays on the device, unsent and not listed as unsynced, until it is opened and edited | List them in `select_local_document_create` ([`sync_intent_eligible.rs:364`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_eligible.rs)) |
-| Signing the folders below a moved, rekeyed or unshared folder again, so that they cite its new head. Sharing and group changes still do ([`commands_remote_containers.rs:398`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers.rs)), the other three do not ([`commands_remote_containers_rotate.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_rotate.rs)) | Nothing. A dishonest server can show the older evidence beside those folders for longer | Call `recite_held_pinned_descendants` there too |
+| The names of custom groups while offline. They are kept in memory only ([`engineGroupNameHydration.ts:22`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNameHydration.ts)), and `save_org_group_display_names` ([`org_read_model.rs:241`](../../../packages/core/crates/tearleads-client/src/repos/org_read_model.rs)) has no caller | After a restart without a network, the group is called "Group name unavailable" | Save the names. Team B, late |
+| Sending an imported picture, PDF, audio, video or other binary file. Its first edit is held back until the file is attached, and nothing looks for such documents at start (`list_deferred_tail_document_scopes`, [`documents.rs:243`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs)) | If the app closes while such a file is being imported, the document stays on the device, unsent and not listed as unsynced. Attaching a file or changing a field sends it; by reading, changing its text does not | Team B, early. List them in `select_local_document_create` ([`sync_intent_eligible.rs:364`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_eligible.rs)) |
+| Signing the folders below a moved, rekeyed or unshared folder again, so that they cite its new head. [The list](engine-uncalled-functions.md#folders-below-a-changed-folder-are-not-signed-again) has each place | Nothing. A dishonest server can show the older evidence beside those folders for longer | Team A. Call `recite_held_pinned_descendants` there too |
 | Wiping a database that cannot be decrypted. #3970 removed this on purpose | The open fails and shows an error | Correct [the Sentry runbook](../operations/sentry.md), which still describes the wipe |
 
 ### 14. The listing says which folder is Trash
@@ -408,7 +413,7 @@ or who has come back since.
 because its altered directory never reaches the client. The directory comes with
 the answer to Alice's own group change, where
 `apply_committed_read_model_delta`
-([`org_read_model_apply.rs:26`](../../../packages/core/crates/tearleads-engine/src/admin/org_read_model_apply.rs))
+([`org_read_model_apply.rs:24`](../../../packages/core/crates/tearleads-engine/src/admin/org_read_model_apply.rs))
 stores it. The scenario alters only the later reads, and those carry none.
 
 **Fix:** check the signature and the membership where a directory user is shown,
@@ -429,7 +434,9 @@ different path and is not affected. Pull request #3975 put the two stubs in.
 restore.
 
 **Fix:** create the organization through the engine, which can already do it for
-a normal new organization.
+a normal new organization. B19. The
+[list](engine-uncalled-functions.md#session-methods-that-throw) has every other
+method that throws.
 
 ## What the harness supplies
 
@@ -442,7 +449,7 @@ These are the jobs it does that the app does not, or does elsewhere.
 | Rotates shared organizations and retries the personal rotation ([`engineDeviceOrgFacade.ts:61`](../../../packages/bob-and-alice/src/harness/engineDeviceOrgFacade.ts), [`engineDeviceAuthFacade.ts:74`](../../../packages/bob-and-alice/src/harness/engineDeviceAuthFacade.ts)) | Nothing. Entry 2 |
 | Fills in the device's signer ([`engineDeviceSecondaryFacades.ts:167`](../../../packages/bob-and-alice/src/harness/engineDeviceSecondaryFacades.ts)) | Nothing. Entry 6 |
 | Installs the credentials again and syncs after two-factor is turned on (`engineDeviceSecondaryFacades.ts:49`) | Nothing. Entry 8 |
-| Leaves rejected updates out of attribution ([`engineDeviceAttribution.ts:33`](../../../packages/bob-and-alice/src/harness/engineDeviceAttribution.ts)) | Nothing. Entry 11 |
+| Leaves rejected updates out of attribution ([`engineDeviceAttribution.ts:37`](../../../packages/bob-and-alice/src/harness/engineDeviceAttribution.ts)) | Nothing. Entry 11 |
 | Installs the credentials again after a login, a new organization or a recovery (`engineDeviceAuthFacade.ts:52`) | [`useEngineLiveSync.ts:175`](../../../packages/app/src/providers/engine/useEngineLiveSync.ts) does |
 | Renews expired sessions ([`engineDeviceSdk.ts:108`](../../../packages/bob-and-alice/src/harness/engineDeviceSdk.ts)) | [`useEngineSessionRenewal.ts:18`](../../../packages/app/src/providers/crypto/useEngineSessionRenewal.ts) does |
 | Tells the engine about the network | `useEngineLiveSync.ts` does |

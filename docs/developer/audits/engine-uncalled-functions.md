@@ -37,8 +37,8 @@ Before deleting one, change the documents that name it. See
 | Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, described below |
 | Restoring a store subscription | `remove_native_restore_provisioning_attempt` | Entry 20 |
 | Keeping group names for the next start | `save_org_group_display_names` | Entry 13 |
-| Sending a new note whose first edit is held back | `list_deferred_tail_document_scopes` | Entry 13, lost in part |
-| Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, lost in part |
+| Sending an imported file whose first edit is held back | `list_deferred_tail_document_scopes` | Entry 13, lost in part |
+| Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, lost in part, described below |
 
 ### An organization that a folder left can list it again
 
@@ -53,8 +53,8 @@ A dishonest server can replay the old placement. Usually a recovery gives
 folders new ids, so few folders are affected. How sure: the missing caller is
 certain, the effect is read.
 
-**Fix:** ask the record when a listed folder is checked against its signed head,
-with B17.
+**Fix:** ask the record when a listed folder is checked against its signed head.
+Team B, after B17.
 
 ### A folder comes back without proof
 
@@ -70,7 +70,7 @@ does that, and nothing calls it.
 A dishonest server can make a lost folder show up again, under a parent of its
 choice. It gives no keys. A folder fenced as deleted stays away.
 
-**Fix:** the same check as in entry 14, B17.
+**Fix:** the same check as in entry 14. Team B, after B17.
 
 ### A document that crashes the app is opened again and again
 
@@ -86,7 +86,35 @@ known. How sure: the missing caller is certain. Whether Rust code can still be
 crashed this way was not tried.
 
 **Fix:** decide first whether the Rust library needs it. If not, delete the code
-and the part of `VoidUpdateProgress` that models it.
+and the part of `VoidUpdateProgress` that models it. Nobody takes this now.
+
+### Folders below a changed folder are not signed again
+
+A signed folder names the signed head of its parent. When the parent changes,
+the old client signed the folders below it again in the background, after a
+share, a move, a revoke and a rekey (`child/mutationSubmit.ts:208` in
+`f55c81e03^`). The engine has the code (`recite_held_pinned_descendants`,
+[`workflows_move_recite.rs:337`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)).
+
+| Change | Signs the folders below again | Where |
+| --- | --- | --- |
+| Share with a user or a group | Yes | [`commands_remote_containers.rs:398`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers.rs) |
+| Group change | Yes | [`commands_remote_org_remat.rs:208`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_remat.rs) |
+| Key change of a personal organization | Yes | [`personal_org_rotation_remat.rs:409`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_remat.rs) |
+| Move | No. The app queues a move and sync sends it | [`move_intent_replay.rs:171`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs), then `:213` settles it |
+| Revoke | No. The app asks for it in [`engineOrgGrantRevocation.ts:167`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgGrantRevocation.ts) | [`commands_remote_containers_rotate.rs:132`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_rotate.rs) |
+| Rekey | No. Sync does it by itself before it sends an edit | [`ancestor_repair.rs:183`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs) |
+
+`commands_remote_containers_rotate.rs` also has a direct move (`:16`) and a
+direct rekey (`:117`), which the app does not use.
+
+A move, a revoke and a rekey do sign those folders below that the server says
+need a new key. The others keep the older head.
+
+A user notices nothing. A dishonest server can show the older evidence beside
+those folders for longer.
+
+**Fix:** call the function in the three places. Team A.
 
 ## Called
 
@@ -221,9 +249,30 @@ stores hold this state.
   `register_trusted_user_chain`, `with_runtime_peer_seed`,
   `verify_document_link_set_bundle`, `index_bundles_by_hash`,
   `collect_projection_container_event_deps`.
-- Only used by tests, as their own documentation says:
+- Compiled only for tests (`#[cfg(test)]`):
   `verify_adoptable_self_authored_create`, `resolve_document_peer_id`,
   `for_projection`.
+
+## Session methods that throw
+
+Not Rust, but the same kind of gap. These methods of the old session only throw
+([`engineShellSession.ts`](../../../packages/client-sdk/src/client/session/engineShellSession.ts)).
+The app always runs with the engine, and each caller marked "no" takes the
+engine's way instead. All of this is read.
+
+| Method | Line | Can the app reach it? |
+| --- | --- | --- |
+| `prepareNativeSubscriptionRestoreOrganization` | 210 | **Yes**, [`useRestoreOrganizationWiring.ts:22`](../../../packages/app/src/mini-apps/org-manager/billing/useRestoreOrganizationWiring.ts). Entry 20 |
+| `completeNativeSubscriptionRestoreOrganization` | 136 | Not today: `useRestoreOrganizationWiring.ts:54` comes after the step above. Entry 20 |
+| `bootstrapLocalRootContainer` | 117 | No. [`useBootstrapCryptoSessionContainer.ts:89`](../../../packages/app/src/providers/crypto/useBootstrapCryptoSessionContainer.ts) waits for the engine, and [`localIdentityGeneration.ts:72`](../../../packages/app/src/providers/identity/localIdentityGeneration.ts) and [`localIdentitySwitching.ts:273`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts) are skipped with it |
+| `createOrganization` | 132 | No. [`useOrgSwitcher.ts:74`](../../../packages/app/src/mini-apps/org-manager/organization/useOrgSwitcher.ts) needs an open database, and that is the engine |
+| `login` | 152 | No. [`useCryptoAuthActions.ts:95`](../../../packages/app/src/providers/crypto/useCryptoAuthActions.ts) first waits until the engine is open |
+| `registerIdentity` | 216 | No. [`useRegisterCurrentIdentity.ts:124`](../../../packages/app/src/identity/useRegisterCurrentIdentity.ts) is offered only with the engine open |
+| `clearRemoteSyncState` | 128 | No caller. The engine has its own command of that name |
+| `recoverPurgedOrganization` | 220 | No caller. The app recovers through the engine |
+
+An engine that closes between the check and the call would still lead to `login`
+or `createOrganization`. The user then sees an error and can try again.
 
 ## Not settled
 
@@ -268,6 +317,7 @@ or when the function goes.
   `PurgeRecovery`, `AttachmentReaddReconcile`, `AttachmentRemovedSlotDetach`,
   `PendingAttachmentDetach`, `SharedCopyReclaim`, `UnacknowledgedInput`,
   `DeferredTailSettlement`, `OrganizationScope`, `NoBrickedDevice` and
-  `PrincipalAcknowledgementRace`. See the
-  [list of models](../../../formal/tla/models.md). A model that checks code
-  nobody runs proves nothing about the app.
+  `PrincipalAcknowledgementRace`. They are in the
+  [list of models](../../../formal/tla/models.md) and in the
+  [index of the document sync models](../../../formal/tla/document-sync/README.md).
+  A model that checks code nobody runs proves nothing about the app.
