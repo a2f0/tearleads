@@ -94,6 +94,17 @@ impl Fixture {
         self.expect_requests(label, &[(PHONE, RequestBudget::none())], action)
     }
 
+    /// Presses Explorer's Refresh on the phone, and checks what that sent. It
+    /// asks nothing of the laptop.
+    pub(crate) fn expect_phone_refresh(
+        &mut self,
+        label: &str,
+        budget: RequestBudget,
+    ) -> Result<(), SimError> {
+        let budgets = [(PHONE, budget), (LAPTOP, RequestBudget::none())];
+        self.expect_requests(label, &budgets, |app| app.world.refresh(PHONE))
+    }
+
     /// Closes the phone, runs `while_closed`, then opens the phone's database
     /// again, starts sync, and checks what that sent.
     pub(crate) fn expect_phone_restart(
@@ -179,6 +190,21 @@ impl Fixture {
         assert!(queues.intents.is_empty() && queues.notices.is_empty());
         assert_eq!(queues.pending_download_count, 0);
     }
+}
+
+/// What a refresh costs when nothing changed.
+pub(crate) fn settled_refresh() -> RequestBudget {
+    RequestBudget::none()
+        .exactly(FOLDER_LISTING, 1)
+        .exactly(DOCUMENT_LISTING, 2)
+}
+
+/// What a refresh costs when it finds one new or changed note, and reads only
+/// that one.
+pub(crate) fn refresh_that_finds_one_note() -> RequestBudget {
+    settled_refresh()
+        .exactly(DOCUMENT_PROJECTION, 1)
+        .exactly(DOCUMENT_SYNC, 1)
 }
 
 fn explorer(device: &mut AppDevice, folder: &str) -> pb::ExplorerSliceState {
