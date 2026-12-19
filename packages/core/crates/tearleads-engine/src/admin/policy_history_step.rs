@@ -418,7 +418,7 @@ impl PolicyHistoryReadStep {
             return again.unwrap_or_else(|| {
                 Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::Rollback,
-                    "the organization directory names an older group policy than this device has verified",
+                    "Requested principal history predates the local checkpoint: the organization directory names an older group",
                 )))
             });
         }
