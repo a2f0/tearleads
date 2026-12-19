@@ -44,6 +44,7 @@ test("buildServiceWorker generates the offline precache contract", async () => {
     [`pdfjs/${pdfjsVersion}/wasm/openjpeg.wasm`]: "decoder",
     "sqlite3.wasm": "sqlite wasm",
     "sw.js": "old worker",
+    "tearleads-core-abc123.wasm": "page core",
     "tearleads_engine_wasm.wasm": "rust engine wasm",
   });
 
@@ -58,6 +59,7 @@ test("buildServiceWorker generates the offline precache contract", async () => {
       `${pdfRoot}/standard_fonts/FoxitSerif.pfb`,
       `${pdfRoot}/wasm/openjpeg.wasm`,
       "/sqlite3.wasm",
+      "/tearleads-core-abc123.wasm",
       "/tearleads_engine_wasm.wasm",
     ]);
 
@@ -100,6 +102,9 @@ test("buildServiceWorker fails when offline-critical assets are absent", async (
   try {
     await expect(buildServiceWorker(distUrl)).rejects.toThrow(
       `Service worker precache is missing /engine-worker.js and /sqlite3.wasm and /tearleads_engine_wasm.wasm and ${pdfRoot}/pdf.worker.js`,
+    );
+    await expect(buildServiceWorker(distUrl)).rejects.toThrow(
+      " and /tearleads-core-*.wasm - run buildApp and buildStaticAssets first.",
     );
   } finally {
     await cleanup();

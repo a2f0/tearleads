@@ -266,7 +266,10 @@ Each tier is five Cloudflare Workers plus independent Terraform stacks:
 - [`packages/app-web`](../../packages/app-web/) deploys `tearleads-app-<tier>`
   and `tearleads-demo-<tier>` as Workers Static Assets backed by a thin
   [`missingAssetWorker.ts`](../../packages/app-web/src/worker/missingAssetWorker.ts)
-  script (so missing non-navigation assets answer 404 instead of `index.html`),
+  script (so missing non-navigation assets answer 404 instead of `index.html`;
+  a deploy keeps the live release's [page
+  core](../../packages/app-web/README.md#the-page-core) for pages that are still
+  loading),
   while [`packages/website`](../../packages/website/) and
   [`packages/metrics`](../../packages/metrics/) deploy `tearleads-website-<tier>`
   and `tearleads-metrics-<tier>` as scriptless static asset Workers.

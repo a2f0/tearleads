@@ -30,6 +30,8 @@ const REQUIRED_PRECACHE_URLS = [
   `/pdfjs/${pdfjsVersion}/wasm/openjpeg.wasm`,
   `/pdfjs/${pdfjsVersion}/standard_fonts/FoxitSerif.pfb`,
 ] as const;
+/** The page core carries a content hash, so only its name pattern is fixed. */
+const PAGE_CORE_URL_PATTERN = /^\/tearleads-core-[^/]+\.wasm$/u;
 const CACHE_PREFIX = "tearleads-app-web-";
 
 export interface BuildServiceWorkerResult {
@@ -97,19 +99,22 @@ export async function computeCacheVersion(
 }
 
 function assertRequiredPrecacheUrls(precacheUrls: readonly string[]) {
-  const missingUrls = REQUIRED_PRECACHE_URLS.filter(
+  const missingUrls: string[] = REQUIRED_PRECACHE_URLS.filter(
     (urlPath) => !precacheUrls.includes(urlPath),
   );
+  if (!precacheUrls.some((urlPath) => PAGE_CORE_URL_PATTERN.test(urlPath))) {
+    missingUrls.push("/tearleads-core-*.wasm");
+  }
   if (missingUrls.length > 0) {
     throw new Error(
       `Service worker precache is missing ${missingUrls.join(
         " and ",
-      )} - run buildStaticAssets first.`,
+      )} - run buildApp and buildStaticAssets first.`,
     );
   }
 }
 
-function createServiceWorkerSource(params: {
+export function createServiceWorkerSource(params: {
   cacheName: string;
   precacheUrls: readonly string[];
 }): string {
@@ -118,6 +123,59 @@ const CACHE_NAME = ${JSON.stringify(params.cacheName)};
 const CACHE_PREFIX = ${JSON.stringify(CACHE_PREFIX)};
 const PRECACHE_URLS = ${JSON.stringify(params.precacheUrls)};
 const APP_SHELL_URL = "/";
+const PAGE_CORE_URL_PATTERN = ${PAGE_CORE_URL_PATTERN};
+
+// This release first. A file it does not have may still be in the cache kept
+// from the release before it.
+async function matchCached(request) {
+  const current = await caches.match(request, { cacheName: CACHE_NAME });
+  return current ?? caches.match(request);
+}
+
+// A page from the release before this one may still ask for its own files, which
+// the server no longer has. Keep the ones this release does not replace, and
+// drop everything older. Only the previous release still has its app shell: a
+// cache kept from an earlier one lost it here, and a failed install stored none.
+// The order of the caches cannot tell, because a rollback reuses an old one.
+async function retireOldCaches() {
+  const keys = await caches.keys();
+  const oldKeys = keys.filter(
+    (key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME,
+  );
+  let previousKey;
+  for (const key of oldKeys) {
+    if (await caches.match(APP_SHELL_URL, { cacheName: key })) {
+      previousKey = key;
+    }
+  }
+  await Promise.all(
+    oldKeys
+      .filter((key) => key !== previousKey)
+      .map((key) => caches.delete(key)),
+  );
+  if (previousKey === undefined) {
+    return;
+  }
+  const previous = await caches.open(previousKey);
+  await Promise.all(PRECACHE_URLS.map((url) => previous.delete(url)));
+}
+
+// The page asks this way after it got a damaged copy, which may be ours. Replace
+// that one, or the next offline start fails too. Other files have no hash in
+// their name, so the server may already have them from a newer release.
+async function fetchPastCache(event, request, pathname) {
+  const response = await fetch(request).catch(() => undefined);
+  if (response?.ok) {
+    if (PAGE_CORE_URL_PATTERN.test(pathname) && PRECACHE_URLS.includes(pathname)) {
+      const copy = response.clone();
+      event.waitUntil(
+        caches.open(CACHE_NAME).then((cache) => cache.put(pathname, copy)),
+      );
+    }
+    return response;
+  }
+  return (await matchCached(request)) ?? response ?? Response.error();
+}
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -127,18 +185,7 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
-            .map((key) => caches.delete(key)),
-        ),
-      )
-      .then(() => self.clients.claim()),
-  );
+  event.waitUntil(retireOldCaches().then(() => self.clients.claim()));
 });
 
 self.addEventListener("fetch", (event) => {
@@ -158,16 +205,21 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request).catch(() =>
-        caches.match(APP_SHELL_URL).then((cached) => cached ?? Response.error()),
+        matchCached(APP_SHELL_URL).then((cached) => cached ?? Response.error()),
       ),
     );
+    return;
+  }
+
+  if (request.cache === "reload") {
+    event.respondWith(fetchPastCache(event, request, url.pathname));
     return;
   }
 
   // Static assets (incl. PDF maps and fonts): serve from cache, fall
   // back to the network for anything not precached.
   event.respondWith(
-    caches.match(request).then((cached) => cached ?? fetch(request)),
+    matchCached(request).then((cached) => cached ?? fetch(request)),
   );
 });
 `;

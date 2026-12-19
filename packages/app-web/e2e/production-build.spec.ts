@@ -1,28 +1,14 @@
-import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { extname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import packageJson from "../package.json" with { type: "json" };
 import { expect, test } from "./appTest";
 import { cjkPdf, uploadAndOpenPdf } from "./pdfFixtures";
+import { observeProductionSentry } from "./productionSentryAssertions";
 import {
-  observeProductionSentry,
-  SENTRY_TEST_COMMIT,
-  SENTRY_TEST_DSN,
-  SENTRY_UPLOAD_TOKEN_SENTINEL,
-} from "./productionSentryAssertions";
-
-const appDir = fileURLToPath(new URL("../", import.meta.url));
-const contentTypes: Record<string, string> = {
-  ".css": "text/css",
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".json": "application/json",
-  ".wasm": "application/wasm",
-};
+  createNextRelease,
+  type ProductionSite,
+  startProductionSite,
+} from "./productionSite";
 
 async function assertDemoLayout(page: Page): Promise<void> {
   const originalViewport = page.viewportSize();
@@ -80,52 +66,6 @@ async function assertDemoLayout(page: Page): Promise<void> {
   if (originalViewport) {
     await page.setViewportSize(originalViewport);
   }
-}
-
-// Serve deployment output without Bun's development bundler, which selects a
-// different Loro entrypoint and masks missing WASM assets. Also apply the exact
-// production Content-Security-Policy from scripts/deployAppWeb.sh so inline
-// scripts or blocked assets break this test instead of production.
-async function readDeployCspHeader(): Promise<string> {
-  const script = await readFile(
-    join(appDir, "scripts", "deployAppWeb.sh"),
-    "utf8",
-  );
-  const match = script.match(/^\s*Content-Security-Policy:\s*(.+)$/m);
-  if (!match?.[1]) {
-    throw new Error("Missing Content-Security-Policy in deployAppWeb.sh");
-  }
-  return match[1].trim();
-}
-
-function createProductionServer(cspHeader: string) {
-  return createServer((request, response) => {
-    const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
-    // Cloudflare Static Assets redirects this filename to its canonical URL.
-    if (pathname === "/index.html") {
-      response.writeHead(308, { Location: "/" });
-      response.end();
-      return;
-    }
-    const filename = pathname === "/" ? "index.html" : `.${pathname}`;
-    void readFile(join(appDir, "dist", filename)).then(
-      (bytes) => {
-        response.writeHead(200, {
-          "Content-Security-Policy": cspHeader,
-          "Content-Type":
-            contentTypes[extname(filename)] ?? "application/octet-stream",
-          "Referrer-Policy": "strict-origin-when-cross-origin",
-          "X-Content-Type-Options": "nosniff",
-          "X-Frame-Options": "DENY",
-        });
-        response.end(bytes);
-      },
-      () => {
-        response.writeHead(404);
-        response.end();
-      },
-    );
-  });
 }
 
 async function observeCspViolations(page: Page): Promise<string[]> {
@@ -190,44 +130,150 @@ async function verifyBlobMediaAllowed(page: Page): Promise<void> {
   });
 }
 
-for (const variant of ["app", "demo"]) {
-  test(`production ${variant} starts and reloads offline`, async ({
+const PAGE_CORE = /\/tearleads-core-[a-z0-9]+\.wasm$/;
+
+function menuButton(page: Page) {
+  return page.getByRole("button", { name: "Menu", exact: true }).first();
+}
+
+function waitForServiceWorker(page: Page) {
+  return page.waitForFunction(
+    () => navigator.serviceWorker.controller !== null,
+  );
+}
+
+/** The file that the page's own index.html names. */
+async function pageCorePath(page: Page): Promise<string> {
+  const href = await page
+    .locator("link[rel=preload][as=fetch]")
+    .getAttribute("href");
+  expect(href).toMatch(PAGE_CORE);
+  return href ?? "";
+}
+
+function testPageCoreDownload(site: () => ProductionSite): void {
+  test("a failed page core download offers another try", async ({ page }) => {
+    let attempts = 0;
+    await page.route(PAGE_CORE, (route) => {
+      attempts += 1;
+      return route.abort();
+    });
+    await page.goto(site().origin);
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText(
+      "Tearleads could not finish loading. Check your connection, then try again.",
+      { timeout: 15_000 },
+    );
+    expect(attempts).toBeGreaterThan(3);
+
+    await page.unroute(PAGE_CORE);
+    await alert.getByRole("button", { name: "Try again" }).click();
+    await expect(menuButton(page)).toBeVisible();
+  });
+
+  test("a slow page core download says so until the app starts", async ({
+    page,
+  }) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(PAGE_CORE, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.clock.install();
+    await page.goto(site().origin);
+    const notice = page.locator(".startup-notice");
+    await expect(notice).toHaveText("Loading Tearleads…");
+    await page.clock.fastForward(15_000);
+    await expect(notice).toContainText("Loading is taking longer than usual.");
+    await expect(
+      notice.getByRole("button", { name: "Try again" }),
+    ).toBeVisible();
+
+    release();
+    await expect(menuButton(page)).toBeVisible();
+    await expect(notice).toHaveCount(0);
+  });
+
+  test("the page core starts under a wrong content type", async ({ page }) => {
+    await page.route(PAGE_CORE, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        contentType: "application/octet-stream",
+        response,
+      });
+    });
+    await page.goto(site().origin);
+    await expect(menuButton(page)).toBeVisible();
+  });
+}
+
+function testRelease(site: () => ProductionSite): void {
+  test("an update starts offline and keeps the open page's files", async ({
     context,
     page,
   }) => {
-    test.setTimeout(90_000);
-    const cspHeader = await readDeployCspHeader();
-    const server = createProductionServer(cspHeader);
+    await page.goto(site().origin);
+    await expect(menuButton(page)).toBeVisible();
+    await waitForServiceWorker(page);
+    const openPageCore = await pageCorePath(page);
 
+    const next = await createNextRelease(site().distDir);
     try {
-      await new Promise<void>((resolve) =>
-        server.listen(0, "127.0.0.1", resolve),
-      );
-      const address = server.address();
-      if (!address || typeof address === "string") {
-        throw new Error("Static production server has no TCP address.");
-      }
-      const origin = `http://127.0.0.1:${address.port}`;
-      // pree2e already builds the SDK. Avoid prebuild clearing its dist while
-      // the other browser tests are using the development server.
-      await promisify(execFile)("sh", ["-c", packageJson.scripts.build], {
-        cwd: appDir,
-        env: {
-          ...process.env,
-          BUN_PUBLIC_APP_VARIANT: variant,
-          BUN_PUBLIC_SENTRY_DSN: SENTRY_TEST_DSN,
-          BUN_PUBLIC_SENTRY_ENVIRONMENT: "staging",
-          BUN_PUBLIC_SENTRY_COMMIT: SENTRY_TEST_COMMIT,
-          SENTRY_AUTH_TOKEN: SENTRY_UPLOAD_TOKEN_SENTINEL,
-          BUN_PUBLIC_API_BASE_URL: `${origin}/api`,
-          BUN_PUBLIC_WS_URL: `${origin.replace("http:", "ws:")}/events`,
-        },
-      });
+      site().serve(next.distDir);
+      const updated = await context.newPage();
+      await updated.goto(site().origin);
+      await expect(menuButton(updated)).toBeVisible();
+      await updated.waitForFunction(async (cacheName) => {
+        const registration = await navigator.serviceWorker.ready;
+        return (
+          registration.active?.state === "activated" &&
+          !registration.installing &&
+          !registration.waiting &&
+          (await caches.has(cacheName))
+        );
+      }, next.cacheName);
+      expect(await pageCorePath(updated)).not.toBe(openPageCore);
 
-      const html = await readFile(join(appDir, "dist", "index.html"), "utf8");
+      // The server has only the new release, so the old file can come from
+      // nowhere but the service worker.
+      const fromServer = await page.request.get(site().origin + openPageCore);
+      expect(fromServer.status()).toBe(404);
+      const fromPage = await page.evaluate(
+        async (path) => (await fetch(path, { cache: "reload" })).status,
+        openPageCore,
+      );
+      expect(fromPage).toBe(200);
+
+      await context.setOffline(true);
+      await updated.reload();
+      await expect(menuButton(updated)).toBeVisible();
+    } finally {
+      site().serve(site().distDir);
+      await next.remove();
+    }
+  });
+}
+
+for (const variant of ["app", "demo"]) {
+  test.describe(`production ${variant}`, () => {
+    let site: ProductionSite;
+
+    test.beforeAll(async () => {
+      test.setTimeout(90_000);
+      site = await startProductionSite(variant);
+    });
+
+    test.afterAll(() => site?.close());
+
+    test("starts and reloads offline", async ({ context, page }) => {
+      test.setTimeout(90_000);
+      const html = await readFile(join(site.distDir, "index.html"), "utf8");
       const script = html.match(/<script[^>]+src="([^"]+\.js)"/)?.[1];
       expect(script).toBeDefined();
-      const bundle = await readFile(join(appDir, "dist", script ?? ""), "utf8");
+      const bundle = await readFile(join(site.distDir, script ?? ""), "utf8");
       // A missing production gate tree-shakes CT out of the emitted entry.
       expect(bundle).toContain("https://ct.a2f0.net/v1/clicks");
       expect(bundle).not.toContain("process.env.NODE_ENV");
@@ -235,29 +281,29 @@ for (const variant of ["app", "demo"]) {
       const pageErrors: string[] = [];
       const cspViolations = await observeCspViolations(page);
       const loroRequests: string[] = [];
+      const pageCoreRequests: string[] = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
       page.on("request", (request) => {
         if (request.url().includes("loro_wasm_bg.wasm")) {
           loroRequests.push(request.url());
         }
+        if (PAGE_CORE.test(request.url())) pageCoreRequests.push(request.url());
       });
 
       const assertSentry = await observeProductionSentry(page);
-      await page.goto(origin);
+      await page.goto(site.origin);
       if (variant === "demo") {
         await assertDemoLayout(page);
       }
-      const menu = page
-        .getByRole("button", { name: "Menu", exact: true })
-        .first();
+      const menu = menuButton(page);
       await expect(menu).toBeVisible();
+      // The script reuses the preload instead of downloading the file again.
+      expect(pageCoreRequests).toHaveLength(1);
       await expect(page.locator('script[type="module"]')).toHaveAttribute(
         "src",
         /^\/[^/]+\.js$/,
       );
-      await page.waitForFunction(
-        () => navigator.serviceWorker.controller !== null,
-      );
+      await waitForServiceWorker(page);
       if (variant === "app") await assertSentry();
 
       await context.setOffline(true);
@@ -277,11 +323,11 @@ for (const variant of ["app", "demo"]) {
       expect(pageErrors).toEqual([]);
       expect(cspViolations).toEqual([]);
       expect(loroRequests).toEqual([]);
-    } finally {
-      await new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-        server.closeAllConnections();
-      });
+    });
+
+    if (variant === "app") {
+      testPageCoreDownload(() => site);
+      testRelease(() => site);
     }
   });
 }

@@ -203,6 +203,7 @@
         "@a2f0/ct-client": "0.1.6",
         "@stripe/stripe-js": "10.2.1",
         "@tearleads/client-sdk": "workspace:*",
+        "@tearleads/core": "workspace:*",
         "@tearleads/diagnostics": "workspace:*",
         "app": "workspace:*",
         "pdfjs-dist": "6.5.438",

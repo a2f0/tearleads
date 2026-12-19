@@ -57,6 +57,10 @@ export const nonApiNetworkSourceFiles: ReadonlyMap<string, string> = new Map([
     "posts authenticated native SQLite and disk blob RPCs to the local Bun host bridge",
   ],
   [
+    `${packageSourcePath.appWeb}/page-core/fetchPageCore.ts`,
+    "downloads the page's same-origin WebAssembly file from the static host",
+  ],
+  [
     `${packageSourcePath.appWeb}/worker/missingAssetWorker.ts`,
     "the app Worker's request handler and its static assets binding",
   ],

@@ -34,9 +34,10 @@ options, and 7-effect host runtime specification, see
 ## Four host topologies
 
 1. **Core WASM (`tearleads-wasm` — `@tearleads/core/wasm`)**: zero host imports,
-   inlined into `pkg/inline.js` for browsers, desktop/mobile WebViews, Node,
-   Bun, and the published `@tearleads/client-sdk` npm package, and statically
-   imported on Cloudflare Workers
+   inlined into `pkg/inline.js` for desktop/mobile WebViews, Node, Bun, and the
+   published `@tearleads/client-sdk` npm package, downloaded as [a file of its
+   own](../../packages/app-web/README.md#the-page-core) by the production web
+   app, and statically imported on Cloudflare Workers
    ([`packages/api/src/worker/core/index.ts`](../../packages/api/src/worker/core/index.ts)).
    Handles all synchronous Protobuf RPCs for `tearleads-core`,
    `tearleads-client`, and `tearleads-viewmodels`.

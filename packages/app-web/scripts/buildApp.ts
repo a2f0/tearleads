@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { prepareBundledIconsAsset } from "./bundledIconsAsset";
+import { preparePageCoreAsset } from "./pageCoreAsset";
 import { assertSentryBuildOutput } from "./sentryBuild";
 
 const appDir = new URL("../", import.meta.url);
@@ -19,6 +20,12 @@ const bundledIconsAsset = await prepareBundledIconsAsset({
     ),
   ),
 });
+const pageCoreAsset = await preparePageCoreAsset({
+  distDir,
+  wasmPath: fileURLToPath(
+    import.meta.resolve("@tearleads/core/pkg/tearleads_wasm_bg.wasm"),
+  ),
+});
 
 const result = await Bun.build({
   entrypoints: [fileURLToPath(new URL("src/index.html", appDir))],
@@ -27,8 +34,13 @@ const result = await Bun.build({
   target: "browser",
   minify: true,
   env: "BUN_PUBLIC_*",
+  define: {
+    "process.env.BUN_PUBLIC_PAGE_CORE_URL": JSON.stringify(
+      pageCoreAsset.assetUrl,
+    ),
+  },
   publicPath: "/",
-  plugins: [bundledIconsAsset.plugin],
+  plugins: [bundledIconsAsset.plugin, pageCoreAsset.plugin],
 });
 
 if (!result.success) {
@@ -37,6 +49,7 @@ if (!result.success) {
 
 const outputPaths = result.outputs.map((output) => output.path);
 await bundledIconsAsset.emitAndAssertBuildOutput(outputPaths);
+await pageCoreAsset.emitAndAssertBuildOutput(outputPaths);
 
 // Check the actual emitted entry. A naming or chunk-layout change must fail
 // deployment rather than silently disable the browser's strict frame filter.
