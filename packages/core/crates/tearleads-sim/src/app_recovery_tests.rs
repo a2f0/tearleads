@@ -50,6 +50,8 @@ fn a_recovered_device_reads_notes_and_files() -> Result<(), SimError> {
             app.device(PHONE).start_sync()
         },
     )?;
+    // A second install of that name would open the same database.
+    assert!(app.world.recover_device(PHONE).is_err());
     assert_eq!(app.titles(PHONE), ["Books", "Groceries"]);
     assert_eq!(app.text(PHONE, &note), "Groceries\nmilk");
     let held = app.device(PHONE).read_file(&note, RECEIPT.0)?;

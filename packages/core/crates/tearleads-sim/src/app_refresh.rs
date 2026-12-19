@@ -7,6 +7,10 @@ use crate::app_rpc::rpc;
 use crate::app_world::AppWorld;
 use crate::error::SimError;
 
+/// How long the app waits for the folders, then for the names of new ones.
+const LISTING_WAIT_MS: u64 = 30_000;
+const NAMES_WAIT_MS: u64 = 2_500;
+
 impl AppDevice {
     /// Asks for a full discovery, as the app's Sync now button does.
     ///
@@ -87,24 +91,18 @@ impl AppWorld {
         let confirmed = |status: &pb::SyncStatus| status.root_listing_confirmed_generation;
         let before = confirmed(&self.device(device)?.sync_status()?);
         self.device(device)?.refresh_tree()?;
-        self.deliver_while(device, AppDevice::is_refreshing_tree)?;
+        self.deliver_until(LISTING_WAIT_MS, |world| {
+            Ok(!world.device(device)?.is_refreshing_tree()?)
+        })?;
         if confirmed(&self.device(device)?.sync_status()?) <= before {
             self.device(device)?.crawl(None, false)?;
         }
-        self.deliver_while(device, AppDevice::is_naming_folders)?;
+        self.deliver_until(NAMES_WAIT_MS, |world| {
+            Ok(!world.device(device)?.is_naming_folders()?)
+        })?;
         for folder in self.device(device)?.synced_folders()? {
             self.device(device)?.crawl(Some(folder.id), false)?;
         }
         self.settle()
-    }
-
-    /// Delivers while `device` waits for something that is on its way.
-    fn deliver_while(
-        &mut self,
-        device: &str,
-        is_waiting: fn(&mut AppDevice) -> Result<bool, SimError>,
-    ) -> Result<(), SimError> {
-        while is_waiting(self.device(device)?)? && self.deliver_round()? {}
-        Ok(())
     }
 }

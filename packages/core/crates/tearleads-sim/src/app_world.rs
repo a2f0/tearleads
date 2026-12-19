@@ -35,7 +35,7 @@ const MAX_DELIVERIES: usize = 10_000;
 /// Devices of one user, the server they sync with, and the folders it holds.
 pub struct AppWorld {
     server: Arc<Mutex<SimServer>>,
-    /// Only [`Self::settle`] moves it.
+    /// Only deliveries move it.
     clock: SimClock,
     devices: Vec<AppDevice>,
     folders: Vec<SeededContainer>,
@@ -109,8 +109,12 @@ impl AppWorld {
     /// device it syncs only after [`AppDevice::start_sync`].
     ///
     /// # Errors
-    /// Returns [`SimError`] if the database or the enrollment fails.
+    /// Returns [`SimError`] if there is a device of that name, or if the database
+    /// or the enrollment fails.
     pub fn recover_device(&mut self, name: &str) -> Result<(), SimError> {
+        if self.device(name).is_ok() {
+            return Err(SimError::Internal(format!("{name} exists already")));
+        }
         self.devices.push(AppDevice::install(
             name,
             &self.user,
@@ -297,8 +301,21 @@ impl AppWorld {
     /// # Errors
     /// Returns [`SimError`] if a device fails or the world never goes quiet.
     pub fn settle(&mut self) -> Result<(), SimError> {
-        let deadline = self.clock.cluster_ms().saturating_add(SETTLE_HORIZON_MS);
+        self.deliver_until(SETTLE_HORIZON_MS, |_| Ok(false))
+    }
+
+    /// Delivers until `is_done`, or until nothing is on its way and no timer is
+    /// due within `horizon_ms`.
+    pub(crate) fn deliver_until(
+        &mut self,
+        horizon_ms: u64,
+        mut is_done: impl FnMut(&mut Self) -> Result<bool, SimError>,
+    ) -> Result<(), SimError> {
+        let deadline = self.clock.cluster_ms().saturating_add(horizon_ms);
         for _ in 0..MAX_DELIVERIES {
+            if is_done(self)? {
+                return Ok(());
+            }
             if self.deliver_round()? {
                 continue;
             }
@@ -316,7 +333,7 @@ impl AppWorld {
 
     /// Delivers at most one thing to each device, and reports whether there was
     /// any.
-    pub(crate) fn deliver_round(&mut self) -> Result<bool, SimError> {
+    fn deliver_round(&mut self) -> Result<bool, SimError> {
         let mut delivered = false;
         for device in &mut self.devices {
             if device.deliver_next()? {
