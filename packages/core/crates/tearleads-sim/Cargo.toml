@@ -13,13 +13,20 @@ workspace = true
 
 [features]
 default = ["billing"]
-billing = ["tearleads-client/billing", "tearleads-engine/billing"]
+billing = [
+    "tearleads-client/billing",
+    "tearleads-engine/billing",
+    "tearleads-engine-wasm/billing",
+    "tearleads-proto/billing",
+]
 
 [dependencies]
 serde_json.workspace = true
 tearleads-client = { path = "../tearleads-client", default-features = false }
 tearleads-core = { path = "../tearleads-core" }
 tearleads-engine = { path = "../tearleads-engine", default-features = false }
+tearleads-engine-wasm = { path = "../tearleads-engine-wasm", default-features = false }
+tearleads-proto = { path = "../tearleads-proto", default-features = false }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 thiserror.workspace = true
 zeroize.workspace = true

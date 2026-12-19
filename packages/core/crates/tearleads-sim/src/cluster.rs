@@ -319,21 +319,7 @@ impl SimCluster {
                 dev.authenticate()?;
             }
             dev.set_paused_orgs(BTreeSet::new());
-            for doc_id in &self.expectations.document_ids {
-                if !self
-                    .expectations
-                    .purged_docs_by_device
-                    .get(&dev.device_id)
-                    .is_some_and(|s| s.contains(doc_id))
-                {
-                    dev.engine
-                        .request_document_sync(doc_id.clone(), doc_id.clone());
-                    if dev.executor.attachment_intents.contains_key(doc_id) {
-                        dev.engine
-                            .request_attachment_sync(doc_id.clone(), doc_id.clone());
-                    }
-                }
-            }
+            request_held_documents(dev, &self.expectations);
         }
         for _ in 0..max_rounds {
             self.base_clock.advance(2_000);
@@ -345,21 +331,7 @@ impl SimCluster {
         }
         // Final pull pass so late-pushed updates reach all peers.
         for dev in &mut self.devices {
-            for doc_id in &self.expectations.document_ids {
-                if !self
-                    .expectations
-                    .purged_docs_by_device
-                    .get(&dev.device_id)
-                    .is_some_and(|s| s.contains(doc_id))
-                {
-                    dev.engine
-                        .request_document_sync(doc_id.clone(), doc_id.clone());
-                    if dev.executor.attachment_intents.contains_key(doc_id) {
-                        dev.engine
-                            .request_attachment_sync(doc_id.clone(), doc_id.clone());
-                    }
-                }
-            }
+            request_held_documents(dev, &self.expectations);
             let _ = dev.step();
             let _ = dev.step();
         }
@@ -388,6 +360,22 @@ impl SimCluster {
             .lock()
             .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
         assert_cluster_converged(&srv, &mut self.devices, &self.expectations)
+    }
+}
+
+/// Requests a sync of every document the device has not purged.
+fn request_held_documents(dev: &mut SimDevice, expectations: &InvariantExpectations) {
+    let purged = expectations.purged_docs_by_device.get(&dev.device_id);
+    for doc_id in &expectations.document_ids {
+        if purged.is_some_and(|ids| ids.contains(doc_id)) {
+            continue;
+        }
+        dev.engine
+            .request_document_sync(doc_id.clone(), doc_id.clone());
+        if dev.executor.attachment_intents.contains_key(doc_id) {
+            dev.engine
+                .request_attachment_sync(doc_id.clone(), doc_id.clone());
+        }
     }
 }
 

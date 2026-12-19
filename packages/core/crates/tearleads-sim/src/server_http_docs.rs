@@ -261,16 +261,10 @@ fn build_sync_pull_response(
     let Some(doc) = srv.documents.get(doc_id) else {
         return json_response(404, &json!({ "code": "document_not_found" }));
     };
-    let forge = srv.faults.forge_pulled_write_headers > 0;
-    if forge {
-        srv.faults.forge_pulled_write_headers -= 1;
-        srv.audit.adversarial_attacks_injected =
-            srv.audit.adversarial_attacks_injected.saturating_add(1);
-    }
     // A cursor resumes one pull, up to the update that was last when it began.
     let (start_idx, end_idx) = if let Some(cursor) = body.get("pullCursor").and_then(Value::as_str)
     {
-        let Some(bounds) = read_pull_cursor(cursor, doc.updates.len()) else {
+        let Some(bounds) = read_pull_cursor(doc_id, cursor, doc.updates.len()) else {
             return json_response(
                 409,
                 &json!({ "code": "document_sync_state_stale", "error": "stale pull cursor" }),
@@ -292,8 +286,13 @@ fn build_sync_pull_response(
         .iter()
         .map(|u| u.wire_json.clone())
         .collect();
-    if forge && let Some(first) = updates_out.first_mut() {
+    if srv.faults.forge_pulled_write_headers > 0
+        && let Some(first) = updates_out.first_mut()
+    {
         corrupt_write_header_signature(first);
+        srv.faults.forge_pulled_write_headers -= 1;
+        srv.audit.adversarial_attacks_injected =
+            srv.audit.adversarial_attacks_injected.saturating_add(1);
     }
     let through_id = end_idx
         .checked_sub(1)
@@ -316,7 +315,7 @@ fn build_sync_pull_response(
             "updates": updates_out,
             "pullPage": {
                 "hasMore": has_more,
-                "nextCursor": has_more.then(|| format!("{page_end}/{end_idx}")),
+                "nextCursor": has_more.then(|| format!("{doc_id}:{page_end}/{end_idx}")),
                 "throughUpdateCount": end_idx,
                 "throughUpdateId": through_id,
             },
@@ -324,10 +323,11 @@ fn build_sync_pull_response(
     )
 }
 
-/// Next and last position of a cursor this server handed out, if the document
-/// still holds them.
-fn read_pull_cursor(cursor: &str, held: usize) -> Option<(usize, usize)> {
-    let (start, end) = cursor.split_once('/')?;
+/// Next and last position of a cursor this server handed out for the document,
+/// if the document still holds them.
+fn read_pull_cursor(doc_id: &str, cursor: &str, held: usize) -> Option<(usize, usize)> {
+    let positions = cursor.strip_prefix(doc_id)?.strip_prefix(':')?;
+    let (start, end) = positions.split_once('/')?;
     let bounds: (usize, usize) = (start.parse().ok()?, end.parse().ok()?);
     (bounds.0 < bounds.1 && bounds.1 <= held).then_some(bounds)
 }

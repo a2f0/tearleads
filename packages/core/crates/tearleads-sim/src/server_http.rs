@@ -10,9 +10,11 @@ use tearleads_client::ports::{
 
 use crate::request_log::{OBJECT_STORE, SimRequestOutcome};
 use crate::rng::{SimClock, format_utc_iso_ms};
+use crate::server_account::handle_account_route;
 use crate::server_discovery::{document_lane, handle_lanes, parent_lane};
 use crate::server_http_blobs::{handle_blob_route, handle_r2_signed_request};
 use crate::server_http_docs::{handle_document_pulls, handle_document_sync, handle_purge_proof};
+use crate::server_projections::handle_projection_route;
 use crate::server_types::SimServer;
 
 /// Canonical simulated API origin.
@@ -160,6 +162,12 @@ fn route_api_request(
         );
     };
 
+    if let Some(response) = handle_account_route(srv, &authed_user, req, path) {
+        return response;
+    }
+    if let Some(response) = handle_projection_route(srv, req, path) {
+        return response;
+    }
     if req.method == HttpMethod::Post && path == "/documents/pulls/query" {
         return handle_document_pulls(srv, device_id, req);
     }

@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde_json::Value;
 
 use crate::request_log::SimRequestLog;
+use crate::server_account::SimAccounts;
+use crate::server_projections::SimProjections;
 
 /// Deterministic fault / adversarial-API attack flags evaluated on the simulated server.
 #[derive(Debug, Clone, Default)]
@@ -164,6 +166,8 @@ pub struct SimAttachmentBinding {
 pub struct SimWsSession {
     /// Whether this device currently holds an open WebSocket.
     pub connected: bool,
+    /// User whose ticket opened the socket.
+    pub user_id: String,
     /// Declared container IDs from client `known_containers*`.
     pub declared_containers: BTreeSet<String>,
     /// Pending server-to-client text frames awaiting deterministic delivery.
@@ -220,6 +224,10 @@ pub struct SimServer {
     pub audit: SimAuditLog,
     /// Every request the devices sent, for request budgets.
     pub requests: SimRequestLog,
+    /// Registered users with their device chains and memberships.
+    pub accounts: SimAccounts,
+    /// Signed writer projections served to devices that verify them.
+    pub projections: SimProjections,
 }
 
 impl SimServer {

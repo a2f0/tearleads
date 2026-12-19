@@ -2548,6 +2548,8 @@ dependencies = [
  "tearleads-client",
  "tearleads-core",
  "tearleads-engine",
+ "tearleads-engine-wasm",
+ "tearleads-proto",
  "tearleads-sqlite",
  "thiserror 2.0.21",
  "zeroize",

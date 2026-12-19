@@ -252,7 +252,7 @@ fn a_long_pull_is_paged_to_the_end_it_started_with() {
     assert_eq!(ids(&last["updates"]), ["u66", "u67", "u68", "u69"]);
     assert_eq!(last["pullPage"]["hasMore"], false);
     assert_eq!(last["pullPage"]["throughUpdateId"], "u69");
-    let (status, stale) = api.post(sync, &json!({ "pullCursor": "66/900" }));
+    let (status, stale) = api.post(sync, &json!({ "pullCursor": "note:66/900" }));
     assert_eq!(status, 409);
     assert_eq!(stale["code"], "document_sync_state_stale");
 
@@ -263,6 +263,36 @@ fn a_long_pull_is_paged_to_the_end_it_started_with() {
     let (_, batch) = api.post("/documents/pulls/query", &json!({ "items": items }));
     assert_eq!(ids(&batch["results"][0]["sync"]["updates"]), ["late"]);
     assert_eq!(batch["results"][1]["failure"]["status"], 404);
+}
+
+#[test]
+fn a_refused_pull_spends_no_fault() {
+    let mut api = Api::new();
+    for document in ["note", "other"] {
+        api.add_document(document, "plans");
+        for update in 0..70 {
+            let id = format!("{document}-{update}");
+            assert_eq!(api.push(document, &id, "h").0, 200);
+        }
+    }
+    let (_, page) = api.post("/documents/note/sync", &json!({}));
+    let cursor = &page["pullPage"]["nextCursor"];
+    let faults_left = |api: &Api| {
+        let server = api.server.lock().unwrap();
+        server.faults.forge_pulled_write_headers
+    };
+    api.server.lock().unwrap().faults.forge_pulled_write_headers = 1;
+
+    // A cursor resumes the pull of its own document only.
+    let resume = json!({ "pullCursor": cursor });
+    assert_eq!(api.post("/documents/other/sync", &resume).0, 409);
+    assert_eq!(faults_left(&api), 1);
+    let up_to_date = json!({ "processedThroughUpdateId": "note-69" });
+    assert_eq!(api.post("/documents/note/sync", &up_to_date).0, 200);
+    assert_eq!(faults_left(&api), 1);
+
+    assert_eq!(api.post("/documents/note/sync", &resume).0, 200);
+    assert_eq!(faults_left(&api), 0);
 }
 
 /// Sends a declaration and returns the folders its acknowledgement names.

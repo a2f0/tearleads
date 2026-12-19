@@ -8,6 +8,14 @@ mod adversarial_realtime_tests;
 #[cfg(test)]
 mod adversarial_tests;
 #[cfg(test)]
+mod app_device_tests;
+#[cfg(test)]
+mod app_scenario_fixture;
+#[cfg(test)]
+mod app_scenario_tests;
+#[cfg(test)]
+mod app_slice_tests;
+#[cfg(test)]
 mod bolero_tests;
 #[cfg(test)]
 mod convergence_tests;
@@ -16,6 +24,15 @@ mod request_log_tests;
 #[cfg(test)]
 mod server_lane_tests;
 
+pub mod app_device;
+mod app_edits;
+mod app_host;
+mod app_network;
+mod app_rpc;
+mod app_seed;
+mod app_seed_document;
+pub mod app_slices;
+pub mod app_world;
 pub mod cluster;
 pub mod device;
 pub mod device_crypto;
@@ -27,14 +44,19 @@ pub mod error;
 pub mod invariants;
 pub mod request_log;
 pub mod rng;
+pub mod server_account;
 mod server_discovery;
 pub mod server_http;
 pub mod server_http_bindings;
 pub mod server_http_blobs;
 pub mod server_http_docs;
+pub mod server_projections;
 pub mod server_types;
 pub mod server_ws;
 
+pub use app_device::AppDevice;
+pub use app_slices::{SliceParams, SliceSnapshot};
+pub use app_world::AppWorld;
 pub use cluster::{SIM_CONTAINER_ID, SIM_DOC_ID, SIM_ORG_ID, SimAction, SimCluster};
 pub use device::SimDevice;
 pub use device_crypto::{ClusterTrustPlane, DeviceIdentityKeys};

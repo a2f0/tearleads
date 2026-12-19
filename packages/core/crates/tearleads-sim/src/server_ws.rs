@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
 
+use crate::server_account::SimAccount;
 use crate::server_types::SimServer;
 
 /// Deterministic WebSocket port connecting one [`crate::device::SimDevice`] to [`SimServer`].
@@ -91,9 +92,13 @@ impl WebSocketPort for SimWebSocketPort {
         let Some(ticket) = url.split("ticket=").nth(1) else {
             return Err(PortError::Io("missing ws ticket query".to_owned()));
         };
-        if srv.ws_tickets.remove(ticket).is_none() {
+        let Some(user_id) = srv.ws_tickets.remove(ticket) else {
             return Err(PortError::Io("invalid or reused ws ticket".to_owned()));
-        }
+        };
+        srv.ws_sessions
+            .entry(self.device_id.clone())
+            .or_default()
+            .user_id = user_id;
         self.connected_urls.push(url.to_owned());
         self.state = WebSocketState::Connecting;
         Ok(())
@@ -204,8 +209,11 @@ impl SimServer {
         }
     }
 
-    /// Applies one client declaration and queues its acknowledgement, which
-    /// names only containers the server holds.
+    /// Applies one client declaration and queues its acknowledgement.
+    ///
+    /// An acknowledgement names only containers the server holds. Like the
+    /// real gateway, it carries the membership revision only when a full
+    /// declaration named the one its client holds.
     fn receive_client_frame(&mut self, device_id: &str, text: &str) {
         let session = self.ws_sessions.entry(device_id.to_owned()).or_default();
         session.observed_client_frames.push(text.to_owned());
@@ -238,6 +246,13 @@ impl SimServer {
             }),
             _ => return,
         };
+        let revision = (kind == "known_containers"
+            && frame
+                .get("organizationMembershipsRevision")
+                .is_some_and(Value::is_string))
+        .then(|| self.accounts.get(&session.user_id))
+        .flatten()
+        .map(SimAccount::memberships_revision);
         let Some(fields) = ack.as_object_mut() else {
             return;
         };
@@ -245,6 +260,12 @@ impl SimServer {
             return;
         };
         fields.insert("declarationId".to_owned(), json!(declaration_id));
+        if let Some(revision) = revision {
+            fields.insert(
+                "organizationMembershipsRevision".to_owned(),
+                json!(revision),
+            );
+        }
         session.outbound_frames.push_back(ack.to_string());
     }
 }
