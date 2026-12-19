@@ -8,6 +8,10 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_types::{SimCommittedDocUpdate, SimServer};
 
+/// Most updates one pull page carries, like the real API's count limit. The
+/// real API also ends a page at a byte limit, which the simulator has not.
+const MAX_PULL_PAGE_UPDATES: usize = 64;
+
 pub(crate) fn handle_document_sync(
     srv: &mut SimServer,
     device_id: &str,
@@ -47,7 +51,7 @@ pub(crate) fn handle_document_sync(
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
         .unwrap_or(u64::from(doc_epoch));
-    let (accepted, commit_lsn) = match apply_outgoing_updates(
+    let pushed = match apply_outgoing_updates(
         srv,
         doc_id,
         device_id,
@@ -60,16 +64,59 @@ pub(crate) fn handle_document_sync(
         Err(resp) => return resp,
     };
 
-    if !accepted.is_empty() {
-        let hint = json!({
-            "type": "document_update_created",
-            "documentId": doc_id,
-        })
-        .to_string();
-        srv.broadcast_ws_hint(&hint, Some(device_id));
+    if !pushed.inserted.is_empty() {
+        srv.touch_document(doc_id, now_iso);
+        srv.hint_document_update(doc_id, &pushed.inserted, device_id);
     }
 
-    build_sync_pull_response(srv, doc_id, &body, &accepted, commit_lsn.as_deref())
+    build_sync_pull_response(
+        srv,
+        doc_id,
+        &body,
+        &pushed.accepted,
+        pushed.commit_lsn.as_deref(),
+    )
+}
+
+#[derive(Default)]
+struct PushedUpdates {
+    /// Updates the response acknowledges, with those of an earlier attempt.
+    accepted: Vec<String>,
+    /// Updates this request added, which are the ones peers are hinted about.
+    inserted: Vec<String>,
+    commit_lsn: Option<String>,
+}
+
+/// Answers `POST /documents/pulls/query`: one read-only sync per document.
+pub(crate) fn handle_document_pulls(
+    srv: &mut SimServer,
+    device_id: &str,
+    req: &HttpRequest,
+) -> HttpResponse {
+    let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+    let items = body
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut results = Vec::new();
+    for item in items {
+        let doc_id = item.get("documentId").and_then(Value::as_str).unwrap_or("");
+        if let Some(org) = srv.documents.get(doc_id).map(|d| d.organization_id.clone()) {
+            audit_org_access(srv, device_id, &org);
+        }
+        let pulled = build_sync_pull_response(srv, doc_id, &item, &[], None);
+        let answer: Value = serde_json::from_slice(&pulled.body).unwrap_or(Value::Null);
+        results.push(if pulled.status == 200 {
+            json!({ "documentId": doc_id, "sync": answer })
+        } else {
+            json!({
+                "documentId": doc_id,
+                "failure": { "status": pulled.status, "body": answer },
+            })
+        });
+    }
+    json_response(200, &json!({ "results": results }))
 }
 
 fn maybe_inject_sync_conflict(
@@ -113,19 +160,25 @@ fn apply_outgoing_updates(
     content_key_epoch: u64,
     outgoing: &[Value],
     now_iso: &str,
-) -> Result<(Vec<String>, Option<String>), HttpResponse> {
-    let mut accepted = Vec::new();
-    let mut commit_lsn: Option<String> = None;
+) -> Result<PushedUpdates, HttpResponse> {
+    let mut pushed = PushedUpdates::default();
     for upd in outgoing {
         let uid = upd.get("id").and_then(Value::as_str).unwrap_or("");
         if uid.is_empty() {
             continue;
         }
-        let already = srv
+        let held = srv
             .documents
             .get(doc_id)
-            .is_some_and(|d| d.update_ids.contains(uid));
-        if already {
+            .and_then(|d| d.updates.iter().find(|held| held.update_id == uid));
+        if let Some(held) = held {
+            // A retry of an update whose response was lost is accepted again.
+            if held.writer_device_id == device_id
+                && held.wire_json.get("plaintextHash") == upd.get("plaintextHash")
+            {
+                pushed.accepted.push(uid.to_owned());
+                continue;
+            }
             return Err(json_response(
                 409,
                 &json!({ "code": "document_sync_update_id_conflict", "error": "duplicate id" }),
@@ -155,12 +208,12 @@ fn apply_outgoing_updates(
                 writer_user_id: authed_user.to_owned(),
                 writer_device_id: device_id.to_owned(),
             });
-            now_iso.clone_into(&mut doc.updated_at);
         }
-        accepted.push(uid.to_owned());
-        commit_lsn = Some(lsn);
+        pushed.accepted.push(uid.to_owned());
+        pushed.inserted.push(uid.to_owned());
+        pushed.commit_lsn = Some(lsn);
     }
-    Ok((accepted, commit_lsn))
+    Ok(pushed)
 }
 
 fn build_sync_pull_response(
@@ -184,12 +237,23 @@ fn build_sync_pull_response(
     let Some(doc) = srv.documents.get(doc_id) else {
         return json_response(404, &json!({ "code": "document_not_found" }));
     };
-    let start_idx = cursor_id
-        .and_then(|cid| doc.updates.iter().position(|u| u.update_id == cid))
-        .map_or(0, |pos| pos + 1);
+    // A cursor resumes one pull, up to the update that was last when it began.
+    let resumed = body
+        .get("pullCursor")
+        .and_then(Value::as_str)
+        .and_then(|cursor| cursor.split_once('/'))
+        .and_then(|(start, end)| Some((start.parse().ok()?, end.parse().ok()?)));
+    let (start_idx, end_idx): (usize, usize) = resumed.unwrap_or_else(|| {
+        let processed = cursor_id
+            .and_then(|cid| doc.updates.iter().position(|u| u.update_id == cid))
+            .map_or(0, |pos| pos + 1);
+        (processed, doc.updates.len())
+    });
+    let page_end = end_idx.min(start_idx.saturating_add(pull_page_limit(body)));
+    let has_more = page_end < end_idx;
     let mut updates_out: Vec<Value> = doc
         .updates
-        .get(start_idx..)
+        .get(start_idx..page_end)
         .unwrap_or_default()
         .iter()
         .map(|u| u.wire_json.clone())
@@ -197,8 +261,15 @@ fn build_sync_pull_response(
     if forge && let Some(first) = updates_out.first_mut() {
         corrupt_write_header_signature(first);
     }
-    let through_count = doc.updates.len();
-    let through_id = doc.updates.last().map(|u| u.update_id.clone());
+    let through_id = page_end
+        .checked_sub(1)
+        .and_then(|last| doc.updates.get(last))
+        .map(|u| u.update_id.clone());
+    // A page that is not the last needs a position to resume from.
+    let commit_lsn = commit_lsn.map(str::to_owned).or_else(|| {
+        let last = doc.updates.last().filter(|_| has_more)?;
+        Some(format!("0/{:X}", last.lsn))
+    });
 
     json_response(
         200,
@@ -210,13 +281,22 @@ fn build_sync_pull_response(
             "contentKeyBundles": [],
             "updates": updates_out,
             "pullPage": {
-                "hasMore": false,
-                "nextCursor": Value::Null,
-                "throughUpdateCount": through_count,
+                "hasMore": has_more,
+                "nextCursor": has_more.then(|| format!("{page_end}/{end_idx}")),
+                "throughUpdateCount": page_end,
                 "throughUpdateId": through_id,
             },
         }),
     )
+}
+
+fn pull_page_limit(body: &Value) -> usize {
+    body.get("maxPageUpdates")
+        .and_then(Value::as_u64)
+        .and_then(|limit| usize::try_from(limit).ok())
+        .map_or(MAX_PULL_PAGE_UPDATES, |limit| {
+            limit.clamp(1, MAX_PULL_PAGE_UPDATES)
+        })
 }
 
 fn corrupt_write_header_signature(update_wire: &mut Value) {

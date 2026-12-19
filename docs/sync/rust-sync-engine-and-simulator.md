@@ -104,7 +104,16 @@ in a deterministic seeded multi-device cluster:
 - **`SimServer` & `FaultSchedule`** (`server_types.rs`, `server_http*.rs`,
   `server_ws.rs`): in-process HTTP, R2 blob, and WebSocket server twin with
   injectable partitions, crashes, clock skew, dropped/reordered WebSocket hints,
-  and dishonest-API faults.
+  and dishonest-API faults. Like the API, its discovery lanes
+  (`server_discovery.rs`) page, resume from a watermark that only their own lane
+  reads, and list a folder again after an upload to a document in it. Its hints
+  go to peers that declared the document's folder or one above it.
+- **`SimRequestLog` & `RequestBudget`** (`request_log.rs`): every request the
+  devices send, and budgets over them: an exact or highest count per route, and
+  a cap on request bytes. A request that the budget does not name fails it.
+  Routes have the names that the app's
+  [`proxiedApiRequestBudget.ts`](../../packages/app/test/helpers/proxiedApiRequestBudget.ts)
+  gives them.
 - **TLA+ safety assertions & Bolero fuzzing** (`invariants.rs`,
   `bolero_tests.rs`, `adversarial_tests.rs`, `adversarial_realtime_tests.rs`,
   `convergence_tests.rs`): `assert_all_invariants` and

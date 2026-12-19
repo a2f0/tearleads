@@ -30,6 +30,9 @@ pub enum SimError {
     /// Simulator configuration or internal consistency failure.
     #[error("sim error: {0}")]
     Internal(String),
+    /// A scenario sent requests outside its [`crate::RequestBudget`].
+    #[error("request budget exceeded: {0}")]
+    RequestBudget(String),
     /// TLA+ safety invariant violation detected on production Rust state.
     #[error("invariant violation [{invariant}]: {detail}")]
     InvariantViolation {

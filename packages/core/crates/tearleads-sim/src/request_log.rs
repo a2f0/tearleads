@@ -1,0 +1,255 @@
+//! Per-request log kept by [`crate::SimServer`], and the request budgets that
+//! scenarios assert against it.
+//!
+//! A budget names every route a scenario may call. A route it does not name
+//! fails the check, so a new request cannot slip in under a total. Route keys
+//! match the ones `packages/app/test/helpers/proxiedApiRequestBudget.ts` uses.
+//! Only request bodies have byte limits: the simulator writes its own
+//! responses, so their size says nothing about the real API.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use tearleads_client::ports::{HttpMethod, HttpRequest};
+
+use crate::error::SimError;
+
+/// How one request ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SimRequestOutcome {
+    /// The server answered with this HTTP status.
+    Answered(u16),
+    /// The network partition swallowed the request. It still counts against a
+    /// budget, because the client did send it.
+    Unreachable,
+}
+
+/// One request a device sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SimRequestRecord {
+    /// Device that sent the request.
+    pub device_id: String,
+    /// Method and normalized path, such as `POST /documents/:documentId/sync`.
+    pub route: String,
+    /// Path with its real IDs and query, without the origin.
+    pub path: String,
+    /// Request body, as sent.
+    pub body: Vec<u8>,
+    /// How the request ended.
+    pub outcome: SimRequestOutcome,
+}
+
+/// Position in a [`SimRequestLog`], taken before the phase a budget covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequestMark(usize);
+
+/// Every request the simulated server has seen, in the order devices sent them.
+#[derive(Debug, Clone, Default)]
+pub struct SimRequestLog {
+    records: Vec<SimRequestRecord>,
+}
+
+impl SimRequestLog {
+    pub(crate) fn record(
+        &mut self,
+        device_id: &str,
+        request: &HttpRequest,
+        path: &str,
+        outcome: SimRequestOutcome,
+    ) {
+        self.records.push(SimRequestRecord {
+            device_id: device_id.to_owned(),
+            route: route_key(request.method, path),
+            path: path.to_owned(),
+            body: request.body.clone(),
+            outcome,
+        });
+    }
+
+    /// Marks the current end of the log.
+    #[must_use]
+    pub fn mark(&self) -> RequestMark {
+        RequestMark(self.records.len())
+    }
+
+    /// Requests `device_id` sent since `mark`.
+    #[must_use]
+    pub fn since(&self, mark: RequestMark, device_id: &str) -> Vec<SimRequestRecord> {
+        self.records
+            .iter()
+            .skip(mark.0)
+            .filter(|record| record.device_id == device_id)
+            .cloned()
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RouteLimit {
+    min: usize,
+    max: usize,
+    max_body_bytes: Option<usize>,
+}
+
+/// The requests a scenario may send, by route.
+#[derive(Debug, Clone, Default)]
+pub struct RequestBudget {
+    routes: BTreeMap<String, RouteLimit>,
+}
+
+impl RequestBudget {
+    /// A budget that allows no request at all.
+    #[must_use]
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// Requires exactly `count` requests to `route`. Prefer this over
+    /// [`Self::at_most`], which also passes when nothing happened.
+    #[must_use]
+    pub fn exactly(self, route: &str, count: usize) -> Self {
+        self.limit(route, count, count)
+    }
+
+    /// Allows up to `count` requests to `route`.
+    #[must_use]
+    pub fn at_most(self, route: &str, count: usize) -> Self {
+        self.limit(route, 0, count)
+    }
+
+    /// Caps the summed request body bytes of a route already in the budget.
+    #[must_use]
+    pub fn body_bytes_at_most(mut self, route: &str, bytes: usize) -> Self {
+        if let Some(limit) = self.routes.get_mut(route) {
+            limit.max_body_bytes = Some(bytes);
+        } else {
+            // A cap on a route nobody allowed is a budget typo. Requiring one
+            // request of a route that allows none makes the check report it.
+            return self.limit(route, 1, 0);
+        }
+        self
+    }
+
+    fn limit(mut self, route: &str, min: usize, max: usize) -> Self {
+        self.routes.insert(
+            route.to_owned(),
+            RouteLimit {
+                min,
+                max,
+                max_body_bytes: None,
+            },
+        );
+        self
+    }
+
+    /// Checks `requests` against this budget.
+    ///
+    /// # Errors
+    /// Returns [`SimError::RequestBudget`] listing every route out of budget,
+    /// followed by the full request volume.
+    pub fn check(&self, label: &str, requests: &[SimRequestRecord]) -> Result<(), SimError> {
+        let mut seen: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        for request in requests {
+            let entry = seen.entry(request.route.as_str()).or_default();
+            entry.0 += 1;
+            entry.1 += request.body.len();
+        }
+        let mut problems = Vec::new();
+        for (route, limit) in &self.routes {
+            let (count, bytes) = seen.get(route.as_str()).copied().unwrap_or_default();
+            if count < limit.min || count > limit.max {
+                problems.push(format!(
+                    "{route}: sent {count}, budget {}..={}",
+                    limit.min, limit.max
+                ));
+            }
+            if let Some(max_bytes) = limit.max_body_bytes
+                && bytes > max_bytes
+            {
+                problems.push(format!(
+                    "{route}: request bodies took {bytes} bytes, budget {max_bytes}"
+                ));
+            }
+        }
+        for (route, (count, _)) in &seen {
+            if !self.routes.contains_key(*route) {
+                problems.push(format!("{route}: sent {count}, not in the budget"));
+            }
+        }
+        if problems.is_empty() {
+            return Ok(());
+        }
+        Err(SimError::RequestBudget(format!(
+            "{label}\n{}\nrequest volume:\n{}",
+            problems.join("\n"),
+            summarize_requests(requests)
+        )))
+    }
+}
+
+/// One line per request in send order, for failure messages and calibration.
+#[must_use]
+pub fn summarize_requests(requests: &[SimRequestRecord]) -> String {
+    let mut out = String::new();
+    for request in requests {
+        let outcome = match request.outcome {
+            SimRequestOutcome::Answered(status) => status.to_string(),
+            SimRequestOutcome::Unreachable => "unreachable".to_owned(),
+        };
+        let _ = writeln!(
+            out,
+            "  {} [{outcome}, {} B] {}",
+            request.route,
+            request.body.len(),
+            request.path
+        );
+    }
+    out
+}
+
+/// Named placeholder for the segment after each path prefix.
+const ID_SEGMENTS: [(&[&str], &str); 10] = [
+    (&["auth", "user-identity"], ":userId"),
+    (&["auth", "device-states"], ":userId"),
+    (&["organizations"], ":organizationId"),
+    (&["organization-memberships"], ":organizationId"),
+    (&["principals", "group"], ":groupId"),
+    (&["principals", "organization"], ":organizationId"),
+    (&["containers"], ":containerId"),
+    (&["documents"], ":documentId"),
+    (&["blobs", "stages", "multipart"], ":stageId"),
+    (&["blobs"], ":blobId"),
+];
+
+/// Path segments that follow one of [`ID_SEGMENTS`] without being an ID.
+const FIXED_SEGMENTS: [&str; 6] = [
+    "parent-lanes",
+    "documents",
+    "writer-projections",
+    "with-metadata-document",
+    "pulls",
+    "stages",
+];
+
+/// Builds the route key of `method` and `path`, replacing IDs by their names.
+pub(crate) fn route_key(method: HttpMethod, path: &str) -> String {
+    let verb = match method {
+        HttpMethod::Get => "GET",
+        HttpMethod::Post => "POST",
+        HttpMethod::Put => "PUT",
+        HttpMethod::Patch => "PATCH",
+        HttpMethod::Delete => "DELETE",
+    };
+    let pathname = path.split('?').next().unwrap_or(path);
+    let mut segments: Vec<&str> = pathname.split('/').filter(|s| !s.is_empty()).collect();
+    for (prefix, name) in ID_SEGMENTS {
+        if segments.starts_with(prefix)
+            && let Some(id) = segments.get_mut(prefix.len())
+            && !FIXED_SEGMENTS.contains(id)
+        {
+            *id = name;
+            break;
+        }
+    }
+    format!("{verb} /{}", segments.join("/"))
+}
