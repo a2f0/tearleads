@@ -146,6 +146,35 @@ fn an_offline_queue_drains_on_reconnect() -> Result<(), SimError> {
     Ok(())
 }
 
+#[test]
+fn an_edit_whose_answer_was_lost_is_stored_once() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0025)?;
+    let note = app.note.clone();
+    let stored = |app: &Fixture| app.world.server().unwrap().documents[&note].updates.len();
+    let before = stored(&app);
+    app.device(PHONE).write_text(&note, "Market\nmilk")?;
+    while stored(&app) == before {
+        assert!(app.device(PHONE).deliver_next()?, "the edit was never sent");
+    }
+    // Losing the network loses the answer, so the phone still owes the edit.
+    app.device(PHONE).go_offline()?;
+    assert_eq!(app.queued_updates(PHONE, &note), 1);
+
+    // The phone encrypts the edit again, so the server refuses it. The phone
+    // then pulls, and finds the edit among the stored updates.
+    let budget = settled_reconnect()
+        .exactly(DOCUMENT_LISTING, 1)
+        .exactly(DOCUMENT_SYNC, 2);
+    app.expect_requests("send it again", &[(PHONE, budget)], |app| {
+        app.device(PHONE).go_online()
+    })?;
+    assert_eq!(app.queued_updates(PHONE, &note), 0);
+    assert_eq!(stored(&app), before + 1);
+    assert_eq!(app.text(LAPTOP, &note), "Market\nmilk");
+    app.expect_healthy(PHONE);
+    Ok(())
+}
+
 /// What finding one changed note by listing costs, on top of the listing.
 fn lists_and_pulls_one_note() -> RequestBudget {
     pulls_one_note()
