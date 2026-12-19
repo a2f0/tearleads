@@ -8,12 +8,10 @@ use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::documents::{
-    DocumentRecord, find_document_by_server_id, get_document_projection,
-    list_document_container_links, replace_document_container_links, unlink_document_container,
+    find_document_by_server_id, get_document_projection, list_document_container_links,
+    replace_document_container_links, unlink_document_container,
     update_document_projection_container, upsert_document,
 };
-use tearleads_client::repos::history::has_queued_history_updates;
-use tearleads_client::repos::verdicts::get_document_sync_progress;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, is_full_rescan_revalidation,
 };
@@ -23,7 +21,6 @@ use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for
 
 use super::SyncError;
 use super::containers::ContainerLanePageStep;
-use super::containers_apply::frontier_covers_through_version;
 use super::containers_types::{
     DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, iso_timestamp_is_strictly_newer,
 };
@@ -36,6 +33,7 @@ use super::executor_doc_adopt_move::{
     finish_document_lane_page_state, has_replayable_placement_intent,
 };
 use super::http::SyncHttpClient;
+use super::listing_reads::owe_listed_document_read;
 
 /// Input state for one container lane in [`step_container_document_lanes_batch`].
 #[derive(Debug, Clone)]
@@ -198,32 +196,6 @@ fn validate_document_lane_entries(
     Ok(())
 }
 
-fn is_discovered_doc_caught_up<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    app_kind: &str,
-    record: &DocumentRecord,
-    item: &ContainerDocumentSummaryWire,
-) -> Result<bool, RepoError> {
-    if record.snapshot_end_version.is_empty() {
-        return Ok(false);
-    }
-    if item.update_count == 0 {
-        return Ok(true);
-    }
-    Ok(
-        get_document_sync_progress(tx, app_kind, &record.local_id)?.is_some_and(|prog| {
-            prog.document_id == item.id
-                && prog
-                    .through_update_count
-                    .is_some_and(|c| c >= item.update_count)
-                && frontier_covers_through_version(
-                    &record.snapshot_end_version,
-                    prog.through_version.as_deref(),
-                )
-        }) && !has_queued_history_updates(tx, app_kind, &record.local_id)?,
-    )
-}
-
 fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,
@@ -357,7 +329,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                         now_iso,
                     )?;
                 }
-                if !is_discovered_doc_caught_up(tx, app_kind, &record, item)? {
+                if owe_listed_document_read(tx, app_kind, &record, item, now_iso)? {
                     page_discovered.push(item.id.clone());
                 }
             }

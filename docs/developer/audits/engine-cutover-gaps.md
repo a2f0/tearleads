@@ -185,23 +185,20 @@ feed the check.
 
 ### 4. An edit listed before a restart is never read
 
+**Fixed**, for folder names too, which had the same gap. The debt is stored with
+the listing's position, asked for again at start, and paid by a completed read
+([`listing_reads.rs`](../../../packages/core/crates/tearleads-engine/src/sync/listing_reads.rs)).
+The simulator's [`app_restart_tests.rs`](../../../packages/core/crates/tearleads-sim/src/app_restart_tests.rs)
+closes the app between a listing and its read. The rest describes `3bc45ccf7`.
+
 A folder listing tells the device that a document changed, and the device then
-reads the document. The listing's position is saved at once, but only memory
-holds the read. If the app closes in between, the next start finds nothing new
-in the listing and concludes that the document is up to date
-(`is_document_covered_by_listing`,
-[`sync_durable_recovery.rs:83`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs)).
+reads the document. The listing's position was saved at once, but only memory
+held the read. If the app closed in between, the next start found nothing new in
+the listing and took the document for up to date.
 
-In the run, the device showed the old text after the restart. Opening the note
-and Retry sent no read. A forced read fetched the new text. Without the restart
-the edit arrived by itself.
-
-The check above also looks in a table for such reads, but nothing wrote to it.
-The user saw an old version, with nothing to say so, until the document changed
-again.
-
-**Fixed** since, by [#4129](https://github.com/a2f0/tearleads/pull/4129): the
-transaction that saves the listing's position also writes down the owed read.
+In the run, the device showed the old text after the restart, with nothing to
+say so, until the document changed again. Opening the note and Retry sent no
+read. A forced read fetched the new text.
 
 ### 5. No catch-up while the live connection is down
 
