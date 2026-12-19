@@ -27,6 +27,7 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -418,6 +419,7 @@ pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
     let root_pin = get_trusted_user_identity_pin(&mut storage, &cfg.api_origin, &cfg.user_id)
         .ok()
         .flatten();
+    let checkpoints = RecipientCheckpoints::load(&mut storage);
     let _ = storage;
 
     let epoch_secrets = decode_key_epoch_secrets(&row.key_epoch_secrets).unwrap_or_default();
@@ -437,13 +439,17 @@ pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
     if let Some((epoch, pk, fp)) = latest_epoch
         && !row.chain_state_hash.is_empty()
     {
-        executor.register_user_target(UserEncryptionTarget {
+        let target = UserEncryptionTarget {
             user_id: cfg.user_id.clone(),
             user_device_state_hash: row.chain_state_hash.clone(),
             user_key_epoch: epoch,
             public_key: pk,
             key_fingerprint: fp,
-        });
+        };
+        // The executor may have read a newer state that this row does not have yet.
+        if checkpoints.is_ok_and(|newest| newest.check_target(&target).is_ok()) {
+            executor.register_user_target(target);
+        }
     }
     let dev_fp = hex_lower(&sha256_bytes(&keys.signing_public_key));
     if let Some(canonical_dev_signer) = device_signer_name(&keys.device_id, &row.chain_state_hash) {

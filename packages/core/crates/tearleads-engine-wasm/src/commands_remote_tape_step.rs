@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
+use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_secrets::{
     RemoteResultMeta, apply_held_citations_delta, encode_step_limit_result,
@@ -258,6 +259,10 @@ impl WasmSyncRuntime {
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
                         )
+                ) || matches!(
+                    input.spec,
+                    RemoteTapeSpec::OrgWorkflow(spec)
+                        if matches!(**spec, OrgWorkflowSpec::ProvisionOrganization { .. })
                 ) {
                     crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
                 }

@@ -15,10 +15,10 @@ use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::KeyingVerificationCode;
 
+use crate::admin_personal_org_rotation_tests::remove_device;
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, RootKeyMaterial, decode_enrollment_keys, enroll_user_device,
 };
-use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
 use crate::auth::enrolled_signer::{EnrolledSigner, enrolled_user_keys, load_enrolled_signer};
 use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
@@ -140,27 +140,8 @@ impl World {
     }
 
     fn remove(&mut self, by: &mut Device, removed: &Device) {
-        let keys = decode_enrollment_keys(&row(by)).unwrap();
-        let _ = self
-            .with_client(|client, root, rng| {
-                remove_user_device(
-                    &mut by.db,
-                    client,
-                    &PureRustBulkCrypto,
-                    rng,
-                    ALICE,
-                    &root.signing_public_key,
-                    &root.recovery_public_key,
-                    DeviceMutationActor::Device {
-                        device_id: &keys.device_id,
-                        signing_secret_key: &keys.signing_secret_key,
-                        encapsulation_secret_key: &keys.encapsulation_secret_key,
-                    },
-                    &removed.id,
-                    NOW_ISO,
-                )
-            })
-            .unwrap();
+        let chain = &mut self.server.chain;
+        let _ = remove_device(&mut by.db, chain, &mut self.rng, &self.root, &removed.id);
     }
 
     /// Moves the device's checkpoint to the server's head, as any other verified

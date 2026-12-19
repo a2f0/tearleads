@@ -9,7 +9,6 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::compare_canonical_strings;
 
 use crate::sync::SyncError;
-use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::http::AdminHttpClient;
@@ -18,7 +17,7 @@ use super::personal_org_rotation_rekey::rotate_one_personal_group;
 use super::personal_org_rotation_remat::recover_pending_rotation_journal;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, ensure_member_targets_resolved,
-    find_group_head_hash, load_group_summary, load_org_and_descriptor,
+    find_group_head_hash, load_group_summary, load_org_and_descriptor, trust_own_devices,
 };
 use super::policy_mutations::PrincipalMemberEnvelope;
 use super::policy_snapshot::parse_snapshot_from_summary;
@@ -257,25 +256,9 @@ where
 {
     let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let mut effects = PersonalOrgRotationEffects::default();
+    let mut trust = trust_own_devices(storage, client, actor, now_iso)?;
     let _ =
         recover_pending_rotation_journal(storage, client, actor, organization_id, &mut effects)?;
-    let mut trust = ResolvedRotationTrust::new();
-    let self_chain = sync_user_device_chain(
-        storage,
-        client.as_sync_client_mut(),
-        SyncUserDeviceChainParams {
-            user_id: actor.user_id,
-            root_signing_public_key: actor.root_signing_public_key,
-            root_recovery_public_key: actor.root_recovery_public_key,
-            starting_chain: None,
-            now_iso,
-        },
-    )?;
-    trust.register_verified_user_chain(
-        actor.user_id,
-        actor.root_signing_public_key,
-        &self_chain,
-    )?;
 
     let (cur_org, cur_desc) = load_org_and_descriptor(
         storage,

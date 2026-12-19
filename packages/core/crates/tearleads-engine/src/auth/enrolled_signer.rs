@@ -5,15 +5,13 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
-use tearleads_client::repos::identity_pins::{
-    get_trusted_user_identity_pin, get_user_device_chain_checkpoint,
-};
+use tearleads_client::repos::identity_pins::get_user_device_chain_checkpoint;
 use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
+use super::device_chain_pins::pinned_root_keys;
 use super::device_enrollment::{
     DeviceEnrollmentOutcome, decode_enrollment_keys, decode_key_epoch_secrets,
 };
@@ -121,19 +119,13 @@ where
 /// reads move the checkpoint past it, and the newer state may have removed this
 /// device, so a row that is not at the checkpoint is not signed with: the chain
 /// is read again, and the row saved.
-fn load_signing_enrollment<S, H, K, C>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
+fn load_signing_enrollment(
+    storage: &mut (impl StoragePort + ?Sized),
+    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
+    crypto: &(impl BulkCryptoPort + ?Sized),
     user_id: &str,
     now_iso: &str,
-) -> Result<UserDeviceEnrollment, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
+) -> Result<UserDeviceEnrollment, SyncError> {
     let api_origin = client.api_origin().to_owned();
     let row = get_user_device_enrollment(storage, &api_origin, user_id)?
         .filter(|row| row.status != DeviceEnrollmentStatus::Pending)
@@ -141,14 +133,7 @@ where
     if row.status == DeviceEnrollmentStatus::Removed {
         return Ok(row);
     }
-    let pin = get_trusted_user_identity_pin(storage, &api_origin, user_id)?
-        .ok_or_else(|| SyncError::protocol("the user has no trusted identity pin"))?;
-    let (Some(root_signing), Some(root_recovery)) = (
-        decode_canonical_base64(&pin.signing_public_key),
-        decode_canonical_base64(&pin.encapsulation_public_key),
-    ) else {
-        return Err(SyncError::crypto("pinned root key is not canonical base64"));
-    };
+    let (root_signing, root_recovery) = pinned_root_keys(storage, &api_origin, user_id)?;
     let checkpoint = get_user_device_chain_checkpoint(
         storage,
         &api_origin,

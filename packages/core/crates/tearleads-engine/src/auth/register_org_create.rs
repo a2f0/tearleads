@@ -7,13 +7,13 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, get_user_device_enrollment,
-};
+use tearleads_client::repos::device_enrollments::UserDeviceEnrollment;
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_client::subsystems::identity::USER_KEY_EPOCH_STALE_ERROR_CODE;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 
+use super::current_enrollment::load_current_enrollment;
 use super::device_enrollment::{decode_enrollment_keys, decode_key_epoch_secrets};
 use super::register::build_founding_organization_bundle;
 use super::register_persist::{OrgBootstrapPersistInput, persist_organization_bootstrap};
@@ -29,6 +29,7 @@ use crate::admin::org_create::{
     submit_organization_creation,
 };
 use crate::sync::document_write::random_uuid_v4;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 
 /// Input parameters for [`provision_organization`].
@@ -79,11 +80,14 @@ pub struct ProvisionedOrganization {
 /// [`submit_organization_creation`], and atomically persists the founding
 /// principal policies, containers, seeded snapshots, and projections into SQLite.
 ///
+/// The key comes from the newest state of the user's device chain that this
+/// device has verified. If the server knows a newer one, the chain is read and
+/// the organization is authored once more.
+///
 /// # Errors
 /// Returns [`SyncError`] if no active device enrollment or trusted self identity
 /// pin is stored, crypto/signing fails, the server refuses the request, or
 /// local SQLite persistence fails.
-#[allow(clippy::too_many_lines)]
 pub fn provision_organization<S, H, K, C, R>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
@@ -98,16 +102,45 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let mut read_again = false;
+    loop {
+        let enrollment = load_current_enrollment(
+            storage,
+            client.as_sync_client_mut(),
+            crypto,
+            input.user_id,
+            read_again,
+            input.now_iso,
+        )?;
+        match provision_with_enrollment(storage, client, crypto, rng, input, &enrollment) {
+            Err(SyncError::HttpStatus { code, .. })
+                if !read_again && code.as_deref() == Some(USER_KEY_EPOCH_STALE_ERROR_CODE) =>
+            {
+                read_again = true;
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+pub(crate) fn provision_with_enrollment<S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    input: &ProvisionOrganizationInput<'_>,
+    enrollment: &UserDeviceEnrollment,
+) -> Result<ProvisionedOrganization, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
     let api_origin = client.as_sync_client().api_origin().to_owned();
-    let enrollment = get_user_device_enrollment(storage, &api_origin, input.user_id)?
-        .filter(|row| row.status == DeviceEnrollmentStatus::Enrolled)
-        .ok_or_else(|| {
-            SyncError::Protocol(
-                "Creating an organization requires an enrolled user device encryption key"
-                    .to_owned(),
-            )
-        })?;
-    let device_keys = decode_enrollment_keys(&enrollment)?;
+    let device_keys = decode_enrollment_keys(enrollment)?;
     let epoch_secrets = decode_key_epoch_secrets(&enrollment.key_epoch_secrets)?;
     let latest_epoch_secret = epoch_secrets.last().ok_or_else(|| {
         SyncError::protocol(
@@ -159,6 +192,7 @@ where
     let bundle = build_founding_organization_bundle(
         crypto,
         rng,
+        &RecipientCheckpoints::load(storage)?,
         &ctx,
         &root_container_id,
         &org_metadata_container_id,
@@ -267,7 +301,7 @@ where
         CreateOrganizationOutcome::StaleUserKeyEpoch => {
             return Err(SyncError::HttpStatus {
                 status: 409,
-                code: Some("user_key_epoch_stale".to_owned()),
+                code: Some(USER_KEY_EPOCH_STALE_ERROR_CODE.to_owned()),
                 message:
                     "User key epoch is stale; refresh device chain before creating organization"
                         .to_owned(),
