@@ -4,6 +4,7 @@
 use crate::app_scenario_fixture::{
     DEVICE_CHAIN, DOCUMENT_LISTING, DOCUMENT_PROJECTION, DOCUMENT_SYNC, FILE_LISTING,
     FOLDER_LISTING, FOLDER_PROJECTION, Fixture, LAPTOP, MEMBERSHIPS, PHONE, RECEIPT, WS_TICKET,
+    refresh_that_finds_one_note,
 };
 use crate::error::SimError;
 use crate::request_log::RequestBudget;
@@ -134,15 +135,12 @@ fn expect_recovered_edits(
         Pace::Acknowledged => edits.len(),
         Pace::Typed => 2,
     };
-    let pulls = |pulls| {
-        RequestBudget::none()
-            .exactly(DOCUMENT_PROJECTION, pulls)
-            .exactly(DOCUMENT_SYNC, pulls)
-            // To check who signed the phone's first edit.
-            .exactly(DEVICE_CHAIN, 1)
-    };
     let heard = match hints {
-        Hints::Delivered => pulls(uploads),
+        Hints::Delivered => RequestBudget::none()
+            .exactly(DOCUMENT_PROJECTION, uploads)
+            .exactly(DOCUMENT_SYNC, uploads)
+            // To check who signed the phone's first edit.
+            .exactly(DEVICE_CHAIN, 1),
         Hints::Lost => RequestBudget::none(),
     };
     let deaf = (hints == Hints::Lost).then(|| LAPTOP.to_owned());
@@ -165,9 +163,7 @@ fn expect_recovered_edits(
     if hints == Hints::Lost {
         assert_eq!(&app.text(LAPTOP, &note), first);
         app.world.server()?.faults.lost_hint_devices.clear();
-        let refresh = pulls(1)
-            .exactly(FOLDER_LISTING, 1)
-            .exactly(DOCUMENT_LISTING, 2);
+        let refresh = refresh_that_finds_one_note().exactly(DEVICE_CHAIN, 1);
         app.expect_requests("refresh the laptop", &[(LAPTOP, refresh)], |app| {
             app.world.refresh(LAPTOP)
         })?;
