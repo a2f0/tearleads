@@ -133,19 +133,39 @@ async function matchCached(request) {
 
 // A page from the release before this one may still ask for its own files, which
 // the server no longer has. Keep the ones this release does not replace, and
-// drop everything older.
+// drop everything older. Only the previous release still has its app shell: a
+// cache kept from an earlier one lost it here, and a failed install stored none.
+// The order of the caches cannot tell, because a rollback reuses an old one.
 async function retireOldCaches() {
   const keys = await caches.keys();
   const oldKeys = keys.filter(
     (key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME,
   );
-  const previousKey = oldKeys.pop();
-  await Promise.all(oldKeys.map((key) => caches.delete(key)));
+  let previousKey;
+  for (const key of oldKeys) {
+    if (await caches.match(APP_SHELL_URL, { cacheName: key })) {
+      previousKey = key;
+    }
+  }
+  await Promise.all(
+    oldKeys
+      .filter((key) => key !== previousKey)
+      .map((key) => caches.delete(key)),
+  );
   if (previousKey === undefined) {
     return;
   }
   const previous = await caches.open(previousKey);
   await Promise.all(PRECACHE_URLS.map((url) => previous.delete(url)));
+}
+
+// The page asks this way after it got a damaged copy, which may be ours.
+async function fetchPastCache(request) {
+  const response = await fetch(request).catch(() => undefined);
+  if (response?.ok) {
+    return response;
+  }
+  return (await matchCached(request)) ?? response ?? Response.error();
 }
 
 self.addEventListener("install", (event) => {
@@ -179,6 +199,11 @@ self.addEventListener("fetch", (event) => {
         matchCached(APP_SHELL_URL).then((cached) => cached ?? Response.error()),
       ),
     );
+    return;
+  }
+
+  if (request.cache === "reload") {
+    event.respondWith(fetchPastCache(request));
     return;
   }
 

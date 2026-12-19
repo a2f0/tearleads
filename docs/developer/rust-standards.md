@@ -151,17 +151,19 @@ restate the table locally with `unsafe_code = "deny"`:
   `pkg/syncGlue.js` and base64-inlined `pkg/inline.js` via
   [emitInlineWasm.ts](../../packages/core/scripts/emitInlineWasm.ts) (with a
   thin `pkg/tearleads_wasm.js` re-export shim for local loaders).
-  `@tearleads/core/wasm` initializes synchronously across browsers, Capacitor,
-  Electrobun, Node, Bun, and the published `@tearleads/client-sdk` package,
-  while Cloudflare Workers alias `@tearleads/core/wasm` to
+  `@tearleads/core/wasm` initializes synchronously across Capacitor,
+  Electrobun, Node, Bun, and the published `@tearleads/client-sdk` package.
+  Cloudflare Workers alias `@tearleads/core/wasm` to
   [worker/core/index.ts](../../packages/api/src/worker/core/index.ts) using a
-  static `.wasm` import. Both transports share `createWasmTransport`, which
-  zeroizes linear memory and re-instantiates the module after a
-  `WebAssembly.RuntimeError` trap. Local API Worker deploys
+  static `.wasm` import, and the production web build to
+  [webCoreTransport.ts](../../packages/app-web/src/page-core/webCoreTransport.ts),
+  which downloads the `.wasm` before the app starts. All transports share
+  `createWasmTransport`, which zeroizes linear memory and re-instantiates the
+  module after a `WebAssembly.RuntimeError` trap. Local API Worker deploys
   ([sentryBuild.sh](../../packages/api/scripts/sentryBuild.sh)) build
   `@tearleads/core` via Turbo before `wrangler deploy --dry-run`, requiring the
-  mise-pinned Rust and `binaryen` toolchain (or a prebuilt
-  `packages/core/pkg` with `TEARLEADS_CORE_USE_PREBUILT_WASM=1`).
+  mise-pinned Rust and `binaryen` toolchain (or a prebuilt `packages/core/pkg`
+  with `TEARLEADS_CORE_USE_PREBUILT_WASM=1`).
 - **Secret isolation and zeroization across FFI**: secret-bearing Protobuf
   fields are annotated with `[(tearleads.core.v1.zeroize) = true]` in `.proto`;
   [`build_zeroize.rs`](../../packages/core/crates/tearleads-proto/build_zeroize.rs)

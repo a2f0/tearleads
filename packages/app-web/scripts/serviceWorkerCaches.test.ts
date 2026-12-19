@@ -44,6 +44,7 @@ interface WorkerEvent {
 function startWorker(
   stored: Map<string, Files>,
   precacheUrls: readonly string[],
+  network: () => Promise<Response> = async () => new Response("network"),
 ) {
   const listeners = new Map<string, (event: WorkerEvent) => void>();
   const self = {
@@ -59,7 +60,7 @@ function startWorker(
   new Function("self", "caches", "fetch", source)(
     self,
     fakeCaches(stored),
-    async () => new Response("network"),
+    network,
   );
   return {
     activate: async () => {
@@ -71,10 +72,10 @@ function startWorker(
       });
       await done;
     },
-    get: async (path: string) => {
+    get: async (path: string, init?: RequestInit) => {
       let response: Promise<Response> | undefined;
       listeners.get("fetch")?.({
-        request: new Request(`https://app.test${path}`),
+        request: new Request(`https://app.test${path}`, init),
         respondWith: (pending) => {
           response = pending;
         },
@@ -136,4 +137,41 @@ test("a file both releases name comes from the current one", async () => {
   const worker = startWorker(storedReleases(), NEW_URLS);
   expect(await worker.get("/engine-worker.js")).toBe("new engine");
   expect(await worker.get("/tearleads-core-new.wasm")).toBe("new core");
+});
+
+test("the release before a rollback target is recognized by its app shell", async () => {
+  // Releases "previous", "oldest", "previous" again, then "new". The rollback
+  // reused the first cache, so "oldest" is the later one by age alone.
+  const releases = storedReleases();
+  const stored = new Map<string, Files>();
+  for (const key of ["previous", "oldest", "failed", "new"]) {
+    const name = `tearleads-app-web-${key}`;
+    stored.set(name, releases.get(name) ?? new Map());
+  }
+  await startWorker(stored, NEW_URLS).activate();
+  expect([...stored.keys()]).toEqual([
+    "tearleads-app-web-previous",
+    "tearleads-app-web-new",
+  ]);
+});
+
+test("a retry gets past a damaged copy, and back to it without a server", async () => {
+  const retry = { cache: "reload" } as const;
+  const core = "/tearleads-core-new.wasm";
+  const online = startWorker(storedReleases(), NEW_URLS);
+  expect(await online.get(core)).toBe("new core");
+  expect(await online.get(core, retry)).toBe("network");
+
+  const offline = startWorker(storedReleases(), NEW_URLS, async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  expect(await offline.get(core, retry)).toBe("new core");
+  const gone = startWorker(
+    storedReleases(),
+    NEW_URLS,
+    async () => new Response("missing", { status: 404 }),
+  );
+  expect(await gone.get("/tearleads-core-previous.wasm", retry)).toBe(
+    "previous core",
+  );
 });

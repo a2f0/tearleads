@@ -28,7 +28,8 @@ until the Rust code changes. The development servers keep the inline copy.
   imports the core waits there until the file is ready.
 - A failed download is tried three more times. After that the page shows an
   error with a button that reloads. A slow download says so after a second, and
-  offers the button after 15 seconds.
+  offers the button after 15 seconds. Sentry does not see this failure, because
+  it starts with the app.
 - The service worker stores the file for offline use. It also keeps the files
   that only the release before had, so a page opened before a deploy still finds
   its own.
