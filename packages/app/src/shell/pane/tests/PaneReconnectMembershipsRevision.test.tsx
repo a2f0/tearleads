@@ -1,6 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import { waitFor } from "@testing-library/react";
 import invariant from "invariant";
+import { getExplorerSidebarItem } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
 import {
   listProxiedApiRequests,
@@ -8,6 +10,10 @@ import {
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { ensureTestApiApp } from "../../../../test/helpers/msw/testApiApp";
+import {
+  expectOnlyLocalReads,
+  storePeerFolder,
+} from "../../../../test/helpers/openExplorerReads";
 import {
   expectLifecycleNotes,
   expectLifecycleReads,
@@ -109,6 +115,39 @@ async function measureUnchangedReconnect(
   await expectNoLateLifecycleRequests();
 }
 
+/**
+ * What an open, connected Explorer sends when sync stores a peer's folder:
+ * nothing. The simulator budgets how the engine finds the folder.
+ */
+async function expectPeerFolderCostsNoRequest(
+  pane: HTMLElement,
+  engineClient: EngineClient,
+  organizationId: string,
+): Promise<void> {
+  const { state } = await engineClient.refreshSlice("explorer");
+  const parentId = state?.containers.find(
+    ({ displayName }) => displayName === "Canary A",
+  )?.parentId;
+  invariant(parentId, "Expected Canary A under the root");
+  const start = listProxiedApiRequests().length;
+  using dispatch = spyOn(engineClient, "dispatch");
+  const displayName = "Created by a peer";
+  await storePeerFolder(engineClient, {
+    displayName,
+    organizationId,
+    parentId,
+  });
+  await waitFor(() =>
+    expect(getExplorerSidebarItem(pane, displayName)).toBeTruthy(),
+  );
+  await expectOnlyLocalReads(dispatch, ["upsertContainer"]);
+  expect(
+    listProxiedApiRequests()
+      .slice(start)
+      .map((request) => requestPath(request.url)),
+  ).toEqual([]);
+}
+
 /** One disconnect and acknowledged reconnect; returns the list reads it made. */
 async function reconnect(
   pane: HTMLElement,
@@ -155,7 +194,7 @@ async function pauseOnAnotherDevice(
   expect(response.status).toBe(200);
 }
 
-test("a settled pane reconnects with three requests, and reads the membership list only when it changed while disconnected", async () => {
+test("a settled pane reconnects with three requests, reads the membership list only when it changed, and nothing for a peer's folder", async () => {
   useTestApiAppHandlers();
   const fixture = renderLifecyclePane();
   await seedLifecycleTree(fixture.pane);
@@ -218,6 +257,11 @@ test("a settled pane reconnects with three requests, and reads the membership li
   });
 
   await expectLifecycleNotes(fixture.pane);
+  await expectPeerFolderCostsNoRequest(
+    fixture.pane,
+    engineClient,
+    organizationId,
+  );
   await unmountLifecyclePane(fixture);
   await expectNoLateLifecycleRequests();
 }, 120_000);

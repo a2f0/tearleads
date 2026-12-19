@@ -120,8 +120,9 @@ simulator](./rust-sync-engine-and-simulator.md#the-apps-runtime-on-the-simulator
 [`app_scenario_tests.rs`](../../packages/core/crates/tearleads-sim/src/app_scenario_tests.rs)):
 two devices of one user on the app's engine, without its views, start with one
 folder of two notes on a simulated server. An open Explorer adds nothing to that
-budget: when its data changes, it asks the engine for local reads alone
-([`PaneExplorerLiveChanges.test.tsx`](../../packages/app/src/shell/pane/tests/PaneExplorerLiveChanges.test.tsx)).
+budget: when a peer's folder appears in a connected pane, the app asks the
+engine for local reads alone
+([`PaneReconnectMembershipsRevision.test.tsx`](../../packages/app/src/shell/pane/tests/PaneReconnectMembershipsRevision.test.tsx)).
 
 The restart closes the SQLite connection, terminates its worker and disposes
 the SDK before mounting another instance with the persisted identity/session
