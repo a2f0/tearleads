@@ -147,6 +147,9 @@ fn an_edit_after_the_release_does_not_send_what_another_device_wrote() -> TestRe
         LOCAL_ID
     )?);
     let birth = list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, LOCAL_ID)?.remove(0);
+    let HistoryUpdateState::QueuedLocal { ref update_id, .. } = birth.state else {
+        return Err("not a queued edit".into());
+    };
     let elsewhere = create_document_with_peer_id(222)?;
     let sent = decode_base64(&birth.update_data)?;
     import_updates(&elsewhere, &[sent.as_slice()])?;
@@ -158,7 +161,7 @@ fn an_edit_after_the_release_does_not_send_what_another_device_wrote() -> TestRe
         &mut conn,
         DOCUMENTS_APP_KIND,
         LOCAL_ID,
-        &birth.id
+        update_id
     )?);
     append_history_updates(
         &mut conn,
