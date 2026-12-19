@@ -204,7 +204,9 @@ each folder adds about 135 bytes to it. The root lane's second listing, for
 membership, takes one of the 32, so a tree of 31 folders or more needs a second
 request. The first restart after a local edit is served the edited note's
 folder, whose documents are then listed: one more request than a settled
-restart. The note is not synced and its head is not read, because the device's
+restart
+([`app_scenario_tests.rs`](../../packages/core/crates/tearleads-sim/src/app_scenario_tests.rs)).
+The note is not synced and its head is not read, because the device's
 own accepted update is behind its cursor. A root refresh that arrives while the
 crawl's answer is on its way costs one more tree request, and no document
 listing.

@@ -105,10 +105,10 @@ async function clickInExplorer(pane: HTMLElement, role: string, name: string) {
 }
 
 /**
- * What Explorer's Refresh and Rebuild send when nothing changed. The engine's
- * share is exact in the simulator's `app_refresh_tests.rs`, and what the app
- * asks it for in `engineDeviceFirst.sweeps.test.ts`; this is one click of each
- * through both, over the real API.
+ * What Explorer's Refresh and Rebuild send when nothing changed: one click of
+ * each, over the real API. `engineDeviceFirst.sweeps.test.ts` pins what the app
+ * asks the engine for. The simulator's `app_refresh_tests.rs` pins what the
+ * engine sends for a Refresh; only this test pins what it sends for a Rebuild.
  */
 async function measureRefreshes(pane: HTMLElement, engine: EngineClient) {
   const measureClick = async (
