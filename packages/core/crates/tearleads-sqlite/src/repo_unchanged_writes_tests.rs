@@ -31,11 +31,14 @@ fn rows_written(
     write: impl FnOnce(&mut NativeSqliteConnection),
 ) -> i64 {
     let total = |conn: &mut NativeSqliteConnection| {
-        let result = query(conn, "SELECT total_changes() AS n");
-        let Some(SqlValue::Integer(n)) = result.rows[0].columns.get("n") else {
-            panic!("total_changes() is an integer");
-        };
-        *n
+        match query(conn, "SELECT total_changes() AS n").rows[0]
+            .columns
+            .get("n")
+        {
+            Some(SqlValue::Integer(n)) => Some(*n),
+            _ => None,
+        }
+        .unwrap()
     };
     let before = total(conn);
     write(conn);

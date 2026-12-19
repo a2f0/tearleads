@@ -191,7 +191,7 @@ impl Reader {
             .map(|row| {
                 row.columns
                     .iter()
-                    .map(|(name, value)| ((*name).to_string(), value.clone()))
+                    .map(|(name, value)| (name.clone(), value.clone()))
                     .collect()
             })
             .collect()
