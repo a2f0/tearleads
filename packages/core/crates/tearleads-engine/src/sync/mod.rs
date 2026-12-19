@@ -131,6 +131,8 @@ pub mod http;
 pub mod http_preparation;
 mod http_session;
 mod listing_reads;
+#[cfg(test)]
+mod listing_reads_tests;
 /// Cryptographically verified local-only root and system container reconciliation.
 pub mod local_root_reconcile;
 mod local_root_reconcile_fold;

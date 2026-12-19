@@ -9,7 +9,7 @@ use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_reconcile::{
-    ContainerMetadataRevalidation, list_container_metadata_revalidations,
+    ContainerMetadataRevalidation, find_container_metadata_revalidation,
     request_container_metadata_revalidation, settle_container_metadata_revalidation,
 };
 use tearleads_client::repos::document_discovery::{
@@ -139,9 +139,7 @@ pub(super) fn settle_listed_document_read<S: StoragePort + ?Sized>(
         return Ok(());
     };
     if app_kind == CONTAINER_METADATA_APP_KIND {
-        if let Some(owed) = list_container_metadata_revalidations(storage)?
-            .into_iter()
-            .find(|owed| owed.document_id == document_id)
+        if let Some(owed) = find_container_metadata_revalidation(storage, document_id)?
             && has_read_updates(
                 storage,
                 app_kind,

@@ -445,6 +445,20 @@ pub fn forget_unheld_container_metadata_revalidations<S: StoragePort + ?Sized>(
     Ok(res.rows_affected)
 }
 
+/// Reads the pending revalidation of one metadata document, if any.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn find_container_metadata_revalidation<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document_id: &str,
+) -> Result<Option<ContainerMetadataRevalidation>, RepoError> {
+    let sql = r#"SELECT document_id, advertised_update_count, revision, requested_at
+                 FROM "container_metadata_revalidations" WHERE document_id = ?1"#;
+    let res = exec_sql(storage, sql, vec![SqlValue::Text(document_id.to_owned())])?;
+    res.rows.first().map(parse_meta_reval).transpose()
+}
+
 /// Lists all pending `container_metadata_revalidations`, ordered by `document_id ASC`.
 ///
 /// # Errors

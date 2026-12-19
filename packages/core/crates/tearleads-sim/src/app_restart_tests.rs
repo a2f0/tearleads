@@ -119,42 +119,47 @@ fn a_root_refresh_during_the_first_crawl_lists_no_documents() -> Result<(), SimE
     Ok(())
 }
 
-/// Ends a launch of the phone after it applied a listing and before the read
-/// that the listing calls for was answered. The next launch is not told of the
-/// change again and has to read it all the same, once.
-fn expect_read_after_restart(app: &mut Fixture, projection: &str) -> Result<(), SimError> {
+/// Runs `change` while the phone is closed, and ends the phone's next launch
+/// after it applied the listing and before the read that the listing calls for
+/// was answered. The launch after that is not told of the change again and has
+/// to read it all the same, once.
+fn read_after_restart(
+    seed: u64,
+    projection: &str,
+    change: impl FnOnce(&mut Fixture) -> Result<(), SimError>,
+) -> Result<Fixture, SimError> {
+    let mut app = Fixture::settled(seed)?;
+    app.device(PHONE).close();
+    change(&mut app)?;
+    app.world.settle()?;
     app.device(PHONE).open()?;
     app.device(PHONE).start_sync()?;
     app.world.deliver_until_sent(PHONE, projection)?;
     let owed_read = and_reads_one(settled_restart(), projection).exactly(DEVICE_CHAIN, 1);
-    app.expect_phone_restart("restart with an owed read", owed_read, |_| Ok(()))
+    app.expect_phone_restart("restart with an owed read", owed_read, |_| Ok(()))?;
+    app.expect_phone_restart("restart after the read", settled_restart(), |_| Ok(()))?;
+    app.expect_healthy(PHONE);
+    Ok(app)
 }
 
 #[test]
 fn an_edit_listed_before_a_restart_is_read_after_it() -> Result<(), SimError> {
-    let mut app = Fixture::settled(0xA991_0066)?;
+    let mut app = read_after_restart(0xA991_0066, DOCUMENT_PROJECTION, |app| {
+        let note = app.note.clone();
+        app.device(LAPTOP).write_text(&note, "Market\nmilk")
+    })?;
     let note = app.note.clone();
-    app.device(PHONE).close();
-    app.device(LAPTOP).write_text(&note, "Market\nmilk")?;
-    app.world.settle()?;
-    expect_read_after_restart(&mut app, DOCUMENT_PROJECTION)?;
     assert_eq!(app.titles(PHONE), ["Books", "Market"]);
     assert_eq!(app.text(PHONE, &note), "Market\nmilk");
-    app.expect_phone_restart("restart after the read", settled_restart(), |_| Ok(()))?;
-    app.expect_healthy(PHONE);
     Ok(())
 }
 
 #[test]
 fn a_folder_name_listed_before_a_restart_is_read_after_it() -> Result<(), SimError> {
-    let mut app = Fixture::settled(0xA991_0067)?;
-    let folder = app.folder.clone();
-    app.device(PHONE).close();
-    app.device(LAPTOP).rename_folder(&folder, "Projects")?;
-    app.world.settle()?;
-    expect_read_after_restart(&mut app, FOLDER_PROJECTION)?;
+    let mut app = read_after_restart(0xA991_0067, FOLDER_PROJECTION, |app| {
+        let folder = app.folder.clone();
+        app.device(LAPTOP).rename_folder(&folder, "Projects")
+    })?;
     assert_eq!(app.folder_names(PHONE), ["Home", "Projects"]);
-    app.expect_phone_restart("restart after the read", settled_restart(), |_| Ok(()))?;
-    app.expect_healthy(PHONE);
     Ok(())
 }
