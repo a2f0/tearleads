@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { serializeKeyingCanonicalJson } from "@tearleads/crypto";
 import type {
   PrincipalPolicyBundleResponse,
   PrincipalPolicyPageResponse,
@@ -9,12 +8,8 @@ import { createPrincipalPolicyBundleResponse } from "../test/helpers/apiClientTe
 import {
   continuesPolicyHistory,
   matchesHistoryHead,
-  principalPolicyPageCurrent,
   projectionHistoryPageWithCurrent,
-  readPrincipalPolicyResume,
   readProjectionHistoryStart,
-  validPrincipalPolicyPage,
-  validPrincipalPolicyResume,
   validProjectionHistoryPage,
 } from "./policyHistoryPageChecks";
 
@@ -143,102 +138,6 @@ describe("continuesPolicyHistory", () => {
       ],
     } as PrincipalPolicyPageResponse;
     expect(continuesPolicyHistory(reaching, head(bundle), 0)).toBe(false);
-  });
-});
-
-describe("validPrincipalPolicyPage", () => {
-  const bundle = bundleAt(3);
-  const page = pageOf(bundle, 0, 2);
-  const expected = {
-    principalType: "group" as const,
-    principalId: "group-1",
-    stateHash: undefined,
-    afterVersion: 0,
-  };
-
-  test("accepts the requested principal's continuing page", () => {
-    expect(validPrincipalPolicyPage(page, expected)).toBe(true);
-    expect(
-      validPrincipalPolicyPage(page, { ...expected, stateHash: HEAD_HASH }),
-    ).toBe(true);
-  });
-
-  test("refuses another principal or another head", () => {
-    expect(
-      validPrincipalPolicyPage(page, {
-        ...expected,
-        principalType: "organization",
-      }),
-    ).toBe(false);
-    expect(
-      validPrincipalPolicyPage(page, { ...expected, principalId: "group-2" }),
-    ).toBe(false);
-    expect(
-      validPrincipalPolicyPage(page, {
-        ...expected,
-        stateHash: "b".repeat(64),
-      }),
-    ).toBe(false);
-  });
-});
-
-describe("principal policy resume", () => {
-  const bundle = bundleAt(5);
-  const resume = {
-    current: principalPolicyPageCurrent(pageOf(bundle, 0, 4)),
-    afterVersion: 2,
-  };
-
-  test("a resume names an earlier version of the requested head", () => {
-    expect(
-      validPrincipalPolicyResume("group", "group-1", resume, undefined),
-    ).toBe(true);
-    expect(
-      validPrincipalPolicyResume("group", "group-1", resume, HEAD_HASH),
-    ).toBe(true);
-    for (const afterVersion of [-1, 5, 6, 1.5, Number.NaN])
-      expect(
-        validPrincipalPolicyResume(
-          "group",
-          "group-1",
-          { ...resume, afterVersion },
-          undefined,
-        ),
-      ).toBe(false);
-    expect(
-      validPrincipalPolicyResume("organization", "group-1", resume, undefined),
-    ).toBe(false);
-    expect(
-      validPrincipalPolicyResume("group", "group-2", resume, undefined),
-    ).toBe(false);
-    expect(
-      validPrincipalPolicyResume("group", "group-1", resume, "b".repeat(64)),
-    ).toBe(false);
-  });
-
-  test("reading a resume owns a copy and pins its canonical bytes", () => {
-    const input = structuredClone(resume);
-    const read = readPrincipalPolicyResume(input);
-    expect(read).toEqual({
-      current: resume.current,
-      afterVersion: 2,
-      bytes: serializeKeyingCanonicalJson(resume.current),
-    });
-    input.current.currentState.version = 99;
-    expect(read?.current.currentState.version).toBe(5);
-  });
-
-  test("an absent or malformed resume reads as none", () => {
-    expect(readPrincipalPolicyResume(undefined)).toBeUndefined();
-    expect(
-      readPrincipalPolicyResume({
-        ...resume,
-        current: { ...resume.current, currentState: null },
-      } as never),
-    ).toBeUndefined();
-    expect(
-      readPrincipalPolicyResume({ ...resume, afterVersion: -1 }),
-    ).toBeUndefined();
   });
 });
 

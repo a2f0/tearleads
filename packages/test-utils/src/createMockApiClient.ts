@@ -26,8 +26,6 @@ export function createMockApiClient(
   const apiClient = new ApiClient("http://api.test");
 
   Object.assign(apiClient, {
-    authenticate: async () => null,
-    authenticateWithChallenge: async () => null,
     bindBlobAttachment: async () => null,
     createContainerWithMetadataDocument: async () => null,
     createDocument: async () => null,
@@ -35,7 +33,6 @@ export function createMockApiClient(
     detachBlobAttachment: async () => null,
     getBlobBytes: async () => null,
     getContainerWriterProjection: async () => null,
-    getCurrentPrincipalPolicy: async () => null,
     getDocumentDekLog: async () => null,
     getDocumentWriterProjection: async () => null,
     getUserIdentity: async () => null,
@@ -80,29 +77,6 @@ export function createMockApiClient(
     unlinkDocument: async () => null,
     ...overrides,
   } satisfies Partial<PublicApiClient>);
-
-  // Discovery reads the mocked page reader's first page, unconditionally. Left
-  // as the real client's, a test that mocks only `getPrincipalPolicyPages`
-  // would send a real conditional request instead.
-  if (!overrides.getPrincipalPolicyDiscovery) {
-    apiClient.getPrincipalPolicyDiscovery = async (
-      principalType,
-      principalId,
-      { ifHead: _ifHead, ...options } = {},
-    ) => {
-      for await (const result of apiClient.getPrincipalPolicyPages(
-        principalType,
-        principalId,
-        options,
-      ))
-        return result;
-      return mockRequestFailure({
-        message: "Mock principal policy discovery unavailable",
-        method: "GET",
-        path: `/principals/${principalType}/${principalId}/policy`,
-      });
-    };
-  }
 
   // Container create retries use the RequestResult APIs so stale-policy
   // failures can carry verified repair bundles instead of being reported early.

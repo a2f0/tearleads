@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DocumentValueKind } from "@tearleads/core";
 import {
-  extractContactProjectionWithRust,
   extractDocumentCalendarWithRust,
   extractDocumentSearchWithRust,
   projectDocumentWithRust,
@@ -178,26 +177,6 @@ describe("rustDocumentProjector", () => {
         title: "Plain note",
       }),
     ).toEqual({ items: [] });
-
-    expect(
-      extractContactProjectionWithRust({
-        birthday: "1992-05-01",
-        encapsulationPublicKey: "   ",
-        firstName: "Ada",
-        isSelf: "true",
-        lastName: "Lovelace",
-        nickname: "Countess",
-        userId: " user-42 ",
-      }),
-    ).toEqual({
-      birthday: "1992-05-01",
-      encapsulationPublicKey: null,
-      firstName: "Ada",
-      isSelf: true,
-      lastName: "Lovelace",
-      nickname: "Countess",
-      userId: "user-42",
-    });
   });
 
   test("readStringFieldValues matches Rust projected string fields without invoking WASM", () => {

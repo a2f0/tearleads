@@ -163,10 +163,9 @@ missing prerequisites before retrying; login requires the signing key.
 
 A platform operator can suspend an account. Its login, including the automatic
 renewal of an expired session, then rejects with an error named
-[`AccountSuspendedError`](../../../packages/api-client/src/accountSuspension.ts)
-and clears the session, so the expired session's requests stop renewing.
-Retrying cannot succeed until the suspension is lifted; name the reason instead
-of reporting a generic failure.
+`AccountSuspendedError` and clears the session, so the expired session's
+requests stop renewing. Retrying cannot succeed until the suspension is lifted;
+name the reason instead of reporting a generic failure.
 
 An identity can turn on two-factor authentication through `tearleads.twoFactor`
 (`status`, `beginSetup`, `enable`, `disable`, `regenerateRecoveryCodes`; a

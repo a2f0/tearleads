@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
+import { getRustSyncClient } from "../shared/rustClient";
 import {
   classifySyncRefusalCode,
-  classifySyncSubmitRefusal,
   compareSyncAttentionCategories,
   isSyncRefusalCode,
   parseSyncRefusalCode,
-  pickPrimarySyncRefusalCode,
   SYNC_ATTENTION_CATEGORIES,
   SYNC_REFUSAL_CODES,
 } from "./syncAttention";
@@ -24,6 +23,20 @@ test("every sync refusal code maps to a valid attention category", () => {
   expect(parseSyncRefusalCode(null)).toBeNull();
   expect(parseSyncRefusalCode("")).toBeNull();
 });
+
+/** The engine's own refusal classifier, through the same core call. */
+function classifySyncSubmitRefusal(failure: {
+  readonly code?: string;
+  readonly message: string;
+  readonly status: number | null;
+}): string {
+  return getRustSyncClient().classifySyncSubmitRefusal({
+    code: failure.code ?? "",
+    hasStatus: failure.status !== null,
+    message: failure.message,
+    status: failure.status ?? 0,
+  }).refusalCode;
+}
 
 test("classifies HTTP and workflow refusals into exact typed codes", () => {
   expect(
@@ -118,7 +131,7 @@ test("classifies HTTP and workflow refusals into exact typed codes", () => {
   ).toBe("rekey_attempts_exhausted");
 });
 
-test("ranks attention categories by severity when picking a primary code", () => {
+test("ranks attention categories by severity", () => {
   expect(
     compareSyncAttentionCategories("sync-problem", "access-lost"),
   ).toBeLessThan(0);
@@ -128,17 +141,4 @@ test("ranks attention categories by severity when picking a primary code", () =>
   expect(
     compareSyncAttentionCategories("limit-exceeded", "waiting"),
   ).toBeLessThan(0);
-  expect(
-    pickPrimarySyncRefusalCode(["awaiting_parent_listing", "path_too_deep"]),
-  ).toBe("path_too_deep");
-  expect(
-    pickPrimarySyncRefusalCode(["path_too_deep", "write_access_denied"]),
-  ).toBe("write_access_denied");
-  expect(
-    pickPrimarySyncRefusalCode([
-      "write_access_denied",
-      "rekey_attempts_exhausted",
-    ]),
-  ).toBe("rekey_attempts_exhausted");
-  expect(pickPrimarySyncRefusalCode([null, undefined])).toBeNull();
 });

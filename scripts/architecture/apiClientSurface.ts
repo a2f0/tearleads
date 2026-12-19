@@ -19,7 +19,6 @@ export const apiClientRootExports: readonly string[] = [
   // The client.
   "ApiClient",
   // Request results and failures.
-  "AccountSuspendedError",
   "ApiNetworkError",
   "ApiNetworkFailureClass",
   "ApiNetworkFailureDetails",
@@ -34,11 +33,6 @@ export const apiClientRootExports: readonly string[] = [
   "BlobDownloadOptions",
   "HttpMethod",
   "ListDocumentEditAttributionRangesOptions",
-  "LoginSecondFactor",
-  "PrincipalPolicyDiscoveryOptions",
-  "PrincipalPolicyHeldHead",
-  "PrincipalPolicyPageReadOptions",
-  "PrincipalPolicyPageResume",
   "ProjectionPolicyHistoryReadOptions",
   "RequestResultOptions",
   "UploadMultipartBlobPartBytesRequest",

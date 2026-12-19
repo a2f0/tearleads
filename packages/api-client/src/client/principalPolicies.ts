@@ -5,14 +5,13 @@ import type {
   OrganizationPolicyHistoryResponse,
 } from "@tearleads/validators/response";
 import { getOrganizationPolicyHistoryResult as organizationHistory } from "../organizationPolicyHistory";
-import type { PrincipalPolicyPageReadOptions } from "../principalPolicyPages";
 import { PrincipalPolicyRequests } from "../principalPolicyRequests";
 import { bindPrototypeMethods } from "../requestInternals";
 import type { RequestResult, RequestResultOptions } from "../types";
 import { type ApiClientContext, dataOrNull } from "./apiClientContext";
 import type { ApiClientSelf } from "./apiClientSelf";
 
-/** Signed principal policies: pages, heads, writes, and group lifecycles. */
+/** Signed principal policies: history pages, writes, and group lifecycles. */
 export class PrincipalPolicyArea {
   private readonly policies: PrincipalPolicyRequests;
 
@@ -28,24 +27,8 @@ export class PrincipalPolicyArea {
     bindPrototypeMethods(this, PrincipalPolicyArea.prototype);
     this.policies = new PrincipalPolicyRequests(
       context.runtime,
-      context.principalPolicyRequestsByKey,
       context.clearWriterProjectionCaches,
     );
-  }
-
-  getPrincipalPolicyPages(
-    principalType: "group" | "organization",
-    principalId: string,
-    options: PrincipalPolicyPageReadOptions = {},
-  ) {
-    return this.policies.pages(principalType, principalId, options);
-  }
-
-  /** Unpinned discovery; `ifHead` asks for a bare head when it is still live. */
-  getPrincipalPolicyDiscovery(
-    ...args: Parameters<PrincipalPolicyRequests["discover"]>
-  ) {
-    return this.policies.discover(...args);
   }
 
   /** One named state's member envelopes, as the request result. */
@@ -61,12 +44,6 @@ export class PrincipalPolicyArea {
     ...args: Parameters<PrincipalPolicyRequests["publicPages"]>
   ) {
     return this.policies.publicPages(...args);
-  }
-
-  getCurrentPrincipalPolicy(
-    ...args: Parameters<PrincipalPolicyRequests["get"]>
-  ) {
-    return this.policies.get(...args);
   }
 
   commitOrganizationGroupPolicy(

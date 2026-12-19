@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import { generateSigningKeyPair } from "@tearleads/crypto";
 import { HttpResponse, http } from "msw";
 import {
   apiBaseUrl,
@@ -7,7 +6,6 @@ import {
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
 import { ApiClient } from "./ApiClient";
-import { AccountSuspendedError } from "./accountSuspension";
 
 const userId = "11111111-1111-4111-8111-111111111111";
 const identity = {
@@ -46,46 +44,4 @@ testApiClient("root suspension transport places and lifts", async () => {
     ok: true,
   });
   expect(methods).toEqual(["PUT", "DELETE"]);
-});
-
-function serveVerifyFailure(status: number, body: Record<string, unknown>) {
-  let verifies = 0;
-  server.use(
-    http.post(`${apiBaseUrl}/auth/challenge`, () =>
-      HttpResponse.json({ challenge: "a".repeat(64) }),
-    ),
-    http.post(`${apiBaseUrl}/auth/verify`, () => {
-      verifies += 1;
-      return HttpResponse.json(body, { status });
-    }),
-  );
-  return () => verifies;
-}
-
-testApiClient("a suspended sign-in is a typed terminal failure", async () => {
-  const verifies = serveVerifyFailure(403, {
-    authenticated: false,
-    code: "account_suspended",
-    error: "Account suspended",
-  });
-  const client = new ApiClient(apiBaseUrl);
-  const { signingPrivateKey } = generateSigningKeyPair(new Uint8Array(32));
-
-  await expect(
-    client.authenticate("b".repeat(64), signingPrivateKey),
-  ).rejects.toBeInstanceOf(AccountSuspendedError);
-  expect(verifies()).toBe(1);
-});
-
-testApiClient("an ordinary refused sign-in still resolves null", async () => {
-  serveVerifyFailure(401, {
-    authenticated: false,
-    error: "Invalid signature",
-  });
-  const client = new ApiClient(apiBaseUrl);
-  const { signingPrivateKey } = generateSigningKeyPair(new Uint8Array(32));
-
-  await expect(
-    client.authenticate("b".repeat(64), signingPrivateKey),
-  ).resolves.toBeNull();
 });

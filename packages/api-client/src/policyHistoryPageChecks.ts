@@ -1,26 +1,16 @@
-import { serializeKeyingCanonicalJson } from "@tearleads/crypto";
 import {
-  isPrincipalPolicyPageResponse,
   isPrincipalStateResponse,
   type PrincipalPolicyHistorySourceResponse,
   PrincipalPolicyHistorySourceResponseSchema,
-  type PrincipalPolicyPageCurrent,
-  type PrincipalPolicyPageResponse,
   type PrincipalPolicySnapshotPage,
   type PrincipalPolicySnapshotPageResponse,
   type PrincipalStateResponse,
 } from "@tearleads/validators/response";
 
-// Pure consistency checks for the two policy history pagers: whether a page
-// continues the cursor chain toward its head, and whether a saved or held
-// position may start one. They decide only what the transport accepts as the
+// Pure consistency checks for the policy history pager: whether a page
+// continues the cursor chain toward its head, and whether a held position may
+// start one. They decide only what the transport accepts as the
 // next page; the caller still authenticates every page's contents.
-
-/** A saved transport position: the pinned current artifacts and a cursor. */
-interface SavedPrincipalPolicyPosition {
-  readonly current: PrincipalPolicyPageCurrent;
-  readonly afterVersion: number;
-}
 
 interface PolicyHistoryHead {
   readonly principalType: string;
@@ -61,87 +51,6 @@ export function continuesPolicyHistory(
       : through > afterVersion &&
         through < head.version - 1 &&
         page.historyPage.nextAfterVersion === through)
-  );
-}
-
-/** A policy page's pinned current artifacts. */
-export function principalPolicyPageCurrent(
-  page: PrincipalPolicyPageResponse,
-): PrincipalPolicyPageCurrent {
-  return {
-    currentState: page.currentState,
-    currentPayload: page.currentPayload,
-    currentProjection: page.currentProjection,
-    currentGrants: page.currentGrants,
-    currentMemberEnvelopes: page.currentMemberEnvelopes,
-  };
-}
-
-/** Whether a saved position names an earlier version of the requested head. */
-export function validPrincipalPolicyResume(
-  principalType: "group" | "organization",
-  principalId: string,
-  resume: SavedPrincipalPolicyPosition,
-  stateHash: string | undefined,
-): boolean {
-  const state = resume.current.currentState;
-  return (
-    Number.isSafeInteger(resume.afterVersion) &&
-    resume.afterVersion >= 0 &&
-    resume.afterVersion < state.version &&
-    state.principalType === principalType &&
-    state.principalId === principalId &&
-    (stateHash === undefined || state.stateHash === stateHash)
-  );
-}
-
-/**
- * An owned copy of a well-formed saved position with the canonical bytes of
- * its current artifacts, which every later page must repeat; undefined when
- * it is absent or malformed.
- */
-export function readPrincipalPolicyResume(
-  input: SavedPrincipalPolicyPosition | undefined,
-) {
-  if (input === undefined) return undefined;
-  try {
-    const page = {
-      ...input.current,
-      previousStates: [],
-      historyPage: { afterVersion: input.afterVersion, nextAfterVersion: null },
-    };
-    if (!isPrincipalPolicyPageResponse(page)) return undefined;
-    const current = structuredClone(principalPolicyPageCurrent(page));
-    return {
-      current,
-      afterVersion: page.historyPage.afterVersion,
-      bytes: serializeKeyingCanonicalJson(current),
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Whether a policy page is for the requested principal and head and
- * continues the history from `afterVersion`. The pager separately requires
- * every later page to repeat the first page's current artifacts.
- */
-export function validPrincipalPolicyPage(
-  page: PrincipalPolicyPageResponse,
-  expected: {
-    principalType: "group" | "organization";
-    principalId: string;
-    stateHash: string | undefined;
-    afterVersion: number;
-  },
-): boolean {
-  return (
-    page.currentState.principalType === expected.principalType &&
-    page.currentState.principalId === expected.principalId &&
-    (expected.stateHash === undefined ||
-      page.currentState.stateHash === expected.stateHash) &&
-    continuesPolicyHistory(page, page.currentState, expected.afterVersion)
   );
 }
 

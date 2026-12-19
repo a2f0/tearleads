@@ -1,4 +1,3 @@
-import { sign } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   challengeOperation,
@@ -7,14 +6,10 @@ import {
   listSessionsOperation,
   logoutOperation,
   registerOperation,
-  verifyOperation,
+  webSocketTicketOperation,
 } from "@tearleads/validators/operation";
 import type { RegistrationRequest } from "@tearleads/validators/request";
-import type {
-  ChallengeResponse,
-  VerifySuccessResponse,
-} from "@tearleads/validators/response";
-import { verifiedLogin } from "../accountSuspension";
+import type { ChallengeResponse } from "@tearleads/validators/response";
 import type { ApiNetworkError } from "../networkFailure";
 import { bindPrototypeMethods } from "../requestInternals";
 import {
@@ -23,31 +18,17 @@ import {
   logout as authLogout,
 } from "../routes/auth/session";
 import type { SessionBoundary } from "../sessionRenewal";
-import type { LoginSecondFactor } from "../twoFactorLogin";
 import type { HttpMethod, RequestResult } from "../types";
 import type { VerifiedManifestCitations } from "../verifiedManifestCitations";
-import { WebSocketTickets } from "../webSocketTickets";
 import type { ApiClientContext } from "./apiClientContext";
-import type { ApiClientSelf } from "./apiClientSelf";
 
 type ExpiredHandler = () => boolean | Promise<boolean>;
 type PaymentRequiredHandler = (organizationId: string | null) => void;
 
-/** Connection hooks, the session token, registration, and login. */
+/** Connection hooks, the session token, registration, and sessions. */
 export class SessionArea {
-  private readonly webSocketTickets: WebSocketTickets;
-
-  constructor(
-    private readonly context: ApiClientContext,
-    private readonly self: Pick<
-      ApiClientSelf,
-      "authenticateWithChallenge" | "getAuthToken"
-    >,
-  ) {
+  constructor(private readonly context: ApiClientContext) {
     bindPrototypeMethods(this, SessionArea.prototype);
-    this.webSocketTickets = new WebSocketTickets(context.transport, () =>
-      self.getAuthToken(),
-    );
   }
 
   setOnError(handler: ((message: string) => void) | null): void {
@@ -90,7 +71,6 @@ export class SessionArea {
       boundary?: SessionBoundary | undefined;
       /** The caller verified that `token` continues the current sign-in. */
       renewed?: boolean | undefined;
-      verifiedTicket?: string | undefined;
     },
   ): void {
     const boundary =
@@ -98,8 +78,6 @@ export class SessionArea {
       (token === null && this.getAuthToken() !== null
         ? "replacement"
         : undefined);
-    if (boundary)
-      this.webSocketTickets.retainVerifiedTicket(options?.verifiedTicket);
     if (this.context.runtime.setAuthToken(token, boundary, options?.renewed)) {
       this.context.clearAuthScopedCaches();
     }
@@ -127,8 +105,13 @@ export class SessionArea {
     );
   }
 
-  requestWebSocketTicket(): Promise<string | null> {
-    return this.webSocketTickets.next();
+  /** A single-use ticket for one server-events upgrade. */
+  async requestWebSocketTicket(): Promise<string | null> {
+    const response = await this.context.transport.request(
+      webSocketTicketOperation,
+      { params: {} },
+    );
+    return response?.ticket ?? null;
   }
 
   getHealth() {
@@ -176,62 +159,6 @@ export class SessionArea {
       },
       params: {},
     });
-  }
-
-  async authenticate(
-    fingerprint: string,
-    secretKey: Uint8Array,
-    secondFactor?: LoginSecondFactor,
-  ) {
-    const session = this.context.runtime.responseRequest.sessionSignal?.();
-    const challenge = await this.context.transport.request(
-      challengeOperation,
-      { body: { fingerprint }, params: {} },
-      { retryOnSessionExpired: false },
-    );
-    if (!challenge || session?.aborted) return null;
-
-    return this.self.authenticateWithChallenge(
-      fingerprint,
-      secretKey,
-      challenge.challenge,
-      secondFactor,
-    );
-  }
-
-  async authenticateWithChallenge(
-    fingerprint: string,
-    secretKey: Uint8Array,
-    challengeHex: string,
-    secondFactor: LoginSecondFactor = {},
-  ): Promise<VerifySuccessResponse | null> {
-    const session = this.context.runtime.responseRequest.sessionSignal?.();
-    const signed = sign(
-      this.context.runtime.authChallengeBytes(challengeHex, fingerprint),
-      secretKey,
-    );
-    const response = verifiedLogin(
-      await this.context.transport.requestResult(
-        verifyOperation,
-        {
-          body: {
-            fingerprint,
-            signature: bytesToBase64(signed),
-            ...(secondFactor.twoFactor
-              ? { twoFactor: secondFactor.twoFactor }
-              : {}),
-            ...(secondFactor.twoFactorDeviceToken
-              ? { twoFactorDeviceToken: secondFactor.twoFactorDeviceToken }
-              : {}),
-          },
-          params: {},
-        },
-        { retryOnSessionExpired: false },
-      ),
-    );
-    if (!response?.authenticated || session?.aborted) return null;
-    this.webSocketTickets.rememberLogin(response);
-    return response;
   }
 
   listSessions() {

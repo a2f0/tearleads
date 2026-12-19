@@ -138,23 +138,23 @@ sync refusal class, but never with a refusal code or an error. Only
 ## In the bundle but not called
 
 A symbol-level search of every `packages/*/src`, then a text search of
-`packages` and `scripts`, found no production caller for these. Tests call some
-of them.
+`packages` and `scripts`, found page code with no production caller. Slice B6b
+removed most of it: sign-in and the principal policy readers in the API client,
+the sync refusal helpers in the SDK, and the contact projection and seed helpers
+in the app domain. These are left:
 
 - Document projectors: `extractStoredDocumentSearchProjection`,
   `extractStoredDocumentCalendarProjection` and `projectStoredDocumentState` in
   [`documentKindRegistry.ts`](../../../packages/client-sdk/src/data/documents/documentKindRegistry.ts),
   and with them every definition's `project`, `extractSearchText` and
   `extractCalendarItems`. The page reads only labels, titles and whether a kind
-  has a calendar.
-- API client: `authenticate`, `authenticateWithChallenge`, the principal policy
-  page readers, and `prepareHeldProjectionCitations`, whose source
-  (`setVerifiedManifestCitations`) is only set in tests.
-- SDK: `IdentityService.generate` and `importSeedPhrase`,
-  `buildInitialGroupPolicyRequest`, `classifySyncSubmitRefusal` and
-  `pickPrimarySyncRefusalCode`.
-- App domain: `extractContactProjectionWithRust`, `deriveSeedRecoveryKey`, and
-  `seedLocalId` with its helper `deriveSeedLocalId`.
+  has a calendar. The definition type is public.
+- API client: `prepareHeldProjectionCitations`, whose source
+  (`setVerifiedManifestCitations`) is only set in tests, and
+  `getProjectionPolicyHistoryPages`, which only the API's tests call.
+- SDK: `IdentityService.generate` and `importSeedPhrase`, which the
+  [initialization guide](../client-sdk/sdk-initialization.md) documents, and
+  `buildInitialGroupPolicyRequest`.
 
 `projectStoredDocumentState` and `buildInitialGroupPolicyRequest` are public SDK
 exports, so removing them changes the [public API](../client-sdk/public-api.md).

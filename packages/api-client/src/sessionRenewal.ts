@@ -1,7 +1,4 @@
-import {
-  authChallengeSigningBytes,
-  canonicalAuthOrigin,
-} from "@tearleads/crypto";
+import { canonicalAuthOrigin } from "@tearleads/crypto";
 import type { RequestResultOptions } from "./types";
 
 export function sessionAuthOrigin(baseUrl: string): string {
@@ -12,18 +9,6 @@ export function sessionAuthOrigin(baseUrl: string): string {
   } catch {
     throw new Error("The API origin is unavailable for authentication");
   }
-}
-
-export function sessionAuthChallengeBytes(
-  baseUrl: string,
-  challengeHex: string,
-  fingerprint: string,
-): Uint8Array {
-  return authChallengeSigningBytes({
-    apiOrigin: sessionAuthOrigin(baseUrl),
-    challengeHex,
-    fingerprint,
-  });
 }
 
 export type SessionBoundary = "replacement" | "renewal-refused";

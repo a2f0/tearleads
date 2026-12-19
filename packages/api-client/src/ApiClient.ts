@@ -7,7 +7,7 @@ import { ApiClientAreas } from "./client/apiClientAreas";
  * honored by the methods built on it.
  */
 export class ApiClient extends ApiClientAreas {
-  // Connection hooks, session token, registration, and login.
+  // Connection hooks, session token, and registration.
   setOnError = this.session.setOnError;
   setOnNetworkError = this.session.setOnNetworkError;
   setOnNetworkSuccess = this.session.setOnNetworkSuccess;
@@ -24,8 +24,6 @@ export class ApiClient extends ApiClientAreas {
   requestWebSocketTicket = this.session.requestWebSocketTicket;
   getHealth = this.session.getHealth;
   registerUser = this.session.registerUser;
-  authenticate = this.session.authenticate;
-  authenticateWithChallenge = this.session.authenticateWithChallenge;
   listSessions = this.session.listSessions;
   destroySession = this.session.destroySession;
   logout = this.session.logout;
@@ -57,13 +55,10 @@ export class ApiClient extends ApiClientAreas {
   evictUserIdentity = this.identities.evictUserIdentity;
 
   // Principal policies and organization groups.
-  getPrincipalPolicyPages = this.policies.getPrincipalPolicyPages;
-  getPrincipalPolicyDiscovery = this.policies.getPrincipalPolicyDiscovery;
   getPrincipalMemberEnvelopesResult =
     this.policies.getPrincipalMemberEnvelopesResult;
   getProjectionPolicyHistoryPages =
     this.policies.getProjectionPolicyHistoryPages;
-  getCurrentPrincipalPolicy = this.policies.getCurrentPrincipalPolicy;
   commitOrganizationGroupPolicy = this.policies.commitOrganizationGroupPolicy;
   commitOrganizationGroupPolicyResult =
     this.policies.commitOrganizationGroupPolicyResult;

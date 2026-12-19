@@ -1,5 +1,4 @@
 export { ApiClient } from "./ApiClient";
-export { AccountSuspendedError } from "./accountSuspension";
 export {
   type ApiReachability,
   type ApiReachabilityProbe,
@@ -16,12 +15,6 @@ export {
   type ApiNetworkFailureClass,
   type ApiNetworkFailureDetails,
 } from "./networkFailure";
-export type {
-  PrincipalPolicyDiscoveryOptions,
-  PrincipalPolicyHeldHead,
-  PrincipalPolicyPageReadOptions,
-  PrincipalPolicyPageResume,
-} from "./principalPolicyPages";
 export type { ProjectionPolicyHistoryReadOptions } from "./projectionPolicyHistoryPages";
 export type {
   BlobBytesResponse,
@@ -29,8 +22,8 @@ export type {
   UploadMultipartBlobPartBytesRequest,
 } from "./routes/blobs/get";
 export { describeMultipartBlobPart } from "./routes/blobs/multipartUpload";
+export { openServerEventsSocket } from "./serverEventsSocket";
 export {
-  type LoginSecondFactor,
   TwoFactorLoginError,
   type TwoFactorLoginErrorCode,
 } from "./twoFactorLogin";
@@ -44,4 +37,3 @@ export type {
   RequestSuccess,
 } from "./types";
 export type { VerifiedManifestCitations } from "./verifiedManifestCitations";
-export { openServerEventsSocket } from "./webSocketTickets";
