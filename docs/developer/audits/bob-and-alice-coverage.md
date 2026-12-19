@@ -77,17 +77,20 @@ test against the real API, run by `bun run test:rust-live-api` in CI.
 | Live | [`conformance_live_api.rs`](../../../packages/core/crates/tearleads-native/tests/conformance_live_api.rs) | `live_api_black_box_c_abi_auth_ws_org_and_sync` |
 | Live | [`live_api_parity.rs`](../../../packages/core/crates/tearleads-host/tests/live_api_parity.rs) | `live_api_01_auth_device_chain_key_recovery_and_realtime_ws`, `live_api_02_containers_create_share_move_and_rekey`, `live_api_03_multi_device_crdt_sync_conflict_recovery_and_realtime_invalidation`, `live_api_04_encrypted_attachment_v2_round_trip`, `live_api_05_document_purge_proof_verification`, `live_api_06_principal_policy_sync_and_org_read_model_v6`, `live_api_07_catchup_propagates_access_below_root` |
 | Live | [`live_api_cli.rs`](../../../packages/core/crates/tearleads-cli/tests/live_api_cli.rs) | `live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusals` |
+| Live | [`cli_live_seed_persistence_tests.rs`](../../../packages/core/crates/tearleads-cli/src/cli_live_seed_persistence_tests.rs) | `live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folder_skip` |
+| Live | [`cli_live_keepass_auth_tests.rs`](../../../packages/core/crates/tearleads-cli/src/cli_live_keepass_auth_tests.rs) | `live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout` |
 | Live | [`protoLiveApiConformance.test.ts`](../../../packages/core/src/protoLiveApiConformance.test.ts) | `drives login, one-shot secret claim, realtime WS, devices, org read model, and logout over generated TS clients` |
 
 The sim server tests check the simulator's own server, so they say nothing about
 the API. `conformance_live_api.rs` is one test with one user: it signs in, opens
 the realtime socket, lists devices and the organization, and signs out.
 `protoLiveApiConformance.test.ts` does the same through the generated TypeScript
-clients. `live_api_cli.rs` is one long run of the `tearleads` command: it
-registers, seeds a group with a member and an attachment, shares a folder
-read-only, and backs up. It checks printed counts and exported files, and never
-takes access away. None of the three covers a file here. The tables shorten the
-`live_api_*` names to their number.
+clients. Neither covers a file here. The three `live_api_cli_*` tests drive the
+`tearleads` command. They register, switch accounts and sign out, seed a group
+with a member and an attachment, move a seeded folder, share read-only, and
+round-trip backups and KeePass files. One, the CLI persistent seed, creates a
+folder signed by an enrolled device. None takes access away. The tables shorten
+the `live_api_0*` names to their number.
 
 Unit tests of the engine were not counted. Some sit close to these scenarios,
 such as `sync_document_voids_tests.rs`, `executor_doc_adopt_tests.rs`, and
@@ -114,7 +117,7 @@ check them before adding a simulator test for the same thing.
 | [`concurrentShareAndRevoke`](../../../packages/bob-and-alice/src/scenarios/concurrentShareAndRevoke.test.ts) | 38.3 | A share racing a revoke, in both orders, is refused once, retries, and keeps both changes. | The `409` from a real race. | None. The simulator has no race. |
 | [`documentPurge`](../../../packages/bob-and-alice/src/scenarios/documentPurge.test.ts) | 37.7 | A signed purge removes a clean copy and keeps a copy with offline edits read-only. A bare `404` removes nothing. A lost purge response finishes after a restart. A second folder link survives. | The purge and its proof. | Live 05 and sim `terminal_purge_irreversibility_blocks_dishonest_relist`. Left out: the edited copy, the bare `404`, the lost response, the second link. |
 | [`concurrentGroupShareAndRevoke`](../../../packages/bob-and-alice/src/scenarios/concurrentGroupShareAndRevoke.test.ts) | 36.8 | The same race with a group's policy commit. | The `409` from a real race. | None. |
-| [`deviceSignIn`](../../../packages/bob-and-alice/src/scenarios/deviceSignIn.test.ts) | 33.6 | Each device has its own session and signs its own writes. An enrolled device shares, edits, rotates, and revokes. A removed one cannot sign in. | Sign-in, its refusal, accepted device signatures. | Live 01. Left out: writes by the second device, removal. |
+| [`deviceSignIn`](../../../packages/bob-and-alice/src/scenarios/deviceSignIn.test.ts) | 33.6 | Each device has its own session and signs its own writes. An enrolled device shares, edits, rotates, and revokes. A removed one cannot sign in. | Sign-in, its refusal, accepted device signatures. | Live 01 signs in. The CLI persistent seed creates one folder signed by an enrolled device. Left out: sharing, editing, rotating, and revoking from that device, removal. |
 | [`attachmentAccess`](../../../packages/bob-and-alice/src/scenarios/attachmentAccess.test.ts) | 33.1 | Attachment bytes, history, secrecy after a revoke, removal, and a bind that races an edit. | The `409 attachment_document_changed` from a real race, the device signature. | Live 04 and sim `attachment_upload_stale_stage_reuse_hydration_and_detach`, where the refusals are injected. Left out: revocation, the race, the signature. |
 | [`deviceRemovalKeyIsolation`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalKeyIsolation.test.ts) | 28.5 | After a removal, folders, Admins, and direct shares wrap to the new key only. A surviving device rotates groups the remover could not. | Ended sessions, refused sign-in, stored key wraps. | None. |
 | [`realtimeHints`](../../../packages/bob-and-alice/src/scenarios/realtimeHints.test.ts) | 27.0 | Acknowledgements name only readable folders. Hints stop after a move or revoke. Ending a session closes the socket. | All of it. | Live 03 sees one hint. Sim `a_hint_reaches_peers_that_cover_the_folder` and `a_revoked_folder_hints_nobody` test the simulator's server. |
@@ -146,7 +149,7 @@ Each file repeats setup that its assertions do not need.
 | [`createRetryAfterFolderChange`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterFolderChange.test.ts) | 60.5 | A lost create is retried after its folder moved, its access changed, or the device moved the document. | Refusals, the committed create. | None. | Ten cases, each with its own world. |
 | [`shareAfterGroupShare`](../../../packages/bob-and-alice/src/scenarios/shareAfterGroupShare.test.ts) | 57.1 | A user share right after a group share above it lands. | Accepting the share on the newer head. | None. | It depends on timing and repeats on six chains. Holding a request at the proxy may force the order once. |
 | [`createRetryAfterPeerChange`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterPeerChange.test.ts) | 45.7 | A lost create adopts the committed document: unchanged, moved, in Trash, or linked twice. | The committed create. | None. | Seven cases, each with its own world. |
-| [`containerCreateRetryAfterPeerDelete`](../../../packages/bob-and-alice/src/scenarios/containerCreateRetryAfterPeerDelete.test.ts) | 40.7 | A lost folder create is retried after another device moved, renamed, or purged the folder. One user. | The committed create, the `409` after a purge. | None. | Ten cases, each with its own world. |
+| [`containerCreateRetryAfterPeerDelete`](../../../packages/bob-and-alice/src/scenarios/containerCreateRetryAfterPeerDelete.test.ts) | 40.7 | A lost folder create is retried after another device moved, renamed, or purged the folder. One user. | The committed create, the `409` for an ID that is taken. One case injects its `403` and `409`. | None. | Ten cases, each with its own world. |
 
 ## Needs a simulator feature
 
@@ -187,7 +190,7 @@ No single test matches the whole file. Each assertion has its own:
 | --- | --- | --- | --- | --- |
 | [`groupShrinkCarry`](../../../packages/bob-and-alice/src/scenarios/groupShrinkCarry.test.ts) | 109.3 | Removing a group member rotates the levels above a deeper grant in the same commit, with exact epochs. | Accepting the combined commit. | Live 02 carries one folder in a plain rekey that removes nobody. Left out: the member removal, groups, two levels, the repair below. |
 | [`manyRotations`](../../../packages/bob-and-alice/src/scenarios/manyRotations.test.ts) | 84.4 | Eight rounds of adding and removing a member rotate the folder sixteen times and leak nothing. | Rekeying each granted folder. | None. |
-| [`heldPathRehydration`](../../../packages/bob-and-alice/src/scenarios/heldPathRehydration.test.ts) | 60.5 | Writers holding an old path refetch, repair, and write after three rotations. | Refusing the old path. | None. |
+| [`heldPathRehydration`](../../../packages/bob-and-alice/src/scenarios/heldPathRehydration.test.ts) | 60.5 | Writers holding an old path refetch, repair, and write after three rotations. | Refusing the old path, which no assertion checks directly. | None. |
 | [`groupRevoke`](../../../packages/bob-and-alice/src/scenarios/groupRevoke.test.ts) | 59.9 | Unsharing from a group rotates the level between, and a second grant keeps its reach. | Accepting the commit. | None. |
 | [`writeAccessRecovery`](../../../packages/bob-and-alice/src/scenarios/writeAccessRecovery.test.ts) | 59.7 | A lost and restored write level is stored, refuses edits meanwhile, and lets the same database write again. | The refused edit. | Live 07 changes a user's level. Left out: groups, the refusal, empty text. |
 | [`nestedTree`](../../../packages/bob-and-alice/src/scenarios/nestedTree.test.ts) | 58.3 | A revoke rotates exactly two levels, the grantee repairs the rest, and a move ends a group's access. | Access after the move. | Live 02 rekeys and moves folders but revokes nobody. Live 07 revokes a direct grant whose reader keeps access through the outer folder. Left out: losing access, the exact levels, the repair, group access. |
@@ -208,7 +211,7 @@ No single test matches the whole file. Each assertion has its own:
 | [`falseSpanUnlink`](../../../packages/bob-and-alice/src/scenarios/falseSpanUnlink.test.ts) | 13.4 | A reader that voided an update can unlink, and a fresh install reads both epochs. | Accepting the unlink. | None. |
 | [`falseSpanUpdate`](../../../packages/bob-and-alice/src/scenarios/falseSpanUpdate.test.ts) | 12.4 | Each reader voids a false update once and keeps syncing. Sharing is setup. | Storing the false update. | None. |
 | [`firstMemberAdd`](../../../packages/bob-and-alice/src/scenarios/firstMemberAdd.test.ts) | 10.8 | Adding a member sends no profile create and no profile read. | No `409` from provisioning. | None. |
-| [`adminsGroupRevoke`](../../../packages/bob-and-alice/src/scenarios/adminsGroupRevoke.test.ts) | 9.4 | Revoking an extra Admins grant rotates Admins and succeeds, and a refused revoke retires nothing. | The refusal. | None. |
+| [`adminsGroupRevoke`](../../../packages/bob-and-alice/src/scenarios/adminsGroupRevoke.test.ts) | 9.4 | Revoking an extra Admins grant rotates Admins and succeeds, and a refused revoke retires nothing. The test injects that refusal. | Accepting the combined commit. | None. |
 | [`staleDirectory`](../../../packages/bob-and-alice/src/scenarios/staleDirectory.test.ts) | not timed | A device with an old directory shares with the group as it is now, and removes a user without knowing of a new admin. | Accepting the commits. | None. |
 
 ## Simulator features that would help
