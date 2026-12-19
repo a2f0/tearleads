@@ -4,7 +4,7 @@ Every request to the Tearleads API goes through
 [`packages/api-client`](../../../packages/api-client/src/apiRequestRuntime.ts):
 JSON and binary operations, signed-upload and download URLs, and the
 server-events WebSocket, which the [client SDK](../client-sdk.md) opens with
-[`openServerEventsSocket`](../../../packages/api-client/src/webSocketTickets.ts).
+[`openServerEventsSocket`](../../../packages/api-client/src/serverEventsSocket.ts).
 One transport means one place that [measures requests](api-request-cost.md),
 renews sessions, and explains failures.
 

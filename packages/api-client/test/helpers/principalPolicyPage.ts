@@ -1,4 +1,5 @@
 import type {
+  OrganizationPolicyHistoryResponse,
   PrincipalPolicyBundleResponse,
   PrincipalPolicyMutationResponse,
   PrincipalPolicyPageResponse,
@@ -18,6 +19,19 @@ export function principalPolicyBundleResponseFor(
     artifact.stateHash = stateHash;
   }
   return bundle;
+}
+
+/** A complete one-page organization history with no evidence. */
+export function organizationPolicyHistoryResponseFor(
+  organizationId: string,
+): OrganizationPolicyHistoryResponse {
+  return {
+    organizationId,
+    stateHash: "state-hash",
+    beforeVersion: 2,
+    nextBeforeVersion: null,
+    evidence: { organization: null, organizationPayloads: [], groups: [] },
+  };
 }
 
 /** The head-only acknowledgement a policy write returns for `bundle`. */

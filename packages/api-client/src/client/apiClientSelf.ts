@@ -2,11 +2,9 @@ import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import type {
   ContainerDeleteResponse,
   ContainerMutationResponse,
-  VerifySuccessResponse,
 } from "@tearleads/validators/response";
 import type { ApiRequestRuntime } from "../apiRequestRuntime";
 import type { PrincipalPolicyRequests } from "../principalPolicyRequests";
-import type { LoginSecondFactor } from "../twoFactorLogin";
 import type { RequestResult, RequestResultOptions } from "../types";
 
 export type DeleteContainerOptions = RequestResultOptions & {
@@ -19,12 +17,6 @@ export type DeleteContainerOptions = RequestResultOptions & {
  * double, a route-backed fake) is honored by the methods built on it.
  */
 export interface ApiClientSelf {
-  authenticateWithChallenge(
-    fingerprint: string,
-    secretKey: Uint8Array,
-    challengeHex: string,
-    secondFactor?: LoginSecondFactor,
-  ): Promise<VerifySuccessResponse | null>;
   clearWriterProjectionCaches(): void;
   commitOrganizationGroupPolicyResult: PrincipalPolicyRequests["commitResult"];
   createOrganizationGroupResult: PrincipalPolicyRequests["createResult"];
@@ -34,7 +26,6 @@ export interface ApiClientSelf {
   ): Promise<RequestResult<ContainerDeleteResponse>>;
   deleteOrganizationGroupResult: PrincipalPolicyRequests["deleteResult"];
   evictDocumentWriterProjection(documentId: string): void;
-  getAuthToken(): string | null;
   getRequestFailure: ApiRequestRuntime["getRequestFailure"];
   shareContainerResult(
     containerId: string,

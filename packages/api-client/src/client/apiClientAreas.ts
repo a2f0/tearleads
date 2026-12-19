@@ -21,14 +21,12 @@ import { WriterProjectionArea } from "./writerProjections";
  * the abstract members are the ones areas call back through the instance.
  */
 export abstract class ApiClientAreas implements ApiClientSelf {
-  abstract authenticateWithChallenge: ApiClientSelf["authenticateWithChallenge"];
   abstract clearWriterProjectionCaches: ApiClientSelf["clearWriterProjectionCaches"];
   abstract commitOrganizationGroupPolicyResult: ApiClientSelf["commitOrganizationGroupPolicyResult"];
   abstract createOrganizationGroupResult: ApiClientSelf["createOrganizationGroupResult"];
   abstract deleteContainerResult: ApiClientSelf["deleteContainerResult"];
   abstract deleteOrganizationGroupResult: ApiClientSelf["deleteOrganizationGroupResult"];
   abstract evictDocumentWriterProjection: ApiClientSelf["evictDocumentWriterProjection"];
-  abstract getAuthToken: ApiClientSelf["getAuthToken"];
   abstract getRequestFailure: ApiClientSelf["getRequestFailure"];
   abstract shareContainerResult: ApiClientSelf["shareContainerResult"];
 
@@ -53,7 +51,7 @@ export abstract class ApiClientAreas implements ApiClientSelf {
   ) {
     const context = new ApiClientContext(baseUrl, instrumentation);
     this.context = context;
-    this.session = new SessionArea(context, this);
+    this.session = new SessionArea(context);
     this.twoFactor = new TwoFactorArea(context);
     this.userDeviceStates = new UserDeviceStateArea(context);
     this.identities = new IdentityArea(context, this);

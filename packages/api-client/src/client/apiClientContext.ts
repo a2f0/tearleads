@@ -5,7 +5,6 @@ import type {
   ListContainerDocumentLanesResponse,
   ListContainerParentLanesResponse,
   ListDocumentAttachmentsResponse,
-  PrincipalPolicyBundleResponse,
   UserIdentityResponse,
 } from "@tearleads/validators/response";
 import { BoundedCache } from "../ApiCache";
@@ -95,9 +94,6 @@ export class ApiClientContext {
   readonly userIdentityRequestsByUserId = new BoundedCache<
     Promise<UserIdentityResponse | null>
   >();
-  readonly principalPolicyRequestsByKey = new BoundedCache<
-    Promise<PrincipalPolicyBundleResponse | null>
-  >();
 
   readonly streamingDownloads: boolean;
   readonly requestPolicy: ApiRequestInstrumentation | undefined;
@@ -183,7 +179,6 @@ export class ApiClientContext {
     this.containerWriterProjectionResultsInFlightByContainerId.clear();
     this.documentWriterProjectionResultsInFlightByDocumentId.clear();
     this.userIdentityRequestsByUserId.clear();
-    this.principalPolicyRequestsByKey.clear();
   }
 
   invalidateDocumentAttribution(documentId: string): void {

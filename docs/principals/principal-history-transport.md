@@ -17,23 +17,6 @@ Each returned historical entry is checked against the server's locally
 authenticated prefix and inclusion index; see
 [incremental verification](principal-history-pages.md#api-verified-progress).
 
-The API client rejects head/artifact changes, gaps, reordered entries, repeated
-cursors, and premature completion. Its authentication and cancellation context
-spans the entire download. The explicit full-bundle collector assembles wire
-pages for callers that request a complete bundle. Built-in runtime consumers
-require private paged recovery; they never select that collector when recovery
-is missing or fails.
-
-`ApiClient.getPrincipalPolicyPages` exposes the same validated transport as a
-pull-based async iterator. It can select an exact `stateHash` on its first
-request or resume with saved current artifacts and an `afterVersion`. An
-explicit initial `afterVersion` paired with an exact `stateHash` can extend a
-locally verified prefix without old target artifacts; it cannot be combined with
-`resume`. These inputs are transport hints; the API client does not authenticate
-the omitted prefix. It retains a private copy of the pin, does not prefetch
-while a consumer is working, and checks cancellation and identity changes after
-the consumer resumes.
-
 The engine's
 [`fetch_and_verify_principal_policy_history`](../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
 verifies paged responses with the streaming crypto verifier and durable

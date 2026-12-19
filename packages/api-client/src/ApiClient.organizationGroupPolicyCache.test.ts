@@ -8,14 +8,10 @@ import {
 } from "../test/helpers/apiClientTestFactories";
 import {
   apiBaseUrl,
-  createDeferred,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
-import {
-  principalPolicyBundleResponseFor,
-  principalPolicyPageResponse,
-} from "../test/helpers/principalPolicyPage";
+import { principalPolicyBundleResponseFor } from "../test/helpers/principalPolicyPage";
 import {
   encodeSingleContainerProjectionBatch,
   encodeSingleDocumentProjectionBatch,
@@ -47,59 +43,21 @@ function groupMutationResponse(
   };
 }
 
-async function assertMutationEvictsInFlightPolicyReads(
+async function assertMutationEvictsWriterProjections(
   mutation: "commit" | "create" | "delete",
 ) {
   const groupRequest = createOrganizationGroupRequest();
   const groupId = groupRequest.groupId;
   const policyRequest = createPrincipalPolicyRequest();
-  const policies = (hash: string) => ({
-    organization: principalPolicyBundleResponseFor(
-      "organization",
-      organizationId,
-      hash,
-    ),
-    group: principalPolicyBundleResponseFor("group", groupId, hash),
-  });
-  const stale = policies("stale-state-hash");
-  const fresh = policies("fresh-state-hash");
-  const organizationReadStarted = createDeferred<void>();
-  const groupReadStarted = createDeferred<void>();
-  const releaseStaleReads = createDeferred<void>();
-  const policyReadCounts = new Map<string, number>();
+  const organizationPolicy = principalPolicyBundleResponseFor(
+    "organization",
+    organizationId,
+  );
+  const groupPolicy = principalPolicyBundleResponseFor("group", groupId);
   let containerProjectionReads = 0;
   let documentProjectionReads = 0;
 
   server.use(
-    http.get(
-      `${apiBaseUrl}/principals/:principalType/:principalId/policy`,
-      async ({ params }) => {
-        const { principalId, principalType } = params;
-        const key = `${principalType}:${principalId}`;
-        const count = (policyReadCounts.get(key) ?? 0) + 1;
-        policyReadCounts.set(key, count);
-        if (count === 1) {
-          if (principalType === "organization") {
-            organizationReadStarted.resolve();
-          } else {
-            groupReadStarted.resolve();
-          }
-          await releaseStaleReads.promise;
-          return HttpResponse.json(
-            principalPolicyPageResponse(
-              principalType === "organization"
-                ? stale.organization
-                : stale.group,
-            ),
-          );
-        }
-        return HttpResponse.json(
-          principalPolicyPageResponse(
-            principalType === "organization" ? fresh.organization : fresh.group,
-          ),
-        );
-      },
-    ),
     http.post(`${apiBaseUrl}/containers/writer-projections/query`, () => {
       containerProjectionReads += 1;
       return HttpResponse.json(
@@ -117,7 +75,7 @@ async function assertMutationEvictsInFlightPolicyReads(
       );
     }),
     http.post(`${apiBaseUrl}/organizations/:organizationId/groups`, () =>
-      HttpResponse.json(groupMutationResponse(groupId, fresh.organization)),
+      HttpResponse.json(groupMutationResponse(groupId, organizationPolicy)),
     ),
     http.delete(
       `${apiBaseUrl}/organizations/:organizationId/groups/:groupId`,
@@ -126,88 +84,49 @@ async function assertMutationEvictsInFlightPolicyReads(
           deleted: true,
           groupId,
           organizationId,
-          organizationPolicy: { ...fresh.organization, containerMutations: [] },
+          organizationPolicy: { ...organizationPolicy, containerMutations: [] },
         }),
     ),
     http.put(
       `${apiBaseUrl}/organizations/:organizationId/groups/:groupId/policy-commit`,
       () =>
         HttpResponse.json({
-          groupPolicy: { ...fresh.group, containerMutations: [] },
-          organizationPolicy: { ...fresh.organization, containerMutations: [] },
+          groupPolicy: { ...groupPolicy, containerMutations: [] },
+          organizationPolicy: { ...organizationPolicy, containerMutations: [] },
         }),
     ),
   );
 
   const client = new ApiClient(apiBaseUrl);
-  const staleOrganizationRead = client.getCurrentPrincipalPolicy(
-    "organization",
-    organizationId,
-  );
-  const staleGroupRead = client.getCurrentPrincipalPolicy("group", groupId);
-  await Promise.all([
-    organizationReadStarted.promise,
-    groupReadStarted.promise,
-  ]);
-
-  if (mutation === "create" || mutation === "commit") {
+  const readProjections = async () => {
     await client.getContainerWriterProjection("container-1");
     await client.getDocumentWriterProjection("document-1");
-    if (mutation === "create") {
-      await client.createOrganizationGroup(organizationId, {
-        ...groupRequest,
-        organizationPolicy: policyRequest,
-      });
-    } else {
-      await client.commitOrganizationGroupPolicy(organizationId, groupId, {
-        groupPolicy: policyRequest,
-        organizationPolicy: policyRequest,
-      });
-    }
+  };
+  await readProjections();
+  await readProjections();
+  expect([containerProjectionReads, documentProjectionReads]).toEqual([1, 1]);
+
+  if (mutation === "create") {
+    await client.createOrganizationGroup(organizationId, {
+      ...groupRequest,
+      organizationPolicy: policyRequest,
+    });
+  } else if (mutation === "commit") {
+    await client.commitOrganizationGroupPolicy(organizationId, groupId, {
+      groupPolicy: policyRequest,
+      organizationPolicy: policyRequest,
+    });
   } else {
     await client.deleteOrganizationGroup(organizationId, groupId, {
       organizationPolicy: policyRequest,
     });
   }
 
-  const freshOrganizationRead = client.getCurrentPrincipalPolicy(
-    "organization",
-    organizationId,
-  );
-  const freshGroupRead = client.getCurrentPrincipalPolicy("group", groupId);
-  releaseStaleReads.resolve();
-
-  await expect(
-    Promise.all([freshOrganizationRead, freshGroupRead]),
-  ).resolves.toEqual([fresh.organization, fresh.group]);
-  await expect(
-    Promise.all([staleOrganizationRead, staleGroupRead]),
-  ).resolves.toEqual([stale.organization, stale.group]);
-  expect(policyReadCounts).toEqual(
-    new Map([
-      [`organization:${organizationId}`, 2],
-      [`group:${groupId}`, 2],
-    ]),
-  );
-
-  if (mutation === "create" || mutation === "commit") {
-    await client.getContainerWriterProjection("container-1");
-    await client.getDocumentWriterProjection("document-1");
-    expect(containerProjectionReads).toBe(2);
-    expect(documentProjectionReads).toBe(2);
-  }
+  await readProjections();
+  expect([containerProjectionReads, documentProjectionReads]).toEqual([2, 2]);
 }
 
-testApiClient(
-  "group creation evicts in-flight policy reads and writer projections",
-  () => assertMutationEvictsInFlightPolicyReads("create"),
-);
-
-testApiClient(
-  "group policy commits evict in-flight policy reads and writer projections",
-  () => assertMutationEvictsInFlightPolicyReads("commit"),
-);
-
-testApiClient("group deletion evicts in-flight policy reads", () =>
-  assertMutationEvictsInFlightPolicyReads("delete"),
-);
+for (const mutation of ["create", "commit", "delete"] as const)
+  testApiClient(`a group ${mutation} evicts cached writer projections`, () =>
+    assertMutationEvictsWriterProjections(mutation),
+  );

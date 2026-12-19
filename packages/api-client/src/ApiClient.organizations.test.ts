@@ -10,15 +10,10 @@ import {
   apiBaseUrl,
   type CapturedHttpCall,
   captureHttpCall,
-  createDeferred,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
-import {
-  principalPolicyAcknowledgementFor,
-  principalPolicyBundleResponseFor,
-  principalPolicyPageResponse,
-} from "../test/helpers/principalPolicyPage";
+import { principalPolicyAcknowledgementFor } from "../test/helpers/principalPolicyPage";
 import { ApiClient } from "./ApiClient";
 
 const dataUsageOrganizationId = "11111111-1111-4111-8111-111111111111";
@@ -227,199 +222,150 @@ testApiClient(
   },
 );
 
-testApiClient("coalesces only in-flight principal policy reads", async () => {
-  let callCount = 0;
-  const firstRequestStarted = createDeferred<void>();
-  const finishFirstRequest = createDeferred<void>();
-  const bundle = principalPolicyBundleResponseFor("group", principalPolicyId);
+testApiClient("uses organization manager route namespaces", async () => {
+  const calls: CapturedHttpCall[] = [];
   server.use(
-    http.get(`${apiBaseUrl}/principals/group/:groupId/policy`, async () => {
-      callCount += 1;
-      if (callCount === 1) {
-        firstRequestStarted.resolve();
-        await finishFirstRequest.promise;
+    http.all(`${apiBaseUrl}/*`, async ({ request }) => {
+      calls.push(await captureHttpCall(request));
+
+      if (request.url.endsWith("/profile")) {
+        return HttpResponse.json({
+          organizationId: "org-1",
+          profileDocumentId: null,
+        });
       }
-      return HttpResponse.json(principalPolicyPageResponse(bundle));
+      if (request.url.endsWith("/data-usage")) {
+        return HttpResponse.json(organizationDataUsageResponse());
+      }
+      if (request.url.endsWith(`/roster/${organizationRosterUserId}`)) {
+        return HttpResponse.json({
+          userId: "user-1",
+          signingKeyFingerprint: "signing-fingerprint",
+          encapsulationKeyFingerprint: "encapsulation-fingerprint",
+          createdAt: "2026-05-12T12:00:00.000Z",
+          isPersonalOrganizationOwner: false,
+          isSelf: true,
+          status: "active",
+          profileDocumentId: null,
+          joinedAt: "2026-05-12T12:00:00.000Z",
+          leaveRequest: null,
+          updatedAt: "2026-05-12T12:00:00.000Z",
+          disabledAt: null,
+          disabledByUserId: null,
+          twoFactorRequired: false,
+        });
+      }
+      if (request.method === "POST") {
+        return HttpResponse.json({
+          group: {
+            groupId: "group-1",
+            organizationId: "org-1",
+            name: "Operators",
+            createdAt: "2026-05-12T12:00:00.000Z",
+            isBuiltin: false,
+            currentState: {
+              stateHash: "state-hash",
+              version: 1,
+              keyEpoch: 1,
+              keyFingerprint: "key-fingerprint",
+              memberCount: 1,
+            },
+          },
+          organizationPolicy: principalPolicyAcknowledgementFor(
+            createPrincipalPolicyBundleResponse(),
+          ),
+        });
+      }
+      if (request.method === "DELETE") {
+        return HttpResponse.json({
+          deleted: true,
+          groupId: "group-1",
+          organizationPolicy: principalPolicyAcknowledgementFor(
+            createPrincipalPolicyBundleResponse(),
+          ),
+          organizationId: "org-1",
+        });
+      }
+
+      return HttpResponse.json({
+        organizationId: "org-1",
+        memberGroupId: "member-group-1",
+        groups: [],
+      });
     }),
   );
 
   const client = new ApiClient(apiBaseUrl);
-  const first = client.getCurrentPrincipalPolicy("group", principalPolicyId);
-  await firstRequestStarted.promise;
-  const concurrent = client.getCurrentPrincipalPolicy(
-    "group",
-    principalPolicyId,
-  );
-  finishFirstRequest.resolve();
-  await expect(Promise.all([first, concurrent])).resolves.toEqual([
-    bundle,
-    bundle,
+  const groupRequest = createOrganizationGroupRequest();
+  const policyRequest = createPrincipalPolicyRequest();
+  const authenticatedGroupRequest = {
+    ...groupRequest,
+    organizationPolicy: policyRequest,
+  };
+
+  expect(
+    (await client.getOrganizationDataUsageResult(dataUsageOrganizationId)).ok,
+  ).toBe(true);
+  expect(
+    await client.updateOrganizationRosterEntry(
+      dataUsageOrganizationId,
+      organizationRosterUserId,
+      { profileDocumentId: null },
+    ),
+  ).not.toBeNull();
+  expect(
+    await client.updateOrganizationProfile(dataUsageOrganizationId, {
+      profileDocumentId: null,
+    }),
+  ).not.toBeNull();
+  expect(
+    await client.createOrganizationGroup(
+      dataUsageOrganizationId,
+      authenticatedGroupRequest,
+    ),
+  ).not.toBeNull();
+  expect(
+    await client.deleteOrganizationGroup(
+      dataUsageOrganizationId,
+      organizationGroupId,
+      { organizationPolicy: policyRequest },
+    ),
+  ).not.toBeNull();
+
+  expect(
+    calls.map((call) => ({
+      body: call.body,
+      input: call.url,
+      method: call.method,
+    })),
+  ).toEqual([
+    {
+      body: null,
+      input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/data-usage`,
+      method: "GET",
+    },
+    {
+      body: JSON.stringify({ profileDocumentId: null }),
+      input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/roster/${organizationRosterUserId}`,
+      method: "PUT",
+    },
+    {
+      body: JSON.stringify({ profileDocumentId: null }),
+      input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/profile`,
+      method: "PUT",
+    },
+    {
+      body: JSON.stringify(authenticatedGroupRequest),
+      input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/groups`,
+      method: "POST",
+    },
+    {
+      body: JSON.stringify({ organizationPolicy: policyRequest }),
+      input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/groups/${organizationGroupId}`,
+      method: "DELETE",
+    },
   ]);
-  await expect(
-    client.getCurrentPrincipalPolicy("group", principalPolicyId),
-  ).resolves.toEqual(bundle);
-  expect(callCount).toBe(2);
 });
-
-testApiClient(
-  "uses organization manager and principal policy route namespaces",
-  async () => {
-    const calls: CapturedHttpCall[] = [];
-    server.use(
-      http.all(`${apiBaseUrl}/*`, async ({ request }) => {
-        calls.push(await captureHttpCall(request));
-
-        if (request.url.endsWith("/profile")) {
-          return HttpResponse.json({
-            organizationId: "org-1",
-            profileDocumentId: null,
-          });
-        }
-        if (request.url.endsWith("/data-usage")) {
-          return HttpResponse.json(organizationDataUsageResponse());
-        }
-        if (request.url.endsWith(`/roster/${organizationRosterUserId}`)) {
-          return HttpResponse.json({
-            userId: "user-1",
-            signingKeyFingerprint: "signing-fingerprint",
-            encapsulationKeyFingerprint: "encapsulation-fingerprint",
-            createdAt: "2026-05-12T12:00:00.000Z",
-            isPersonalOrganizationOwner: false,
-            isSelf: true,
-            status: "active",
-            profileDocumentId: null,
-            joinedAt: "2026-05-12T12:00:00.000Z",
-            leaveRequest: null,
-            updatedAt: "2026-05-12T12:00:00.000Z",
-            disabledAt: null,
-            disabledByUserId: null,
-            twoFactorRequired: false,
-          });
-        }
-        if (request.url.endsWith("/policy")) {
-          return HttpResponse.json(
-            request.method === "PUT"
-              ? principalPolicyAcknowledgementFor(
-                  createPrincipalPolicyBundleResponse(),
-                )
-              : {
-                  ...createPrincipalPolicyBundleResponse(),
-                  historyPage: { afterVersion: 0, nextAfterVersion: null },
-                },
-          );
-        }
-        if (request.method === "POST") {
-          return HttpResponse.json({
-            group: {
-              groupId: "group-1",
-              organizationId: "org-1",
-              name: "Operators",
-              createdAt: "2026-05-12T12:00:00.000Z",
-              isBuiltin: false,
-              currentState: {
-                stateHash: "state-hash",
-                version: 1,
-                keyEpoch: 1,
-                keyFingerprint: "key-fingerprint",
-                memberCount: 1,
-              },
-            },
-            organizationPolicy: principalPolicyAcknowledgementFor(
-              createPrincipalPolicyBundleResponse(),
-            ),
-          });
-        }
-        if (request.method === "DELETE") {
-          return HttpResponse.json({
-            deleted: true,
-            groupId: "group-1",
-            organizationPolicy: principalPolicyAcknowledgementFor(
-              createPrincipalPolicyBundleResponse(),
-            ),
-            organizationId: "org-1",
-          });
-        }
-
-        return HttpResponse.json({
-          organizationId: "org-1",
-          memberGroupId: "member-group-1",
-          groups: [],
-        });
-      }),
-    );
-
-    const client = new ApiClient(apiBaseUrl);
-    const groupRequest = createOrganizationGroupRequest();
-    const policyRequest = createPrincipalPolicyRequest();
-    const authenticatedGroupRequest = {
-      ...groupRequest,
-      organizationPolicy: policyRequest,
-    };
-
-    expect(
-      (await client.getOrganizationDataUsageResult(dataUsageOrganizationId)).ok,
-    ).toBe(true);
-    expect(
-      await client.updateOrganizationRosterEntry(
-        dataUsageOrganizationId,
-        organizationRosterUserId,
-        { profileDocumentId: null },
-      ),
-    ).not.toBeNull();
-    expect(
-      await client.updateOrganizationProfile(dataUsageOrganizationId, {
-        profileDocumentId: null,
-      }),
-    ).not.toBeNull();
-    expect(
-      await client.createOrganizationGroup(
-        dataUsageOrganizationId,
-        authenticatedGroupRequest,
-      ),
-    ).not.toBeNull();
-    expect(
-      await client.deleteOrganizationGroup(
-        dataUsageOrganizationId,
-        organizationGroupId,
-        { organizationPolicy: policyRequest },
-      ),
-    ).not.toBeNull();
-
-    expect(
-      calls.map((call) => ({
-        body: call.body,
-        input: call.url,
-        method: call.method,
-      })),
-    ).toEqual([
-      {
-        body: null,
-        input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/data-usage`,
-        method: "GET",
-      },
-      {
-        body: JSON.stringify({ profileDocumentId: null }),
-        input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/roster/${organizationRosterUserId}`,
-        method: "PUT",
-      },
-      {
-        body: JSON.stringify({ profileDocumentId: null }),
-        input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/profile`,
-        method: "PUT",
-      },
-      {
-        body: JSON.stringify(authenticatedGroupRequest),
-        input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/groups`,
-        method: "POST",
-      },
-      {
-        body: JSON.stringify({ organizationPolicy: policyRequest }),
-        input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/groups/${organizationGroupId}`,
-        method: "DELETE",
-      },
-    ]);
-  },
-);
 
 testApiClient(
   "returns typed organization data-usage failures without a nullable fallback",

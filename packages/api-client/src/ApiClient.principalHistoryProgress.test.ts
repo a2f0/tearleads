@@ -7,15 +7,12 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
-import {
-  principalPolicyBundleResponseFor,
-  principalPolicyPageResponse,
-} from "../test/helpers/principalPolicyPage";
+import { organizationPolicyHistoryResponseFor } from "../test/helpers/principalPolicyPage";
 import { ApiClient } from "./ApiClient";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const groupId = "22222222-2222-4222-8222-222222222222";
-const path = `${apiBaseUrl}/principals/organization/:principalId/policy`;
+const path = `${apiBaseUrl}/organizations/:organizationId/policy-history`;
 const commitPath = `${apiBaseUrl}/organizations/:organizationId/groups/:groupId/policy-commit`;
 const pending = (step: number) => ({
   code: "principal_history_preparation_pending",
@@ -53,7 +50,11 @@ for (const method of ["GET", "PUT"] as const) {
       const options = { signal: controller.signal };
       const result =
         method === "GET"
-          ? await client.getCurrentPrincipalPolicy("organization", id, options)
+          ? await client.getOrganizationPolicyHistoryResult(
+              id,
+              "state-hash",
+              options,
+            )
           : await client.commitOrganizationGroupPolicyResult(
               id,
               groupId,
@@ -63,8 +64,10 @@ for (const method of ["GET", "PUT"] as const) {
               },
               options,
             );
-      if (method === "GET") expect(result).toBeNull();
-      else expect(result).toMatchObject({ ok: false, kind: "outcome-unknown" });
+      expect(result).toMatchObject({
+        ok: false,
+        kind: method === "GET" ? "cancelled" : "outcome-unknown",
+      });
       expect(calls).toBe(1);
       expect(failures).toBe(0);
     },
@@ -75,51 +78,52 @@ testApiClient(
   "changing progress permits more rounds than the page budget",
   async () => {
     const client = new ApiClient(apiBaseUrl);
-    const bundle = principalPolicyBundleResponseFor("organization", id);
+    const history = organizationPolicyHistoryResponseFor(id);
     let calls = 0;
     server.use(
       http.get(path, () => {
         calls += 1;
         return calls <= 40
           ? HttpResponse.json(pending(calls), { status: 202 })
-          : HttpResponse.json(principalPolicyPageResponse(bundle));
+          : HttpResponse.json(history);
       }),
     );
-    expect(await client.getCurrentPrincipalPolicy("organization", id)).toEqual(
-      bundle,
-    );
+    expect(
+      await client.getOrganizationPolicyHistoryResult(id, "state-hash"),
+    ).toEqual({ ok: true, data: history });
     expect(calls).toBe(41);
   },
 );
 
 testApiClient(
-  "a stalled policy read releases its shared request for a new attempt",
+  "a stalled policy read fails without poisoning the next attempt",
   async () => {
     const client = new ApiClient(apiBaseUrl);
-    const bundle = principalPolicyBundleResponseFor("organization", id);
+    const history = organizationPolicyHistoryResponseFor(id);
     let calls = 0;
     server.use(
       http.get(path, () => {
         calls += 1;
         return calls <= 3
           ? HttpResponse.json(pending(1), { status: 202 })
-          : HttpResponse.json(principalPolicyPageResponse(bundle));
+          : HttpResponse.json(history);
       }),
     );
-    expect(
-      await client.getCurrentPrincipalPolicy("organization", id, {
+    const read = () =>
+      client.getOrganizationPolicyHistoryResult(id, "state-hash", {
         reportErrors: false,
-      }),
-    ).toBeNull();
-    expect(await client.getCurrentPrincipalPolicy("organization", id)).toEqual(
-      bundle,
-    );
+      });
+    expect(await read()).toMatchObject({
+      ok: false,
+      code: "principal_history_preparation_stalled",
+    });
+    expect(await read()).toEqual({ ok: true, data: history });
     expect(calls).toBe(4);
   },
 );
 
 testApiClient(
-  "an expired policy read renews and restarts without failing its callers",
+  "an expired policy read renews and restarts without failing its caller",
   async () => {
     const client = new ApiClient(apiBaseUrl);
     client.setAuthToken("expired-session");
@@ -134,7 +138,7 @@ testApiClient(
       client.setAuthToken("renewed-session");
       return true;
     });
-    const bundle = principalPolicyBundleResponseFor("organization", id);
+    const history = organizationPolicyHistoryResponseFor(id);
     server.use(
       http.get(path, ({ request }) => {
         calls += 1;
@@ -149,14 +153,12 @@ testApiClient(
         expect(request.headers.get("Authorization")).toBe(
           "Bearer renewed-session",
         );
-        return HttpResponse.json(principalPolicyPageResponse(bundle));
+        return HttpResponse.json(history);
       }),
     );
-    const results = await Promise.all([
-      client.getCurrentPrincipalPolicy("organization", id),
-      client.getCurrentPrincipalPolicy("organization", id),
-    ]);
-    expect(results).toEqual([bundle, bundle]);
+    expect(
+      await client.getOrganizationPolicyHistoryResult(id, "state-hash"),
+    ).toEqual({ ok: true, data: history });
     expect([calls, renewals, errors]).toEqual([2, 1, 0]);
   },
 );
@@ -194,17 +196,14 @@ for (const status of [200, 400, 401, 403, 409, 500]) {
             ),
         ),
       );
-      expect(
-        await client.getCurrentPrincipalPolicy("organization", id, {
-          signal: controller.signal,
-        }),
-      ).toBeNull();
+      const result = await client.getOrganizationPolicyHistoryResult(
+        id,
+        "state-hash",
+        { signal: controller.signal },
+      );
+      expect(result).toMatchObject({ ok: false, kind: "cancelled" });
       expect(controller.signal.aborted).toBe(true);
-      const failure = client.getRequestFailure({
-        method: "GET",
-        path: `/principals/organization/${id}/policy`,
-      });
-      failure?.report();
+      if (!result.ok) client.getRequestFailure(result)?.report();
       expect(failures).toBe(0);
     },
   );

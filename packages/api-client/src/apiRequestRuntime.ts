@@ -22,11 +22,7 @@ import {
 } from "./requestInternals";
 import { resourceRequestActivity } from "./resourceRequestActivity";
 import { shouldRetryAfterSessionExpired } from "./sessionRefresh";
-import {
-  type SessionBoundary,
-  SessionRenewalTracker,
-  sessionAuthChallengeBytes,
-} from "./sessionRenewal";
+import { type SessionBoundary, SessionRenewalTracker } from "./sessionRenewal";
 import {
   sessionRequestInit,
   sessionResponseRequest,
@@ -91,11 +87,6 @@ export class ApiRequestRuntime {
       instrumentation,
       (input) => this.requestFailuresByKey.delete(requestFailureKey(input)),
     );
-  }
-
-  /** Bind login challenge bytes to the API origin, resolving relative URLs against the page. */
-  authChallengeBytes(challengeHex: string, fingerprint: string): Uint8Array {
-    return sessionAuthChallengeBytes(this.baseUrl, challengeHex, fingerprint);
   }
 
   setOnError(handler: ((message: string) => void) | null): void {
