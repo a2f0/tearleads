@@ -9,19 +9,18 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
-use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::mutations::ContainerRotationPlan;
 use super::mutations::ancestor_repair::{
     carries_direct_grant, collect_stale_levels_for_document, first_stale_document_container,
     first_stale_kek_level_id, is_fetch_inaccessible_error,
 };
 use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
+use super::recipient_checkpoints::RecipientCheckpoints;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_repair_carried::{
-    InaccessiblePolicy, build_primary_rekey_request, collect_missing_direct_grant_user_targets,
-    decode_descendant_batch_response,
-};
+use super::step_projection_checkpoints::container_projection_is_current;
+use super::step_recipient_refresh::{OutdatedRecipients, RecipientReads, RecipientRefreshStep};
+use super::step_repair_carried::{InaccessiblePolicy, build_primary_rekey_request};
 use super::verified_read::RollbackCheck;
 
 pub(super) struct TargetRepairState {
@@ -52,29 +51,34 @@ pub(super) enum RepairPhase {
         inaccessible_policy: InaccessiblePolicy,
         sub: Box<FetchVerifiedProjectionStep>,
     },
-    WarmRekeyTargetUsers {
+    RefreshRecipients {
         target: Box<TargetRepairState>,
         stale_level_id: String,
         inaccessible_policy: InaccessiblePolicy,
         stale_proj: Value,
-        warmup: PeerChainWarmupStep,
+        refresh: RecipientRefreshStep,
     },
     AwaitRekeyPost(Box<RekeyContext>),
     AwaitCarriedDescendantProjections {
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
     },
-    WarmCarriedDescendantPeers {
+    RefreshCarriedRecipients {
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
         served_by_id: BTreeMap<String, Value>,
-        warmup: PeerChainWarmupStep,
+        refresh: RecipientRefreshStep,
+    },
+    /// The server refused the rekey because it cites an older group policy.
+    RefreshCitedPolicies {
+        ctx: Box<RekeyContext>,
+        refresh: RecipientRefreshStep,
     },
     AwaitCarriedRekeyPost {
         ctx: Box<RekeyContext>,
         carried_plans: Vec<ContainerRotationPlan>,
     },
-    RefreshTargetAfterRekey {
+    RefreshTarget {
         target: Box<TargetRepairState>,
         sub: Box<FetchVerifiedProjectionStep>,
     },
@@ -91,6 +95,8 @@ pub(super) struct RepairDocumentAncestorsStep {
     visited_targets: BTreeSet<String>,
     pub(super) warmed_target_users: BTreeSet<String>,
     repaired_containers: Vec<String>,
+    /// Policies read again because the server refused a request over them.
+    pub(super) policy_reads: RecipientReads,
     /// Judges the folders that a rekey carries. Other steps fetch the rest.
     pub(super) rollback: RollbackCheck,
     pub(super) phase: RepairPhase,
@@ -121,6 +127,7 @@ impl RepairDocumentAncestorsStep {
             visited_targets: BTreeSet::new(),
             warmed_target_users: BTreeSet::new(),
             repaired_containers: Vec::new(),
+            policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
             phase: RepairPhase::NextTarget,
         }
@@ -186,20 +193,20 @@ impl RepairDocumentAncestorsStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
-                RepairPhase::WarmRekeyTargetUsers {
+                RepairPhase::RefreshRecipients {
                     target,
                     stale_level_id,
                     inaccessible_policy,
                     stale_proj,
-                    warmup,
+                    refresh,
                 } => {
-                    if let Some(req) = self.step_warm_rekey_target_users(
+                    if let Some(req) = self.step_refresh_recipients(
                         deps,
                         target,
                         stale_level_id,
                         inaccessible_policy,
                         stale_proj,
-                        warmup,
+                        refresh,
                         incoming.take(),
                     )? {
                         return Ok(SyncStepProgress::NeedHttp(req));
@@ -216,56 +223,6 @@ impl RepairDocumentAncestorsStep {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn step_warm_carried_peers<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        ctx: Box<RekeyContext>,
-        unique_ids: Vec<String>,
-        served_by_id: BTreeMap<String, Value>,
-        mut warmup: PeerChainWarmupStep,
-        incoming: Option<Result<HttpResponse, PortError>>,
-        _warmed_users: &mut BTreeSet<String>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match warmup.step(deps, incoming, &mut self.warmed_target_users)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = RepairPhase::WarmCarriedDescendantPeers {
-                    ctx,
-                    unique_ids,
-                    served_by_id,
-                    warmup,
-                };
-                Ok(Some(req))
-            }
-            SyncStepProgress::Done(()) => {
-                self.submit_carried_rekey(deps, ctx, unique_ids, &served_by_id)
-            }
-        }
-    }
-
-    pub(super) fn handle_carried_descendants_batch<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        ctx: Box<RekeyContext>,
-        unique_ids: Vec<String>,
-        raw: Result<HttpResponse, PortError>,
-        _warmed_users: &BTreeSet<String>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        let (served_by_id, missing_users) =
-            decode_descendant_batch_response(deps, &unique_ids, raw)?;
-        let warmup = PeerChainWarmupStep::new(missing_users, &self.warmed_target_users);
-        if !warmup.is_empty() {
-            self.phase = RepairPhase::WarmCarriedDescendantPeers {
-                ctx,
-                unique_ids,
-                served_by_id,
-                warmup,
-            };
-            return Ok(None);
-        }
-        self.submit_carried_rekey(deps, ctx, unique_ids, &served_by_id)
-    }
-
     pub(super) fn step_refresh_target<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -276,7 +233,7 @@ impl RepairDocumentAncestorsStep {
     ) -> Result<Option<HttpRequest>, SyncError> {
         match sub.step(deps, incoming, warmed_users)? {
             SyncStepProgress::NeedHttp(req) => {
-                self.phase = RepairPhase::RefreshTargetAfterRekey { target, sub };
+                self.phase = RepairPhase::RefreshTarget { target, sub };
                 Ok(Some(req))
             }
             SyncStepProgress::Done(refreshed) => {
@@ -425,7 +382,7 @@ impl RepairDocumentAncestorsStep {
         }
     }
 
-    fn plan_and_start_rekey<P: StepPorts>(
+    pub(super) fn plan_and_start_rekey<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         target: Box<TargetRepairState>,
@@ -433,16 +390,17 @@ impl RepairDocumentAncestorsStep {
         inaccessible_policy: InaccessiblePolicy,
         stale_proj: &Value,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let missing =
-            collect_missing_direct_grant_user_targets(stale_proj, deps.exec.user_targets());
-        let warmup = PeerChainWarmupStep::new(missing, &self.warmed_target_users);
-        if !warmup.is_empty() {
-            self.phase = RepairPhase::WarmRekeyTargetUsers {
+        let mut outdated = OutdatedRecipients::default();
+        let checkpoints = RecipientCheckpoints::load(deps.storage)?;
+        outdated.add_direct_grants(stale_proj, deps.exec, &checkpoints);
+        if !outdated.is_empty() {
+            self.rollback.query_sent();
+            self.phase = RepairPhase::RefreshRecipients {
                 target,
                 stale_level_id,
                 inaccessible_policy,
                 stale_proj: stale_proj.clone(),
-                warmup,
+                refresh: RecipientRefreshStep::new(outdated, &self.warmed_target_users),
             };
             return Ok(None);
         }
@@ -458,11 +416,22 @@ impl RepairDocumentAncestorsStep {
     pub(super) fn submit_primary_rekey<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        target: Box<TargetRepairState>,
+        mut target: Box<TargetRepairState>,
         stale_level_id: String,
         inaccessible_policy: InaccessiblePolicy,
         stale_proj: &Value,
     ) -> Result<Option<HttpRequest>, SyncError> {
+        // Its recipients may have been read meanwhile, and one of them removed.
+        if !container_projection_is_current(deps.storage, stale_proj)? {
+            let _ = target.repaired_set.remove(&stale_level_id);
+            self.phase = RepairPhase::RefreshTarget {
+                sub: Box::new(FetchVerifiedProjectionStep::container(
+                    target.container_id.clone(),
+                )),
+                target,
+            };
+            return Ok(None);
+        }
         let Some((endpoint, plan, req)) = build_primary_rekey_request(
             deps,
             stale_proj,

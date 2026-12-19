@@ -18,6 +18,7 @@ use tearleads_engine::admin::policy_mutations::{
     build_initial_group_policy,
 };
 use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::tests_remote_auth_ops::{call_ok, call_raw, deliver_json, first_http, setup_sync};
@@ -329,6 +330,7 @@ fn build_two_version_group_chain(
         device_id: "root",
         signing_public_key: &alice.verify_key,
         signing_secret_key: &alice.sign_key,
+        checkpoints: RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
     };
     let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
     let (bob_proj, bob_tgt) = bob.group_member(BOB_ID, "member");

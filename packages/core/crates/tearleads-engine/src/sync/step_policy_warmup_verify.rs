@@ -26,6 +26,18 @@ use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, is_sha256_hex};
 
 impl GroupPolicyWarmupStep {
+    /// Reads the current policy of each group of `held`, the state the executor has.
+    pub(super) fn for_outdated<P: StepPorts>(
+        deps: &StepRuntimeDeps<'_, P>,
+        held: Vec<ReferencedGroupTarget>,
+    ) -> Self {
+        let mut step = Self::for_targets(deps, held);
+        for target in &step.targets {
+            let _ = step.working_policies.remove(&target.head.principal_id);
+        }
+        step
+    }
+
     #[inline(never)]
     pub(super) fn handle_policy_bundle_response<P: StepPorts>(
         &mut self,

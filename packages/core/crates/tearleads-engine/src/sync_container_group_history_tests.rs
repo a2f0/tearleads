@@ -18,6 +18,7 @@ use crate::sync::mutations::{
     build_container_share_plan, derive_container_manifest_from_state, sign_access_event,
     verify_container_writer_projection,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_test_helpers::{
     SplitMixRng, UserActor, ack_from_mutation_request, make_group_policy, make_root_plan,
     signer_keys_for,
@@ -183,6 +184,7 @@ fn build_group_history_fixture(
         &alice.author,
         &alice.caller_keys(),
         &policies_v1,
+        &RecipientCheckpoints::none(),
         &StringMap::new(),
         now,
     )
@@ -206,6 +208,7 @@ fn build_group_history_fixture(
             group_policies: &policies_v1,
             known_keks: &StringMap::new(),
             signed_at: now,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -284,6 +287,7 @@ fn group_authored_history_honors_referenced_membership_across_changes() {
             group_policies: &fx.policies_v2,
             known_keks: &StringMap::new(),
             signed_at: now,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();

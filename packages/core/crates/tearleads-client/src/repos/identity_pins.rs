@@ -327,6 +327,25 @@ pub fn get_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
     }))
 }
 
+/// Reads the user and the state hash of every `user_device_chain_checkpoints` row.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_user_device_chain_heads<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<(String, String)>, RepoError> {
+    const TABLE: &str = "user_device_chain_checkpoints";
+    let sql = r#"SELECT user_id, state_hash FROM "user_device_chain_checkpoints""#;
+    let res = exec_sql(storage, sql, Vec::new())?;
+    let head = |row| {
+        Ok((
+            req_text(row, TABLE, "user_id")?,
+            req_text(row, TABLE, "state_hash")?,
+        ))
+    };
+    res.rows.iter().map(head).collect()
+}
+
 /// Monotonically advances a `user_device_chain_checkpoints` pin, rejecting
 /// rollbacks and same-version equivocation.
 ///

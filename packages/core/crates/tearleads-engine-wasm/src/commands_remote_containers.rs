@@ -4,18 +4,20 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use tearleads_client::ports::StoragePort;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    HistoricalGroupPrincipalHead, create_container, recite_held_pinned_descendants,
-    share_container,
+    UserEncryptionTarget, create_container, recite_held_pinned_descendants, share_container,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::warm_missing_projection_device_signers;
+use tearleads_engine::sync::{MutationPorts, SyncError};
 
 #[cfg(test)]
 pub(crate) use crate::commands_remote_containers_parse::parse_container_mutation_spec;
@@ -75,42 +77,44 @@ pub(crate) fn merge_caller_keys(
     merged
 }
 
-/// Merges fallback verified group policies (from the live-sync executor) into
-/// per-request `group_policies` without overwriting explicit request heads,
-/// while unioning verified historical heads across both maps.
+/// Joins the caller's group policies with those of the live-sync executor. The
+/// newer state of a group wins, as keys are wrapped for it.
 pub(crate) fn merge_group_policies(
-    primary: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    fallback: Option<&tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>>,
-) -> tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef> {
-    let Some(fb) = fallback else {
-        return primary.clone();
-    };
+    primary: &StringMap<GroupPrincipalPolicyRef>,
+    fallback: Option<&StringMap<GroupPrincipalPolicyRef>>,
+) -> StringMap<GroupPrincipalPolicyRef> {
     let mut merged = primary.clone();
-    for (pid, fb_pol) in fb {
-        if let Some(cur) = merged.get_mut(pid) {
-            let mut seen = tearleads_core::canonical::collect_btree_set([cur.state_hash.clone()]);
-            for h in &cur.historical_heads {
-                let _ = seen.insert(h.state_hash.clone());
-            }
-            if seen.insert(fb_pol.state_hash.clone()) {
-                cur.historical_heads.push(HistoricalGroupPrincipalHead {
-                    version: fb_pol.version,
-                    key_epoch: fb_pol.key_epoch,
-                    state_hash: fb_pol.state_hash.clone(),
-                    key_fingerprint: fb_pol.key_fingerprint.clone(),
-                    member_user_ids: fb_pol.member_user_ids.clone(),
-                });
-            }
-            for h in &fb_pol.historical_heads {
-                if seen.insert(h.state_hash.clone()) {
-                    cur.historical_heads.push(h.clone());
-                }
-            }
-        } else {
-            let _ = merged.insert(pid.clone(), fb_pol.clone());
-        }
+    for (id, held) in fallback.into_iter().flatten() {
+        let policy = match merged.remove(id) {
+            Some(given) => given.merged_with(held.clone()),
+            None => held.clone(),
+        };
+        let _ = merged.insert(id.clone(), policy);
     }
     merged
+}
+
+/// The caller's user targets, with the live-sync executor's target for each user
+/// whose device chain this device has followed further than the caller had.
+pub(crate) fn current_user_targets(
+    storage: &mut impl StoragePort,
+    given: &StringMap<UserEncryptionTarget>,
+    executor: Option<&DefaultSyncLaneExecutor>,
+) -> Result<StringMap<UserEncryptionTarget>, SyncError> {
+    let mut targets = given.clone();
+    let Some(executor) = executor else {
+        return Ok(targets);
+    };
+    let checkpoints = RecipientCheckpoints::load(storage)?;
+    for (id, held) in executor.user_targets() {
+        if let Some(target) = targets.get_mut(id)
+            && checkpoints.check_target(target).is_err()
+            && checkpoints.check_target(held).is_ok()
+        {
+            *target = held.clone();
+        }
+    }
+    Ok(targets)
 }
 
 /// Merges fallback trusted signer public keys without overwriting explicit ones.
@@ -173,7 +177,8 @@ fn input_projections_for_op(op: &ContainerMutationOp) -> Vec<&Value> {
     }
 }
 
-/// Executes a tape-driven container mutation against concrete ports.
+/// Executes a tape-driven container mutation against concrete ports. If it fails
+/// because a user or a group is out of date, reads that one and plans it again.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -181,6 +186,40 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     rng: &mut HostRng<'_, H>,
     held: &mut HeldProjectionCitations,
     executor: Option<&mut DefaultSyncLaneExecutor>,
+    spec: &ContainerMutationSpec,
+    now_iso: &str,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let Some(exec) = executor else {
+        return attempt_container_mutation(storage, client, rng, held, None, spec, now_iso);
+    };
+    let mut ports = MutationPorts {
+        exec,
+        storage,
+        client,
+        crypto: &PureRustBulkCrypto,
+        rng,
+        held,
+    };
+    ports.retry_with_current(now_iso, |ports| {
+        attempt_container_mutation(
+            ports.storage,
+            ports.client,
+            ports.rng,
+            ports.held,
+            Some(&mut *ports.exec),
+            spec,
+            now_iso,
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attempt_container_mutation<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
+    rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
+    mut executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &ContainerMutationSpec,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
@@ -213,10 +252,16 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
         &mut warmed_chains,
         now_iso,
     )?;
+    if let Some(exec) = executor.as_deref_mut() {
+        for (root_sig, synced) in &warmed_chains {
+            let _ = exec.register_synced_user_chain(root_sig, synced);
+        }
+    }
+    let user_targets = current_user_targets(storage, &spec.user_targets, executor.as_deref())?;
     let ctx = ContainerMutationContext {
         author: &spec.author,
         caller_keys: &merged_keys,
-        user_targets: &spec.user_targets,
+        user_targets: &user_targets,
         group_policies: &merged_policies,
         signer_public_keys: &merged_signers,
         now_iso,
@@ -247,9 +292,6 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
         }
     };
     if let Some(exec) = executor {
-        for (root_sig, synced) in &warmed_chains {
-            let _ = exec.register_synced_user_chain(root_sig, synced);
-        }
         for (ep, kek) in &known_keks {
             let _ = exec
                 .known_container_keks_mut()
@@ -361,7 +403,7 @@ fn execute_share<H: EngineHostCallbacks>(
             user_id,
             access_level,
         } => {
-            let target = spec.user_targets.get(user_id).ok_or_else(|| {
+            let target = env.ctx.user_targets.get(user_id).ok_or_else(|| {
                 SyncError::Protocol(format!("missing userTarget for '{user_id}'"))
             })?;
             ContainerShareRecipient::User {

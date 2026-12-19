@@ -9,13 +9,14 @@ use tearleads_engine::admin::policy_mutations::{
     InitialGroupPolicyInput, PrincipalSigner, build_initial_group_policy,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_proto::engine::v1::{
     OpenGroupNameRequest, OpenGroupNameResponse, SyncAuthorCredentials, SyncCallerUnwrapKeys,
     SyncInstallCredentialsResponse,
 };
 use tearleads_proto::v1::ErrorCode;
 
-use crate::host_bridge::HostRng;
+use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::tests_proto_containers::TestRes;
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_sync_unwrap::{
@@ -61,6 +62,7 @@ fn cache_group(h: &ProtoHarness, payload_ciphertext: &str) -> TestRes<String> {
             device_id: "root",
             signing_public_key: &alice.verify_key,
             signing_secret_key: &alice.sign_key,
+            checkpoints: RecipientCheckpoints::load(&mut HostStoragePort::new(&h.host))?,
         },
         &InitialGroupPolicyInput {
             group_id: GROUP_ID,

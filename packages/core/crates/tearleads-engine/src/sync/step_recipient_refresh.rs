@@ -1,0 +1,340 @@
+//! Reads again the users and groups that a key is about to be wrapped for, once
+//! this device or the server is past the state the executor holds of them.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value;
+use tearleads_client::ports::{
+    BulkCryptoPort, ClockPort, HttpPort, HttpResponse, PortError, RngPort, StoragePort,
+};
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
+use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+
+use super::SyncError;
+use super::executor::DefaultSyncLaneExecutor;
+use super::executor_peer_warmup::PeerChainWarmupStep;
+use super::executor_principal_signers::ReferencedGroupTarget;
+use super::executor_principals::commit_warmed_group_policies;
+use super::http::SyncHttpClient;
+use super::mutations::GroupPrincipalPolicyRef;
+use super::principal_sync::ExpectedPrincipalHead;
+use super::projections_wire::HeldProjectionCitations;
+use super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking};
+use super::step_policy_warmup::GroupPolicyWarmupStep;
+use super::verified_read::MAX_VERIFIED_READ_RESTARTS;
+
+const CODE_PRINCIPAL_POLICY_STALE: &str = "principal_policy_stale";
+
+/// How often an operation has read each user and group again. It stops after a
+/// few, as a server may name a newer state each time.
+#[derive(Debug, Default)]
+pub struct RecipientReads(BTreeMap<Recipient, u8>);
+
+impl RecipientReads {
+    fn allow(&mut self, recipient: Recipient) -> bool {
+        let reads = self.0.entry(recipient).or_default();
+        *reads += 1;
+        *reads <= MAX_VERIFIED_READ_RESTARTS
+    }
+}
+
+/// Users and groups to read before a request is planned.
+#[derive(Debug, Default)]
+pub(super) struct OutdatedRecipients {
+    pub(super) users: Vec<String>,
+    pub(super) groups: Vec<ReferencedGroupTarget>,
+}
+
+impl OutdatedRecipients {
+    pub(super) const fn is_empty(&self) -> bool {
+        self.users.is_empty() && self.groups.is_empty()
+    }
+
+    /// Adds whoever the container of `projection` is shared with directly and the
+    /// executor holds no state of, or an older one than it has verified.
+    pub(super) fn add_direct_grants(
+        &mut self,
+        projection: &Value,
+        exec: &DefaultSyncLaneExecutor,
+        checkpoints: &RecipientCheckpoints,
+    ) {
+        let grants = projection
+            .get("path")
+            .and_then(Value::as_array)
+            .and_then(|path| path.last())
+            .and_then(|bundle| bundle.pointer("/state/directGrants"))
+            .and_then(Value::as_array);
+        for grant in grants.into_iter().flatten() {
+            let field = |name| grant.get(name).and_then(Value::as_str);
+            match (field("subjectType"), field("subjectId")) {
+                (Some("user"), Some(id)) if !id.is_empty() => {
+                    let held = exec.user_targets().get(id);
+                    if held.is_none_or(|target| checkpoints.check_target(target).is_err()) {
+                        self.users.push(id.to_owned());
+                    }
+                }
+                (Some("group"), Some(id)) => {
+                    if let Some(held) = exec.group_policies().get(id)
+                        && checkpoints.check_group(held).is_err()
+                        && let Some(org) = projection.get("organizationId").and_then(Value::as_str)
+                    {
+                        self.groups.push(held_group(held, org));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The groups whose newer state the server names when it refuses a request
+    /// that cites an older one.
+    fn cited_by_refusal<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        err: &SyncError,
+    ) -> Result<Self, SyncError> {
+        let mut named = Self::default();
+        let SyncError::HttpStatus {
+            status: 409,
+            code: Some(code),
+            body: Some(body),
+            ..
+        } = err
+        else {
+            return Ok(named);
+        };
+        if code != CODE_PRINCIPAL_POLICY_STALE {
+            return Ok(named);
+        }
+        let heads = body.get("principalHeads").and_then(Value::as_array);
+        for head in heads.into_iter().flatten() {
+            // A group this device never verified was not cited, so it is no
+            // reason for the refusal.
+            if let Some(head) = parse_group_head(head)
+                && let Some(known) =
+                    get_principal_policy_checkpoint(storage, "group", &head.principal_id)?
+            {
+                named.groups.push(ReferencedGroupTarget {
+                    organization_id: known.organization_id,
+                    head,
+                });
+            }
+        }
+        Ok(named)
+    }
+
+    /// Who `err` says is out of date, as far as `reads` allows another read.
+    pub(super) fn named_by<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        err: &SyncError,
+        held: &StringMap<GroupPrincipalPolicyRef>,
+        reads: &mut RecipientReads,
+    ) -> Result<Self, SyncError> {
+        let mut named = match err {
+            SyncError::RecipientBehind(Recipient::User(id)) => Self {
+                users: vec![id.clone()],
+                groups: Vec::new(),
+            },
+            SyncError::RecipientBehind(Recipient::Group(id)) => {
+                let known = get_principal_policy_checkpoint(storage, "group", id)?;
+                let group = held.get(id).zip(known);
+                Self {
+                    users: Vec::new(),
+                    groups: group
+                        .map(|(policy, known)| held_group(policy, &known.organization_id))
+                        .into_iter()
+                        .collect(),
+                }
+            }
+            other => Self::cited_by_refusal(storage, other)?,
+        };
+        named
+            .users
+            .retain(|id| reads.allow(Recipient::User(id.clone())));
+        named
+            .groups
+            .retain(|group| reads.allow(Recipient::Group(group.head.principal_id.clone())));
+        Ok(named)
+    }
+}
+
+fn held_group(held: &GroupPrincipalPolicyRef, organization_id: &str) -> ReferencedGroupTarget {
+    ReferencedGroupTarget {
+        organization_id: organization_id.to_owned(),
+        head: ExpectedPrincipalHead {
+            principal_type: "group".to_owned(),
+            principal_id: held.principal_id.clone(),
+            version: held.version,
+            key_epoch: held.key_epoch,
+            key_fingerprint: held.key_fingerprint.clone(),
+            state_hash: held.state_hash.clone(),
+        },
+    }
+}
+
+fn parse_group_head(head: &Value) -> Option<ExpectedPrincipalHead> {
+    let text = |name| head.get(name).and_then(Value::as_str).map(str::to_owned);
+    let number = |name| head.get(name).and_then(Value::as_u64);
+    Some(ExpectedPrincipalHead {
+        principal_type: text("principalType").filter(|kind| kind == "group")?,
+        principal_id: text("principalId")?,
+        version: number("version")?,
+        key_epoch: number("keyEpoch")?,
+        key_fingerprint: text("keyFingerprint")?,
+        state_hash: text("stateHash")?,
+    })
+}
+
+enum RefreshPhase {
+    Users(PeerChainWarmupStep, Vec<ReferencedGroupTarget>),
+    Groups(Box<GroupPolicyWarmupStep>),
+}
+
+/// Reads [`OutdatedRecipients`], verifies them against the checkpoints, and hands
+/// them to the executor. An answer older than a checkpoint is refused.
+pub(super) struct RecipientRefreshStep(RefreshPhase);
+
+impl RecipientRefreshStep {
+    pub(super) fn new(outdated: OutdatedRecipients, attempted_users: &BTreeSet<String>) -> Self {
+        let users = PeerChainWarmupStep::new(outdated.users, attempted_users);
+        Self(RefreshPhase::Users(users, outdated.groups))
+    }
+
+    pub(super) fn step<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut incoming: Option<Result<HttpResponse, PortError>>,
+        attempted_users: &mut BTreeSet<String>,
+    ) -> Result<SyncStepProgress<()>, SyncError> {
+        if let RefreshPhase::Users(users, groups) = &mut self.0 {
+            if let SyncStepProgress::NeedHttp(request) = users
+                .step(deps, incoming.take(), attempted_users)
+                .map_err(withheld)?
+            {
+                return Ok(SyncStepProgress::NeedHttp(request));
+            }
+            let groups = GroupPolicyWarmupStep::for_outdated(deps, std::mem::take(groups));
+            self.0 = RefreshPhase::Groups(Box::new(groups));
+        }
+        let RefreshPhase::Groups(groups) = &mut self.0 else {
+            return Ok(SyncStepProgress::Done(()));
+        };
+        match groups.step(deps, incoming, attempted_users)? {
+            SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
+            SyncStepProgress::Done(staged) => {
+                let (_, _, _, policies, caller_keys) = deps.exec.split_trust_mut();
+                commit_warmed_group_policies(
+                    deps.storage,
+                    staged,
+                    policies,
+                    caller_keys,
+                    deps.env.now_iso,
+                )?;
+                deps.exec.note_trust_commit();
+                Ok(SyncStepProgress::Done(()))
+            }
+        }
+    }
+}
+
+/// Device chains report an older answer as a local refusal. Here the newer state
+/// is the reason for asking, so it counts as the server's.
+fn withheld(err: SyncError) -> SyncError {
+    match err {
+        SyncError::Repo(RepoError::RollbackDetected { .. }) => SyncError::Keying(
+            KeyingRefusal::verification(KeyingVerificationCode::Rollback, err.to_string()),
+        ),
+        other => other,
+    }
+}
+
+/// The ports that a blocking operation is planned and sent with.
+#[allow(missing_debug_implementations)]
+pub struct MutationPorts<
+    'p,
+    'c,
+    S: ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: ?Sized,
+    R: ?Sized,
+> {
+    /// Executor that holds the recipients.
+    pub exec: &'p mut DefaultSyncLaneExecutor,
+    /// Local database.
+    pub storage: &'p mut S,
+    /// API client.
+    pub client: &'p mut SyncHttpClient<'c, H, K>,
+    /// Bulk crypto.
+    pub crypto: &'p C,
+    /// Randomness.
+    pub rng: &'p mut R,
+    /// Bundles held for citation.
+    pub held: &'p mut HeldProjectionCitations,
+}
+
+impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    /// Runs `attempt`. If it fails because a recipient is out of date, reads that
+    /// recipient and runs it again.
+    ///
+    /// # Errors
+    /// Returns the error of the last attempt, or of the read. A server that still
+    /// serves the older state is refused there, as for every other read.
+    pub fn retry_with_current<T>(
+        &mut self,
+        now_iso: &str,
+        mut attempt: impl FnMut(&mut Self) -> Result<T, SyncError>,
+    ) -> Result<T, SyncError> {
+        let mut reads = RecipientReads::default();
+        loop {
+            let err = match attempt(self) {
+                Ok(done) => return Ok(done),
+                Err(err) => err,
+            };
+            if !self.refresh_named_by(&err, &mut reads, now_iso)? {
+                return Err(err);
+            }
+        }
+    }
+
+    /// Reads the recipients that `err` says are out of date, as far as `reads`
+    /// allows. Returns whether there were any.
+    ///
+    /// # Errors
+    /// Returns the error of the read.
+    #[inline(never)]
+    pub fn refresh_named_by(
+        &mut self,
+        err: &SyncError,
+        reads: &mut RecipientReads,
+        now_iso: &str,
+    ) -> Result<bool, SyncError> {
+        let held = self.exec.group_policies();
+        let outdated = OutdatedRecipients::named_by(self.storage, err, held, reads)?;
+        if outdated.is_empty() {
+            return Ok(false);
+        }
+        let mut attempted_users = BTreeSet::new();
+        let mut step = RecipientRefreshStep::new(outdated, &attempted_users);
+        run_step_machine_blocking(
+            self.exec,
+            self.storage,
+            self.client,
+            self.crypto,
+            self.rng,
+            self.held,
+            now_iso,
+            |deps, incoming| step.step(deps, incoming, &mut attempted_users),
+        )?;
+        Ok(true)
+    }
+}

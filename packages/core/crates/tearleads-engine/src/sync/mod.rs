@@ -64,6 +64,7 @@ pub mod document_link_set;
 mod document_link_set_blobs;
 mod document_link_set_bundle;
 mod document_link_set_helpers;
+mod document_link_set_load;
 /// Batched & single document pull, committed-DEK decryption, void judgement, and materialization.
 pub mod document_pull;
 mod document_pull_judge;
@@ -160,6 +161,9 @@ pub mod purge;
 pub mod realtime;
 mod realtime_hints;
 mod realtime_interest;
+pub mod recipient_checkpoints;
+#[cfg(test)]
+mod recipient_checkpoints_tests;
 /// Atomic local SQLite remote-sync reset and purged personal-org replacement rebind.
 pub mod remote_reset;
 mod remote_reset_clear;
@@ -217,6 +221,15 @@ pub mod step_projection_checkpoints;
 mod step_projection_codec;
 #[cfg(test)]
 mod step_projection_race_tests;
+mod step_recipient_refresh;
+#[cfg(test)]
+mod step_recipient_refresh_fixtures;
+#[cfg(test)]
+mod step_recipient_refresh_replay_tests;
+#[cfg(test)]
+mod step_recipient_refresh_tests;
+#[cfg(test)]
+mod step_recipient_refresh_user_tests;
 mod step_repair;
 mod step_repair_carried;
 mod step_repair_post;
@@ -262,6 +275,7 @@ pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetch
 pub use self::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
 };
+pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};
 pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 
 /// Verifies every [`tearleads_core::keying::SignatureObligation`] in order

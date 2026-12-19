@@ -7,29 +7,25 @@ use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
 use super::executor_peer_collect::collect_missing_projection_signer_users;
-use super::executor_peer_warmup::PeerChainWarmupStep;
-use super::mutations::UserEncryptionTarget;
 use super::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
 use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
 use super::mutations::ancestor_repair::is_rekey_inaccessible_error;
 use super::mutations::carried_rekeys::{plan_served_descendant_rekeys, validate_descendant_ids};
 use super::mutations::wire_types::{
     ContainerMutationAck, ContainerMutationPlanHead, ContainerRotationAck,
-    classify_container_mutation_http_error, parse_descendant_rekeys_required,
+    parse_descendant_rekeys_required,
 };
-use super::mutations::{
-    ContainerRotationPlan, ContainerRotationPlanInput, build_container_rekey_plan,
-};
+use super::mutations::{ContainerRotationPlan, build_container_rekey_plan};
 use super::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
     decode_container_writer_projections_batch,
 };
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
+use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_repair::{
-    RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
-};
+use super::step_recipient_refresh::OutdatedRecipients;
+use super::step_repair::{RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
 use super::{SyncError, validate_path_segment};
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 #[derive(Clone, Copy)]
 pub(super) enum InaccessiblePolicy {
@@ -118,6 +114,7 @@ pub(super) fn build_primary_rekey_request<P: StepPorts>(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    let checkpoints = RecipientCheckpoints::load(deps.storage)?;
     let plan_res = {
         let author = deps.exec.author_for_organization(&stale_org_id);
         let (ctx, known_keks) = deps
@@ -126,16 +123,7 @@ pub(super) fn build_primary_rekey_request<P: StepPorts>(
         build_container_rekey_plan(
             deps.crypto,
             deps.rng,
-            &ContainerRotationPlanInput {
-                projection: stale_proj,
-                keyring_entries_override: None,
-                author: ctx.author,
-                caller_keys: ctx.caller_keys,
-                user_targets: ctx.user_targets,
-                group_policies: ctx.group_policies,
-                known_keks,
-                signed_at: ctx.now_iso,
-            },
+            &ctx.rotation_input(stale_proj, None, &checkpoints, known_keks),
         )
     };
     let plan = match plan_res {
@@ -199,45 +187,18 @@ pub(super) fn build_descendant_batch_request<P: StepPorts>(
     )
 }
 
-/// Collects user IDs with direct grants on `projection`'s leaf container whose
-/// encryption target is not yet registered in `user_targets`.
-pub(super) fn collect_missing_direct_grant_user_targets(
-    projection: &Value,
-    user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
-) -> Vec<String> {
-    let mut missing = Vec::new();
-    let Some(grants) = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .and_then(|b| b.get("state"))
-        .and_then(|s| s.get("directGrants"))
-        .and_then(Value::as_array)
-    else {
-        return missing;
-    };
-    for grant in grants {
-        if grant.get("subjectType").and_then(Value::as_str) == Some("user")
-            && let Some(uid) = grant.get("subjectId").and_then(Value::as_str)
-            && !uid.is_empty()
-            && !user_targets.contains_key(uid)
-        {
-            missing.push(uid.to_owned());
-        }
-    }
-    missing
-}
-
+/// The folders the server sent, and who has to be read before they are rekeyed.
 pub(super) fn decode_descendant_batch_response<P: StepPorts>(
-    deps: &StepRuntimeDeps<'_, P>,
+    deps: &mut StepRuntimeDeps<'_, P>,
     unique_ids: &[String],
     raw: Result<HttpResponse, PortError>,
-) -> Result<(BTreeMap<String, Value>, Vec<String>), SyncError> {
+) -> Result<(BTreeMap<String, Value>, OutdatedRecipients), SyncError> {
     let resp = decode_step_json_response(raw)?;
     let empty_held = HeldProjectionCitations::default();
     let batch = decode_container_writer_projections_batch(&resp, unique_ids, &empty_held)?;
     let mut served_by_id = BTreeMap::new();
-    let mut missing_users = Vec::new();
+    let checkpoints = RecipientCheckpoints::load(deps.storage)?;
+    let mut outdated = OutdatedRecipients::default();
     for item in batch.results {
         match item {
             DecodedContainerProjectionItem::Projection {
@@ -245,14 +206,13 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
                 projection,
                 ..
             } => {
-                missing_users.extend(collect_missing_projection_signer_users(
-                    &projection,
-                    deps.exec.signer_public_keys(),
-                ));
-                missing_users.extend(collect_missing_direct_grant_user_targets(
-                    &projection,
-                    deps.exec.user_targets(),
-                ));
+                outdated
+                    .users
+                    .extend(collect_missing_projection_signer_users(
+                        &projection,
+                        deps.exec.signer_public_keys(),
+                    ));
+                outdated.add_direct_grants(&projection, deps.exec, &checkpoints);
                 let _ = served_by_id.insert(container_id, projection);
             }
             DecodedContainerProjectionItem::Failure { failure, .. } => {
@@ -266,41 +226,10 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
             }
         }
     }
-    Ok((served_by_id, missing_users))
+    Ok((served_by_id, outdated))
 }
 
 impl RepairDocumentAncestorsStep {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn step_warm_rekey_target_users<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        target: Box<TargetRepairState>,
-        stale_level_id: String,
-        inaccessible_policy: InaccessiblePolicy,
-        stale_proj: Value,
-        mut warmup: PeerChainWarmupStep,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match warmup.step(deps, incoming, &mut self.warmed_target_users)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = RepairPhase::WarmRekeyTargetUsers {
-                    target,
-                    stale_level_id,
-                    inaccessible_policy,
-                    stale_proj,
-                    warmup,
-                };
-                Ok(Some(req))
-            }
-            SyncStepProgress::Done(()) => self.submit_primary_rekey(
-                deps,
-                target,
-                stale_level_id,
-                inaccessible_policy,
-                &stale_proj,
-            ),
-        }
-    }
     pub(super) fn handle_rekey_post<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -313,7 +242,7 @@ impl RepairDocumentAncestorsStep {
                     parse_and_verify_container_rotation_ack(&ctx.primary_plan.head, &[], &resp)?;
                 commit_rotation_ack(deps, &ctx.primary_plan, &[], &ack)?;
                 self.record_repaired(&ctx.stale_level_id);
-                self.phase = RepairPhase::RefreshTargetAfterRekey {
+                self.phase = RepairPhase::RefreshTarget {
                     sub: Box::new(FetchVerifiedProjectionStep::container(
                         ctx.target.container_id.clone(),
                     )),
@@ -328,14 +257,13 @@ impl RepairDocumentAncestorsStep {
                     let unique_ids = validate_descendant_ids(&required_ids)?;
                     return self.query_descendants(deps, ctx, unique_ids).map(Some);
                 }
-                let classified = classify_container_mutation_http_error(err);
-                handle_rekey_error(classified, ctx.inaccessible_policy, ctx.stale_level_id)?;
+                self.handle_rekey_refusal(deps, ctx, err)?;
                 Ok(None)
             }
         }
     }
 
-    fn query_descendants<P: StepPorts>(
+    pub(super) fn query_descendants<P: StepPorts>(
         &mut self,
         deps: &StepRuntimeDeps<'_, P>,
         ctx: Box<RekeyContext>,
@@ -381,7 +309,7 @@ impl RepairDocumentAncestorsStep {
     pub(super) fn handle_carried_rekey_post<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        ctx: RekeyContext,
+        ctx: Box<RekeyContext>,
         carried_plans: &[ContainerRotationPlan],
         raw: Result<HttpResponse, PortError>,
     ) -> Result<(), SyncError> {
@@ -396,7 +324,7 @@ impl RepairDocumentAncestorsStep {
                 )?;
                 commit_rotation_ack(deps, &ctx.primary_plan, carried_plans, &ack)?;
                 self.record_repaired(&ctx.stale_level_id);
-                self.phase = RepairPhase::RefreshTargetAfterRekey {
+                self.phase = RepairPhase::RefreshTarget {
                     sub: Box::new(FetchVerifiedProjectionStep::container(
                         ctx.target.container_id.clone(),
                     )),
@@ -404,10 +332,7 @@ impl RepairDocumentAncestorsStep {
                 };
                 Ok(())
             }
-            Err(err) => {
-                let classified = classify_container_mutation_http_error(err);
-                handle_rekey_error(classified, ctx.inaccessible_policy, ctx.stale_level_id)
-            }
+            Err(err) => self.handle_rekey_refusal(deps, ctx, err),
         }
     }
 }

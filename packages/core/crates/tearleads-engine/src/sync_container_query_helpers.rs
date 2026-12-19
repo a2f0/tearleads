@@ -9,6 +9,7 @@ use crate::sync::mutations::{
     build_container_share_plan, derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use crate::sync::projections_wire::to_served_access_manifest_bundle;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, ack_from_mutation_request};
 use crate::sync_transport_tests::json_resp;
 
@@ -182,17 +183,29 @@ pub(crate) fn share_container_at(
     access_level: &str,
     signed_at: &str,
 ) -> (Value, String) {
+    let recipient = ContainerShareRecipient::User {
+        target: &recipient.target,
+        access_level,
+    };
+    share_container_to(rng, owner_proj, owner, &recipient, signed_at)
+}
+
+pub(crate) fn share_container_to(
+    rng: &mut SplitMixRng,
+    owner_proj: &Value,
+    owner: &UserActor,
+    recipient: &ContainerShareRecipient<'_>,
+    signed_at: &str,
+) -> (Value, String) {
     let plan = build_container_share_plan(
         &PureRustBulkCrypto,
         rng,
         owner_proj,
-        &ContainerShareRecipient::User {
-            target: &recipient.target,
-            access_level,
-        },
+        recipient,
         &owner.author,
         &owner.caller_keys(),
         &tearleads_core::canonical::StringMap::new(),
+        &RecipientCheckpoints::none(),
         &tearleads_core::canonical::StringMap::new(),
         signed_at,
     )

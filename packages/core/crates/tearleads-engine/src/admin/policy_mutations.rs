@@ -35,6 +35,7 @@ pub use super::policy_types::{
     parse_organization_authority_descriptor,
 };
 use super::wire::{req_array, req_non_empty_str, req_obj, req_str, req_u64};
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, is_sha256_hex};
 
 const ML_KEM1024_PK_OFFSET_IN_SK: usize = 1536;
@@ -42,11 +43,13 @@ const ML_KEM1024_PK_OFFSET_IN_SK: usize = 1536;
 /// Wraps a principal's ML-KEM-1024 secret key for all target members, sorted by `userId`.
 ///
 /// # Errors
-/// Returns [`SyncError::Crypto`] or [`SyncError::Port`] if wrapping or RNG fails.
+/// Returns [`SyncError::RecipientBehind`] for a target that `checkpoints` is past,
+/// and [`SyncError::Crypto`] or [`SyncError::Port`] if wrapping or RNG fails.
 pub fn wrap_principal_secret_for_members<R: RngPort + ?Sized>(
     rng: &mut R,
     principal_secret_key: &[u8],
     targets: &[MemberEncryptionTarget],
+    checkpoints: &RecipientCheckpoints,
 ) -> Result<Vec<PrincipalMemberEnvelope>, SyncError> {
     if principal_secret_key.len() != ML_KEM1024_SECRET_KEY_BYTES {
         return Err(SyncError::Crypto(format!(
@@ -74,6 +77,7 @@ pub fn wrap_principal_secret_for_members<R: RngPort + ?Sized>(
                 "invalid member encryption target epoch or device state hash",
             ));
         }
+        checkpoints.check_user(&target.user_id, &target.user_device_state_hash)?;
         let mut seed = Zeroizing::new([0_u8; 32]);
         rng.fill_bytes(&mut *seed)?;
         seeds.push(seed);
@@ -190,14 +194,22 @@ pub struct SignPrincipalPolicyInput<'a> {
 /// returns the wire `PutPrincipalPolicyRequest` JSON plus its verified head.
 ///
 /// # Errors
-/// Returns [`SyncError`] if inputs fail canonicalization, projection/envelope
-/// 1:1 membership checks, root computation, or signing.
+/// Returns [`SyncError::RecipientBehind`] if the signer's device has verified a newer
+/// state than the one this follows, and [`SyncError`] if inputs fail
+/// canonicalization, projection/envelope 1:1 membership checks, root computation,
+/// or signing.
 pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
     rng: &mut R,
     signer: &PrincipalSigner<'_>,
     input: &SignPrincipalPolicyInput<'_>,
     principal_secret_key: Option<Zeroizing<Vec<u8>>>,
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
+    signer.checkpoints.check_principal(
+        input.principal_type,
+        input.principal_id,
+        input.version.saturating_sub(1),
+        input.prev_state_hash.unwrap_or_default(),
+    )?;
     assert_envelopes_match_projection(input.projection, input.member_envelopes)?;
     let (proj_json, grants_json, envs_json, roots) = compute_policy_collection_roots(
         input.projection,

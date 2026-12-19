@@ -14,6 +14,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::TestRng;
 
 use super::crypto_kek::{
@@ -196,6 +197,7 @@ pub(super) fn rekey_signed_level(
             group_policies: &tearleads_core::canonical::StringMap::new(),
             known_keks: &tearleads_core::canonical::StringMap::new(),
             signed_at,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();

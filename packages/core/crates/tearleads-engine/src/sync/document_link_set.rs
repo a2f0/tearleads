@@ -15,13 +15,10 @@ use super::document_link_set_helpers::{
     authorizing_path_refs_for_link_set, container_path_refs, persist_link_set_local_ack,
     prepare_blob_rewraps, target_wrap_from_container_projection,
 };
-use super::document_stale_heal_seal::repair_and_refresh_document_projection;
+use super::document_link_set_load::{load_current_document, load_target_container_projection};
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, resolve_verified_wrap_targets};
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_trust::{
-    fetch_and_verify_container_projection, fetch_and_verify_document_projection,
-};
 use super::http::SyncHttpClient;
 use super::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
@@ -310,28 +307,6 @@ where
     })
 }
 
-fn load_target_container_projection<S, H, K>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    held: &mut HeldProjectionCitations,
-    target_container_id: &str,
-    use_cache: bool,
-    now_iso: &str,
-) -> Result<Value, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    if use_cache
-        && let Some(cached) = exec.cached_container_projection(storage, target_container_id)?
-    {
-        return Ok(cached.clone());
-    }
-    fetch_and_verify_container_projection(exec, storage, client, held, target_container_id, now_iso)
-}
-
 fn commit_link_set_success<S: StoragePort + ?Sized>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
@@ -393,48 +368,17 @@ where
     let mut attempt = 0_usize;
     loop {
         attempt += 1;
-        let (doc_proj_raw, fetched_fresh) = if attempt == 1
-            && let Some(cached) = exec.cached_document_projection(storage, document_id)?
-        {
-            (cached, false)
-        } else {
-            (
-                fetch_and_verify_document_projection(
-                    exec,
-                    storage,
-                    client,
-                    held,
-                    document_id,
-                    now_iso,
-                )?,
-                true,
-            )
-        };
-        let mut repaired = Vec::new();
-        let doc_org_id = doc_proj_raw
-            .get("organizationId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let doc_proj = {
-            let author = exec.author_for_organization(&doc_org_id);
-            let (ctx, known_keks) = exec.split_mutation_context_with_author_mut(&author, now_iso);
-            repair_and_refresh_document_projection(
-                storage,
-                client,
-                crypto,
-                rng,
-                held,
-                document_id,
-                doc_proj_raw,
-                &ctx,
-                known_keks,
-                &mut repaired,
-            )?
-        };
-        if fetched_fresh || !repaired.is_empty() {
-            exec.insert_verified_doc_projection(document_id.to_owned(), doc_proj.clone());
-        }
+        let doc_proj = load_current_document(
+            exec,
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            document_id,
+            attempt == 1,
+            now_iso,
+        )?;
         let parsed = parse_doc_link_state(&doc_proj)?;
         if let Some(idempotent) = check_idempotent_link_set(
             storage,

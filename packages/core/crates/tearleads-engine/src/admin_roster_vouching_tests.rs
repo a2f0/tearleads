@@ -17,6 +17,7 @@ use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, CAROL, DAVE, EVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN,
     RosterUser, add_member, init_group, run_verify,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::verified_read::is_rollback_refusal;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
@@ -49,6 +50,7 @@ fn roster_vouching_two_hop_departed_and_device_signed_commits_observed_pins() {
         device_id: &alice_dev_name,
         signing_public_key: &alice.device_sig_pk,
         signing_secret_key: &alice.device_sig_sk,
+        checkpoints: RecipientCheckpoints::none(),
     };
     let m2 = add_member(
         &mut rng,
