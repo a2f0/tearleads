@@ -135,12 +135,8 @@ function writeCell(
       // The pointer first: SQLite sizes the text when it is asked for it.
       const at = heapOffset(api.sqlite3_column_text(pointer, index));
       const length = api.sqlite3_column_bytes(pointer, index);
-      // No pointer for text that has bytes is SQLite out of memory: `oo1`
-      // reports it.
-      if (
-        (at === 0 && length !== 0) ||
-        !sink.asciiText(memory.heap8u(), at, length)
-      ) {
+      // No pointer is SQLite out of memory: `oo1` reports it.
+      if (at === 0 || !sink.asciiText(memory.heap8u(), at, length)) {
         sink.text(asText(statement.get(index)));
       }
       return;

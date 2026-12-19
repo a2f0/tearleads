@@ -235,7 +235,10 @@ describe("rows streamed from sqlite3.wasm", () => {
       resultRows: [["kept"], ["after"]],
       texts: ["copied", "copied", "copied"],
     });
-    // Unbound parameters are NULL: the earlier bindings were cleared.
-    expect(stream("SELECT name FROM t WHERE id >= ?1")?.resultRows).toEqual([]);
+    // Unbound parameters are NULL: a cached statement run again without
+    // bindings does not see the ones it ran with.
+    const bound = "SELECT name FROM t WHERE id >= ?1";
+    expect(stream(bound, [50])?.resultRows).toEqual([["kept"], ["after"]]);
+    expect(stream(bound)?.resultRows).toEqual([]);
   });
 });
