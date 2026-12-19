@@ -1,6 +1,7 @@
 //! The enrolled device of this install as the signer of its user's changes.
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
@@ -180,6 +181,13 @@ where
             Err(err) if is_rollback_refusal(&err) => {
                 return Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::Rollback,
+                    err.to_string(),
+                )));
+            }
+            // Two lists that differ at one version cannot both be the user's.
+            Err(SyncError::Repo(err @ RepoError::EquivocationDetected { .. })) => {
+                return Err(SyncError::Keying(KeyingRefusal::verification(
+                    KeyingVerificationCode::Equivocation,
                     err.to_string(),
                 )));
             }

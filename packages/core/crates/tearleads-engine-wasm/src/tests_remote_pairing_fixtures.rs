@@ -43,7 +43,8 @@ pub(crate) fn enroll_root(
 ) -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state) = setup_host(TEST_USER_ID, true);
     // Each install makes device keys of its own.
-    host.start_rng_at(1 + (server.links.len() as u64) * 1_000_000);
+    host.start_rng_at(1 + server.installs * 1_000_000);
+    server.installs += 1;
     let _ = call_ok(
         &host,
         &mut state,
@@ -109,9 +110,11 @@ pub(crate) fn setup_host(
     (host, state)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct MockAuthServer {
     user_id: String,
+    /// Seeds the keys of the next install that enrolls.
+    pub(crate) installs: u64,
     pub(crate) links: Vec<Value>,
     pub(crate) head: Option<Value>,
     /// Bodies of the leave requests that were filed.

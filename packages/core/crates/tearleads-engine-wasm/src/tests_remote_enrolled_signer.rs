@@ -209,6 +209,26 @@ fn only_a_second_old_device_list_is_a_security_incident() {
 }
 
 #[test]
+fn a_forked_device_list_is_a_security_incident_at_once() {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let mut phone = Install::enroll(&mut server, &keys);
+    let mut forked = server.clone();
+    let _laptop = Install::enroll(&mut server, &keys);
+    phone.see_head(&server, &keys);
+
+    // Another second device, at the version where this one has seen the laptop.
+    forked.installs = server.installs;
+    let _tablet = Install::enroll(&mut forked, &keys);
+    assert_eq!(forked.links.len(), server.links.len());
+    assert_ne!(forked.head, server.head);
+    let result = phone.leave(&mut forked);
+    assert_eq!(result["ok"], false, "{result}");
+    assert!(forked.leave_requests.is_empty());
+    assert_eq!(phone.incidents(), 1, "{result}");
+}
+
+#[test]
 fn a_share_is_signed_only_by_the_device_that_it_names() {
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
