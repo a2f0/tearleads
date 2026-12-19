@@ -110,8 +110,10 @@ restate the table locally with `unsafe_code = "deny"`:
     live step-driven `DocumentSync` & `AttachmentSync` verification, and
     container/auth/org/root remote workflows) after `wasm-opt -Oz --converge`.
     [wasmFunctionOrder.ts](../../packages/core/scripts/wasmFunctionOrder.ts)
-    names each function by a sort key first, so that `wasm-opt` lays similar
-    functions out together and gzip finds their shared instructions.
+    then names each function by the position it should have, so that `wasm-opt`
+    lays functions with similar bodies out together and gzip finds their shared
+    bytes inside its 32 KiB window. Duplicate code therefore costs less than its
+    raw size suggests: judge a size change by the gate's number.
 - **Narrow WASM ABIs**:
   - `crates/tearleads-wasm` exposes a minimal 6-symbol `extern "C"` bytes-in /
     bytes-out Protobuf ABI (`tearleads_wasm_alloc`, `tearleads_wasm_free`,

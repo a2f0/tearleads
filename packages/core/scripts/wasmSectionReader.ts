@@ -155,21 +155,30 @@ export function parseExportFunctionNames(
   return names;
 }
 
+/** Returns the bytes of each function body, its length prefix included. */
+export function parseCodeBodies(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+): Uint8Array[] {
+  const reader = new BinaryReader(bytes, start, end);
+  const count = reader.readVarUint32();
+  const bodies: Uint8Array[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const bodyStart = reader.position;
+    const bodySize = reader.readVarUint32();
+    reader.skip(bodySize);
+    bodies.push(bytes.subarray(bodyStart, reader.position));
+  }
+  return bodies;
+}
+
 export function parseCodeBodySizes(
   bytes: Uint8Array,
   start: number,
   end: number,
 ): number[] {
-  const reader = new BinaryReader(bytes, start, end);
-  const count = reader.readVarUint32();
-  const sizes: number[] = [];
-  for (let i = 0; i < count; i += 1) {
-    const bodyStart = reader.position;
-    const bodySize = reader.readVarUint32();
-    reader.skip(bodySize);
-    sizes.push(reader.position - bodyStart);
-  }
-  return sizes;
+  return parseCodeBodies(bytes, start, end).map((body) => body.byteLength);
 }
 
 export function parseFunctionNameSubsection(
