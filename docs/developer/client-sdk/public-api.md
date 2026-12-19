@@ -29,11 +29,10 @@ Supported package entry points:
 `onEngineWait(reason)`, which tells the host why this tab has no engine
 (`EngineWaitReason`, `null` once it has one):
 
-| Reason | Meaning |
-| --- | --- |
-| `busy` | Another tab holds the database, or is handing it over |
-| `other-version` | Another tab holds it with a different engine. Edits wait until this tab can start its own |
-| `stopped` | This tab's engine keeps failing. Edits are refused until it opens |
+- `busy`: another tab holds the database, or is handing it over.
+- `other-version`: another tab holds it with a different engine. Edits wait until
+  this tab can start its own.
+- `stopped`: this tab's engine keeps failing. Edits are refused until it opens.
 
 It replaces `onWaitingForAnotherTab(isWaiting)`.
 
