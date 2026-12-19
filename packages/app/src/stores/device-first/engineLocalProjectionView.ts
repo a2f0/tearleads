@@ -1,5 +1,6 @@
 import type {
   ContainerContentsStore,
+  DocumentFolderFingerprints,
   DocumentSummary,
   EngineClient,
   LocalProjectionSnapshot,
@@ -16,7 +17,7 @@ import {
   transitionDocumentSummaryDirectory,
 } from "../documents/documentSummaryDirectoryMachine";
 
-type DocumentFolders = NonNullable<LocalProjectionSnapshot["documentFolders"]>;
+type DocumentFolders = ReadonlyMap<string | null, DocumentFolderFingerprints>;
 
 const NO_FOLDERS: DocumentFolders = new Map();
 
@@ -30,12 +31,6 @@ function areFoldersEqual(
     if (other?.content !== content || other.sync !== sync) return false;
   }
   return true;
-}
-
-/** A container that was active, with the fingerprint its rows were read at. */
-interface OpenedContainer {
-  readonly list: EngineDocumentList;
-  content: string | null;
 }
 
 /**
@@ -57,7 +52,7 @@ export function createEngineLocalProjectionView(
   const listeners = new Set<() => void>();
   // Two Explorer windows can show two containers, so one that stops being
   // active keeps following its documents.
-  const opened = new Map<string, OpenedContainer>();
+  const opened = new Map<string, EngineDocumentList>();
   let stopFollowing: (() => void) | null = null;
   let loading = DIRECTORY_IDLE;
 
@@ -66,18 +61,20 @@ export function createEngineLocalProjectionView(
     for (const listener of Array.from(listeners)) listener();
   };
 
-  // Publishes once for both, so the fingerprints never run ahead of the rows.
+  // Publishes once for both, so the fingerprints never run ahead of the rows. A
+  // pass that fails publishes nothing, and the next one finds the same changes.
   const readDocuments = async () => {
     const heldFolders = snapshot.documentFolders ?? NO_FOLDERS;
     const read = await digestEngineDocumentFolders(client);
     const folders = areFoldersEqual(heldFolders, read) ? heldFolders : read;
     const heldRows = snapshot.documentSummariesByContainerId;
     const rows = new Map<string, ReadonlyArray<DocumentSummary>>(heldRows);
-    for (const [containerId, container] of Array.from(opened)) {
-      const content = folders.get(containerId)?.content ?? "";
-      if (container.content === content) continue;
-      rows.set(containerId, await container.list.read());
-      container.content = content;
+    for (const [containerId, list] of Array.from(opened)) {
+      const isCurrent =
+        heldRows.has(containerId) &&
+        heldFolders.get(containerId)?.content ===
+          folders.get(containerId)?.content;
+      if (!isCurrent) rows.set(containerId, await list.read());
     }
     const changed = Array.from(rows).some(
       ([containerId, documents]) => heldRows.get(containerId) !== documents,
@@ -125,8 +122,10 @@ export function createEngineLocalProjectionView(
     getSnapshot: () => snapshot,
     setActiveContainer(containerId) {
       if (containerId === null || opened.has(containerId)) return;
-      const list = createEngineDocumentList(client, { containerId });
-      opened.set(containerId, { content: null, list });
+      opened.set(
+        containerId,
+        createEngineDocumentList(client, { containerId }),
+      );
       if (stopFollowing) void refreshDocuments();
     },
     subscribe(listener) {

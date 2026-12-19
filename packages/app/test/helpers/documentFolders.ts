@@ -1,14 +1,12 @@
 import type {
+  DocumentFolderFingerprints,
   DocumentSummary,
-  LocalProjectionSnapshot,
 } from "@tearleads/client-sdk";
-
-type DocumentFolders = NonNullable<LocalProjectionSnapshot["documentFolders"]>;
 
 /** What the engine's fingerprints say about `documents`, as plain text. */
 export function fingerprintDocumentFolders(
   documents: ReadonlyMap<string | null, ReadonlyArray<DocumentSummary>>,
-): DocumentFolders {
+): ReadonlyMap<string | null, DocumentFolderFingerprints> {
   const joined = (
     rows: ReadonlyArray<DocumentSummary>,
     read: (row: DocumentSummary) => unknown,

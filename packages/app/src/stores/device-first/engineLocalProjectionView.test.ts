@@ -51,10 +51,17 @@ async function openView() {
     });
   }
   const reads: string[] = [];
+  const failOnce = new Set<string>();
   const counted: EngineClient = Object.create(client, {
     dispatch: {
       value: (command: Parameters<EngineClient["dispatch"]>[0]) => {
         reads.push(command.method);
+        if (
+          command.method === "digestDocuments" &&
+          failOnce.delete(command.options?.containerId ?? "")
+        ) {
+          return Promise.reject(new Error("The read failed"));
+        }
         return client.dispatch(command);
       },
     },
@@ -62,7 +69,7 @@ async function openView() {
   const view = createEngineLocalProjectionView(counted, staticContainerStore());
   const held = (containerId: string) =>
     view.getSnapshot().documentSummariesByContainerId.get(containerId);
-  return { client, database, held, reads, view };
+  return { client, database, failOnce, held, reads, view };
 }
 
 async function saveNotes(
@@ -137,6 +144,22 @@ test("a change elsewhere leaves the rows alone and is published once", async () 
   expect(published).toBe(2);
   expect(held(FOLDER)).toBe(rows);
   expect(reads).not.toContain("listAllDocuments");
+});
+
+test("a failed read loses no other container's rows", async () => {
+  const { client, failOnce, held, view } = await openView();
+  await saveNotes(client, ROOT, 2);
+  await saveNotes(client, FOLDER, 1);
+  failOnce.add(FOLDER);
+  view.setActiveContainer(ROOT);
+  view.setActiveContainer(FOLDER);
+  closers.push(view.subscribe(() => undefined));
+  await waitFor(() => expect(failOnce.size).toBe(0));
+
+  // The next change reads both, though only one of them failed and changed.
+  await saveNote(client, FOLDER, 1, "Another");
+  await waitFor(() => expect(held(FOLDER)).toHaveLength(2));
+  expect(held(ROOT)).toHaveLength(2);
 });
 
 test("what waits to sync changes the fingerprints and no row", async () => {

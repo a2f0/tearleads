@@ -43,6 +43,7 @@ fn contacts_are_cut_off_only_at_a_limit_that_the_caller_states() -> TestRes<()> 
 
 #[test]
 fn a_contact_carries_the_access_and_remote_id_of_its_document() -> TestRes<()> {
+    // No document is behind "bare", so there is nothing to write to.
     let mut h = ProtoHarness::open_migrated()?;
     sql(
         &h,
@@ -77,7 +78,7 @@ fn a_contact_carries_the_access_and_remote_id_of_its_document() -> TestRes<()> {
         seen,
         [
             ("reader", Some("remote-reader"), Some("read")),
-            ("bare", None, None)
+            ("bare", None, Some("read"))
         ]
     );
     Ok(())

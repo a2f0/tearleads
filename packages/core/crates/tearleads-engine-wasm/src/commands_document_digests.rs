@@ -24,7 +24,10 @@ fn content_sql() -> String {
          quote(p.container_id) || ',' || quote(p.organization_id) || ',' || \
          quote(p.document_kind) || ',' || quote(p.title) || ',' || quote(p.icon) || ',' || \
          quote(p.updated_at) || ',' || quote(d.effective_access_level) || ',' || \
-         quote(d.access_state_hash) || ',' || quote(ab.storage_key) || ',' || \
+         quote(d.access_state_hash) || ',' || quote((\
+           SELECT MIN(h.created_at) FROM \"document_history_updates\" h \
+           WHERE h.app_kind = 'documents' AND h.local_id = d.local_id)) || ',' || \
+         quote(ab.blob_id) || ',' || quote(ab.storage_key) || ',' || \
          quote(ab.mime_type) || ',' || quote(ab.byte_length) || ',' || ({HYDRATED_SQL})"
     )
 }

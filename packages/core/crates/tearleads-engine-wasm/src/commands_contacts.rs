@@ -228,7 +228,8 @@ pub(crate) struct ContactDocument {
     pub(crate) effective_access_level: Option<String>,
 }
 
-/// The documents behind the contacts of one container, or of all, by local ID.
+/// The documents behind the contacts of one container, or of all, by local ID. A
+/// contact without one can only be read, since there is nothing to write to.
 #[inline(never)]
 pub(crate) fn load_contact_documents<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -236,7 +237,9 @@ pub(crate) fn load_contact_documents<S: StoragePort + ?Sized>(
 ) -> Result<StringMap<ContactDocument>, (&'static str, String)> {
     let res = storage
         .exec(&SqlQuery {
-            sql: r#"SELECT c.local_id, p.document_id, d.effective_access_level
+            sql: r#"SELECT c.local_id, p.document_id,
+                      CASE WHEN p.local_id IS NULL THEN 'read'
+                        ELSE d.effective_access_level END AS effective_access_level
                     FROM "contact_projection" c
                     LEFT JOIN "document_projection" p ON p.local_id = c.local_id
                     LEFT JOIN "documents" d

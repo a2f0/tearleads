@@ -101,6 +101,14 @@ fn a_folder_fingerprint_says_what_kind_of_change_there_was() -> TestRes<()> {
     );
 
     let row = "WHERE local_id = 'note-01'";
+    for statement in [
+        "INSERT INTO document_avatar_projection (local_id, slot_id) VALUES ('note-01', 'photo')",
+        "INSERT INTO document_attachment_blob_projection \
+         (local_id, slot_id, storage_key, byte_length, content_sha256, updated_at) \
+       VALUES ('note-01', 'photo', 'key', 7, 'hash', '2026-01-01')",
+    ] {
+        sql(&h, statement)?;
+    }
     let shown = [
         format!("UPDATE document_projection SET title = 'Renamed' {row}"),
         format!("UPDATE document_projection SET updated_at = '2030-01-01T00:00:00.000Z' {row}"),
@@ -108,6 +116,9 @@ fn a_folder_fingerprint_says_what_kind_of_change_there_was() -> TestRes<()> {
         format!("UPDATE document_projection SET document_kind = 'contact' {row}"),
         format!("UPDATE documents SET effective_access_level = 'read' {row}"),
         format!("UPDATE documents SET access_state_hash = 'other' {row}"),
+        // Compaction removes old history, and with it the creation time.
+        format!("UPDATE document_history_updates SET created_at = '2020-01-01' {row}"),
+        format!("UPDATE document_attachment_blob_projection SET blob_id = 'blob' {row}"),
         // A placeholder: its content has not arrived.
         format!("UPDATE documents SET snapshot_end_version = '' {row}"),
     ];
