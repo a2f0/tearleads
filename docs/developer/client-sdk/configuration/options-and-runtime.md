@@ -97,7 +97,8 @@ store's `purgeContainer` and `emptyTrash`, delete only what is still in the
 selected folder [by its signed
 path](../../../sync/document-purge-verification.md#before-a-purge-is-signed). What
 was moved out elsewhere is kept: `purgeDocument` then resolves to `null`, and the
-other two to `false`.
+other two to `false`. They also resolve to `false` if there is more to delete than
+one run can do, which is about 28 documents; call them again to go on.
 See [device-first.md](../device-first.md).
 
 ## Constructor Options

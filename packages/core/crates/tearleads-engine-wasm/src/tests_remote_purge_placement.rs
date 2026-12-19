@@ -337,6 +337,25 @@ fn a_folder_inside_a_restored_folder_is_kept_whatever_this_device_cached() {
 }
 
 #[test]
+fn a_document_that_stays_in_a_selected_folder_is_not_reported_as_taken_out() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let ids = [TRASH, KEEP, PARENT, CHILD, SHARED, ONLY];
+    setup_trash_tree(&host, &mut state, ids);
+    let projs = signed_below(&host, &actor, LISTED_AS_TRASH);
+    let proof = RefCell::new(None);
+    let mock = PurgeMock {
+        shared_proj: &projs.shared_proj,
+        ..serving(&projs, &proof)
+    };
+    let (result, ops) = empty_trash(&host, &mut state, &mock);
+    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+    assert_eq!(ops, Vec::<String>::new());
+    assert_eq!(result["data"]["unlinkedDocumentCount"], 0);
+    assert_eq!(result["data"]["keptDocumentCount"], 2);
+    assert_eq!(local_folders(&host, SHARED), [CHILD, KEEP]);
+}
+
+#[test]
 fn a_document_shown_elsewhere_is_kept_when_trash_is_its_last_signed_folder() {
     let links: [&[&str]; 2] = [&[CHILD, KEEP], &[CHILD, KEEP]];
     let (host, data, ops) = empty_trash_of(links, SIGNED_TRASH, None);

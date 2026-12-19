@@ -216,7 +216,11 @@ where
             };
         }
         sync_document_links(storage, local_id, document_id, &current, now_iso)?;
-        return Ok(if shown_elsewhere && !links.outside.is_empty() {
+        let stays = links
+            .outside
+            .iter()
+            .any(|id| expected.folders().contains(id));
+        return Ok(if shown_elsewhere && !links.outside.is_empty() && !stays {
             DocPurgeDisposition::Unlinked
         } else {
             DocPurgeDisposition::Kept
@@ -330,8 +334,9 @@ fn false_if_gone(held: Result<bool, SyncError>) -> Result<bool, SyncError> {
     }
 }
 
-/// The requests that one document or folder may take. A new one is not started
-/// with fewer left, because a workflow that runs out undoes its local changes.
+/// The requests that one document or folder usually stays below. A new one is not
+/// started with fewer left, because a workflow that runs out undoes its local
+/// changes. Only an unlink that the API keeps refusing can still take more.
 const ITEM_REQUESTS: usize = 8;
 
 /// Purges all documents and descendant containers inside `root_id` against the
