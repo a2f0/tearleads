@@ -254,6 +254,7 @@ impl WasmSyncRuntime {
         });
         let (answers, phase) = http.into_tape_parts();
         let read_chain = !answers.is_empty();
+        let mut invalidate_slices = Vec::new();
         let refusal = match loaded {
             Ok(Some(signer))
                 if awaited
@@ -268,7 +269,11 @@ impl WasmSyncRuntime {
                 return None;
             }
             Ok(Some(_)) => SyncError::protocol(OTHER_DEVICE),
-            Ok(None) => SyncError::protocol(REMOVED),
+            Ok(None) => {
+                // The page shows what this device may do from its enrollment.
+                invalidate_slices = vec!["runtime", "system-monitor"];
+                SyncError::protocol(REMOVED)
+            }
             Err(err) => match phase {
                 TapePhase::Captured(request) => {
                     run.completed = answers;
@@ -295,7 +300,7 @@ impl WasmSyncRuntime {
                     .iter()
                     .any(RecordedHttpStep::server_may_have_committed),
             ),
-            invalidate_slices: Vec::new(),
+            invalidate_slices,
         })
     }
 }

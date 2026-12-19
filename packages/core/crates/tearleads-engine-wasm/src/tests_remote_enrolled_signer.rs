@@ -158,9 +158,18 @@ fn a_removed_device_signs_nothing_and_stays_scrubbed() {
     phone.see_head(&server, &keys);
 
     for _ in 0..2 {
-        let result = phone.leave(&mut server);
-        assert_eq!(result["ok"], false, "{result}");
-        assert!(result.to_string().contains("removed"), "{result}");
+        let started = phone.ask_to_leave();
+        let done = drive_workflow(&phone.host, &mut phone.state, &mut server, started);
+        let result = &done["lastWorkflowResult"];
+        assert_eq!(result["ok"], false, "{done}");
+        assert!(result.to_string().contains("removed"), "{done}");
+        let told = done["effects"].as_array().unwrap().iter().any(|effect| {
+            effect["type"] == "invalidateSlices"
+                && effect["sliceKeys"]
+                    .as_array()
+                    .is_some_and(|slices| slices.iter().any(|slice| slice == "runtime"))
+        });
+        assert!(told, "the page must learn of the removal: {done}");
     }
     assert_eq!(server.leave_requests.len(), 0);
     assert_eq!(phone.row().status, DeviceEnrollmentStatus::Removed);

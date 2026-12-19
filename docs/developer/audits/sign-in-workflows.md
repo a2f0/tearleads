@@ -194,6 +194,10 @@ is closed, recovery could also offer to remove the other devices.
 
 ### 4. Paired installs cannot change an organization
 
+**Fixed** since, as step 2 of the order proposes
+([how](../user-device-pairing.md#changing-organizations-and-shares)). What
+follows describes `3bc45ccf7`.
+
 This one is a broken feature, not a way in for the server. Creating a group,
 changing its members and sharing with a group are signed by the key that
 `resolveSignerMaterial` finds: the runtime's `artifactSigner`, or else the root
@@ -241,9 +245,9 @@ changing too.
    `engine-workflows/auth`, its callers and the
    [scenarios](../../../packages/bob-and-alice/), and none of the shared files.
    Step 8 moves the trigger into the engine.
-2. **Sign organization changes with the device key.** Name the enrolled device in
-   the request, as live sync does with `useEnrolledDeviceSigner`, and let the
-   engine supply the key. The organization commands refuse that flag today
+2. **Sign organization changes with the device key.** Done. Name the enrolled
+   device in the request, as live sync does with `useEnrolledDeviceSigner`, and
+   let the engine supply the key. The organization commands refused that flag
    (`decode_explicit_author_proto`,
    [`proto_sync_creds.rs:87`](../../../packages/core/crates/tearleads-engine-wasm/src/proto_sync_creds.rs)),
    so the engine changes too. Remove the harness's own signer in the same PR.

@@ -103,13 +103,46 @@ describe("resolveEngineOrgSigner", () => {
   });
 });
 
+const rootCrypto = {
+  signingFingerprint: rootFingerprint,
+  signingKeyPair: root,
+};
+const tearleads = {
+  identity: rootCrypto,
+  runtime: { input: () => ({ auth: { userId: USER }, crypto: rootCrypto }) },
+  session: { userId: USER },
+} as unknown as Tearleads;
+
+test("a failed enrollment lookup is not reported as nothing pending", async () => {
+  const asked: string[] = [];
+  const actionsAfter = (lookup: () => unknown) =>
+    createEnginePolicyJournalActions(
+      engineWith((command) => {
+        if (command.method === "getDeviceEnrollment") return lookup();
+        asked.push(command.method);
+        return { kind: "policyJournalStatus", status: { status: "empty" } };
+      }),
+      tearleads,
+      API,
+    );
+  await expect(
+    actionsAfter(() => {
+      throw new Error("the engine is busy");
+    }).readPendingPolicyMutation("org-1"),
+  ).rejects.toThrow("the engine is busy");
+  expect(asked).toEqual([]);
+
+  // A removed device signs nothing more, but the root key's journal remains.
+  expect(
+    await actionsAfter(() => ({
+      enrollment: enrollmentOf("removed"),
+      kind: "deviceEnrollment",
+    })).readPendingPolicyMutation("org-1"),
+  ).toBeNull();
+  expect(asked).toEqual(["getPolicyJournalStatus"]);
+});
+
 test("a commit that the root key left unfinished is still found and dropped after the device signs", async () => {
-  const crypto = { signingFingerprint: rootFingerprint, signingKeyPair: root };
-  const tearleads = {
-    identity: crypto,
-    runtime: { input: () => ({ auth: { userId: USER }, crypto }) },
-    session: { userId: USER },
-  } as unknown as Tearleads;
   const asked: string[] = [];
   const discarded: unknown[] = [];
   const actions = createEnginePolicyJournalActions(

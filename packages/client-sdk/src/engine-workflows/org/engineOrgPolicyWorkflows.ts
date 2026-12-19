@@ -19,6 +19,7 @@ import {
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import {
+  DeviceRemovedError,
   policyJournalScopeOf,
   resolveEngineOrgSigner,
   resolveRootOrgSigner,
@@ -55,7 +56,11 @@ async function resolvePolicyJournalContexts(
     crypto,
     rootFingerprint,
     userId,
-  }).catch(() => null);
+  }).catch((error: unknown) => {
+    // It signs nothing more, but what the root key left unfinished remains.
+    if (error instanceof DeviceRemovedError) return null;
+    throw error;
+  });
   const root =
     current && !current.deviceId
       ? null

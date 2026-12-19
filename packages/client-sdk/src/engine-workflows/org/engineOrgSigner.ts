@@ -22,6 +22,14 @@ export interface EngineOrgSigner {
   readonly publicKeyBase64: string;
 }
 
+/** The user's device list no longer names this device, so it signs nothing. */
+export class DeviceRemovedError extends Error {
+  constructor() {
+    super("This device was removed from the account.");
+    this.name = "DeviceRemovedError";
+  }
+}
+
 type SigningCrypto = Parameters<typeof resolveSignerMaterial>[0];
 
 /** The root key as a signer, or null on an install that does not hold it. */
@@ -65,7 +73,7 @@ export async function resolveEngineOrgSigner(input: {
   if (response.kind !== "deviceEnrollment") return null;
   const { enrollment } = response;
   if (enrollment?.status === "removed") {
-    throw new Error("This device was removed, so it cannot make changes.");
+    throw new DeviceRemovedError();
   }
   if (enrollment?.status !== "enrolled") {
     return resolveRootOrgSigner(crypto, rootFingerprint);
