@@ -255,8 +255,9 @@ fn enclosing_trash<S: StoragePort + ?Sized>(
 }
 
 /// Settles a document that the server says is gone. That answer is unsigned, so
-/// only a verified purge proof removes the local copy. Returns whether it did:
-/// without a proof that holds, the copy stays and its own sync reports why.
+/// only a verified purge proof counts: it removes the local copy, or moves one
+/// with unsent changes to Recovery. Returns whether there was such a proof.
+/// Without one, the copy stays and its own sync reports why.
 pub(super) fn settle_document_reported_gone<S, H, K>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
