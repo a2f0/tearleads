@@ -325,7 +325,7 @@ describe("co-located Rust engine blobKey, follower delete, terminateNow, and uno
     ).rejects.toThrow("currently open");
   });
 
-  test("createBrowserRustEngineCoordinator emits onWaitingForAnotherTab while electing/waiting behind another tab", async () => {
+  test("createBrowserRustEngineCoordinator reports a busy engine while electing/waiting behind another tab", async () => {
     const hub = new LocalBroadcastHub();
     const locks = new TestLockManager();
     const openOptions: CoLocatedEngineOpenOptions = {
@@ -347,21 +347,21 @@ describe("co-located Rust engine blobKey, follower delete, terminateNow, and uno
       () => externalHeld,
     );
 
-    const waitingEvents: boolean[] = [];
+    const waits: (string | null)[] = [];
     const coordinator = createBrowserRustEngineCoordinator({
       createBroadcastChannel: (name) => hub.create(name),
       locks,
-      onWaitingForAnotherTab: (waiting) => waitingEvents.push(waiting),
+      onEngineWait: (reason) => waits.push(reason),
       openOptions,
       workerConstructor: StubRustWorker,
     });
     coordinator.start();
 
-    await waitUntil(() => waitingEvents.includes(true), 2_000);
+    await waitUntil(() => waits.includes("busy"), 2_000);
     releaseExternalLock();
     await lockTask;
     await waitUntil(() => coordinator.getState().status === "leader");
-    expect(waitingEvents.at(-1)).toBe(false);
+    expect(waits.at(-1)).toBeNull();
     await coordinator.close();
   });
 });

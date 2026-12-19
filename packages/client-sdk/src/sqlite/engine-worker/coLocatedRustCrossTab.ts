@@ -1,83 +1,15 @@
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
-import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import {
-  hasValidMethodPayload,
-  isPlainRecord,
-  prop,
-} from "./coLocatedRustEngineValidators";
+  type CoLocatedRustBroadcastChannel,
+  type CoLocatedRustCrossTabMessage,
+  type CoLocatedRustLeaderAnnouncement,
+  isRustCrossTabMessage,
+  type OtherEngineLeader,
+} from "./coLocatedRustCrossTabMessages";
+import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
+import { EngineLobby } from "./engineLobby";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
-
-export type CoLocatedRustCrossTabMessage =
-  | { readonly type: "leader-ping"; readonly senderId: string }
-  | {
-      readonly type: "leader-ready";
-      readonly leaderId: string;
-      readonly epoch: number;
-      readonly scopeKey: string;
-    }
-  | {
-      readonly type: "leader-closing";
-      readonly leaderId: string;
-      readonly epoch: number;
-    }
-  | {
-      readonly type: "database-deleted";
-      readonly leaderId: string;
-      readonly epoch: number;
-    }
-  | {
-      readonly type: "delete-database";
-      readonly requestId: string;
-      readonly senderId: string;
-      readonly scopeKey: string;
-      readonly epoch: number;
-    }
-  | {
-      readonly type: "command";
-      readonly requestId: string;
-      readonly senderId: string;
-      readonly command: CoLocatedRustEngineCommand;
-    }
-  | {
-      readonly type: "reply";
-      readonly requestId: string;
-      readonly targetId: string;
-      readonly ok: true;
-      readonly payload: CoLocatedRustEngineResultPayload;
-    }
-  | {
-      readonly type: "reply";
-      readonly requestId: string;
-      readonly targetId: string;
-      readonly ok: false;
-      readonly error: string;
-    }
-  | {
-      readonly type: "invalidate-slices";
-      readonly leaderId: string;
-      readonly epoch: number;
-      readonly sliceKeys: ReadonlyArray<string>;
-    }
-  | {
-      readonly type: "sync-status";
-      readonly leaderId: string;
-      readonly epoch: number;
-      readonly status: EngineWasmSyncStatus;
-    };
-
-export interface CoLocatedRustBroadcastChannel {
-  postMessage(message: CoLocatedRustCrossTabMessage): void;
-  addEventListener(
-    type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
-  ): void;
-  removeEventListener(
-    type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
-  ): void;
-  close(): void;
-}
 
 export function defaultRustChannelName(
   openOptions: CoLocatedEngineOpenOptions,
@@ -142,98 +74,10 @@ export function resolveDefaultRustChannel(
   return new BroadcastChannel(name);
 }
 
-function isStringArray(value: unknown): value is ReadonlyArray<string> {
-  return (
-    Array.isArray(value) && value.every((entry) => typeof entry === "string")
-  );
-}
-
-function isDeleteDatabaseMessage(data: Record<string, unknown>): boolean {
-  return (
-    typeof prop(data, "requestId") === "string" &&
-    typeof prop(data, "senderId") === "string" &&
-    typeof prop(data, "scopeKey") === "string" &&
-    typeof prop(data, "epoch") === "number"
-  );
-}
-
-function isRustCrossTabMessage(
-  data: unknown,
-): data is CoLocatedRustCrossTabMessage {
-  if (!isPlainRecord(data)) {
-    return false;
-  }
-  const type = prop(data, "type");
-  switch (type) {
-    case "leader-ping":
-      return typeof prop(data, "senderId") === "string";
-    case "leader-ready":
-      return (
-        typeof prop(data, "leaderId") === "string" &&
-        typeof prop(data, "epoch") === "number" &&
-        typeof prop(data, "scopeKey") === "string"
-      );
-    case "leader-closing":
-    case "database-deleted":
-      return (
-        typeof prop(data, "leaderId") === "string" &&
-        typeof prop(data, "epoch") === "number"
-      );
-    case "delete-database":
-      return isDeleteDatabaseMessage(data);
-    case "command": {
-      const command = prop(data, "command");
-      if (
-        typeof prop(data, "requestId") !== "string" ||
-        typeof prop(data, "senderId") !== "string" ||
-        !isPlainRecord(command)
-      ) {
-        return false;
-      }
-      const method = prop(command, "method");
-      return (
-        typeof method === "string" &&
-        method !== "open" &&
-        method !== "close" &&
-        method !== "delete" &&
-        hasValidMethodPayload(command, method)
-      );
-    }
-    case "reply":
-      if (
-        typeof prop(data, "requestId") !== "string" ||
-        typeof prop(data, "targetId") !== "string" ||
-        typeof prop(data, "ok") !== "boolean"
-      ) {
-        return false;
-      }
-      return prop(data, "ok") === true
-        ? isPlainRecord(prop(data, "payload"))
-        : typeof prop(data, "error") === "string";
-    case "invalidate-slices":
-      return (
-        typeof prop(data, "leaderId") === "string" &&
-        typeof prop(data, "epoch") === "number" &&
-        isStringArray(prop(data, "sliceKeys"))
-      );
-    case "sync-status":
-      return (
-        typeof prop(data, "leaderId") === "string" &&
-        typeof prop(data, "epoch") === "number" &&
-        isPlainRecord(prop(data, "status"))
-      );
-    default:
-      return false;
-  }
-}
-
 export interface CoLocatedRustCrossTabHandlers {
   readonly onLeaderPing: () => void;
-  readonly onLeaderReady: (
-    leaderId: string,
-    epoch: number,
-    scopeKey: string,
-  ) => void;
+  readonly onLeaderReady: (leader: CoLocatedRustLeaderAnnouncement) => void;
+  readonly onOtherEngineLeader: (leader: OtherEngineLeader) => void;
   readonly onLeaderClosing: (leaderId: string, epoch: number) => void;
   readonly onDatabaseDeleted: (leaderId: string, epoch: number) => void;
   readonly onDeleteDatabaseRequest: (
@@ -270,21 +114,39 @@ export class CoLocatedRustCrossTabChannel {
   private listener: ((event: MessageEvent<unknown>) => void) | null = null;
   private nextForwardId = 1;
   private readonly forwarded = new Map<string, PendingForwardedCommand>();
+  private readonly channelName: string;
+  private readonly lobby: EngineLobby | null;
 
+  /** With an `engineId`, `name` is the lobby and the engine gets its own channel. */
   constructor(
     private readonly tabId: string,
-    private readonly channelName: string,
+    name: string,
+    engineId: string | undefined,
     private readonly commandTimeoutMs: number,
     private readonly createChannel: (
       name: string,
     ) => CoLocatedRustBroadcastChannel,
     private readonly handlers: CoLocatedRustCrossTabHandlers,
-  ) {}
+  ) {
+    this.channelName =
+      engineId === undefined ? name : `${name}:${encodeURIComponent(engineId)}`;
+    this.lobby =
+      engineId === undefined
+        ? null
+        : new EngineLobby({
+            createChannel,
+            engineId,
+            name,
+            onLeaderPing: handlers.onLeaderPing,
+            onOtherLeader: handlers.onOtherEngineLeader,
+          });
+  }
 
   ensureOpen(): void {
     if (this.channel) {
       return;
     }
+    this.lobby?.open();
     const channel = this.createChannel(this.channelName);
     const listener = (event: MessageEvent<unknown>) => {
       if (!isRustCrossTabMessage(event.data)) {
@@ -299,6 +161,12 @@ export class CoLocatedRustCrossTabChannel {
 
   post(message: CoLocatedRustCrossTabMessage): void {
     try {
+      // Every leader listens in the lobby, so one question there is enough.
+      if (this.lobby && message.type === "leader-ping") {
+        this.lobby.askForLeader(message.senderId);
+        return;
+      }
+      if (message.type === "leader-ready") this.lobby?.announceLeader(message);
       this.channel?.postMessage(message);
     } catch {
       // Ignore post errors if the channel closed during teardown.
@@ -415,6 +283,7 @@ export class CoLocatedRustCrossTabChannel {
       this.channel.removeEventListener("message", this.listener);
     }
     try {
+      this.lobby?.close();
       this.channel?.close();
     } catch {
       // Best-effort close.
@@ -429,11 +298,7 @@ export class CoLocatedRustCrossTabChannel {
         this.handlers.onLeaderPing();
         return;
       case "leader-ready":
-        this.handlers.onLeaderReady(
-          message.leaderId,
-          message.epoch,
-          message.scopeKey,
-        );
+        this.handlers.onLeaderReady(message);
         return;
       case "leader-closing":
         this.handlers.onLeaderClosing(message.leaderId, message.epoch);

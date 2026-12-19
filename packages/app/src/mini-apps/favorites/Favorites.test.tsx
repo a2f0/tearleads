@@ -185,7 +185,7 @@ function setupFavoritesRuntimeMocks(options: {
     spyOn(DatabaseProvider, "useDatabase").mockReturnValue({
       clearWorker: () => undefined,
       status: "ready",
-      waitingForAnotherTab: false,
+      engineWait: null,
     } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
     spyOn(
       UserSystemContainersProvider,

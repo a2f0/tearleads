@@ -1,6 +1,7 @@
 import { createBrowserRustEngineCoordinator } from "../sqlite/engine-worker/browserRustEngineCoordinator";
 import type { CoLocatedRustEngineCoordinator } from "../sqlite/engine-worker/coLocatedRustCoordinatorTypes";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
+import type { EngineWaitReason } from "../sqlite/engine-worker/engineWaitNotice";
 import type { CoLocatedEngineOpenOptions } from "../sqlite/engine-worker/protocol";
 import { createEngineClient } from "./engineClient";
 import type { EngineClient, EngineTransport } from "./engineClientTypes";
@@ -90,7 +91,9 @@ export function createBrowserRustEngineClient(options: {
   readonly cipher?: CoLocatedEngineOpenOptions["cipher"] | undefined;
   readonly dbName: string;
   readonly key: string;
-  readonly onWaitingForAnotherTab?: ((waiting: boolean) => void) | undefined;
+  readonly onEngineWait?:
+    | ((reason: EngineWaitReason | null) => void)
+    | undefined;
   readonly persistence?: CoLocatedEngineOpenOptions["persistence"] | undefined;
   readonly runtimePeerSeed?: string | undefined;
   readonly scopeKey: string;
@@ -101,8 +104,8 @@ export function createBrowserRustEngineClient(options: {
     options.allowLocalSeeding,
   );
   const coordinator = createBrowserRustEngineCoordinator({
-    ...(options.onWaitingForAnotherTab !== undefined
-      ? { onWaitingForAnotherTab: options.onWaitingForAnotherTab }
+    ...(options.onEngineWait !== undefined
+      ? { onEngineWait: options.onEngineWait }
       : {}),
     openOptions: {
       ...(options.blobKey !== undefined ? { blobKey: options.blobKey } : {}),

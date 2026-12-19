@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, renderHook } from "@testing-library/react";
-import { useSystemBootstrapBlocking } from "./SystemBootstrapGate";
+import {
+  databaseBlock,
+  useSystemBootstrapBlocking,
+} from "./SystemBootstrapGate";
 
 /*
  * The gate blocks an app from opening before its system containers exist. What
@@ -64,4 +67,14 @@ test("still blocks a gate that has never rendered its app", () => {
   // And once it has rendered, a later run does not take it away either.
   rerender(true);
   expect(result.current).toBe(false);
+});
+
+test("only a wait that a reload ends replaces an app that is open", () => {
+  expect(databaseBlock("ready", null)).toBeNull();
+  expect(databaseBlock("ready", "other-version")).toBe("other-version");
+  expect(databaseBlock("ready", "stopped")).toBe("stopped");
+  expect(databaseBlock("idle", "busy")).toBe("busy");
+  // "Retry" opens nothing while another version holds the database.
+  expect(databaseBlock("error", "other-version")).toBe("other-version");
+  expect(databaseBlock("error", "stopped")).toBe("failed");
 });

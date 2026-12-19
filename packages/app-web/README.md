@@ -37,6 +37,27 @@ until the Rust code changes. The development servers keep the inline copy.
 There is no fallback to the inline copy. The database and the sync engine are
 `.wasm` files too, so a network that blocks them stops the app either way.
 
+## The engine
+
+The database and sync engine runs in a worker. The production build writes its
+three files (`engine-worker.js`, `sqlite3.wasm`, `tearleads_engine_wasm.wasm`)
+into one directory named by their content, `engine/<hash>/`
+([`engineAsset.ts`](scripts/engineAsset.ts)), and the page starts the worker
+from there. The worker loads the other two from beside itself. So page and
+engine are always of one release:
+
+- A page that an old service worker or cache serves finds its own engine in the
+  cache kept for it. A new page asks for a name that no older cache holds.
+- Tabs share an engine only if they would start the same one. A tab that finds
+  another release's engine waits, and asks the user to close the other Tearleads
+  tabs or to reload them all. It starts its own engine when the other tab
+  closes.
+- If the engine's files cannot be loaded, the page says so. It never starts
+  another release's engine instead. An open tab whose engine keeps failing says
+  so too, and its sync status no longer reads "All changes synced".
+
+The development servers keep the fixed names at the web root.
+
 ## Local development
 
 From the repository root, with the API running:
@@ -61,10 +82,10 @@ packages/app-web/scripts/deployAppWeb.sh staging   # or prod
 service worker. [`deployAppWeb.sh`](scripts/deployAppWeb.sh) builds the app and
 demo variants for the tier and publishes `tearleads-app-<tier>` and
 `tearleads-demo-<tier>`; the tier's edge Terraform stack attaches the hostnames.
-It also downloads the [page core](#the-page-core) that the live site names and
-publishes it again beside the new one, for pages that loaded just before the
-deploy. If that download fails, the script warns and goes on. To roll back,
-deploy an earlier commit.
+It also downloads the [page core](#the-page-core) and the [engine](#the-engine)
+that the live site names and publishes them again beside the new ones, for pages
+that loaded just before the deploy. If a download fails, the script warns and
+goes on. To roll back, deploy an earlier commit.
 The full tier deployments
 ([`scripts/deploy/deployStaging.sh`](../../scripts/deploy/deployStaging.sh),
 [`scripts/deploy/deployProduction.sh`][file-1]) include it, after preparing

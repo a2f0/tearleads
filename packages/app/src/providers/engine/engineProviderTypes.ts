@@ -1,4 +1,5 @@
 import type { EngineClient } from "@tearleads/client-sdk";
+import type { EngineWaitReason } from "@tearleads/client-sdk/sqlite";
 import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
 import type { EngineProviderState } from "./engineProviderMachine";
 import type {
@@ -25,5 +26,5 @@ export interface EngineHostContextValue {
   readonly state: EngineProviderState;
   readonly subscribeHostState: (listener: () => void) => () => void;
   readonly terminateNow: () => void;
-  readonly waitingForAnotherTab: boolean;
+  readonly engineWait: EngineWaitReason | null;
 }

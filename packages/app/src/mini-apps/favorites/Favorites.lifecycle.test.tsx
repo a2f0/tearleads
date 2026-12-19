@@ -205,7 +205,7 @@ function createMutableRuntimeHarness(initial: {
     spyOn(DatabaseProvider, "useDatabase").mockReturnValue({
       clearWorker: () => undefined,
       status: "ready",
-      waitingForAnotherTab: false,
+      engineWait: null,
     } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
     spyOn(
       DeviceFirstProvider,

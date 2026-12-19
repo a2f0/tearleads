@@ -25,6 +25,18 @@ Supported package entry points:
 | `@tearleads/client-sdk/sqlite/sqlite3-licenses.md` | License notices distributed alongside `sqlite3.wasm` |
 | `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | Rust client engine WebAssembly asset served beside `engine-worker.js` |
 
+`createBrowserRustEngineClient` and `createBrowserRustEngineCoordinator` take
+`onEngineWait(reason)`, which tells the host why this tab has no engine
+(`EngineWaitReason`, `null` once it has one):
+
+| Reason | Meaning |
+| --- | --- |
+| `busy` | Another tab holds the database, or is handing it over |
+| `other-version` | Another tab holds it with a different engine. Edits wait until this tab can start its own |
+| `stopped` | This tab's engine keeps failing. Edits are refused until it opens |
+
+It replaces `onWaitingForAnotherTab(isWaiting)`.
+
 ## Package Contract
 
 - Private workspace package (`"private": true`), ESM (`"type": "module"`),

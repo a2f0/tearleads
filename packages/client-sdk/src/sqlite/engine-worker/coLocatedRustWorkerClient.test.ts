@@ -324,6 +324,7 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
     const conflictingTab = createCoLocatedRustEngineCoordinator({
       createBroadcastChannel: (name) => hub.create(name),
       createWorker: () => new InProcessRustWorker(wasmBytes),
+      engineId: DEFAULT_RUST_ENGINE_WORKER_URL,
       locks,
       openOptions: optsB,
       tabId: "tab-conflict",
@@ -342,6 +343,7 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
     const tabB = createCoLocatedRustEngineCoordinator({
       createBroadcastChannel: (name) => hub.create(name),
       createWorker: () => new InProcessRustWorker(wasmBytes),
+      engineId: DEFAULT_RUST_ENGINE_WORKER_URL,
       locks,
       onInvalidateSlices: (slices) => tabBInvalidations.push([...slices]),
       onLeaderChange: (event) => tabBLeaderEvents.push(event),

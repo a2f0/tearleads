@@ -151,6 +151,12 @@ async function pageCorePath(page: Page): Promise<string> {
   return href ?? "";
 }
 
+/** The engines that run in a page's workers. */
+function enginePaths(page: Page): string[] {
+  const paths = page.workers().map((worker) => new URL(worker.url()).pathname);
+  return [...new Set(paths.filter((path) => path.startsWith("/engine/")))];
+}
+
 function testPageCoreDownload(site: () => ProductionSite): void {
   test("a failed page core download offers another try", async ({ page }) => {
     let attempts = 0;
@@ -219,6 +225,8 @@ function testRelease(site: () => ProductionSite): void {
     await expect(menuButton(page)).toBeVisible();
     await waitForServiceWorker(page);
     const openPageCore = await pageCorePath(page);
+    await expect.poll(() => enginePaths(page)).toHaveLength(1);
+    const openEngine = enginePaths(page);
 
     const next = await createNextRelease(site().distDir);
     try {
@@ -247,9 +255,15 @@ function testRelease(site: () => ProductionSite): void {
       );
       expect(fromPage).toBe(200);
 
+      // Neither page ever runs the engine of the other one's release.
+      expect(enginePaths(page)).toEqual(openEngine);
+      await page.close();
+      await expect.poll(() => enginePaths(updated)).toEqual([next.enginePath]);
+
       await context.setOffline(true);
       await updated.reload();
       await expect(menuButton(updated)).toBeVisible();
+      await expect.poll(() => enginePaths(updated)).toEqual([next.enginePath]);
     } finally {
       site().serve(site().distDir);
       await next.remove();
