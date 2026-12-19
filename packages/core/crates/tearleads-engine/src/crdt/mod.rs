@@ -279,30 +279,30 @@ pub fn import_snapshot(doc: &LoroDoc, snapshot: &[u8]) -> Result<(), EngineCrdtE
 /// Returns [`EngineCrdtError::ObsoleteEncoding`], [`EngineCrdtError::ReusedOperationId`],
 /// [`EngineCrdtError::UnresolvedDependencies`], or [`EngineCrdtError::Loro`].
 pub fn import_updates<T: AsRef<[u8]>>(doc: &LoroDoc, updates: &[T]) -> Result<(), EngineCrdtError> {
-    let mut metas = Vec::with_capacity(updates.len());
+    let mut decoded = Vec::with_capacity(updates.len());
     for update in updates {
-        metas.push(get_import_blob_metadata(update.as_ref())?);
+        let update = update.as_ref();
+        decoded.push((update, get_import_blob_metadata(update)?));
     }
-    import_decoded_updates(doc, updates, &metas)
+    import_decoded_updates(doc, &decoded)
 }
 
-/// [`import_updates`] for a caller that has already decoded every blob's
-/// metadata with [`get_import_blob_metadata`]: `metas[i]` is the metadata of
-/// `updates[i]`, and decoding it is the validation that precedes any change
-/// to `doc`.
+/// [`import_updates`] for a caller in this crate that has already decoded
+/// each blob's metadata: every update comes with the metadata
+/// [`get_import_blob_metadata`] returned for it, and that decoding is the
+/// validation that precedes any change to `doc`.
 ///
 /// # Errors
 /// Returns [`EngineCrdtError::ReusedOperationId`],
 /// [`EngineCrdtError::UnresolvedDependencies`], or [`EngineCrdtError::Loro`].
-pub fn import_decoded_updates<T: AsRef<[u8]>>(
+pub(crate) fn import_decoded_updates<T: AsRef<[u8]>>(
     doc: &LoroDoc,
-    updates: &[T],
-    metas: &[DecodedImportBlobMeta],
+    updates: &[(T, DecodedImportBlobMeta)],
 ) -> Result<(), EngineCrdtError> {
     if updates.is_empty() {
         return Ok(());
     }
-    let mut raw: Vec<Vec<u8>> = updates.iter().map(|u| u.as_ref().to_vec()).collect();
+    let mut raw: Vec<Vec<u8>> = updates.iter().map(|(u, _)| u.as_ref().to_vec()).collect();
     let import_res = doc.import_batch(&raw);
     for buf in &mut raw {
         buf.zeroize();
@@ -310,7 +310,7 @@ pub fn import_decoded_updates<T: AsRef<[u8]>>(
     let status = import_res?;
     if status.pending.as_ref().is_some_and(|p| !p.is_empty()) {
         let doc_vv = encode_version_vector(doc);
-        for meta in metas {
+        for (_, meta) in updates {
             if !satisfies_version_vector(Some(&doc_vv), &meta.partial_end_version_vector)? {
                 return Err(EngineCrdtError::UnresolvedDependencies {
                     kind: ImportKind::Updates,

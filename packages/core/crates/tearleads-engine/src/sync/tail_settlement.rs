@@ -180,9 +180,9 @@ fn import_history_tail_updates<R: std::borrow::Borrow<DocumentHistoryUpdate>>(
     doc: &LoroDoc,
     rows: &[R],
 ) -> Result<(), SyncError> {
-    let mut ordinary: Vec<Zeroizing<Vec<u8>>> = Vec::with_capacity(rows.len());
-    // Decoded once here: the batch import needs each update's metadata too.
-    let mut ordinary_metas = Vec::with_capacity(rows.len());
+    // Each incremental update with the metadata decoded for it here, which the
+    // batch import needs too.
+    let mut ordinary = Vec::with_capacity(rows.len());
     for row in rows {
         let bytes = Zeroizing::new(decode_base64(&row.borrow().update_data)?);
         let meta = get_import_blob_metadata(&bytes)?;
@@ -190,12 +190,9 @@ fn import_history_tail_updates<R: std::borrow::Borrow<DocumentHistoryUpdate>>(
             ImportBlobMode::Snapshot | ImportBlobMode::ShallowSnapshot => {
                 import_snapshot(doc, &bytes)?;
             }
-            ImportBlobMode::Update => {
-                ordinary.push(bytes);
-                ordinary_metas.push(meta);
-            }
+            ImportBlobMode::Update => ordinary.push((bytes, meta)),
         }
     }
-    import_decoded_updates(doc, &ordinary, &ordinary_metas)?;
+    import_decoded_updates(doc, &ordinary)?;
     Ok(())
 }

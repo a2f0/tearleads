@@ -159,32 +159,35 @@ fn a_tail_row_that_is_not_an_update_is_refused() {
 #[test]
 fn importing_decoded_updates_is_importing_updates() {
     let (updates, texts) = edits();
-    let metas: Vec<_> = updates
+    let decoded: Vec<(Vec<u8>, _)> = updates
         .iter()
-        .map(|update| get_import_blob_metadata(update).unwrap())
+        .map(|update| (update.clone(), get_import_blob_metadata(update).unwrap()))
         .collect();
 
     for through in 0..=updates.len() {
-        let decoded = create_document_with_peer_id(9).unwrap();
-        import_decoded_updates(&decoded, &updates[..through], &metas[..through]).unwrap();
+        let from_decoded = create_document_with_peer_id(9).unwrap();
+        import_decoded_updates(&from_decoded, &decoded[..through]).unwrap();
         let plain = create_document_with_peer_id(9).unwrap();
         import_updates(&plain, &updates[..through]).unwrap();
         assert_eq!(
-            encode_version_vector(&decoded),
+            encode_version_vector(&from_decoded),
             encode_version_vector(&plain)
         );
-        assert_eq!(read_document_text(&decoded), read_document_text(&plain));
+        assert_eq!(
+            read_document_text(&from_decoded),
+            read_document_text(&plain)
+        );
         if through > 0 {
-            assert_eq!(read_document_text(&decoded), texts[through - 1]);
+            assert_eq!(read_document_text(&from_decoded), texts[through - 1]);
         }
     }
 
     // Both refuse an update whose dependency is absent.
     for (from, to) in [(1, 2), (2, 4)] {
-        let decoded = create_document_with_peer_id(9).unwrap();
+        let from_decoded = create_document_with_peer_id(9).unwrap();
         let plain = create_document_with_peer_id(9).unwrap();
         let refused = [
-            import_decoded_updates(&decoded, &updates[from..to], &metas[from..to]),
+            import_decoded_updates(&from_decoded, &decoded[from..to]),
             import_updates(&plain, &updates[from..to]),
         ];
         for result in refused {
