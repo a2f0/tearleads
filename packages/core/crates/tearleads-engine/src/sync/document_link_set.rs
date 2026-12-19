@@ -7,8 +7,9 @@ use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
 use super::document_link_set_bundle::{
-    LinkSetBundleSpec, ParsedDocLinkState, build_link_set_content_key_bundle,
-    build_updated_doc_projection, collect_keks_for_link_set, parse_doc_link_state,
+    DocumentLinkSetChange, LinkSetBundleSpec, ParsedDocLinkState,
+    build_link_set_content_key_bundle, build_updated_doc_projection, collect_keks_for_link_set,
+    parse_doc_link_state,
 };
 pub use super::document_link_set_helpers::replay_document_placement_intent;
 use super::document_link_set_helpers::{
@@ -52,6 +53,19 @@ pub struct DocumentLinkSetOutcome {
     pub mutated: bool,
 }
 
+fn unchanged_link_set(
+    document_id: &str,
+    parsed: &ParsedDocLinkState<'_>,
+) -> DocumentLinkSetOutcome {
+    DocumentLinkSetOutcome {
+        document_id: document_id.to_owned(),
+        linked_container_ids: parsed.current_linked.clone(),
+        manifest_hash: parsed.prev_manifest_hash.to_owned(),
+        content_key_epoch: parsed.current_ck_epoch,
+        mutated: false,
+    }
+}
+
 fn check_idempotent_link_set<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
@@ -75,13 +89,7 @@ fn check_idempotent_link_set<S: StoragePort + ?Sized>(
                 parsed.current_ck_epoch,
                 now_iso,
             )?;
-            Ok(Some(DocumentLinkSetOutcome {
-                document_id: document_id.to_owned(),
-                linked_container_ids: parsed.current_linked.clone(),
-                manifest_hash: parsed.prev_manifest_hash.to_owned(),
-                content_key_epoch: parsed.current_ck_epoch,
-                mutated: false,
-            }))
+            Ok(Some(unchanged_link_set(document_id, parsed)))
         }
         DocumentLinkSetOp::Unlink if !already_linked => {
             persist_link_set_local_ack(
@@ -93,13 +101,7 @@ fn check_idempotent_link_set<S: StoragePort + ?Sized>(
                 parsed.current_ck_epoch,
                 now_iso,
             )?;
-            Ok(Some(DocumentLinkSetOutcome {
-                document_id: document_id.to_owned(),
-                linked_container_ids: parsed.current_linked.clone(),
-                manifest_hash: parsed.prev_manifest_hash.to_owned(),
-                content_key_epoch: parsed.current_ck_epoch,
-                mutated: false,
-            }))
+            Ok(Some(unchanged_link_set(document_id, parsed)))
         }
         DocumentLinkSetOp::Unlink if parsed.current_linked.len() <= 1 => {
             Err(SyncError::Protocol(format!(
@@ -337,10 +339,13 @@ fn commit_link_set_success<S: StoragePort + ?Sized>(
 /// mutation, repairing stale container KEK paths if needed, rotating the
 /// document DEK on unlink or stale bundle, and rewrapping active attachments.
 ///
+/// Signs nothing, and reports the current links, if `change` is not wanted for
+/// the head it would sign for, which may be newer than the caller's.
+///
 /// # Errors
 /// Returns [`SyncError`] on HTTP refusal, verification failure, crypto error, or SQLite error.
 #[allow(clippy::too_many_arguments)]
-pub fn mutate_document_link_set<S, H, K, C, R>(
+pub fn mutate_document_link_set<'w, S, H, K, C, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -349,7 +354,7 @@ pub fn mutate_document_link_set<S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     document_id: &str,
     target_container_id: &str,
-    op: DocumentLinkSetOp,
+    change: impl Into<DocumentLinkSetChange<'w>>,
     now_iso: &str,
 ) -> Result<DocumentLinkSetOutcome, SyncError>
 where
@@ -361,10 +366,9 @@ where
 {
     validate_path_segment(document_id, "documentId")?;
     validate_path_segment(target_container_id, "targetContainerId")?;
-    let path = match op {
-        DocumentLinkSetOp::Link => format!("/documents/{document_id}/link"),
-        DocumentLinkSetOp::Unlink => format!("/documents/{document_id}/unlink"),
-    };
+    let change = change.into();
+    let op = change.op;
+    let path = format!("/documents/{document_id}/{}", op.route());
     let mut attempt = 0_usize;
     loop {
         attempt += 1;
@@ -380,6 +384,9 @@ where
             now_iso,
         )?;
         let parsed = parse_doc_link_state(&doc_proj)?;
+        if !change.is_wanted_for(&doc_proj)? {
+            return Ok(unchanged_link_set(document_id, &parsed));
+        }
         if let Some(idempotent) = check_idempotent_link_set(
             storage,
             document_id,

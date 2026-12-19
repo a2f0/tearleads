@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use serde_json::Value;
-use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::documents::{get_document, get_document_projection};
 use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
@@ -18,6 +18,8 @@ use super::document_stale_heal_support::req_field;
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
+use super::mutations::author::derive_container_manifest_from_state;
+use super::mutations::wire_types::is_already_deleted_container_error;
 use super::purge::{DocumentPurgeLocalMode, verify_and_commit_document_purge_proof_with_mode};
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
@@ -128,7 +130,16 @@ impl RecoverDocumentPurgeStep {
                     };
                 }
                 PurgeRecoveryPhase::FetchContainerProjection { targets, mut sub } => {
-                    match sub.step(deps, incoming.take(), warmed_users)? {
+                    let progress = match sub.step(deps, incoming.take(), warmed_users) {
+                        // The folder was deleted too. The path that the proof
+                        // kept serves instead if this device has verified it.
+                        Err(err) if is_already_deleted_container_error(&err) => {
+                            let path = pinned_purge_path(deps.storage, &targets.proof)?;
+                            SyncStepProgress::Done(path.ok_or(err)?)
+                        }
+                        progress => progress?,
+                    };
+                    match progress {
                         SyncStepProgress::NeedHttp(req) => {
                             self.phase =
                                 PurgeRecoveryPhase::FetchContainerProjection { targets, sub };
@@ -286,6 +297,38 @@ impl RecoverDocumentPurgeStep {
         deps.exec.remove_verified_doc_projection(&self.document_id);
         Ok(())
     }
+}
+
+/// The folder path that `proof` carries, if each head on it is the one that
+/// this device last verified for that folder: a head's hash commits to its state.
+fn pinned_purge_path<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    proof: &Value,
+) -> Result<Option<Value>, SyncError> {
+    let Some(bundles) = proof
+        .get("authorizingContainerPath")
+        .and_then(Value::as_array)
+    else {
+        return Ok(None);
+    };
+    let mut path = Vec::with_capacity(bundles.len());
+    for bundle in bundles {
+        let Some(state) = bundle.get("state") else {
+            return Ok(None);
+        };
+        let head = derive_container_manifest_from_state(state)?;
+        let pinned = get_access_manifest_checkpoint(
+            storage,
+            "container",
+            req_field(&head.state, "organizationId", "purge path state")?,
+            req_field(&head.state, "containerId", "purge path state")?,
+        )?;
+        if pinned.is_none_or(|pin| pin.manifest_hash != head.manifest_hash) {
+            return Ok(None);
+        }
+        path.push(json!({ "manifestHash": head.manifest_hash, "state": head.state }));
+    }
+    Ok(Some(json!({ "path": path })))
 }
 
 fn extract_purge_targets(proof: Value) -> Result<ParsedPurgeTargets, SyncError> {

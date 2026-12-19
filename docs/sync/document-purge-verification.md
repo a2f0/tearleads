@@ -21,6 +21,52 @@ conflicting checkpoints remain integrity errors. The retained purge-time proof
 alone cannot resolve this ordering ambiguity, so deletion after a later path
 checkpoint is not guaranteed.
 
+The proof's authorizing path is normally checked against a fresh projection of
+the document's folder. Once that folder is deleted too, the server has none left
+to serve. The client then accepts the path that came with the proof only if every
+head on it is the one it last verified for that folder itself
+([`sync/step_doc_purge.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_doc_purge.rs)).
+Otherwise it keeps its copy: an unsigned not-found answer never removes one.
+
+## Before a purge is signed
+
+A purge is permanent, and the folder a document is shown in comes from an
+unsigned listing that may be old or false. The listing therefore only says what
+the user selected. Right before signing, the client compares that selection with
+the document's verified head, which must not be older than its own checkpoints
+([`sync/purge_placement.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs)):
+
+- The document has no signed link outside the folders being deleted.
+- The signed path runs through the selected folder, below the parent it was
+  selected in.
+- If the folder was shown in the Trash, the signed path runs through that Trash,
+  and the Trash has its slot in its own signed state.
+
+If any of this fails, nothing is signed. The client sets the document's local
+folders to the signed ones, unless a move made on this device is still to be
+sent, counts the document as kept, and goes on with the rest. An unlink is checked
+the same way against the exact head that it is signed for. The API refuses a purge
+or unlink signed for an older head, so a move that commits in between also keeps
+the document. Its local folders are then corrected by the next sync.
+
+Two things have no signed links to compare:
+
+- **A document that was never sent** goes by the signed path of the folder it is
+  in, which is read again first.
+- **An empty folder** is deleted by an unsigned request. The API refuses it if the
+  folder is no longer below the expected one. A folder inside the Trash is deleted
+  only once the Trash has been verified, by a document purged from it or by its
+  own signed path. If a folder in the Trash was selected, its path is read again
+  for this. Empty folders inside a folder selected outside the Trash, which the
+  app does not offer, are deleted without this check.
+
+If the signed path that decides cannot be read, nothing is deleted on it, also
+when the server only says that the folder is gone.
+
+The check runs for each document right before its own purge, not for all of them
+up front. If a deletion is interrupted, some documents may already be purged while
+others remain, but each of them was verified to be in the selection.
+
 [Principal](../glossary/principals.md#principal) dependencies use compact
 [`policyEvidence` sources](../principals/projection-policy-evidence.md) and
 signed directory payloads. A source is capped at the exact historical citation
