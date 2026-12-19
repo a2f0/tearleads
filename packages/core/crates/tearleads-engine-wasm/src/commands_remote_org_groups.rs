@@ -9,7 +9,7 @@ use tearleads_engine::admin::group_commit::{
     AuthoredGroupCommit, GrantedContainers, GroupCommitChange, GroupCommitInput,
     author_group_commit, directory_group_policies,
 };
-use tearleads_engine::admin::group_metadata::seal_group_name;
+use tearleads_engine::admin::group_metadata::{assert_metadata_container, seal_group_name};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::apply_committed_read_model_delta;
 use tearleads_engine::admin::policy_journal::{
@@ -160,6 +160,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         &spec.organization_state_hash,
         caller_keys,
     )?;
+    assert_metadata_container(projection, organization_id, &directory)?;
     let group_policies = merge_group_policies(
         &directory.policies,
         executor.map(DefaultSyncLaneExecutor::group_policies),

@@ -45,6 +45,8 @@ pub struct DirectoryGroups {
     pub policies: StringMap<GroupPrincipalPolicyRef>,
     /// Everyone who is in the Admins group or once was.
     pub administrators: BTreeSet<String>,
+    /// The containers that the Admins group's policy lists.
+    pub admins_containers: BTreeSet<String>,
 }
 
 /// Reads every group in an organization's directory. The keys that
@@ -69,9 +71,12 @@ pub fn directory_group_policies<S: StoragePort + ?Sized>(
             administrators.extend(head.member_user_ids.iter().cloned());
         }
     }
+    let admins = load_directory_group(storage, &descriptor, &descriptor.admin_group_id)?;
+    let listed = admins.snapshot.grants.into_iter();
     Ok(DirectoryGroups {
         policies,
         administrators,
+        admins_containers: listed.map(|grant| grant.container_id).collect(),
     })
 }
 

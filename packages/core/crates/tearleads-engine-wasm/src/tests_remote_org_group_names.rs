@@ -14,6 +14,25 @@ use crate::tests_child_projection_fixtures::ROOT_CONTAINER_KEK;
 const OTHER_ORG: &str = "other-org";
 const NOT_METADATA: &str = "only for the organization's metadata container";
 
+/// Asks for a new group, with `path` as the metadata container.
+pub(super) fn create(path: &[&ContainerFixture]) -> Value {
+    let organization_id = path[0].proj_wire["organizationId"].as_str().unwrap();
+    let requested = path[path.len() - 1].proj_wire["containerId"]
+        .as_str()
+        .unwrap();
+    let batch = decode_container_writer_projections_batch(
+        &projection_batch(organization_id, path),
+        &[requested.to_owned()],
+        &HeldProjectionCitations::default(),
+    );
+    let DecodedContainerProjectionItem::Projection { projection, .. } =
+        batch.unwrap().results.remove(0)
+    else {
+        panic!("the server sent no projection");
+    };
+    json!({ "name": " Family Care ", "metadataProjection": projection })
+}
+
 impl Groups {
     /// A container signed with `signer`'s key, which Alice can open too.
     fn container_by(
@@ -112,18 +131,41 @@ fn a_name_is_not_sealed_for_another_container_of_the_organization() {
     let shared = groups.container_by(&gen_keys(0x81), ORG_ID, None, None);
     let error = groups.refusal_for(&[&shared]);
     assert!(error.contains(NOT_METADATA), "{error}");
+
+    // The metadata container is a root, which shares its key with no parent.
+    let above = Some((CONTAINER_ID, &shared));
+    let slot = metadata_slot(ORG_ID);
+    let child = groups.container_by(&gen_keys(0x81), ORG_ID, above, Some(&slot));
+    let error = groups.refusal_for(&[&shared, &child]);
+    assert!(error.contains(NOT_METADATA), "{error}");
+}
+
+#[test]
+fn a_name_is_not_sealed_for_a_container_that_admins_do_not_list() {
+    let mut groups = Groups::new();
+    // Alice administers the organization. So did anyone since removed from it,
+    // whose signature on a new container looks no different.
+    let decoy = container(
+        &groups.host,
+        "66666666-6666-4666-8666-666666666666",
+        None,
+        Some(&metadata_slot(ORG_ID)),
+        &live_actor(&groups.fx.alice, ORG_ID),
+    );
+    let error = groups.refusal_for(&[&decoy]);
+    assert!(error.contains(NOT_METADATA), "{error}");
 }
 
 #[test]
 fn a_name_is_not_sealed_for_the_readers_of_another_organization() {
     let mut groups = Groups::new();
-    let slot = metadata_slot(OTHER_ORG);
-    let other = groups.container_by(&gen_keys(0x81), OTHER_ORG, None, Some(&slot));
-    let error = groups.refusal_for(&[&other]);
-    assert!(error.contains(NOT_METADATA), "{error}");
+    for slot in [metadata_slot(OTHER_ORG), metadata_slot(ORG_ID)] {
+        let other = groups.container_by(&gen_keys(0x81), OTHER_ORG, None, Some(&slot));
+        let error = groups.refusal_for(&[&other]);
+        assert!(error.contains(NOT_METADATA), "{error}");
+    }
 
     // Below a root, another organization may claim any slot but its own.
-    let mut groups = Groups::new();
     let actor = live_actor(&gen_keys(0x81), OTHER_ORG);
     let parent = container(&groups.host, "parent", None, None, &actor);
     let slot = metadata_slot(ORG_ID);

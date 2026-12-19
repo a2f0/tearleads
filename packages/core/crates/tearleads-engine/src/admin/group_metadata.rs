@@ -12,6 +12,7 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use zeroize::Zeroizing;
 
+use super::group_commit::DirectoryGroups;
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_snapshot::parse_snapshot_from_summary;
 use crate::sync::SyncError;
@@ -336,27 +337,40 @@ pub(crate) fn current_group_metadata_key<'a>(
         .ok_or_else(|| SyncError::protocol("Group metadata container key is unavailable"))
 }
 
-/// Whether the verified `projection` ends at the container that `organization_id`
-/// keeps its group names in. Another organization may give a container the same
-/// slot, so it has to be this one's as well.
-fn is_metadata_container(projection: &Value, organization_id: &str) -> Result<bool, SyncError> {
-    let slot = derive_organization_metadata_container_system_slot(organization_id)?;
-    let container = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|path| path.last()?.get("state"));
-    Ok(container.is_some_and(|state| {
-        let signed = |field| state.get(field).and_then(Value::as_str);
-        signed("systemSlot") == Some(&*slot) && signed("organizationId") == Some(organization_id)
-    }))
-}
-
-/// Seals a new group's name under the current key of the organization's metadata
-/// container, which the verified `projection` ends at and `caller_keys` open.
+/// Refuses a `projection` of any container but the one that `organization_id`
+/// keeps its group names in: a root with the slot for them, which the signed
+/// policy of Admins lists. The server might offer one that others can read.
 ///
 /// # Errors
-/// Returns [`SyncError`] if `projection` ends at any other container, the keys
-/// do not open it, or the name is not valid.
+/// Returns [`SyncError`] if `projection` is of any other container.
+pub fn assert_metadata_container(
+    projection: &Value,
+    organization_id: &str,
+    directory: &DirectoryGroups,
+) -> Result<(), SyncError> {
+    let slot = derive_organization_metadata_container_system_slot(organization_id)?;
+    let path = projection.get("path").and_then(Value::as_array);
+    if let Some([container]) = path.map(Vec::as_slice) {
+        let signed = |field| container.get("state")?.get(field)?.as_str();
+        if signed("systemSlot") == Some(&*slot)
+            && signed("organizationId") == Some(organization_id)
+            && signed("containerId").is_some_and(|id| directory.admins_containers.contains(id))
+        {
+            return Ok(());
+        }
+    }
+    Err(SyncError::protocol(
+        "group names are sealed only for the organization's metadata container",
+    ))
+}
+
+/// Seals a new group's name under the current key of the container that
+/// `projection` ends at and `caller_keys` open. The caller has verified the
+/// projection, and [`assert_metadata_container`] has accepted it.
+///
+/// # Errors
+/// Returns [`SyncError`] if the keys do not open the container, or the name is
+/// not valid.
 pub fn seal_group_name<C, R>(
     crypto: &C,
     rng: &mut R,
@@ -370,11 +384,6 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if !is_metadata_container(projection, organization_id)? {
-        return Err(SyncError::protocol(
-            "group names are sealed only for the organization's metadata container",
-        ));
-    }
     let keks =
         unwrap_container_kek_path_for_mutation(crypto, projection, caller_keys, &StringMap::new())?;
     let key = current_group_metadata_key(organization_id, projection, &keks)?;

@@ -9,8 +9,8 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::admin::policy_mutations::{
-    InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalSigner, build_initial_group_policy,
-    build_initial_organization_policy, compute_authored_policy_head,
+    InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalGrantEntry, PrincipalSigner,
+    build_initial_group_policy, build_initial_organization_policy, compute_authored_policy_head,
 };
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::hex_lower;
@@ -32,6 +32,7 @@ use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
 
 #[path = "tests_remote_org_group_names.rs"]
 mod names;
+use names::create;
 
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
@@ -61,7 +62,7 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
         signing_secret_key: &alice.sign_key,
     };
     let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
-    let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str| {
+    let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str, grants: &[_]| {
         build_initial_group_policy(
             rng,
             &signer,
@@ -70,15 +71,19 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
                 payload_ciphertext: "ct-sys",
                 initial_projection: std::slice::from_ref(&alice_proj),
                 initial_member_targets: std::slice::from_ref(&alice_tgt),
-                initial_grants: &[],
+                initial_grants: grants,
                 external_authority: None,
                 signed_at: NOW_ISO,
             },
         )
         .unwrap()
     };
-    let adm = make_grp(&mut rng, ADMIN_GRP);
-    let mem = make_grp(&mut rng, MEMBER_GRP);
+    let names = PrincipalGrantEntry {
+        container_id: CONTAINER_ID.to_owned(),
+        access_level: "admin".to_owned(),
+    };
+    let adm = make_grp(&mut rng, ADMIN_GRP, &[names]);
+    let mem = make_grp(&mut rng, MEMBER_GRP, &[]);
     let group_heads = [&adm, &mem].map(|group| group.head.clone());
     let org = build_initial_organization_policy(
         &mut rng,
@@ -331,22 +336,6 @@ struct Committed {
     url: String,
     body: Value,
     data: Value,
-}
-
-/// Asks for a new group, with `path` as the metadata container.
-fn create(path: &[&ContainerFixture]) -> Value {
-    let organization_id = path[0].proj_wire["organizationId"].as_str().unwrap();
-    let batch = decode_container_writer_projections_batch(
-        &projection_batch(organization_id, path),
-        &[CONTAINER_ID.to_owned()],
-        &HeldProjectionCitations::default(),
-    );
-    let DecodedContainerProjectionItem::Projection { projection, .. } =
-        batch.unwrap().results.remove(0)
-    else {
-        panic!("the server sent no projection");
-    };
-    json!({ "name": " Family Care ", "metadataProjection": projection })
 }
 
 fn add_bob() -> Value {
