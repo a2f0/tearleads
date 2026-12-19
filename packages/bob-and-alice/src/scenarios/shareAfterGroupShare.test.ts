@@ -45,6 +45,7 @@ test("a user share right after a group share above it lands", async () => {
   const during = await createChain(world, alice, "during");
   await world.shareWithGroup(alice, during.a, team, "write");
   const peer = await world.newDevice(alice);
+  await peer.holdFolder(during.b.id);
   const [device] = alice.devices;
   if (!device) throw new Error("alice has no device");
   const sharePath = `/containers/${during.c.id}/share`;
