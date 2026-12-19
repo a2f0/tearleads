@@ -18,9 +18,10 @@ use super::personal_org_rotation_rekey::rotate_one_personal_group;
 use super::personal_org_rotation_remat::recover_pending_rotation_journal;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, ensure_member_targets_resolved,
-    find_group_head_hash, load_group_summary, load_org_and_descriptor, parse_snapshot_from_summary,
+    find_group_head_hash, load_group_summary, load_org_and_descriptor,
 };
 use super::policy_mutations::PrincipalMemberEnvelope;
+use super::policy_snapshot::parse_snapshot_from_summary;
 
 /// Result of [`rotate_stale_shared_org_groups`].
 #[derive(Debug)]

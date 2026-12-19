@@ -62,6 +62,7 @@ where
             next_descriptor: &next_descriptor,
             admin_projection: &ctx.organization_policy.projection,
             admin_targets: &org_targets,
+            signer_encryption_secret_key: None,
             signed_at: ctx.signed_at,
         },
     )?;

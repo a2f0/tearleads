@@ -6,7 +6,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::policy_mutations::{
     SignPrincipalPolicyInput, assert_targets_match_projection, sign_principal_policy_request,
-    wrap_principal_secret_for_members,
+    unwrap_principal_secret_with_key, wrap_principal_secret_for_members,
 };
 use super::policy_mutations_ops::{
     GroupPolicyUpdateContext, build_rotated_group_policy, generate_principal_kem, resolve_ext_auth,
@@ -29,6 +29,9 @@ pub struct OrgDirectorySuccessorInput<'a> {
     pub admin_projection: &'a [PrincipalProjectionEntry],
     /// Admins' user encryption targets.
     pub admin_targets: &'a [MemberEncryptionTarget],
+    /// The signer's ML-KEM-1024 secret key, to keep the organization key when
+    /// the only change is an added admin. Without it the key is rotated.
+    pub signer_encryption_secret_key: Option<&'a [u8]>,
     /// Canonical ISO-8601 timestamp.
     pub signed_at: &'a str,
 }
@@ -146,25 +149,33 @@ pub fn build_organization_directory_successor_policy<R: RngPort + ?Sized>(
             .iter()
             .all(|m| input.admin_projection.contains(m));
     let epochs_match = !has_stale_member_envelope_epoch(&cur.member_envelopes, input.admin_targets);
-    let (key_epoch, pk_b64, key_fp, envelopes, new_sk) = if same_admins && epochs_match {
-        (
-            cur.head.key_epoch,
-            cur.encapsulation_public_key.clone(),
-            cur.head.key_fingerprint.clone(),
-            cur.member_envelopes.clone(),
-            None,
-        )
+    let current_key_envelopes = if !epochs_match {
+        None
+    } else if same_admins {
+        Some(cur.member_envelopes.clone())
     } else {
-        let (pk, sk) = generate_principal_kem(rng)?;
-        let envs = wrap_principal_secret_for_members(rng, &sk, input.admin_targets)?;
-        (
-            cur.head.key_epoch + 1,
-            encode_canonical_base64(&pk),
-            hex_lower(&sha256_bytes(&pk)),
-            envs,
-            Some(sk),
-        )
+        wrap_current_key_for_added_admins(rng, input)?
     };
+    let (key_epoch, pk_b64, key_fp, envelopes, new_sk) =
+        if let Some(envelopes) = current_key_envelopes {
+            (
+                cur.head.key_epoch,
+                cur.encapsulation_public_key.clone(),
+                cur.head.key_fingerprint.clone(),
+                envelopes,
+                None,
+            )
+        } else {
+            let (pk, sk) = generate_principal_kem(rng)?;
+            let envs = wrap_principal_secret_for_members(rng, &sk, input.admin_targets)?;
+            (
+                cur.head.key_epoch + 1,
+                encode_canonical_base64(&pk),
+                hex_lower(&sha256_bytes(&pk)),
+                envs,
+                Some(sk),
+            )
+        };
     sign_principal_policy_request(
         rng,
         signer,
@@ -186,6 +197,44 @@ pub fn build_organization_directory_successor_policy<R: RngPort + ?Sized>(
         },
         new_sk,
     )
+}
+
+/// Wraps the organization's current key for admins who joined, or returns `None`
+/// when an admin left or the signer cannot open the key, so it must be rotated.
+fn wrap_current_key_for_added_admins<R: RngPort + ?Sized>(
+    rng: &mut R,
+    input: &OrgDirectorySuccessorInput<'_>,
+) -> Result<Option<Vec<PrincipalMemberEnvelope>>, SyncError> {
+    let cur = input.current;
+    let only_grew = cur
+        .projection
+        .iter()
+        .all(|m| input.admin_projection.contains(m));
+    let Some(secret) = input
+        .signer_encryption_secret_key
+        .filter(|_| only_grew)
+        .and_then(|sk| {
+            unwrap_principal_secret_with_key(
+                &cur.member_envelopes,
+                sk,
+                &cur.encapsulation_public_key,
+            )
+            .ok()
+        })
+    else {
+        return Ok(None);
+    };
+    let added: Vec<MemberEncryptionTarget> = input
+        .admin_targets
+        .iter()
+        .filter(|t| cur.projection.iter().all(|m| m.user_id != t.user_id))
+        .cloned()
+        .collect();
+    let mut envelopes = cur.member_envelopes.clone();
+    envelopes.append(&mut wrap_principal_secret_for_members(
+        rng, &secret, &added,
+    )?);
+    Ok(Some(envelopes))
 }
 
 pub(super) fn has_stale_member_envelope_epoch(

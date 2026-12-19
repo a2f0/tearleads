@@ -22,10 +22,11 @@ use super::personal_org_rotation_rekey::{rotate_one_personal_group, should_rotat
 use super::personal_org_rotation_remat::recover_pending_rotation_journal;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
-    load_org_and_descriptor, parse_snapshot_from_summary,
+    load_org_and_descriptor,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_mutations::OrganizationAuthorityDescriptor;
+use super::policy_snapshot::parse_snapshot_from_summary;
 
 /// Authenticated signing & unwrap credentials for rotating a personal organization.
 pub struct PersonalOrgRotationActor<'a> {

@@ -37,6 +37,12 @@ pub mod vfs;
 #[cfg(test)]
 mod admin_grants_billing_tests;
 #[cfg(test)]
+mod admin_group_commit_fixtures;
+#[cfg(test)]
+mod admin_group_commit_tests;
+#[cfg(test)]
+mod admin_group_commit_vector_tests;
+#[cfg(test)]
 mod admin_org_create_tests;
 #[cfg(test)]
 mod admin_org_read_model_edge_tests;

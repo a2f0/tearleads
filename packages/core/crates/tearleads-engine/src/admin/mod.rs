@@ -2,6 +2,9 @@
 //! over `tearleads-client` I/O ports (`StoragePort`, `HttpPort`, `ClockPort`,
 //! `RngPort`) and `tearleads-core` keying/PQC primitives.
 
+/// Authoring of one group change as the complete set of policies it commits.
+pub mod group_commit;
+mod group_commit_containers;
 /// Authenticated JSON HTTP client with `GET`/`POST`/`PUT`/`DELETE` body support,
 /// Bearer auth, API version tracking, and `202` principal-history preparation retry.
 pub mod http;
@@ -60,6 +63,7 @@ pub mod policy_mutations;
 pub mod policy_mutations_grants;
 /// High-level principal policy builders (initial group/org, add/remove member, rotate key).
 pub mod policy_mutations_ops;
+mod policy_snapshot;
 /// Principal policy wire types and v2 `OrganizationAuthorityDescriptor` codec.
 pub mod policy_types;
 /// Authenticated Root Admin API client covering all 18 `/root/*` endpoints with
