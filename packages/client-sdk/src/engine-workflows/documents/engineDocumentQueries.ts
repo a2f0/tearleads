@@ -14,7 +14,10 @@ import type {
   RecoveryOrganizationQueryInput,
   RecoverySummary,
 } from "../../workflows/container-contents/documentQueries/types";
-import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
+import {
+  createContainerDocumentObjectSyncState,
+  syncedContainerDocumentObjectSyncState,
+} from "../../workflows/container-contents/syncState";
 import {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,
@@ -245,7 +248,11 @@ async function loadEngineDocumentSyncState(
         };
       }
     }
-    return syncedContainerDocumentObjectSyncState;
+    // Nothing is queued while an import holds its document back for the file.
+    const summary = await loadEngineDocumentSummary(client, localId);
+    return createContainerDocumentObjectSyncState({
+      localOnly: summary !== null && !summary.documentId,
+    });
   }
   const refusalCode = parseSyncRefusalCode(update?.syncFailureCode);
   return {

@@ -114,7 +114,12 @@ commits without its own pending update and scheduled sync waits, so the first
 `attachFiles` delta carries it and the import costs one
 [Loro update](../../../glossary/content.md#loro-update); if that attach does not
 land, the store enqueues the birth on its own. A caller that gives up before
-attaching must call `attachFiles([])` to release the wait. The engine document
+attaching must call `attachFiles([])` to release the wait. If nobody does, for
+example because the app closed, the engine releases it two minutes after the
+first edit
+([`held_births.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/held_births.rs)):
+the document is sent with everything written since, and a file attached later
+follows in an update of its own. The engine document
 store
 ([`engineDocumentStore.ts`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStore.ts))
 takes the option, with `remoteSyncMode`, in a trailing

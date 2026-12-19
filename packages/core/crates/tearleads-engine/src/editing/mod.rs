@@ -22,6 +22,8 @@ pub(crate) mod document_relink_intent;
 pub mod document_restore;
 /// Unified typed error model for interactive editing, history, backfill, and projections.
 pub mod error;
+/// Release of documents whose first edits an import held back.
+pub mod held_births;
 /// Document history timeline replay (`DocumentHistoryViewer`).
 pub mod history;
 mod history_canonical;
@@ -86,6 +88,7 @@ pub use document_restore::{
     RestoreDocumentSource, restore_document_content,
 };
 pub use error::EditingError;
+pub use held_births::{MAX_BIRTH_HOLD_MS, release_held_birth};
 pub use history::{
     DocumentHistoryStop, DocumentHistoryViewer, HistoryVersionEntry, order_history_stops,
     order_history_stops_by_lamport, read_document_history_view,
