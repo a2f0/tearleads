@@ -243,6 +243,8 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       expect((await asyncHost.listAllDocuments()).totalCount).toBe(0);
       expect(await asyncHost.loadDocumentSummary("missing-doc")).toBeNull();
       expect(await asyncHost.findDocumentSummary("missing-doc")).toBeNull();
+      expect(await asyncHost.digestDocuments()).toEqual([]);
+      expect(await asyncHost.digestDocumentFolders()).toEqual([]);
       expect(await asyncHost.searchDocuments("async")).toEqual([]);
       expect(
         (

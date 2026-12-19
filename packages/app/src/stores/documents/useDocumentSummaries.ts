@@ -4,7 +4,7 @@ import {
   type DomainScope,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import { listEngineAllDocuments } from "@tearleads/client-sdk/engine-workflows";
+import { createEngineDocumentList } from "@tearleads/client-sdk/engine-workflows";
 import {
   type Dispatch,
   type SetStateAction,
@@ -12,7 +12,6 @@ import {
   useEffect,
   useMemo,
 } from "react";
-import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
@@ -174,25 +173,25 @@ function usePersistedDocumentSummaries({
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
-  const explorerSlice = useOptionalEngineSlice("explorer");
-  const explorerSliceRevision = explorerSlice?.revision ?? 0;
   const { view } = useDeviceFirstContainerContents();
   useEffect(() => {
-    void explorerSliceRevision;
     if (appData.infra.dbStatus !== "ready") {
       setSummaryState({ domainScope, summaries: [], ready: false });
       return;
     }
 
+    const documents = engineClient
+      ? createEngineDocumentList(
+          engineClient,
+          documentKind === undefined ? {} : { documentKind },
+        )
+      : null;
     return subscribeToDocumentSummaryDirectory({
       isCurrent: () =>
         tearleads.runtime.input().state.domainScope === domainScope,
       load: async () =>
-        engineClient
-          ? listEngineAllDocuments(
-              engineClient,
-              documentKind === undefined ? undefined : { documentKind },
-            )
+        documents
+          ? documents.read()
           : ((
               await tearleads.documents.list(
                 documentKind === undefined ? {} : { documentKind },
@@ -222,7 +221,6 @@ function usePersistedDocumentSummaries({
     documentKind,
     domainScope,
     engineClient,
-    explorerSliceRevision,
     loadErrorMessage,
     mergeSummary,
     setSummaryState,

@@ -10,12 +10,13 @@ use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+use crate::commands_document_digests::SHARD_SQL;
 use crate::commands_document_summaries::{EXTRA_META_SQL, decode_extra_meta};
 #[cfg(test)]
 use crate::commands_query_scope::parse_scope_params;
 pub(crate) use crate::commands_query_scope::{
-    ParsedScopeParams, ScopeFilter, resolve_scope_filter_parsed, sql_placeholders, sql_raw_str,
-    sql_str, sql_u64,
+    ParsedScopeParams, ScopeFilter, resolve_scope_filter_parsed, sql_placeholders,
+    sql_placeholders_from, sql_raw_str, sql_str, sql_u64,
 };
 #[cfg(test)]
 pub(crate) use crate::commands_query_scope::{opt_offset, parse_opt_str_list};
@@ -24,6 +25,7 @@ use crate::commands_search::{
     SearchDocumentsCoreInput, SearchResultItemCore, SearchSortDirCore, SearchSortKeyCore,
     search_documents_core,
 };
+use crate::document_placements::in_container_sql;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
 #[derive(Clone)]
@@ -47,6 +49,7 @@ pub(crate) struct ListAllDocumentsCoreInput<'a> {
     pub(crate) document_kind: Option<&'a str>,
     pub(crate) organization_id: Option<&'a str>,
     pub(crate) require_hydrated: bool,
+    pub(crate) shards: Option<&'a [String]>,
     pub(crate) sort: &'a str,
     pub(crate) offset: usize,
     pub(crate) limit: usize,
@@ -169,18 +172,8 @@ pub(crate) fn decode_proj_row(row: &SqlRow) -> Option<DocumentProjectionRecord> 
     })
 }
 
-const HYDRATED_SQL: &str =
+pub(crate) const HYDRATED_SQL: &str =
     "NOT (d.document_id IS NOT NULL AND COALESCE(d.snapshot_end_version, '') = '')";
-
-/// Matches a document that the container bound at `?idx` holds, as its place
-/// or as a link.
-fn in_container_sql(idx: usize) -> String {
-    format!(
-        "(p.container_id = ?{idx} OR EXISTS (SELECT 1 FROM \"document_container_projection\" l \
-          WHERE (l.document_id = p.local_id OR (p.document_id IS NOT NULL AND l.document_id = p.document_id)) \
-            AND l.container_id = ?{idx}))"
-    )
-}
 
 /// Lists documents across containers with optional filters.
 #[inline(never)]
@@ -223,6 +216,11 @@ pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
               WHERE c.id = p.container_id AND c.organization_id = ?{idx}))"
         ));
         bindings.push(SqlValue::Text(org.to_owned()));
+    }
+    if let Some(shards) = input.shards {
+        let places = sql_placeholders_from(bindings.len() + 1, shards.len());
+        clauses.push(format!("{SHARD_SQL} IN ({places})"));
+        bindings.extend(shards.iter().cloned().map(SqlValue::Text));
     }
     if input.require_hydrated {
         clauses.push(HYDRATED_SQL.to_owned());
@@ -277,6 +275,7 @@ pub(crate) fn cmd_list_all_documents<H: EngineHostCallbacks>(
         document_kind: opt_str(params, "documentKind")?,
         organization_id: opt_str(params, "organizationId")?,
         require_hydrated: opt_bool(params, "requireHydrated", false)?,
+        shards: None,
         sort: opt_str(params, "sort")?.unwrap_or("updated_desc"),
         offset: opt_offset(params)?,
         limit: opt_limit(params, "limit", 200, 2000)?,

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { DocumentSummary } from "@tearleads/client-sdk";
+import { fingerprintDocumentFolders } from "../../../test/helpers/documentFolders";
 import { subscribeToDocumentSummaryDirectory } from "./documentSummarySubscriptions";
 import { mergeDocumentSummary } from "./useDocumentSummaries";
 
@@ -41,7 +42,7 @@ test("discovery reloads local rows without replaying old titles or overriding a 
     },
     view: {
       getSnapshot: () => ({
-        documentSummariesByContainerId: new Map([["root", rows]]),
+        documentFolders: fingerprintDocumentFolders(new Map([["root", rows]])),
       }),
       subscribe: (listener) => {
         notifyView = listener;
@@ -59,15 +60,22 @@ test("discovery reloads local rows without replaying old titles or overriding a 
   await second.promise;
   expect(loads).toEqual([[hydrated]]);
 
-  rows = [summary("note", "An older view title")];
+  // The same documents again ask for nothing.
+  rows = [shell];
   notifyView();
   expect(readCount).toBe(2);
-  rows = [...rows, summary("newly-discovered")];
+  // Another device renamed one of them: no document came or went.
+  rows = [summary("note", "Renamed elsewhere")];
   notifyView();
   expect(readCount).toBe(3);
+  await Bun.sleep(0);
+  expect(loads.splice(0)).toEqual([[hydrated], [hydrated]]);
+  rows = [...rows, summary("newly-discovered")];
+  notifyView();
+  expect(readCount).toBe(4);
   current = false;
   await second.promise;
-  expect(loads).toEqual([[hydrated]]);
+  expect(loads).toEqual([]);
   notifyPersisted(summary("old-domain"));
   expect(persisted).toEqual([hydrated]);
   stop();
@@ -113,7 +121,7 @@ function directoryHarness() {
     },
     view: {
       getSnapshot: () => ({
-        documentSummariesByContainerId: new Map([["root", rows]]),
+        documentFolders: fingerprintDocumentFolders(new Map([["root", rows]])),
       }),
       subscribe: (listener) => {
         notifyView = listener;

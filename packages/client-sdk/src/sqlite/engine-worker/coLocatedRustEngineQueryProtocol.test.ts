@@ -206,6 +206,14 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         method: "findDocumentSummary",
         options: { containerId: "ctr-1", requireHydrated: true },
       },
+      { id: 34, method: "digestDocuments" },
+      {
+        id: 35,
+        method: "digestDocuments",
+        options: { containerId: "ctr-1", documentKind: "note" },
+      },
+      { id: 36, method: "digestDocumentFolders" },
+      { id: 37, method: "listAllDocuments", options: { shards: ["0a", "ff"] } },
     ];
     for (const sample of valid) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
@@ -275,6 +283,8 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         method: "findDocumentSummary",
         options: { containerId: 7 },
       },
+      { id: 115, method: "digestDocuments", options: { documentKind: 7 } },
+      { id: 116, method: "listAllDocuments", options: { shards: "0a" } },
     ];
     for (const sample of invalid) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(false);

@@ -1,4 +1,7 @@
-import type { DocumentSummary } from "@tearleads/client-sdk";
+import type {
+  DocumentSummary,
+  LocalProjectionSnapshot,
+} from "@tearleads/client-sdk";
 import {
   DIRECTORY_IDLE,
   type DocumentSummaryDirectoryEvent,
@@ -6,40 +9,38 @@ import {
 } from "./documentSummaryDirectoryMachine";
 
 interface SummaryDiscoveryView {
-  getSnapshot: () => {
-    documentSummariesByContainerId: ReadonlyMap<
-      string,
-      ReadonlyArray<DocumentSummary>
-    >;
-  };
+  getSnapshot: () => Pick<LocalProjectionSnapshot, "documentFolders">;
   subscribe: (listener: () => void) => () => void;
 }
 
-/** Discovery adds shells without a document-store persistence notification. */
-function subscribeToDocumentSummaryDiscovery(input: {
+/**
+ * Discovery, and changes that arrive from other devices, reach SQLite without
+ * a document-store persistence notification.
+ */
+function subscribeToDocumentSummaryChanges(input: {
   isCurrent: () => boolean;
-  onDiscovery: () => void;
+  onChange: () => void;
   view: SummaryDiscoveryView;
 }): () => void {
-  const readIds = () =>
-    new Set(
-      [
-        ...input.view.getSnapshot().documentSummariesByContainerId.values(),
-      ].flatMap((rows) => rows.map((row) => row.id)),
+  const readFolders = () => {
+    const folders = input.view.getSnapshot().documentFolders ?? [];
+    return new Set(
+      Array.from(folders, ([containerId, { content }]) =>
+        JSON.stringify([containerId, content]),
+      ),
     );
-  let observed = readIds();
+  };
+  let observed = readFolders();
   return input.view.subscribe(() => {
     if (!input.isCurrent()) return;
-    const current = readIds();
+    const current = readFolders();
     if (
       current.size === observed.size &&
-      [...current].every((id) => observed.has(id))
+      [...current].every((folder) => observed.has(folder))
     )
       return;
     observed = current;
-    // Read titles/kinds from SQLite; an older view shell must never replace a
-    // newer decrypted persisted summary. Metadata-only churn needs no reload.
-    input.onDiscovery();
+    input.onChange();
   });
 }
 
@@ -56,8 +57,10 @@ export function subscribeToDocumentSummaryDirectory(input: {
   view: SummaryDiscoveryView;
 }): () => void {
   let state = DIRECTORY_IDLE;
-  // Bumped by every live write or discovery; a query answers only if none
-  // landed since it started.
+  // Bumped by every live write; a query answers only if none landed since it
+  // started, because its rows could be older than the write. Other changes only
+  // ask for another query: under a steady stream of them, as in a first sync,
+  // the list still shows what each query found.
   let revision = 0;
   const send = (event: DocumentSummaryDirectoryEvent) => {
     state = transitionDocumentSummaryDirectory(state, event);
@@ -100,12 +103,9 @@ export function subscribeToDocumentSummaryDirectory(input: {
     send({ type: "persisted" });
     input.onPersisted(summary);
   });
-  const unsubscribeDiscovery = subscribeToDocumentSummaryDiscovery({
+  const unsubscribeDiscovery = subscribeToDocumentSummaryChanges({
     isCurrent,
-    onDiscovery: () => {
-      revision += 1;
-      void load();
-    },
+    onChange: () => void load(),
     view: input.view,
   });
   void load();

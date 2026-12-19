@@ -1,6 +1,5 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import {
-  listEngineAllDocuments,
   loadEngineDocumentSummary,
   parseEngineAccessLevel,
 } from "@tearleads/client-sdk/engine-workflows";
@@ -19,23 +18,18 @@ export async function loadEngineProjectedContacts(
   client: EngineClient,
   containerId: string,
 ): Promise<ContactEntry[]> {
-  const [contactsRes, summaries] = await Promise.all([
-    client.dispatch({ containerId, method: "listContacts" }),
-    listEngineAllDocuments(client, { containerId }),
-  ]);
+  const contactsRes = await client.dispatch({
+    containerId,
+    method: "listContacts",
+  });
   if (contactsRes.kind !== "contacts") {
     return [];
   }
-  const summaryById = new Map(
-    summaries.map((summary) => [summary.id, summary]),
-  );
   return contactsRes.contacts.map((contact) => {
-    const summary = summaryById.get(contact.localId);
-    const canWrite = summary ? summary.effectiveAccessLevel !== "read" : false;
     return {
       ...(contact.birthday ? { birthday: contact.birthday } : {}),
-      canWrite,
-      documentId: contact.documentId ?? summary?.documentId ?? null,
+      canWrite: contact.effectiveAccessLevel !== "read",
+      documentId: contact.documentId,
       encapsulationPublicKey: contact.encapsulationPublicKey,
       firstName: contact.firstName,
       id: contact.localId,

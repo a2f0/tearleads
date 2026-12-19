@@ -4,9 +4,11 @@ import type {
 } from "@tearleads/client-sdk";
 import { useEffect, useRef } from "react";
 import {
-  computeContainerMembershipSignatures,
   diffChangedContainerIds,
+  getContainerMembershipSignatures,
 } from "../../../stores/explorer/documentSummaryUtils";
+
+const NO_DOCUMENTS: ReadonlyArray<DocumentSummary> = [];
 
 function trackContainerSignatures(
   previous: ReadonlyMap<string, string> | null,
@@ -47,9 +49,7 @@ export function useExplorerViewProjectionSync(params: {
   // Subscribe to the view: whenever the local cache or a reconciled delta
   // changes, surface the active container's summaries into the explorer view
   // model and invalidate document link projections when membership changes.
-  const lastActiveSummariesRef = useRef<ReadonlyArray<DocumentSummary> | null>(
-    null,
-  );
+  const lastShownRef = useRef<ReadonlyArray<unknown> | null>(null);
   // A null previous snapshot marks the first population for this view. Later
   // container keys can appear simply because the user opened another folder.
   const lastContainerSignaturesRef = useRef<ReadonlyMap<string, string> | null>(
@@ -57,25 +57,33 @@ export function useExplorerViewProjectionSync(params: {
   );
   const lastViewRef = useRef(view);
   useEffect(() => {
-    // When the view (domain scope) rotates, reset the per-mount active-summaries +
-    // membership tracking so the new scope re-merges and re-signatures. Done here in
+    // When the view (domain scope) rotates, reset the per-mount tracking of rows
+    // and membership so the new scope re-merges and re-signatures. Done here in
     // the effect (commit phase) rather than during render — render-phase ref writes
     // can double-run under StrictMode / concurrent rendering.
     if (lastViewRef.current !== view) {
       lastViewRef.current = view;
-      lastActiveSummariesRef.current = null;
+      lastShownRef.current = null;
       lastContainerSignaturesRef.current = null;
     }
     const applyFromView = () => {
-      const summariesMap = view.getSnapshot().documentSummariesByContainerId;
+      const { containers, documentFolders, documentSummariesByContainerId } =
+        view.getSnapshot();
       const activeSummaries = activeContainerId
-        ? (summariesMap.get(activeContainerId) ?? [])
-        : [];
-      if (lastActiveSummariesRef.current !== activeSummaries) {
-        lastActiveSummariesRef.current = activeSummaries;
+        ? (documentSummariesByContainerId.get(activeContainerId) ??
+          NO_DOCUMENTS)
+        : NO_DOCUMENTS;
+      // The merge also has every item window read again. They show containers
+      // and sync badges too, and the sidebar those of other open containers, so
+      // a change to any of the three counts.
+      const shown = [activeSummaries, documentFolders, containers];
+      if (
+        shown.some((value, index) => value !== lastShownRef.current?.[index])
+      ) {
+        lastShownRef.current = shown;
         mergeDocumentSummaries(activeSummaries);
       }
-      const nextSignatures = computeContainerMembershipSignatures(summariesMap);
+      const nextSignatures = getContainerMembershipSignatures(documentFolders);
       const changedContainerIds = diffChangedContainerIds(
         lastContainerSignaturesRef.current,
         nextSignatures,

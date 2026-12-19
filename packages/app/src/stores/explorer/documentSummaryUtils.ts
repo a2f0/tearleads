@@ -1,6 +1,7 @@
 import type {
   ContainerDocumentQueries,
   DocumentSummary,
+  LocalProjectionSnapshot,
 } from "@tearleads/client-sdk";
 
 function areDocumentSummariesEqualForExplorerMerge(
@@ -53,13 +54,11 @@ export function applyTrackedDocumentSummaryUpdates(
   currentDocumentSummaries: ReadonlyArray<DocumentSummary>,
   updates: ReadonlyArray<DocumentSummary>,
 ): ReadonlyArray<DocumentSummary> {
+  // `updates` can be every document of a large folder.
+  const listed = new Set(currentDocumentSummaries.map(({ id }) => id));
   let nextDocumentSummaries = currentDocumentSummaries;
   for (const nextDocument of updates) {
-    if (
-      nextDocumentSummaries.some(
-        (currentDocument) => currentDocument.id === nextDocument.id,
-      )
-    ) {
+    if (listed.has(nextDocument.id)) {
       nextDocumentSummaries = mergeSingleDocumentSummaryList(
         nextDocumentSummaries,
         nextDocument,
@@ -82,56 +81,38 @@ export function getRequestedDocumentIds(
   ).sort();
 }
 
-// A per-container membership signature: the document ids in each container. Used
-// to bump the DESTRUCTIVE link projection (which clears sidebar rows to a loading
-// state) only on genuine membership changes — discovery, move, delete — and never
-// on a content-only summary update (title, sync badge), which leaves every id in
-// place. Ids are sorted so ordering churn does not register, and keyed by the
-// always-present summary id (per-container stable) rather than the nullable
-// documentId. Per-container (not one global string) so a change in one org's
-// container can be told apart from another's — the sidebar must blank only the
-// container that actually changed, not every expanded container.
-export function computeContainerMembershipSignatures(
-  documentSummariesByContainerId: ReadonlyMap<
-    string,
-    ReadonlyArray<DocumentSummary>
-  >,
+// A per-container membership signature, which the engine computes from the ids of
+// all documents in the container. Used to bump the DESTRUCTIVE link projection
+// (which clears sidebar rows to a loading state) only on genuine membership
+// changes — discovery, move, delete, link — and never on a content-only summary
+// update (title, sync badge), which leaves every id in place. Per-container (not
+// one global string) so a change in one org's container can be told apart from
+// another's — the sidebar must blank only the container that actually changed,
+// not every expanded container. Documents without a container are under "".
+export function getContainerMembershipSignatures(
+  documentFolders: LocalProjectionSnapshot["documentFolders"],
 ): Map<string, string> {
   const signatures = new Map<string, string>();
-  for (const [containerId, summaries] of documentSummariesByContainerId) {
-    signatures.set(
-      containerId,
-      summaries
-        .map((summary) => summary.id)
-        .sort()
-        .join(","),
-    );
+  for (const [containerId, { members }] of documentFolders ?? []) {
+    signatures.set(containerId ?? "", members);
   }
   return signatures;
 }
 
 // The container ids that should get a DESTRUCTIVE sidebar refresh between two
 // membership snapshots. Reports a container that was ALREADY present and changed
-// its id-set (real discovery / move / delete on screen) or one that DROPPED OUT
-// while HOLDING documents (a real removal / cache reset). Empty when only summary
-// content changed (or nothing did), which keeps content-only reconciled deltas
-// from blanking rows. An empty container (signature "") that drops out is NOT
-// reported — it had no rows, so refreshing it would only cost a wasted reload.
+// its id-set (real discovery / move / delete on screen) or one that DROPPED OUT,
+// which lost its last document. Empty when only summary content changed (or
+// nothing did), which keeps content-only reconciled deltas from blanking rows.
 //
 // `previous === null` marks the FIRST apply (mount or a view rotation): every
 // present container is reported so the initial population runs once.
 //
 // A container that appears for the FIRST time (present in next, absent from a
-// non-null previous) is deliberately NOT reported. The SDK local-projection cache
-// materializes a container's summaries lazily — the first time that container
-// becomes the active container — so a purely additive key means "we just loaded
-// this container's list into the view", NOT "a document changed containers". That
-// document was already visible in the sidebar (its rows come from the SQL window
-// query, independent of this projection). Reporting the additive key blanked the
-// container — collapsing the Contacts folder and bouncing the Trash row up then
-// down — when the user simply selected the "You" contact, whose Contacts container
-// had not been materialized yet. A newly materialized container still populates
-// non-destructively via the sidebar's own window loader, so nothing is stranded.
+// non-null previous) is deliberately NOT reported: it held no documents before,
+// so there are no stale rows to clear, and its first ones arrive through the
+// sidebar's own window loader. Reporting it would blank its child containers,
+// which collapses a folder while a first sync fills it.
 export function diffChangedContainerIds(
   previous: ReadonlyMap<string, string> | null,
   next: ReadonlyMap<string, string>,
@@ -149,12 +130,8 @@ export function diffChangedContainerIds(
       changed.push(containerId);
     }
   }
-  for (const [containerId, signature] of previous) {
-    // A container that DROPS OUT of the map is reported only if it actually held
-    // documents. An empty container (signature "") vanishing has no rows to blank,
-    // so refreshing it would be a wasteful destructive reload — skip it, mirroring
-    // the additive first-appearance skip above so only real membership changes fire.
-    if (!next.has(containerId) && signature !== "") {
+  for (const containerId of previous.keys()) {
+    if (!next.has(containerId)) {
       changed.push(containerId);
     }
   }
@@ -188,43 +165,6 @@ export function areLinkedContainerIdMapsEqual(
   }
 
   return true;
-}
-
-export function mergeDocumentSummaryLists(
-  currentDocumentSummaries: ReadonlyArray<DocumentSummary>,
-  nextDocuments: ReadonlyArray<DocumentSummary>,
-): ReadonlyArray<DocumentSummary> {
-  if (nextDocuments.length === 0) {
-    return currentDocumentSummaries;
-  }
-
-  let changed = false;
-  const nextDocumentSummaries = [...currentDocumentSummaries];
-
-  for (const nextDocument of nextDocuments) {
-    const existingDocumentIndex = nextDocumentSummaries.findIndex(
-      (documentSummary) => documentSummary.id === nextDocument.id,
-    );
-
-    if (existingDocumentIndex < 0) {
-      nextDocumentSummaries.push(nextDocument);
-      changed = true;
-      continue;
-    }
-
-    const existingDocument = nextDocumentSummaries[existingDocumentIndex];
-    if (
-      !existingDocument ||
-      areDocumentSummariesEqualForExplorerMerge(existingDocument, nextDocument)
-    ) {
-      continue;
-    }
-
-    nextDocumentSummaries[existingDocumentIndex] = nextDocument;
-    changed = true;
-  }
-
-  return changed ? nextDocumentSummaries : currentDocumentSummaries;
 }
 
 export type ExplorerRouteDocumentSummaryResult =

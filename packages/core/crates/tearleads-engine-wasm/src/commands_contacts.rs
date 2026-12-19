@@ -3,9 +3,10 @@
 
 #[cfg(test)]
 use serde_json::{Value, json};
-use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort as _};
+use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 #[cfg(test)]
 use tearleads_client::repos::documents::list_contact_projections;
+use tearleads_core::canonical::StringMap;
 
 #[cfg(test)]
 use crate::commands::{opt_limit, opt_str};
@@ -218,4 +219,42 @@ pub(crate) fn cmd_list_contact_identity_candidates<H: EngineHostCallbacks>(
         })
         .collect();
     Ok(json!({ "candidates": candidates }))
+}
+
+/// What the document behind a contact says and `contact_projection` does not.
+#[derive(Default)]
+pub(crate) struct ContactDocument {
+    pub(crate) document_id: Option<String>,
+    pub(crate) effective_access_level: Option<String>,
+}
+
+/// The documents behind the contacts of one container, or of all, by local ID.
+#[inline(never)]
+pub(crate) fn load_contact_documents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: Option<&str>,
+) -> Result<StringMap<ContactDocument>, (&'static str, String)> {
+    let res = storage
+        .exec(&SqlQuery {
+            sql: r#"SELECT c.local_id, p.document_id, d.effective_access_level
+                    FROM "contact_projection" c
+                    LEFT JOIN "document_projection" p ON p.local_id = c.local_id
+                    LEFT JOIN "documents" d
+                      ON d.app_kind = 'documents' AND d.local_id = c.local_id
+                    WHERE ?1 IS NULL OR c.container_id = ?1"#
+                .to_owned(),
+            bindings: vec![container_id.map_or(SqlValue::Null, |id| SqlValue::Text(id.to_owned()))],
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    Ok(res
+        .rows
+        .iter()
+        .filter_map(|row| {
+            let document = ContactDocument {
+                document_id: sql_str(row, "document_id"),
+                effective_access_level: sql_str(row, "effective_access_level"),
+            };
+            Some((sql_str(row, "local_id")?, document))
+        })
+        .collect())
 }

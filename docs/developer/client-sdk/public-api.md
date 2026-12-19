@@ -54,6 +54,19 @@ Supported package entry points:
   and
   [`rosterProfileMetadata.ts`](../../../packages/client-sdk/src/workflows/organizations/profiles/rosterProfileMetadata.ts).
 
+## Document Lists
+
+[`engineDocumentList.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentList.ts)
+lists the documents that the device holds. Choose by what the caller shows:
+
+- `listEngineAllDocuments` returns every matching document, once. Only a
+  caller that states a `limit` gets a page.
+- `createEngineDocumentList` holds every matching document of an open list, and
+  reads again only what changed.
+- `digestEngineDocumentFolders` says how many documents each container holds and
+  whether they changed, without reading them
+  ([fingerprints](device-first/architecture.md#layer-a--localprojectionstore)).
+
 ## Local Document Indexes
 
 - Full-text search and calendar item indexing, backfill, and querying run inside

@@ -1,0 +1,185 @@
+import { expect, test } from "bun:test";
+import type {
+  EngineClient,
+  EngineClientCommand,
+  EngineClientCommandResult,
+} from "../../engine";
+import {
+  createEngineDocumentList,
+  listEngineAllDocuments,
+} from "./engineDocumentList";
+
+const ENGINE_PAGE_LIMIT = 2_000;
+
+type HeldDocument = Extract<
+  EngineClientCommandResult,
+  { readonly kind: "allDocuments" }
+>["result"]["documents"][number];
+
+function note(localId: string, minute: number, title = localId): HeldDocument {
+  const time = new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
+  return { documentKind: "note", localId, title, updatedAt: time };
+}
+
+function notes(count: number): HeldDocument[] {
+  return Array.from({ length: count }, (_, index) =>
+    note(`note-${String(index).padStart(5, "0")}`, index),
+  );
+}
+
+/** Answers as the engine does: at most 2,000 rows at once, newest first. */
+function holding(initial: readonly HeldDocument[]) {
+  const documents = new Map(initial.map((row) => [row.localId, row]));
+  const commands: EngineClientCommand[] = [];
+  let afterPage: () => void = () => undefined;
+  const shardOf = (row: HeldDocument) => row.localId.slice(-2);
+  const dispatch = async (
+    command: EngineClientCommand,
+  ): Promise<EngineClientCommandResult> => {
+    commands.push(command);
+    if (command.method === "digestDocuments") {
+      const rows = Map.groupBy(documents.values(), shardOf);
+      return {
+        kind: "documentDigests",
+        shards: Array.from(rows, ([shard, held]) => ({
+          content: JSON.stringify(held),
+          documentCount: held.length,
+          shard,
+        })),
+      };
+    }
+    if (command.method !== "listAllDocuments") {
+      throw new Error(`Unexpected command ${command.method}`);
+    }
+    const { limit = 200, offset = 0, shards } = command.options ?? {};
+    expect(limit).toBeLessThanOrEqual(ENGINE_PAGE_LIMIT);
+    const matching = Array.from(documents.values())
+      .filter((row) => !shards || shards.includes(shardOf(row)))
+      .sort(
+        (left, right) =>
+          right.updatedAt.localeCompare(left.updatedAt, "en") ||
+          left.localId.localeCompare(right.localId, "en"),
+      );
+    const result = {
+      documents: matching.slice(offset, offset + limit),
+      totalCount: matching.length,
+    };
+    afterPage();
+    return { kind: "allDocuments", result };
+  };
+  return {
+    client: { dispatch } as Pick<EngineClient, "dispatch"> as EngineClient,
+    /** The commands since the last call. */
+    commands: () => commands.splice(0),
+    documents,
+    onPage(listener: () => void) {
+      afterPage = listener;
+    },
+  };
+}
+
+const ids = (rows: ReadonlyArray<{ readonly id: string }>) =>
+  rows.map((row) => row.id);
+
+test("every document is listed, newest first, however many there are", async () => {
+  const held = notes(4_500);
+  const engine = holding(held);
+  expect(ids(await listEngineAllDocuments(engine.client))).toEqual(
+    held.map((row) => row.localId).reverse(),
+  );
+});
+
+test("a listing that fits one page takes one command", async () => {
+  const engine = holding(notes(ENGINE_PAGE_LIMIT));
+  expect(await listEngineAllDocuments(engine.client)).toHaveLength(2_000);
+  expect(engine.commands()).toHaveLength(1);
+});
+
+test("a caller that states a limit gets that page", async () => {
+  const engine = holding(notes(300));
+  const page = await listEngineAllDocuments(engine.client, {
+    limit: 2,
+    offset: 1,
+  });
+  expect(ids(page)).toEqual(["note-00298", "note-00297"]);
+  expect(engine.commands()).toHaveLength(1);
+});
+
+// The oldest document becomes the newest after each page: paging by position
+// has passed the front by then, and never reaches it.
+test("a document that is saved between two pages is still listed", async () => {
+  const held = notes(6_000);
+  const engine = holding(held);
+  let minute = 10_000;
+  let saved = 0;
+  engine.onPage(() => {
+    const row = held[saved];
+    if (!row) throw new Error("Expected a document to save.");
+    engine.documents.set(row.localId, note(row.localId, minute, "Saved"));
+    minute += 1;
+    saved += 1;
+  });
+  const listed = ids(await listEngineAllDocuments(engine.client));
+  expect(saved).toBeGreaterThan(2);
+  expect(listed).toHaveLength(6_000);
+  expect(new Set(listed).size).toBe(6_000);
+});
+
+test("documents that share one shard are listed past the first page", async () => {
+  const held = Array.from({ length: 4_100 }, (_, index) =>
+    note(`${index}-same`, index),
+  );
+  const engine = holding(held);
+  expect(await listEngineAllDocuments(engine.client)).toHaveLength(4_100);
+});
+
+test("an open list reads again only what changed", async () => {
+  const engine = holding(notes(5_000));
+  const list = createEngineDocumentList(engine.client);
+  const first = await list.read();
+  expect(first).toHaveLength(5_000);
+
+  engine.commands();
+  expect(await list.read()).toBe(first);
+  expect(engine.commands().map((command) => command.method)).toEqual([
+    "digestDocuments",
+  ]);
+
+  // The oldest one, far outside the newest rows.
+  engine.documents.set("note-00007", note("note-00007", 7, "Renamed"));
+  const renamed = await list.read();
+  expect(renamed).toHaveLength(5_000);
+  expect(renamed.find((row) => row.id === "note-00007")?.title).toBe("Renamed");
+  expect(engine.commands()).toEqual([
+    { method: "digestDocuments", options: {} },
+    {
+      method: "listAllDocuments",
+      options: { limit: 2_000, offset: 0, shards: ["07"] },
+    },
+  ]);
+
+  engine.documents.set("note-new", note("note-new", 9_000));
+  engine.documents.delete("note-00008");
+  const changed = ids(await list.read());
+  expect(changed).toHaveLength(5_000);
+  expect(changed[0]).toBe("note-new");
+  expect(changed).not.toContain("note-00008");
+
+  engine.documents.clear();
+  expect(await list.read()).toEqual([]);
+});
+
+test("a failed read keeps what the list held, and the next one catches up", async () => {
+  const engine = holding(notes(10));
+  const list = createEngineDocumentList(engine.client);
+  await list.read();
+  engine.documents.set("note-00003", note("note-00003", 3, "Renamed"));
+  engine.onPage(() => {
+    throw new Error("The engine is busy.");
+  });
+  await expect(list.read()).rejects.toThrow("The engine is busy.");
+  engine.onPage(() => undefined);
+  const rows = await list.read();
+  expect(rows).toHaveLength(10);
+  expect(rows.find((row) => row.id === "note-00003")?.title).toBe("Renamed");
+});

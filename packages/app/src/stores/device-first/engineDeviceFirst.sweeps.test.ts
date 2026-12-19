@@ -37,6 +37,8 @@ function heldNote(index: number) {
   } satisfies HeldDocument;
 }
 
+const shardOf = (document: HeldDocument) => document.localId.slice(-2);
+
 interface Sweeps {
   /** The commands that make the engine send requests, in order. */
   readonly commands: () => readonly EngineClientCommand[];
@@ -98,13 +100,29 @@ async function openSweeps(
   dispatch.mockImplementation(async (command) => {
     onCommand(command);
     if (command.method === "listAllDocuments") {
-      const { limit = 200, offset = 0 } = command.options ?? {};
+      const { limit = 200, offset = 0, shards } = command.options ?? {};
+      const matching = documents.filter(
+        (document) => !shards || shards.includes(shardOf(document)),
+      );
       return {
         kind: "allDocuments",
         result: {
-          documents: documents.slice(offset, offset + limit),
-          totalCount: documents.length,
+          documents: matching.slice(offset, offset + limit),
+          totalCount: matching.length,
         },
+      };
+    }
+    if (command.method === "digestDocuments") {
+      return {
+        kind: "documentDigests",
+        shards: Array.from(
+          Map.groupBy(documents, shardOf),
+          ([shard, held]) => ({
+            content: "",
+            documentCount: held.length,
+            shard,
+          }),
+        ),
       };
     }
     if (!command.method.startsWith("sync")) return local(command);
@@ -163,12 +181,14 @@ test("Rebuild Sync State does what Refresh does, then syncs every document the d
   const [first, ...rest] = commands();
   expect(first).toEqual(listsFolders(true));
   expect(byFolder(rest.slice(0, 2))).toEqual([...listsDocuments]);
-  expect(rest.slice(2)).toEqual(
-    held.map(({ documentId, localId }) => ({
-      documentId,
-      localId,
-      method: "syncRequestDocumentSync",
-    })),
+  expect(byFolder(rest.slice(2))).toEqual(
+    byFolder(
+      held.map(({ documentId, localId }) => ({
+        documentId,
+        localId,
+        method: "syncRequestDocumentSync",
+      })),
+    ),
   );
 });
 
@@ -184,8 +204,7 @@ test("a document deleted while a Rebuild lists documents hides no other", async 
   const synced = commands().flatMap((command) =>
     command.method === "syncRequestDocumentSync" ? [command.localId] : [],
   );
-  // The deleted one was listed before it went.
-  expect(synced).toHaveLength(2_001);
+  expect(synced).toHaveLength(2_000);
   expect(synced).toContain("note-2000");
 });
 

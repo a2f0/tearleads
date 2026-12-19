@@ -71,6 +71,36 @@ export interface EngineListAllDocumentsOptions {
   readonly offset?: number;
   readonly limit?: number;
   readonly requireHydrated?: boolean;
+  /** Only the documents of these shards, as `digestDocuments` names them. */
+  readonly shards?: ReadonlyArray<string>;
+}
+
+export interface EngineDigestDocumentsOptions {
+  readonly containerId?: string;
+  readonly documentKind?: string;
+}
+
+/** A document stays in one shard for good. */
+export interface EngineDocumentShardDigest {
+  /** Changes with anything that a document summary shows. */
+  readonly content: string;
+  readonly documentCount: number;
+  readonly shard: string;
+}
+
+/** A document linked into several containers counts in each of them. */
+export interface EngineDocumentFolderDigest {
+  /** Null for the documents that no container holds. */
+  readonly containerId: string | null;
+  /** Changes with anything that a document summary shows. */
+  readonly content: string;
+  readonly documentCount: number;
+  /** Changes also when a document gets its remote ID or another place. */
+  readonly identities: string;
+  /** Changes with what waits to sync and with what failed to. */
+  readonly sync: string;
+  /** Changes only when a document enters or leaves. */
+  readonly members: string;
 }
 
 export interface EngineFindDocumentSummaryOptions {
@@ -81,6 +111,7 @@ export interface EngineFindDocumentSummaryOptions {
 
 export interface EngineListAllDocumentsResult {
   readonly documents: ReadonlyArray<EngineWasmDocumentSummary>;
+  /** How many match. More than `documents` holds means this is a page. */
   readonly totalCount: number;
 }
 
@@ -285,6 +316,10 @@ export interface EngineQueryMethods {
   listAllDocuments(
     options?: EngineListAllDocumentsOptions,
   ): EngineListAllDocumentsResult;
+  digestDocuments(
+    options?: EngineDigestDocumentsOptions,
+  ): ReadonlyArray<EngineDocumentShardDigest>;
+  digestDocumentFolders(): ReadonlyArray<EngineDocumentFolderDigest>;
   loadDocumentSummary(
     localId: string,
     options?: { readonly requireHydrated?: boolean },

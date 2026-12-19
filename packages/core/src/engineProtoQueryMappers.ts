@@ -3,6 +3,9 @@ import { mapDocumentSummary } from "./engineProtoDocumentShared";
 import { encodeStringListFilter } from "./engineProtoQueryListMappers";
 import type {
   EngineCalendarSourceSummary,
+  EngineDigestDocumentsOptions,
+  EngineDocumentFolderDigest,
+  EngineDocumentShardDigest,
   EngineListAllDocumentsOptions,
   EngineListAllDocumentsResult,
   EngineListAllDocumentsSort,
@@ -20,6 +23,8 @@ import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import {
   type CalendarItem,
   type CalendarSourceSummary,
+  type DigestDocumentFoldersResponse,
+  type DigestDocumentsResponse,
   type ListAllDocumentsResponse,
   ListAllDocumentsSort,
   type ListCalendarSourcesResponse,
@@ -80,6 +85,9 @@ export function buildListAllDocumentsRequest(
     ...(options?.organizationId !== undefined
       ? { organizationId: options.organizationId }
       : {}),
+    ...(options?.shards !== undefined
+      ? { shards: { values: [...options.shards] } }
+      : {}),
     requireHydrated: options?.requireHydrated === true,
     sort: encodeListAllSort(options?.sort),
   };
@@ -92,6 +100,42 @@ export function mapListAllDocumentsResponse(
     documents: res.documents.map(mapDocumentSummary),
     totalCount: Number(res.totalCount),
   };
+}
+
+export function buildDigestDocumentsRequest(
+  options?: EngineDigestDocumentsOptions,
+) {
+  return {
+    ...(options?.containerId !== undefined
+      ? { containerId: options.containerId }
+      : {}),
+    ...(options?.documentKind !== undefined
+      ? { documentKind: options.documentKind }
+      : {}),
+  };
+}
+
+export function mapDigestDocumentsResponse(
+  res: DigestDocumentsResponse,
+): EngineDocumentShardDigest[] {
+  return res.shards.map((digest) => ({
+    content: digest.content,
+    documentCount: Number(digest.documentCount),
+    shard: digest.shard,
+  }));
+}
+
+export function mapDigestDocumentFoldersResponse(
+  res: DigestDocumentFoldersResponse,
+): EngineDocumentFolderDigest[] {
+  return res.folders.map((digest) => ({
+    containerId: digest.containerId ?? null,
+    content: digest.content,
+    documentCount: Number(digest.documentCount),
+    identities: digest.identities,
+    sync: digest.sync,
+    members: digest.members,
+  }));
 }
 
 function encodeScopeKind(kind?: "global" | "folder"): QueryScopeKind {

@@ -15,7 +15,8 @@ The app subscribes rather than orchestrating network:
   calls `view.setActiveContainer(activeContainerId)`, which drives Layer B
   priority, and surfaces the active container's summaries from the
   [`LocalProjectionView`](../../../../packages/client-sdk/src/client/deviceFirst/index.ts)
-  snapshot into the Explorer view model. It opens no
+  snapshot into the Explorer view model. A change to any container's
+  fingerprints has the open item windows read again. It opens no
   documents: the SDK's discovered-document primer does that whether or not
   Explorer is mounted.
 - [`useExplorerInteractionState.ts`](../../../../packages/app/src/mini-apps/explorer/hooks/useExplorerInteractionState.ts)

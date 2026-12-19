@@ -3,6 +3,7 @@ import type {
   DocumentSummary,
   LocalProjectionSnapshot,
 } from "@tearleads/client-sdk";
+import { fingerprintDocumentFolders } from "../../../test/helpers/documentFolders";
 import { subscribeToSelfContactIdentityDiscovery } from "./selfContactIdentityDiscovery";
 
 const alias: DocumentSummary = {
@@ -21,8 +22,8 @@ function snapshot(
   return {
     ready: true,
     containers: [],
-    documentSummariesByContainerId: new Map([[bucket, rows]]),
-    linkedContainerIdsByDocumentId: new Map(),
+    documentFolders: fingerprintDocumentFolders(new Map([[bucket, rows]])),
+    documentSummariesByContainerId: new Map(),
   };
 }
 
@@ -104,10 +105,7 @@ const changes: Array<[string, LocalProjectionSnapshot]> = [
   ["cleared identity", snapshot([{ ...alias, documentId: null }])],
   ["record placement", snapshot([{ ...alias, containerId: "new-folder" }])],
   ["bucket membership", snapshot([alias], "new-folder")],
-  [
-    "all buckets removed",
-    { ...snapshot(), documentSummariesByContainerId: new Map() },
-  ],
+  ["all buckets removed", { ...snapshot(), documentFolders: new Map() }],
 ];
 
 test.each(changes)(

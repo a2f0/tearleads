@@ -39,14 +39,39 @@ export interface DocumentIndexes {
   requestRefresh(): void;
 }
 
+/** Compare two of these to learn how a container's documents changed. */
+export interface DocumentFolderFingerprints {
+  /** Changes with anything that a document summary shows. */
+  readonly content: string;
+  readonly documentCount: number;
+  /** Changes also when a document gets its remote ID or another place. */
+  readonly identities: string;
+  /** Changes only when a document enters or leaves. */
+  readonly members: string;
+  /** Changes with what waits to sync and with what failed to. */
+  readonly sync: string;
+}
+
 export interface LocalProjectionSnapshot {
   ready: boolean;
   containers: ReadonlyArray<ContainerNode>;
+  /**
+   * Every container that holds documents, and under `null` the documents that
+   * no container holds. A linked document counts in each of its containers. A
+   * view without an engine has none.
+   */
+  documentFolders?: ReadonlyMap<string | null, DocumentFolderFingerprints>;
+  /**
+   * All documents of each container that was active in this view. A container
+   * that never was has no entry, which does not mean that it is empty: ask
+   * `documentFolders`.
+   */
   documentSummariesByContainerId: ReadonlyMap<
     string,
     ReadonlyArray<DocumentSummary>
   >;
-  linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>;
+  /** Not filled by the engine's view, and read by nothing. */
+  linkedContainerIdsByDocumentId?: ReadonlyMap<string, ReadonlyArray<string>>;
 }
 
 export interface LocalProjectionView {
