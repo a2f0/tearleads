@@ -133,6 +133,38 @@ fn not_found(document_id: &str) -> Value {
     })
 }
 
+fn folder_not_found(container_id: &str) -> Value {
+    json!({
+        "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
+        "results": [{
+            "containerId": container_id,
+            "failure": { "status": 404, "code": "container_not_found", "error": "not found" },
+        }],
+    })
+}
+
+#[test]
+fn a_document_whose_folder_is_reported_gone_does_not_stop_the_rest() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let ids = [TRASH, KEEP, PARENT, CHILD, SHARED, ONLY];
+    setup_trash_tree(&host, &mut state, ids);
+    let projs = signed_below(&host, &actor, SIGNED_TRASH);
+    let gone_folder = folder_not_found(CHILD);
+    let proof = RefCell::new(None);
+    let mock = PurgeMock {
+        shared_proj: &projs.shared_proj,
+        child_ctr_batch: &gone_folder,
+        ..serving(&projs, &proof)
+    };
+    let (result, ops) = empty_trash(&host, &mut state, &mock);
+    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+    let purged = format!("PURGE:https://api.example/documents/{ONLY}/purge");
+    assert_eq!(ops, [purged]);
+    // The unsigned answer alone takes SHARED out of nothing.
+    assert_eq!(result["data"]["keptDocumentCount"], 1);
+    assert_eq!(local_folders(&host, SHARED), [CHILD, KEEP]);
+}
+
 #[test]
 fn a_document_only_listed_in_trash_is_kept_while_the_rest_is_purged() {
     // The server lists SHARED in CHILD only; its signed head is in KEEP only.
@@ -273,6 +305,38 @@ fn a_folder_listed_as_trash_keeps_its_empty_folders_and_unsent_documents() {
 }
 
 #[test]
+fn a_folder_inside_a_restored_folder_is_kept_whatever_this_device_cached() {
+    const INNER: &str = "20000000-0000-4000-8000-0000000000a1";
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let slot = derive_organization_trash_system_slot(ORG_ID);
+    for (id, parent, system_slot) in [
+        (ROOT_ID, None, None),
+        (TRASH, Some(ROOT_ID), Some(slot.as_str())),
+        (PARENT, Some(TRASH), None),
+        (CHILD, Some(PARENT), None),
+        (INNER, Some(CHILD), None),
+    ] {
+        upsert_synced_ctr(&host, &mut state, id, parent, "Folder", system_slot);
+    }
+    // A device caches the head of a folder that it made or moved itself.
+    let cached = json!({ "path": signed_below(&host, &actor, SIGNED_TRASH).child_path });
+    let executor = state.sync.as_mut().and_then(|sync| sync.executor.as_mut());
+    executor
+        .unwrap()
+        .prime_verified_container_projection(CHILD.to_owned(), cached);
+
+    // The API would still accept it: INNER is in CHILD wherever CHILD is now.
+    let projs = signed_below(&host, &actor, (KEEP, false));
+    let proof = RefCell::new(None);
+    let input = json!({ "containerId": CHILD });
+    let mock = serving(&projs, &proof);
+    let (result, ops) = run_purge(&host, &mut state, "purgeContainer", &input, &mock);
+    assert_eq!(result["ok"], true, "purgeContainer failed: {result}");
+    assert_eq!(ops, Vec::<String>::new());
+    assert_eq!(result["data"]["keptContainerIds"], json!([INNER, CHILD]));
+}
+
+#[test]
 fn a_document_shown_elsewhere_is_kept_when_trash_is_its_last_signed_folder() {
     let links: [&[&str]; 2] = [&[CHILD, KEEP], &[CHILD, KEEP]];
     let (host, data, ops) = empty_trash_of(links, SIGNED_TRASH, None);
@@ -325,13 +389,7 @@ fn empty_trash_after_its_folder_is_gone(edit: impl Fn(&mut AccessManifestCheckpo
         edit(&mut pin);
         let _ = advance_access_manifest_checkpoint(&mut HostStoragePort::new(&host), &pin).unwrap();
     }
-    let gone_folder = json!({
-        "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
-        "results": [{
-            "containerId": CHILD,
-            "failure": { "status": 404, "code": "container_not_found", "error": "not found" },
-        }],
-    });
+    let gone_folder = folder_not_found(CHILD);
     let gone_document = not_found(ONLY);
     let after = PurgeMock {
         only_proj: &gone_document,

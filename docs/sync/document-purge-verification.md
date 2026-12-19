@@ -47,7 +47,7 @@ folders to the signed ones, unless a move made on this device is still to be
 sent, counts the document as kept, and goes on with the rest. An unlink is checked
 the same way against the exact head that it is signed for. The API refuses a purge
 or unlink signed for an older head, so a move that commits in between also keeps
-the document.
+the document. Its local folders are then corrected by the next sync.
 
 Two things have no signed links to compare:
 
@@ -56,7 +56,8 @@ Two things have no signed links to compare:
 - **An empty folder** is deleted by an unsigned request. The API refuses it if the
   folder is no longer below the expected one. A folder inside the Trash is deleted
   only once the Trash has been verified, by a document purged from it or by its
-  own signed path.
+  own signed path. If a folder in the Trash was selected, its path is read again
+  for this.
 
 If the signed path that decides cannot be read, nothing is deleted on it, also
 when the server only says that the folder is gone.

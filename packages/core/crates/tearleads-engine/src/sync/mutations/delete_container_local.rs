@@ -40,9 +40,11 @@ pub struct PurgeContainerOutcome {
     /// Number of multi-linked documents unlinked from the purged subtree.
     pub unlinked_document_count: usize,
     /// Number of documents kept because they are no longer where the user
-    /// selected them, or because the server's word that they are gone is unproven.
+    /// selected them, because the server's word that they are gone is unproven,
+    /// or because the workflow had no requests left for them.
     pub kept_document_count: usize,
-    /// Folders kept because they were moved out or still hold something.
+    /// Folders kept because they were moved out, still hold something, or had to
+    /// wait for another run like the documents above.
     pub kept_container_ids: Vec<String>,
     /// Deleted container ids (leaf-first).
     pub deleted_container_ids: Vec<String>,

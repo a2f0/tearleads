@@ -112,8 +112,9 @@ test("an empty folder that another device restored is not deleted", async () => 
   const setup = await setUpTrash();
   const { alice, home, laptop, trash, world } = setup;
   const folder = await world.createFolder(alice, trash, "Restored");
+  const inner = await world.createFolder(alice, folder, "Inner");
   const phone = await openPhone(setup, []);
-  await phone.holdFolder(folder.id);
+  await phone.holdFolder(inner.id);
   withholdMoves(phone);
   await world.moveFolder(alice, folder, home);
 
@@ -122,9 +123,30 @@ test("an empty folder that another device restored is not deleted", async () => 
   expect(await tree.emptyTrash(trash.id)).toBe(false);
   const laptopTree = await laptop.tree();
   expect(await laptopTree.refresh()).toBe(true);
-  expect(
-    laptopTree.getSnapshot().nodes.find(({ id }) => id === folder.id)?.parentId,
-  ).toBe(home.id);
+  const { nodes } = laptopTree.getSnapshot();
+  expect(nodes.find(({ id }) => id === folder.id)?.parentId).toBe(home.id);
+  // The API would delete Inner: it is still below the folder selected here.
+  expect(nodes.find(({ id }) => id === inner.id)?.parentId).toBe(folder.id);
+}, 240_000);
+
+test("a document taken out of a folder that is gone does not stop the rest", async () => {
+  const setup = await setUpTrash();
+  const { alice, home, laptop, trash, world } = setup;
+  const folder = await world.createFolder(alice, trash, "Folder");
+  const inBoth = await world.createDocument(alice, folder, "also at home");
+  await world.linkDocument(alice, inBoth, home);
+  const loose = await world.createDocument(alice, trash, "loose");
+  const phone = await openPhone(setup, [inBoth, loose]);
+  withholdMoves(phone);
+  expect(await (await laptop.tree()).purgeContainer(folder.id)).toBe(true);
+
+  const { requests } = await requestsOf(phone, async () =>
+    (await phone.tree()).emptyTrash(trash.id),
+  );
+  expect(requests).toContain(purged(loose));
+  expect(await shownFolder(phone, inBoth)).toBe(home.id);
+  expect(await committedLinks(laptop, inBoth)).toEqual([home.id]);
+  expectNoSecurityIncidents(world);
 }, 240_000);
 
 test("a folder restored while a document is being unlinked from it keeps the document", async () => {

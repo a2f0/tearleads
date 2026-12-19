@@ -185,10 +185,14 @@ impl ExpectedPurgePlacement {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
-        let (Some((root, _)), Some(_)) = (&self.root, &self.trash_id) else {
+        let (Some((root, _)), Some(trash)) = (&self.root, &self.trash_id) else {
             return Ok(true);
         };
-        if let Some(known) = exec.cached_container_projection(storage, root)? {
+        // A folder may have been restored since it was cached, and the API would
+        // still delete the folders inside it. The Trash itself never moves.
+        if root == trash
+            && let Some(known) = exec.cached_container_projection(storage, root)?
+        {
             return Ok(self.holds_projection(known));
         }
         self.holds_folder(exec, storage, client, held, root, now_iso)

@@ -157,7 +157,7 @@ where
         };
         if let Some(folder) = next_unlink(expected, &current, shown_elsewhere)? {
             exec.insert_verified_doc_projection(document_id.to_owned(), current);
-            let outcome = mutate_document_link_set(
+            let outcome = match mutate_document_link_set(
                 exec,
                 storage,
                 client,
@@ -172,7 +172,17 @@ where
                     Ok(next.as_ref() == Some(&folder))
                 },
                 now_iso,
-            )?;
+            ) {
+                // The folder is gone, so the head that names it must be old.
+                Err(ref err) if is_already_deleted_container_error(err) => {
+                    exec.remove_verified_doc_projection(document_id);
+                    if fetched {
+                        return Ok(DocPurgeDisposition::Kept);
+                    }
+                    continue;
+                }
+                outcome => outcome?,
+            };
             if outcome.mutated {
                 unlinked = true;
                 cached = exec.cached_document_projection(storage, document_id)?;
