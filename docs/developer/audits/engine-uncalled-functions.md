@@ -24,7 +24,8 @@ Before deleting one, change the documents that name it. See
 [Documents that name these functions](#documents-that-name-these-functions).
 Move or remove its tests as well. Some are in other crates: the live API tests in
 `tearleads-host` call `fetch_and_verify_purge_proof` and `sync_principal`, and
-those in `tearleads-cli` call `list_user_devices`.
+those in `tearleads-cli` call `list_user_devices`. The repository tests in
+`tearleads-sqlite` call many of the rest.
 
 ## Lost
 
@@ -195,7 +196,8 @@ app has its own in `engineDocumentIndexes.ts`.
 
 | Functions | Does the job now |
 | --- | --- |
-| `fetch_organization_policy_history_page`, `verify_organization_directory_payload`, `fetch_and_verify_projection_policy_history` | The step versions in [`policy_history_page_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs), since [#4125](https://github.com/a2f0/tearleads/pull/4125) |
+| `fetch_and_verify_projection_policy_history` | `PolicyHistoryReadStep` ([`policy_history_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_step.rs)) |
+| `fetch_organization_policy_history_page`, `verify_organization_directory_payload` | The step versions in [`policy_history_page_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs), since [#4125](https://github.com/a2f0/tearleads/pull/4125) |
 | `fetch_principal_member_envelopes` | [`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs) and [`roster_vouching.rs`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs) |
 | `reclaim_principal_history_nodes` | `reclaim_nodes_in_tx` ([`principal_history_retention.rs:163`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_retention.rs)), called wherever a saved stage or prefix changes |
 | `delete_principal_policy_caches_by_ids`, `delete_principal_policy_caches_for_principals`, `clear_org_principal_history_and_archive`, `delete_manifest_bundles_for_organization` | Rebuild Sync State, in `remote_reset_clear.rs` |
@@ -313,7 +315,12 @@ or when the function goes.
   check of leave requests.
 - [Access and content](../../security-guarantees/access-and-content.md): citing
   the new parent after a move, a rekey and a revoke.
-- [Orphan and container recovery](../../sync/orphan-and-container-recovery.md):
+- [Orphan and container recovery](../../sync/orphan-and-container-recovery.md),
+  the [sync overview](../../sync/README.md), the
+  [edge cases](../../sync/edge-cases.md) with their
+  [statuses](../../sync/edge-cases/model-and-statuses.md) and
+  [scenarios](../../sync/edge-cases/scenarios.md), and
+  [container access](../../protocol-specification/tlp-03-container-access.md):
   the dormant metadata sweep.
 - [Local keyring](../client-sdk/local-keyring.md): the two subscription restore
   calls.
