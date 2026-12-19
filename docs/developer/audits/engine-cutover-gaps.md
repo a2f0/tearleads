@@ -28,7 +28,7 @@ afterwards. **Read** means it comes from the code alone.
 
 | # | Lost | Evidence | Owner |
 | --- | --- | --- | --- |
-| 1 | Checking folder listings against the signed head | Run | Team A, purge part in `fix/purge-placement-check` |
+| 1 | Checking folder listings against the signed head | Run | B12; Team A for the purge, in `fix/purge-placement-check` |
 | 2 | Key rotation after a device removal | Run, see the sign-in audit | B7b, `fix/device-removal-rotations` |
 | 3 | Changing a group after its folder was deleted | Run | none yet |
 | 4 | Remembering a listed edit across a restart | Run | none yet |
@@ -38,8 +38,8 @@ afterwards. **Read** means it comes from the code alone.
 | 8 | Sending parked writes after two-factor is turned on | Run | B7d |
 | 9 | Trying a failed device enrolment again | Read | B7d |
 | 10 | Telling the app that billing blocks sync | Read | B11 |
-| 11 | Leaving rejected updates out of attribution | Run | none yet |
-| 12 | Deleting attachment bytes nothing names | Read | none yet |
+| 11 | Leaving rejected updates out of attribution | Run | B13 |
+| 12 | Deleting attachment bytes nothing names | Read | B14 |
 | 13 | Smaller ones | Read | see the entry |
 
 Two more are covered by work already under way, and are not described below:
@@ -105,8 +105,21 @@ organizations never. The sign-in workflow audit
 ([#4124](https://github.com/a2f0/tearleads/pull/4124)) describes it and the
 runs. Pull request #4006 removed the callers.
 
-**Fix:** under way as B7b. From the code, the same rotation would also fail when
-a folder it covers is gone. See entry 3.
+Starting the rotation again is not enough for shared organizations. With the
+caller back in place, the engine's own rotation
+([`shared_org_rotation.rs`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation.rs))
+showed four faults:
+
+- **Only a sole signer can rotate.** Run: a second administrator, with everybody's
+  identity pinned, fails with `missing_dependency`, and the engine records a
+  security incident although the server is honest.
+- **A deleted folder stops its group.** Run, see entry 3.
+- **A failed read counts as nothing to do.** Run: after one `503` for a member's
+  key, nothing was tried again in 61 seconds.
+- **About 62 members are the limit.** Read: each member costs one request, and a
+  workflow may send 64 (`MAX_REMOTE_WORKFLOW_STEPS`).
+
+**Fix:** under way as B7b, for the personal organization first.
 
 ### 3. A deleted folder blocks group changes
 
@@ -120,7 +133,8 @@ signed grants still name it.
 
 The rotation after a device removal is written the same way
 ([`personal_org_rotation_rekey.rs:57`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_rekey.rs)).
-That part is read, not run.
+In a run, the group had the new key after 1.5 seconds with its folder in place,
+and still the old one after 45 seconds with the folder deleted.
 
 Before, the client skipped a folder the server reported as
 `container_not_found`, and recorded it. Any later head for that folder was then
