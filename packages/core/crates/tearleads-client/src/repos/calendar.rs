@@ -2,7 +2,9 @@
 //! (`document_calendar_index`, `document_calendar_items`, and paired word +
 //! trigram FTS5 virtual tables).
 
-use crate::ports::{SqlValue, StoragePort};
+use std::collections::BTreeMap;
+
+use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::{
     RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,
@@ -66,134 +68,216 @@ pub struct DocumentCalendarItem {
     pub row_id: Option<String>,
 }
 
-fn delete_calendar_item_fts<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    rowid: i64,
-    title: &str,
-    location: &str,
-    notes: &str,
+const FTS_TABLES: [&str; 2] = [
+    "document_calendar_items_fts_word",
+    "document_calendar_items_fts_trigram",
+];
+
+/// Removes the items whose `column` is the one value of each row of `batch`,
+/// after removing their entries from both FTS5 tables, which are told the
+/// text they indexed from the rows themselves.
+fn delete_calendar_items_where<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    column: &str,
+    batch: &[Vec<SqlValue>],
 ) -> Result<(), RepoError> {
-    for table in [
-        "document_calendar_items_fts_word",
-        "document_calendar_items_fts_trigram",
-    ] {
-        let _ = exec_sql(
-            storage,
+    for table in FTS_TABLES {
+        let _ = tx.exec_many(
             &format!(
                 r#"INSERT INTO "{table}" ("{table}", rowid, title, location, notes)
-                   VALUES ('delete', ?1, ?2, ?3, ?4)"#
+                   SELECT 'delete', calendar_item_rowid, title, location, notes
+                   FROM "document_calendar_items" WHERE {column} = ?1"#
             ),
-            vec![
-                SqlValue::Integer(rowid),
-                SqlValue::Text(title.to_owned()),
-                SqlValue::Text(location.to_owned()),
-                SqlValue::Text(notes.to_owned()),
-            ],
+            batch,
         )?;
     }
+    let _ = tx.exec_many(
+        &format!(r#"DELETE FROM "document_calendar_items" WHERE {column} = ?1"#),
+        batch,
+    )?;
     Ok(())
 }
 
+/// The stored columns of an item besides its rowid, in the order
+/// [`item_bindings`] binds them.
+const ITEM_COLUMNS: [&str; 17] = [
+    "local_id",
+    "item_key",
+    "category",
+    "title",
+    "all_day",
+    "start_date",
+    "start_time",
+    "end_date",
+    "end_time",
+    "time_zone",
+    "location",
+    "notes",
+    "repeat",
+    "repeat_interval",
+    "repeat_until",
+    "exdates",
+    "row_id",
+];
+
+/// Where `item_key` is in [`ITEM_COLUMNS`].
+const ITEM_KEY: usize = 1;
+
+/// The values `item` is stored as, one per [`ITEM_COLUMNS`] entry.
+fn item_bindings(local_id: &str, item: &DocumentCalendarItem) -> Vec<SqlValue> {
+    vec![
+        SqlValue::Text(local_id.to_owned()),
+        SqlValue::Text(item.item_key.clone()),
+        SqlValue::Text(item.category.clone()),
+        SqlValue::Text(item.title.clone()),
+        SqlValue::Integer(i64::from(item.all_day)),
+        SqlValue::Text(item.start_date.clone()),
+        opt_text_bind(item.start_time.as_deref()),
+        SqlValue::Text(item.end_date.clone()),
+        opt_text_bind(item.end_time.as_deref()),
+        opt_text_bind(item.time_zone.as_deref()),
+        SqlValue::Text(item.location.clone()),
+        SqlValue::Text(item.notes.clone()),
+        SqlValue::Text(item.repeat.clone()),
+        SqlValue::Integer(item.repeat_interval),
+        opt_text_bind(item.repeat_until.as_deref()),
+        SqlValue::Text(item.exdates.clone()),
+        opt_text_bind(item.row_id.as_deref()),
+    ]
+}
+
+/// Inserts `batch` (rows of [`item_bindings`]) and indexes exactly those rows
+/// in both FTS5 tables.
 fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
     tx: &mut S,
-    local_id: &str,
-    items: &[DocumentCalendarItem],
+    batch: &[Vec<SqlValue>],
 ) -> Result<(), RepoError> {
-    if items.is_empty() {
+    if batch.is_empty() {
         return Ok(());
     }
-    let batch: Vec<Vec<SqlValue>> = items
-        .iter()
-        .map(|item| {
-            vec![
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(item.item_key.clone()),
-                SqlValue::Text(item.category.clone()),
-                SqlValue::Text(item.title.clone()),
-                SqlValue::Integer(i64::from(item.all_day)),
-                SqlValue::Text(item.start_date.clone()),
-                opt_text_bind(item.start_time.as_deref()),
-                SqlValue::Text(item.end_date.clone()),
-                opt_text_bind(item.end_time.as_deref()),
-                opt_text_bind(item.time_zone.as_deref()),
-                SqlValue::Text(item.location.clone()),
-                SqlValue::Text(item.notes.clone()),
-                SqlValue::Text(item.repeat.clone()),
-                SqlValue::Integer(item.repeat_interval),
-                opt_text_bind(item.repeat_until.as_deref()),
-                SqlValue::Text(item.exdates.clone()),
-                opt_text_bind(item.row_id.as_deref()),
-            ]
-        })
-        .collect();
+    // A new row takes the rowid after the largest in the table, so the rows
+    // inserted here are the ones past it.
+    let before = exec_sql(
+        tx,
+        r#"SELECT COALESCE(MAX(calendar_item_rowid), 0) AS last
+           FROM "document_calendar_items""#,
+        Vec::new(),
+    )?;
+    let last = match before.rows.first() {
+        Some(row) => req_i64(row, "document_calendar_items", "last")?,
+        None => 0,
+    };
     let _ = tx.exec_many(
         r#"INSERT INTO "document_calendar_items"
              (local_id, item_key, category, title, all_day, start_date, start_time,
               end_date, end_time, time_zone, location, notes, repeat, repeat_interval,
               repeat_until, exdates, row_id)
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"#,
-        &batch,
+        batch,
     )?;
-    let inserted = exec_sql(
-        tx,
-        r#"SELECT calendar_item_rowid, title, location, notes
-           FROM "document_calendar_items" WHERE local_id = ?1"#,
-        vec![SqlValue::Text(local_id.to_owned())],
-    )?;
-    let fts_batch: Vec<Vec<SqlValue>> = inserted
-        .rows
-        .iter()
-        .map(|row| {
-            Ok(vec![
-                SqlValue::Integer(req_i64(
-                    row,
-                    "document_calendar_items",
-                    "calendar_item_rowid",
-                )?),
-                SqlValue::Text(req_text(row, "document_calendar_items", "title")?),
-                SqlValue::Text(req_text(row, "document_calendar_items", "location")?),
-                SqlValue::Text(req_text(row, "document_calendar_items", "notes")?),
-            ])
-        })
-        .collect::<Result<Vec<_>, RepoError>>()?;
-    for table in [
-        "document_calendar_items_fts_word",
-        "document_calendar_items_fts_trigram",
-    ] {
-        let _ = tx.exec_many(
+    for table in FTS_TABLES {
+        let _ = exec_sql(
+            tx,
             &format!(
                 r#"INSERT INTO "{table}" (rowid, title, location, notes)
-                   VALUES (?1, ?2, ?3, ?4)"#
+                   SELECT calendar_item_rowid, title, location, notes
+                   FROM "document_calendar_items"
+                   WHERE calendar_item_rowid > ?1"#
             ),
-            &fts_batch,
+            vec![SqlValue::Integer(last)],
         )?;
     }
     Ok(())
 }
 
-fn clear_calendar_items_and_fts<S: StoragePort + ?Sized>(
+/// Matches stored rows to the `wanted` items (rows of [`item_bindings`]) they
+/// are stored exactly as. Returns which rows are kept and which wanted items
+/// are already stored. A key is stored once, so no two rows match one item.
+fn match_stored_items(stored: &[SqlRow], wanted: &[Vec<SqlValue>]) -> (Vec<bool>, Vec<bool>) {
+    // Rows come back in the order of their keys, not of `wanted`, so each is
+    // looked up by its key. Of two items with one key only the first can
+    // match: the other is left to be inserted, and refused.
+    let mut by_key = BTreeMap::new();
+    for (at, bindings) in wanted.iter().enumerate() {
+        if let Some(SqlValue::Text(key)) = bindings.get(ITEM_KEY) {
+            let _ = by_key.entry(key.as_str()).or_insert(at);
+        }
+    }
+    let mut taken = vec![false; wanted.len()];
+    let kept = stored
+        .iter()
+        .map(|row| {
+            let Some(SqlValue::Text(key)) = row.columns.get("item_key") else {
+                return false;
+            };
+            let Some(at) = by_key.get(key.as_str()).copied() else {
+                return false;
+            };
+            let same = wanted.get(at).is_some_and(|bindings| {
+                ITEM_COLUMNS
+                    .iter()
+                    .zip(bindings)
+                    .all(|(column, value)| row.columns.get(column) == Some(value))
+            });
+            if let Some(slot) = taken.get_mut(at) {
+                *slot = same;
+            }
+            same
+        })
+        .collect();
+    (kept, taken)
+}
+
+/// Removes the stored items of `local_id`, and their FTS5 entries, except
+/// those stored exactly as one of `wanted` (rows of [`item_bindings`]).
+/// Returns the rows of `wanted` that are not stored, in their order: of two
+/// that are the same, one, which fails on insert as it did.
+fn remove_stale_calendar_items<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
-) -> Result<(), RepoError> {
-    let old_items = exec_sql(
-        tx,
-        r#"SELECT calendar_item_rowid, title, location, notes
-           FROM "document_calendar_items" WHERE local_id = ?1"#,
-        vec![SqlValue::Text(local_id.to_owned())],
-    )?;
-    for row in &old_items.rows {
-        let rowid = req_i64(row, "document_calendar_items", "calendar_item_rowid")?;
-        let title = req_text(row, "document_calendar_items", "title")?;
-        let location = req_text(row, "document_calendar_items", "location")?;
-        let notes = req_text(row, "document_calendar_items", "notes")?;
-        delete_calendar_item_fts(tx, rowid, &title, &location, &notes)?;
+    wanted: Vec<Vec<SqlValue>>,
+) -> Result<Vec<Vec<SqlValue>>, RepoError> {
+    let sql = if wanted.is_empty() {
+        // Nothing to compare: one row says whether there is any to remove.
+        r#"SELECT calendar_item_rowid FROM "document_calendar_items" WHERE local_id = ?1 LIMIT 1"#
+    } else {
+        r#"SELECT calendar_item_rowid, local_id, item_key, category, title, all_day,
+                  start_date, start_time, end_date, end_time, time_zone, location, notes,
+                  repeat, repeat_interval, repeat_until, exdates, row_id
+           FROM "document_calendar_items" WHERE local_id = ?1"#
+    };
+    let stored = exec_sql(tx, sql, vec![SqlValue::Text(local_id.to_owned())])?;
+    let (kept, taken) = match_stored_items(&stored.rows, &wanted);
+    if !kept.contains(&true) {
+        // Nothing is kept: three statements remove them all.
+        if !kept.is_empty() {
+            delete_calendar_items_where(
+                tx,
+                "local_id",
+                &[vec![SqlValue::Text(local_id.to_owned())]],
+            )?;
+        }
+    } else if kept.contains(&false) {
+        let stale = stored
+            .rows
+            .iter()
+            .zip(kept)
+            .filter(|(_, kept)| !kept)
+            .map(|(row, _)| {
+                Ok(vec![SqlValue::Integer(req_i64(
+                    row,
+                    "document_calendar_items",
+                    "calendar_item_rowid",
+                )?)])
+            })
+            .collect::<Result<Vec<_>, RepoError>>()?;
+        delete_calendar_items_where(tx, "calendar_item_rowid", &stale)?;
     }
-    let _ = exec_sql(
-        tx,
-        r#"DELETE FROM "document_calendar_items" WHERE local_id = ?1"#,
-        vec![SqlValue::Text(local_id.to_owned())],
-    )?;
-    Ok(())
+    Ok(wanted
+        .into_iter()
+        .zip(taken)
+        .filter_map(|(bindings, stored)| (!stored).then_some(bindings))
+        .collect())
 }
 
 /// Atomically deletes a document's calendar index ledger, items, and paired
@@ -206,7 +290,7 @@ pub fn delete_document_calendar<S: StoragePort + ?Sized>(
     local_id: &str,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "delete_doc_calendar", |tx| {
-        clear_calendar_items_and_fts(tx, local_id)?;
+        let _ = remove_stale_calendar_items(tx, local_id, Vec::new())?;
         let _ = exec_sql(
             tx,
             r#"DELETE FROM "document_calendar_index" WHERE local_id = ?1"#,
@@ -235,8 +319,12 @@ pub fn replace_document_calendar<S: StoragePort + ?Sized>(
             mismatched.item_key, mismatched.local_id, index.local_id
         )));
     }
+    let wanted = items
+        .iter()
+        .map(|item| item_bindings(&index.local_id, item))
+        .collect();
     run_in_savepoint(storage, "replace_doc_calendar", |tx| {
-        clear_calendar_items_and_fts(tx, &index.local_id)?;
+        let missing = remove_stale_calendar_items(tx, &index.local_id, wanted)?;
         let _ = exec_sql(
             tx,
             r#"INSERT INTO "document_calendar_index"
@@ -260,7 +348,7 @@ pub fn replace_document_calendar<S: StoragePort + ?Sized>(
                 opt_text_bind(index.calendar_time_zone.as_deref()),
             ],
         )?;
-        insert_calendar_items_and_fts(tx, &index.local_id, items)
+        insert_calendar_items_and_fts(tx, &missing)
     })
 }
 

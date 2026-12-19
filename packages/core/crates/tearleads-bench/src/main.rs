@@ -6,6 +6,7 @@ mod engine_fixture;
 mod native_engine;
 mod rpc_envelope;
 mod runner;
+mod suites_calendar;
 mod suites_core;
 mod suites_engine;
 mod suites_engine_edit;
@@ -27,6 +28,7 @@ static GLOBAL_ALLOC: CountingAllocator = CountingAllocator;
 fn all_suite_groups() -> Vec<BenchSuiteGroup> {
     let mut groups = suites_core::core_suite_groups();
     groups.extend(suites_workspace::workspace_suite_groups());
+    groups.push(suites_calendar::calendar_suite_group());
     groups.extend(suites_engine::engine_suite_groups());
     groups
 }
