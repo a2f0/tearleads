@@ -227,6 +227,30 @@ test("an open list reads again only what changed", async () => {
   expect(await list.read()).toEqual([]);
 });
 
+test("a document that comes and goes during a read does not stay", async () => {
+  const engine = holding(notes(4_000));
+  const list = createEngineDocumentList(engine.client);
+  // Comes between the count and the page with its shard.
+  engine.onPage(() => engine.documents.set("new-99", note("new-99", 9_000)));
+  expect(ids(await list.read())).toContain("new-99");
+  engine.onPage(() => undefined);
+  engine.documents.delete("new-99");
+  const after = ids(await list.read());
+  expect(after).toHaveLength(4_000);
+  expect(after).not.toContain("new-99");
+});
+
+test("an aborted listing asks for nothing", async () => {
+  const engine = holding(notes(3));
+  const listing = listEngineAllDocuments(
+    engine.client,
+    {},
+    AbortSignal.abort(new Error("Stopped")),
+  );
+  await expect(listing).rejects.toThrow("Stopped");
+  expect(engine.commands()).toEqual([]);
+});
+
 test("calls during a read share the one that follows it", async () => {
   const engine = holding(notes(3));
   const list = createEngineDocumentList(engine.client);

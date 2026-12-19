@@ -92,7 +92,8 @@ pub(crate) fn digest_documents<S: StoragePort + ?Sized>(
 
 /// Fingerprints which documents every container holds, and which no container
 /// does. A linked document counts in each of its containers. Sorted, because a
-/// document that moves away and stays linked is still the same member.
+/// document that moves away and stays linked is still the same member. SQLite
+/// keeps the order of a subquery for aggregates that depend on it.
 #[inline(never)]
 pub(crate) fn digest_document_folders<S: StoragePort + ?Sized>(
     storage: &mut S,

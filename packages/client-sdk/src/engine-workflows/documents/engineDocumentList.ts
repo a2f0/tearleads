@@ -148,6 +148,7 @@ export async function listEngineAllDocuments(
   } = {},
   signal?: AbortSignal | undefined,
 ): Promise<DocumentSummary[]> {
+  signal?.throwIfAborted();
   const { limit, offset, ...filter } = options;
   if (limit !== undefined || offset !== undefined) {
     const page = await listEngineDocumentPage(client, {
@@ -164,8 +165,8 @@ export async function listEngineAllDocuments(
   if (first.rows.length >= first.totalCount) return first.rows;
   // Pages cut by position lose a row that a write moves between two reads. A
   // document never leaves its shard, so pages of shards do not.
-  const documents: DocumentSummary[] = [];
   signal?.throwIfAborted();
+  const documents: DocumentSummary[] = [];
   for (const shards of pagesOfShards(await digestDocuments(client, filter))) {
     signal?.throwIfAborted();
     for (const row of await readShards(client, filter, shards)) {
@@ -201,7 +202,8 @@ export interface EngineDocumentList {
 }
 
 interface HeldShard {
-  readonly content: string;
+  /** The fingerprint of `documents`, or null to read them again next time. */
+  readonly content: string | null;
   readonly documents: ReadonlyArray<DocumentSummary>;
 }
 
@@ -225,11 +227,15 @@ export function createEngineDocumentList(
     const rowsByShard = await readByShard(client, filter, changed);
     const changedShards = new Set(changed.map(({ shard }) => shard));
     const nextHeld = new Map<string, HeldShard>();
-    for (const { content, shard } of digests) {
+    for (const { content, documentCount, shard } of digests) {
       const kept = changedShards.has(shard) ? undefined : held.get(shard);
+      const rows = rowsByShard.get(shard) ?? [];
+      // A document that came after the count can be gone before the next one,
+      // which then finds the old fingerprint again.
+      const isCounted = rows.length === documentCount;
       nextHeld.set(
         shard,
-        kept ?? { content, documents: rowsByShard.get(shard) ?? [] },
+        kept ?? { content: isCounted ? content : null, documents: rows },
       );
     }
     held = nextHeld;

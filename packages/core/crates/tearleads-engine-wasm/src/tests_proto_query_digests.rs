@@ -220,6 +220,32 @@ fn a_linked_document_counts_in_each_folder_that_holds_it() -> TestRes<()> {
 }
 
 #[test]
+fn two_rows_of_one_document_count_wherever_either_is() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    let root = boot_root(&mut h, "root-d", "org-d")?.container_id;
+    let _ = create_child(&mut h, &root, "org-d", "other-d", "Other", true)?;
+    save(&mut h, &root, "note-01", "note")?;
+    save(&mut h, "other-d", "alias-02", "note")?;
+    // An alias of the first one, with a place of its own.
+    sql(
+        &h,
+        "UPDATE document_projection SET document_id = 'remote-note-01' WHERE local_id = 'alias-02'",
+    )?;
+    replace_document_container_links(
+        &mut HostStoragePort::new(&h.host),
+        "remote-note-01",
+        &[&root, "other-d"],
+        "2026-12-19T00:00:00.000Z",
+    )?;
+    for id in [root.as_str(), "other-d"] {
+        assert_eq!(folder(&mut h, id)?.document_count, 2, "{id}");
+        let listed = shards(&mut h, Some(id), None)?;
+        assert_eq!(listed.iter().map(|(_, count, _)| count).sum::<u64>(), 2);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_change_is_read_back_from_its_own_shard() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     let root = boot_root(&mut h, "root-d", "org-d")?.container_id;
