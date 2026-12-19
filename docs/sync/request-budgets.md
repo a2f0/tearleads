@@ -113,14 +113,14 @@ root. They measure completed HTTP calls, not WebSocket frames or a real socket
 server's CPU: the app uses the suite's MSW interest/acknowledgement transport
 twin and the real proxied test API.
 
-The restart and the unchanged reconnect use one pane with the `app` host
-profile and shared runtime policy. The peer-create case runs on
-[the simulator](./rust-sync-engine-and-simulator.md#the-apps-runtime-on-the-simulator)
+The restart and the unchanged reconnect use one pane with the `app` host profile
+and shared runtime policy. The peer-create case runs on [the
+simulator](./rust-sync-engine-and-simulator.md#the-apps-runtime-on-the-simulator)
 (`folder_changes_missed_while_offline_are_recovered` in
 [`app_scenario_tests.rs`](../../packages/core/crates/tearleads-sim/src/app_scenario_tests.rs)):
 two devices of one user on the app's engine, without its views, start with one
-folder of two notes on a simulated server. An open Explorer adds no request to
-that budget, because it answers a change beneath it with local reads alone
+folder of two notes on a simulated server. An open Explorer adds nothing to that
+budget: when its data changes, it asks the engine for local reads alone
 ([`PaneExplorerLiveChanges.test.tsx`](../../packages/app/src/shell/pane/tests/PaneExplorerLiveChanges.test.tsx)).
 
 The restart closes the SQLite connection, terminates its worker and disposes

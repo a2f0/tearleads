@@ -70,7 +70,7 @@ lists the report's fields.
 | `src/shell/pane/tests/DualPaneProvider.activePeerRequestVolume.test.tsx` | peer reconciling an ungranted change (asserts counts only; it does not invoke the profile recorder, so `perf:canaries` skips it) |
 | `src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx` | Admins enrollment and peer convergence |
 | `src/shell/pane/tests/DualPaneProvider.sharing.test.tsx` | root share with attachment, post-share settle |
-| `src/shell/pane/tests/PaneReconnectMembershipsRevision.test.tsx` | settled reconnect; reconnects after a membership change |
+| `src/shell/pane/tests/PaneReconnectMembershipsRevision.test.tsx` | settled reconnect |
 | `src/shell/pane/tests/PaneRestartRequestVolume.test.tsx` | persisted pane restart; settled restarts by note and folder count |
 
 Run them once per audited revision, in the background, from the measured

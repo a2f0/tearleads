@@ -18,8 +18,10 @@ import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEn
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
+type EngineMethod = Parameters<EngineClient["dispatch"]>[0]["method"];
+
 /** What an open Explorer asks of the engine, none of which sends a request. */
-const LOCAL_READS = new Set<string>([
+const LOCAL_READS: ReadonlySet<EngineMethod> = new Set<EngineMethod>([
   "listAllDocuments",
   "listBlobsNeedingThumbnails",
   "listContactIdentityCandidates",
@@ -126,11 +128,8 @@ test(
     );
     expect(() => getExplorerContainerItem(explorer, "Canary A")).toThrow();
     expect(titles()).toEqual(["Edited while away"]);
-    // Until no view has asked for anything for half a second.
-    for (let asked = -1; asked !== dispatch.mock.calls.length; ) {
-      asked = dispatch.mock.calls.length;
-      await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
-    }
+    // Long enough for a request that a view puts off.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
     const methods = dispatch.mock.calls.map(([command]) => command.method);
     expect(methods).toContain("listAllDocuments");
     // Beside this test's own writes, only these local reads.
