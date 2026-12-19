@@ -230,26 +230,6 @@ test("a list whose read failed reads again at the engine's next change", async (
   expect(view.getSnapshot()).toBe(before);
 });
 
-test("another change to a folder that already waits to sync is published", async () => {
-  const { client, database, reportChange, view } = await openView();
-  await saveNotes(client, FOLDER, 1);
-  closers.push(view.subscribe(() => undefined));
-  const seen = new Set<string | undefined>();
-  for (const id of ["first", "second"]) {
-    database.run(
-      `INSERT INTO document_history_updates
-         (id, app_kind, local_id, update_data, origin, created_at, update_id)
-       VALUES (?1, 'container-metadata', ?2, '', 'local', '2026-12-19', ?1)`,
-      [id, FOLDER],
-    );
-    await reportChange("Renamed folder");
-    await waitFor(() =>
-      expect(seen.has(view.getSnapshot().containerDigest)).toBe(false),
-    );
-    seen.add(view.getSnapshot().containerDigest);
-  }
-});
-
 test("what waits to sync changes the fingerprints and no row", async () => {
   const { client, database, held, reportChange, view } = await openView();
   await saveNotes(client, FOLDER, 2);

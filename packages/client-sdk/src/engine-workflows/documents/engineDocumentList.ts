@@ -250,24 +250,14 @@ export function createEngineDocumentList(
   };
 }
 
-/**
- * The fingerprints of each container's documents, by container ID, and one of
- * the containers themselves.
- */
+/** The fingerprints of each container's documents, by container ID. */
 export async function digestEngineDocumentFolders(
   client: EngineClient,
-): Promise<{
-  readonly containerDigest: string;
-  readonly folders: ReadonlyMap<string | null, EngineDocumentFolderDigest>;
-}> {
+): Promise<ReadonlyMap<string | null, EngineDocumentFolderDigest>> {
   const response = await client.dispatch({ method: "digestDocumentFolders" });
-  if (response.kind !== "documentFolderDigests") {
-    return { containerDigest: "", folders: new Map() };
-  }
-  return {
-    containerDigest: response.containerDigest,
-    folders: new Map(
-      response.folders.map((folder) => [folder.containerId, folder]),
-    ),
-  };
+  return new Map(
+    response.kind === "documentFolderDigests"
+      ? response.folders.map((folder) => [folder.containerId, folder])
+      : [],
+  );
 }

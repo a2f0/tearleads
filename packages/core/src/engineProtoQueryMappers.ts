@@ -4,7 +4,7 @@ import { encodeStringListFilter } from "./engineProtoQueryListMappers";
 import type {
   EngineCalendarSourceSummary,
   EngineDigestDocumentsOptions,
-  EngineDocumentFolderDigests,
+  EngineDocumentFolderDigest,
   EngineDocumentShardDigest,
   EngineListAllDocumentsOptions,
   EngineListAllDocumentsResult,
@@ -127,18 +127,15 @@ export function mapDigestDocumentsResponse(
 
 export function mapDigestDocumentFoldersResponse(
   res: DigestDocumentFoldersResponse,
-): EngineDocumentFolderDigests {
-  return {
-    containerDigest: res.containerDigest,
-    folders: res.folders.map((digest) => ({
-      containerId: digest.containerId ?? null,
-      content: digest.content,
-      documentCount: Number(digest.documentCount),
-      identities: digest.identities,
-      sync: digest.sync,
-      members: digest.members,
-    })),
-  };
+): EngineDocumentFolderDigest[] {
+  return res.folders.map((digest) => ({
+    containerId: digest.containerId ?? null,
+    content: digest.content,
+    documentCount: Number(digest.documentCount),
+    identities: digest.identities,
+    sync: digest.sync,
+    members: digest.members,
+  }));
 }
 
 function encodeScopeKind(kind?: "global" | "folder"): QueryScopeKind {

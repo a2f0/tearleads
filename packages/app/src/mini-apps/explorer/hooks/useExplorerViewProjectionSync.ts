@@ -49,7 +49,9 @@ export function useExplorerViewProjectionSync(params: {
   // Subscribe to the view: whenever the local cache or a reconciled delta
   // changes, surface the active container's summaries into the explorer view
   // model and invalidate document link projections when membership changes.
-  const lastShownRef = useRef<ReadonlyArray<unknown> | null>(null);
+  const lastActiveSummariesRef = useRef<ReadonlyArray<DocumentSummary> | null>(
+    null,
+  );
   // A null previous snapshot marks the first population for this view. Later
   // container keys can appear simply because the user opened another folder.
   const lastContainerSignaturesRef = useRef<ReadonlyMap<string, string> | null>(
@@ -63,33 +65,21 @@ export function useExplorerViewProjectionSync(params: {
     // can double-run under StrictMode / concurrent rendering.
     if (lastViewRef.current !== view) {
       lastViewRef.current = view;
-      lastShownRef.current = null;
+      lastActiveSummariesRef.current = null;
       lastContainerSignaturesRef.current = null;
     }
-    const applyFromView = () => {
-      const {
-        containers,
-        containerDigest,
-        documentFolders,
-        documentSummariesByContainerId,
-      } = view.getSnapshot();
+    const applyFromView = (hasChange: boolean) => {
+      const { documentFolders, documentSummariesByContainerId } =
+        view.getSnapshot();
       const activeSummaries = activeContainerId
         ? (documentSummariesByContainerId.get(activeContainerId) ??
           NO_DOCUMENTS)
         : NO_DOCUMENTS;
-      // The merge also has every item window read again. They show containers
-      // and sync badges too, and the sidebar those of other open containers, so
-      // a change to any of these counts.
-      const shown = [
-        activeSummaries,
-        documentFolders,
-        containers,
-        containerDigest,
-      ];
-      if (
-        shown.some((value, index) => value !== lastShownRef.current?.[index])
-      ) {
-        lastShownRef.current = shown;
+      // The merge also has the item windows, Recovery and the open document's
+      // details read again. They show more than the view holds, so every change
+      // in the engine counts, not only one to these rows.
+      if (hasChange || lastActiveSummariesRef.current !== activeSummaries) {
+        lastActiveSummariesRef.current = activeSummaries;
         mergeDocumentSummaries(activeSummaries);
       }
       const nextSignatures = getContainerMembershipSignatures(documentFolders);
@@ -110,7 +100,7 @@ export function useExplorerViewProjectionSync(params: {
       }
     };
 
-    applyFromView();
-    return view.subscribe(applyFromView);
+    applyFromView(false);
+    return view.subscribe(() => applyFromView(true));
   }, [activeContainerId, mergeDocumentSummaries, onDocumentLinksChanged, view]);
 }

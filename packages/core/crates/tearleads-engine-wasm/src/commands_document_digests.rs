@@ -72,28 +72,6 @@ const SYNC_SQL: &str = "CASE WHEN COALESCE(up.updates, att.files, work.intents, 
      quote(work.intents) || ',' || quote(d.sync_failure_code) || ',' || \
      quote(d.sync_failure_message) END";
 
-/// What a row of a container shows besides the container's own name, icon and
-/// local times: the server's times, queued metadata updates, and waiting work.
-const CONTAINER_DIGEST_SQL: &str = r#"
-SELECT group_concat(state, ';' ORDER BY state) AS container_digest FROM (
-  SELECT quote(c.id) || ',' || quote(c.server_created_at) || ',' ||
-    quote(c.server_updated_at) AS state
-  FROM "containers" c
-  UNION ALL
-  SELECT quote(u.local_id) || ',' || COUNT(*) || ',' || quote(d.sync_failure_code) || ',' ||
-    quote(d.sync_failure_message)
-  FROM "document_history_updates" u
-  LEFT JOIN "documents" d ON d.app_kind = u.app_kind AND d.local_id = u.local_id
-  WHERE u.app_kind = 'container-metadata' AND u.update_id IS NOT NULL
-  GROUP BY u.local_id
-  UNION ALL
-  SELECT quote(i.id) || ',' || quote(i.subject_id) || ',' || quote(i.sync_status) || ',' ||
-    quote(i.failure_code) || ',' || quote(i.last_error)
-  FROM "local_intents" i
-  JOIN "containers" c ON c.id = i.subject_id
-  WHERE i.sync_status <> 'synced'
-)"#;
-
 /// Joins a group's rows in one order, so that the same rows always hash alike.
 fn joined_sql(row: &str, name: &str) -> String {
     format!("group_concat({row}, ';' ORDER BY p.local_id) AS {name}")
@@ -144,24 +122,6 @@ pub(crate) fn digest_documents<S: StoragePort + ?Sized>(
             content: digest(row, "content"),
         })
         .collect())
-}
-
-/// Fingerprints the containers themselves. See [`CONTAINER_DIGEST_SQL`].
-#[inline(never)]
-pub(crate) fn digest_containers<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<String, (&'static str, String)> {
-    let res = storage
-        .exec(&SqlQuery {
-            sql: CONTAINER_DIGEST_SQL.to_owned(),
-            bindings: Vec::new(),
-        })
-        .map_err(crate::cmd_errors::repo_err)?;
-    Ok(res
-        .rows
-        .first()
-        .map(|row| digest(row, "container_digest"))
-        .unwrap_or_default())
 }
 
 /// Fingerprints every container that holds documents, and the documents that

@@ -238,8 +238,8 @@ test("reordering the same members does not bump the link projection", () => {
   expect(onDocumentLinksChanged).toHaveBeenCalledTimes(1);
 });
 
-// The item windows also show sync badges, and rows of containers that are open
-// in the sidebar without being active. Each merge has the windows read again.
+// The item windows, Recovery and document details show more than the view holds.
+// Each merge has them read again.
 test("a change that leaves the active rows alone still has the windows read again", () => {
   const rows = [createSummary("you")];
   const { view, emit, publish } = createFakeView(contactsMap(rows));
@@ -261,11 +261,7 @@ test("a change that leaves the active rows alone still has the windows read agai
   expect(mergeDocumentSummaries).toHaveBeenCalledTimes(3);
   act(() => publish({ containers: [] }));
   expect(mergeDocumentSummaries).toHaveBeenCalledTimes(4);
-  act(() =>
-    publish({ containerDigest: "a folder has one more change queued" }),
-  );
-  expect(mergeDocumentSummaries).toHaveBeenCalledTimes(5);
-  // Nothing new.
+  // Such as a sync notice, or a folder that is only in Recovery.
   act(() => publish({}));
   expect(mergeDocumentSummaries).toHaveBeenCalledTimes(5);
   expect(onDocumentLinksChanged).toHaveBeenCalledTimes(1);

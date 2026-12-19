@@ -56,11 +56,6 @@ export interface LocalProjectionSnapshot {
   ready: boolean;
   containers: ReadonlyArray<ContainerNode>;
   /**
-   * Changes with what a container's row shows and `containers` does not carry:
-   * the server's times, and what waits to sync or failed to.
-   */
-  containerDigest?: string;
-  /**
    * Every container that holds documents, and under `null` the documents that
    * no container holds. A linked document counts in each of its containers. A
    * view without an engine has none.

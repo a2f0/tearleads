@@ -103,15 +103,6 @@ export interface EngineDocumentFolderDigest {
   readonly members: string;
 }
 
-export interface EngineDocumentFolderDigests {
-  /**
-   * Changes with the server's times of any container, and with what of the
-   * containers themselves waits to sync or failed to.
-   */
-  readonly containerDigest: string;
-  readonly folders: ReadonlyArray<EngineDocumentFolderDigest>;
-}
-
 export interface EngineFindDocumentSummaryOptions {
   /** Only a document in this container, as its place or as a link. */
   readonly containerId?: string;
@@ -328,7 +319,7 @@ export interface EngineQueryMethods {
   digestDocuments(
     options?: EngineDigestDocumentsOptions,
   ): ReadonlyArray<EngineDocumentShardDigest>;
-  digestDocumentFolders(): EngineDocumentFolderDigests;
+  digestDocumentFolders(): EngineDocumentFolderDigest[];
   loadDocumentSummary(
     localId: string,
     options?: { readonly requireHydrated?: boolean },

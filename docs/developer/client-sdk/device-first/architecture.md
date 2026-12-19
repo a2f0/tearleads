@@ -27,7 +27,6 @@ Snapshot shape (subscribable, immutable):
 interface LocalProjectionSnapshot {
   ready: boolean;                       // local hydration done — never gated on auth/net
   containers: ReadonlyArray<ContainerNode>;
-  containerDigest?: string;
   documentFolders?: ReadonlyMap<string | null, DocumentFolderFingerprints>;
   documentSummariesByContainerId: ReadonlyMap<string, ReadonlyArray<DocumentSummary>>;
 }
@@ -45,10 +44,10 @@ consumer compares the one it needs and never lists documents to find out:
 | `content` | anything that a document summary shows changes |
 | `sync` | what waits to sync, or failed to, changes |
 
-`containerDigest` changes with what a container's row shows and `containers` does
-not carry: the server's times, and what waits to sync or failed to. The view
-calls its listeners after every engine change, also when it moved none of these,
-so that a reader whose own read failed can read again.
+The view calls its listeners after every engine change, also one that moved none
+of these. Explorer then reads what the fingerprints do not cover, such as sync
+notices and the folders in Recovery, and a reader whose own read failed can read
+again.
 
 A container without rows was not opened. It can still hold documents.
 

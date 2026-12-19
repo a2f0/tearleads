@@ -183,8 +183,8 @@ function dispatchDocumentDigest<M extends DispatchMode>(
         shards,
       }));
     case "digestDocumentFolders":
-      return finish(engine.digestDocumentFolders(), (digests) => ({
-        ...digests,
+      return finish(engine.digestDocumentFolders(), (folders) => ({
+        folders,
         kind: "documentFolderDigests",
       }));
   }

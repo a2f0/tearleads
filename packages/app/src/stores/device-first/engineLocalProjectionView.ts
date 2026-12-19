@@ -74,19 +74,11 @@ async function readChanges(
 ): Promise<Partial<LocalProjectionSnapshot> | null> {
   const heldFolders = held.documentFolders ?? NO_FOLDERS;
   const heldRows = held.documentSummariesByContainerId;
-  const read = await digestEngineDocumentFolders(client);
-  const folders = new Map(read.folders);
+  const folders = new Map(await digestEngineDocumentFolders(client));
   const rows = await readOpenedRows(opened, heldFolders, heldRows, folders);
   const sameFolders = areFoldersEqual(heldFolders, folders);
-  if (
-    sameFolders &&
-    rows === heldRows &&
-    read.containerDigest === held.containerDigest
-  ) {
-    return null;
-  }
+  if (sameFolders && rows === heldRows) return null;
   return {
-    containerDigest: read.containerDigest,
     documentFolders: sameFolders ? heldFolders : folders,
     documentSummariesByContainerId: rows,
   };
@@ -139,7 +131,8 @@ export function createEngineLocalProjectionView(
           () => null,
         );
         if (change) publish(change);
-        // A reader whose own read failed takes this as a reason to try again.
+        // Subscribers also show what this view does not hold, and a reader
+        // whose own read failed takes this as a reason to try again.
         else notify();
       } while (loading.status === "loading-with-reload");
     } finally {
@@ -148,18 +141,16 @@ export function createEngineLocalProjectionView(
   };
 
   const follow = () => {
+    // Subscribers hear of new containers at the end of the pass.
+    const refresh = () => {
+      const { nodes, ready } = containerStore.getSnapshot();
+      snapshot = { ...snapshot, containers: nodes, ready };
+      void refreshDocuments();
+    };
+    const stopStore = containerStore.subscribe(refresh);
+    const stopExplorer = client.subscribe("explorer", refresh);
     // The store can have loaded while nobody followed this view.
-    const { nodes, ready } = containerStore.getSnapshot();
-    snapshot = { ...snapshot, containers: nodes, ready };
-    const stopStore = containerStore.subscribe(() => {
-      const current = containerStore.getSnapshot();
-      publish({ containers: current.nodes, ready: current.ready });
-      void refreshDocuments();
-    });
-    const stopExplorer = client.subscribe("explorer", () => {
-      void refreshDocuments();
-    });
-    void refreshDocuments();
+    refresh();
     return () => {
       stopStore();
       stopExplorer();
