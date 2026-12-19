@@ -129,7 +129,7 @@ test("a recovered install changes its organization with its device key, and agai
   expect(
     reopened?.groups.find(({ groupId }) => groupId === group.groupId)?.name,
   ).toBe("Readers");
-  // The device signed these versions, so its public key must verify them.
+  // The engine shows only versions whose device signature it has verified.
   const [organizationVersion = 0, groupVersion = 0] =
     await newestHistoryVersions(restarted, group.groupId);
   expect(organizationVersion).toBeGreaterThan(1);
