@@ -281,10 +281,9 @@ export {
   startEngineTrial,
 } from "./org/engineOrgBilling";
 export {
-  buildContainerRematBundle,
+  buildRematGroupPolicyRef,
   buildSignerPublicKeysForRemat,
   mapRematUserTargets,
-  mergeCallerGroupSecretKeys,
 } from "./org/engineOrgContainerRemat";
 export { revokeEngineOrganizationGrant } from "./org/engineOrgGrantRevocation";
 export {
@@ -306,30 +305,13 @@ export {
 } from "./org/engineOrgMembersHead";
 export {
   assertJournalCommitted,
-  buildOrgJournalSubmissionBase,
   type OrgMutationEnv,
   prepareOrgMutationEnv,
   reconcileAfterOrgMutation,
-  resolveCachedTargets,
   resolveTargetsForUsers,
 } from "./org/engineOrgMutationEnv";
 export {
-  buildEngineAddGroupMemberPolicy,
-  buildEngineInitialGroupPolicy,
-  buildEngineOrgDirectorySuccessor,
-  buildEngineRotatedGroupPolicy,
-  buildRematGroupPolicyRef,
-  type EngineGroupHead,
-  type EnginePolicySigner,
-  policyHeadFromBundle,
-  policyHeadFromRequest,
-  removeDescriptorGroupHead,
-  replaceDescriptorGroupHead,
-  unwrapGroupSecretKeysByEpochId,
-} from "./org/engineOrgPolicyBuilders";
-export {
   cacheCustomGroupNameIfCustom,
-  externalAuthorityForGroupMutation,
   type LoadedOrgAndAdminsBundles,
   loadDescriptorGroupBundle,
   loadGroupPolicyBundle,
@@ -364,8 +346,7 @@ export {
   decryptEngineSignedGroupName,
   type EngineOrgAuthorityDescriptor,
   type EngineOrgMetadataKeyring,
-  encodeEngineOrgAuthorityDescriptor,
-  hasForbiddenGroupNameCharacter,
+  encryptEngineGroupName,
   loadEngineOrgMetadataKeyring,
   parseEngineOrgAuthorityDescriptor,
 } from "./org/enginePolicyMetadata";
@@ -380,14 +361,6 @@ export {
   loadEnginePrincipalPolicyHistory,
   resolveEngineUserEncryptionTarget,
 } from "./org/enginePolicyResolution";
-export {
-  buildEngineSetGroupGrantPolicy,
-  hasStaleEnvelopeEpoch,
-  signEnginePolicyRequest,
-  tryRewrapPrincipalEnvelopesViaEngine,
-  tryUnwrapExistingPrincipalSecret,
-  wrapPrincipalSecretForTargets,
-} from "./org/enginePrincipalPolicySigning";
 export {
   type RecoverEnginePurgedOrganizationInput,
   recoverEnginePurgedOrganization,

@@ -25,6 +25,7 @@ pub(crate) use crate::commands_remote_containers_parse::{
 use crate::commands_remote_containers_rotate::{
     encode_mutation_ack, execute_move, execute_rekey_or_revoke,
 };
+use crate::commands_remote_org_group_keys::open_missing_group_keys;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
 
@@ -183,7 +184,7 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     spec: &ContainerMutationSpec,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let merged_keys = merge_caller_keys(
+    let mut merged_keys = merge_caller_keys(
         &spec.caller_keys,
         executor
             .as_deref()
@@ -195,6 +196,7 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
             .as_deref()
             .map(DefaultSyncLaneExecutor::group_policies),
     );
+    open_missing_group_keys(storage, &spec.group_policies, &mut merged_keys);
     let mut merged_signers = merge_signer_public_keys(
         &spec.signer_public_keys,
         executor

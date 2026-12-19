@@ -1,15 +1,10 @@
 import type { EngineRemotePolicyHistorySignerInput } from "@tearleads/core/engine-wasm";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
 import {
   type OrgMutationEnv,
   resolveTargetsForUsers,
 } from "./engineOrgMutationEnv";
-import type {
-  EngineGroupHead,
-  policyHeadFromBundle,
-} from "./engineOrgPolicyBuilders";
 import {
   canonicalGroupNameKey,
   collectEnginePolicySigners,
@@ -36,14 +31,13 @@ export interface LoadedOrgAndAdminsBundles {
 async function collectSignersForEnv(
   env: OrgMutationEnv,
 ): Promise<ReadonlyArray<EngineRemotePolicyHistorySignerInput>> {
-  const callerDeviceSigner =
-    env.signer.deviceId !== "root"
-      ? {
-          fingerprint: env.signer.signingFingerprint,
-          publicKeyBase64: bytesToBase64(env.signer.signingPublicKey),
-          userId: env.userId,
-        }
-      : null;
+  const callerDeviceSigner = env.journalScope.deviceSigner
+    ? {
+        fingerprint: env.journalScope.signingFingerprint,
+        publicKeyBase64: env.credentials.author.signerPublicKeyBase64,
+        userId: env.userId,
+      }
+    : null;
   return collectEnginePolicySigners({
     apiBaseUrl: env.apiBaseUrl,
     callerDeviceSigner,
@@ -143,11 +137,13 @@ export async function loadOrgAndAdminsBundles(
   };
 }
 
+type OrgPolicyScope = Pick<OrgMutationEnv, "client" | "organizationId">;
+
 export async function loadDescriptorGroupBundle(input: {
   readonly adminsExternalAuthority:
     | Readonly<Record<string, unknown>>
     | undefined;
-  readonly env: OrgMutationEnv;
+  readonly env: OrgPolicyScope;
   readonly pinnedStateHash?: string | undefined;
   readonly principalId: string;
   readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
@@ -190,18 +186,25 @@ export async function loadGroupPolicyBundle(
   });
 }
 
-export function externalAuthorityForGroupMutation(
-  currentProjection: PrincipalPolicyBundleResponse["currentProjection"],
-  signerUserId: string,
-  adminsHead: ReturnType<typeof policyHeadFromBundle>,
-): EngineGroupHead | null {
-  const isDirectAdmin = currentProjection.some(
-    (m) => m.userId === signerUserId && m.role === "admin",
-  );
-  if (isDirectAdmin || adminsHead.principalType !== "group") {
-    return null;
+/** Verifies and caches the policy of each group not in `loadedGroupIds`. */
+export async function loadRemainingGroupPolicies(
+  env: OrgPolicyScope,
+  orgContext: Pick<
+    LoadedOrgAndAdminsBundles,
+    "adminsExternalAuthority" | "descriptor" | "signers"
+  >,
+  loadedGroupIds: ReadonlyArray<string>,
+): Promise<void> {
+  for (const head of orgContext.descriptor.groupHeads) {
+    if (loadedGroupIds.includes(head.principalId)) continue;
+    await loadDescriptorGroupBundle({
+      adminsExternalAuthority: orgContext.adminsExternalAuthority,
+      env,
+      pinnedStateHash: head.stateHash,
+      principalId: head.principalId,
+      signers: orgContext.signers,
+    });
   }
-  return { ...adminsHead, principalType: "group" as const };
 }
 
 export async function verifyExpectedGroupName(

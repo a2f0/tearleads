@@ -13,25 +13,15 @@ import {
   isPlainRecord,
   readNonEmptyString,
   readRecordField,
-  runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
+import { commitEngineGroupChange } from "./engineOrgGroupCommit";
 import {
-  assertJournalCommitted,
-  buildOrgJournalSubmissionBase,
   type OrgMutationEnv,
   prepareOrgMutationEnv,
   reconcileAfterOrgMutation,
   resolveTargetsForUsers,
 } from "./engineOrgMutationEnv";
-import {
-  buildEngineInitialGroupPolicy,
-  buildEngineOrgDirectorySuccessor,
-  policyHeadFromBundle,
-  policyHeadFromRequest,
-  removeDescriptorGroupHead,
-  replaceDescriptorGroupHead,
-} from "./engineOrgPolicyBuilders";
 import {
   type LoadedOrgAndAdminsBundles,
   loadDescriptorGroupBundle,
@@ -41,6 +31,7 @@ import {
   canonicalGroupNameKey,
   decryptEngineSignedGroupName,
   type EngineOrgMetadataKeyring,
+  encryptEngineGroupName,
   loadEngineOrgMetadataKeyring,
 } from "./enginePolicyResolution";
 
@@ -91,43 +82,14 @@ async function assertSignedGroupNameAvailable(input: {
   }
 }
 
-async function buildCreateGroupPolicies(input: {
-  readonly env: OrgMutationEnv;
-  readonly groupId: string;
-  readonly keyring: EngineOrgMetadataKeyring;
-  readonly name: string;
-  readonly orgContext: LoadedOrgAndAdminsBundles;
-}) {
-  const { env, groupId, keyring, name, orgContext } = input;
-  const adminsHead = policyHeadFromBundle(orgContext.adminsBundle);
-  if (adminsHead.principalType !== "group") {
-    throw new Error("Admins policy head is invalid");
-  }
-  const initialGroupPolicy = await buildEngineInitialGroupPolicy({
-    externalAuthority: { ...adminsHead, principalType: "group" },
-    groupId,
-    metadataKey: keyring.current,
-    name,
-    signer: env.signer,
-  });
-  const nextGroupHead = await policyHeadFromRequest(initialGroupPolicy);
-  const adminTargets = await resolveTargetsForUsers(
+async function resolveAdminTargets(
+  env: OrgMutationEnv,
+  orgContext: LoadedOrgAndAdminsBundles,
+): Promise<void> {
+  await resolveTargetsForUsers(
     env,
     orgContext.adminsBundle.currentProjection.map((m) => m.userId),
   );
-  const organizationPolicy = await buildEngineOrgDirectorySuccessor({
-    adminProjection: orgContext.adminsBundle.currentProjection,
-    adminTargets,
-    client: env.client,
-    currentOrg: orgContext.orgBundle,
-    nextDescriptor: replaceDescriptorGroupHead(
-      orgContext.descriptor,
-      nextGroupHead,
-    ),
-    signer: env.signer,
-    unwrapSecretKeys: env.unwrapSecretKeys,
-  });
-  return { initialGroupPolicy, nextGroupHead, organizationPolicy };
 }
 
 function readGroupCreatedAt(
@@ -168,42 +130,44 @@ export async function createEngineOrganizationGroup(input: {
     orgContext,
   });
   const groupId = crypto.randomUUID();
-  const { initialGroupPolicy, nextGroupHead, organizationPolicy } =
-    await buildCreateGroupPolicies({
-      env,
-      groupId,
-      keyring,
-      name: input.name,
-      orgContext,
-    });
-  const outcome = await runEngineRemoteOrgWorkflow(env.client, {
-    ...buildOrgJournalSubmissionBase(env, groupId),
-    operation: "createGroup",
-    request: { groupId, initialGroupPolicy, organizationPolicy },
-  });
-  const response = assertJournalCommitted(
-    outcome,
-    "Group could not be created",
+  const payloadCiphertext = await encryptEngineGroupName(
+    groupId,
+    keyring.current,
+    input.name,
   );
+  await resolveAdminTargets(env, orgContext);
+  const { groupHead, readModelApplied, response } =
+    await commitEngineGroupChange({
+      change: { operation: "createGroup", payloadCiphertext },
+      env,
+      failureMessage: "Group could not be created",
+      groupId,
+      loadedGroupIds: [],
+      orgContext,
+      rewritesContainers: false,
+    });
+  if (!groupHead) {
+    throw new Error("Group could not be created");
+  }
   const trimmedName = input.name.trim();
   cacheEngineCustomGroupName(
     env.client,
     groupId,
-    nextGroupHead.stateHash,
+    groupHead.stateHash,
     trimmedName,
   );
   const directoryAndGroups = await reconcileAfterOrgMutation(
     env,
-    readRecordField(outcome, "readModelApplied") === true,
+    readModelApplied,
   );
   return {
     createdAt: readGroupCreatedAt(response),
     currentState: {
-      keyEpoch: nextGroupHead.keyEpoch,
-      keyFingerprint: nextGroupHead.keyFingerprint,
+      keyEpoch: groupHead.keyEpoch,
+      keyFingerprint: groupHead.keyFingerprint,
       memberCount: 0,
-      stateHash: nextGroupHead.stateHash,
-      version: nextGroupHead.version,
+      stateHash: groupHead.stateHash,
+      version: groupHead.version,
     },
     directoryAndGroups,
     groupId,
@@ -225,34 +189,18 @@ export async function deleteEngineOrganizationGroup(input: {
     input.tearleads,
     input.apiBaseUrl,
   );
-  const { adminsBundle, descriptor, orgBundle } =
-    await loadOrgAndAdminsBundles(env);
-  const adminTargets = await resolveTargetsForUsers(
+  const orgContext = await loadOrgAndAdminsBundles(env);
+  await resolveAdminTargets(env, orgContext);
+  const { readModelApplied, response } = await commitEngineGroupChange({
+    change: { operation: "deleteGroup" },
     env,
-    adminsBundle.currentProjection.map((m) => m.userId),
-  );
-  const organizationPolicy = await buildEngineOrgDirectorySuccessor({
-    adminProjection: adminsBundle.currentProjection,
-    adminTargets,
-    client: env.client,
-    currentOrg: orgBundle,
-    nextDescriptor: removeDescriptorGroupHead(descriptor, input.groupId),
-    signer: env.signer,
-    unwrapSecretKeys: env.unwrapSecretKeys,
+    failureMessage: "Group could not be deleted",
+    groupId: input.groupId,
+    loadedGroupIds: [],
+    orgContext,
+    rewritesContainers: false,
   });
-  const outcome = await runEngineRemoteOrgWorkflow(env.client, {
-    ...buildOrgJournalSubmissionBase(env, input.groupId),
-    operation: "deleteGroup",
-    request: { organizationPolicy },
-  });
-  const response = assertJournalCommitted(
-    outcome,
-    "Group could not be deleted",
-  );
-  await reconcileAfterOrgMutation(
-    env,
-    readRecordField(outcome, "readModelApplied") === true,
-  );
+  await reconcileAfterOrgMutation(env, readModelApplied);
   return {
     deleted: true,
     groupId: input.groupId,

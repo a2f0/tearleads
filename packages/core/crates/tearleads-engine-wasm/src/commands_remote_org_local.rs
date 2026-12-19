@@ -11,9 +11,7 @@ use tearleads_engine::admin::org_usage::PendingBlobDeletionsQuery;
 #[cfg(test)]
 use tearleads_engine::admin::policy_journal::DeviceSignerScope;
 use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
-use tearleads_engine::admin::policy_mutations::{
-    MemberEncryptionTarget, PrincipalHeadRef, PrincipalMemberEnvelope,
-};
+use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
 #[cfg(test)]
 use tearleads_engine::admin::{
     org_usage::measure_organization_device_data_usage,
@@ -24,7 +22,6 @@ use tearleads_engine::admin::{
     },
 };
 use tearleads_engine::auth::register::ProvisionedSystemContainerSpec;
-use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 #[cfg(test)]
 use tearleads_viewmodels::slice::SliceId;
@@ -34,13 +31,10 @@ use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_remote_org_admission::{
     FlushPersonalOrgRotationSpec, VerifyRosterRecipientSpec,
 };
-use crate::commands_remote_org_groups_parse::{
-    AddGroupMemberPayload, GroupCreatePayload, JournalSubmissionSpec, RemoveGroupMemberPayload,
-};
+use crate::commands_remote_org_groups_parse::GroupCommitSpec;
+use crate::commands_remote_org_parse::LeaveOrgPayload;
 #[cfg(test)]
 use crate::commands_remote_org_parse::parse_extended_org_workflow_spec;
-use crate::commands_remote_org_parse::{LeaveOrgPayload, OwnedRetirementPin};
-use crate::commands_remote_org_remat::GroupCommitRematSpec;
 #[cfg(test)]
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 #[cfg(test)]
@@ -93,29 +87,7 @@ pub(crate) enum OrgWorkflowSpec {
         organization_id: String,
         sync_paused: bool,
     },
-    CreateGroup {
-        journal: JournalSubmissionSpec,
-        payload: Box<GroupCreatePayload>,
-    },
-    DeleteGroup {
-        journal: JournalSubmissionSpec,
-        request: Value,
-    },
-    AddUserToGroup {
-        journal: JournalSubmissionSpec,
-        payload: Box<AddGroupMemberPayload>,
-        rematerialize: Option<Box<GroupCommitRematSpec>>,
-    },
-    RemoveUserFromGroup {
-        journal: JournalSubmissionSpec,
-        payload: Box<RemoveGroupMemberPayload>,
-        rematerialize: Option<Box<GroupCommitRematSpec>>,
-    },
-    RevokeGrant {
-        container_id: String,
-        request: Value,
-        retirement_pin: Option<OwnedRetirementPin>,
-    },
+    GroupCommit(Box<GroupCommitSpec>),
     UpdateOrgProfile {
         organization_id: String,
         profile_document_id: Option<String>,
@@ -150,12 +122,6 @@ pub(crate) enum OrgWorkflowSpec {
         expected_bundle_fingerprint: Option<String>,
         use_cached_pin: bool,
         pin_only: bool,
-    },
-    RewrapPrincipalMemberEnvelopes {
-        current_member_envelopes: Vec<PrincipalMemberEnvelope>,
-        expected_encapsulation_public_key: String,
-        targets: Vec<MemberEncryptionTarget>,
-        caller_keys: CallerUnwrapKeys,
     },
     VerifyRosterRecipient(Box<VerifyRosterRecipientSpec>),
     FlushPersonalOrgRotation(Box<FlushPersonalOrgRotationSpec>),

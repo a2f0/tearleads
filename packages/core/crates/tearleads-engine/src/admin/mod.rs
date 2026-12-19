@@ -63,7 +63,7 @@ pub mod policy_mutations;
 pub mod policy_mutations_grants;
 /// High-level principal policy builders (initial group/org, add/remove member, rotate key).
 pub mod policy_mutations_ops;
-mod policy_snapshot;
+pub mod policy_snapshot;
 /// Principal policy wire types and v2 `OrganizationAuthorityDescriptor` codec.
 pub mod policy_types;
 /// Authenticated Root Admin API client covering all 18 `/root/*` endpoints with

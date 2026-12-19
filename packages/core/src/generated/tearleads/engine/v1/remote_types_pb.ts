@@ -7,7 +7,7 @@ import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_tearleads_core_v1_rpc } from "../../core/v1/rpc_pb";
 import type { IdentityPinProvenance, PolicyJournalScope } from "./org_pb";
 import { file_tearleads_engine_v1_org } from "./org_pb";
-import type { SyncAuthorCredentials, SyncCallerUnwrapKeys, SyncGroupPrincipalPolicy, SyncTrustedSignerPublicKey, SyncUserEncryptionTarget } from "./sync_pb";
+import type { SyncAuthorCredentials, SyncCallerUnwrapKeys, SyncTrustedSignerPublicKey, SyncUserEncryptionTarget } from "./sync_pb";
 import { file_tearleads_engine_v1_sync } from "./sync_pb";
 import type { SyncStatus } from "./sync_types_pb";
 import { file_tearleads_engine_v1_sync_types } from "./sync_types_pb";
@@ -17,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/engine/v1/remote_types.proto.
  */
 export const file_tearleads_engine_v1_remote_types: GenFile = /*@__PURE__*/
-  fileDesc("CiZ0ZWFybGVhZHMvZW5naW5lL3YxL3JlbW90ZV90eXBlcy5wcm90bxITdGVhcmxlYWRzLmVuZ2luZS52MSKOAQoOUmVtb3RlUm9vdEtleXMSGgoSc2lnbmluZ19wdWJsaWNfa2V5GAEgASgMEiAKEnNpZ25pbmdfc2VjcmV0X2tleRgCIAEoDEIEkLUYARIbChNyZWNvdmVyeV9wdWJsaWNfa2V5GAMgASgMEiEKE3JlY292ZXJ5X3NlY3JldF9rZXkYBCABKAxCBJC1GAEicwoWUmVtb3RlRGV2aWNlRGVzY3JpcHRvchI7CghwbGF0Zm9ybRgBIAEoDjIpLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlRGV2aWNlUGxhdGZvcm0SFQoCb3MYAiABKAlCBIi1GAFIAIgBAUIFCgNfb3MizAIKEVJlbW90ZURldmljZUFjdG9yEjgKBGtpbmQYASABKA4yKi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZURldmljZUFjdG9yS2luZBI7Cglyb290X2tleXMYAiABKAsyIy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVJvb3RLZXlzSACIAQESHAoJZGV2aWNlX2lkGAMgASgJQgSItRgBSAGIAQESJQoSc2lnbmluZ19zZWNyZXRfa2V5GAQgASgMQgSQtRgBSAKIAQESKwoYZW5jYXBzdWxhdGlvbl9zZWNyZXRfa2V5GAUgASgMQgSQtRgBSAOIAQFCDAoKX3Jvb3Rfa2V5c0IMCgpfZGV2aWNlX2lkQhUKE19zaWduaW5nX3NlY3JldF9rZXlCGwoZX2VuY2Fwc3VsYXRpb25fc2VjcmV0X2tleSKkAQoUUmVtb3RlVHdvRmFjdG9ySW5wdXQSFgoEY29kZRgBIAEoCUIIiLUYAZC1GAESOgoGbWV0aG9kGAIgASgOMioudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVUd29GYWN0b3JNZXRob2QSFwoPcmVtZW1iZXJfZGV2aWNlGAMgASgIEh8KF3NpbmdsZV91c2VfZGV2aWNlX3Rva2VuGAQgASgIInYKIFJlbW90ZVByb3Zpc2lvbmVkU3lzdGVtQ29udGFpbmVyEhwKDnNsb3RfbmFtZXNwYWNlGAEgASgJQgSItRgBEhIKBG5hbWUYAiABKAlCBIi1GAESFwoEaWNvbhgDIAEoCUIEiLUYAUgAiAEBQgcKBV9pY29uIoUBChVSZW1vdGVQcmluY2lwYWxTaWduZXISFQoHdXNlcl9pZBgBIAEoCUIEiLUYARIXCglkZXZpY2VfaWQYAiABKAlCBIi1GAESGgoSc2lnbmluZ19wdWJsaWNfa2V5GAMgASgMEiAKEnNpZ25pbmdfc2VjcmV0X2tleRgEIAEoDEIEkLUYASLHAQoWUmVtb3RlUHJpbmNpcGFsSGVhZFJlZhIhCg5wcmluY2lwYWxfdHlwZRgBIAEoCUIEiLUYAUgAiAEBEhoKDHByaW5jaXBhbF9pZBgCIAEoCUIEiLUYARIPCgd2ZXJzaW9uGAMgASgEEhEKCWtleV9lcG9jaBgEIAEoBBIYCgpzdGF0ZV9oYXNoGAUgASgJQgSItRgBEh0KD2tleV9maW5nZXJwcmludBgGIAEoCUIEiLUYAUIRCg9fcHJpbmNpcGFsX3R5cGUidgoeUmVtb3RlUHJpbmNpcGFsUHJvamVjdGlvbkVudHJ5EhUKB3VzZXJfaWQYASABKAlCBIi1GAESEgoEcm9sZRgCIAEoCUIEiLUYARIpChtpZGVudGl0eV9idW5kbGVfZmluZ2VycHJpbnQYAyABKAlCBIi1GAEihwEKHFJlbW90ZU1lbWJlckVuY3J5cHRpb25UYXJnZXQSFQoHdXNlcl9pZBgBIAEoCUIEiLUYARIkChZ1c2VyX2RldmljZV9zdGF0ZV9oYXNoGAIgASgJQgSItRgBEhYKDnVzZXJfa2V5X2Vwb2NoGAMgASgEEhIKCnB1YmxpY19rZXkYBCABKAwiUwoZUmVtb3RlUHJpbmNpcGFsR3JhbnRFbnRyeRIaCgxjb250YWluZXJfaWQYASABKAlCBIi1GAESGgoMYWNjZXNzX2xldmVsGAIgASgJQgSItRgBItQBCh1SZW1vdGVQcmluY2lwYWxNZW1iZXJFbnZlbG9wZRIVCgd1c2VyX2lkGAEgASgJQgSItRgBEiQKFnVzZXJfZGV2aWNlX3N0YXRlX2hhc2gYAiABKAlCBIi1GAESFgoOdXNlcl9rZXlfZXBvY2gYAyABKAQSJAoWbWVtYmVyX2tleV9maW5nZXJwcmludBgEIAEoCUIEiLUYARIdCg9rZW1fY2lwaGVyX3RleHQYBSABKAlCBIi1GAESGQoLd3JhcHBlZF9rZXkYBiABKAlCBIi1GAEi/AIKHlJlbW90ZUN1cnJlbnRQcmluY2lwYWxTbmFwc2hvdBI5CgRoZWFkGAEgASgLMisudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVQcmluY2lwYWxIZWFkUmVmEiYKGGVuY2Fwc3VsYXRpb25fcHVibGljX2tleRgCIAEoCUIEiLUYARIgChJwYXlsb2FkX2NpcGhlcnRleHQYAyABKAlCBIi1GAESRwoKcHJvamVjdGlvbhgEIAMoCzIzLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlUHJpbmNpcGFsUHJvamVjdGlvbkVudHJ5Ej4KBmdyYW50cxgFIAMoCzIuLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlUHJpbmNpcGFsR3JhbnRFbnRyeRJMChBtZW1iZXJfZW52ZWxvcGVzGAYgAygLMjIudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVQcmluY2lwYWxNZW1iZXJFbnZlbG9wZSLjAQoXUmVtb3RlSm91cm5hbFN1Ym1pc3Npb24SNgoFc2NvcGUYASABKAsyJy50ZWFybGVhZHMuZW5naW5lLnYxLlBvbGljeUpvdXJuYWxTY29wZRIaChJzaWduaW5nX3B1YmxpY19rZXkYAiABKAwSIAoSc2lnbmluZ19zZWNyZXRfa2V5GAMgASgMQgSQtRgBEiQKEXJlYWRfbW9kZWxfY3Vyc29yGAQgASgJQgSItRgBSACIAQESFgoIZ3JvdXBfaWQYBSABKAlCBIi1GAFCFAoSX3JlYWRfbW9kZWxfY3Vyc29yIpYBChlSZW1vdGVQb2xpY3lIaXN0b3J5U2lnbmVyEhUKB3VzZXJfaWQYASABKAlCBIi1GAESGgoSc2lnbmluZ19wdWJsaWNfa2V5GAIgASgMEioKF3NpZ25pbmdfa2V5X2ZpbmdlcnByaW50GAMgASgJQgSItRgBSACIAQFCGgoYX3NpZ25pbmdfa2V5X2ZpbmdlcnByaW50InEKE1JlbW90ZVJldGlyZW1lbnRQaW4SHQoPb3JnYW5pemF0aW9uX2lkGAEgASgJQgSItRgBEhoKDHByaW5jaXBhbF9pZBgCIAEoCUIEiLUYARIfChFwb2xpY3lfc3RhdGVfaGFzaBgDIAEoCUIEiLUYASKTCAoWUmVtb3RlR3JvdXBDb21taXRSZW1hdBI6CgZhdXRob3IYASABKAsyKi50ZWFybGVhZHMuZW5naW5lLnYxLlN5bmNBdXRob3JDcmVkZW50aWFscxJDCgtjYWxsZXJfa2V5cxgCIAEoCzIpLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY0NhbGxlclVud3JhcEtleXNIAIgBARJDCgx1c2VyX3RhcmdldHMYAyADKAsyLS50ZWFybGVhZHMuZW5naW5lLnYxLlN5bmNVc2VyRW5jcnlwdGlvblRhcmdldBJFCg5ncm91cF9wb2xpY2llcxgEIAMoCzItLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY0dyb3VwUHJpbmNpcGFsUG9saWN5EksKEnNpZ25lcl9wdWJsaWNfa2V5cxgFIAMoCzIvLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY1RydXN0ZWRTaWduZXJQdWJsaWNLZXkSVAoKa25vd25fa2VrcxgGIAMoCzI6LnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlR3JvdXBDb21taXRSZW1hdC5Lbm93bktla3NFbnRyeUIEkLUYARJECgxncm91cF9ncmFudHMYByADKAsyLi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVByaW5jaXBhbEdyYW50RW50cnkSGQoRZ3JvdXBfa2V5X3JvdGF0ZWQYCCABKAgSJwoUcmV2b2tlZF9jb250YWluZXJfaWQYCSABKAlCBIi1GAFIAYgBARIiCg9tZW1iZXJfZ3JvdXBfaWQYCiABKAlCBIi1GAFIAogBARJFCg1tZW1iZXJfZ3JhbnRzGAsgAygLMi4udGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVQcmluY2lwYWxHcmFudEVudHJ5EhoKEm1lbWJlcl9rZXlfcm90YXRlZBgMIAEoCBJTChdwcmVfY29tbWl0X2dyb3VwX3BvbGljeRgNIAEoCzItLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY0dyb3VwUHJpbmNpcGFsUG9saWN5SAOIAQESRQoOcmV0aXJlbWVudF9waW4YDiABKAsyKC50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVJldGlyZW1lbnRQaW5IBIgBARowCg5Lbm93bktla3NFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAw6AjgBQg4KDF9jYWxsZXJfa2V5c0IXChVfcmV2b2tlZF9jb250YWluZXJfaWRCEgoQX21lbWJlcl9ncm91cF9pZEIaChhfcHJlX2NvbW1pdF9ncm91cF9wb2xpY3lCEQoPX3JldGlyZW1lbnRfcGluIqUkChhSZW1vdGVPcmdXb3JrZmxvd1JlcXVlc3QSQgoJb3BlcmF0aW9uGAIgASgOMi8udGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVPcmdXb3JrZmxvd09wZXJhdGlvbhIaCgdub3dfaXNvGAMgASgJQgSItRgBSACIAQESIgoLY2xhaW1fdG9rZW4YBCABKAlCCIi1GAGQtRgBSAGIAQESIgoPb3JnYW5pemF0aW9uX2lkGAUgASgJQgSItRgBSAKIAQESGgoHdXNlcl9pZBgGIAEoCUIEiLUYAUgDiAEBEiQKEXJlcXVlc3Rlcl91c2VyX2lkGAcgASgJQgSItRgBSASIAQESGQoGY3Vyc29yGAggASgJQgSItRgBSAWIAQESEgoFbGltaXQYCSABKA1IBogBARI7CgVzY29wZRgKIAEoCzInLnRlYXJsZWFkcy5lbmdpbmUudjEuUG9saWN5Sm91cm5hbFNjb3BlSAeIAQESHwoSc2lnbmluZ19wdWJsaWNfa2V5GAsgASgMSAiIAQESJAoRcmVhZF9tb2RlbF9jdXJzb3IYDCABKAlCBIi1GAFICYgBARIcChRmaW5hbGl6ZV9yZXBsYWNlbWVudBgNIAEoCBIkChFyb290X2NvbnRhaW5lcl9pZBgOIAEoCUIEiLUYAUgKiAEBEigKEXJlcXVlc3RfYm9keV9qc29uGA8gASgJQgiItRgBkLUYAUgLiAEBEiIKD2NyZWF0aW9uX2ludGVudBgQIAEoCUIEiLUYAUgMiAEBEisKGHJlcGxhY2VzX29yZ2FuaXphdGlvbl9pZBgRIAEoCUIEiLUYAUgNiAEBEiMKG25hdGl2ZV9zdWJzY3JpcHRpb25fcmVzdG9yZRgSIAEoCBIqCh1yZXBsYWNlbWVudF9zaWduZXJfcHVibGljX2tleRgTIAEoDEgOiAEBEiwKGW9yZ2FuaXphdGlvbl9wcm9maWxlX25hbWUYFCABKAlCBIi1GAFID4gBARIqChdyb3N0ZXJfcHJvZmlsZV9uaWNrbmFtZRgVIAEoCUIEiLUYAUgQiAEBElAKEXN5c3RlbV9jb250YWluZXJzGBYgAygLMjUudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVQcm92aXNpb25lZFN5c3RlbUNvbnRhaW5lchIQCgh3aXRoZHJhdxgXIAEoCBIpChJsZWF2ZV9yZXF1ZXN0X2pzb24YGCABKAlCCIi1GAGQtRgBSBGIAQESRgoMbWVtYmVyc19oZWFkGBkgASgLMisudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVQcmluY2lwYWxIZWFkUmVmSBKIAQESPwoGc2lnbmVyGBogASgLMioudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVQcmluY2lwYWxTaWduZXJIE4gBARIYCgtzeW5jX3BhdXNlZBgbIAEoCEgUiAEBEkIKB2pvdXJuYWwYHCABKAsyLC50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZUpvdXJuYWxTdWJtaXNzaW9uSBWIAQESIwoMcmVxdWVzdF9qc29uGB0gASgJQgiItRgBkLUYAUgWiAEBEhcKBG5hbWUYHiABKAlCBIi1GAFIF4gBARIlChJwYXlsb2FkX2NpcGhlcnRleHQYHyABKAlCBIi1GAFIGIgBARJPChJpbml0aWFsX3Byb2plY3Rpb24YICADKAsyMy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVByaW5jaXBhbFByb2plY3Rpb25FbnRyeRJJCg5tZW1iZXJfdGFyZ2V0cxghIAMoCzIxLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlTWVtYmVyRW5jcnlwdGlvblRhcmdldBJGCg5pbml0aWFsX2dyYW50cxgiIAMoCzIuLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlUHJpbmNpcGFsR3JhbnRFbnRyeRJRChdleHRlcm5hbF9hdXRob3JpdHlfaGVhZBgjIAEoCzIrLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlUHJpbmNpcGFsSGVhZFJlZkgZiAEBEi8KGG9yZ2FuaXphdGlvbl9wb2xpY3lfanNvbhgkIAEoCUIIiLUYAZC1GAFIGogBARJJCgdjdXJyZW50GCUgASgLMjMudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVDdXJyZW50UHJpbmNpcGFsU25hcHNob3RIG4gBARJPCg10YXJnZXRfbWVtYmVyGCYgASgLMjMudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVQcmluY2lwYWxQcm9qZWN0aW9uRW50cnlIHIgBARJRChF0YXJnZXRfZW5jcnlwdGlvbhgnIAEoCzIxLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlTWVtYmVyRW5jcnlwdGlvblRhcmdldEgdiAEBEi8KHHNpZ25lcl9lbmNyeXB0aW9uX3NlY3JldF9rZXkYKCABKAxCBJC1GAFIHogBARIqChhjb250YWluZXJfbXV0YXRpb25zX2pzb24YKSADKAlCCIi1GAGQtRgBEh8KF2hhc19jb250YWluZXJfbXV0YXRpb25zGCogASgIEiIKD3JlbW92ZWRfdXNlcl9pZBgrIAEoCUIEiLUYAUgfiAEBEkcKDXJlbWF0ZXJpYWxpemUYLCABKAsyKy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZUdyb3VwQ29tbWl0UmVtYXRIIIgBARIfCgxjb250YWluZXJfaWQYLSABKAlCBIi1GAFIIYgBARJFCg5yZXRpcmVtZW50X3BpbhguIAEoCzIoLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlUmV0aXJlbWVudFBpbkgiiAEBEiYKE3Byb2ZpbGVfZG9jdW1lbnRfaWQYLyABKAlCBIi1GAFII4gBARIhChljbGVhcl9wcm9maWxlX2RvY3VtZW50X2lkGDAgASgIEhUKCHJlcXVpcmVkGDEgASgISCSIAQESIQoOcHJpbmNpcGFsX3R5cGUYMiABKAlCBIi1GAFIJYgBARIfCgxwcmluY2lwYWxfaWQYMyABKAlCBIi1GAFIJogBARIkChFwaW5uZWRfc3RhdGVfaGFzaBg0IAEoCUIEiLUYAUgniAEBEhgKBWdyYW50GDUgASgJQgSItRgBSCiIAQESLwoYa25vd25fY3VycmVudF9zdGF0ZV9qc29uGDYgASgJQgiItRgBkLUYAUgpiAEBEkYKDnBvbGljeV9zaWduZXJzGDcgAygLMi4udGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVQb2xpY3lIaXN0b3J5U2lnbmVyEi4KF2V4dGVybmFsX2F1dGhvcml0eV9qc29uGDggASgJQgiItRgBkLUYAUgqiAEBEkgKE2V4cGVjdGVkX3JlZmVyZW5jZXMYOSADKAsyKy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVByaW5jaXBhbEhlYWRSZWYSGwoIc3RhZ2VfaWQYOiABKAlCBIi1GAFIK4gBARI+Cgpwcm92ZW5hbmNlGDsgASgOMioudGVhcmxlYWRzLmVuZ2luZS52MS5JZGVudGl0eVBpblByb3ZlbmFuY2USMwogZXhwZWN0ZWRfc2lnbmluZ19rZXlfZmluZ2VycHJpbnQYPCABKAlCBIi1GAFILIgBARI5CiZleHBlY3RlZF9lbmNhcHN1bGF0aW9uX2tleV9maW5nZXJwcmludBg9IAEoCUIEiLUYAUgtiAEBEi4KG2V4cGVjdGVkX2J1bmRsZV9maW5nZXJwcmludBg+IAEoCUIEiLUYAUguiAEBEhYKDnVzZV9jYWNoZWRfcGluGD8gASgIEhAKCHBpbl9vbmx5GEAgASgIElQKGGN1cnJlbnRfbWVtYmVyX2VudmVsb3BlcxhBIAMoCzIyLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlUHJpbmNpcGFsTWVtYmVyRW52ZWxvcGUSNAohZXhwZWN0ZWRfZW5jYXBzdWxhdGlvbl9wdWJsaWNfa2V5GEIgASgJQgSItRgBSC+IAQESQwoLY2FsbGVyX2tleXMYQyABKAsyKS50ZWFybGVhZHMuZW5naW5lLnYxLlN5bmNDYWxsZXJVbndyYXBLZXlzSDCIAQESIwoQbWVtYmVyc19ncm91cF9pZBhEIAEoCUIEiLUYAUgxiAEBEiUKEm1lbWJlcnNfc3RhdGVfaGFzaBhFIAEoCUIEiLUYAUgyiAEBEiQKF3Jvb3Rfc2lnbmluZ19wdWJsaWNfa2V5GEYgASgMSDOIAQESJQoYcm9vdF9yZWNvdmVyeV9wdWJsaWNfa2V5GEcgASgMSDSIAQESOgoFYWN0b3IYSCABKAsyJi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZURldmljZUFjdG9ySDWIAQESHgoRY3VycmVudF9rZXlfZXBvY2gYSSABKARINogBARIbChNpbmNsdWRlX2FsbF9tZW1iZXJzGEogASgIQgoKCF9ub3dfaXNvQg4KDF9jbGFpbV90b2tlbkISChBfb3JnYW5pemF0aW9uX2lkQgoKCF91c2VyX2lkQhQKEl9yZXF1ZXN0ZXJfdXNlcl9pZEIJCgdfY3Vyc29yQggKBl9saW1pdEIICgZfc2NvcGVCFQoTX3NpZ25pbmdfcHVibGljX2tleUIUChJfcmVhZF9tb2RlbF9jdXJzb3JCFAoSX3Jvb3RfY29udGFpbmVyX2lkQhQKEl9yZXF1ZXN0X2JvZHlfanNvbkISChBfY3JlYXRpb25faW50ZW50QhsKGV9yZXBsYWNlc19vcmdhbml6YXRpb25faWRCIAoeX3JlcGxhY2VtZW50X3NpZ25lcl9wdWJsaWNfa2V5QhwKGl9vcmdhbml6YXRpb25fcHJvZmlsZV9uYW1lQhoKGF9yb3N0ZXJfcHJvZmlsZV9uaWNrbmFtZUIVChNfbGVhdmVfcmVxdWVzdF9qc29uQg8KDV9tZW1iZXJzX2hlYWRCCQoHX3NpZ25lckIOCgxfc3luY19wYXVzZWRCCgoIX2pvdXJuYWxCDwoNX3JlcXVlc3RfanNvbkIHCgVfbmFtZUIVChNfcGF5bG9hZF9jaXBoZXJ0ZXh0QhoKGF9leHRlcm5hbF9hdXRob3JpdHlfaGVhZEIbChlfb3JnYW5pemF0aW9uX3BvbGljeV9qc29uQgoKCF9jdXJyZW50QhAKDl90YXJnZXRfbWVtYmVyQhQKEl90YXJnZXRfZW5jcnlwdGlvbkIfCh1fc2lnbmVyX2VuY3J5cHRpb25fc2VjcmV0X2tleUISChBfcmVtb3ZlZF91c2VyX2lkQhAKDl9yZW1hdGVyaWFsaXplQg8KDV9jb250YWluZXJfaWRCEQoPX3JldGlyZW1lbnRfcGluQhYKFF9wcm9maWxlX2RvY3VtZW50X2lkQgsKCV9yZXF1aXJlZEIRCg9fcHJpbmNpcGFsX3R5cGVCDwoNX3ByaW5jaXBhbF9pZEIUChJfcGlubmVkX3N0YXRlX2hhc2hCCAoGX2dyYW50QhsKGV9rbm93bl9jdXJyZW50X3N0YXRlX2pzb25CGgoYX2V4dGVybmFsX2F1dGhvcml0eV9qc29uQgsKCV9zdGFnZV9pZEIjCiFfZXhwZWN0ZWRfc2lnbmluZ19rZXlfZmluZ2VycHJpbnRCKQonX2V4cGVjdGVkX2VuY2Fwc3VsYXRpb25fa2V5X2ZpbmdlcnByaW50Qh4KHF9leHBlY3RlZF9idW5kbGVfZmluZ2VycHJpbnRCJAoiX2V4cGVjdGVkX2VuY2Fwc3VsYXRpb25fcHVibGljX2tleUIOCgxfY2FsbGVyX2tleXNCEwoRX21lbWJlcnNfZ3JvdXBfaWRCFQoTX21lbWJlcnNfc3RhdGVfaGFzaEIaChhfcm9vdF9zaWduaW5nX3B1YmxpY19rZXlCGwoZX3Jvb3RfcmVjb3ZlcnlfcHVibGljX2tleUIICgZfYWN0b3JCFAoSX2N1cnJlbnRfa2V5X2Vwb2NoSgQIARACUgtwYXJhbXNfanNvbiJMChlSZW1vdGVPcmdXb3JrZmxvd1Jlc3BvbnNlEi8KBnN0YXR1cxgBIAEoCzIfLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY1N0YXR1cyqQAQoVUmVtb3RlVHdvRmFjdG9yTWV0aG9kEigKJFJFTU9URV9UV09fRkFDVE9SX01FVEhPRF9VTlNQRUNJRklFRBAAEiEKHVJFTU9URV9UV09fRkFDVE9SX01FVEhPRF9UT1RQEAESKgomUkVNT1RFX1RXT19GQUNUT1JfTUVUSE9EX1JFQ09WRVJZX0NPREUQAirmAQoUUmVtb3RlRGV2aWNlUGxhdGZvcm0SJgoiUkVNT1RFX0RFVklDRV9QTEFURk9STV9VTlNQRUNJRklFRBAAEiIKHlJFTU9URV9ERVZJQ0VfUExBVEZPUk1fQU5EUk9JRBABEh4KGlJFTU9URV9ERVZJQ0VfUExBVEZPUk1fQ0xJEAISIgoeUkVNT1RFX0RFVklDRV9QTEFURk9STV9ERVNLVE9QEAMSHgoaUkVNT1RFX0RFVklDRV9QTEFURk9STV9JT1MQBBIeChpSRU1PVEVfREVWSUNFX1BMQVRGT1JNX1dFQhAFKrcBChVSZW1vdGVEZXZpY2VBY3RvcktpbmQSKAokUkVNT1RFX0RFVklDRV9BQ1RPUl9LSU5EX1VOU1BFQ0lGSUVEEAASIQodUkVNT1RFX0RFVklDRV9BQ1RPUl9LSU5EX1JPT1QQARIjCh9SRU1PVEVfREVWSUNFX0FDVE9SX0tJTkRfREVWSUNFEAISLAooUkVNT1RFX0RFVklDRV9BQ1RPUl9LSU5EX0VOUk9MTEVEX0RFVklDRRADKqoKChpSZW1vdGVPcmdXb3JrZmxvd09wZXJhdGlvbhItCilSRU1PVEVfT1JHX1dPUktGTE9XX09QRVJBVElPTl9VTlNQRUNJRklFRBAAEjEKLVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1NZTkNfUkVBRF9NT0RFTBABEjEKLVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1NZTkNfREFUQV9VU0FHRRACEj0KOVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX0xJU1RfUEVORElOR19CTE9CX0RFTEVUSU9OUxADEjgKNFJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1BPTElDWV9KT1VSTkFMX1JFQ09WRVIQBBI1CjFSRU1PVEVfT1JHX1dPUktGTE9XX09QRVJBVElPTl9DUkVBVEVfT1JHQU5JWkFUSU9OEAUSOAo0UkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fUFJPVklTSU9OX09SR0FOSVpBVElPThAGEjQKMFJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX0xFQVZFX09SR0FOSVpBVElPThAHEjkKNVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX0xJU1RfVVNFUl9PUkdBTklaQVRJT05TEAgSQAo8UkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fVVBEQVRFX09SR0FOSVpBVElPTl9NRU1CRVJTSElQEAkSLgoqUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fQ1JFQVRFX0dST1VQEAoSLgoqUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fREVMRVRFX0dST1VQEAsSMwovUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fQUREX1VTRVJfVE9fR1JPVVAQDBI4CjRSRU1PVEVfT1JHX1dPUktGTE9XX09QRVJBVElPTl9SRU1PVkVfVVNFUl9GUk9NX0dST1VQEA0SLgoqUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fUkVWT0tFX0dSQU5UEA4SNAowUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fVVBEQVRFX09SR19QUk9GSUxFEA8SNQoxUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fVVBEQVRFX1JPU1RFUl9FTlRSWRAQEkAKPFJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1NFVF9ST1NURVJfVFdPX0ZBQ1RPUl9SRVFVSVJFRBAREjUKMVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX0xPQURfUE9MSUNZX0hJU1RPUlkQEhI2CjJSRU1PVEVfT1JHX1dPUktGTE9XX09QRVJBVElPTl9JTVBPUlRfVkVSSUZJRURfVVNFUhATEkMKP1JFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1JFV1JBUF9QUklOQ0lQQUxfTUVNQkVSX0VOVkVMT1BFUxAUEjkKNVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1ZFUklGWV9ST1NURVJfUkVDSVBJRU5UEBUSPQo5UkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fRkxVU0hfUEVSU09OQUxfT1JHX1JPVEFUSU9OEBZiBnByb3RvMw", [file_tearleads_core_v1_rpc, file_tearleads_engine_v1_org, file_tearleads_engine_v1_sync, file_tearleads_engine_v1_sync_types]);
+  fileDesc("CiZ0ZWFybGVhZHMvZW5naW5lL3YxL3JlbW90ZV90eXBlcy5wcm90bxITdGVhcmxlYWRzLmVuZ2luZS52MSKOAQoOUmVtb3RlUm9vdEtleXMSGgoSc2lnbmluZ19wdWJsaWNfa2V5GAEgASgMEiAKEnNpZ25pbmdfc2VjcmV0X2tleRgCIAEoDEIEkLUYARIbChNyZWNvdmVyeV9wdWJsaWNfa2V5GAMgASgMEiEKE3JlY292ZXJ5X3NlY3JldF9rZXkYBCABKAxCBJC1GAEicwoWUmVtb3RlRGV2aWNlRGVzY3JpcHRvchI7CghwbGF0Zm9ybRgBIAEoDjIpLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlRGV2aWNlUGxhdGZvcm0SFQoCb3MYAiABKAlCBIi1GAFIAIgBAUIFCgNfb3MizAIKEVJlbW90ZURldmljZUFjdG9yEjgKBGtpbmQYASABKA4yKi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZURldmljZUFjdG9yS2luZBI7Cglyb290X2tleXMYAiABKAsyIy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVJvb3RLZXlzSACIAQESHAoJZGV2aWNlX2lkGAMgASgJQgSItRgBSAGIAQESJQoSc2lnbmluZ19zZWNyZXRfa2V5GAQgASgMQgSQtRgBSAKIAQESKwoYZW5jYXBzdWxhdGlvbl9zZWNyZXRfa2V5GAUgASgMQgSQtRgBSAOIAQFCDAoKX3Jvb3Rfa2V5c0IMCgpfZGV2aWNlX2lkQhUKE19zaWduaW5nX3NlY3JldF9rZXlCGwoZX2VuY2Fwc3VsYXRpb25fc2VjcmV0X2tleSKkAQoUUmVtb3RlVHdvRmFjdG9ySW5wdXQSFgoEY29kZRgBIAEoCUIIiLUYAZC1GAESOgoGbWV0aG9kGAIgASgOMioudGVhcmxlYWRzLmVuZ2luZS52MS5SZW1vdGVUd29GYWN0b3JNZXRob2QSFwoPcmVtZW1iZXJfZGV2aWNlGAMgASgIEh8KF3NpbmdsZV91c2VfZGV2aWNlX3Rva2VuGAQgASgIInYKIFJlbW90ZVByb3Zpc2lvbmVkU3lzdGVtQ29udGFpbmVyEhwKDnNsb3RfbmFtZXNwYWNlGAEgASgJQgSItRgBEhIKBG5hbWUYAiABKAlCBIi1GAESFwoEaWNvbhgDIAEoCUIEiLUYAUgAiAEBQgcKBV9pY29uIoUBChVSZW1vdGVQcmluY2lwYWxTaWduZXISFQoHdXNlcl9pZBgBIAEoCUIEiLUYARIXCglkZXZpY2VfaWQYAiABKAlCBIi1GAESGgoSc2lnbmluZ19wdWJsaWNfa2V5GAMgASgMEiAKEnNpZ25pbmdfc2VjcmV0X2tleRgEIAEoDEIEkLUYASLHAQoWUmVtb3RlUHJpbmNpcGFsSGVhZFJlZhIhCg5wcmluY2lwYWxfdHlwZRgBIAEoCUIEiLUYAUgAiAEBEhoKDHByaW5jaXBhbF9pZBgCIAEoCUIEiLUYARIPCgd2ZXJzaW9uGAMgASgEEhEKCWtleV9lcG9jaBgEIAEoBBIYCgpzdGF0ZV9oYXNoGAUgASgJQgSItRgBEh0KD2tleV9maW5nZXJwcmludBgGIAEoCUIEiLUYAUIRCg9fcHJpbmNpcGFsX3R5cGUilgEKGVJlbW90ZVBvbGljeUhpc3RvcnlTaWduZXISFQoHdXNlcl9pZBgBIAEoCUIEiLUYARIaChJzaWduaW5nX3B1YmxpY19rZXkYAiABKAwSKgoXc2lnbmluZ19rZXlfZmluZ2VycHJpbnQYAyABKAlCBIi1GAFIAIgBAUIaChhfc2lnbmluZ19rZXlfZmluZ2VycHJpbnQigwYKEVJlbW90ZUdyb3VwQ29tbWl0EjYKBXNjb3BlGAEgASgLMicudGVhcmxlYWRzLmVuZ2luZS52MS5Qb2xpY3lKb3VybmFsU2NvcGUSFgoIZ3JvdXBfaWQYAiABKAlCBIi1GAESJAoRcmVhZF9tb2RlbF9jdXJzb3IYAyABKAlCBIi1GAFIAIgBARIlChdvcmdhbml6YXRpb25fc3RhdGVfaGFzaBgEIAEoCUIEiLUYARI6CgZhdXRob3IYBSABKAsyKi50ZWFybGVhZHMuZW5naW5lLnYxLlN5bmNBdXRob3JDcmVkZW50aWFscxJDCgtjYWxsZXJfa2V5cxgGIAEoCzIpLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY0NhbGxlclVud3JhcEtleXNIAYgBARJDCgx1c2VyX3RhcmdldHMYByADKAsyLS50ZWFybGVhZHMuZW5naW5lLnYxLlN5bmNVc2VyRW5jcnlwdGlvblRhcmdldBJLChJzaWduZXJfcHVibGljX2tleXMYCCADKAsyLy50ZWFybGVhZHMuZW5naW5lLnYxLlN5bmNUcnVzdGVkU2lnbmVyUHVibGljS2V5EiUKEnBheWxvYWRfY2lwaGVydGV4dBgJIAEoCUIEiLUYAUgCiAEBEhoKB3VzZXJfaWQYCiABKAlCBIi1GAFIA4gBARIuChtpZGVudGl0eV9idW5kbGVfZmluZ2VycHJpbnQYCyABKAlCBIi1GAFIBIgBARIfCgxjb250YWluZXJfaWQYDCABKAlCBIi1GAFIBYgBARIfCgxhY2Nlc3NfbGV2ZWwYDSABKAlCBIi1GAFIBogBAUIUChJfcmVhZF9tb2RlbF9jdXJzb3JCDgoMX2NhbGxlcl9rZXlzQhUKE19wYXlsb2FkX2NpcGhlcnRleHRCCgoIX3VzZXJfaWRCHgocX2lkZW50aXR5X2J1bmRsZV9maW5nZXJwcmludEIPCg1fY29udGFpbmVyX2lkQg8KDV9hY2Nlc3NfbGV2ZWwishsKGFJlbW90ZU9yZ1dvcmtmbG93UmVxdWVzdBJCCglvcGVyYXRpb24YAiABKA4yLy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZU9yZ1dvcmtmbG93T3BlcmF0aW9uEhoKB25vd19pc28YAyABKAlCBIi1GAFIAIgBARIiCgtjbGFpbV90b2tlbhgEIAEoCUIIiLUYAZC1GAFIAYgBARIiCg9vcmdhbml6YXRpb25faWQYBSABKAlCBIi1GAFIAogBARIaCgd1c2VyX2lkGAYgASgJQgSItRgBSAOIAQESJAoRcmVxdWVzdGVyX3VzZXJfaWQYByABKAlCBIi1GAFIBIgBARIZCgZjdXJzb3IYCCABKAlCBIi1GAFIBYgBARISCgVsaW1pdBgJIAEoDUgGiAEBEjsKBXNjb3BlGAogASgLMicudGVhcmxlYWRzLmVuZ2luZS52MS5Qb2xpY3lKb3VybmFsU2NvcGVIB4gBARIfChJzaWduaW5nX3B1YmxpY19rZXkYCyABKAxICIgBARIkChFyZWFkX21vZGVsX2N1cnNvchgMIAEoCUIEiLUYAUgJiAEBEhwKFGZpbmFsaXplX3JlcGxhY2VtZW50GA0gASgIEiQKEXJvb3RfY29udGFpbmVyX2lkGA4gASgJQgSItRgBSAqIAQESKAoRcmVxdWVzdF9ib2R5X2pzb24YDyABKAlCCIi1GAGQtRgBSAuIAQESIgoPY3JlYXRpb25faW50ZW50GBAgASgJQgSItRgBSAyIAQESKwoYcmVwbGFjZXNfb3JnYW5pemF0aW9uX2lkGBEgASgJQgSItRgBSA2IAQESIwobbmF0aXZlX3N1YnNjcmlwdGlvbl9yZXN0b3JlGBIgASgIEioKHXJlcGxhY2VtZW50X3NpZ25lcl9wdWJsaWNfa2V5GBMgASgMSA6IAQESLAoZb3JnYW5pemF0aW9uX3Byb2ZpbGVfbmFtZRgUIAEoCUIEiLUYAUgPiAEBEioKF3Jvc3Rlcl9wcm9maWxlX25pY2tuYW1lGBUgASgJQgSItRgBSBCIAQESUAoRc3lzdGVtX2NvbnRhaW5lcnMYFiADKAsyNS50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVByb3Zpc2lvbmVkU3lzdGVtQ29udGFpbmVyEhAKCHdpdGhkcmF3GBcgASgIEikKEmxlYXZlX3JlcXVlc3RfanNvbhgYIAEoCUIIiLUYAZC1GAFIEYgBARJGCgxtZW1iZXJzX2hlYWQYGSABKAsyKy50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVByaW5jaXBhbEhlYWRSZWZIEogBARI/CgZzaWduZXIYGiABKAsyKi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVByaW5jaXBhbFNpZ25lckgTiAEBEhgKC3N5bmNfcGF1c2VkGBsgASgISBSIAQESJgoTcHJvZmlsZV9kb2N1bWVudF9pZBgvIAEoCUIEiLUYAUgViAEBEiEKGWNsZWFyX3Byb2ZpbGVfZG9jdW1lbnRfaWQYMCABKAgSFQoIcmVxdWlyZWQYMSABKAhIFogBARIhCg5wcmluY2lwYWxfdHlwZRgyIAEoCUIEiLUYAUgXiAEBEh8KDHByaW5jaXBhbF9pZBgzIAEoCUIEiLUYAUgYiAEBEiQKEXBpbm5lZF9zdGF0ZV9oYXNoGDQgASgJQgSItRgBSBmIAQESGAoFZ3JhbnQYNSABKAlCBIi1GAFIGogBARIvChhrbm93bl9jdXJyZW50X3N0YXRlX2pzb24YNiABKAlCCIi1GAGQtRgBSBuIAQESRgoOcG9saWN5X3NpZ25lcnMYNyADKAsyLi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZVBvbGljeUhpc3RvcnlTaWduZXISLgoXZXh0ZXJuYWxfYXV0aG9yaXR5X2pzb24YOCABKAlCCIi1GAGQtRgBSByIAQESSAoTZXhwZWN0ZWRfcmVmZXJlbmNlcxg5IAMoCzIrLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlUHJpbmNpcGFsSGVhZFJlZhIbCghzdGFnZV9pZBg6IAEoCUIEiLUYAUgdiAEBEj4KCnByb3ZlbmFuY2UYOyABKA4yKi50ZWFybGVhZHMuZW5naW5lLnYxLklkZW50aXR5UGluUHJvdmVuYW5jZRIzCiBleHBlY3RlZF9zaWduaW5nX2tleV9maW5nZXJwcmludBg8IAEoCUIEiLUYAUgeiAEBEjkKJmV4cGVjdGVkX2VuY2Fwc3VsYXRpb25fa2V5X2ZpbmdlcnByaW50GD0gASgJQgSItRgBSB+IAQESLgobZXhwZWN0ZWRfYnVuZGxlX2ZpbmdlcnByaW50GD4gASgJQgSItRgBSCCIAQESFgoOdXNlX2NhY2hlZF9waW4YPyABKAgSEAoIcGluX29ubHkYQCABKAgSIwoQbWVtYmVyc19ncm91cF9pZBhEIAEoCUIEiLUYAUghiAEBEiUKEm1lbWJlcnNfc3RhdGVfaGFzaBhFIAEoCUIEiLUYAUgiiAEBEiQKF3Jvb3Rfc2lnbmluZ19wdWJsaWNfa2V5GEYgASgMSCOIAQESJQoYcm9vdF9yZWNvdmVyeV9wdWJsaWNfa2V5GEcgASgMSCSIAQESOgoFYWN0b3IYSCABKAsyJi50ZWFybGVhZHMuZW5naW5lLnYxLlJlbW90ZURldmljZUFjdG9ySCWIAQESHgoRY3VycmVudF9rZXlfZXBvY2gYSSABKARIJogBARIbChNpbmNsdWRlX2FsbF9tZW1iZXJzGEogASgIEkEKDGdyb3VwX2NvbW1pdBhLIAEoCzImLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVtb3RlR3JvdXBDb21taXRIJ4gBAUIKCghfbm93X2lzb0IOCgxfY2xhaW1fdG9rZW5CEgoQX29yZ2FuaXphdGlvbl9pZEIKCghfdXNlcl9pZEIUChJfcmVxdWVzdGVyX3VzZXJfaWRCCQoHX2N1cnNvckIICgZfbGltaXRCCAoGX3Njb3BlQhUKE19zaWduaW5nX3B1YmxpY19rZXlCFAoSX3JlYWRfbW9kZWxfY3Vyc29yQhQKEl9yb290X2NvbnRhaW5lcl9pZEIUChJfcmVxdWVzdF9ib2R5X2pzb25CEgoQX2NyZWF0aW9uX2ludGVudEIbChlfcmVwbGFjZXNfb3JnYW5pemF0aW9uX2lkQiAKHl9yZXBsYWNlbWVudF9zaWduZXJfcHVibGljX2tleUIcChpfb3JnYW5pemF0aW9uX3Byb2ZpbGVfbmFtZUIaChhfcm9zdGVyX3Byb2ZpbGVfbmlja25hbWVCFQoTX2xlYXZlX3JlcXVlc3RfanNvbkIPCg1fbWVtYmVyc19oZWFkQgkKB19zaWduZXJCDgoMX3N5bmNfcGF1c2VkQhYKFF9wcm9maWxlX2RvY3VtZW50X2lkQgsKCV9yZXF1aXJlZEIRCg9fcHJpbmNpcGFsX3R5cGVCDwoNX3ByaW5jaXBhbF9pZEIUChJfcGlubmVkX3N0YXRlX2hhc2hCCAoGX2dyYW50QhsKGV9rbm93bl9jdXJyZW50X3N0YXRlX2pzb25CGgoYX2V4dGVybmFsX2F1dGhvcml0eV9qc29uQgsKCV9zdGFnZV9pZEIjCiFfZXhwZWN0ZWRfc2lnbmluZ19rZXlfZmluZ2VycHJpbnRCKQonX2V4cGVjdGVkX2VuY2Fwc3VsYXRpb25fa2V5X2ZpbmdlcnByaW50Qh4KHF9leHBlY3RlZF9idW5kbGVfZmluZ2VycHJpbnRCEwoRX21lbWJlcnNfZ3JvdXBfaWRCFQoTX21lbWJlcnNfc3RhdGVfaGFzaEIaChhfcm9vdF9zaWduaW5nX3B1YmxpY19rZXlCGwoZX3Jvb3RfcmVjb3ZlcnlfcHVibGljX2tleUIICgZfYWN0b3JCFAoSX2N1cnJlbnRfa2V5X2Vwb2NoQg8KDV9ncm91cF9jb21taXRKBAgBEAJKBAgcEC9KBAhBEERSC3BhcmFtc19qc29uUgdqb3VybmFsUgxyZXF1ZXN0X2pzb25SBG5hbWVSEnBheWxvYWRfY2lwaGVydGV4dFISaW5pdGlhbF9wcm9qZWN0aW9uUg5tZW1iZXJfdGFyZ2V0c1IOaW5pdGlhbF9ncmFudHNSF2V4dGVybmFsX2F1dGhvcml0eV9oZWFkUhhvcmdhbml6YXRpb25fcG9saWN5X2pzb25SB2N1cnJlbnRSDXRhcmdldF9tZW1iZXJSEXRhcmdldF9lbmNyeXB0aW9uUhxzaWduZXJfZW5jcnlwdGlvbl9zZWNyZXRfa2V5Uhhjb250YWluZXJfbXV0YXRpb25zX2pzb25SF2hhc19jb250YWluZXJfbXV0YXRpb25zUg9yZW1vdmVkX3VzZXJfaWRSDXJlbWF0ZXJpYWxpemVSDGNvbnRhaW5lcl9pZFIOcmV0aXJlbWVudF9waW5SGGN1cnJlbnRfbWVtYmVyX2VudmVsb3Blc1IhZXhwZWN0ZWRfZW5jYXBzdWxhdGlvbl9wdWJsaWNfa2V5UgtjYWxsZXJfa2V5cyJMChlSZW1vdGVPcmdXb3JrZmxvd1Jlc3BvbnNlEi8KBnN0YXR1cxgBIAEoCzIfLnRlYXJsZWFkcy5lbmdpbmUudjEuU3luY1N0YXR1cyqQAQoVUmVtb3RlVHdvRmFjdG9yTWV0aG9kEigKJFJFTU9URV9UV09fRkFDVE9SX01FVEhPRF9VTlNQRUNJRklFRBAAEiEKHVJFTU9URV9UV09fRkFDVE9SX01FVEhPRF9UT1RQEAESKgomUkVNT1RFX1RXT19GQUNUT1JfTUVUSE9EX1JFQ09WRVJZX0NPREUQAirmAQoUUmVtb3RlRGV2aWNlUGxhdGZvcm0SJgoiUkVNT1RFX0RFVklDRV9QTEFURk9STV9VTlNQRUNJRklFRBAAEiIKHlJFTU9URV9ERVZJQ0VfUExBVEZPUk1fQU5EUk9JRBABEh4KGlJFTU9URV9ERVZJQ0VfUExBVEZPUk1fQ0xJEAISIgoeUkVNT1RFX0RFVklDRV9QTEFURk9STV9ERVNLVE9QEAMSHgoaUkVNT1RFX0RFVklDRV9QTEFURk9STV9JT1MQBBIeChpSRU1PVEVfREVWSUNFX1BMQVRGT1JNX1dFQhAFKrcBChVSZW1vdGVEZXZpY2VBY3RvcktpbmQSKAokUkVNT1RFX0RFVklDRV9BQ1RPUl9LSU5EX1VOU1BFQ0lGSUVEEAASIQodUkVNT1RFX0RFVklDRV9BQ1RPUl9LSU5EX1JPT1QQARIjCh9SRU1PVEVfREVWSUNFX0FDVE9SX0tJTkRfREVWSUNFEAISLAooUkVNT1RFX0RFVklDRV9BQ1RPUl9LSU5EX0VOUk9MTEVEX0RFVklDRRADKtkKChpSZW1vdGVPcmdXb3JrZmxvd09wZXJhdGlvbhItCilSRU1PVEVfT1JHX1dPUktGTE9XX09QRVJBVElPTl9VTlNQRUNJRklFRBAAEjEKLVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1NZTkNfUkVBRF9NT0RFTBABEjEKLVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1NZTkNfREFUQV9VU0FHRRACEj0KOVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX0xJU1RfUEVORElOR19CTE9CX0RFTEVUSU9OUxADEjgKNFJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1BPTElDWV9KT1VSTkFMX1JFQ09WRVIQBBI1CjFSRU1PVEVfT1JHX1dPUktGTE9XX09QRVJBVElPTl9DUkVBVEVfT1JHQU5JWkFUSU9OEAUSOAo0UkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fUFJPVklTSU9OX09SR0FOSVpBVElPThAGEjQKMFJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX0xFQVZFX09SR0FOSVpBVElPThAHEjkKNVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX0xJU1RfVVNFUl9PUkdBTklaQVRJT05TEAgSQAo8UkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fVVBEQVRFX09SR0FOSVpBVElPTl9NRU1CRVJTSElQEAkSLgoqUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fQ1JFQVRFX0dST1VQEAoSLgoqUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fREVMRVRFX0dST1VQEAsSMwovUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fQUREX1VTRVJfVE9fR1JPVVAQDBI4CjRSRU1PVEVfT1JHX1dPUktGTE9XX09QRVJBVElPTl9SRU1PVkVfVVNFUl9GUk9NX0dST1VQEA0SLgoqUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fUkVWT0tFX0dSQU5UEA4SNAowUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fVVBEQVRFX09SR19QUk9GSUxFEA8SNQoxUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fVVBEQVRFX1JPU1RFUl9FTlRSWRAQEkAKPFJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1NFVF9ST1NURVJfVFdPX0ZBQ1RPUl9SRVFVSVJFRBAREjUKMVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX0xPQURfUE9MSUNZX0hJU1RPUlkQEhI2CjJSRU1PVEVfT1JHX1dPUktGTE9XX09QRVJBVElPTl9JTVBPUlRfVkVSSUZJRURfVVNFUhATEjkKNVJFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1ZFUklGWV9ST1NURVJfUkVDSVBJRU5UEBUSPQo5UkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fRkxVU0hfUEVSU09OQUxfT1JHX1JPVEFUSU9OEBYSKwonUkVNT1RFX09SR19XT1JLRkxPV19PUEVSQVRJT05fU0VUX0dSQU5UEBciBAgUEBQqP1JFTU9URV9PUkdfV09SS0ZMT1dfT1BFUkFUSU9OX1JFV1JBUF9QUklOQ0lQQUxfTUVNQkVSX0VOVkVMT1BFU2IGcHJvdG8z", [file_tearleads_core_v1_rpc, file_tearleads_engine_v1_org, file_tearleads_engine_v1_sync, file_tearleads_engine_v1_sync_types]);
 
 /**
  * @generated from message tearleads.engine.v1.RemoteRootKeys
@@ -247,208 +247,6 @@ export const RemotePrincipalHeadRefSchema: GenMessage<RemotePrincipalHeadRef> = 
   messageDesc(file_tearleads_engine_v1_remote_types, 6);
 
 /**
- * @generated from message tearleads.engine.v1.RemotePrincipalProjectionEntry
- */
-export type RemotePrincipalProjectionEntry = Message<"tearleads.engine.v1.RemotePrincipalProjectionEntry"> & {
-  /**
-   * @generated from field: string user_id = 1;
-   */
-  userId: string;
-
-  /**
-   * @generated from field: string role = 2;
-   */
-  role: string;
-
-  /**
-   * @generated from field: string identity_bundle_fingerprint = 3;
-   */
-  identityBundleFingerprint: string;
-};
-
-/**
- * Describes the message tearleads.engine.v1.RemotePrincipalProjectionEntry.
- * Use `create(RemotePrincipalProjectionEntrySchema)` to create a new message.
- */
-export const RemotePrincipalProjectionEntrySchema: GenMessage<RemotePrincipalProjectionEntry> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote_types, 7);
-
-/**
- * @generated from message tearleads.engine.v1.RemoteMemberEncryptionTarget
- */
-export type RemoteMemberEncryptionTarget = Message<"tearleads.engine.v1.RemoteMemberEncryptionTarget"> & {
-  /**
-   * @generated from field: string user_id = 1;
-   */
-  userId: string;
-
-  /**
-   * @generated from field: string user_device_state_hash = 2;
-   */
-  userDeviceStateHash: string;
-
-  /**
-   * @generated from field: uint64 user_key_epoch = 3;
-   */
-  userKeyEpoch: bigint;
-
-  /**
-   * @generated from field: bytes public_key = 4;
-   */
-  publicKey: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.engine.v1.RemoteMemberEncryptionTarget.
- * Use `create(RemoteMemberEncryptionTargetSchema)` to create a new message.
- */
-export const RemoteMemberEncryptionTargetSchema: GenMessage<RemoteMemberEncryptionTarget> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote_types, 8);
-
-/**
- * @generated from message tearleads.engine.v1.RemotePrincipalGrantEntry
- */
-export type RemotePrincipalGrantEntry = Message<"tearleads.engine.v1.RemotePrincipalGrantEntry"> & {
-  /**
-   * @generated from field: string container_id = 1;
-   */
-  containerId: string;
-
-  /**
-   * @generated from field: string access_level = 2;
-   */
-  accessLevel: string;
-};
-
-/**
- * Describes the message tearleads.engine.v1.RemotePrincipalGrantEntry.
- * Use `create(RemotePrincipalGrantEntrySchema)` to create a new message.
- */
-export const RemotePrincipalGrantEntrySchema: GenMessage<RemotePrincipalGrantEntry> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote_types, 9);
-
-/**
- * @generated from message tearleads.engine.v1.RemotePrincipalMemberEnvelope
- */
-export type RemotePrincipalMemberEnvelope = Message<"tearleads.engine.v1.RemotePrincipalMemberEnvelope"> & {
-  /**
-   * @generated from field: string user_id = 1;
-   */
-  userId: string;
-
-  /**
-   * @generated from field: string user_device_state_hash = 2;
-   */
-  userDeviceStateHash: string;
-
-  /**
-   * @generated from field: uint64 user_key_epoch = 3;
-   */
-  userKeyEpoch: bigint;
-
-  /**
-   * @generated from field: string member_key_fingerprint = 4;
-   */
-  memberKeyFingerprint: string;
-
-  /**
-   * @generated from field: string kem_cipher_text = 5;
-   */
-  kemCipherText: string;
-
-  /**
-   * @generated from field: string wrapped_key = 6;
-   */
-  wrappedKey: string;
-};
-
-/**
- * Describes the message tearleads.engine.v1.RemotePrincipalMemberEnvelope.
- * Use `create(RemotePrincipalMemberEnvelopeSchema)` to create a new message.
- */
-export const RemotePrincipalMemberEnvelopeSchema: GenMessage<RemotePrincipalMemberEnvelope> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote_types, 10);
-
-/**
- * @generated from message tearleads.engine.v1.RemoteCurrentPrincipalSnapshot
- */
-export type RemoteCurrentPrincipalSnapshot = Message<"tearleads.engine.v1.RemoteCurrentPrincipalSnapshot"> & {
-  /**
-   * @generated from field: tearleads.engine.v1.RemotePrincipalHeadRef head = 1;
-   */
-  head?: RemotePrincipalHeadRef | undefined;
-
-  /**
-   * @generated from field: string encapsulation_public_key = 2;
-   */
-  encapsulationPublicKey: string;
-
-  /**
-   * @generated from field: string payload_ciphertext = 3;
-   */
-  payloadCiphertext: string;
-
-  /**
-   * @generated from field: repeated tearleads.engine.v1.RemotePrincipalProjectionEntry projection = 4;
-   */
-  projection: RemotePrincipalProjectionEntry[];
-
-  /**
-   * @generated from field: repeated tearleads.engine.v1.RemotePrincipalGrantEntry grants = 5;
-   */
-  grants: RemotePrincipalGrantEntry[];
-
-  /**
-   * @generated from field: repeated tearleads.engine.v1.RemotePrincipalMemberEnvelope member_envelopes = 6;
-   */
-  memberEnvelopes: RemotePrincipalMemberEnvelope[];
-};
-
-/**
- * Describes the message tearleads.engine.v1.RemoteCurrentPrincipalSnapshot.
- * Use `create(RemoteCurrentPrincipalSnapshotSchema)` to create a new message.
- */
-export const RemoteCurrentPrincipalSnapshotSchema: GenMessage<RemoteCurrentPrincipalSnapshot> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote_types, 11);
-
-/**
- * @generated from message tearleads.engine.v1.RemoteJournalSubmission
- */
-export type RemoteJournalSubmission = Message<"tearleads.engine.v1.RemoteJournalSubmission"> & {
-  /**
-   * @generated from field: tearleads.engine.v1.PolicyJournalScope scope = 1;
-   */
-  scope?: PolicyJournalScope | undefined;
-
-  /**
-   * @generated from field: bytes signing_public_key = 2;
-   */
-  signingPublicKey: Uint8Array;
-
-  /**
-   * @generated from field: bytes signing_secret_key = 3;
-   */
-  signingSecretKey: Uint8Array;
-
-  /**
-   * @generated from field: optional string read_model_cursor = 4;
-   */
-  readModelCursor?: string | undefined;
-
-  /**
-   * @generated from field: string group_id = 5;
-   */
-  groupId: string;
-};
-
-/**
- * Describes the message tearleads.engine.v1.RemoteJournalSubmission.
- * Use `create(RemoteJournalSubmissionSchema)` to create a new message.
- */
-export const RemoteJournalSubmissionSchema: GenMessage<RemoteJournalSubmission> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote_types, 12);
-
-/**
  * @generated from message tearleads.engine.v1.RemotePolicyHistorySigner
  */
 export type RemotePolicyHistorySigner = Message<"tearleads.engine.v1.RemotePolicyHistorySigner"> & {
@@ -473,116 +271,102 @@ export type RemotePolicyHistorySigner = Message<"tearleads.engine.v1.RemotePolic
  * Use `create(RemotePolicyHistorySignerSchema)` to create a new message.
  */
 export const RemotePolicyHistorySignerSchema: GenMessage<RemotePolicyHistorySigner> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote_types, 13);
+  messageDesc(file_tearleads_engine_v1_remote_types, 7);
 
 /**
- * @generated from message tearleads.engine.v1.RemoteRetirementPin
+ * One change to an organization group, named by what the user asked for. The
+ * engine reads the current policies from its verified cache, then authors and
+ * signs every policy and container mutation the change takes.
+ *
+ * @generated from message tearleads.engine.v1.RemoteGroupCommit
  */
-export type RemoteRetirementPin = Message<"tearleads.engine.v1.RemoteRetirementPin"> & {
+export type RemoteGroupCommit = Message<"tearleads.engine.v1.RemoteGroupCommit"> & {
   /**
-   * @generated from field: string organization_id = 1;
+   * @generated from field: tearleads.engine.v1.PolicyJournalScope scope = 1;
    */
-  organizationId: string;
+  scope?: PolicyJournalScope | undefined;
 
   /**
-   * @generated from field: string principal_id = 2;
+   * @generated from field: string group_id = 2;
    */
-  principalId: string;
+  groupId: string;
 
   /**
-   * @generated from field: string policy_state_hash = 3;
+   * @generated from field: optional string read_model_cursor = 3;
    */
-  policyStateHash: string;
-};
+  readModelCursor?: string | undefined;
 
-/**
- * Describes the message tearleads.engine.v1.RemoteRetirementPin.
- * Use `create(RemoteRetirementPinSchema)` to create a new message.
- */
-export const RemoteRetirementPinSchema: GenMessage<RemoteRetirementPin> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote_types, 14);
-
-/**
- * @generated from message tearleads.engine.v1.RemoteGroupCommitRemat
- */
-export type RemoteGroupCommitRemat = Message<"tearleads.engine.v1.RemoteGroupCommitRemat"> & {
   /**
-   * @generated from field: tearleads.engine.v1.SyncAuthorCredentials author = 1;
+   * The organization policy to build on, as `loadPolicyHistory` verified it.
+   *
+   * @generated from field: string organization_state_hash = 4;
+   */
+  organizationStateHash: string;
+
+  /**
+   * Signs the policies, the container mutations and the journal entry.
+   *
+   * @generated from field: tearleads.engine.v1.SyncAuthorCredentials author = 5;
    */
   author?: SyncAuthorCredentials | undefined;
 
   /**
-   * @generated from field: optional tearleads.engine.v1.SyncCallerUnwrapKeys caller_keys = 2;
+   * @generated from field: optional tearleads.engine.v1.SyncCallerUnwrapKeys caller_keys = 6;
    */
   callerKeys?: SyncCallerUnwrapKeys | undefined;
 
   /**
-   * @generated from field: repeated tearleads.engine.v1.SyncUserEncryptionTarget user_targets = 3;
+   * @generated from field: repeated tearleads.engine.v1.SyncUserEncryptionTarget user_targets = 7;
    */
   userTargets: SyncUserEncryptionTarget[];
 
   /**
-   * @generated from field: repeated tearleads.engine.v1.SyncGroupPrincipalPolicy group_policies = 4;
-   */
-  groupPolicies: SyncGroupPrincipalPolicy[];
-
-  /**
-   * @generated from field: repeated tearleads.engine.v1.SyncTrustedSignerPublicKey signer_public_keys = 5;
+   * @generated from field: repeated tearleads.engine.v1.SyncTrustedSignerPublicKey signer_public_keys = 8;
    */
   signerPublicKeys: SyncTrustedSignerPublicKey[];
 
   /**
-   * @generated from field: map<string, bytes> known_keks = 6;
+   * `createGroup`: the encrypted group metadata.
+   *
+   * @generated from field: optional string payload_ciphertext = 9;
    */
-  knownKeks: { [key: string]: Uint8Array };
+  payloadCiphertext?: string | undefined;
 
   /**
-   * @generated from field: repeated tearleads.engine.v1.RemotePrincipalGrantEntry group_grants = 7;
+   * `addUserToGroup` and `removeUserFromGroup`.
+   *
+   * @generated from field: optional string user_id = 10;
    */
-  groupGrants: RemotePrincipalGrantEntry[];
+  userId?: string | undefined;
 
   /**
-   * @generated from field: bool group_key_rotated = 8;
+   * `addUserToGroup`.
+   *
+   * @generated from field: optional string identity_bundle_fingerprint = 11;
    */
-  groupKeyRotated: boolean;
+  identityBundleFingerprint?: string | undefined;
 
   /**
-   * @generated from field: optional string revoked_container_id = 9;
+   * `setGrant` and `revokeGrant`.
+   *
+   * @generated from field: optional string container_id = 12;
    */
-  revokedContainerId?: string | undefined;
+  containerId?: string | undefined;
 
   /**
-   * @generated from field: optional string member_group_id = 10;
+   * `setGrant`.
+   *
+   * @generated from field: optional string access_level = 13;
    */
-  memberGroupId?: string | undefined;
-
-  /**
-   * @generated from field: repeated tearleads.engine.v1.RemotePrincipalGrantEntry member_grants = 11;
-   */
-  memberGrants: RemotePrincipalGrantEntry[];
-
-  /**
-   * @generated from field: bool member_key_rotated = 12;
-   */
-  memberKeyRotated: boolean;
-
-  /**
-   * @generated from field: optional tearleads.engine.v1.SyncGroupPrincipalPolicy pre_commit_group_policy = 13;
-   */
-  preCommitGroupPolicy?: SyncGroupPrincipalPolicy | undefined;
-
-  /**
-   * @generated from field: optional tearleads.engine.v1.RemoteRetirementPin retirement_pin = 14;
-   */
-  retirementPin?: RemoteRetirementPin | undefined;
+  accessLevel?: string | undefined;
 };
 
 /**
- * Describes the message tearleads.engine.v1.RemoteGroupCommitRemat.
- * Use `create(RemoteGroupCommitRematSchema)` to create a new message.
+ * Describes the message tearleads.engine.v1.RemoteGroupCommit.
+ * Use `create(RemoteGroupCommitSchema)` to create a new message.
  */
-export const RemoteGroupCommitRematSchema: GenMessage<RemoteGroupCommitRemat> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote_types, 15);
+export const RemoteGroupCommitSchema: GenMessage<RemoteGroupCommit> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_remote_types, 8);
 
 /**
  * @generated from message tearleads.engine.v1.RemoteOrgWorkflowRequest
@@ -727,109 +511,6 @@ export type RemoteOrgWorkflowRequest = Message<"tearleads.engine.v1.RemoteOrgWor
   syncPaused?: boolean | undefined;
 
   /**
-   * Group mutation, journal, and `revokeGrant` fields.
-   *
-   * @generated from field: optional tearleads.engine.v1.RemoteJournalSubmission journal = 28;
-   */
-  journal?: RemoteJournalSubmission | undefined;
-
-  /**
-   * Opaque pre-authored signed HTTP JSON request body for group mutations / `revokeGrant`.
-   *
-   * @generated from field: optional string request_json = 29;
-   */
-  requestJson?: string | undefined;
-
-  /**
-   * @generated from field: optional string name = 30;
-   */
-  name?: string | undefined;
-
-  /**
-   * @generated from field: optional string payload_ciphertext = 31;
-   */
-  payloadCiphertext?: string | undefined;
-
-  /**
-   * @generated from field: repeated tearleads.engine.v1.RemotePrincipalProjectionEntry initial_projection = 32;
-   */
-  initialProjection: RemotePrincipalProjectionEntry[];
-
-  /**
-   * @generated from field: repeated tearleads.engine.v1.RemoteMemberEncryptionTarget member_targets = 33;
-   */
-  memberTargets: RemoteMemberEncryptionTarget[];
-
-  /**
-   * @generated from field: repeated tearleads.engine.v1.RemotePrincipalGrantEntry initial_grants = 34;
-   */
-  initialGrants: RemotePrincipalGrantEntry[];
-
-  /**
-   * @generated from field: optional tearleads.engine.v1.RemotePrincipalHeadRef external_authority_head = 35;
-   */
-  externalAuthorityHead?: RemotePrincipalHeadRef | undefined;
-
-  /**
-   * Opaque signed organization policy JSON object attached to group commits (zeroized on drop).
-   *
-   * @generated from field: optional string organization_policy_json = 36;
-   */
-  organizationPolicyJson?: string | undefined;
-
-  /**
-   * @generated from field: optional tearleads.engine.v1.RemoteCurrentPrincipalSnapshot current = 37;
-   */
-  current?: RemoteCurrentPrincipalSnapshot | undefined;
-
-  /**
-   * @generated from field: optional tearleads.engine.v1.RemotePrincipalProjectionEntry target_member = 38;
-   */
-  targetMember?: RemotePrincipalProjectionEntry | undefined;
-
-  /**
-   * @generated from field: optional tearleads.engine.v1.RemoteMemberEncryptionTarget target_encryption = 39;
-   */
-  targetEncryption?: RemoteMemberEncryptionTarget | undefined;
-
-  /**
-   * @generated from field: optional bytes signer_encryption_secret_key = 40;
-   */
-  signerEncryptionSecretKey?: Uint8Array | undefined;
-
-  /**
-   * Opaque signed container mutation JSON objects bundled with a group commit (zeroized on drop).
-   *
-   * @generated from field: repeated string container_mutations_json = 41;
-   */
-  containerMutationsJson: string[];
-
-  /**
-   * @generated from field: bool has_container_mutations = 42;
-   */
-  hasContainerMutations: boolean;
-
-  /**
-   * @generated from field: optional string removed_user_id = 43;
-   */
-  removedUserId?: string | undefined;
-
-  /**
-   * @generated from field: optional tearleads.engine.v1.RemoteGroupCommitRemat rematerialize = 44;
-   */
-  rematerialize?: RemoteGroupCommitRemat | undefined;
-
-  /**
-   * @generated from field: optional string container_id = 45;
-   */
-  containerId?: string | undefined;
-
-  /**
-   * @generated from field: optional tearleads.engine.v1.RemoteRetirementPin retirement_pin = 46;
-   */
-  retirementPin?: RemoteRetirementPin | undefined;
-
-  /**
    * `updateOrgProfile`, `updateRosterEntry`, `setRosterTwoFactorRequired`.
    *
    * @generated from field: optional string profile_document_id = 47;
@@ -930,23 +611,6 @@ export type RemoteOrgWorkflowRequest = Message<"tearleads.engine.v1.RemoteOrgWor
   pinOnly: boolean;
 
   /**
-   * `rewrapPrincipalMemberEnvelopes`.
-   *
-   * @generated from field: repeated tearleads.engine.v1.RemotePrincipalMemberEnvelope current_member_envelopes = 65;
-   */
-  currentMemberEnvelopes: RemotePrincipalMemberEnvelope[];
-
-  /**
-   * @generated from field: optional string expected_encapsulation_public_key = 66;
-   */
-  expectedEncapsulationPublicKey?: string | undefined;
-
-  /**
-   * @generated from field: optional tearleads.engine.v1.SyncCallerUnwrapKeys caller_keys = 67;
-   */
-  callerKeys?: SyncCallerUnwrapKeys | undefined;
-
-  /**
    * `verifyRosterRecipient` & `flushPersonalOrgRotation`.
    *
    * @generated from field: optional string members_group_id = 68;
@@ -982,6 +646,14 @@ export type RemoteOrgWorkflowRequest = Message<"tearleads.engine.v1.RemoteOrgWor
    * @generated from field: bool include_all_members = 74;
    */
   includeAllMembers: boolean;
+
+  /**
+   * `createGroup`, `deleteGroup`, `addUserToGroup`, `removeUserFromGroup`,
+   * `setGrant` and `revokeGrant`.
+   *
+   * @generated from field: optional tearleads.engine.v1.RemoteGroupCommit group_commit = 75;
+   */
+  groupCommit?: RemoteGroupCommit | undefined;
 };
 
 /**
@@ -989,7 +661,7 @@ export type RemoteOrgWorkflowRequest = Message<"tearleads.engine.v1.RemoteOrgWor
  * Use `create(RemoteOrgWorkflowRequestSchema)` to create a new message.
  */
 export const RemoteOrgWorkflowRequestSchema: GenMessage<RemoteOrgWorkflowRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote_types, 16);
+  messageDesc(file_tearleads_engine_v1_remote_types, 9);
 
 /**
  * @generated from message tearleads.engine.v1.RemoteOrgWorkflowResponse
@@ -1006,7 +678,7 @@ export type RemoteOrgWorkflowResponse = Message<"tearleads.engine.v1.RemoteOrgWo
  * Use `create(RemoteOrgWorkflowResponseSchema)` to create a new message.
  */
 export const RemoteOrgWorkflowResponseSchema: GenMessage<RemoteOrgWorkflowResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_remote_types, 17);
+  messageDesc(file_tearleads_engine_v1_remote_types, 10);
 
 /**
  * @generated from enum tearleads.engine.v1.RemoteTwoFactorMethod
@@ -1211,11 +883,6 @@ export enum RemoteOrgWorkflowOperation {
   IMPORT_VERIFIED_USER = 19,
 
   /**
-   * @generated from enum value: REMOTE_ORG_WORKFLOW_OPERATION_REWRAP_PRINCIPAL_MEMBER_ENVELOPES = 20;
-   */
-  REWRAP_PRINCIPAL_MEMBER_ENVELOPES = 20,
-
-  /**
    * @generated from enum value: REMOTE_ORG_WORKFLOW_OPERATION_VERIFY_ROSTER_RECIPIENT = 21;
    */
   VERIFY_ROSTER_RECIPIENT = 21,
@@ -1224,6 +891,11 @@ export enum RemoteOrgWorkflowOperation {
    * @generated from enum value: REMOTE_ORG_WORKFLOW_OPERATION_FLUSH_PERSONAL_ORG_ROTATION = 22;
    */
   FLUSH_PERSONAL_ORG_ROTATION = 22,
+
+  /**
+   * @generated from enum value: REMOTE_ORG_WORKFLOW_OPERATION_SET_GRANT = 23;
+   */
+  SET_GRANT = 23,
 }
 
 /**

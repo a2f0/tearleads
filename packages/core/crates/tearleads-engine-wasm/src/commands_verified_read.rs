@@ -25,11 +25,11 @@ use tearleads_engine::sync::verified_read::{VerifiedReadProgress, VerifiedReadSt
 use crate::commands_remote::RemoteTapeRawOutput;
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_org::OrgWorkflowSpec;
+use crate::commands_remote_org_group_keys::warm_executor_group;
 use crate::commands_remote_org_identity::{
     encode_imported_user, encode_policy_history, prepare_import_verified_user,
     prepare_load_policy_history,
 };
-use crate::commands_remote_org_rewrap::warm_executor_from_verified_group_history;
 use crate::commands_verified_device_read::{
     encode_device_list, encode_device_state, prepare_device_list, prepare_device_state_read,
 };
@@ -64,8 +64,8 @@ pub(crate) enum VerifiedRead {
     UserIdentity(UserIdentityReadStep),
     PolicyHistory {
         step: Box<PolicyHistoryReadStep>,
-        /// Group whose verified keys the sync executor should learn.
-        group_id: Option<String>,
+        /// Whether the sync executor should learn the group's keys.
+        is_group: bool,
     },
     DeviceState(Box<DeviceChainReadStep>),
     DeviceList(Box<DeviceListReadStep<'static, PureRustBulkCrypto>>),
@@ -367,14 +367,11 @@ impl WasmSyncRuntime {
     ) {
         if let Some(executor) = self.executor.as_mut()
             && let (
-                VerifiedRead::PolicyHistory {
-                    group_id: Some(group_id),
-                    ..
-                },
+                VerifiedRead::PolicyHistory { is_group: true, .. },
                 VerifiedReadResult::PolicyHistory(summary),
             ) = (read, output)
         {
-            warm_executor_from_verified_group_history(executor, group_id, summary);
+            warm_executor_group(executor, None, summary);
         }
         if matches!(read, VerifiedRead::DeviceState(_)) {
             crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);

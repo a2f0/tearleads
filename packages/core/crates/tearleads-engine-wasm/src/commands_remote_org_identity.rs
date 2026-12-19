@@ -66,7 +66,7 @@ pub(crate) fn prepare_load_policy_history(
             "expected LoadPolicyHistory spec".to_owned(),
         ));
     };
-    let group_id = (principal_type == "group").then(|| principal_id.clone());
+    let is_group = principal_type == "group";
     let step = PolicyHistoryReadStep::new(PolicyHistoryRead {
         organization_id,
         principal_type,
@@ -88,7 +88,7 @@ pub(crate) fn prepare_load_policy_history(
     });
     Ok(PreparedRead::Remote(VerifiedRead::PolicyHistory {
         step: Box::new(step),
-        group_id,
+        is_group,
     }))
 }
 

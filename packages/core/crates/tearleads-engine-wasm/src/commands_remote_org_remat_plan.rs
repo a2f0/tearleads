@@ -1,9 +1,11 @@
-//! Spec parsing, projection batch fetching, and container-mutation planning for
-//! group policy rematerialization commits.
+//! Projection batch fetching and container-mutation planning for the containers
+//! a group commit rewrites.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use tearleads_core::canonical::StringMap;
+use tearleads_engine::admin::group_commit::MemberEnrolment;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -22,42 +24,15 @@ use tearleads_engine::sync::projections_wire::{
 use tearleads_engine::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
 use zeroize::Zeroizing;
 
-#[cfg(test)]
-use crate::commands::{opt_bool, opt_str, req_str};
-#[cfg(test)]
-use crate::commands_remote_containers_parse::{
-    parse_author, parse_caller_keys, parse_group_policies, parse_group_policy_ref,
-    parse_known_keks, parse_signer_public_keys, parse_user_targets,
-};
-use crate::commands_remote_org_parse::OwnedRetirementPin;
 use crate::commands_remote_org_remat_targets::{GrantTargetOp, expand_and_sort_grant_targets};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
-
-/// Optional container-grant rematerialization spec attached to a pre-authored
-/// compound group policy commit.
-pub(crate) struct GroupCommitRematSpec {
-    pub(crate) author: ContainerMutationAuthor,
-    pub(crate) caller_keys: CallerUnwrapKeys,
-    pub(crate) user_targets: tearleads_core::canonical::StringMap<UserEncryptionTarget>,
-    pub(crate) group_policies: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    pub(crate) signer_public_keys: tearleads_engine::sync::WriterKeyMap,
-    pub(crate) known_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    pub(crate) group_grants: Vec<PrincipalGrantEntry>,
-    pub(crate) group_key_rotated: bool,
-    pub(crate) revoked_container_id: Option<String>,
-    pub(crate) member_group_id: Option<String>,
-    pub(crate) member_grants: Vec<PrincipalGrantEntry>,
-    pub(crate) member_key_rotated: bool,
-    pub(crate) pre_commit_group_policy: Option<GroupPrincipalPolicyRef>,
-    pub(crate) retirement_pin: Option<OwnedRetirementPin>,
-}
 
 pub(crate) struct RematBatchState {
     pub(crate) projections_by_id: BTreeMap<String, Value>,
     pub(crate) authored_paths: Vec<Value>,
     pub(crate) rotated_container_ids: BTreeSet<String>,
-    pub(crate) temp_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    pub(crate) temp_keks: StringMap<Zeroizing<[u8; 32]>>,
 }
 
 pub(crate) struct GrantBatchTarget<'a> {
@@ -67,24 +42,27 @@ pub(crate) struct GrantBatchTarget<'a> {
     pub(crate) revoked_container_id: Option<&'a str>,
 }
 
+#[derive(Default)]
 pub(crate) struct PlannedGroupBatch {
     pub(crate) heads: Vec<ContainerMutationPlanHead>,
     pub(crate) requests: Vec<Value>,
 }
 
+/// What every container mutation of one commit is authored with.
 pub(crate) struct RematMutationInputs<'a> {
+    pub(crate) author: &'a ContainerMutationAuthor,
+    pub(crate) user_targets: &'a StringMap<UserEncryptionTarget>,
     pub(crate) caller_keys: &'a CallerUnwrapKeys,
-    pub(crate) group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    pub(crate) remat: &'a GroupCommitRematSpec,
+    pub(crate) group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
     pub(crate) now_iso: &'a str,
 }
 
 impl RematMutationInputs<'_> {
     pub(crate) fn as_ctx<'b>(&'b self, signers: &'b WriterKeyMap) -> ContainerMutationContext<'b> {
         ContainerMutationContext {
-            author: &self.remat.author,
+            author: self.author,
             caller_keys: self.caller_keys,
-            user_targets: &self.remat.user_targets,
+            user_targets: self.user_targets,
             group_policies: self.group_policies,
             signer_public_keys: signers,
             now_iso: self.now_iso,
@@ -101,63 +79,6 @@ pub(crate) struct RematClientPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) warmed_chains: &'a mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
 }
 
-#[cfg(test)]
-fn parse_grant_list(
-    obj: &Value,
-    field: &str,
-) -> Result<Vec<PrincipalGrantEntry>, (&'static str, String)> {
-    let Some(arr) = obj.get(field).and_then(Value::as_array) else {
-        return Ok(Vec::new());
-    };
-    arr.iter()
-        .map(|g| {
-            Ok(PrincipalGrantEntry {
-                container_id: req_str(g, "containerId")?.to_owned(),
-                access_level: req_str(g, "accessLevel")?.to_owned(),
-            })
-        })
-        .collect()
-}
-
-/// Parses an optional `rematerialize` block on a group commit request.
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn parse_opt_group_remat(
-    params: &Value,
-) -> Result<Option<GroupCommitRematSpec>, (&'static str, String)> {
-    let Some(rem) = params.get("rematerialize").filter(|v| v.is_object()) else {
-        return Ok(None);
-    };
-    let retirement_pin = match rem.get("retirementPin") {
-        None | Some(Value::Null) => None,
-        Some(pin) => Some(OwnedRetirementPin {
-            organization_id: req_str(pin, "organizationId")?.to_owned(),
-            principal_id: req_str(pin, "principalId")?.to_owned(),
-            policy_state_hash: req_str(pin, "policyStateHash")?.to_owned(),
-        }),
-    };
-    let pre_commit_group_policy = match rem.get("preCommitGroupPolicy") {
-        None | Some(Value::Null) => None,
-        Some(policy_val) => Some(parse_group_policy_ref(policy_val)?),
-    };
-    Ok(Some(GroupCommitRematSpec {
-        author: parse_author(rem)?,
-        caller_keys: parse_caller_keys(rem)?,
-        user_targets: parse_user_targets(rem)?,
-        group_policies: parse_group_policies(rem)?,
-        signer_public_keys: parse_signer_public_keys(rem)?,
-        known_keks: parse_known_keks(rem)?,
-        group_grants: parse_grant_list(rem, "groupGrants")?,
-        group_key_rotated: opt_bool(rem, "groupKeyRotated", false)?,
-        revoked_container_id: opt_str(rem, "revokedContainerId")?.map(str::to_owned),
-        member_group_id: opt_str(rem, "memberGroupId")?.map(str::to_owned),
-        member_grants: parse_grant_list(rem, "memberGrants")?,
-        member_key_rotated: opt_bool(rem, "memberKeyRotated", false)?,
-        pre_commit_group_policy,
-        retirement_pin,
-    }))
-}
-
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
@@ -167,7 +88,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     ids: &[String],
     signers: &mut WriterKeyMap,
     warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
     if ids.is_empty() {
@@ -263,10 +184,7 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
     target: &GrantBatchTarget<'_>,
 ) -> Result<PlannedGroupBatch, SyncError> {
     if target.grants.is_empty() {
-        return Ok(PlannedGroupBatch {
-            heads: Vec::new(),
-            requests: Vec::new(),
-        });
+        return Ok(PlannedGroupBatch::default());
     }
     let policy_ref = ctx.group_policies.get(target.group_id).ok_or_else(|| {
         SyncError::Protocol(format!(
@@ -344,54 +262,14 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
     rng: &mut HostRng<'_, H>,
     ctx: &ContainerMutationContext<'_>,
     state: &mut RematBatchState,
-    journal_group_id: &str,
-    request: &Value,
-    remat: &GroupCommitRematSpec,
+    member: &MemberEnrolment,
 ) -> Result<PlannedGroupBatch, SyncError> {
-    let Some(mg_id) = remat.member_group_id.as_deref() else {
-        return Ok(PlannedGroupBatch {
-            heads: Vec::new(),
-            requests: Vec::new(),
-        });
-    };
-    // In `commitOrganizationGroupPolicy`, `memberPolicy` (and its
-    // `containerMutations`) executes BEFORE `groupPolicy` is applied.
-    // Reference `journal_group_id` at its pre-commit head so the API
-    // sees a live principal head while committing `memberPolicy`.
+    // The server applies `memberPolicy` and its `containerMutations` before
+    // `groupPolicy`, so they name the committed group by its head before the
+    // commit.
+    let before = &member.group_before_commit;
     let mut member_policies = ctx.group_policies.clone();
-    if let Some(pre_group) = remat.pre_commit_group_policy.as_ref() {
-        let _ = member_policies.insert(pre_group.principal_id.clone(), pre_group.clone());
-    } else if !remat.group_key_rotated
-        && let Some(prev_hash) = request
-            .pointer("/groupPolicy/state/previousStateHash")
-            .and_then(Value::as_str)
-        && let Some(post_ref) = ctx.group_policies.get(journal_group_id)
-        && post_ref.state_hash != prev_hash
-        && let Some(prev_head) = post_ref
-            .historical_heads
-            .iter()
-            .find(|h| h.state_hash == prev_hash)
-    {
-        let remaining_hist = post_ref
-            .historical_heads
-            .iter()
-            .filter(|h| h.state_hash != prev_hash)
-            .cloned()
-            .collect();
-        let _ = member_policies.insert(
-            journal_group_id.to_owned(),
-            GroupPrincipalPolicyRef {
-                principal_id: post_ref.principal_id.clone(),
-                version: prev_head.version,
-                key_epoch: prev_head.key_epoch,
-                state_hash: prev_head.state_hash.clone(),
-                key_fingerprint: prev_head.key_fingerprint.clone(),
-                encapsulation_public_key_b64: post_ref.encapsulation_public_key_b64.clone(),
-                member_user_ids: prev_head.member_user_ids.clone(),
-                historical_heads: remaining_hist,
-            },
-        );
-    }
+    let _ = member_policies.insert(before.principal_id.clone(), before.clone());
     let member_ctx = ContainerMutationContext {
         author: ctx.author,
         caller_keys: ctx.caller_keys,
@@ -405,9 +283,9 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
         &member_ctx,
         state,
         &GrantBatchTarget {
-            group_id: mg_id,
-            grants: &remat.member_grants,
-            key_rotated: remat.member_key_rotated,
+            group_id: &member.group_id,
+            grants: &member.grants,
+            key_rotated: member.key_rotated,
             revoked_container_id: None,
         },
     )
@@ -470,9 +348,9 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
             &ContainerRotationPlanInput {
                 projection: &rebased,
                 keyring_entries_override: None,
-                author: &inputs.remat.author,
+                author: inputs.author,
                 caller_keys: inputs.caller_keys,
-                user_targets: &inputs.remat.user_targets,
+                user_targets: inputs.user_targets,
                 group_policies: inputs.group_policies,
                 known_keks: &state.temp_keks,
                 signed_at: inputs.now_iso,

@@ -55,6 +55,7 @@ mod commands_remote_org;
 mod commands_remote_org_admission;
 #[cfg(feature = "billing")]
 mod commands_remote_org_billing;
+mod commands_remote_org_group_keys;
 mod commands_remote_org_groups;
 mod commands_remote_org_groups_parse;
 mod commands_remote_org_identity;
@@ -65,7 +66,6 @@ mod commands_remote_org_policy_persist;
 mod commands_remote_org_remat;
 mod commands_remote_org_remat_plan;
 mod commands_remote_org_remat_targets;
-mod commands_remote_org_rewrap;
 mod commands_remote_recover_attachments;
 mod commands_remote_reset;
 mod commands_remote_root;

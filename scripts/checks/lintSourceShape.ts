@@ -119,8 +119,8 @@ const ignoredPathPatterns = [
   // Keying vectors, recorded by packages/crypto's keyingVectors.testFixtures.ts
   // (`KEYING_VECTORS=record`) and held current by the tests that record them.
   /^packages\/core\/crates\/tearleads-core\/src\/keying\/vectors\/.+\.jsonl$/,
-  // Group commits, recorded by packages/client-sdk's groupCommitVectors.test.ts
-  // (`GROUP_COMMIT_VECTORS=record`) and authored again by tearleads-engine.
+  // Group commits that the client SDK's TypeScript builders signed before the
+  // engine replaced them, authored again by tearleads-engine's tests.
   /^packages\/core\/crates\/tearleads-engine\/src\/admin\/vectors\/.+\.jsonl$/,
   // `bun run generate:test-timings` rewrites these Bun --timings tables.
   /^packages\/[^/]+\/test-timings\.json$/,

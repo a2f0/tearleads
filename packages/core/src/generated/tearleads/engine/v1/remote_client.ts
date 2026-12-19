@@ -196,178 +196,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("members head.key fingerprint", request?.membersHead?.keyFingerprint);
       assertWellFormedString("signer.user id", request?.signer?.userId);
       assertWellFormedString("signer.device id", request?.signer?.deviceId);
-      assertWellFormedString("journal.scope.identity trust domain", request?.journal?.scope?.identityTrustDomain);
-      assertWellFormedString("journal.scope.organization id", request?.journal?.scope?.organizationId);
-      assertWellFormedString("journal.scope.user id", request?.journal?.scope?.userId);
-      assertWellFormedString("journal.scope.signing fingerprint", request?.journal?.scope?.signingFingerprint);
-      assertWellFormedString("journal.scope.device signer.device id", request?.journal?.scope?.deviceSigner?.deviceId);
-      assertWellFormedString("journal.scope.device signer.fingerprint", request?.journal?.scope?.deviceSigner?.fingerprint);
-      assertWellFormedString("journal.read model cursor", request?.journal?.readModelCursor);
-      assertWellFormedString("journal.group id", request?.journal?.groupId);
-      assertWellFormedString("request json", request?.requestJson);
-      assertWellFormedString("name", request?.name);
-      assertWellFormedString("payload ciphertext", request?.payloadCiphertext);
-      for (const item of request?.initialProjection ?? []) {
-        assertWellFormedString("initial projection.user id", item?.userId);
-      }
-      for (const item of request?.initialProjection ?? []) {
-        assertWellFormedString("initial projection.role", item?.role);
-      }
-      for (const item of request?.initialProjection ?? []) {
-        assertWellFormedString("initial projection.identity bundle fingerprint", item?.identityBundleFingerprint);
-      }
-      for (const item of request?.memberTargets ?? []) {
-        assertWellFormedString("member targets.user id", item?.userId);
-      }
-      for (const item of request?.memberTargets ?? []) {
-        assertWellFormedString("member targets.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.initialGrants ?? []) {
-        assertWellFormedString("initial grants.container id", item?.containerId);
-      }
-      for (const item of request?.initialGrants ?? []) {
-        assertWellFormedString("initial grants.access level", item?.accessLevel);
-      }
-      assertWellFormedString("external authority head.principal type", request?.externalAuthorityHead?.principalType);
-      assertWellFormedString("external authority head.principal id", request?.externalAuthorityHead?.principalId);
-      assertWellFormedString("external authority head.state hash", request?.externalAuthorityHead?.stateHash);
-      assertWellFormedString("external authority head.key fingerprint", request?.externalAuthorityHead?.keyFingerprint);
-      assertWellFormedString("organization policy json", request?.organizationPolicyJson);
-      assertWellFormedString("current.head.principal type", request?.current?.head?.principalType);
-      assertWellFormedString("current.head.principal id", request?.current?.head?.principalId);
-      assertWellFormedString("current.head.state hash", request?.current?.head?.stateHash);
-      assertWellFormedString("current.head.key fingerprint", request?.current?.head?.keyFingerprint);
-      assertWellFormedString("current.encapsulation public key", request?.current?.encapsulationPublicKey);
-      assertWellFormedString("current.payload ciphertext", request?.current?.payloadCiphertext);
-      for (const item of request?.current?.projection ?? []) {
-        assertWellFormedString("current.projection.user id", item?.userId);
-      }
-      for (const item of request?.current?.projection ?? []) {
-        assertWellFormedString("current.projection.role", item?.role);
-      }
-      for (const item of request?.current?.projection ?? []) {
-        assertWellFormedString("current.projection.identity bundle fingerprint", item?.identityBundleFingerprint);
-      }
-      for (const item of request?.current?.grants ?? []) {
-        assertWellFormedString("current.grants.container id", item?.containerId);
-      }
-      for (const item of request?.current?.grants ?? []) {
-        assertWellFormedString("current.grants.access level", item?.accessLevel);
-      }
-      for (const item of request?.current?.memberEnvelopes ?? []) {
-        assertWellFormedString("current.member envelopes.user id", item?.userId);
-      }
-      for (const item of request?.current?.memberEnvelopes ?? []) {
-        assertWellFormedString("current.member envelopes.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.current?.memberEnvelopes ?? []) {
-        assertWellFormedString("current.member envelopes.member key fingerprint", item?.memberKeyFingerprint);
-      }
-      for (const item of request?.current?.memberEnvelopes ?? []) {
-        assertWellFormedString("current.member envelopes.kem cipher text", item?.kemCipherText);
-      }
-      for (const item of request?.current?.memberEnvelopes ?? []) {
-        assertWellFormedString("current.member envelopes.wrapped key", item?.wrappedKey);
-      }
-      assertWellFormedString("target member.user id", request?.targetMember?.userId);
-      assertWellFormedString("target member.role", request?.targetMember?.role);
-      assertWellFormedString("target member.identity bundle fingerprint", request?.targetMember?.identityBundleFingerprint);
-      assertWellFormedString("target encryption.user id", request?.targetEncryption?.userId);
-      assertWellFormedString("target encryption.user device state hash", request?.targetEncryption?.userDeviceStateHash);
-      for (const item of request?.containerMutationsJson ?? []) {
-        assertWellFormedString("container mutations json", item);
-      }
-      assertWellFormedString("removed user id", request?.removedUserId);
-      assertWellFormedString("rematerialize.author.organization id", request?.rematerialize?.author?.organizationId);
-      assertWellFormedString("rematerialize.author.signer user id", request?.rematerialize?.author?.signerUserId);
-      assertWellFormedString("rematerialize.author.signer device id", request?.rematerialize?.author?.signerDeviceId);
-      for (const item of request?.rematerialize?.userTargets ?? []) {
-        assertWellFormedString("rematerialize.user targets.user id", item?.userId);
-      }
-      for (const item of request?.rematerialize?.userTargets ?? []) {
-        assertWellFormedString("rematerialize.user targets.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.rematerialize?.userTargets ?? []) {
-        assertWellFormedString("rematerialize.user targets.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        assertWellFormedString("rematerialize.group policies.principal id", item?.principalId);
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        assertWellFormedString("rematerialize.group policies.state hash", item?.stateHash);
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        assertWellFormedString("rematerialize.group policies.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        for (const item1 of item?.memberUserIds ?? []) {
-          assertWellFormedString("rematerialize.group policies.member user ids", item1);
-        }
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          assertWellFormedString("rematerialize.group policies.historical heads.state hash", item1?.stateHash);
-        }
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          assertWellFormedString("rematerialize.group policies.historical heads.key fingerprint", item1?.keyFingerprint);
-        }
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          for (const item2 of item1?.memberUserIds ?? []) {
-            assertWellFormedString("rematerialize.group policies.historical heads.member user ids", item2);
-          }
-        }
-      }
-      for (const item of request?.rematerialize?.signerPublicKeys ?? []) {
-        assertWellFormedString("rematerialize.signer public keys.user id", item?.userId);
-      }
-      for (const item of request?.rematerialize?.signerPublicKeys ?? []) {
-        assertWellFormedString("rematerialize.signer public keys.device id", item?.deviceId);
-      }
-      for (const item of request?.rematerialize?.signerPublicKeys ?? []) {
-        assertWellFormedString("rematerialize.signer public keys.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.rematerialize?.groupGrants ?? []) {
-        assertWellFormedString("rematerialize.group grants.container id", item?.containerId);
-      }
-      for (const item of request?.rematerialize?.groupGrants ?? []) {
-        assertWellFormedString("rematerialize.group grants.access level", item?.accessLevel);
-      }
-      assertWellFormedString("rematerialize.revoked container id", request?.rematerialize?.revokedContainerId);
-      assertWellFormedString("rematerialize.member group id", request?.rematerialize?.memberGroupId);
-      for (const item of request?.rematerialize?.memberGrants ?? []) {
-        assertWellFormedString("rematerialize.member grants.container id", item?.containerId);
-      }
-      for (const item of request?.rematerialize?.memberGrants ?? []) {
-        assertWellFormedString("rematerialize.member grants.access level", item?.accessLevel);
-      }
-      assertWellFormedString("rematerialize.pre commit group policy.principal id", request?.rematerialize?.preCommitGroupPolicy?.principalId);
-      assertWellFormedString("rematerialize.pre commit group policy.state hash", request?.rematerialize?.preCommitGroupPolicy?.stateHash);
-      assertWellFormedString("rematerialize.pre commit group policy.key fingerprint", request?.rematerialize?.preCommitGroupPolicy?.keyFingerprint);
-      for (const item of request?.rematerialize?.preCommitGroupPolicy?.memberUserIds ?? []) {
-        assertWellFormedString("rematerialize.pre commit group policy.member user ids", item);
-      }
-      for (const item of request?.rematerialize?.preCommitGroupPolicy?.historicalHeads ?? []) {
-        assertWellFormedString("rematerialize.pre commit group policy.historical heads.state hash", item?.stateHash);
-      }
-      for (const item of request?.rematerialize?.preCommitGroupPolicy?.historicalHeads ?? []) {
-        assertWellFormedString("rematerialize.pre commit group policy.historical heads.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.rematerialize?.preCommitGroupPolicy?.historicalHeads ?? []) {
-        for (const item1 of item?.memberUserIds ?? []) {
-          assertWellFormedString("rematerialize.pre commit group policy.historical heads.member user ids", item1);
-        }
-      }
-      assertWellFormedString("rematerialize.retirement pin.organization id", request?.rematerialize?.retirementPin?.organizationId);
-      assertWellFormedString("rematerialize.retirement pin.principal id", request?.rematerialize?.retirementPin?.principalId);
-      assertWellFormedString("rematerialize.retirement pin.policy state hash", request?.rematerialize?.retirementPin?.policyStateHash);
-      assertWellFormedString("container id", request?.containerId);
-      assertWellFormedString("retirement pin.organization id", request?.retirementPin?.organizationId);
-      assertWellFormedString("retirement pin.principal id", request?.retirementPin?.principalId);
-      assertWellFormedString("retirement pin.policy state hash", request?.retirementPin?.policyStateHash);
       assertWellFormedString("profile document id", request?.profileDocumentId);
       assertWellFormedString("principal type", request?.principalType);
       assertWellFormedString("principal id", request?.principalId);
@@ -397,25 +225,44 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("expected signing key fingerprint", request?.expectedSigningKeyFingerprint);
       assertWellFormedString("expected encapsulation key fingerprint", request?.expectedEncapsulationKeyFingerprint);
       assertWellFormedString("expected bundle fingerprint", request?.expectedBundleFingerprint);
-      for (const item of request?.currentMemberEnvelopes ?? []) {
-        assertWellFormedString("current member envelopes.user id", item?.userId);
-      }
-      for (const item of request?.currentMemberEnvelopes ?? []) {
-        assertWellFormedString("current member envelopes.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.currentMemberEnvelopes ?? []) {
-        assertWellFormedString("current member envelopes.member key fingerprint", item?.memberKeyFingerprint);
-      }
-      for (const item of request?.currentMemberEnvelopes ?? []) {
-        assertWellFormedString("current member envelopes.kem cipher text", item?.kemCipherText);
-      }
-      for (const item of request?.currentMemberEnvelopes ?? []) {
-        assertWellFormedString("current member envelopes.wrapped key", item?.wrappedKey);
-      }
-      assertWellFormedString("expected encapsulation public key", request?.expectedEncapsulationPublicKey);
       assertWellFormedString("members group id", request?.membersGroupId);
       assertWellFormedString("members state hash", request?.membersStateHash);
       assertWellFormedString("actor.device id", request?.actor?.deviceId);
+      assertWellFormedString("group commit.scope.identity trust domain", request?.groupCommit?.scope?.identityTrustDomain);
+      assertWellFormedString("group commit.scope.organization id", request?.groupCommit?.scope?.organizationId);
+      assertWellFormedString("group commit.scope.user id", request?.groupCommit?.scope?.userId);
+      assertWellFormedString("group commit.scope.signing fingerprint", request?.groupCommit?.scope?.signingFingerprint);
+      assertWellFormedString("group commit.scope.device signer.device id", request?.groupCommit?.scope?.deviceSigner?.deviceId);
+      assertWellFormedString("group commit.scope.device signer.fingerprint", request?.groupCommit?.scope?.deviceSigner?.fingerprint);
+      assertWellFormedString("group commit.group id", request?.groupCommit?.groupId);
+      assertWellFormedString("group commit.read model cursor", request?.groupCommit?.readModelCursor);
+      assertWellFormedString("group commit.organization state hash", request?.groupCommit?.organizationStateHash);
+      assertWellFormedString("group commit.author.organization id", request?.groupCommit?.author?.organizationId);
+      assertWellFormedString("group commit.author.signer user id", request?.groupCommit?.author?.signerUserId);
+      assertWellFormedString("group commit.author.signer device id", request?.groupCommit?.author?.signerDeviceId);
+      for (const item of request?.groupCommit?.userTargets ?? []) {
+        assertWellFormedString("group commit.user targets.user id", item?.userId);
+      }
+      for (const item of request?.groupCommit?.userTargets ?? []) {
+        assertWellFormedString("group commit.user targets.user device state hash", item?.userDeviceStateHash);
+      }
+      for (const item of request?.groupCommit?.userTargets ?? []) {
+        assertWellFormedString("group commit.user targets.key fingerprint", item?.keyFingerprint);
+      }
+      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
+        assertWellFormedString("group commit.signer public keys.user id", item?.userId);
+      }
+      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
+        assertWellFormedString("group commit.signer public keys.device id", item?.deviceId);
+      }
+      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
+        assertWellFormedString("group commit.signer public keys.key fingerprint", item?.keyFingerprint);
+      }
+      assertWellFormedString("group commit.payload ciphertext", request?.groupCommit?.payloadCiphertext);
+      assertWellFormedString("group commit.user id", request?.groupCommit?.userId);
+      assertWellFormedString("group commit.identity bundle fingerprint", request?.groupCommit?.identityBundleFingerprint);
+      assertWellFormedString("group commit.container id", request?.groupCommit?.containerId);
+      assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     remoteRootAdmin(request) {
@@ -647,178 +494,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("members head.key fingerprint", request?.membersHead?.keyFingerprint);
       assertWellFormedString("signer.user id", request?.signer?.userId);
       assertWellFormedString("signer.device id", request?.signer?.deviceId);
-      assertWellFormedString("journal.scope.identity trust domain", request?.journal?.scope?.identityTrustDomain);
-      assertWellFormedString("journal.scope.organization id", request?.journal?.scope?.organizationId);
-      assertWellFormedString("journal.scope.user id", request?.journal?.scope?.userId);
-      assertWellFormedString("journal.scope.signing fingerprint", request?.journal?.scope?.signingFingerprint);
-      assertWellFormedString("journal.scope.device signer.device id", request?.journal?.scope?.deviceSigner?.deviceId);
-      assertWellFormedString("journal.scope.device signer.fingerprint", request?.journal?.scope?.deviceSigner?.fingerprint);
-      assertWellFormedString("journal.read model cursor", request?.journal?.readModelCursor);
-      assertWellFormedString("journal.group id", request?.journal?.groupId);
-      assertWellFormedString("request json", request?.requestJson);
-      assertWellFormedString("name", request?.name);
-      assertWellFormedString("payload ciphertext", request?.payloadCiphertext);
-      for (const item of request?.initialProjection ?? []) {
-        assertWellFormedString("initial projection.user id", item?.userId);
-      }
-      for (const item of request?.initialProjection ?? []) {
-        assertWellFormedString("initial projection.role", item?.role);
-      }
-      for (const item of request?.initialProjection ?? []) {
-        assertWellFormedString("initial projection.identity bundle fingerprint", item?.identityBundleFingerprint);
-      }
-      for (const item of request?.memberTargets ?? []) {
-        assertWellFormedString("member targets.user id", item?.userId);
-      }
-      for (const item of request?.memberTargets ?? []) {
-        assertWellFormedString("member targets.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.initialGrants ?? []) {
-        assertWellFormedString("initial grants.container id", item?.containerId);
-      }
-      for (const item of request?.initialGrants ?? []) {
-        assertWellFormedString("initial grants.access level", item?.accessLevel);
-      }
-      assertWellFormedString("external authority head.principal type", request?.externalAuthorityHead?.principalType);
-      assertWellFormedString("external authority head.principal id", request?.externalAuthorityHead?.principalId);
-      assertWellFormedString("external authority head.state hash", request?.externalAuthorityHead?.stateHash);
-      assertWellFormedString("external authority head.key fingerprint", request?.externalAuthorityHead?.keyFingerprint);
-      assertWellFormedString("organization policy json", request?.organizationPolicyJson);
-      assertWellFormedString("current.head.principal type", request?.current?.head?.principalType);
-      assertWellFormedString("current.head.principal id", request?.current?.head?.principalId);
-      assertWellFormedString("current.head.state hash", request?.current?.head?.stateHash);
-      assertWellFormedString("current.head.key fingerprint", request?.current?.head?.keyFingerprint);
-      assertWellFormedString("current.encapsulation public key", request?.current?.encapsulationPublicKey);
-      assertWellFormedString("current.payload ciphertext", request?.current?.payloadCiphertext);
-      for (const item of request?.current?.projection ?? []) {
-        assertWellFormedString("current.projection.user id", item?.userId);
-      }
-      for (const item of request?.current?.projection ?? []) {
-        assertWellFormedString("current.projection.role", item?.role);
-      }
-      for (const item of request?.current?.projection ?? []) {
-        assertWellFormedString("current.projection.identity bundle fingerprint", item?.identityBundleFingerprint);
-      }
-      for (const item of request?.current?.grants ?? []) {
-        assertWellFormedString("current.grants.container id", item?.containerId);
-      }
-      for (const item of request?.current?.grants ?? []) {
-        assertWellFormedString("current.grants.access level", item?.accessLevel);
-      }
-      for (const item of request?.current?.memberEnvelopes ?? []) {
-        assertWellFormedString("current.member envelopes.user id", item?.userId);
-      }
-      for (const item of request?.current?.memberEnvelopes ?? []) {
-        assertWellFormedString("current.member envelopes.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.current?.memberEnvelopes ?? []) {
-        assertWellFormedString("current.member envelopes.member key fingerprint", item?.memberKeyFingerprint);
-      }
-      for (const item of request?.current?.memberEnvelopes ?? []) {
-        assertWellFormedString("current.member envelopes.kem cipher text", item?.kemCipherText);
-      }
-      for (const item of request?.current?.memberEnvelopes ?? []) {
-        assertWellFormedString("current.member envelopes.wrapped key", item?.wrappedKey);
-      }
-      assertWellFormedString("target member.user id", request?.targetMember?.userId);
-      assertWellFormedString("target member.role", request?.targetMember?.role);
-      assertWellFormedString("target member.identity bundle fingerprint", request?.targetMember?.identityBundleFingerprint);
-      assertWellFormedString("target encryption.user id", request?.targetEncryption?.userId);
-      assertWellFormedString("target encryption.user device state hash", request?.targetEncryption?.userDeviceStateHash);
-      for (const item of request?.containerMutationsJson ?? []) {
-        assertWellFormedString("container mutations json", item);
-      }
-      assertWellFormedString("removed user id", request?.removedUserId);
-      assertWellFormedString("rematerialize.author.organization id", request?.rematerialize?.author?.organizationId);
-      assertWellFormedString("rematerialize.author.signer user id", request?.rematerialize?.author?.signerUserId);
-      assertWellFormedString("rematerialize.author.signer device id", request?.rematerialize?.author?.signerDeviceId);
-      for (const item of request?.rematerialize?.userTargets ?? []) {
-        assertWellFormedString("rematerialize.user targets.user id", item?.userId);
-      }
-      for (const item of request?.rematerialize?.userTargets ?? []) {
-        assertWellFormedString("rematerialize.user targets.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.rematerialize?.userTargets ?? []) {
-        assertWellFormedString("rematerialize.user targets.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        assertWellFormedString("rematerialize.group policies.principal id", item?.principalId);
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        assertWellFormedString("rematerialize.group policies.state hash", item?.stateHash);
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        assertWellFormedString("rematerialize.group policies.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        for (const item1 of item?.memberUserIds ?? []) {
-          assertWellFormedString("rematerialize.group policies.member user ids", item1);
-        }
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          assertWellFormedString("rematerialize.group policies.historical heads.state hash", item1?.stateHash);
-        }
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          assertWellFormedString("rematerialize.group policies.historical heads.key fingerprint", item1?.keyFingerprint);
-        }
-      }
-      for (const item of request?.rematerialize?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          for (const item2 of item1?.memberUserIds ?? []) {
-            assertWellFormedString("rematerialize.group policies.historical heads.member user ids", item2);
-          }
-        }
-      }
-      for (const item of request?.rematerialize?.signerPublicKeys ?? []) {
-        assertWellFormedString("rematerialize.signer public keys.user id", item?.userId);
-      }
-      for (const item of request?.rematerialize?.signerPublicKeys ?? []) {
-        assertWellFormedString("rematerialize.signer public keys.device id", item?.deviceId);
-      }
-      for (const item of request?.rematerialize?.signerPublicKeys ?? []) {
-        assertWellFormedString("rematerialize.signer public keys.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.rematerialize?.groupGrants ?? []) {
-        assertWellFormedString("rematerialize.group grants.container id", item?.containerId);
-      }
-      for (const item of request?.rematerialize?.groupGrants ?? []) {
-        assertWellFormedString("rematerialize.group grants.access level", item?.accessLevel);
-      }
-      assertWellFormedString("rematerialize.revoked container id", request?.rematerialize?.revokedContainerId);
-      assertWellFormedString("rematerialize.member group id", request?.rematerialize?.memberGroupId);
-      for (const item of request?.rematerialize?.memberGrants ?? []) {
-        assertWellFormedString("rematerialize.member grants.container id", item?.containerId);
-      }
-      for (const item of request?.rematerialize?.memberGrants ?? []) {
-        assertWellFormedString("rematerialize.member grants.access level", item?.accessLevel);
-      }
-      assertWellFormedString("rematerialize.pre commit group policy.principal id", request?.rematerialize?.preCommitGroupPolicy?.principalId);
-      assertWellFormedString("rematerialize.pre commit group policy.state hash", request?.rematerialize?.preCommitGroupPolicy?.stateHash);
-      assertWellFormedString("rematerialize.pre commit group policy.key fingerprint", request?.rematerialize?.preCommitGroupPolicy?.keyFingerprint);
-      for (const item of request?.rematerialize?.preCommitGroupPolicy?.memberUserIds ?? []) {
-        assertWellFormedString("rematerialize.pre commit group policy.member user ids", item);
-      }
-      for (const item of request?.rematerialize?.preCommitGroupPolicy?.historicalHeads ?? []) {
-        assertWellFormedString("rematerialize.pre commit group policy.historical heads.state hash", item?.stateHash);
-      }
-      for (const item of request?.rematerialize?.preCommitGroupPolicy?.historicalHeads ?? []) {
-        assertWellFormedString("rematerialize.pre commit group policy.historical heads.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.rematerialize?.preCommitGroupPolicy?.historicalHeads ?? []) {
-        for (const item1 of item?.memberUserIds ?? []) {
-          assertWellFormedString("rematerialize.pre commit group policy.historical heads.member user ids", item1);
-        }
-      }
-      assertWellFormedString("rematerialize.retirement pin.organization id", request?.rematerialize?.retirementPin?.organizationId);
-      assertWellFormedString("rematerialize.retirement pin.principal id", request?.rematerialize?.retirementPin?.principalId);
-      assertWellFormedString("rematerialize.retirement pin.policy state hash", request?.rematerialize?.retirementPin?.policyStateHash);
-      assertWellFormedString("container id", request?.containerId);
-      assertWellFormedString("retirement pin.organization id", request?.retirementPin?.organizationId);
-      assertWellFormedString("retirement pin.principal id", request?.retirementPin?.principalId);
-      assertWellFormedString("retirement pin.policy state hash", request?.retirementPin?.policyStateHash);
       assertWellFormedString("profile document id", request?.profileDocumentId);
       assertWellFormedString("principal type", request?.principalType);
       assertWellFormedString("principal id", request?.principalId);
@@ -848,25 +523,44 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("expected signing key fingerprint", request?.expectedSigningKeyFingerprint);
       assertWellFormedString("expected encapsulation key fingerprint", request?.expectedEncapsulationKeyFingerprint);
       assertWellFormedString("expected bundle fingerprint", request?.expectedBundleFingerprint);
-      for (const item of request?.currentMemberEnvelopes ?? []) {
-        assertWellFormedString("current member envelopes.user id", item?.userId);
-      }
-      for (const item of request?.currentMemberEnvelopes ?? []) {
-        assertWellFormedString("current member envelopes.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.currentMemberEnvelopes ?? []) {
-        assertWellFormedString("current member envelopes.member key fingerprint", item?.memberKeyFingerprint);
-      }
-      for (const item of request?.currentMemberEnvelopes ?? []) {
-        assertWellFormedString("current member envelopes.kem cipher text", item?.kemCipherText);
-      }
-      for (const item of request?.currentMemberEnvelopes ?? []) {
-        assertWellFormedString("current member envelopes.wrapped key", item?.wrappedKey);
-      }
-      assertWellFormedString("expected encapsulation public key", request?.expectedEncapsulationPublicKey);
       assertWellFormedString("members group id", request?.membersGroupId);
       assertWellFormedString("members state hash", request?.membersStateHash);
       assertWellFormedString("actor.device id", request?.actor?.deviceId);
+      assertWellFormedString("group commit.scope.identity trust domain", request?.groupCommit?.scope?.identityTrustDomain);
+      assertWellFormedString("group commit.scope.organization id", request?.groupCommit?.scope?.organizationId);
+      assertWellFormedString("group commit.scope.user id", request?.groupCommit?.scope?.userId);
+      assertWellFormedString("group commit.scope.signing fingerprint", request?.groupCommit?.scope?.signingFingerprint);
+      assertWellFormedString("group commit.scope.device signer.device id", request?.groupCommit?.scope?.deviceSigner?.deviceId);
+      assertWellFormedString("group commit.scope.device signer.fingerprint", request?.groupCommit?.scope?.deviceSigner?.fingerprint);
+      assertWellFormedString("group commit.group id", request?.groupCommit?.groupId);
+      assertWellFormedString("group commit.read model cursor", request?.groupCommit?.readModelCursor);
+      assertWellFormedString("group commit.organization state hash", request?.groupCommit?.organizationStateHash);
+      assertWellFormedString("group commit.author.organization id", request?.groupCommit?.author?.organizationId);
+      assertWellFormedString("group commit.author.signer user id", request?.groupCommit?.author?.signerUserId);
+      assertWellFormedString("group commit.author.signer device id", request?.groupCommit?.author?.signerDeviceId);
+      for (const item of request?.groupCommit?.userTargets ?? []) {
+        assertWellFormedString("group commit.user targets.user id", item?.userId);
+      }
+      for (const item of request?.groupCommit?.userTargets ?? []) {
+        assertWellFormedString("group commit.user targets.user device state hash", item?.userDeviceStateHash);
+      }
+      for (const item of request?.groupCommit?.userTargets ?? []) {
+        assertWellFormedString("group commit.user targets.key fingerprint", item?.keyFingerprint);
+      }
+      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
+        assertWellFormedString("group commit.signer public keys.user id", item?.userId);
+      }
+      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
+        assertWellFormedString("group commit.signer public keys.device id", item?.deviceId);
+      }
+      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
+        assertWellFormedString("group commit.signer public keys.key fingerprint", item?.keyFingerprint);
+      }
+      assertWellFormedString("group commit.payload ciphertext", request?.groupCommit?.payloadCiphertext);
+      assertWellFormedString("group commit.user id", request?.groupCommit?.userId);
+      assertWellFormedString("group commit.identity bundle fingerprint", request?.groupCommit?.identityBundleFingerprint);
+      assertWellFormedString("group commit.container id", request?.groupCommit?.containerId);
+      assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     async remoteRootAdmin(request) {

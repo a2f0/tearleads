@@ -1,7 +1,5 @@
-import type { EngineRemoteGroupCommitRematInput } from "@tearleads/core/engine-wasm";
 import {
   ContainerMutationResponseSchema,
-  type PrincipalPolicyBundleResponse,
   PrincipalPolicyMutationResponseSchema,
 } from "@tearleads/validators/response";
 import type { OrganizationContainerGrant, Organizations } from "../../client";
@@ -12,38 +10,24 @@ import {
   isPlainRecord,
   readNonEmptyString,
   readRecordField,
-  runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import {
   runEngineRemoteContainerMutation,
   runEngineSyncQueryContainerProjections,
 } from "./engineContainerRemoteWorkflow";
 import {
-  buildContainerRematBundle,
+  buildRematGroupPolicyRef,
   buildSignerPublicKeysForRemat,
   mapRematUserTargets,
-  mergeCallerGroupSecretKeys,
 } from "./engineOrgContainerRemat";
+import { commitEngineGroupChange } from "./engineOrgGroupCommit";
 import {
-  assertJournalCommitted,
-  buildOrgJournalSubmissionBase,
   type OrgMutationEnv,
   prepareOrgMutationEnv,
   reconcileAfterOrgMutation,
-  resolveCachedTargets,
   resolveTargetsForUsers,
 } from "./engineOrgMutationEnv";
 import {
-  buildEngineOrgDirectorySuccessor,
-  buildEngineRotatedGroupPolicy,
-  buildRematGroupPolicyRef,
-  policyHeadFromBundle,
-  policyHeadFromRequest,
-  replaceDescriptorGroupHead,
-  unwrapGroupSecretKeysByEpochId,
-} from "./engineOrgPolicyBuilders";
-import {
-  externalAuthorityForGroupMutation,
   type LoadedOrgAndAdminsBundles,
   loadGroupPolicyBundle,
   loadOrgAndAdminsBundles,
@@ -97,23 +81,15 @@ async function loadRemainingGroupPoliciesForRevoke(
   orgContext: LoadedOrgAndAdminsBundles,
   remainingGroupIds: ReadonlySet<string>,
 ) {
-  const loadedGroupBundles: PrincipalPolicyBundleResponse[] = [];
-  const groupPolicies: Array<
-    NonNullable<EngineRemoteGroupCommitRematInput["groupPolicies"]>[number]
-  > = [];
+  const groupPolicies: Array<ReturnType<typeof buildRematGroupPolicyRef>> = [];
   for (const groupId of remainingGroupIds) {
-    const bundle = await loadGroupPolicyBundle(env, orgContext, groupId);
-    loadedGroupBundles.push(bundle);
-    groupPolicies.push(await buildRematGroupPolicyRef(bundle));
+    groupPolicies.push(
+      buildRematGroupPolicyRef(
+        await loadGroupPolicyBundle(env, orgContext, groupId),
+      ),
+    );
   }
-  const groupSecretKeysByEpochId = await unwrapGroupSecretKeysByEpochId(
-    loadedGroupBundles,
-    env.unwrapSecretKeys,
-  );
-  return {
-    callerKeys: mergeCallerGroupSecretKeys(env, groupSecretKeysByEpochId),
-    groupPolicies,
-  };
+  return groupPolicies;
 }
 
 function isStaleContainerMutationError(error: unknown): boolean {
@@ -177,16 +153,15 @@ async function revokeEngineUserContainerGrant(input: {
     const userTargets = mapRematUserTargets(
       await resolveTargetsForUsers(env, Array.from(remainingUserIds)),
     );
-    const { callerKeys, groupPolicies } =
-      await loadRemainingGroupPoliciesForRevoke(
-        env,
-        orgContext,
-        remainingGroupIds,
-      );
+    const groupPolicies = await loadRemainingGroupPoliciesForRevoke(
+      env,
+      orgContext,
+      remainingGroupIds,
+    );
     try {
       const revoked = await runEngineRemoteContainerMutation(env.client, {
         author: env.credentials.author,
-        callerKeys,
+        callerKeys: env.callerKeys,
         claimToken: generateEngineClaimToken(),
         groupPolicies,
         operation: "revoke",
@@ -214,82 +189,6 @@ async function revokeEngineUserContainerGrant(input: {
   throw new Error("Container revocation exceeded stale retry attempts");
 }
 
-async function buildRevokeGroupGrantPolicies(input: {
-  readonly adminIds: ReadonlyArray<string>;
-  readonly containerId: string;
-  readonly env: OrgMutationEnv;
-  readonly groupBundle: PrincipalPolicyBundleResponse;
-  readonly groupId: string;
-  readonly isAdminsGroup: boolean;
-  readonly memberIds: ReadonlyArray<string>;
-  readonly orgContext: LoadedOrgAndAdminsBundles;
-}) {
-  const {
-    adminIds,
-    containerId,
-    env,
-    groupBundle,
-    groupId,
-    isAdminsGroup,
-    memberIds,
-    orgContext,
-  } = input;
-  const {
-    adminsBundle,
-    adminsExternalAuthority,
-    descriptor,
-    orgBundle,
-    signers,
-  } = orgContext;
-  const adminsHead = policyHeadFromBundle(adminsBundle);
-  const nextGrants = groupBundle.currentGrants.filter(
-    (g) => g.containerId !== containerId,
-  );
-  const groupPolicy = await buildEngineRotatedGroupPolicy({
-    current: groupBundle,
-    externalAuthority: isAdminsGroup
-      ? null
-      : externalAuthorityForGroupMutation(
-          groupBundle.currentProjection,
-          env.userId,
-          adminsHead,
-        ),
-    nextGrants,
-    nextProjection: groupBundle.currentProjection,
-    nextTargets: resolveCachedTargets(env, memberIds),
-    signer: env.signer,
-  });
-  const nextGroupHead = await policyHeadFromRequest(groupPolicy);
-  const organizationPolicy = await buildEngineOrgDirectorySuccessor({
-    adminProjection: adminsBundle.currentProjection,
-    adminTargets: resolveCachedTargets(env, adminIds),
-    client: env.client,
-    currentOrg: orgBundle,
-    nextDescriptor: replaceDescriptorGroupHead(descriptor, nextGroupHead),
-    signer: env.signer,
-    unwrapSecretKeys: env.unwrapSecretKeys,
-  });
-  const rematerialize = await buildContainerRematBundle({
-    adminsExternalAuthority,
-    descriptor,
-    env,
-    groupBundles: [
-      { bundle: groupBundle, nextRequest: groupPolicy },
-      ...(isAdminsGroup ? [] : [{ bundle: adminsBundle }]),
-    ],
-    groupGrants: groupBundle.currentGrants,
-    groupKeyRotated: true,
-    retirementPin: {
-      organizationId: env.organizationId,
-      policyStateHash: nextGroupHead.stateHash,
-      principalId: groupId,
-    },
-    revokedContainerId: containerId,
-    signers,
-  });
-  return { groupPolicy, organizationPolicy, rematerialize };
-}
-
 async function revokeEngineGroupContainerGrant(input: {
   readonly containerId: string;
   readonly env: OrgMutationEnv;
@@ -304,39 +203,25 @@ async function revokeEngineGroupContainerGrant(input: {
       env.targetCache.clear();
       orgContext = await loadOrgAndAdminsBundles(env);
     }
-    const isAdminsGroup = groupId === orgContext.descriptor.adminGroupId;
     const groupBundle = await loadGroupPolicyBundle(env, orgContext, groupId);
-    const memberIds = groupBundle.currentProjection.map((m) => m.userId);
-    const adminIds = orgContext.adminsBundle.currentProjection.map(
-      (m) => m.userId,
+    await resolveTargetsForUsers(
+      env,
+      [
+        ...groupBundle.currentProjection,
+        ...orgContext.adminsBundle.currentProjection,
+      ].map((m) => m.userId),
     );
-    await resolveTargetsForUsers(env, [...memberIds, ...adminIds]);
-    const { groupPolicy, organizationPolicy, rematerialize } =
-      await buildRevokeGroupGrantPolicies({
-        adminIds,
-        containerId,
-        env,
-        groupBundle,
-        groupId,
-        isAdminsGroup,
-        memberIds,
-        orgContext,
-      });
     try {
-      const outcome = await runEngineRemoteOrgWorkflow(env.client, {
-        ...buildOrgJournalSubmissionBase(env, groupId),
-        operation: "removeUserFromGroup",
-        ...(rematerialize ? { rematerialize } : {}),
-        request: { groupPolicy, organizationPolicy },
-      });
-      const response = assertJournalCommitted(
-        outcome,
-        "Container grant revocation failed",
-      );
-      await reconcileAfterOrgMutation(
+      const { readModelApplied, response } = await commitEngineGroupChange({
+        change: { containerId, operation: "revokeGrant" },
         env,
-        readRecordField(outcome, "readModelApplied") === true,
-      );
+        failureMessage: "Container grant revocation failed",
+        groupId,
+        loadedGroupIds: [groupId, orgContext.descriptor.adminGroupId],
+        orgContext,
+        rewritesContainers: true,
+      });
+      await reconcileAfterOrgMutation(env, readModelApplied);
       return PrincipalPolicyMutationResponseSchema.parse(
         readRecordField(response, "groupPolicy"),
       );

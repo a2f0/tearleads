@@ -1,8 +1,7 @@
 import { expect } from "bun:test";
 import type {
-  EngineRemoteJournalSubmissionInput,
+  EngineRemoteGroupCommitBaseInput,
   EngineRemotePrincipalHeadRefInput,
-  EngineRemotePrincipalMemberEnvelopeInput,
   EngineRemotePrincipalSignerInput,
 } from "./engineRemoteOrgWorkflowTypes";
 import type { EngineRemoteContainerMutationBaseInput } from "./engineRemoteWorkflowTypes";
@@ -55,8 +54,10 @@ export const BASE_CREDS: EngineRemoteContainerMutationBaseInput = {
   knownKeks: { "ep-1": KEK_B64 },
 };
 
-export const JOURNAL: EngineRemoteJournalSubmissionInput = {
+export const GROUP_COMMIT: EngineRemoteGroupCommitBaseInput = {
+  author: BASE_CREDS.author,
   groupId: GROUP_ID,
+  organizationStateHash: HEX64_B,
   readModelCursor: "cur-1",
   scope: {
     identityTrustDomain: API_ORIGIN,
@@ -64,8 +65,6 @@ export const JOURNAL: EngineRemoteJournalSubmissionInput = {
     signingFingerprint: HEX64_A,
     userId: USER_ID,
   },
-  signingPublicKeyBase64: SIG_PUB_B64,
-  signingSecretKeyBase64: SIG_SEC_B64,
 };
 
 export const SIGNER: EngineRemotePrincipalSignerInput = {
@@ -82,15 +81,6 @@ export const HEAD: EngineRemotePrincipalHeadRefInput = {
   principalType: "group",
   stateHash: HEX64_A,
   version: 2,
-};
-
-export const ENVELOPE: EngineRemotePrincipalMemberEnvelopeInput = {
-  kemCipherText: "ct",
-  memberKeyFingerprint: HEX64_B,
-  userDeviceStateHash: HEX64_A,
-  userId: USER_ID,
-  userKeyEpoch: 1,
-  wrappedKey: "wk",
 };
 
 export type ExpectedRemoteOutcome =

@@ -385,7 +385,7 @@ the server refused its device key. Cold recovery (`recoverWithSeedPhrase`)
 root-signs only the recovery device-chain state, discards the root keys, and
 opens a device-backed session. Group policy mutations and direct container
 grant revocations from Org Manager likewise sign with `artifactSigner`
-([`enginePrincipalPolicySigning.ts`](../../packages/client-sdk/src/engine-workflows/org/enginePrincipalPolicySigning.ts)),
+([`commands_remote_org_groups.rs`](../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_groups.rs)),
 falling back to `"root"` only when no device signer is loaded. The key is
 dropped when the session ends or the identity changes.
 

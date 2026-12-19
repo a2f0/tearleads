@@ -1,10 +1,10 @@
 import type {
   EngineOrgReadModelResult,
-  EngineRemoteGroupCommitRematInput,
+  EnginePolicyJournalScope,
   EngineRemotePolicyHistorySignerInput,
 } from "@tearleads/core/engine-wasm";
-import { parseArtifactSigner, toFingerprint } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
+import { toFingerprint } from "@tearleads/crypto";
+import { base64ToBytes } from "@tearleads/encoding";
 import {
   type PrincipalPolicyBundleResponse,
   PrincipalPolicyBundleResponseSchema,
@@ -14,16 +14,17 @@ import type { EngineClient } from "../../engine";
 import {
   type ExplicitSyncInstallCredentialsPayload,
   resolveCanonicalApiOrigin,
-  resolveEncryptionSecretKeys,
-  resolveSignerMaterial,
 } from "../engineLiveSyncCredentials";
 import {
   isPlainRecord,
-  readNonEmptyString,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
+import { mapRematUserTargets } from "./engineOrgContainerRemat";
+import { submitEngineGroupCommit } from "./engineOrgGroupCommit";
+import { buildEnginePolicyJournalScope } from "./engineOrgMutationEnv";
+import { loadRemainingGroupPolicies } from "./engineOrgPolicyLoading";
 import {
   type EngineOrgAuthorityDescriptor,
   type EngineResolvedUserTarget,
@@ -32,17 +33,6 @@ import {
   parseEngineOrgAuthorityDescriptor,
   resolveEngineUserEncryptionTarget,
 } from "./enginePolicyResolution";
-import {
-  buildEngineOrgDirectorySuccessor,
-  buildEngineSetGroupGrantPolicy,
-  buildRematGroupPolicyRef,
-  type EngineGroupHead,
-  type EnginePolicySigner,
-  policyHeadFromBundle,
-  policyHeadFromRequest,
-  replaceDescriptorGroupHead,
-  unwrapGroupSecretKeysByEpochId,
-} from "./enginePrincipalPolicySigning";
 
 interface CommitEngineGroupContainerGrantInput {
   readonly accessLevel: "admin" | "read" | "write";
@@ -67,45 +57,6 @@ interface CommitEngineGroupContainerGrantInput {
   }>;
   readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
 }
-
-async function createPolicyCommitSigner(
-  runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">,
-  callerUserId: string,
-  rootSigningKeyFingerprint: string,
-) {
-  const liveSigner = resolveSignerMaterial(
-    runtime.crypto,
-    rootSigningKeyFingerprint,
-  );
-  if (!liveSigner) return null;
-  const signerFingerprint = await toFingerprint(liveSigner.publicKey);
-  const artifactSigner = runtime.crypto.artifactSigner;
-  const parsedArtifactSigner = artifactSigner
-    ? parseArtifactSigner(artifactSigner.deviceName)
-    : null;
-  const deviceSigner =
-    artifactSigner && parsedArtifactSigner?.kind === "device"
-      ? {
-          deviceId: parsedArtifactSigner.deviceId,
-          fingerprint: artifactSigner.fingerprint,
-        }
-      : null;
-  const signer: EnginePolicySigner = {
-    deviceId:
-      artifactSigner && parsedArtifactSigner?.kind === "device"
-        ? artifactSigner.deviceName
-        : "root",
-    signingFingerprint: signerFingerprint,
-    signingPrivateKey: liveSigner.secretKey,
-    signingPublicKey: liveSigner.publicKey,
-    userId: callerUserId,
-  };
-  return { deviceSigner, liveSigner, signer };
-}
-
-type PolicyCommitSignerContext = NonNullable<
-  Awaited<ReturnType<typeof createPolicyCommitSigner>>
->;
 
 async function loadAdminsBundleAndAuthority(
   input: CommitEngineGroupContainerGrantInput,
@@ -162,10 +113,7 @@ async function loadAdminsBundleAndAuthority(
 async function resolveGrantCommitUserTargets(
   input: CommitEngineGroupContainerGrantInput,
   adminsBundle: PrincipalPolicyBundleResponse,
-): Promise<{
-  readonly adminTargets: EngineResolvedUserTarget[];
-  readonly targetCache: Map<string, EngineResolvedUserTarget>;
-}> {
+): Promise<ReadonlyArray<EngineResolvedUserTarget>> {
   const expectedByUser = new Map<string, string>();
   for (const u of input.readModel.directoryUsers) {
     if (u.signingKeyFingerprint) {
@@ -183,7 +131,7 @@ async function resolveGrantCommitUserTargets(
       userIdsToResolve.add(grant.subjectId);
     }
   }
-  const targetCache = new Map<string, EngineResolvedUserTarget>();
+  const targets: EngineResolvedUserTarget[] = [];
   for (const uid of userIdsToResolve) {
     const resolved = await resolveEngineUserEncryptionTarget({
       client: input.client,
@@ -191,121 +139,17 @@ async function resolveGrantCommitUserTargets(
       useCachedPin: true,
       userId: uid,
     });
-    if (resolved) targetCache.set(uid, resolved);
+    if (resolved) targets.push(resolved);
   }
-  const adminTargets = adminsBundle.currentProjection.map((m) => {
-    const target = targetCache.get(m.userId);
-    if (!target) throw new Error(`Missing admin target for ${m.userId}`);
-    return target;
-  });
-  return { adminTargets, targetCache };
+  return targets;
 }
 
-type GroupPolicySuccessorRequest = Awaited<
-  ReturnType<typeof buildEngineSetGroupGrantPolicy>
->;
-
-async function loadAllOrgGroupBundles(
+/** The keys that may have signed what the rewritten containers build on. */
+function buildGrantCommitSigners(
   input: CommitEngineGroupContainerGrantInput,
-  params: {
-    readonly adminsBundle: PrincipalPolicyBundleResponse;
-    readonly adminsExternalAuthority:
-      | Readonly<Record<string, unknown>>
-      | undefined;
-    readonly descriptor: EngineOrgAuthorityDescriptor;
-    readonly groupPolicy: GroupPolicySuccessorRequest;
-  },
-): Promise<
-  Array<{
-    readonly bundle: PrincipalPolicyBundleResponse;
-    readonly nextRequest?: GroupPolicySuccessorRequest | undefined;
-  }>
-> {
-  const isAdminsGroup = input.groupId === params.descriptor.adminGroupId;
-  const allGroupBundles: Array<{
-    readonly bundle: PrincipalPolicyBundleResponse;
-    readonly nextRequest?: GroupPolicySuccessorRequest | undefined;
-  }> = [
-    { bundle: input.groupBundle, nextRequest: params.groupPolicy },
-    ...(isAdminsGroup ? [] : [{ bundle: params.adminsBundle }]),
-  ];
-  const loadedGroupIds = new Set(
-    allGroupBundles.map((item) => item.bundle.currentState.principalId),
-  );
-  for (const head of params.descriptor.groupHeads) {
-    if (loadedGroupIds.has(head.principalId)) continue;
-    const bundle = await loadEnginePrincipalPolicyBundle({
-      client: input.client,
-      ...(params.adminsExternalAuthority
-        ? { externalAuthority: params.adminsExternalAuthority }
-        : {}),
-      organizationId: input.organizationId,
-      pinnedStateHash: head.stateHash,
-      principalId: head.principalId,
-      principalType: "group",
-      signers: input.signers,
-    });
-    allGroupBundles.push({ bundle });
-    loadedGroupIds.add(head.principalId);
-  }
-  return allGroupBundles;
-}
-
-async function buildGrantRematerializeInput(
-  input: CommitEngineGroupContainerGrantInput,
-  params: {
-    readonly allGroupBundles: ReadonlyArray<{
-      readonly bundle: PrincipalPolicyBundleResponse;
-      readonly nextRequest?: GroupPolicySuccessorRequest | undefined;
-    }>;
-    readonly nextGrants: ReadonlyArray<{
-      readonly accessLevel: "admin" | "read" | "write";
-      readonly containerId: string;
-    }>;
-    readonly targetCache: ReadonlyMap<string, EngineResolvedUserTarget>;
-    readonly unwrapSecretKeys: ReadonlyArray<Uint8Array>;
-  },
-): Promise<EngineRemoteGroupCommitRematInput> {
-  const { allGroupBundles, nextGrants, targetCache, unwrapSecretKeys } = params;
-  const groupPolicies = await Promise.all(
-    allGroupBundles.map((item) =>
-      buildRematGroupPolicyRef(item.bundle, item.nextRequest),
-    ),
-  );
-  const groupSecretKeysByEpochId = await unwrapGroupSecretKeysByEpochId(
-    allGroupBundles.map((item) => item.bundle),
-    unwrapSecretKeys,
-  );
-  for (const item of allGroupBundles) {
-    if (!item.nextRequest) continue;
-    const prevState = item.bundle.currentState;
-    const prevKey =
-      groupSecretKeysByEpochId[
-        `group:${prevState.principalId}:${prevState.keyEpoch}:${prevState.stateHash}`
-      ];
-    if (!prevKey) continue;
-    const nextHead = await policyHeadFromRequest(item.nextRequest);
-    if (nextHead.keyEpoch === prevState.keyEpoch) {
-      groupSecretKeysByEpochId[
-        `group:${prevState.principalId}:${nextHead.keyEpoch}:${nextHead.stateHash}`
-      ] = prevKey;
-    }
-  }
-  const callerKeys: NonNullable<
-    EngineRemoteGroupCommitRematInput["callerKeys"]
-  > = {
-    ...(input.credentials.callerKeys ?? {}),
-    ...(Object.keys(groupSecretKeysByEpochId).length > 0
-      ? {
-          groupSecretKeysByEpochId: {
-            ...input.credentials.callerKeys?.groupSecretKeysByEpochId,
-            ...groupSecretKeysByEpochId,
-          },
-        }
-      : {}),
-  };
-  const targets = Array.from(targetCache.values());
-  const rematSigners = [
+  targets: ReadonlyArray<EngineResolvedUserTarget>,
+) {
+  return [
     ...input.signerPublicKeys,
     ...targets.flatMap((t) => [
       {
@@ -322,26 +166,11 @@ async function buildGrantRematerializeInput(
       })),
     ]),
   ];
-  return {
-    author: input.credentials.author,
-    callerKeys,
-    groupGrants: [...nextGrants],
-    groupKeyRotated: false,
-    groupPolicies,
-    signerPublicKeys: rematSigners,
-    userTargets: targets.map((t) => ({
-      keyFingerprint: t.keyFingerprint,
-      publicKeyBase64: t.publicKeyBase64,
-      userDeviceStateHash: t.userDeviceStateHash,
-      userId: t.userId,
-      userKeyEpoch: t.userKeyEpoch,
-    })),
-  };
 }
 
-async function prepareGroupContainerGrantPayload(
+async function submitGroupContainerGrant(
   input: CommitEngineGroupContainerGrantInput,
-  signer: EnginePolicySigner,
+  scope: EnginePolicyJournalScope,
 ) {
   const orgBundle = await loadEnginePrincipalPolicyBundle({
     client: input.client,
@@ -355,103 +184,33 @@ async function prepareGroupContainerGrantPayload(
   );
   const { adminsBundle, adminsExternalAuthority } =
     await loadAdminsBundleAndAuthority(input, descriptor);
-  const adminsHead = policyHeadFromBundle(adminsBundle);
-  const isAdminsGroup = input.groupId === descriptor.adminGroupId;
-  const externalAuthority: EngineGroupHead | null =
-    isAdminsGroup || adminsHead.principalType !== "group"
-      ? null
-      : { ...adminsHead, principalType: "group" };
-  const nextGrants = [
-    ...input.groupBundle.currentGrants.filter(
-      (g) => g.containerId !== input.containerId,
-    ),
-    { accessLevel: input.accessLevel, containerId: input.containerId },
-  ];
-  const groupPolicy = await buildEngineSetGroupGrantPolicy({
-    current: input.groupBundle,
-    externalAuthority,
-    nextGrants,
-    signer,
-  });
-  const nextGroupHead = await policyHeadFromRequest(groupPolicy);
-  const { adminTargets, targetCache } = await resolveGrantCommitUserTargets(
+  const targets = await resolveGrantCommitUserTargets(input, adminsBundle);
+  await loadRemainingGroupPolicies(
     input,
-    adminsBundle,
+    { adminsExternalAuthority, descriptor, signers: input.signers },
+    [input.groupId, descriptor.adminGroupId],
   );
-  const unwrapSecretKeys = resolveEncryptionSecretKeys(input.runtime.crypto);
-  const organizationPolicy = await buildEngineOrgDirectorySuccessor({
-    adminProjection: adminsBundle.currentProjection,
-    adminTargets,
-    client: input.client,
-    currentOrg: orgBundle,
-    nextDescriptor: replaceDescriptorGroupHead(descriptor, nextGroupHead),
-    signer,
-    unwrapSecretKeys,
-  });
-  const allGroupBundles = await loadAllOrgGroupBundles(input, {
-    adminsBundle,
-    adminsExternalAuthority,
-    descriptor,
-    groupPolicy,
-  });
-  const rematerialize = await buildGrantRematerializeInput(input, {
-    allGroupBundles,
-    nextGrants,
-    targetCache,
-    unwrapSecretKeys,
-  });
-  return { groupPolicy, nextGroupHead, organizationPolicy, rematerialize };
-}
-
-async function dispatchGroupContainerGrantCommit(
-  input: CommitEngineGroupContainerGrantInput,
-  signerContext: PolicyCommitSignerContext,
-  identityTrustDomain: string,
-  payload: Awaited<ReturnType<typeof prepareGroupContainerGrantPayload>>,
-): Promise<boolean> {
   const readModelCursor =
     input.readModel.state?.cursor ?? input.readModel.appliedCursor ?? undefined;
-  const outcome = await runEngineRemoteOrgWorkflow(input.client, {
-    groupId: input.groupId,
-    operation: "addUserToGroup",
-    ...(readModelCursor ? { readModelCursor } : {}),
-    rematerialize: payload.rematerialize,
-    request: {
-      groupPolicy: payload.groupPolicy,
-      organizationPolicy: payload.organizationPolicy,
-    },
-    scope: {
-      ...(signerContext.deviceSigner
-        ? { deviceSigner: signerContext.deviceSigner }
+  return submitEngineGroupCommit(
+    input.client,
+    {
+      accessLevel: input.accessLevel,
+      author: input.credentials.author,
+      ...(input.credentials.callerKeys
+        ? { callerKeys: input.credentials.callerKeys }
         : {}),
-      identityTrustDomain,
-      organizationId: input.organizationId,
-      signingFingerprint: signerContext.signer.signingFingerprint,
-      userId: input.callerUserId,
+      containerId: input.containerId,
+      groupId: input.groupId,
+      operation: "setGrant",
+      organizationStateHash: orgBundle.currentState.stateHash,
+      ...(readModelCursor ? { readModelCursor } : {}),
+      scope,
+      signerPublicKeys: buildGrantCommitSigners(input, targets),
+      userTargets: mapRematUserTargets(targets),
     },
-    signingPublicKeyBase64: bytesToBase64(signerContext.liveSigner.publicKey),
-    signingSecretKeyBase64: bytesToBase64(signerContext.liveSigner.secretKey),
-  });
-  if (readRecordField(outcome, "outcome") !== "committed") {
-    const errMsg = readNonEmptyString(readRecordField(outcome, "error"));
-    throw new Error(errMsg ?? "Container group grant commit failed");
-  }
-  if (input.expectedGroupName) {
-    cacheEngineCustomGroupName(
-      input.client,
-      input.groupId,
-      payload.nextGroupHead.stateHash,
-      input.expectedGroupName,
-    );
-  }
-  if (readRecordField(outcome, "readModelApplied") !== true) {
-    await runEngineRemoteOrgWorkflow(input.client, {
-      operation: "syncReadModel",
-      organizationId: input.organizationId,
-      requesterUserId: input.callerUserId,
-    }).catch(() => undefined);
-  }
-  return true;
+    "Container group grant commit failed",
+  );
 }
 
 export async function commitEngineGroupContainerGrant(
@@ -460,22 +219,34 @@ export async function commitEngineGroupContainerGrant(
   const identityTrustDomain = input.apiBaseUrl
     ? resolveCanonicalApiOrigin(input.apiBaseUrl)
     : null;
-  const signerContext = identityTrustDomain
-    ? await createPolicyCommitSigner(
-        input.runtime,
-        input.callerUserId,
-        input.rootSigningKeyFingerprint,
-      )
-    : null;
-  if (!identityTrustDomain || !signerContext) return false;
-  const payload = await prepareGroupContainerGrantPayload(
-    input,
-    signerContext.signer,
-  );
-  return dispatchGroupContainerGrantCommit(
-    input,
-    signerContext,
+  if (!identityTrustDomain) return false;
+  const scope = buildEnginePolicyJournalScope({
+    artifactSigner: input.runtime.crypto.artifactSigner,
     identityTrustDomain,
-    payload,
+    organizationId: input.organizationId,
+    signingFingerprint: await toFingerprint(
+      base64ToBytes(input.credentials.author.signerPublicKeyBase64),
+    ),
+    userId: input.callerUserId,
+  });
+  const { groupHead, readModelApplied } = await submitGroupContainerGrant(
+    input,
+    scope,
   );
+  if (input.expectedGroupName && groupHead) {
+    cacheEngineCustomGroupName(
+      input.client,
+      input.groupId,
+      groupHead.stateHash,
+      input.expectedGroupName,
+    );
+  }
+  if (!readModelApplied) {
+    await runEngineRemoteOrgWorkflow(input.client, {
+      operation: "syncReadModel",
+      organizationId: input.organizationId,
+      requesterUserId: input.callerUserId,
+    }).catch(() => undefined);
+  }
+  return true;
 }

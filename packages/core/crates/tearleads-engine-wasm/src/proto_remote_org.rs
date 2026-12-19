@@ -22,16 +22,11 @@ use crate::proto_remote_auth_shared::{
 use crate::proto_remote_containers::{
     decode_json_object_str, decode_opt_json_object, decode_req_json_object,
 };
-use crate::proto_remote_org_groups::{
-    decode_add_user_to_group, decode_create_group, decode_opt_non_empty_bytes,
-    decode_remove_user_from_group,
-};
+use crate::proto_remote_org_groups::decode_group_commit;
 use crate::proto_remote_org_shared::{
-    decode_envelopes_proto, decode_journal_submission_proto, decode_leave_members_head_proto,
-    decode_member_target_proto, decode_policy_signers_proto, decode_principal_head_ref_proto,
-    decode_principal_signer_proto, decode_retirement_pin_proto,
+    decode_leave_members_head_proto, decode_policy_signers_proto, decode_principal_head_ref_proto,
+    decode_principal_signer_proto,
 };
-use crate::proto_sync_creds::decode_caller_keys_proto;
 
 /// Decoded `RemoteOrgWorkflowRequest` payload routed by `commands_remote`.
 pub(crate) enum DecodedRemoteOrgWorkflow {
@@ -40,6 +35,19 @@ pub(crate) enum DecodedRemoteOrgWorkflow {
         requester_user_id: String,
     },
     Spec(Box<OrgWorkflowSpec>),
+}
+
+fn decode_opt_non_empty_bytes(
+    raw: Option<&Vec<u8>>,
+    field: &str,
+) -> Result<Option<Vec<u8>>, EngineProtoError> {
+    match raw {
+        None => Ok(None),
+        Some(bytes) if bytes.is_empty() => Err(EngineProtoError::invalid_argument(format!(
+            "optional field '{field}' must not be empty"
+        ))),
+        Some(bytes) => Ok(Some(bytes.clone())),
+    }
 }
 
 fn decode_profile_document_id_update(
@@ -221,25 +229,6 @@ fn decode_import_verified_user(
     })
 }
 
-fn decode_rewrap_envelopes(
-    req: &RemoteOrgWorkflowRequest,
-) -> Result<OrgWorkflowSpec, EngineProtoError> {
-    Ok(OrgWorkflowSpec::RewrapPrincipalMemberEnvelopes {
-        current_member_envelopes: decode_envelopes_proto(&req.current_member_envelopes)?,
-        expected_encapsulation_public_key: require_opt_non_empty(
-            req.expected_encapsulation_public_key.as_deref(),
-            "expectedEncapsulationPublicKey",
-        )?
-        .to_owned(),
-        targets: req
-            .member_targets
-            .iter()
-            .map(decode_member_target_proto)
-            .collect::<Result<Vec<_>, _>>()?,
-        caller_keys: decode_caller_keys_proto(req.caller_keys.as_ref()),
-    })
-}
-
 fn decode_org_and_user_ids(
     req: &RemoteOrgWorkflowRequest,
 ) -> Result<(String, String), EngineProtoError> {
@@ -356,19 +345,12 @@ pub(crate) fn decode_remote_org_workflow_request(
                 })?,
             }
         }
-        RemoteOrgWorkflowOperation::CreateGroup => decode_create_group(req)?,
-        RemoteOrgWorkflowOperation::DeleteGroup => OrgWorkflowSpec::DeleteGroup {
-            journal: decode_journal_submission_proto(req.journal.as_ref())?,
-            request: decode_req_json_object(req.request_json.as_deref(), "request")?,
-        },
-        RemoteOrgWorkflowOperation::AddUserToGroup => decode_add_user_to_group(req)?,
-        RemoteOrgWorkflowOperation::RemoveUserFromGroup => decode_remove_user_from_group(req)?,
-        RemoteOrgWorkflowOperation::RevokeGrant => OrgWorkflowSpec::RevokeGrant {
-            container_id: require_opt_non_empty(req.container_id.as_deref(), "containerId")?
-                .to_owned(),
-            request: decode_req_json_object(req.request_json.as_deref(), "request")?,
-            retirement_pin: decode_retirement_pin_proto(req.retirement_pin.as_ref())?,
-        },
+        RemoteOrgWorkflowOperation::CreateGroup
+        | RemoteOrgWorkflowOperation::DeleteGroup
+        | RemoteOrgWorkflowOperation::AddUserToGroup
+        | RemoteOrgWorkflowOperation::RemoveUserFromGroup
+        | RemoteOrgWorkflowOperation::SetGrant
+        | RemoteOrgWorkflowOperation::RevokeGrant => decode_group_commit(req, op)?,
         RemoteOrgWorkflowOperation::UpdateOrgProfile => OrgWorkflowSpec::UpdateOrgProfile {
             organization_id: org_id()?,
             profile_document_id: decode_profile_document_id_update(req)?,
@@ -389,7 +371,6 @@ pub(crate) fn decode_remote_org_workflow_request(
         }
         RemoteOrgWorkflowOperation::LoadPolicyHistory => decode_load_policy_history(req)?,
         RemoteOrgWorkflowOperation::ImportVerifiedUser => decode_import_verified_user(req)?,
-        RemoteOrgWorkflowOperation::RewrapPrincipalMemberEnvelopes => decode_rewrap_envelopes(req)?,
         RemoteOrgWorkflowOperation::VerifyRosterRecipient => decode_verify_roster_recipient(req)?,
         RemoteOrgWorkflowOperation::FlushPersonalOrgRotation => {
             decode_flush_personal_org_rotation(req)?

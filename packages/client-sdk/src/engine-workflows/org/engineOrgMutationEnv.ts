@@ -1,12 +1,14 @@
 import type {
   EngineOrgReadModelResult,
   EnginePolicyJournalScope,
-  EngineRemoteGroupCommitRematInput,
-  EngineRemoteJournalSubmissionInput,
+  EngineRemoteContainerMutationBaseInput,
 } from "@tearleads/core/engine-wasm";
 import { parseArtifactSigner, toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import type { OrganizationDirectoryAndGroups } from "../../client";
+import type {
+  ContainerContentsStoreRuntime,
+  OrganizationDirectoryAndGroups,
+} from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
@@ -24,7 +26,6 @@ import {
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { hydrateEngineCustomGroupNames } from "./engineGroupNameHydration";
-import type { EnginePolicySigner } from "./engineOrgPolicyBuilders";
 import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
 import { projectEngineDirectoryAndGroups } from "./engineOrgReadModelAdapter";
 import {
@@ -35,7 +36,7 @@ import {
 export interface OrgMutationEnv {
   readonly apiBaseUrl: string;
   readonly callerKeys: NonNullable<
-    EngineRemoteGroupCommitRematInput["callerKeys"]
+    EngineRemoteContainerMutationBaseInput["callerKeys"]
   >;
   readonly client: EngineClient;
   readonly credentials: ExplicitSyncInstallCredentialsPayload;
@@ -45,10 +46,8 @@ export interface OrgMutationEnv {
   readonly readModelCursor: string | undefined;
   readonly rootSigningFingerprint: string;
   readonly rootSigningPublicKeyBase64: string | null;
-  readonly signer: EnginePolicySigner;
   readonly targetCache: Map<string, EngineResolvedUserTarget>;
   readonly tearleads: Tearleads;
-  readonly unwrapSecretKeys: ReadonlyArray<Uint8Array>;
   readonly userId: string;
 }
 
@@ -82,30 +81,26 @@ async function loadOrSyncOrgReadModel(
   return readModelRes.readModel;
 }
 
-function resolveMutationDeviceSigner(
-  artifactSigner: ReturnType<
-    Tearleads["runtime"]["input"]
-  >["crypto"]["artifactSigner"],
-): {
-  readonly deviceId: string;
-  readonly journalDeviceSigner: {
-    readonly deviceId: string;
-    readonly fingerprint: string;
-  } | null;
-} {
+/** Names the signer of a policy commit, and the device that holds its key. */
+export function buildEnginePolicyJournalScope(input: {
+  readonly artifactSigner: ContainerContentsStoreRuntime["crypto"]["artifactSigner"];
+  readonly identityTrustDomain: string;
+  readonly organizationId: string;
+  readonly signingFingerprint: string;
+  readonly userId: string;
+}): EnginePolicyJournalScope {
+  const { artifactSigner, ...scope } = input;
   const parsed = artifactSigner
     ? parseArtifactSigner(artifactSigner.deviceName)
     : null;
-  if (artifactSigner && parsed?.kind === "device") {
-    return {
-      deviceId: artifactSigner.deviceName,
-      journalDeviceSigner: {
-        deviceId: parsed.deviceId,
-        fingerprint: artifactSigner.fingerprint,
-      },
-    };
-  }
-  return { deviceId: "root", journalDeviceSigner: null };
+  if (!artifactSigner || parsed?.kind !== "device") return scope;
+  return {
+    ...scope,
+    deviceSigner: {
+      deviceId: parsed.deviceId,
+      fingerprint: artifactSigner.fingerprint,
+    },
+  };
 }
 
 export async function prepareOrgMutationEnv(
@@ -135,17 +130,12 @@ export async function prepareOrgMutationEnv(
     throw new Error("Organization signing context is unavailable");
   }
   await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
-  const unwrapSecretKeys = resolveEncryptionSecretKeys(runtime.crypto);
   const credentials = await buildSyncCredentialsPayload({
-    encryptionKeys: unwrapSecretKeys,
+    encryptionKeys: resolveEncryptionSecretKeys(runtime.crypto),
     organizationId,
     signer: liveSigner,
     userId,
   });
-  const signerFingerprint = await toFingerprint(liveSigner.publicKey);
-  const { deviceId, journalDeviceSigner } = resolveMutationDeviceSigner(
-    runtime.crypto.artifactSigner,
-  );
   const readModel = await loadOrSyncOrgReadModel(
     client,
     organizationId,
@@ -159,13 +149,13 @@ export async function prepareOrgMutationEnv(
     callerKeys: credentials.callerKeys ?? {},
     client,
     credentials,
-    journalScope: {
-      ...(journalDeviceSigner ? { deviceSigner: journalDeviceSigner } : {}),
+    journalScope: buildEnginePolicyJournalScope({
+      artifactSigner: runtime.crypto.artifactSigner,
       identityTrustDomain,
       organizationId,
-      signingFingerprint: signerFingerprint,
+      signingFingerprint: await toFingerprint(liveSigner.publicKey),
       userId,
-    },
+    }),
     organizationId,
     readModel,
     readModelCursor,
@@ -173,16 +163,8 @@ export async function prepareOrgMutationEnv(
     rootSigningPublicKeyBase64: runtime.crypto.signingKeyPair
       ? bytesToBase64(runtime.crypto.signingKeyPair.signingPublicKey)
       : null,
-    signer: {
-      deviceId,
-      signingFingerprint: signerFingerprint,
-      signingPrivateKey: liveSigner.secretKey,
-      signingPublicKey: liveSigner.publicKey,
-      userId,
-    },
     targetCache: new Map(),
     tearleads,
-    unwrapSecretKeys,
     userId,
   };
 }
@@ -218,32 +200,6 @@ export async function resolveTargetsForUsers(
     out.push(resolved);
   }
   return out;
-}
-
-export function resolveCachedTargets(
-  env: OrgMutationEnv,
-  ids: ReadonlyArray<string>,
-): EngineResolvedUserTarget[] {
-  return ids.map((id) => {
-    const target = env.targetCache.get(id);
-    if (!target) {
-      throw new Error(`Missing target for ${id}`);
-    }
-    return target;
-  });
-}
-
-export function buildOrgJournalSubmissionBase(
-  env: OrgMutationEnv,
-  groupId: string,
-): EngineRemoteJournalSubmissionInput {
-  return {
-    groupId,
-    ...(env.readModelCursor ? { readModelCursor: env.readModelCursor } : {}),
-    scope: env.journalScope,
-    signingPublicKeyBase64: bytesToBase64(env.signer.signingPublicKey),
-    signingSecretKeyBase64: bytesToBase64(env.signer.signingPrivateKey),
-  };
 }
 
 export function assertJournalCommitted(

@@ -70,7 +70,7 @@ function encodeBase64BytesMap(
   return out;
 }
 
-export function encodeCallerUnwrapKeys(
+function encodeCallerUnwrapKeys(
   callerKeys: EngineWasmSyncCredentialsInput["callerKeys"],
   secrets: Uint8Array[],
 ) {
@@ -180,7 +180,7 @@ function encodeUserTargets(
   }));
 }
 
-export function encodeGroupPolicy(
+function encodeGroupPolicy(
   g: NonNullable<EngineWasmSyncCredentialsInput["groupPolicies"]>[number],
 ) {
   return {
