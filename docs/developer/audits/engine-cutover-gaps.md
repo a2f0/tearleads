@@ -196,15 +196,12 @@ In the run, the device showed the old text after the restart. Opening the note
 and Retry sent no read. A forced read fetched the new text. Without the restart
 the edit arrived by itself.
 
-The table for such reads exists (`document_listing_revalidations`) and the
-check above looks in it, but `request_document_listing_revalidations`
-([`document_discovery_heads.rs:174`](../../../packages/core/crates/tearleads-client/src/repos/document_discovery_heads.rs))
-has no caller outside tests. A user sees an old version, with nothing to say so,
-until the document changes again. A dishonest server gains nothing: it can
-withhold an edit anyway.
+The check above also looks in a table for such reads, but nothing wrote to it.
+The user saw an old version, with nothing to say so, until the document changed
+again.
 
-**Fix:** write the owed read in the transaction that saves the listing's
-position, and clear it when the read lands.
+**Fixed** since, by [#4129](https://github.com/a2f0/tearleads/pull/4129): the
+transaction that saves the listing's position also writes down the owed read.
 
 ### 5. No catch-up while the live connection is down
 

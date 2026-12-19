@@ -20,6 +20,9 @@ The words used below:
 
 Before deleting one, change the documents that name it. See
 [Documents that name these functions](#documents-that-name-these-functions).
+Move or remove its tests as well. Some are in other crates: the live API tests in
+`tearleads-host` call `fetch_and_verify_purge_proof` and `sync_principal`, and
+those in `tearleads-cli` call `list_user_devices`.
 
 ## Lost
 
