@@ -22,6 +22,7 @@ import {
   resolveMutationActor,
   resolveRootPublicKeys,
 } from "./engineDeviceIdentityHelpers";
+import { reportUnfinishedRemoval } from "./engineKeyRotationRetries";
 
 export type { EngineTwoFactorSetupResult } from "./engineTwoFactorWorkflow";
 export {
@@ -222,6 +223,7 @@ export async function flushEnginePersonalOrgRotation(
     readonly apiBaseUrl?: string | undefined;
     readonly includeAllMembers?: boolean | undefined;
     readonly organizationId?: string | null | undefined;
+    readonly signal?: AbortSignal | undefined;
     readonly userId?: string | null | undefined;
   },
 ): Promise<boolean> {
@@ -238,15 +240,21 @@ export async function flushEnginePersonalOrgRotation(
     options?.apiBaseUrl,
     userId,
   );
-  const data = await runEngineRemoteOrgWorkflow(client, {
-    actor,
-    ...(options?.includeAllMembers === true ? { includeAllMembers: true } : {}),
-    operation: "flushPersonalOrgRotation",
-    organizationId,
-    rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
-    rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
-    userId,
-  });
+  const data = await runEngineRemoteOrgWorkflow(
+    client,
+    {
+      actor,
+      ...(options?.includeAllMembers === true
+        ? { includeAllMembers: true }
+        : {}),
+      operation: "flushPersonalOrgRotation",
+      organizationId,
+      rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
+      rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
+      userId,
+    },
+    { signal: options?.signal },
+  );
   return readNonEmptyString(readRecordField(data, "status")) === "rotated";
 }
 
@@ -284,6 +292,7 @@ export async function removeEngineDevice(
       tearleads,
       { apiBaseUrl },
     ).catch(() => false);
+    if (!personalOrgRotated) reportUnfinishedRemoval(client);
     return { ...outcome, personalOrgRotated };
   }
   return outcome;
