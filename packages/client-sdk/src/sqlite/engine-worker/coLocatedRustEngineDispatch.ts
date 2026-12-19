@@ -134,13 +134,11 @@ export function adaptCoLocatedSqliteDatabase(
     );
   }
   const readChanges = db.changes.bind(db);
+  const execInto = db.execInto?.bind(db);
   return {
-    exec(sql, options) {
-      return db.exec(sql, options);
-    },
-    changes(total) {
-      return readChanges(total);
-    },
+    changes: (total) => readChanges(total),
+    exec: (sql, options) => db.exec(sql, options),
+    ...(execInto !== undefined ? { execInto } : {}),
   };
 }
 

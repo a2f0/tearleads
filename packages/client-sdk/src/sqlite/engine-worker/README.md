@@ -41,8 +41,9 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   store/factory, `deleteBlobs` (or a clearable static store), and
   `runtimePeerSeed`. `deleteBlobs(scopeKey, persistence)` also runs for explicit
   `delete({ options })` targets (after any active database and blob handles close).
-- [`coLocatedSqliteWasmBackend.ts`](coLocatedSqliteWasmBackend.ts) &
-  [`sqliteStatementCache.ts`](sqliteStatementCache.ts): the production
+- [`coLocatedSqliteWasmBackend.ts`](coLocatedSqliteWasmBackend.ts),
+  [`sqliteStatementCache.ts`](sqliteStatementCache.ts), &
+  [`sqliteRowStream.ts`](sqliteRowStream.ts): the production
   `sqlite3.wasm` backend. Single data statements (`SELECT`, `INSERT`,
   `UPDATE`, `DELETE`, `REPLACE`, `WITH`) run on a bounded
   least-recently-used cache of 64 prepared statements; each is reset with its
@@ -50,6 +51,9 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   control runs uncached, and anything else (DDL, `PRAGMA`, `ROLLBACK`, several
   statements) first finalizes the whole cache, as does closing or deleting
   the database.
+  A cached statement's rows go to the engine as they are stepped
+  (`execInto`): each cell is read where SQLite holds it and written straight
+  into the `host_sql_exec` response frame, without an `oo1` row array.
 - [`opfsSahPoolBlobFrame.ts`](opfsSahPoolBlobFrame.ts),
   [`opfsSahPoolBlobPack.ts`](opfsSahPoolBlobPack.ts), &
   [`opfsSahPoolBlobStore.ts`](opfsSahPoolBlobStore.ts): synchronous, crash-safe

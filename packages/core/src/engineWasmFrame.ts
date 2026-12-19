@@ -44,6 +44,8 @@ const MAX_U32 = 0xffff_ffff;
 const MIN_I64 = -(2n ** 63n);
 const MAX_I64 = 2n ** 63n - 1n;
 const MAX_U64 = 2n ** 64n - 1n;
+/** The longest text {@link FrameWriter.asciiText} copies byte by byte. */
+const MAX_ASCII_COPY = 256;
 
 /** A view of exactly `bytes`, never of the buffer around it. */
 function viewOf(bytes: Uint8Array): DataView {
@@ -220,6 +222,77 @@ export class FrameWriter {
     );
     this.view.setUint32(prefix, written, true);
     this.length = prefix + 4 + written;
+  }
+
+  /**
+   * Appends `length` bytes of `memory` at `offset` as one `u32`-length-prefixed
+   * string, after the text tag when it is a `cell`, if they are few and all
+   * ASCII: then they are the UTF-8 of the string they decode to and need no
+   * decoding. Otherwise it appends nothing and returns `false`.
+   */
+  asciiText(
+    cell: boolean,
+    memory: Uint8Array,
+    offset: number,
+    length: number,
+  ): boolean {
+    if (
+      length > MAX_ASCII_COPY ||
+      offset < 0 ||
+      offset + length > memory.byteLength
+    ) {
+      return false;
+    }
+    const head = cell ? 5 : 4;
+    const at = this.reserve(head + length);
+    const buffer = this.buffer;
+    const start = at + head;
+    let seen = 0;
+    for (let i = 0; i < length; i += 1) {
+      const byte = memory[offset + i] ?? 0;
+      seen |= byte;
+      buffer[start + i] = byte;
+    }
+    if (seen > 0x7f) {
+      buffer.fill(0, at, start + length);
+      this.length = at;
+      return false;
+    }
+    if (cell) {
+      buffer[at] = SQL_TAG.text;
+    }
+    this.view.setUint32(start - 4, length, true);
+    return true;
+  }
+
+  /** Appends a `u32` to fill in later with {@link setU32}; returns where. */
+  reserveU32(): number {
+    const at = this.reserve(4);
+    this.view.setUint32(at, 0, true);
+    return at;
+  }
+
+  /** Fills in a `u32` reserved by {@link reserveU32}. */
+  setU32(at: number, value: number): void {
+    if (!Number.isInteger(value) || value < 0 || value > MAX_U32) {
+      throw new Error("frame field exceeds u32 length");
+    }
+    this.view.setUint32(at, value, true);
+  }
+
+  /** Appends a `u64` to fill in later with {@link setU64}; returns where. */
+  reserveU64(): number {
+    const at = this.reserve(8);
+    this.view.setBigUint64(at, 0n, true);
+    return at;
+  }
+
+  /** Fills in a `u64` reserved by {@link reserveU64}. */
+  setU64(at: number, value: bigint): void {
+    if (value < 0n || value > MAX_U64) {
+      throw new Error(`count ${value} does not fit in 64 bits`);
+    }
+    this.view.setBigUint64(at, value, true);
   }
 
   /**

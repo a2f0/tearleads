@@ -6,6 +6,11 @@ import {
   SQL_STATUS,
   SQL_TAG,
 } from "./engineWasmFrame";
+import {
+  type EngineWasmSqlResultSink,
+  SqlResultFrameSink,
+  writeNumberCell,
+} from "./engineWasmSqlResult";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -34,6 +39,16 @@ export interface EngineWasmSqliteDatabase {
     },
   ): unknown;
   changes(total?: boolean): number;
+  /**
+   * Optional: runs `sql` once and hands its result to `sink` as SQLite steps
+   * it, instead of collecting rows for {@link exec}. Returns `false`, having
+   * run nothing and left `sink` alone, for SQL it only runs through `exec`.
+   */
+  execInto?(
+    sql: string,
+    bind: ReadonlyArray<EngineWasmBindScalar>,
+    sink: EngineWasmSqlResultSink,
+  ): boolean;
 }
 
 /**
@@ -126,32 +141,6 @@ function decodeSqlRequest(requestBytes: Uint8Array): {
   }
 }
 
-function writeNumberCell(writer: FrameWriter, raw: number): void {
-  if (!Number.isFinite(raw)) {
-    throw new Error(
-      `Non-finite SQLite number in engine-wasm bridge: ${String(raw)}`,
-    );
-  }
-  // `oo1.DB.exec()` surfaces both SQLite INTEGER and whole-number REAL cells
-  // as JS `number`; normalizing safe integers to the integer tag matches
-  // Tearleads' 76-table schema (which has zero REAL/FLOAT/NUMERIC columns)
-  // and `.tbu` JSON semantics. Ad-hoc floating-point expressions (e.g.
-  // AVG/julianday) returning whole numbers also normalize to integers and
-  // are unsupported here.
-  if (Number.isInteger(raw)) {
-    if (!Number.isSafeInteger(raw)) {
-      throw new Error(
-        `Unsafe integer number in engine-wasm bridge (${String(raw)}); enable BigInt mode on the SQLite adapter`,
-      );
-    }
-    writer.u8(SQL_TAG.integer);
-    writer.i64(BigInt(raw));
-  } else {
-    writer.u8(SQL_TAG.real);
-    writer.f64(raw);
-  }
-}
-
 function writeCell(writer: FrameWriter, raw: unknown): void {
   if (raw === null || raw === undefined) {
     writer.u8(SQL_TAG.null);
@@ -232,6 +221,32 @@ function writeSqlResult(
 }
 
 /**
+ * Runs `sql` through `db.execInto`, when `db` has it and takes this SQL, and
+ * returns the response frame its rows were written into as they were stepped.
+ */
+function executeIntoSqlFrame(
+  db: EngineWasmSqliteDatabase,
+  sql: string,
+  bindings: ReadonlyArray<EngineWasmBindScalar>,
+): Uint8Array | null {
+  if (db.execInto === undefined) {
+    return null;
+  }
+  let taken = false;
+  const frame = FrameWriter.build(1024, (writer) => {
+    const sink = new SqlResultFrameSink(writer);
+    const before = db.changes(true);
+    taken = db.execInto?.(sql, bindings, sink) === true;
+    if (taken) {
+      sink.finish(Math.max(0, db.changes(true) - before));
+    } else if (sink.started) {
+      throw new Error("host SQL adapter declined a statement it had begun");
+    }
+  });
+  return taken ? frame : null;
+}
+
+/**
  * Executes one Rust `host_sql_exec` request frame synchronously on `db` and
  * returns the response frame. Blob bindings alias `requestBytes`, which the
  * caller wipes once the frame is delivered.
@@ -242,6 +257,10 @@ export function executeHostSqlFrame(
 ): Uint8Array {
   try {
     const { bindings, sql } = decodeSqlRequest(requestBytes);
+    const streamed = executeIntoSqlFrame(db, sql, bindings);
+    if (streamed !== null) {
+      return streamed;
+    }
     const columnNames: string[] = [];
     const resultRows: unknown[][] = [];
     const beforeTotal =
