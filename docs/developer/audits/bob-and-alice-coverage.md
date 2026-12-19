@@ -234,12 +234,13 @@ simulator take over device behavior from rows that now have another verdict.
 
 ## Leads for speeding up scenarios
 
-These come from reading the harness. None is measured, so profile before
-changing anything. #4060 records that about four fifths of a scenario is spent
-outside the engine host.
+These come from reading the harness. Except where an item says so, none is
+measured, so profile before changing anything. #4060 records that about four
+fifths of a scenario is spent outside the engine host.
 
-- **One API per file.** Bun isolates each file, and each boots its own server
-  and migrates its own PGlite database.
+- **One API per file (done).** Each file used to boot its own server, database,
+  and modules. Each of the four workers now keeps one set for all its files; see
+  [the measurements](test-optimization.md).
 - **Registration.** `Device.register` generates ML-KEM and ML-DSA keys,
   bootstraps, registers, and signs in. Most scenarios do this for two to six
   users, and every new device migrates a new client database.

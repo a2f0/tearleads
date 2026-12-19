@@ -8,7 +8,11 @@ can only do and observe what a deployed client could.
 
 - [`src/harness/apiServer.ts`](src/harness/apiServer.ts) boots one in-process
   API per test process from `@tearleads/api/test-runtime`, including the
-  `/events` realtime WebSocket gateway.
+  `/events` realtime WebSocket gateway. The suite runs in four workers with
+  `--no-isolate`, so the files a worker runs share its API, database, and
+  modules. A scenario registers its own users, asserts nothing about totals
+  across the server, and puts back any process-wide state it changes, such as
+  the clock.
 - [`src/harness/device.ts`](src/harness/device.ts) is one installed client: its
   own SQLite database, blob store, persistent keyring history key, and a full
   `Tearleads` runtime over the Rust engine. `Device.login` is a fresh install

@@ -168,9 +168,12 @@ Some of that cost is deliberate:
   CI time ([#3174](https://github.com/a2f0/tearleads/pull/3174)). API shards keep
   two workers: with `--parallel=4`, four PGlite workers on one 4-vCPU runner
   pushed a test that takes 3.3 s of its 5 s budget on main past the limit. The
-  bob-and-alice scenarios run in four isolated workers (each boots its own
-  in-process API): 35 tests took 167 s locally, where the serial CI run of 34
-  took 850 s. A new shard layout regroups files inside `--no-isolate` workers,
+  bob-and-alice scenarios run in four workers: 35 tests took 167 s locally,
+  where the serial CI run of 34 took 850 s. Each file used to boot its own
+  in-process API; with `--no-isolate` a worker keeps one for all its files. That
+  cut the CPU time of the two CI shards from 935 s to 678 s, and their wall time
+  from 210 s to 174 s, run back to back on a busy shared host with the same 147
+  tests. A new shard layout regroups files inside `--no-isolate` workers,
   so it can expose a test that leaks module state (see the mouse-release fix in
   [`MiniAppControls.test.tsx`](../../../packages/app/src/components/mini-app/controls/MiniAppControls.test.tsx)).
 - **Keep worker-safe preload hooks.** In a `--parallel` run Bun calls a
