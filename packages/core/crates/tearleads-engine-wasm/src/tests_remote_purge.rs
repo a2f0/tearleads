@@ -59,12 +59,12 @@ pub(crate) struct PurgeMock<'a> {
     pub(crate) others: &'a Value,
     pub(crate) child_ctr_batch: &'a Value,
     pub(crate) trash_ctr_batch: &'a Value,
+    pub(crate) keep_ctr_batch: &'a Value,
     pub(crate) fail_delete_contains: Option<&'a str>,
     pub(crate) gone_delete_contains: Option<&'a str>,
     /// Answers unlinks and deletions with this id in the address with 403.
     pub(crate) forbidden_contains: Option<&'a str>,
-    /// What the user does on this device while the server purges or deletes at the
-    /// given address.
+    /// What the user does on this device while the server answers at this address.
     pub(crate) meanwhile: Option<&'a Meanwhile<'a>>,
 }
 
@@ -89,6 +89,9 @@ pub(crate) fn drive_purge_tape(
         let Some((req_id, method, url, _)) = find_http_effect(&cur) else {
             break;
         };
+        if let Some(edit) = mock.meanwhile {
+            edit(host, state, &url);
+        }
         if method == "POST" && url.contains("/documents/writer-projections/query") {
             let body = decode_send_http_body(&cur);
             let proj = if let Some((_, other)) = other_in(mock, &body.to_string()) {
@@ -100,8 +103,10 @@ pub(crate) fn drive_purge_tape(
             };
             cur = deliver_http_json(host, state, req_id, 200, proj);
         } else if method == "POST" && url.contains("/containers/writer-projections/query") {
-            let of_trash = decode_send_http_body(&cur).to_string().contains(TRASH);
-            let batch = if of_trash {
+            let asked = decode_send_http_body(&cur).to_string();
+            let batch = if asked.contains(KEEP) {
+                mock.keep_ctr_batch
+            } else if asked.contains(TRASH) {
                 mutating_order.push("READ:trash".to_owned());
                 mock.trash_ctr_batch
             } else {
@@ -117,9 +122,6 @@ pub(crate) fn drive_purge_tape(
             cur = deliver_http_json(host, state, req_id, status, &json!({ "ok": !refused }));
         } else if method == "POST" && url.contains("/purge") {
             mutating_order.push(format!("PURGE:{url}"));
-            if let Some(edit) = mock.meanwhile {
-                edit(host, state, &url);
-            }
             let req_body = decode_send_http_body(&cur);
             let (document_id, proj) =
                 other_in(mock, &url).unwrap_or((mock.doc_only, mock.only_proj));
@@ -157,9 +159,6 @@ pub(crate) fn drive_purge_tape(
             };
         } else if method == "DELETE" && url.contains("/containers/") {
             mutating_order.push(format!("DELETE:{url}"));
-            if let Some(edit) = mock.meanwhile {
-                edit(host, state, &url);
-            }
             let (st, resp) = if mock.fail_delete_contains.is_some_and(|s| url.contains(s)) {
                 (500, json!({ "error": "crash" }))
             } else if mock.forbidden_contains.is_some_and(|s| url.contains(s)) {
@@ -250,7 +249,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         ORG_ID,
         [ROOT_ID, trash_id, parent_f, child_f, keep_f],
         (doc_shared, doc_only, &[]),
-        Some(&derive_organization_trash_system_slot(ORG_ID)),
+        (Some(&derive_organization_trash_system_slot(ORG_ID)), false),
         &actor,
     );
     let proof = RefCell::new(None);
@@ -275,6 +274,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
             others: &Value::Null,
             child_ctr_batch: &projs.child_ctr_batch,
             trash_ctr_batch: &projs.trash_ctr_batch,
+            keep_ctr_batch: &projs.keep_ctr_batch,
             fail_delete_contains: Some(parent_f),
             gone_delete_contains: None,
             forbidden_contains: None,
@@ -308,6 +308,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         others: &Value::Null,
         child_ctr_batch: &projs.child_ctr_batch,
         trash_ctr_batch: &projs.trash_ctr_batch,
+        keep_ctr_batch: &projs.keep_ctr_batch,
         fail_delete_contains: None,
         gone_delete_contains: Some(child_f),
         forbidden_contains: None,

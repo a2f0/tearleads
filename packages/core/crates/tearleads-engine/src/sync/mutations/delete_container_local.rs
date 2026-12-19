@@ -18,6 +18,7 @@ use crate::seed::deterministic::derive_organization_trash_system_slot;
 
 use super::super::SyncError;
 use super::super::purge_placement::ExpectedPurgePlacement;
+use super::super::purge_run::PurgeRun;
 use super::super::purge_selection::PurgeSelection;
 
 /// Result of deleting a single container.
@@ -246,7 +247,7 @@ pub fn ensure_container_locally_empty<S: StoragePort + ?Sized>(
 }
 
 /// Names what `container_id` still holds on this device, if anything.
-pub(super) fn local_container_content<S: StoragePort + ?Sized>(
+fn local_container_content<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Option<&'static str>, SyncError> {
@@ -257,6 +258,18 @@ pub(super) fn local_container_content<S: StoragePort + ?Sized>(
     let scope = tearleads_core::canonical::collect_btree_set([container_id.to_owned()]);
     let docs = collect_documents_in_containers(storage, &scope)?;
     Ok((!docs.is_empty()).then_some("documents"))
+}
+
+/// Whether `folder` can go once `requests` requests were sent: this device shows
+/// it in its place, and with nothing in it.
+pub(super) fn is_deletable_folder<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    run: &PurgeRun,
+    requests: usize,
+    folder: &str,
+) -> Result<bool, SyncError> {
+    let place = run.place_at(storage, requests)?;
+    Ok(place.folders().contains(folder) && local_container_content(storage, folder)?.is_none())
 }
 
 /// Deletes a single local-only container (refusing if synced, root, or non-empty).

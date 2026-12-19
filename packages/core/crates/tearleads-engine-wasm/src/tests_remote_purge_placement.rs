@@ -58,7 +58,7 @@ pub(crate) fn signed_with(
     let path = [ROOT_ID, signed_trash, PARENT, CHILD, KEEP];
     let signed_slot = has_slot.then_some(slot.as_str());
     let documents = (SHARED, ONLY, others);
-    build_trash_purge_projections(host, ORG_ID, path, documents, signed_slot, actor)
+    build_trash_purge_projections(host, ORG_ID, path, documents, (signed_slot, false), actor)
 }
 
 fn empty_trash(
@@ -96,6 +96,7 @@ pub(crate) fn serving<'a>(
         others: &projs.others,
         child_ctr_batch: &projs.child_ctr_batch,
         trash_ctr_batch: &projs.trash_ctr_batch,
+        keep_ctr_batch: &projs.keep_ctr_batch,
         fail_delete_contains: None,
         gone_delete_contains: None,
         forbidden_contains: None,
@@ -390,15 +391,16 @@ fn a_folder_keeps_its_documents_where_this_and_another_device_moved_it_meanwhile
 
 #[test]
 fn a_folder_that_only_this_device_moved_meanwhile_keeps_its_documents() {
-    let input = json!({ "containerId": PARENT });
-    // The move is not sent, so the server still has the folder in the Trash.
-    let (data, ops) =
-        purge_with_a_move_meanwhile(("purgeContainer", &input), SIGNED_TRASH, |host, state| {
+    for (selected, kept) in [(PARENT, json!([CHILD, PARENT])), (CHILD, json!([CHILD]))] {
+        let input = json!({ "containerId": selected });
+        let command = ("purgeContainer", &input);
+        let (data, ops) = purge_with_a_move_meanwhile(command, SIGNED_TRASH, |host, state| {
             upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
         });
-    assert_eq!(ops, Vec::<String>::new());
-    assert_eq!(data["purgedDocumentCount"], 0);
-    assert_eq!(data["keptContainerIds"], json!([CHILD, PARENT]));
+        assert_eq!(ops, Vec::<String>::new());
+        assert_eq!(data["purgedDocumentCount"], 0);
+        assert_eq!(data["keptContainerIds"], kept);
+    }
 }
 
 #[test]

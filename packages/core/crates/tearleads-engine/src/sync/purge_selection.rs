@@ -46,13 +46,17 @@ impl PurgeSelection {
     }
 
     /// The same deletion with only these items left, or `None` without any.
-    pub(super) fn left_with(&self, documents: Vec<String>, folders: Vec<String>) -> Option<Self> {
+    pub(super) fn left_with(
+        &self,
+        documents: Vec<String>,
+        folders: Vec<String>,
+    ) -> Option<Box<Self>> {
         let rest = Self {
             documents,
             folders,
             ..self.clone()
         };
-        (rest.remaining_count() > 0).then_some(rest)
+        (rest.remaining_count() > 0).then(|| Box::new(rest))
     }
 
     /// Text for the caller to hand back unchanged to [`Self::resume`].
@@ -88,17 +92,30 @@ impl PurgeSelection {
             Some(Value::String(id)) => Ok(Some(id.clone())),
             _ => Err(invalid()),
         };
+        let parent_id = optional_id("parentId")?;
+        let trash_id = optional_id("trashId")?;
+        let folders = ids("folders")?;
+        // What a selection of this kind always has: only a Trash is emptied, it
+        // stays itself, and a folder without a parent is never deleted.
+        let is_whole = if keep_root {
+            trash_id.as_deref() == Some(root_id) && !folders.iter().any(|id| id == root_id)
+        } else {
+            parent_id.is_some()
+        };
+        if !is_whole {
+            return Err(invalid());
+        }
         Ok(Self {
             root_id: root_id.to_owned(),
             keep_root,
             expected: ExpectedPurgePlacement::resumed(
                 root_id.to_owned(),
-                optional_id("parentId")?,
-                optional_id("trashId")?,
+                parent_id,
+                trash_id,
                 tearleads_core::canonical::collect_btree_set(ids("scope")?),
             ),
             documents: ids("documents")?,
-            folders: ids("folders")?,
+            folders,
         })
     }
 }

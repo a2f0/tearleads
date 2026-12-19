@@ -3,17 +3,24 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use serde_json::{Value, json};
+use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
+use tearleads_engine::sync::mutations::purge_local_document_rows;
 
+use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
+use crate::tests_live_sync::ORG_ID;
 use crate::tests_mutations::ROOT_ID;
-use crate::tests_remote_purge::{CHILD, Meanwhile, PARENT, SHARED, TRASH};
-use crate::tests_remote_purge_continuation::{LargeTrash, doomed_id, move_home, save_in};
-use crate::tests_remote_purge_placement::HOME;
+use crate::tests_remote_purge::{CHILD, KEEP, Meanwhile, ONLY, PARENT, PurgeMock, SHARED, TRASH};
+use crate::tests_remote_purge_continuation::{LargeTrash, doomed_id, kept_id, move_home, save_in};
+use crate::tests_remote_purge_fixtures::build_trash_purge_projections;
+use crate::tests_remote_purge_placement::{
+    HOME, engine_with_trash_tree, failing, run_purge, serving, shown_folder,
+};
 
 #[test]
 fn a_refused_unlink_or_folder_deletion_does_not_stop_the_rest() {
@@ -51,21 +58,18 @@ fn an_unsent_document_in_a_folder_out_of_reach_is_kept_and_the_rest_goes() {
     assert!(trash.is_shown("c-unsent") && !trash.is_shown("b-doomed-000"));
 }
 
+fn add_home(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    upsert_synced_ctr(host, state, HOME, Some(ROOT_ID), "Home", None);
+}
+
 /// Puts `HOME` outside the Trash, and empties the Trash while the user does
-/// `edit` as the server gets the first request for a change below `path`.
+/// `edit` as the server gets the first request at `path`.
 fn run_with_an_edit(
     trash: &mut LargeTrash,
     path: &str,
     edit: impl Fn(&NativeCallbackHost, &mut WasmEngineState),
 ) -> (Value, Vec<String>) {
-    upsert_synced_ctr(
-        &trash.host,
-        &mut trash.state,
-        HOME,
-        Some(ROOT_ID),
-        "Home",
-        None,
-    );
+    add_home(&trash.host, &mut trash.state);
     let first = Cell::new(true);
     let once: &Meanwhile<'_> = &|host, state, url| {
         if url.contains(path) && first.replace(false) {
@@ -78,7 +82,7 @@ fn run_with_an_edit(
 #[test]
 fn what_this_device_takes_out_during_a_run_is_kept_and_the_run_goes_on() {
     let mut trash = LargeTrash::with(0, 3);
-    let (data, ops) = run_with_an_edit(&mut trash, "/documents/", |host, state| {
+    let (data, ops) = run_with_an_edit(&mut trash, "/purge", |host, state| {
         // Too late for the first, which the server is deleting, and not for the next.
         move_home(host, state, "b-doomed-000");
         move_home(host, state, "b-doomed-001");
@@ -94,7 +98,7 @@ fn what_this_device_takes_out_during_a_run_is_kept_and_the_run_goes_on() {
 fn a_folder_that_this_device_restores_during_a_run_keeps_what_is_left_in_it() {
     let mut trash = LargeTrash::with(0, 3);
     trash.shared_is_linked = true;
-    let (data, ops) = run_with_an_edit(&mut trash, "/documents/", |host, state| {
+    let (data, ops) = run_with_an_edit(&mut trash, "/purge", |host, state| {
         upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
     });
     assert_eq!(ops.len(), 1, "{ops:?}");
@@ -108,13 +112,94 @@ fn a_folder_that_this_device_restores_during_a_run_keeps_what_is_left_in_it() {
 #[test]
 fn a_folder_restored_while_another_is_deleted_is_kept() {
     let mut trash = LargeTrash::with(0, 0);
-    let (data, _) = run_with_an_edit(&mut trash, "/containers/", |host, state| {
-        // Too late for the first, which the server is deleting.
-        for folder in [CHILD, PARENT] {
-            upsert_synced_ctr(host, state, folder, Some(HOME), "Restored", None);
-        }
-    });
+    let (data, _) = run_with_an_edit(
+        &mut trash,
+        &format!("/containers/{CHILD}"),
+        |host, state| {
+            // Too late for the first, which the server is deleting.
+            for folder in [CHILD, PARENT] {
+                upsert_synced_ctr(host, state, folder, Some(HOME), "Restored", None);
+            }
+        },
+    );
     assert_eq!(data["deletedContainerIds"], json!([CHILD]));
     assert_eq!(data["keptContainerIds"], json!([PARENT]));
     assert!(trash.has_folder(PARENT) && !trash.has_folder(CHILD));
+}
+
+#[test]
+fn what_this_device_takes_out_while_its_folder_is_checked_is_kept() {
+    const FOLDER_READ: &str = "/containers/writer-projections/query";
+    let mut trash = LargeTrash::with(0, 0);
+    save_in(&trash.host, &mut trash.state, CHILD, "c-unsent", None);
+    let (data, _) = run_with_an_edit(&mut trash, FOLDER_READ, |host, state| {
+        move_home(host, state, "c-unsent");
+    });
+    assert_eq!(data["keptDocumentCount"], 1);
+    assert!(trash.is_shown("c-unsent") && !trash.is_shown("l-only"));
+
+    // Only its local rows would go if it has just been sent.
+    let mut trash = LargeTrash::with(0, 0);
+    save_in(&trash.host, &mut trash.state, CHILD, "c-unsent", None);
+    let (data, _) = run_with_an_edit(&mut trash, FOLDER_READ, |host, state| {
+        purge_local_document_rows(&mut HostStoragePort::new(host), "c-unsent").unwrap();
+        save_in(host, state, CHILD, "c-unsent", Some(&doomed_id(0)));
+    });
+    assert_eq!(data["keptDocumentCount"], 1);
+    assert!(trash.is_shown("c-unsent"));
+
+    // Only folders are left, and one read tells whether they are still in the Trash.
+    let mut trash = LargeTrash::with(0, 0);
+    add_home(&trash.host, &mut trash.state);
+    for local_id in ["l-only", "l-shared"] {
+        move_home(&trash.host, &mut trash.state, local_id);
+    }
+    let (data, _) = run_with_an_edit(&mut trash, FOLDER_READ, |host, state| {
+        upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
+    });
+    assert_eq!(data["deletedContainerIds"], json!([]));
+    assert_eq!(data["keptContainerIds"], json!([CHILD, PARENT]));
+}
+
+#[test]
+fn a_document_in_two_selected_folders_stays_in_the_one_restored_during_its_unlink() {
+    let (host, mut state, actor) = engine_with_trash_tree();
+    add_home(&host, &mut state);
+    upsert_synced_ctr(&host, &mut state, KEEP, Some(TRASH), "Keep", None);
+    let slot = derive_organization_trash_system_slot(ORG_ID);
+    let path = [ROOT_ID, TRASH, PARENT, CHILD, KEEP];
+    let documents = (SHARED, ONLY, &[][..]);
+    let signed = (Some(slot.as_str()), true);
+    let projs = build_trash_purge_projections(&host, ORG_ID, path, documents, signed, &actor);
+    let proof = RefCell::new(None);
+    let restore: &Meanwhile<'_> = &|host, state, url| {
+        if url.contains("/unlink") {
+            upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
+        }
+    };
+    let mock = PurgeMock {
+        shared_proj: &projs.shared_proj,
+        meanwhile: Some(restore),
+        ..serving(&projs, &proof)
+    };
+    let input = json!({ "trashContainerId": TRASH });
+    let (result, ops) = run_purge(&host, &mut state, "emptyTrash", &input, &mock);
+    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+    let asked: Vec<_> = ops.iter().filter(|op| op.contains(SHARED)).collect();
+    assert_eq!(asked.len(), 1, "{ops:?}");
+    assert_eq!(result["data"]["unlinkedDocumentCount"], 1);
+    assert_eq!(shown_folder(&host, "l-shared").as_deref(), Some(CHILD));
+}
+
+#[test]
+fn a_missing_second_factor_is_reported_and_not_taken_for_a_kept_document() {
+    let mut trash = LargeTrash::with(1, 1);
+    let refused = json!({
+        "status": 403, "code": "organization_two_factor_required", "error": "Turn it on",
+    });
+    trash.others[kept_id(0)] = failing("documentId", &kept_id(0), &refused);
+    let (result, ops) = trash.result_with(&Value::Null, None, None);
+    assert_eq!(result["ok"], false);
+    assert!(result.to_string().contains("Turn it on"), "{result}");
+    assert_eq!(ops, Vec::<String>::new());
 }

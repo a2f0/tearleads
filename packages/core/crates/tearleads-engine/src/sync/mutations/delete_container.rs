@@ -23,7 +23,7 @@ pub use super::delete_container_local::{
     delete_local_only_container, ensure_container_locally_empty, is_trash_container,
     purge_container_tree_local, purge_local_document_rows, selection_for_remote_purge,
 };
-use super::delete_container_local::{local_container_content, teardown_container_local};
+use super::delete_container_local::{is_deletable_folder, teardown_container_local};
 use super::wire_types::{
     is_already_deleted_container_error, is_already_purged_or_missing_doc_error, is_forbidden_error,
 };
@@ -121,7 +121,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let Some(mut shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
+    let Some(shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
         return Ok(DocPurgeDisposition::Kept);
     };
     // Several links mean an unlink, which starts from a head this device holds.
@@ -149,15 +149,22 @@ where
                 (fresh, true)
             }
         };
-        if !unlinked
-            && let Some(now) = run.document_at(storage, client.requests_sent(), local_id)?
+        // Again after every answer, since the user goes on working meanwhile.
+        let Some(shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
+            return Ok(DocPurgeDisposition::Kept);
+        };
+        let links = shown.expected.split_links(&current)?;
+        if unlinked
+            && links.inside.is_empty()
+            && let Some(surviving) = links.outside.first()
         {
-            shown = now;
+            let folders = run.selection().expected.folders();
+            repoint_unlinked_doc_primary(storage, local_id, folders, surviving, now_iso)?;
+            return Ok(DocPurgeDisposition::Unlinked);
         }
         if shown.is_taken_out {
             return Ok(DocPurgeDisposition::Kept);
         }
-        let expected = shown.expected.as_ref();
         if let Some(folder) = next_unlink(&shown, &current)? {
             exec.insert_verified_doc_projection(document_id.to_owned(), current);
             let outcome = match mutate_document_link_set(
@@ -189,12 +196,6 @@ where
             }
             continue;
         }
-        let links = expected.split_links(&current)?;
-        if unlinked && let Some(surviving) = links.outside.first() {
-            let folders = expected.folders();
-            repoint_unlinked_doc_primary(storage, local_id, folders, surviving, now_iso)?;
-            return Ok(DocPurgeDisposition::Unlinked);
-        }
         if !fetched {
             continue;
         }
@@ -208,7 +209,7 @@ where
                 local_id,
                 document_id,
                 &current,
-                expected,
+                &shown.expected,
                 now_iso,
             )? {
                 DocumentPurgeOutcome::Purged(_) => Ok(DocPurgeDisposition::Purged),
@@ -226,7 +227,7 @@ where
 
 /// Whether `err` is about this document or folder alone: it has changed since it
 /// was read, or is out of reach. It is kept, and the rest of the deletion goes on.
-const fn keeps_one_item(err: &SyncError) -> bool {
+fn keeps_one_item(err: &SyncError) -> bool {
     is_forbidden_error(err) || matches!(err, SyncError::HttpStatus { status: 409, .. })
 }
 
@@ -298,6 +299,7 @@ fn purge_unsent_doc<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
+    run: &PurgeRun,
     local_id: &str,
     shown: &ShownDocument,
     signed_places: &mut BTreeMap<String, bool>,
@@ -319,7 +321,9 @@ where
         let _ = signed_places.insert(folder, known);
         known
     };
-    if !in_place {
+    // Again after that answer: it can have been moved or sent meanwhile.
+    let now = run.document_at(storage, client.requests_sent(), local_id)?;
+    if !in_place || now.is_none_or(|now| now.is_taken_out || now.document_id.is_some()) {
         return Ok(DocPurgeDisposition::Kept);
     }
     purge_local_document_rows(storage, local_id)?;
@@ -349,8 +353,8 @@ const ITEM_REQUESTS: usize = 8;
 ///
 /// Local rows only say what the user selected. A document or folder that has
 /// been moved out since, here or on another device, or to where the user may not
-/// go, is kept and counted, and the rest is still deleted. One whose rows are gone was settled meanwhile and counts
-/// as nothing.
+/// go, is kept and counted, and the rest is still deleted. One whose rows are gone
+/// was settled meanwhile and counts as nothing.
 ///
 /// A run that comes near `max_requests` hands back what it has not reached.
 /// What it kept is not in there, so every run gets further and the last one ends.
@@ -402,6 +406,7 @@ where
                 storage,
                 client,
                 held,
+                run,
                 local_id,
                 &shown,
                 &mut signed_places,
@@ -443,14 +448,14 @@ where
             continue;
         };
         let required_ancestor = selection.required_ancestor(folder);
-        let expected = run.place_at(storage, client.requests_sent())?;
-        let is_deletable = expected.folders().contains(folder)
-            && local_container_content(storage, folder)?.is_none();
+        let mut is_deletable = is_deletable_folder(storage, run, client.requests_sent(), folder)?;
         if is_deletable && !signed_places.contains_key(root_id) {
+            let expected = &selection.expected;
             let known = false_if_out_of_reach(
                 expected.root_is_in_signed_trash(exec, storage, client, held, now_iso),
             )?;
             let _ = signed_places.insert(root_id.clone(), known);
+            is_deletable = is_deletable_folder(storage, run, client.requests_sent(), folder)?;
         }
         let deleted = if !is_deletable || signed_places.get(root_id) == Some(&false) {
             false
@@ -459,9 +464,8 @@ where
             true
         } else {
             match delete_container_on_server(storage, client, folder, required_ancestor, now_iso) {
-                Ok(_) => true,
                 Err(ref err) if keeps_one_item(err) => false,
-                Err(err) => return Err(err),
+                outcome => outcome.map(|_| true)?,
             }
         };
         if deleted {
@@ -478,8 +482,6 @@ where
         kept_document_count,
         kept_container_ids,
         deleted_container_ids,
-        not_reached: selection
-            .left_with(documents_left, folders_left)
-            .map(Box::new),
+        not_reached: selection.left_with(documents_left, folders_left),
     })
 }

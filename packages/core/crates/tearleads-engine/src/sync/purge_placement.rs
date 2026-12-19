@@ -264,7 +264,7 @@ fn signed_path<'a>(projection: &'a Value, folder: &str) -> Option<&'a [Value]> {
         .map(Vec::as_slice)
 }
 
-fn enclosing_trash<S: StoragePort + ?Sized>(
+pub(super) fn enclosing_trash<S: StoragePort + ?Sized>(
     storage: &mut S,
     folder: &str,
 ) -> Result<Option<String>, RepoError> {

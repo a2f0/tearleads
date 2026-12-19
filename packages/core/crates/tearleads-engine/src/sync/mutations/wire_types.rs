@@ -352,6 +352,12 @@ pub fn is_already_deleted_container_error(err: &SyncError) -> bool {
 }
 
 /// Whether the user lacks the access, as to something moved to another's folder.
-pub(super) const fn is_forbidden_error(err: &SyncError) -> bool {
-    matches!(err, SyncError::HttpStatus { status: 403, .. })
+/// An organization that wants a second factor refuses everything alike, which is
+/// for the user to hear and not about one item.
+pub(super) fn is_forbidden_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus { status: 403, code, .. }
+            if code.as_deref() != Some("organization_two_factor_required")
+    )
 }

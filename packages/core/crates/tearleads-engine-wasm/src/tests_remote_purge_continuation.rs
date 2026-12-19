@@ -30,13 +30,13 @@ pub(crate) struct LargeTrash {
     pub(crate) host: NativeCallbackHost,
     pub(crate) state: WasmEngineState,
     projs: TrashPurgeProjections,
-    others: Value,
+    pub(crate) others: Value,
     proof: RefCell<Option<Value>>,
     /// Whether the server still has `l-shared` in `CHILD` as well as in `KEEP`.
     pub(crate) shared_is_linked: bool,
 }
 
-fn kept_id(n: usize) -> String {
+pub(crate) fn kept_id(n: usize) -> String {
     format!("30000000-0000-4000-8000-000000001{n:03}")
 }
 
@@ -92,6 +92,18 @@ impl LargeTrash {
         forbidden: Option<&str>,
         meanwhile: Option<&Meanwhile<'_>>,
     ) -> (Value, Vec<String>) {
+        let (result, ops) = self.result_with(continuation, forbidden, meanwhile);
+        assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+        (result["data"].clone(), ops)
+    }
+
+    /// Like [`Self::run_with`], for a run that may fail.
+    pub(crate) fn result_with(
+        &mut self,
+        continuation: &Value,
+        forbidden: Option<&str>,
+        meanwhile: Option<&Meanwhile<'_>>,
+    ) -> (Value, Vec<String>) {
         let shared_proj = if self.shared_is_linked {
             &self.projs.shared_proj
         } else {
@@ -122,7 +134,6 @@ impl LargeTrash {
             call_ok(&self.host, &mut self.state, "emptyTrash", &input)["syncStatus"].clone();
         let (mut end, ops) = drive_purge_tape(&self.host, &mut self.state, start, &mock);
         let result = end["lastWorkflowResult"].clone();
-        assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
         // The sync of what is not sent goes on by itself. Let its request end, as
         // the SDK does before the next run.
         for _ in 0..20 {
@@ -131,7 +142,7 @@ impl LargeTrash {
             };
             end = deliver_http_json(&self.host, &mut self.state, request, 503, &json!({}));
         }
-        (result["data"].clone(), ops)
+        (result, ops)
     }
 
     /// Goes on from `data` until a run leaves nothing, as a caller does.
@@ -418,6 +429,14 @@ fn a_continuation_is_only_good_for_the_deletion_it_came_from() {
     let mut trash = LargeTrash::with(30, 0);
     let (first, _) = trash.run(&Value::Null);
     let continuation = &first["continuation"];
+    let altered = |changes: Value| {
+        let mut text: Value = serde_json::from_str(continuation.as_str().unwrap()).unwrap();
+        for (field, value) in changes.as_object().unwrap() {
+            text[field] = value.clone();
+        }
+        text.to_string()
+    };
+    let folder_without_parent = json!({ "rootId": PARENT, "keepRoot": false, "parentId": null });
     for (command, input) in [
         (
             "purgeContainer",
@@ -430,6 +449,18 @@ fn a_continuation_is_only_good_for_the_deletion_it_came_from() {
         (
             "emptyTrash",
             json!({ "trashContainerId": TRASH, "continuation": "{}" }),
+        ),
+        (
+            "emptyTrash",
+            json!({ "trashContainerId": TRASH, "continuation": altered(json!({ "trashId": null })) }),
+        ),
+        (
+            "emptyTrash",
+            json!({ "trashContainerId": TRASH, "continuation": altered(json!({ "folders": [TRASH] })) }),
+        ),
+        (
+            "purgeContainer",
+            json!({ "containerId": PARENT, "continuation": altered(folder_without_parent) }),
         ),
     ] {
         let refused = call_cmd(&trash.host, &mut trash.state, command, &input);

@@ -119,6 +119,7 @@ fn assemble_doc_projection(
 
 pub(crate) struct TrashPurgeProjections {
     pub(crate) shared_proj: Value,
+    pub(crate) keep_ctr_batch: Value,
     pub(crate) only_proj: Value,
     /// The server's answers for further documents in that folder, by id.
     pub(crate) others: Value,
@@ -235,7 +236,7 @@ pub(crate) fn build_trash_purge_projections(
     org_id: &str,
     [root_id, trash_id, parent_f, child_f, keep_f]: [&str; 5],
     (doc_shared, doc_only, others): (&str, &str, &[String]),
-    signed_slot: Option<&str>,
+    (signed_slot, keep_is_in_trash): (Option<&str>, bool),
     actor: &LiveActor,
 ) -> TrashPurgeProjections {
     let mut rng = HostRng::new(host);
@@ -246,7 +247,12 @@ pub(crate) fn build_trash_purge_projections(
     let trash = folder_in((root_id, &root), trash_id, signed_slot);
     let parent = folder_in((trash_id, &trash), parent_f, None);
     let child = folder_in((parent_f, &parent), child_f, None);
-    let keep = folder_in((root_id, &root), keep_f, None);
+    let keep_parent = if keep_is_in_trash {
+        (trash_id, &trash)
+    } else {
+        (root_id, &root)
+    };
+    let keep = folder_in(keep_parent, keep_f, None);
     let ancestors = [&root, &trash, &parent];
     let (child_ctr, keep_ctr) = (&child, &keep);
     let (ids, c0, c1) = if compare_canonical_strings(child_f, keep_f).is_lt() {
@@ -380,6 +386,14 @@ pub(crate) fn build_trash_purge_projections(
         shared_after,
         child_ctr_batch: projection_batch(org_id, &[&root, &trash, &parent, &child]),
         trash_ctr_batch: projection_batch(org_id, &[&root, &trash]),
+        keep_ctr_batch: projection_batch(
+            org_id,
+            if keep_is_in_trash {
+                &[&root, &trash, &keep]
+            } else {
+                &[&root, &keep]
+            },
+        ),
         child_path: [&root, &trash, &parent, &child]
             .map(|c| c.bundle.clone())
             .to_vec(),

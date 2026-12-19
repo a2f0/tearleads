@@ -12,7 +12,7 @@ use tearleads_client::repos::documents::{
 
 use super::SyncError;
 use super::mutations::collect_subtree_containers_leaf_first;
-use super::purge_placement::{ExpectedPurgePlacement, PlacementLinks};
+use super::purge_placement::{ExpectedPurgePlacement, PlacementLinks, enclosing_trash};
 use super::purge_selection::PurgeSelection;
 
 /// One run of a confirmed deletion.
@@ -113,7 +113,10 @@ impl PurgeRun {
         } = &self.selection;
         let mut folders = BTreeSet::new();
         let root = get_container(storage, root_id)?;
-        if root.is_some_and(|root| root.parent_id.as_deref() == expected.root_parent_id()) {
+        // A folder around the selected one can have been restored as well.
+        if root.is_some_and(|root| root.parent_id.as_deref() == expected.root_parent_id())
+            && enclosing_trash(storage, root_id)?.as_deref() == expected.trash_id()
+        {
             let (_, shown) = collect_subtree_containers_leaf_first(storage, root_id, false)?;
             folders = tearleads_core::canonical::collect_btree_set(shown.into_iter().map(|c| c.id));
             folders.retain(|id| expected.folders().contains(id));
