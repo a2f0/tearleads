@@ -13,6 +13,7 @@ use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use super::super::executor_trust::cache_verified_container_projection;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
+use super::super::served_organization::accept_known_organization;
 use super::super::step_projection_checkpoints::{
     accept_container_projection, advance_document_manifest_checkpoint,
     container_projection_is_current,
@@ -109,6 +110,7 @@ impl ContainerMutationContext<'_> {
             self.signer_public_keys,
             self.group_policies,
         )?;
+        accept_known_organization(storage, projection, self.now_iso)?;
         advance_document_manifest_checkpoint(storage, projection, self.now_iso)
     }
 

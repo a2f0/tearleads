@@ -61,6 +61,7 @@ pub use device_chain_warmup::warm_missing_projection_device_signers;
 pub(crate) mod device_keys;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
+mod document_link_set_authority;
 mod document_link_set_blobs;
 mod document_link_set_bundle;
 mod document_link_set_helpers;
@@ -175,6 +176,13 @@ mod remote_reset_clear;
 mod remote_reset_plans;
 mod remote_reset_remap;
 mod remote_reset_scope;
+mod served_organization;
+#[cfg(test)]
+mod served_organization_link_tests;
+#[cfg(test)]
+mod served_organization_rule_tests;
+#[cfg(test)]
+mod served_organization_tests;
 /// Resumable step-phase state machine for `AttachmentSync`.
 pub mod step_attach;
 mod step_attach_bind;

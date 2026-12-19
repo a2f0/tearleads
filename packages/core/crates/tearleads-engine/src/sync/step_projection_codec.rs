@@ -1,7 +1,10 @@
 //! Writer-projection query construction, batch response decoding, and staged
 //! policy batch filtering for [`super::step_projection::FetchVerifiedProjectionStep`].
 
+use std::collections::BTreeSet;
+
 use serde_json::{Map, Value};
+use tearleads_client::ports::StoragePort;
 
 use super::SyncError;
 use super::executor_principal_signers::collect_projection_group_refs;
@@ -18,6 +21,7 @@ use super::projections_wire::{
     HeldProjectionCitations, decode_container_writer_projections_batch,
     decode_document_writer_projections_batch,
 };
+use super::served_organization::{FalseRecord, hold_to_known_organization};
 use super::step_projection::ProjectionTarget;
 
 #[inline(never)]
@@ -345,7 +349,8 @@ pub(super) fn decode_projection_query_result(
 }
 
 #[inline(never)]
-pub(super) fn verify_and_filter_staged_batch(
+pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
+    storage: &mut S,
     target: &ProjectionTarget,
     projection: &Value,
     extras: Vec<(String, Value)>,
@@ -354,11 +359,16 @@ pub(super) fn verify_and_filter_staged_batch(
     groups: &tearleads_core::canonical::StringMap<
         super::mutations::author::GroupPrincipalPolicyRef,
     >,
-) -> Result<Vec<(String, Value)>, SyncError> {
+) -> Result<(Vec<(String, Value)>, BTreeSet<FalseRecord>), SyncError> {
     let mut merged_groups = groups.clone();
     merged_groups.extend(staged.policies.clone());
     let mut verified_extras = Vec::new();
     let mut any_extra_rejected = false;
+    let mut false_records = BTreeSet::new();
+    let mut hold = |projection: &Value| -> Result<(), SyncError> {
+        false_records.extend(hold_to_known_organization(storage, projection)?);
+        Ok(())
+    };
     match target {
         ProjectionTarget::Document(_) => {
             verify_document_writer_projection(projection, signers, &merged_groups)?;
@@ -366,7 +376,10 @@ pub(super) fn verify_and_filter_staged_batch(
         ProjectionTarget::DocumentBatch { .. } => {
             verify_document_writer_projection(projection, signers, &merged_groups)?;
             for (eid, eproj) in extras {
-                if verify_document_writer_projection(&eproj, signers, &merged_groups).is_ok() {
+                if verify_document_writer_projection(&eproj, signers, &merged_groups)
+                    .and_then(|_| hold(&eproj))
+                    .is_ok()
+                {
                     verified_extras.push((eid, eproj));
                 } else {
                     any_extra_rejected = true;
@@ -379,7 +392,9 @@ pub(super) fn verify_and_filter_staged_batch(
         ProjectionTarget::ContainerBatch { .. } => {
             verify_container_writer_projection(projection, &[], signers, &merged_groups)?;
             for (eid, eproj) in extras {
-                if verify_container_writer_projection(&eproj, &[], signers, &merged_groups).is_ok()
+                if verify_container_writer_projection(&eproj, &[], signers, &merged_groups)
+                    .and_then(|_| hold(&eproj))
+                    .is_ok()
                 {
                     verified_extras.push((eid, eproj));
                 } else {
@@ -395,7 +410,7 @@ pub(super) fn verify_and_filter_staged_batch(
                 } else {
                     verify_container_writer_projection(&eproj, &[], signers, &merged_groups).is_ok()
                 };
-                if ok {
+                if ok && hold(&eproj).is_ok() {
                     verified_extras.push((eid, eproj));
                 } else {
                     any_extra_rejected = true;
@@ -403,6 +418,7 @@ pub(super) fn verify_and_filter_staged_batch(
             }
         }
     }
+    hold(projection)?;
     if any_extra_rejected {
         let mut refs = Vec::new();
         collect_projection_group_refs(projection, &mut refs);
@@ -428,5 +444,5 @@ pub(super) fn verify_and_filter_staged_batch(
         }
         staged.policies = kept_policies;
     }
-    Ok(verified_extras)
+    Ok((verified_extras, false_records))
 }

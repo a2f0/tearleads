@@ -3,6 +3,7 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
+use super::checkpoints::list_access_manifest_checkpoints_of_object;
 pub use super::containers_removal::{
     DiscoveryQuarantineOutcome, count_pending_container_intents, delete_containers_cascade,
     get_unsynced_container_move_source, has_unsynced_container_structural_intent,
@@ -68,7 +69,9 @@ const SELECT_CONTAINER_COLS: &str = "id, organization_id, parent_id, metadata_do
 
 /// Inserts or updates a `containers` row, preserving the original
 /// `local_created_at` on conflict and rejecting cross-organization reassignment
-/// with [`RepoError::OwnershipMismatch`].
+/// with [`RepoError::OwnershipMismatch`]. A folder whose row is gone keeps the
+/// organization of its checkpoint, so removing it and listing it again does not
+/// move it either.
 ///
 /// # Errors
 /// Returns [`RepoError::OwnershipMismatch`], [`RepoError::Storage`],
@@ -83,15 +86,23 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
             r#"SELECT organization_id FROM "containers" WHERE id = ?1"#,
             vec![SqlValue::Text(record.id.clone())],
         )?;
-        if let Some(row) = existing.rows.first() {
-            let stored_org = req_text(row, "containers", "organization_id")?;
-            if !stored_org.is_empty() && stored_org != record.organization_id {
-                return Err(RepoError::OwnershipMismatch {
-                    scope: format!("container:{}", record.id),
-                    expected_org: stored_org,
-                    actual_org: record.organization_id.clone(),
-                });
-            }
+        let mut known_org = match existing.rows.first() {
+            Some(row) => req_text(row, "containers", "organization_id")?,
+            None => String::new(),
+        };
+        if known_org.is_empty() && !record.organization_id.is_empty() {
+            known_org = list_access_manifest_checkpoints_of_object(tx, "container", &record.id)?
+                .into_iter()
+                .next()
+                .map(|first| first.organization_id)
+                .unwrap_or_default();
+        }
+        if !known_org.is_empty() && known_org != record.organization_id {
+            return Err(RepoError::OwnershipMismatch {
+                scope: format!("container:{}", record.id),
+                expected_org: known_org,
+                actual_org: record.organization_id.clone(),
+            });
         }
         let _ = exec_sql(
             tx,
@@ -133,6 +144,45 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
         )?;
         Ok(())
     })
+}
+
+/// Where a folder is according to its signed manifest.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SignedContainerPlace {
+    /// Owning organization id.
+    pub organization_id: String,
+    /// Parent container id, or `None` for a root.
+    pub parent_id: Option<String>,
+    /// The document that holds the folder's name.
+    pub metadata_document_id: Option<String>,
+    /// The system slot the folder fills, if any.
+    pub system_slot: Option<String>,
+}
+
+/// Puts a folder back where its signed manifest has it, after a false listing had
+/// put it elsewhere. Only this moves a row to another organization.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn return_container_to_signed_place<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    place: &SignedContainerPlace,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"UPDATE "containers" SET
+             organization_id = ?2, parent_id = ?3, metadata_document_id = ?4, system_slot = ?5
+           WHERE id = ?1"#,
+        vec![
+            SqlValue::Text(container_id.to_owned()),
+            SqlValue::Text(place.organization_id.clone()),
+            opt_text_bind(place.parent_id.as_deref()),
+            opt_text_bind(place.metadata_document_id.as_deref()),
+            opt_text_bind(place.system_slot.as_deref()),
+        ],
+    )?;
+    Ok(())
 }
 
 /// Fetches one `containers` row by primary key.

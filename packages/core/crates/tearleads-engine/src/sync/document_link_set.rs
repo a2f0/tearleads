@@ -6,6 +6,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
+use super::document_link_set_authority::assert_link_set_author_access;
 use super::document_link_set_bundle::{
     DocumentLinkSetChange, LinkSetBundleSpec, ParsedDocLinkState,
     build_link_set_content_key_bundle, build_updated_doc_projection, collect_keks_for_link_set,
@@ -406,6 +407,15 @@ where
             attempt == 1,
             now_iso,
         )?;
+        match assert_link_set_author_access(exec, op, &doc_proj, &target_proj, &parsed) {
+            // Access may have been given since the first attempt's copies.
+            Err(SyncError::ContainerAuthorAccess(_)) if attempt == 1 => {
+                exec.remove_verified_doc_projection(document_id);
+                exec.remove_verified_container_projection(target_container_id);
+                continue;
+            }
+            access => access?,
+        }
         let sub = prepare_link_set_submission(
             exec,
             storage,
