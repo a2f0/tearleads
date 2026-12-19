@@ -349,19 +349,24 @@ where
             }
             BindLoopOutcome::AccessStateStale => {
                 if access_refreshes >= MAX_ACCESS_STATE_REFRESHES {
-                    return Err(SyncError::HttpStatus {
-                        status: 409,
-                        code: Some("attachment_access_state_stale".to_owned()),
-                        message: "attachment access state stale retries exhausted".to_owned(),
-                        retry_after_ms: None,
-                        body: None,
-                    });
+                    return Err(stale_access_exhausted());
                 }
                 access = refresh_access(client)?;
             }
         }
     }
     Err(SyncError::protocol("unreachable attachment bind loop end"))
+}
+
+/// The server went on refusing the bind because the container had changed.
+pub(crate) fn stale_access_exhausted() -> SyncError {
+    SyncError::HttpStatus {
+        status: 409,
+        code: Some("attachment_access_state_stale".to_owned()),
+        message: "attachment access state stale retries exhausted".to_owned(),
+        retry_after_ms: None,
+        body: None,
+    }
 }
 
 pub(crate) fn persist_bound_attachment<S: StoragePort + ?Sized>(

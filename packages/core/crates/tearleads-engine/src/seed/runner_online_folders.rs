@@ -9,7 +9,6 @@ use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
-use crate::sync::mutations::fetch_single_container_projection;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
@@ -19,6 +18,7 @@ use super::container_metadata::{
 };
 use super::deterministic::{seed_folder_id, seed_local_id};
 use super::documents::ContinuityFolder;
+use super::held_containers::current_container_projection;
 use super::roster::RosterProvisioningContext;
 use super::roster_commit::grant_folder_groups_with_policy_commit;
 use super::roster_rematerialize::RosterRematContext;
@@ -253,21 +253,14 @@ where
             return Ok(None);
         }
         report.folders_existing += 1;
-        let proj = if let Some(cached) = input.container_projections.get(&folder_id).cloned() {
-            cached
-        } else {
-            let fetched = fetch_single_container_projection(
-                storage,
-                sync_client,
-                held_citations,
-                &folder_id,
-                &input.mutation_ctx,
-            )?;
-            input
-                .container_projections
-                .insert(folder_id.clone(), fetched.clone());
-            fetched
-        };
+        let proj = current_container_projection(
+            storage,
+            sync_client,
+            held_citations,
+            &mut input.container_projections,
+            &folder_id,
+            &input.mutation_ctx,
+        )?;
         let display_name = if let Some(name) = existing.display_name.as_deref() {
             name.to_owned()
         } else {

@@ -44,7 +44,8 @@ transparency log.
   [`accept_container_projection`](../../packages/core/crates/tearleads-engine/src/sync/step_projection_checkpoints.rs)
   compares every container on its path with the checkpoints. A copy that the
   client itself held for too long is fetched again first; a served state that is
-  older, or of another history, is refused and recorded as a security incident.
+  older, or of another history, is refused, and the app records a security
+  incident.
 - **Containers a device has not seen:** With no checkpoint there is nothing to
   compare. The server can then serve an older state of a container, or a
   different root with the same id signed by anyone whose identity the device has

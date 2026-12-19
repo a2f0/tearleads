@@ -280,7 +280,7 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
 /// Whether a verified projection is still no older than what this device has
 /// verified since. A cached one can fall behind without the server being at
 /// fault.
-pub(super) fn container_projection_is_current<S: StoragePort + ?Sized>(
+pub(crate) fn container_projection_is_current<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
 ) -> Result<bool, SyncError> {

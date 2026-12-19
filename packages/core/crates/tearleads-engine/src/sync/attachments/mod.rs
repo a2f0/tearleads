@@ -59,6 +59,7 @@ pub use self::sign::{
     SignedAttachmentAccessEvent, sign_blob_attachment_bind_event,
     sign_blob_attachment_detach_event, sign_blob_attachment_write_header,
 };
+pub(crate) use self::upload::stale_access_exhausted;
 pub use self::upload::{
     AttachmentAccessMaterial, AttachmentUploadInput, AttachmentUploadOutcome,
     MAX_ACCESS_STATE_REFRESHES, MAX_DOCUMENT_VERSION_REFRESHES, VerifiedDocumentBindVersion,

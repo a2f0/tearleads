@@ -35,6 +35,7 @@ use super::deterministic::{
     CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v1,
     derive_contacts_system_slot_v2, seed_system_container_id, unique_folder_name,
 };
+use super::held_containers::current_container_projection;
 use super::refusals_remote_helpers::projection_leaf_parent_id;
 use super::runner::find_existing_contacts_container;
 use super::runner_online::SeedContinuityOnlineInput;
@@ -350,21 +351,14 @@ where
                 "local seeded Contacts container {existing_id} has no metadata_document_id; offline demo seeding and online API seeding must use separate databases"
             )));
         }
-        let proj = if let Some(cached) = input.container_projections.get(&existing_id).cloned() {
-            cached
-        } else {
-            let fetched = fetch_single_container_projection(
-                storage,
-                sync_client,
-                held_citations,
-                &existing_id,
-                &input.mutation_ctx,
-            )?;
-            input
-                .container_projections
-                .insert(existing_id.clone(), fetched.clone());
-            fetched
-        };
+        let proj = current_container_projection(
+            storage,
+            sync_client,
+            held_citations,
+            &mut input.container_projections,
+            &existing_id,
+            &input.mutation_ctx,
+        )?;
         ensure_container_metadata_committed(
             storage,
             sync_client,

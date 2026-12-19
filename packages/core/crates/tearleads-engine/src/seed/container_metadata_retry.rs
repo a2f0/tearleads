@@ -10,7 +10,9 @@ use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
 use crate::sync::document_push::DocumentPushOutcome;
-use crate::sync::document_stale_heal::push_queued_document_updates_with_heal;
+use crate::sync::document_stale_heal::{
+    fetch_single_document_projection, push_queued_document_updates_with_heal,
+};
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
@@ -21,7 +23,6 @@ use super::container_metadata::{
     CONTAINER_METADATA_APP_KIND, queue_container_metadata_fields, read_display_from_updates,
 };
 use super::container_metadata_pull::pull_remote_container_metadata;
-use super::document_online_recovery::fetch_verified_doc_projection;
 
 /// Ensures a reused or `409`-recovered container has its local `containers` row
 /// and committed metadata display name/icon in sync:
@@ -64,8 +65,13 @@ where
     }
 
     let metadata_doc_id = extract_metadata_document_id(writer_projection, existing.as_ref())?;
-    let doc_projection =
-        fetch_verified_doc_projection(sync_client, &metadata_doc_id, held_citations, mutation_ctx)?;
+    let doc_projection = fetch_single_document_projection(
+        storage,
+        sync_client,
+        held_citations,
+        &metadata_doc_id,
+        mutation_ctx,
+    )?;
 
     if let Some(last_queued) = queued.last() {
         return flush_queued_container_metadata(

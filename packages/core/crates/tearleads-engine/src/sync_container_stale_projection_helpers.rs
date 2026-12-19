@@ -80,6 +80,27 @@ pub(crate) fn folder_in(
     .writer_projection
 }
 
+/// `projection` once `user`, the only one with access, gave it a new key.
+pub(crate) fn rekeyed(projection: &Value, user: &UserActor) -> Value {
+    let user_id = user.author.signer_user_id.clone();
+    build_container_rekey_plan(
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(6),
+        &ContainerRotationPlanInput {
+            projection,
+            keyring_entries_override: None,
+            author: &user.author,
+            caller_keys: &user.caller_keys(),
+            user_targets: &StringMap::from([(user_id, user.target.clone())]),
+            group_policies: &StringMap::new(),
+            known_keks: &StringMap::new(),
+            signed_at: NOW,
+        },
+    )
+    .unwrap()
+    .writer_projection
+}
+
 fn revoke_bob(world_rng: &mut TestRng, alice: &UserActor, bob: &UserActor, proj: &Value) -> Value {
     let dir = TempTestDir::new("ctr-stale-author");
     let mut db = open_chacha_db(&dir, "author.db", 9);
@@ -173,24 +194,8 @@ impl World {
     /// `projection` once its parent, `other`, has a new key that the folder
     /// does not follow yet.
     pub(crate) fn behind_its_parent(&self, projection: &Value) -> Value {
-        let (keys, none) = (self.alice.caller_keys(), StringMap::new());
-        let targets = StringMap::from([("alice".to_owned(), self.alice.target.clone())]);
-        let next_other = build_container_rekey_plan(
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(6),
-            &ContainerRotationPlanInput {
-                projection: &self.other.writer_projection,
-                keyring_entries_override: None,
-                author: &self.alice.author,
-                caller_keys: &keys,
-                user_targets: &targets,
-                group_policies: &StringMap::new(),
-                known_keks: &none,
-                signed_at: NOW,
-            },
-        )
-        .unwrap();
-        rebase_container_writer_projection(projection, &next_other.writer_projection).unwrap()
+        let next_other = rekeyed(&self.other.writer_projection, &self.alice);
+        rebase_container_writer_projection(projection, &next_other).unwrap()
     }
 
     /// A root with the id of `root` that Bob made and shared with Alice.

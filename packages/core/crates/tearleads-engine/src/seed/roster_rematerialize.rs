@@ -23,6 +23,7 @@ use crate::sync::mutations::{
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
+use super::held_containers::current_container_projection;
 use super::roster::RosterProvisioningContext;
 use super::roster_commit::commit_group_policy_with_org_successor;
 
@@ -175,17 +176,14 @@ where
     };
     let mut targets: Vec<(usize, String, String, Value)> = Vec::with_capacity(grants.len());
     for grant in grants {
-        let proj = if let Some(cached) = remat.container_projections.get(&grant.container_id) {
-            cached.clone()
-        } else {
-            fetch_single_container_projection(
-                remat.storage,
-                remat.sync_client,
-                remat.held,
-                &grant.container_id,
-                &verify_ctx,
-            )?
-        };
+        let proj = current_container_projection(
+            remat.storage,
+            remat.sync_client,
+            remat.held,
+            remat.container_projections,
+            &grant.container_id,
+            &verify_ctx,
+        )?;
         let depth = proj
             .get("path")
             .and_then(Value::as_array)

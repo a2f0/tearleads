@@ -27,12 +27,10 @@ use crate::crdt::{
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
+use crate::sync::document_stale_heal::fetch_single_document_projection;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{
-    ContainerMutationContext, GroupPrincipalPolicyRef, verify_document_writer_projection,
-};
-use crate::sync::projections::query_document_writer_projections;
-use crate::sync::projections_wire::{DecodedDocumentProjectionItem, HeldProjectionCitations};
+use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
+use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::container_metadata_pull::{
@@ -64,53 +62,6 @@ pub(super) struct RecoveredOnlineDocument {
     pub(super) linked_container_id: String,
 }
 
-/// Fetches and cryptographically verifies a single `DocumentWriterProjection`
-/// from `POST /documents/writer-projections/query`.
-pub(super) fn fetch_verified_doc_projection<H, K>(
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    document_id: &str,
-    held_citations: &mut HeldProjectionCitations,
-    mutation_ctx: &ContainerMutationContext<'_>,
-) -> Result<Value, SeedError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let ids = vec![document_id.to_owned()];
-    let batch = query_document_writer_projections(sync_client, &ids, held_citations)?;
-    for item in batch.results {
-        match item {
-            DecodedDocumentProjectionItem::Projection {
-                document_id: did,
-                projection,
-            } if did == document_id => {
-                verify_document_writer_projection(
-                    &projection,
-                    mutation_ctx.signer_public_keys,
-                    mutation_ctx.group_policies,
-                )?;
-                return Ok(projection);
-            }
-            DecodedDocumentProjectionItem::Failure {
-                document_id: did,
-                failure,
-            } if did == document_id => {
-                return Err(SeedError::Sync(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                }));
-            }
-            _ => {}
-        }
-    }
-    Err(SeedError::Sync(SyncError::Protocol(format!(
-        "document projection query omitted {document_id}"
-    ))))
-}
-
 /// Recovers a deterministic online document after `POST /documents` returned
 /// HTTP `409` (e.g. crash between server ack and local save, or fresh DB rerun):
 /// verifies the remote `DocumentWriterProjection`, pulls & verifies every remote
@@ -140,8 +91,13 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let doc_projection =
-        fetch_verified_doc_projection(sync_client, document_id, held_citations, mutation_ctx)?;
+    let doc_projection = fetch_single_document_projection(
+        storage,
+        sync_client,
+        held_citations,
+        document_id,
+        mutation_ctx,
+    )?;
     let (manifest_hash, linked_container_ids) =
         extract_verified_doc_manifest_meta(&doc_projection, organization_id)?;
     let effective_access = derive_doc_effective_access(

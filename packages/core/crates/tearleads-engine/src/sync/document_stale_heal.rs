@@ -13,9 +13,10 @@ use super::crypto_dek::{derive_document_content_key_commitment, unwrap_document_
 use super::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
 };
+pub(crate) use super::document_stale_heal_seal::fetch_single_document_projection;
 use super::document_stale_heal_seal::{
     SealHealedBundleSpec, build_authorizing_path_refs, build_refreshed_frontier,
-    collect_authorizing_manifest_hashes, extract_doc_org_id, fetch_single_document_projection,
+    collect_authorizing_manifest_hashes, extract_doc_org_id,
     repair_and_refresh_document_projection, seal_and_sign_healed_bundle, wrap_dek_for_targets,
 };
 use super::document_stale_heal_support::{

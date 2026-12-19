@@ -16,7 +16,6 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 use crate::sync::SyncError;
 use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::fetch_single_container_projection;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
@@ -30,6 +29,7 @@ use super::documents::{
     PreparedAttachment, SeedDocument, continuity_seed_tag, prepare_continuity_attachments,
     with_continuity_avatar,
 };
+use super::held_containers::current_container_projection;
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
 use super::runner_online_attachments::{
     resume_existing_doc_vacant_attachments, upload_vacant_seed_attachments,
@@ -119,13 +119,14 @@ where
         timestamp_iso,
         strict_validation: true,
     })?;
-    let container_proj = input
-        .container_projections
-        .get(container_id)
-        .cloned()
-        .ok_or_else(|| {
-            SeedError::InvalidSpec(format!("missing container projection for {container_id}"))
-        })?;
+    let container_proj = current_container_projection(
+        storage,
+        sync_client,
+        held_citations,
+        &mut input.container_projections,
+        container_id,
+        &input.mutation_ctx,
+    )?;
     let plan = build_seeded_document_create_plan(
         crypto,
         rng,
@@ -225,7 +226,6 @@ where
                     &ack.manifest_hash,
                     &built.version_vector,
                     container_id,
-                    container_proj,
                     prepared,
                     input,
                     timestamp_iso,
@@ -336,20 +336,6 @@ where
     };
     report.documents_skipped_existing += 1;
     if !prepared.is_empty() {
-        let target_proj = if let Some(cached) = input
-            .container_projections
-            .get(&recovered.linked_container_id)
-        {
-            cached.clone()
-        } else {
-            fetch_single_container_projection(
-                storage,
-                sync_client,
-                held_citations,
-                &recovered.linked_container_id,
-                &input.mutation_ctx,
-            )?
-        };
         report.attachments_uploaded += upload_vacant_seed_attachments(
             storage,
             blob_store,
@@ -361,7 +347,6 @@ where
             &recovered.manifest_hash,
             &recovered.version_vector,
             &recovered.linked_container_id,
-            &target_proj,
             prepared,
             input,
             timestamp_iso,

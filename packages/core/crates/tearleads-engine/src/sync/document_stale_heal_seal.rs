@@ -193,7 +193,7 @@ pub(super) fn seal_and_sign_healed_bundle<C: BulkCryptoPort + ?Sized, R: RngPort
     })
 }
 
-pub(super) fn fetch_single_document_projection<S, H, K>(
+pub(crate) fn fetch_single_document_projection<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
