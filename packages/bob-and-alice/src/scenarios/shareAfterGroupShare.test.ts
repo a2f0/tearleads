@@ -23,7 +23,12 @@ async function createChain(current: World, owner: User, name: string) {
 // A share cites the current head of every folder above its target. When one of
 // them changes while the share is on its way, the API refuses it, and the
 // device plans it again from a fresh projection rather than failing (#2647).
-// The change comes from another device, held to that order at the proxy.
+//
+// The first chain forces nothing. Its group share should make this device
+// re-cite `b` and `c`, which could change a head while the user share is on
+// its way. Today the device sends no such re-cite (#4105), so this chain meets
+// the race again only once that is fixed. On the second chain another device
+// makes the change, held to that order at the proxy.
 test("a user share right after a group share above it lands", async () => {
   world = await World.create();
   const alice = await world.register("alice");
