@@ -10,6 +10,7 @@
 use serde_json::{Map, Value};
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
 
 pub use super::group_commit_containers::{GrantedContainers, MemberEnrolment};
 use super::group_commit_containers::{GroupSuccessor, granted_containers};
@@ -25,8 +26,8 @@ use super::policy_mutations::{
     parse_organization_authority_descriptor,
 };
 use super::policy_snapshot::{CachedPolicy, load_cached_policy};
-use crate::sync::SyncError;
 use crate::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
+use crate::sync::{SyncError, hex_lower};
 
 /// What a commit changes about its group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,6 +170,12 @@ fn member_target(
     let target = input.user_targets.get(user_id).ok_or_else(|| {
         SyncError::Protocol(format!("no verified encryption key for user {user_id}"))
     })?;
+    let fingerprint = hex_lower(&sha256_bytes(&target.public_key));
+    if target.user_id != user_id || target.key_fingerprint != fingerprint {
+        return Err(SyncError::Protocol(format!(
+            "the encryption key for user {user_id} does not match its fingerprint or owner"
+        )));
+    }
     Ok(MemberEncryptionTarget {
         user_id: user_id.to_owned(),
         user_device_state_hash: target.user_device_state_hash.clone(),

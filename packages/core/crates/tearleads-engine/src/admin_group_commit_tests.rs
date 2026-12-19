@@ -232,6 +232,28 @@ fn refuses_a_cached_policy_of_another_principal() {
 }
 
 #[test]
+fn refuses_to_wrap_a_group_key_to_a_key_that_is_not_the_members() {
+    let mut org = Organization::new();
+    let commit = org.author("create", TEAM, &create()).unwrap();
+    org.apply(&commit);
+    let carol = org.carol.target.clone();
+    let mut carols_key = org.bob.target.clone();
+    carols_key.public_key.clone_from(&carol.public_key);
+    let bob = org.bob.addition();
+    for target in [carol, carols_key] {
+        let error = org
+            .author_as("refused", TEAM, &bob, |org| {
+                let mut authoring = org.alice_authors();
+                let _ = authoring.targets.insert(BOB.to_owned(), target);
+                authoring
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("does not match"), "{error}");
+    }
+}
+
+#[test]
 fn refuses_a_directory_that_names_another_organization() {
     let mut org = Organization::new();
     forge_directory(&mut org, ORG, |descriptor| {
