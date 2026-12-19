@@ -1,7 +1,8 @@
 //! Scenarios of Explorer's Refresh.
 
 use crate::app_scenario_fixture::{
-    DOCUMENT_LISTING, DOCUMENT_PROJECTION, DOCUMENT_SYNC, FOLDER_LISTING, Fixture, LAPTOP, PHONE,
+    DOCUMENT_LISTING, DOCUMENT_PROJECTION, DOCUMENT_SYNC, FOLDER_LISTING, FOLDER_PROJECTION,
+    Fixture, LAPTOP, PHONE,
 };
 use crate::error::SimError;
 use crate::request_log::RequestBudget;
@@ -79,6 +80,56 @@ fn a_refresh_finds_what_no_hint_announced() -> Result<(), SimError> {
         |app| app.world.refresh(PHONE),
     )?;
     assert_eq!(app.titles(PHONE), ["Books", "Market", "Trips"]);
+    app.expect_healthy(PHONE);
+    Ok(())
+}
+
+#[test]
+fn a_refresh_names_a_new_folder_before_it_lists_documents() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0052)?;
+    app.expect_silent_phone("a folder is added", |app| {
+        app.world.add_folder("Archive").map(|_| ())
+    })?;
+    app.expect_requests(
+        "refresh",
+        &[(
+            PHONE,
+            // The new folder's documents, while the others wait for its name.
+            settled_refresh()
+                .exactly(DOCUMENT_LISTING, 3)
+                .exactly(FOLDER_PROJECTION, 1)
+                .exactly(DOCUMENT_SYNC, 1),
+        )],
+        |app| app.world.refresh(PHONE),
+    )?;
+    assert_eq!(app.folder_names(PHONE), ["Archive", "Home", "Plans"]);
+    app.expect_healthy(PHONE);
+    Ok(())
+}
+
+#[test]
+fn a_refresh_whose_listing_fails_lists_again() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0053)?;
+    let (folder, note) = (app.folder.clone(), "Trips\nLisbon");
+    app.world.add_note(&folder, note)?;
+    app.world
+        .server()?
+        .faults
+        .transient_500_remaining
+        .insert(PHONE.to_owned(), 1);
+    app.expect_requests(
+        "refresh",
+        &[(
+            PHONE,
+            // The refused listing, then the root folder, then its subfolders.
+            settled_refresh()
+                .exactly(FOLDER_LISTING, 3)
+                .exactly(DOCUMENT_PROJECTION, 1)
+                .exactly(DOCUMENT_SYNC, 1),
+        )],
+        |app| app.world.refresh(PHONE),
+    )?;
+    assert_eq!(app.titles(PHONE), ["Books", "Groceries", "Trips"]);
     app.expect_healthy(PHONE);
     Ok(())
 }
