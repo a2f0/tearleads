@@ -93,12 +93,13 @@ restate the table locally with `unsafe_code = "deny"`:
 - **WASM size budgets and binary hygiene**:
   - [buildWasm.sh](../../packages/core/scripts/buildWasm.sh) builds
     `tearleads-wasm` (`wasm32-unknown-unknown`) and enforces a gzip ceiling
-    (`TEARLEADS_WASM_MAX_GZIP_BYTES`, default `600000` bytes) after
+    (`TEARLEADS_WASM_MAX_GZIP_BYTES`, default `540000` bytes) after
     `wasm-opt -Oz --one-caller-inline-max-function-size=20` (capping one-caller
     inlining prevents a single mega-function from breaking gzip's 32 KB window
     and slowing cold compilation, as measured in PR #3756) and remaps local
     Cargo/workspace paths via `CARGO_ENCODED_RUSTFLAGS` so no developer home
-    paths ship in `.data`. Avoid pulling `core::num::imp::flt2dec` into
+    paths ship in `.data`. It then orders functions by similarity, as the
+    engine build below does. Avoid pulling `core::num::imp::flt2dec` into
     `wasm32` (use `tearleads_core::canonical::format_js_number` instead of
     `f64::Display` or `f64::clamp` on error/clamp paths). Attribute regressions
     with `bun run perf:wasm-size -- --symbols --top 40 --diff <base.json>`.

@@ -52,16 +52,30 @@ if ! command -v wasm-opt >/dev/null 2>&1; then
 fi
 # Cap Binaryen one-caller inlining so `tearleads_wasm_dispatch` is not collapsed
 # into a single 500+ KB mega-function that defeats gzip's 32 KB sliding window.
+features=(
+  --enable-bulk-memory
+  --enable-bulk-memory-opt
+  --enable-nontrapping-float-to-int
+)
 wasm-opt -Oz \
   --one-caller-inline-max-function-size=20 \
-  --enable-bulk-memory \
-  --enable-bulk-memory-opt \
-  --enable-nontrapping-float-to-int \
+  "${features[@]}" \
+  "$WASM_FILE" -o "$WASM_FILE"
+# Lay similar functions out next to each other, where gzip finds their shared
+# bytes: ~37 KB less for this module and ~49 KB less for inline.js, which
+# carries it as base64. buildEngineWasm.sh explains both steps.
+bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$WASM_FILE"
+wasm-opt \
+  --optimize-level=2 \
+  --shrink-level=2 \
+  --reorder-functions-by-name \
+  --strip-debug \
+  "${features[@]}" \
   "$WASM_FILE" -o "$WASM_FILE"
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
-max_gzip_bytes="${TEARLEADS_WASM_MAX_GZIP_BYTES:-600000}"
+max_gzip_bytes="${TEARLEADS_WASM_MAX_GZIP_BYTES:-540000}"
 if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
   find "$OUT_DIR" -maxdepth 1 -type f -delete
   echo "error: tearleads_wasm_bg.wasm gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2
