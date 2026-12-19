@@ -42,7 +42,8 @@ export interface CoLocatedRustRawProtoRequest {
   readonly bytes: Uint8Array;
   /**
    * Set on the request that signs out, so that the worker drops the
-   * signed-out session's work once the engine has accepted it.
+   * signed-out session's work once the engine has accepted it. The worker
+   * honors it only on `RemoteAuthWorkflow`.
    */
   readonly signsOut?: true;
 }

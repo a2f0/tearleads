@@ -7,8 +7,15 @@
  */
 export type CoLocatedRustRawRpcRule =
   | { readonly kind: "forward" }
-  /** Forward, then run the effects of the status in this response field. */
-  | { readonly kind: "applyStatus"; readonly statusField: number }
+  /**
+   * Forward, then run the effects of the status in this response field.
+   * `maySignOut` marks the one call a frame may flag as signing out.
+   */
+  | {
+      readonly kind: "applyStatus";
+      readonly statusField: number;
+      readonly maySignOut?: true;
+    }
   /** Forward only when the worker was started with local seeding allowed. */
   | { readonly kind: "localSeed" }
   | { readonly kind: "refuse" };
@@ -50,7 +57,7 @@ const RULES = new Map<string, CoLocatedRustRawRpcRule>([
   [`${SYNC_SERVICE}SyncQueryContainerProjections`, STATUS],
 
   [`${REMOTE_SERVICE}RemoteContainerMutation`, STATUS],
-  [`${REMOTE_SERVICE}RemoteAuthWorkflow`, STATUS],
+  [`${REMOTE_SERVICE}RemoteAuthWorkflow`, { ...STATUS, maySignOut: true }],
   [`${REMOTE_SERVICE}RemoteOrgWorkflow`, STATUS],
   [`${REMOTE_SERVICE}RemoteRootAdmin`, STATUS],
   [`${REMOTE_SERVICE}SeedLocalContinuity`, LOCAL_SEED],
@@ -83,7 +90,9 @@ export function coLocatedRustRawRpcRule(
 
 const METHOD_TAG = 0x0a;
 const PAYLOAD_TAG = 0x12;
-const UTF8 = new TextDecoder("utf-8", { fatal: true });
+// `ignoreBOM` keeps a leading byte-order mark in the string, so the method
+// compared here is byte for byte the one the engine reads.
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 function readLength(
   bytes: Uint8Array,

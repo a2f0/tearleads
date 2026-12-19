@@ -124,6 +124,20 @@ describe("coLocatedRustRawRpcRule", () => {
     expect(rulesOf(Object.keys(applied))).toEqual(applied);
   });
 
+  test("lets only the auth workflow be flagged as signing out", () => {
+    const remote = `${ENGINE}EngineRemoteWorkflowService/`;
+    const mayFlag = [
+      `${SYNC}SyncStep`,
+      `${remote}RemoteOrgWorkflow`,
+      `${remote}RemoteAuthWorkflow`,
+      `${ENGINE}EngineContainerService/DeleteContainer`,
+    ].filter((method) => {
+      const rule = coLocatedRustRawRpcRule(method);
+      return rule.kind === "applyStatus" && rule.maySignOut === true;
+    });
+    expect(mayFlag).toEqual([`${remote}RemoteAuthWorkflow`]);
+  });
+
   test("gates the local seed calls", () => {
     const seeds = allRuled(
       "localSeed",
@@ -188,6 +202,14 @@ describe("readCanonicalRpcRequestMethod", () => {
     expect(
       readCanonicalRpcRequestMethod(frame(pbStr(1, SAVE), [0x12, 5, 1, 2])),
     ).toBeNull();
+    // A byte-order mark stays part of the method, as it does in the engine.
+    expect(
+      readCanonicalRpcRequestMethod(
+        frame(
+          pbBytes(1, [0xef, 0xbb, 0xbf, ...new TextEncoder().encode(SAVE)]),
+        ),
+      ),
+    ).toBe(`\uFEFF${SAVE}`);
     // A method that is not UTF-8, and a length past 32 bits.
     expect(
       readCanonicalRpcRequestMethod(frame(pbBytes(1, [0xff, 0xfe]))),

@@ -66,7 +66,7 @@ export function applyRawProtoAnswer(
     if (status === null) {
       return;
     }
-    if (request.signsOut === true) {
+    if (request.signsOut === true && rule.maySignOut === true) {
       dropSignedOutWork(syncRunner);
     }
     syncRunner.applyStatus(status);
