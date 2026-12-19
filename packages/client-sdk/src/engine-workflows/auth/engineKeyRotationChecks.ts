@@ -51,6 +51,8 @@ export function createKeyRotationChecker(
       keyEpochCount <= 1 ||
       basis === lastChecked ||
       !sameSignIn() ||
+      // Signing out keeps the user's ID, and a retry can come due after it.
+      !tearleads.session.isAuthenticated ||
       tearleads.session.userId !== userId ||
       // Without them the request below would end before it is sent.
       !resolveRootPublicKeys(tearleads.identity)

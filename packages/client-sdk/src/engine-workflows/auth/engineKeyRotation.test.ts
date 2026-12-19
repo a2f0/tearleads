@@ -35,7 +35,8 @@ function createEngine() {
     readonly operation: string;
     readonly organizationId?: unknown;
   }> = [];
-  const local = { keyEpochCount: 1 };
+  const local = { keyEpochCount: 1, read: Promise.resolve() };
+  let reads = 0;
   let refusals = 0;
   let status = CONNECTED;
   let nextId = 1;
@@ -77,7 +78,13 @@ function createEngine() {
     }
   };
   const client = {
-    dispatch: async (command: EngineClientCommand) => answer(command),
+    dispatch: async (command: EngineClientCommand) => {
+      if (command.method === "getDeviceEnrollment") {
+        reads += 1;
+        await local.read;
+      }
+      return answer(command);
+    },
     onSyncStatus(listener: (next: EngineWasmSyncStatus) => void) {
       statusListeners.add(listener);
       return () => statusListeners.delete(listener);
@@ -91,6 +98,8 @@ function createEngine() {
     },
     listeners: () => statusListeners.size,
     local,
+    /** How often a check has asked for this install's own keys. */
+    reads: () => reads,
     refuseNext(count: number) {
       refusals = count;
     },
@@ -193,6 +202,47 @@ describe("bindEngineKeyRotation", () => {
     expect(engine.rotations()).toHaveLength(3);
     expect(errors).toHaveLength(2);
   });
+
+  test("a retry that comes due after signing out sends nothing", async () => {
+    const { engine, tearleads } = follow(20);
+    engine.local.keyEpochCount = 2;
+    engine.refuseNext(1);
+    engine.emit(CONNECTED);
+    await until(() => engine.rotations().length === 1);
+    // The engine has not said yet that it is signed out.
+    tearleads.session.logout();
+    await until(() => engine.reads() === 2);
+    await settle();
+    expect(engine.rotations()).toHaveLength(1);
+  });
+
+  for (const [change, signIn] of [
+    ["the user signs out", null],
+    ["the same user signs in again", ALICE],
+    ["another user signs in", "bob"],
+  ] as const) {
+    test(`a check sends nothing if ${change} while it reads`, async () => {
+      const { engine, tearleads } = follow(1_000);
+      const read = Promise.withResolvers<void>();
+      engine.local.keyEpochCount = 2;
+      engine.local.read = read.promise;
+      engine.emit(CONNECTED);
+      await until(() => engine.reads() === 1);
+      tearleads.session.logout();
+      if (signIn !== null) {
+        tearleads.session.setContext({
+          authToken: "another token",
+          defaultOrganizationId: PERSONAL,
+          isAuthenticated: true,
+          organizationId: PERSONAL,
+          userId: signIn,
+        });
+      }
+      read.resolve();
+      await settle();
+      expect(engine.rotations()).toEqual([]);
+    });
+  }
 
   test("a removal that could not rotate is finished without a reconnect", async () => {
     const { engine, tearleads } = follow();
