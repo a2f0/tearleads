@@ -324,16 +324,33 @@ export function resolveHashRoute(
   checkpointKeys: readonly string[],
 ):
   | { readonly section: "epochs"; readonly checkpointKey: string | null }
+  | { readonly section: "core" }
   | { readonly section: "codebase" }
   | { readonly section: "api" }
+  | { readonly section: "reviews" }
   | null {
   const clean = hash.replace(/^#/u, "");
   if (!clean) return null;
   if (clean === "epochs") return { section: "epochs", checkpointKey: null };
+  if (clean === "core") return { section: "core" };
   if (clean === "codebase") return { section: "codebase" };
   if (clean === "api") return { section: "api" };
+  if (clean === "reviews") return { section: "reviews" };
   if (checkpointKeys.includes(clean)) {
     return { section: "epochs", checkpointKey: clean };
   }
   return null;
+}
+
+export function tabHashFor(
+  tabId: string,
+  pickedCheckpoint: string | null,
+): string | null {
+  if (!tabId.startsWith("tab-")) return null;
+  const section = tabId.slice(4);
+  if (section === "epochs") {
+    return pickedCheckpoint ? `#${pickedCheckpoint}` : "#epochs";
+  }
+  const route = resolveHashRoute(`#${section}`, []);
+  return route && route.section === section ? `#${section}` : null;
 }
