@@ -354,6 +354,7 @@ where
             &intent.subject_id,
             cid,
             DocumentLinkSetOp::Link,
+            &|_| Ok(true),
             now_iso,
         ) {
             Ok(out) => latest_linked = Some(out.linked_container_ids),
@@ -385,6 +386,7 @@ where
             &intent.subject_id,
             cid,
             DocumentLinkSetOp::Unlink,
+            &|_| Ok(true),
             now_iso,
         ) {
             return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);

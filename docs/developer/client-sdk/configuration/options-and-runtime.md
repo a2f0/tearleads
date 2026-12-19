@@ -92,10 +92,12 @@ reconciler owns remote discovery and prioritizes the active container.
 Permanently destroy with
 `tearleads.containerContents.documentLinks().purgeDocument({ note })`; remote
 purge requires one link and verifies its
-[signed proof](../../../sync/document-purge-verification.md). A container store's
-`purgeContainer` and `emptyTrash` first wait for moves queued inside their
-scope, reporting the wait through `PurgeOptions.onMoveSettlement`
-([`PurgeMoveSettlement`](../../../../packages/client-sdk/src/stores/container-contents/types.ts)).
+[signed proof](../../../sync/document-purge-verification.md). It, and a container
+store's `purgeContainer` and `emptyTrash`, delete only what is still in the
+selected folder [by its signed
+path](../../../sync/document-purge-verification.md#before-a-purge-is-signed). What
+was moved out elsewhere is kept: `purgeDocument` then resolves to `null`, and the
+other two to `false`.
 See [device-first.md](../device-first.md).
 
 ## Constructor Options

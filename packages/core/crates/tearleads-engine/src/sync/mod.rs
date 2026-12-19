@@ -156,6 +156,8 @@ pub mod projections_verify;
 pub mod projections_wire;
 /// Verified document purge proof fetching, cryptographic verification, and terminal teardown.
 pub mod purge;
+/// Checks that a document is still where the user chose to delete it.
+pub mod purge_placement;
 /// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
 pub mod realtime;
 mod realtime_hints;

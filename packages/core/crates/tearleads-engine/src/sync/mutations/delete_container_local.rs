@@ -17,6 +17,7 @@ use crate::materializer::delete_document_projections;
 use crate::seed::deterministic::derive_organization_trash_system_slot;
 
 use super::super::SyncError;
+use super::super::purge_placement::ExpectedPurgePlacement;
 
 /// Result of deleting a single container.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,11 @@ pub struct PurgeContainerOutcome {
     pub purged_document_count: usize,
     /// Number of multi-linked documents unlinked from the purged subtree.
     pub unlinked_document_count: usize,
+    /// Number of documents kept because they are no longer where the user
+    /// selected them, or because the server's word that they are gone is unproven.
+    pub kept_document_count: usize,
+    /// Folders kept because they were moved out or still hold something.
+    pub kept_container_ids: Vec<String>,
     /// Deleted container ids (leaf-first).
     pub deleted_container_ids: Vec<String>,
 }
@@ -50,7 +56,9 @@ pub(super) struct AffectedDocumentRow {
 
 pub(super) struct PurgeScope {
     pub(super) to_delete: Vec<ContainerRecord>,
-    pub(super) doc_scope: BTreeSet<String>,
+    pub(super) root_parent_id: Option<String>,
+    root_is_synced: bool,
+    pub(super) expected: ExpectedPurgePlacement,
     pub(super) docs: Vec<AffectedDocumentRow>,
 }
 
@@ -58,10 +66,15 @@ pub(super) struct PurgeScope {
 /// canonical organization-scoped `sys_v1_...` Trash slot or legacy `"trash"`).
 #[must_use]
 pub fn is_trash_container(container: &ContainerRecord) -> bool {
-    let Some(slot) = container.system_slot.as_deref() else {
-        return false;
-    };
-    slot == "trash" || slot == derive_organization_trash_system_slot(&container.organization_id)
+    container
+        .system_slot
+        .as_deref()
+        .is_some_and(|slot| is_trash_slot(slot, &container.organization_id))
+}
+
+/// Whether `slot` is the Trash slot of `organization_id`, or the legacy one.
+pub(in crate::sync) fn is_trash_slot(slot: &str, organization_id: &str) -> bool {
+    slot == "trash" || slot == derive_organization_trash_system_slot(organization_id)
 }
 
 /// Collects containers in the subtree rooted at `root_id` ordered leaf-first
@@ -222,20 +235,26 @@ pub fn ensure_container_locally_empty<S: StoragePort + ?Sized>(
             "cannot delete root container '{container_id}'"
         )));
     }
-    let (_, kids) = collect_subtree_containers_leaf_first(storage, container_id, true)?;
-    if !kids.is_empty() {
+    if let Some(content) = local_container_content(storage, container_id)? {
         return Err(SyncError::Protocol(format!(
-            "container '{container_id}' is not empty (has child containers); use purgeContainer"
-        )));
-    }
-    let mut scope = BTreeSet::new();
-    scope.insert(container_id.to_owned());
-    if !collect_documents_in_containers(storage, &scope)?.is_empty() {
-        return Err(SyncError::Protocol(format!(
-            "container '{container_id}' is not empty (has documents); use purgeContainer"
+            "container '{container_id}' is not empty (has {content}); use purgeContainer"
         )));
     }
     Ok(container)
+}
+
+/// Names what `container_id` still holds on this device, if anything.
+pub(super) fn local_container_content<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<Option<&'static str>, SyncError> {
+    let (_, kids) = collect_subtree_containers_leaf_first(storage, container_id, true)?;
+    if !kids.is_empty() {
+        return Ok(Some("child containers"));
+    }
+    let scope = tearleads_core::canonical::collect_btree_set([container_id.to_owned()]);
+    let docs = collect_documents_in_containers(storage, &scope)?;
+    Ok((!docs.is_empty()).then_some("documents"))
 }
 
 /// Deletes a single local-only container (refusing if synced, root, or non-empty).
@@ -282,13 +301,16 @@ pub(super) fn collect_validated_purge_scope<S: StoragePort + ?Sized>(
     let docs = collect_documents_in_containers(storage, &doc_scope)?;
     Ok(PurgeScope {
         to_delete,
-        doc_scope,
+        expected: ExpectedPurgePlacement::subtree(storage, &root, doc_scope)?,
+        root_is_synced: root.server_created_at.is_some(),
+        root_parent_id: root.parent_id,
         docs,
     })
 }
 
 /// Returns `true` when purging `root_id` (with `keep_root`) touches at least
-/// one synced container or synced document requiring remote API calls.
+/// one synced container or synced document requiring remote API calls, or takes
+/// anything out of a synced folder, whose signed place has to be checked.
 ///
 /// # Errors
 /// Returns [`SyncError`] if `root_id` is missing or invalid (`keep_root` on non-Trash).
@@ -298,11 +320,14 @@ pub fn purge_requires_remote_sync<S: StoragePort + ?Sized>(
     keep_root: bool,
 ) -> Result<bool, SyncError> {
     let scope = collect_validated_purge_scope(storage, root_id, keep_root)?;
-    Ok(scope
-        .to_delete
-        .iter()
-        .any(|c| c.server_created_at.is_some())
-        || scope.docs.iter().any(|d| d.document_id.is_some()))
+    Ok(
+        (scope.root_is_synced && !(scope.docs.is_empty() && scope.to_delete.is_empty()))
+            || scope
+                .to_delete
+                .iter()
+                .any(|c| c.server_created_at.is_some())
+            || scope.docs.iter().any(|d| d.document_id.is_some()),
+    )
 }
 
 /// Synchronously purges a strictly local-only container subtree (or local-only Trash contents).
@@ -338,6 +363,8 @@ pub fn purge_container_tree_local<S: StoragePort + ?Sized>(
         root_container_id: root_id.to_owned(),
         purged_document_count,
         unlinked_document_count: 0,
+        kept_document_count: 0,
+        kept_container_ids: Vec::new(),
         deleted_container_ids,
     })
 }

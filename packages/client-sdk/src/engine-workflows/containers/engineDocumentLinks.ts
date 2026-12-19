@@ -274,6 +274,8 @@ async function purgeEngineDocument(
           }
         : null;
     }
+    // The document was moved out of the folder it was selected in, so it stays.
+    if ("keptDocumentId" in outcome.data) return null;
     return mapRemotePurgeResult(outcome.data, input.note.documentId);
   } catch {
     return null;

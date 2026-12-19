@@ -17,6 +17,7 @@ use tearleads_engine::sync::mutations::{
     purge_container_tree_remote, purge_local_document_rows, purge_requires_remote_sync,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
 
 #[cfg(test)]
 use crate::commands::{opt_str, req_str};
@@ -24,7 +25,7 @@ use crate::commands_remote::RemoteTapeRawOutput;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
-use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowStart};
+use crate::remote_tape::{MAX_REMOTE_WORKFLOW_STEPS, RemoteTapeSpec, RemoteWorkflowStart};
 use crate::session_state::WasmEngineState;
 use crate::sync_effects::StepHttpPort;
 
@@ -86,7 +87,7 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
     spec: &ContainerDeletePurgeSpec,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    match spec {
+    let payload = match spec {
         ContainerDeletePurgeSpec::Delete {
             container_id,
             required_ancestor_id,
@@ -98,15 +99,12 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 required_ancestor_id.as_deref(),
                 now_iso,
             )?;
-            Ok((
-                json!({
-                    "mode": "remote",
-                    "containerId": out.container_id,
-                    "deleted": true,
-                    "deletedAt": out.deleted_at,
-                }),
-                PURGE_INVALIDATION_SLICES.to_vec(),
-            ))
+            json!({
+                "mode": "remote",
+                "containerId": out.container_id,
+                "deleted": true,
+                "deletedAt": out.deleted_at,
+            })
         }
         ContainerDeletePurgeSpec::Purge { container_id }
         | ContainerDeletePurgeSpec::EmptyTrash {
@@ -123,47 +121,54 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 held,
                 container_id,
                 keep_root,
+                MAX_REMOTE_WORKFLOW_STEPS,
                 now_iso,
             )?;
-            Ok((
-                json!({
-                    "mode": "remote",
-                    "rootContainerId": out.root_container_id,
-                    "purgedDocumentCount": out.purged_document_count,
-                    "unlinkedDocumentCount": out.unlinked_document_count,
-                    "deletedContainerIds": out.deleted_container_ids,
-                }),
-                PURGE_INVALIDATION_SLICES.to_vec(),
-            ))
+            json!({
+                "mode": "remote",
+                "rootContainerId": out.root_container_id,
+                "purgedDocumentCount": out.purged_document_count,
+                "unlinkedDocumentCount": out.unlinked_document_count,
+                "keptDocumentCount": out.kept_document_count,
+                "keptContainerIds": out.kept_container_ids,
+                "deletedContainerIds": out.deleted_container_ids,
+            })
         }
         ContainerDeletePurgeSpec::PurgeDocument {
             local_id,
             document_id,
         } => {
             let exec = require_executor(executor, spec.operation_name())?;
-            let committed = exec.purge_document(
+            // No other operation changes these rows while the workflow runs, so
+            // each replay of it reads what the user saw.
+            let expected = ExpectedPurgePlacement::document(storage, local_id, document_id)?;
+            let outcome = exec.purge_document(
                 storage,
                 client,
                 rng,
                 held,
                 "documents",
+                local_id,
                 document_id,
+                &expected,
                 now_iso,
             )?;
-            let evicted = tearleads_core::canonical::collect_btree_set([document_id.clone()]);
-            exec.evict_document_projections(&evicted);
-            purge_local_document_rows(storage, local_id)?;
-            Ok((
+            if let DocumentPurgeOutcome::Purged(committed) = outcome {
+                let evicted = tearleads_core::canonical::collect_btree_set([document_id.clone()]);
+                exec.evict_document_projections(&evicted);
+                purge_local_document_rows(storage, local_id)?;
                 json!({
                     "mode": "remote",
                     "documentId": document_id,
                     "purgedAt": committed.purge_checkpoint.updated_at,
                     "reclaimedBlobStorageKeys": committed.reclaimed_blob_storage_keys,
-                }),
-                PURGE_INVALIDATION_SLICES.to_vec(),
-            ))
+                })
+            } else {
+                json!({ "mode": "remote", "keptDocumentId": document_id })
+            }
         }
-    }
+    };
+    Ok((payload, PURGE_INVALIDATION_SLICES.to_vec()))
 }
 
 /// Drops queued sync lanes for containers removed by a remote delete/purge/emptyTrash

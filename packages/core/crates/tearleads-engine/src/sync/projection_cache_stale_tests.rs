@@ -139,6 +139,7 @@ fn relink(
         document_id,
         "ctr-other",
         op,
+        &|_| Ok(true),
         NOW,
     );
     (http.requests, result.map(drop))

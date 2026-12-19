@@ -55,6 +55,19 @@ pub struct DocumentLinkSetOutcome {
     pub mutated: bool,
 }
 
+fn unchanged_link_set(
+    document_id: &str,
+    parsed: &ParsedDocLinkState<'_>,
+) -> DocumentLinkSetOutcome {
+    DocumentLinkSetOutcome {
+        document_id: document_id.to_owned(),
+        linked_container_ids: parsed.current_linked.clone(),
+        manifest_hash: parsed.prev_manifest_hash.to_owned(),
+        content_key_epoch: parsed.current_ck_epoch,
+        mutated: false,
+    }
+}
+
 fn check_idempotent_link_set<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
@@ -78,13 +91,7 @@ fn check_idempotent_link_set<S: StoragePort + ?Sized>(
                 parsed.current_ck_epoch,
                 now_iso,
             )?;
-            Ok(Some(DocumentLinkSetOutcome {
-                document_id: document_id.to_owned(),
-                linked_container_ids: parsed.current_linked.clone(),
-                manifest_hash: parsed.prev_manifest_hash.to_owned(),
-                content_key_epoch: parsed.current_ck_epoch,
-                mutated: false,
-            }))
+            Ok(Some(unchanged_link_set(document_id, parsed)))
         }
         DocumentLinkSetOp::Unlink if !already_linked => {
             persist_link_set_local_ack(
@@ -96,13 +103,7 @@ fn check_idempotent_link_set<S: StoragePort + ?Sized>(
                 parsed.current_ck_epoch,
                 now_iso,
             )?;
-            Ok(Some(DocumentLinkSetOutcome {
-                document_id: document_id.to_owned(),
-                linked_container_ids: parsed.current_linked.clone(),
-                manifest_hash: parsed.prev_manifest_hash.to_owned(),
-                content_key_epoch: parsed.current_ck_epoch,
-                mutated: false,
-            }))
+            Ok(Some(unchanged_link_set(document_id, parsed)))
         }
         DocumentLinkSetOp::Unlink if parsed.current_linked.len() <= 1 => {
             Err(SyncError::Protocol(format!(
@@ -362,6 +363,9 @@ fn commit_link_set_success<S: StoragePort + ?Sized>(
 /// mutation, repairing stale container KEK paths if needed, rotating the
 /// document DEK on unlink or stale bundle, and rewrapping active attachments.
 ///
+/// Signs nothing, and reports the current links, unless `still_wanted` holds
+/// for the head it would sign for, which may be newer than the caller's.
+///
 /// # Errors
 /// Returns [`SyncError`] on HTTP refusal, verification failure, crypto error, or SQLite error.
 #[allow(clippy::too_many_arguments)]
@@ -375,6 +379,7 @@ pub fn mutate_document_link_set<S, H, K, C, R>(
     document_id: &str,
     target_container_id: &str,
     op: DocumentLinkSetOp,
+    still_wanted: &dyn Fn(&Value) -> Result<bool, SyncError>,
     now_iso: &str,
 ) -> Result<DocumentLinkSetOutcome, SyncError>
 where
@@ -436,6 +441,9 @@ where
             exec.insert_verified_doc_projection(document_id.to_owned(), doc_proj.clone());
         }
         let parsed = parse_doc_link_state(&doc_proj)?;
+        if !still_wanted(&doc_proj)? {
+            return Ok(unchanged_link_set(document_id, &parsed));
+        }
         if let Some(idempotent) = check_idempotent_link_set(
             storage,
             document_id,

@@ -47,9 +47,8 @@ fn build_fixture_kek_entry(
     let mut targets_vec = Vec::new();
     let mut wraps_vec = Vec::new();
     if let Some((pid, p)) = parent {
-        let p_keh = p.proj_wire["containerKeks"][0]["keyEpochHash"]
-            .as_str()
-            .unwrap();
+        let p_keks = p.proj_wire["containerKeks"].as_array().unwrap();
+        let p_keh = p_keks.last().unwrap()["keyEpochHash"].as_str().unwrap();
         let (pw, pt) = build_container_parent_wrap(
             rng,
             key_epoch_id,
@@ -146,7 +145,7 @@ pub(crate) fn build_container_fixture_impl(
         "directGrants": direct_grants,
         "referencedPrincipalHeads": [], "referencedUserDeviceHeads": user_heads,
     });
-    let deps: Vec<String> = parent_mh.map(str::to_owned).into_iter().collect();
+    let deps = parent.map_or_else(Vec::new, |(_, p)| p.path_hashes());
     let ctr_signed = sign_access_event(
         rng,
         &AccessEventSignInput {
@@ -195,10 +194,9 @@ pub(crate) fn build_container_fixture_impl(
     });
     let mut path_hashes = deps;
     path_hashes.push(ctr_derived.manifest_hash.clone());
-    let mut keks = Vec::new();
-    if let Some((_, p)) = parent {
-        keks.push(p.proj_wire["containerKeks"][0].clone());
-    }
+    let mut keks = parent.map_or_else(Vec::new, |(_, p)| {
+        p.proj_wire["containerKeks"].as_array().unwrap().clone()
+    });
     keks.push(ctr_kek);
     let proj_wire = json!({
         "containerId": container_id, "organizationId": org_id,

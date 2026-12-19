@@ -79,6 +79,7 @@ pub use self::delete_container::{
     is_trash_container, purge_container_tree_local, purge_container_tree_remote,
     purge_local_document_rows, purge_requires_remote_sync,
 };
+pub(super) use self::delete_container_local::is_trash_slot;
 pub use self::move_intent_replay::{ContainerMoveReplayOutcome, replay_container_move_intent};
 pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
 #[cfg(test)]

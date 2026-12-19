@@ -109,6 +109,13 @@ pub(crate) struct ContainerFixture {
     pub(crate) proj_wire: Value,
 }
 
+impl ContainerFixture {
+    /// The signed manifests from the root down to this container.
+    pub(crate) fn path_hashes(&self) -> Vec<String> {
+        serde_json::from_value(self.proj_wire["path"].clone()).unwrap()
+    }
+}
+
 pub(crate) use crate::tests_child_projection_fixtures::build_container_fixture;
 
 fn verify_doc_projection_fixture(document_id: &str, actor: &LiveActor, projection: &Value) {
