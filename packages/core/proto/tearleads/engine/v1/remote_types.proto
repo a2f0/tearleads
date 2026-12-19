@@ -124,6 +124,8 @@ message RemotePolicyHistorySigner {
 // engine reads the current policies from its verified cache, then authors and
 // signs every policy and container mutation the change takes.
 message RemoteGroupCommit {
+  reserved 9;
+  reserved "payload_ciphertext";
   PolicyJournalScope scope = 1;
   string group_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   optional string read_model_cursor = 3 [(tearleads.core.v1.require_well_formed) = true];
@@ -134,8 +136,6 @@ message RemoteGroupCommit {
   optional SyncCallerUnwrapKeys caller_keys = 6;
   repeated SyncUserEncryptionTarget user_targets = 7;
   repeated SyncTrustedSignerPublicKey signer_public_keys = 8;
-  // `createGroup`: the encrypted group metadata.
-  optional string payload_ciphertext = 9 [(tearleads.core.v1.require_well_formed) = true];
   // `addUserToGroup` and `removeUserFromGroup`.
   optional string user_id = 10 [(tearleads.core.v1.require_well_formed) = true];
   // `addUserToGroup`.
@@ -144,6 +144,18 @@ message RemoteGroupCommit {
   optional string container_id = 12 [(tearleads.core.v1.require_well_formed) = true];
   // `setGrant`.
   optional string access_level = 13 [(tearleads.core.v1.require_well_formed) = true];
+  // `createGroup`: the group's name, which the engine seals with the key of the
+  // organization's metadata container. The server never sees it.
+  optional string name = 14 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  // `createGroup`: opaque server-signed ContainerWriterProjectionResponse JSON
+  // object of that container (zeroized on drop).
+  optional string metadata_projection_json = 15 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
 }
 
 message RemoteOrgWorkflowRequest {

@@ -5,6 +5,7 @@
 /// Authoring of one group change as the complete set of policies it commits.
 pub mod group_commit;
 mod group_commit_containers;
+pub mod group_metadata;
 /// Authenticated JSON HTTP client with `GET`/`POST`/`PUT`/`DELETE` body support,
 /// Bearer auth, API version tracking, and `202` principal-history preparation retry.
 pub mod http;

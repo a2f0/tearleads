@@ -3,33 +3,39 @@
 
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
-use tearleads_proto::engine::v1::{RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest};
+use tearleads_proto::engine::v1::{
+    RemoteGroupCommit, RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest,
+};
+use zeroize::Zeroizing;
 
-use crate::commands_remote_org_groups_parse::GroupCommitSpec;
+use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty, require_opt_non_empty};
 use crate::proto_org_encode::decode_journal_scope_proto;
 use crate::proto_remote_auth_shared::opt_string;
+use crate::proto_remote_containers::decode_req_json_object;
 use crate::proto_sync_creds::{
     decode_caller_keys_proto, decode_explicit_author_proto, decode_signer_public_keys_proto,
     decode_user_targets_proto,
 };
 
-pub(crate) fn decode_group_commit(
-    req: &RemoteOrgWorkflowRequest,
+fn decode_change(
+    commit: &RemoteGroupCommit,
     operation: RemoteOrgWorkflowOperation,
-) -> Result<OrgWorkflowSpec, EngineProtoError> {
-    let commit = req
-        .group_commit
-        .as_ref()
-        .ok_or_else(|| EngineProtoError::invalid_argument("missing required 'groupCommit'"))?;
+) -> Result<RequestedGroupChange, EngineProtoError> {
     let text = |raw: &Option<String>, field: &str| {
         require_opt_non_empty(raw.as_deref(), field).map(str::to_owned)
     };
-    let change = match operation {
-        RemoteOrgWorkflowOperation::CreateGroup => GroupCommitChange::Create {
-            payload_ciphertext: text(&commit.payload_ciphertext, "payloadCiphertext")?,
-        },
+    Ok(RequestedGroupChange::Edit(match operation {
+        RemoteOrgWorkflowOperation::CreateGroup => {
+            return Ok(RequestedGroupChange::Create {
+                name: Zeroizing::new(text(&commit.name, "name")?),
+                metadata_projection: decode_req_json_object(
+                    commit.metadata_projection_json.as_deref(),
+                    "metadataProjectionJson",
+                )?,
+            });
+        }
         RemoteOrgWorkflowOperation::DeleteGroup => GroupCommitChange::Delete,
         RemoteOrgWorkflowOperation::AddUserToGroup => GroupCommitChange::AddUser {
             user_id: text(&commit.user_id, "userId")?,
@@ -53,7 +59,18 @@ pub(crate) fn decode_group_commit(
                 "'groupCommit' does not apply to this operation",
             ));
         }
-    };
+    }))
+}
+
+pub(crate) fn decode_group_commit(
+    req: &RemoteOrgWorkflowRequest,
+    operation: RemoteOrgWorkflowOperation,
+) -> Result<OrgWorkflowSpec, EngineProtoError> {
+    let commit = req
+        .group_commit
+        .as_ref()
+        .ok_or_else(|| EngineProtoError::invalid_argument("missing required 'groupCommit'"))?;
+    let change = decode_change(commit, operation)?;
     let scope = decode_journal_scope_proto(commit.scope.as_ref())?;
     let author = decode_explicit_author_proto(commit.author.as_ref())?;
     if author.organization_id != scope.organization_id || author.signer_user_id != scope.user_id {

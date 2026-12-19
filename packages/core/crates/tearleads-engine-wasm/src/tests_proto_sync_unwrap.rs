@@ -1,6 +1,6 @@
 //! Positive round-trip and validation tests for `SyncInstallCredentials`
-//! (caller keys, group policies, enrolled-device author), `UnwrapContainerKeks`
-//! (explicit and installed caller keys), and `ClearRemoteSyncState` replacement.
+//! (caller keys, group policies, enrolled-device author) and
+//! `ClearRemoteSyncState` replacement.
 
 use std::collections::HashMap;
 
@@ -27,22 +27,23 @@ use tearleads_proto::engine::v1::{
     SyncAuthorCredentials, SyncCallerUnwrapKeys, SyncGroupPrincipalPolicy, SyncHistoricalGroupHead,
     SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
     SyncInstallCredentialsResponse, SyncSetSessionRequest, SyncSetSessionResponse,
-    SyncTrustedSignerPublicKey, SyncUserEncryptionTarget, UnwrapContainerKeksRequest,
-    UnwrapContainerKeksResponse,
+    SyncTrustedSignerPublicKey, SyncUserEncryptionTarget,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
+use crate::test_host::NativeCallbackHost;
 use crate::tests_proto_containers::TestRes;
 use crate::tests_proto_dispatch::ProtoHarness;
 
-fn sync_rpc(name: &str) -> String {
+pub(crate) fn sync_rpc(name: &str) -> String {
     format!("tearleads.engine.v1.EngineSyncService/{name}")
 }
 
-const ENROLLED_DEV_ID: &str = "44444444-4444-4444-8444-444444444444";
+pub(crate) const CONTAINER_ID: &str = "ctr-unwrap-1";
+pub(crate) const ENROLLED_DEV_ID: &str = "44444444-4444-4444-8444-444444444444";
 
-fn init_sync(h: &mut ProtoHarness) -> TestRes<()> {
+pub(crate) fn init_sync(h: &mut ProtoHarness) -> TestRes<()> {
     let _: SyncInitResponse = h.call(
         &sync_rpc("SyncInit"),
         &SyncInitRequest {
@@ -64,21 +65,21 @@ fn init_sync(h: &mut ProtoHarness) -> TestRes<()> {
     Ok(())
 }
 
-struct KekFixture {
-    epoch_id: String,
-    kek: [u8; 32],
-    user_fp: String,
-    user_pk: Vec<u8>,
-    user_sk: Vec<u8>,
-    group_epoch_id: String,
-    group_fp: String,
-    group_pk: Vec<u8>,
-    group_sk: Vec<u8>,
-    projection: Value,
+pub(crate) struct KekFixture {
+    pub(crate) epoch_id: String,
+    pub(crate) kek: [u8; 32],
+    pub(crate) user_fp: String,
+    pub(crate) user_pk: Vec<u8>,
+    pub(crate) user_sk: Vec<u8>,
+    pub(crate) group_epoch_id: String,
+    pub(crate) group_fp: String,
+    pub(crate) group_pk: Vec<u8>,
+    pub(crate) group_sk: Vec<u8>,
+    pub(crate) projection: Value,
 }
 
-fn build_kek_fixture(h: &ProtoHarness) -> TestRes<KekFixture> {
-    let container_id = "ctr-unwrap-1";
+pub(crate) fn build_kek_fixture(host: &NativeCallbackHost) -> TestRes<KekFixture> {
+    let container_id = CONTAINER_ID;
     let kek = [0x4Au8; 32];
     let epoch_id = compute_container_kek_material_id(container_id, 1, &kek)?;
     let container_pair = derive_container_kek_wrapping_key_pair(container_id, &kek)?;
@@ -89,7 +90,7 @@ fn build_kek_fixture(h: &ProtoHarness) -> TestRes<KekFixture> {
     let user_epoch_id = derive_user_recipient_key_epoch_id("alice", 1, &"a".repeat(64));
     let group_epoch_id =
         derive_principal_recipient_key_epoch_id("group", "grp-1", 1, &"b".repeat(64));
-    let mut rng = HostRng::new(&h.host);
+    let mut rng = HostRng::new(host);
     let user_wrap = wrap_container_kek_for_recipient(&mut rng, &user_pub, &kek)?;
     let group_wrap = wrap_container_kek_for_recipient(&mut rng, &group_pub, &kek)?;
     let projection = json!({
@@ -142,7 +143,7 @@ fn build_kek_fixture(h: &ProtoHarness) -> TestRes<KekFixture> {
     })
 }
 
-fn full_credentials_request(
+pub(crate) fn full_credentials_request(
     fx: &KekFixture,
     author: SyncAuthorCredentials,
     member_user_ids: Vec<String>,
@@ -197,7 +198,7 @@ fn sync_install_credentials_exercises_caller_keys_group_policies_enrolled_signer
 -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     init_sync(&mut h)?;
-    let fx = build_kek_fixture(&h)?;
+    let fx = build_kek_fixture(&h.host)?;
     let (sign_pub, sign_secret) = ml_dsa87_keygen(&[0x53; 32])?;
 
     let explicit_author = SyncAuthorCredentials {
@@ -298,83 +299,6 @@ fn sync_install_credentials_exercises_caller_keys_group_policies_enrolled_signer
             .status
             .as_ref()
             .is_some_and(|s| s.credentials_installed)
-    );
-    Ok(())
-}
-
-#[test]
-fn unwrap_container_keks_round_trip_with_explicit_and_installed_caller_keys() -> TestRes<()> {
-    let mut h = ProtoHarness::open_migrated()?;
-    init_sync(&mut h)?;
-    let fx = build_kek_fixture(&h)?;
-    let proj_json = fx.projection.to_string();
-
-    // 1. Explicit user caller key unwraps the 32-byte KEK.
-    let by_user: UnwrapContainerKeksResponse = h.call(
-        &sync_rpc("UnwrapContainerKeks"),
-        &UnwrapContainerKeksRequest {
-            projection_json: proj_json.clone(),
-            caller_keys: Some(SyncCallerUnwrapKeys {
-                user_secret_keys_by_fingerprint: HashMap::from([(
-                    fx.user_fp.clone(),
-                    fx.user_sk.clone(),
-                )]),
-                group_secret_keys_by_epoch_id: HashMap::new(),
-            }),
-        },
-    )?;
-    assert_eq!(
-        by_user.keys_by_epoch_id.get(&fx.epoch_id),
-        Some(&fx.kek.to_vec())
-    );
-
-    // 2. Explicit group caller key also unwraps the 32-byte KEK.
-    let by_group: UnwrapContainerKeksResponse = h.call(
-        &sync_rpc("UnwrapContainerKeks"),
-        &UnwrapContainerKeksRequest {
-            projection_json: proj_json.clone(),
-            caller_keys: Some(SyncCallerUnwrapKeys {
-                user_secret_keys_by_fingerprint: HashMap::new(),
-                group_secret_keys_by_epoch_id: HashMap::from([(
-                    fx.group_epoch_id.clone(),
-                    fx.group_sk.clone(),
-                )]),
-            }),
-        },
-    )?;
-    assert_eq!(
-        by_group.keys_by_epoch_id.get(&fx.epoch_id),
-        Some(&fx.kek.to_vec())
-    );
-
-    // 3. Omitting caller_keys falls back to keys installed via SyncInstallCredentials.
-    let (sign_pub, sign_secret) = ml_dsa87_keygen(&[0x55; 32])?;
-    let install = full_credentials_request(
-        &fx,
-        SyncAuthorCredentials {
-            organization_id: "org-1".to_owned(),
-            signer_user_id: "alice".to_owned(),
-            signer_device_id: Some(ENROLLED_DEV_ID.to_owned()),
-            use_enrolled_device_signer: false,
-            signer_public_key: Some(sign_pub.clone()),
-            signer_secret_key: Some(sign_secret),
-        },
-        vec!["alice".to_owned()],
-        vec!["alice".to_owned()],
-        sign_pub,
-    );
-    let _: SyncInstallCredentialsResponse =
-        h.call(&sync_rpc("SyncInstallCredentials"), &install)?;
-    let by_fallback: UnwrapContainerKeksResponse = h.call(
-        &sync_rpc("UnwrapContainerKeks"),
-        &UnwrapContainerKeksRequest {
-            projection_json: proj_json,
-            caller_keys: None,
-        },
-    )?;
-    assert_eq!(
-        by_fallback.keys_by_epoch_id.get(&fx.epoch_id),
-        Some(&fx.kek.to_vec())
     );
     Ok(())
 }

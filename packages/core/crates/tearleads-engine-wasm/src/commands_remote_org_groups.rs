@@ -6,8 +6,10 @@
 use serde_json::{Value, json};
 use tearleads_client::repos::org_anchors::record_principal_grant_retirement;
 use tearleads_engine::admin::group_commit::{
-    AuthoredGroupCommit, GrantedContainers, GroupCommitInput, author_group_commit,
+    AuthoredGroupCommit, GrantedContainers, GroupCommitChange, GroupCommitInput,
+    author_group_commit,
 };
+use tearleads_engine::admin::group_metadata::seal_group_name;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::apply_committed_read_model_delta;
 use tearleads_engine::admin::policy_journal::{
@@ -15,6 +17,7 @@ use tearleads_engine::admin::policy_journal::{
     submit_journaled_principal_mutation,
 };
 use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, PrincipalSigner};
+use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
@@ -23,7 +26,7 @@ use crate::commands_remote_containers::{
     merge_caller_keys, merge_group_policies, merge_signer_public_keys,
 };
 use crate::commands_remote_org_group_keys::adopt_committed_groups;
-use crate::commands_remote_org_groups_parse::GroupCommitSpec;
+use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::commands_remote_org_remat::{
     persist_container_rewrite, plan_container_rewrite, submit_with_carried_retries,
 };
@@ -148,6 +151,27 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             .as_deref()
             .map(DefaultSyncLaneExecutor::caller_keys),
     );
+    let created;
+    let change = match &spec.change {
+        RequestedGroupChange::Edit(change) => change,
+        RequestedGroupChange::Create {
+            name,
+            metadata_projection,
+        } => {
+            created = GroupCommitChange::Create {
+                payload_ciphertext: seal_group_name(
+                    &PureRustBulkCrypto,
+                    rng,
+                    &spec.scope.organization_id,
+                    &spec.group_id,
+                    name,
+                    metadata_projection,
+                    &caller_keys,
+                )?,
+            };
+            &created
+        }
+    };
     let AuthoredGroupCommit {
         mut mutation,
         group_head,
@@ -169,7 +193,7 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             organization_id: &spec.scope.organization_id,
             organization_state_hash: &spec.organization_state_hash,
             group_id: &spec.group_id,
-            change: &spec.change,
+            change,
             user_targets: &spec.user_targets,
             caller_keys: &caller_keys,
             signed_at: now_iso,

@@ -1,5 +1,5 @@
 //! Protobuf credential decoders for `EngineSyncService` (`SyncInstallCredentials`,
-//! `UnwrapContainerKeks`).
+//! `OpenGroupName`).
 
 use std::collections::HashMap;
 

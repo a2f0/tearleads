@@ -22,6 +22,7 @@ use crate::commands_remote_containers::{ContainerMutationOp, ContainerMutationSp
 use crate::commands_remote_org::OrgWorkflowSpec;
 #[cfg(feature = "billing")]
 use crate::commands_remote_org_billing::{OrgBillingOp, RootBillingAdminOp, RootBillingAdminSpec};
+use crate::commands_remote_org_groups_parse::RequestedGroupChange;
 use crate::commands_remote_root::{RootAdminOp, RootAdminSpec};
 use crate::remote_tape::RemoteTapeSpec;
 
@@ -241,13 +242,16 @@ impl OrgWorkflowSpec {
             Self::LeaveOrganization { .. } => OrgOperation::LeaveOrganization,
             Self::ListUserOrganizations => OrgOperation::ListUserOrganizations,
             Self::UpdateOrganizationMembership { .. } => OrgOperation::UpdateOrganizationMembership,
-            Self::GroupCommit(spec) => match spec.change {
-                GroupCommitChange::Create { .. } => OrgOperation::CreateGroup,
-                GroupCommitChange::Delete => OrgOperation::DeleteGroup,
-                GroupCommitChange::AddUser { .. } => OrgOperation::AddUserToGroup,
-                GroupCommitChange::RemoveUser { .. } => OrgOperation::RemoveUserFromGroup,
-                GroupCommitChange::SetGrant(_) => OrgOperation::SetGrant,
-                GroupCommitChange::RevokeGrant { .. } => OrgOperation::RevokeGrant,
+            Self::GroupCommit(spec) => match &spec.change {
+                RequestedGroupChange::Create { .. } => OrgOperation::CreateGroup,
+                RequestedGroupChange::Edit(change) => match change {
+                    GroupCommitChange::Create { .. } => OrgOperation::CreateGroup,
+                    GroupCommitChange::Delete => OrgOperation::DeleteGroup,
+                    GroupCommitChange::AddUser { .. } => OrgOperation::AddUserToGroup,
+                    GroupCommitChange::RemoveUser { .. } => OrgOperation::RemoveUserFromGroup,
+                    GroupCommitChange::SetGrant(_) => OrgOperation::SetGrant,
+                    GroupCommitChange::RevokeGrant { .. } => OrgOperation::RevokeGrant,
+                },
             },
             Self::UpdateOrgProfile { .. } => OrgOperation::UpdateOrgProfile,
             Self::UpdateRosterEntry { .. } => OrgOperation::UpdateRosterEntry,

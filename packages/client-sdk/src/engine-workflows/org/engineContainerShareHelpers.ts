@@ -26,10 +26,10 @@ import { runEngineSyncQueryContainerProjections } from "./engineContainerRemoteW
 import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
 import {
   canonicalGroupNameKey,
-  decryptEngineSignedGroupName,
   type EngineCollectedPolicySigner,
   type EngineResolvedUserTarget,
-  loadEngineOrgMetadataKeyring,
+  loadEngineOrgMetadataContainer,
+  openEngineGroupName,
 } from "./enginePolicyResolution";
 
 export async function loadContainerProjection(
@@ -430,16 +430,16 @@ export async function verifyCustomGroupShareName(input: {
   readonly parsedBundle: PrincipalPolicyBundleResponse | null;
 }): Promise<boolean> {
   if (!input.parsedBundle) return false;
-  const keyring = await loadEngineOrgMetadataKeyring({
+  const signedName = await openEngineGroupName({
+    bundle: input.parsedBundle,
     callerKeys: input.callerKeys,
     client: input.client,
+    container: await loadEngineOrgMetadataContainer(
+      input.client,
+      input.organizationId,
+    ),
     organizationId: input.organizationId,
   });
-  const signedName = await decryptEngineSignedGroupName(
-    input.parsedBundle,
-    input.organizationId,
-    keyring,
-  );
   return (
     canonicalGroupNameKey(signedName) ===
     canonicalGroupNameKey(input.expectedGroupName)

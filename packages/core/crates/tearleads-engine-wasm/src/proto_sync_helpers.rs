@@ -1,26 +1,23 @@
 //! Shared sync core lifecycle helpers, HTTP response decoder, slice-delta
-//! finalizers, and local sync-reset / KEK-unwrap handlers for `proto_sync`.
+//! finalizers, and the local sync-reset handler for `proto_sync`.
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
-use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SessionContext;
 use tearleads_proto::engine::v1::{
     ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, SyncDeliverHttpResponseRequest,
-    SyncStatus, UnwrapContainerKeksRequest, UnwrapContainerKeksResponse,
+    SyncStatus,
 };
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands_remote_containers::unwrap_container_keks_core;
 use crate::commands_remote_reset::{RemoteResetReplacementCore, clear_remote_sync_state_core};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::proto_containers_recovery::{reconcile_editing_sessions_refresh, usize_to_u64};
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
-use crate::proto_sync_creds::decode_caller_keys_proto;
 use crate::proto_sync_status::encode_sync_status_proto;
 use crate::session_state::{InstalledBlobEncryption, WasmEngineState};
 use crate::slice_dirty::push_host_effect_slices;
@@ -268,29 +265,6 @@ pub(crate) fn handle_clear_remote_sync_state<H: EngineHostCallbacks>(
         reset_container_count: usize_to_u64(res.reset_container_count),
         reset_document_count: usize_to_u64(res.reset_document_count),
     })
-}
-
-pub(crate) fn handle_unwrap_container_keks<H: EngineHostCallbacks>(
-    ctx: &EngineDispatchCtx<'_, H>,
-    request: &UnwrapContainerKeksRequest,
-) -> Result<UnwrapContainerKeksResponse, EngineProtoError> {
-    let projection: Value = serde_json::from_str(&request.projection_json).map_err(|err| {
-        EngineProtoError::invalid_argument(format!("invalid 'projectionJson': {err}"))
-    })?;
-    let parsed_keys = decode_caller_keys_proto(request.caller_keys.as_ref());
-    let fallback_keys = ctx
-        .state
-        .sync
-        .as_ref()
-        .and_then(|s| s.executor.as_ref())
-        .map(DefaultSyncLaneExecutor::caller_keys);
-    let unwrapped = unwrap_container_keks_core(&projection, &parsed_keys, fallback_keys)
-        .map_err(EngineProtoError::from_cmd_err)?;
-    let keys_by_epoch_id = unwrapped
-        .into_iter()
-        .map(|(epoch_id, kek)| (epoch_id, kek.to_vec()))
-        .collect();
-    Ok(UnwrapContainerKeksResponse { keys_by_epoch_id })
 }
 
 #[cfg(test)]

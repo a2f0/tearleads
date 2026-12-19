@@ -11,6 +11,7 @@ use tearleads_client::repos::org_read_model::{
 };
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 
+use crate::admin::group_metadata::GroupMetadataKey;
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
@@ -25,10 +26,6 @@ use crate::sync::validate_path_segment;
 use super::SeedError;
 use super::deterministic::derive_member_recovery_key;
 use super::documents::ContinuityGroup;
-pub use super::group_metadata::{
-    GROUP_METADATA_FORMAT, GroupMetadataKey, decrypt_group_metadata, encrypt_group_metadata,
-    is_forbidden_group_name_char,
-};
 pub use super::roster_commit::admit_member_to_roster_online;
 use super::roster_grants::{
     collect_projection_targets, ensure_custom_group_with_members, extract_encapsulation_public_key,

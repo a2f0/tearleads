@@ -32,10 +32,7 @@ use super::deterministic::{
     CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, seed_system_container_id,
 };
 use super::ordered_json::{OrderedFields, OrderedJson};
-use super::roster::{
-    GroupMetadataKey, MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext,
-    decrypt_group_metadata, encrypt_group_metadata,
-};
+use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext};
 use super::runner::{
     SeedContinuityLocalInput, SeedContinuityOnlineInput, seed_continuity_local,
     seed_continuity_online,
@@ -62,60 +59,6 @@ pub(super) type NoRoster<'a> = Option<(
     &'a mut UnusedRegistrar,
     &'a mut RosterProvisioningContext<'a>,
 )>;
-
-#[test]
-fn group_metadata_decrypts_ts_golden_vector_and_rejects_bad_scopes_or_names() {
-    // Generated live via `packages/crypto/src/organization/groupMetadata.ts::encryptGroupMetadata`.
-    const TS_GOLDEN_PAYLOAD: &str = "eyJmb3JtYXQiOiJncm91cC1tZXRhZGF0YS12MSIsIm9yZ2FuaXphdGlvbklkIjoib3JnLWdvbGRlbi0xIiwiZ3JvdXBJZCI6IjExMTExMTExLTIyMjItNDMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImNvbnRhaW5lcklkIjoiY3RyLXJvb3QtMSIsImNvbnRhaW5lcktleUVwb2NoSWQiOiJlcG9jaC0xIiwiaXYiOiJ4UzZIK0x0QVZacXJzTzlqIiwiY2lwaGVydGV4dCI6Iml6UnRCVGNMbENPdmRRWmc0c0I0S2ZqenhmQVgrZEQ4bG4xVFV2Rk9GSlZKS1E9PSJ9";
-
-    let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(101);
-    let key_bytes = [0x42_u8; 32];
-    let key = GroupMetadataKey {
-        organization_id: "org-golden-1",
-        container_id: "ctr-root-1",
-        container_key_epoch_id: "epoch-1",
-        key_material: &key_bytes,
-    };
-    let group_id = "11111111-2222-4333-8444-555555555555";
-
-    assert_eq!(
-        decrypt_group_metadata(&crypto, &key, group_id, TS_GOLDEN_PAYLOAD).unwrap(),
-        "Medical"
-    );
-
-    let enc = encrypt_group_metadata(&crypto, &mut rng, &key, group_id, "  Family Care  ").unwrap();
-    assert!(!enc.contains("Family"));
-    assert_eq!(
-        decrypt_group_metadata(&crypto, &key, group_id, &enc).unwrap(),
-        "Family Care"
-    );
-
-    // Wrong group ID, wrong key material, and forbidden names are rejected.
-    assert!(decrypt_group_metadata(&crypto, &key, "other-group", &enc).is_err());
-    let wrong_bytes = [0x99_u8; 32];
-    let wrong_key = GroupMetadataKey {
-        key_material: &wrong_bytes,
-        ..key
-    };
-    assert!(decrypt_group_metadata(&crypto, &wrong_key, group_id, &enc).is_err());
-
-    for bad_name in [
-        "",
-        "   ",
-        "Line\nBreak",
-        "Zero\u{200B}Width",
-        "Bidi\u{202E}X",
-    ] {
-        assert!(
-            matches!(
-                encrypt_group_metadata(&crypto, &mut rng, &key, group_id, bad_name),
-                Err(SeedError::InvalidSpec(_))
-            ),
-            "expected forbidden group name {bad_name:?} to fail"
-        );
-    }
-}
 
 struct MetaGuardServer {
     projections: BTreeMap<String, Value>,
@@ -452,21 +395,4 @@ fn tracker_row_trims_whitespace_and_ordered_json_matches_js_large_floats() {
         OrderedJson::Float(9_007_199_254_740_992.0).to_json_string(),
         "9007199254740992"
     );
-}
-
-#[test]
-fn group_metadata_encrypt_rejects_empty_scope_fields() {
-    let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(113);
-    let key_bytes = [0x11_u8; 32];
-    let bad_key = GroupMetadataKey {
-        organization_id: "",
-        container_id: "ctr-root",
-        container_key_epoch_id: "ep-1",
-        key_material: &key_bytes,
-    };
-    assert!(matches!(
-        encrypt_group_metadata(&crypto, &mut rng, &bad_key, "grp-1", "Medical"),
-        Err(SeedError::InvalidSpec(_))
-    ));
 }

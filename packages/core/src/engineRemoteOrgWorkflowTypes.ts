@@ -21,7 +21,10 @@ export interface EngineRemoteGroupCommitBaseInput
 export type EngineRemoteGroupCommitChange =
   | {
       readonly operation: "createGroup";
-      readonly payloadCiphertext: string;
+      /** Sealed by the engine: the server never sees it. */
+      readonly name: string;
+      /** The organization's metadata container, whose key seals the name. */
+      readonly metadataProjection: Readonly<Record<string, unknown>>;
     }
   | { readonly operation: "deleteGroup" }
   | {

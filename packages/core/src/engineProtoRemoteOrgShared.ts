@@ -94,7 +94,10 @@ function encodeGroupCommitChange(
 ): ProtoInit<typeof RemoteGroupCommitSchema> {
   switch (change.operation) {
     case "createGroup":
-      return { payloadCiphertext: change.payloadCiphertext };
+      return {
+        metadataProjectionJson: JSON.stringify(change.metadataProjection),
+        name: change.name,
+      };
     case "deleteGroup":
       return {};
     case "addUserToGroup":

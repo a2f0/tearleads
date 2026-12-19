@@ -2,7 +2,6 @@ import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
 import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
-import { encodeBase64 } from "./engineWasmCodec";
 import { assertBoundedSyncHttpBody } from "./engineWasmState";
 import type {
   EngineWasmPullDocumentPageInput,
@@ -19,10 +18,7 @@ import type {
   EngineClearRemoteSyncStateResult,
 } from "./engineWorkflowTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
-import type {
-  ClearRemoteSyncStateResponse,
-  UnwrapContainerKeksResponse,
-} from "./generated/tearleads/engine/v1/sync_pb";
+import type { ClearRemoteSyncStateResponse } from "./generated/tearleads/engine/v1/sync_pb";
 import type { SyncStatus } from "./generated/tearleads/engine/v1/sync_types_pb";
 import { assertWellFormedString, TearleadsCoreError } from "./rpc";
 
@@ -70,7 +66,7 @@ function encodeBase64BytesMap(
   return out;
 }
 
-function encodeCallerUnwrapKeys(
+export function encodeCallerUnwrapKeys(
   callerKeys: EngineWasmSyncCredentialsInput["callerKeys"],
   secrets: Uint8Array[],
 ) {
@@ -385,41 +381,4 @@ export function mapClearRemoteSyncStateResponse(
     resetContainerCount: Number(res.resetContainerCount),
     resetDocumentCount: Number(res.resetDocumentCount),
   };
-}
-
-export function buildUnwrapContainerKeksRequest(params: {
-  readonly projection: Readonly<Record<string, unknown>>;
-  readonly callerKeys?: EngineWasmSyncCredentialsInput["callerKeys"];
-}) {
-  const secrets: Uint8Array[] = [];
-  try {
-    const callerKeys = encodeCallerUnwrapKeys(params.callerKeys, secrets);
-    return {
-      request: {
-        ...(callerKeys !== undefined ? { callerKeys } : {}),
-        projectionJson: JSON.stringify(params.projection),
-      },
-      secrets,
-    };
-  } catch (error) {
-    zeroizeBuffers(secrets);
-    throw error;
-  }
-}
-
-export function mapUnwrapContainerKeksResponse(
-  res: UnwrapContainerKeksResponse,
-): { readonly keysByEpochId: Readonly<Record<string, string>> } {
-  const out: Record<string, string> = {};
-  const entries = Object.entries(res.keysByEpochId);
-  try {
-    for (const [epochId, raw] of entries) {
-      out[epochId] = encodeBase64(raw);
-    }
-    return { keysByEpochId: out };
-  } finally {
-    for (const [, raw] of entries) {
-      raw.fill(0);
-    }
-  }
 }

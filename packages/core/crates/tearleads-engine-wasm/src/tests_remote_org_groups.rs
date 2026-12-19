@@ -7,11 +7,13 @@ use tearleads_client::repos::principal_policy::{
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_engine::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
 use tearleads_engine::admin::policy_mutations::{
     InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalSigner, build_initial_group_policy,
     build_initial_organization_policy, compute_authored_policy_head,
 };
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
+use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{ContainerMutationAuthor, UserEncryptionTarget};
 use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
@@ -21,6 +23,9 @@ use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync_fixtures::{ContainerFixture, LiveActor, build_container_fixture};
+use crate::tests_proto_sync_unwrap::{
+    CONTAINER_ID as KEK_CONTAINER_ID, KekFixture, build_kek_fixture,
+};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_mutations_fixtures::build_share_ack;
 use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
@@ -96,7 +101,7 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
 }
 
 /// Makes `policy` current in the cache, as verifying its history does.
-fn cache_policy(host: &NativeCallbackHost, policy: &Value) {
+pub(crate) fn cache_policy(host: &NativeCallbackHost, policy: &Value) {
     let head = compute_authored_policy_head(policy).unwrap();
     let mut storage = HostStoragePort::new(host);
     let (kind, id) = (head.principal_type.as_str(), head.principal_id.as_str());
@@ -158,6 +163,8 @@ struct Groups {
     state: WasmEngineState,
     fx: GroupFixture,
     directory_hash: String,
+    /// The metadata container, whose key seals group names.
+    container: KekFixture,
 }
 
 impl Groups {
@@ -170,11 +177,13 @@ impl Groups {
         let directory_hash = compute_authored_policy_head(&fx.directory)
             .unwrap()
             .state_hash;
+        let container = build_kek_fixture(&host).unwrap();
         Self {
             host,
             state,
             fx,
             directory_hash,
+            container,
         }
     }
 
@@ -198,6 +207,7 @@ impl Groups {
             },
             "callerKeys": { "userSecretKeysByFingerprint": {
                 encryption_key: encode_canonical_base64(&alice.decap_key),
+                self.container.user_fp.as_str(): encode_canonical_base64(&self.container.user_sk),
             } },
             "userTargets": [target_json(USER_ID, alice), target_json(BOB_ID, &self.fx.bob)],
             "signerPublicKeys": [{
@@ -213,6 +223,13 @@ impl Groups {
             params[field] = value.clone();
         }
         call_ok(&self.host, &mut self.state, "remoteOrgWorkflow", &params)
+    }
+
+    fn create(&self) -> Value {
+        json!({
+            "name": " Family Care ",
+            "metadataProjection": self.container.projection,
+        })
     }
 
     /// Commits a change that the server accepts.
@@ -258,10 +275,6 @@ struct Committed {
     data: Value,
 }
 
-fn create() -> Value {
-    json!({ "payloadCiphertext": "ct-eng" })
-}
-
 fn add_bob() -> Value {
     json!({
         "userId": BOB_ID,
@@ -273,12 +286,24 @@ fn add_bob() -> Value {
 fn group_changes_are_authored_from_the_cached_policies() {
     let mut groups = Groups::new();
 
-    let created = groups.commit("createGroup", &create());
+    let created = groups.commit("createGroup", &groups.create());
+    let container = &groups.container;
     assert_eq!(created.method, "POST");
     let collection = format!("/organizations/{ORG_ID}/groups");
     assert!(created.url.ends_with(&collection), "{}", created.url);
     let policy = &created.body["initialGroupPolicy"];
-    assert_eq!(policy["encryptedPayload"]["ciphertext"], "ct-eng");
+    let name = decrypt_group_metadata(
+        &PureRustBulkCrypto,
+        &GroupMetadataKey {
+            organization_id: ORG_ID,
+            container_id: KEK_CONTAINER_ID,
+            container_key_epoch_id: &container.epoch_id,
+            key_material: &container.kek,
+        },
+        GROUP_ID,
+        policy["encryptedPayload"]["ciphertext"].as_str().unwrap(),
+    );
+    assert_eq!(name.unwrap(), "Family Care");
     assert_eq!(created.data["groupHead"], head_json(policy));
     // Containers name a root signer by its key; policies do not.
     assert_eq!(policy["state"]["signerDeviceId"], "root");
@@ -331,7 +356,7 @@ fn a_refused_group_change_leaves_the_cached_policies_alone() {
     };
     for (status, outcome) in [(409, "initial_refusal"), (503, "outcome_unknown")] {
         let mut groups = Groups::new();
-        let _ = groups.commit("createGroup", &create());
+        let _ = groups.commit("createGroup", &groups.create());
         let before = cached(&groups);
         let (id, ..) = first_http(&groups.ask("addUserToGroup", &add_bob()));
         let refusal = json!({ "error": "no", "code": "principal_policy_conflict" });
@@ -371,7 +396,7 @@ fn alices_container(groups: &Groups) -> ContainerFixture {
 /// Asks to let the new group write to Alice's container, up to the commit that
 /// the engine sends: its request id, its body, and the container before it.
 fn ask_for_grant(groups: &mut Groups) -> (u64, Value, Value) {
-    let _ = groups.commit("createGroup", &create());
+    let _ = groups.commit("createGroup", &groups.create());
     let container = alices_container(groups);
     let mut bundles = serde_json::Map::new();
     let _ = bundles.insert(
@@ -448,7 +473,7 @@ fn a_grant_needs_the_server_to_acknowledge_its_container() {
 fn a_group_change_needs_the_directory_it_was_asked_for() {
     let mut groups = Groups::new();
     groups.directory_hash = "a".repeat(64);
-    let refused = groups.ask("createGroup", &create());
+    let refused = groups.ask("createGroup", &groups.create());
     assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
     assert_eq!(refused["effects"], json!([]), "{refused}");
 }

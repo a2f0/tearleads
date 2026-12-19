@@ -6,6 +6,11 @@ import type {
 } from "./engineProtoClients";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import {
+  createAsyncGroupNameMethods,
+  createGroupNameMethods,
+  type GroupNameMethodKey,
+} from "./engineProtoGroupNameMethods";
+import {
   buildClearRemoteSyncStateRequest,
   buildSyncDeliverHttpErrorRequest,
   buildSyncDeliverHttpResponseRequest,
@@ -14,9 +19,7 @@ import {
   buildSyncPullDocumentPageRequest,
   buildSyncRefreshRootLaneRequest,
   buildSyncSetSessionRequest,
-  buildUnwrapContainerKeksRequest,
   mapClearRemoteSyncStateResponse,
-  mapUnwrapContainerKeksResponse,
   requireProtoSyncStatus,
   zeroizeBuffers,
 } from "./engineProtoSyncMappers";
@@ -65,13 +68,13 @@ type SyncEventMethodKey =
   | "syncOnWsClose"
   | "syncOnTimer"
   | "syncLogout"
-  | "clearRemoteSyncState"
-  | "unwrapContainerKeks";
+  | "clearRemoteSyncState";
 
 export type EngineProtoSyncMethodKey =
   | SyncSessionMethodKey
   | SyncQueryMethodKey
-  | SyncEventMethodKey;
+  | SyncEventMethodKey
+  | GroupNameMethodKey;
 
 type AllSyncMethods = EngineDomainMethods & EngineWasmSyncMethods;
 type SyncProtoMethods = Pick<AllSyncMethods, EngineProtoSyncMethodKey>;
@@ -270,16 +273,6 @@ function createSyncEventMethods(
         "SyncStep",
       );
     },
-    unwrapContainerKeks(params) {
-      const { request, secrets } = buildUnwrapContainerKeksRequest(params);
-      try {
-        return mapUnwrapContainerKeksResponse(
-          clients.sync.unwrapContainerKeks(request),
-        );
-      } finally {
-        zeroizeBuffers(secrets);
-      }
-    },
   };
 }
 
@@ -288,6 +281,7 @@ export function createSyncProtoMethods(
   runtimePeerSeed: string,
 ): SyncProtoMethods {
   return {
+    ...createGroupNameMethods(clients),
     ...createSyncEventMethods(clients),
     ...createSyncQueryMethods(clients),
     ...createSyncSessionMethods(clients, runtimePeerSeed),
@@ -457,16 +451,6 @@ function createAsyncSyncEventMethods(
       const res = await clients.sync.syncStep({});
       return requireProtoSyncStatus(res.status, "SyncStep");
     },
-    async unwrapContainerKeks(params) {
-      const { request, secrets } = buildUnwrapContainerKeksRequest(params);
-      try {
-        return mapUnwrapContainerKeksResponse(
-          await clients.sync.unwrapContainerKeks(request),
-        );
-      } finally {
-        zeroizeBuffers(secrets);
-      }
-    },
   };
 }
 
@@ -475,6 +459,7 @@ export function createAsyncSyncProtoMethods(
   runtimePeerSeed: string,
 ): AsyncSyncProtoMethods {
   return {
+    ...createAsyncGroupNameMethods(clients),
     ...createAsyncSyncEventMethods(clients),
     ...createAsyncSyncQueryMethods(clients),
     ...createAsyncSyncSessionMethods(clients, runtimePeerSeed),

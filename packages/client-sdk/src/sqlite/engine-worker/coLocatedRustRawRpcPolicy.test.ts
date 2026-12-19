@@ -59,7 +59,7 @@ const RULE_TABLE: ReadonlyArray<
   [
     "forward",
     SYNC,
-    "GetSyncStatus SyncRequestDocumentSync SyncRequestAttachmentSync ClearRemoteSyncState UnwrapContainerKeks".split(
+    "GetSyncStatus SyncRequestDocumentSync SyncRequestAttachmentSync ClearRemoteSyncState OpenGroupName".split(
       " ",
     ),
   ],

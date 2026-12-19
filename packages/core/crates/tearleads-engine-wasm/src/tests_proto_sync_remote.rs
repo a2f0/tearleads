@@ -7,15 +7,15 @@ use tearleads_proto::engine::v1::{
     ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, ContactsSliceParams,
     DocumentHistorySliceParams, DocumentSessionSliceParams, ExplorerSliceParams,
     FavoritesSliceParams, GetSliceSnapshotRequest, GetSliceSnapshotResponse, GetSyncStatusRequest,
-    GetSyncStatusResponse, InstallBlobKeyRequest, InstallBlobKeyResponse, OrgManagerSliceParams,
-    RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse,
-    RemoteContainerMutationRequest, RemoteOrgWorkflowRequest, RemoteRootAdminRequest,
-    RemoteRootAdminResponse, RootAdminOperation, RuntimeSliceParams, SaveDocumentRequest,
-    SaveDocumentResponse, SeedLocalSyncRefusalsRequest, SeedLocalSyncRefusalsResponse,
-    SyncAuthorCredentials, SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse,
-    SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse, SyncFetchPurgeProofRequest,
-    SyncFetchPurgeProofResponse, SyncHttpHeader, SyncInitRequest, SyncInitResponse,
-    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLifecycle,
+    GetSyncStatusResponse, InstallBlobKeyRequest, InstallBlobKeyResponse, OpenGroupNameRequest,
+    OrgManagerSliceParams, RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest,
+    RemoteAuthWorkflowResponse, RemoteContainerMutationRequest, RemoteOrgWorkflowRequest,
+    RemoteRootAdminRequest, RemoteRootAdminResponse, RootAdminOperation, RuntimeSliceParams,
+    SaveDocumentRequest, SaveDocumentResponse, SeedLocalSyncRefusalsRequest,
+    SeedLocalSyncRefusalsResponse, SyncAuthorCredentials, SyncDeliverHttpErrorRequest,
+    SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse,
+    SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse, SyncHttpHeader, SyncInitRequest,
+    SyncInitResponse, SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLifecycle,
     SyncListDocumentAttachmentsRequest, SyncListDocumentAttachmentsResponse, SyncLoginWsTicket,
     SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest, SyncOnTimerResponse,
     SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest, SyncOnWsFrameResponse,
@@ -27,8 +27,8 @@ use tearleads_proto::engine::v1::{
     SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse, SyncSetOnlineRequest,
     SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse, SyncStatus,
     SyncStepRequest, SyncStepResponse, SystemMonitorSliceParams, TakeRemoteWorkflowResultRequest,
-    TakeRemoteWorkflowResultResponse, UnwrapContainerKeksRequest, get_slice_snapshot_request,
-    get_slice_snapshot_response, host_effect,
+    TakeRemoteWorkflowResultResponse, get_slice_snapshot_request, get_slice_snapshot_response,
+    host_effect,
 };
 use tearleads_proto::v1::ErrorCode;
 use tearleads_viewmodels::slice::SliceId;
@@ -383,9 +383,12 @@ fn sync_service_workflow_queries_and_unwrap_validation() -> TestRes<()> {
     cancel_pending_http(&mut h, proj.status.as_ref(), "projections")?;
 
     h.expect_err(
-        &sync_rpc("UnwrapContainerKeks"),
-        &UnwrapContainerKeksRequest {
-            projection_json: "not-json".to_owned(),
+        &sync_rpc("OpenGroupName"),
+        &OpenGroupNameRequest {
+            organization_id: "org-1".to_owned(),
+            group_id: "group-1".to_owned(),
+            state_hash: "a".repeat(64),
+            projection_json: Some("not-json".to_owned()),
             caller_keys: None,
         },
         ErrorCode::InvalidArgument,

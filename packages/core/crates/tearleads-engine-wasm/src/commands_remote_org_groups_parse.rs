@@ -2,7 +2,6 @@
 //! `deleteGroup`, `addUserToGroup`, `removeUserFromGroup`, `setGrant`,
 //! `revokeGrant`).
 
-#[cfg(test)]
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
@@ -45,13 +44,26 @@ impl OwnedPrincipalSigner {
     }
 }
 
+/// What a group commit asks for.
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) enum RequestedGroupChange {
+    /// A new group, whose name is still to be sealed with the key of the
+    /// organization's metadata container.
+    Create {
+        name: Zeroizing<String>,
+        metadata_projection: Value,
+    },
+    /// A change that can be authored as it is.
+    Edit(GroupCommitChange),
+}
+
 /// One change to a group, and what the caller brings to author it with.
 pub(crate) struct GroupCommitSpec {
     pub(crate) scope: PrincipalMutationJournalScope,
     pub(crate) group_id: String,
     pub(crate) read_model_cursor: Option<String>,
     pub(crate) organization_state_hash: String,
-    pub(crate) change: GroupCommitChange,
+    pub(crate) change: RequestedGroupChange,
     pub(crate) author: ContainerMutationAuthor,
     pub(crate) caller_keys: CallerUnwrapKeys,
     pub(crate) user_targets: StringMap<UserEncryptionTarget>,
@@ -109,24 +121,27 @@ pub(crate) fn parse_group_commit_spec(
 ) -> Result<OrgWorkflowSpec, (&'static str, String)> {
     let text = |field| req_str(params, field).map(str::to_owned);
     let change = match operation {
-        "createGroup" => GroupCommitChange::Create {
-            payload_ciphertext: text("payloadCiphertext")?,
+        "createGroup" => RequestedGroupChange::Create {
+            name: Zeroizing::new(text("name")?),
+            metadata_projection: req_obj_field(params, "metadataProjection")?.clone(),
         },
-        "deleteGroup" => GroupCommitChange::Delete,
-        "addUserToGroup" => GroupCommitChange::AddUser {
+        "deleteGroup" => RequestedGroupChange::Edit(GroupCommitChange::Delete),
+        "addUserToGroup" => RequestedGroupChange::Edit(GroupCommitChange::AddUser {
             user_id: text("userId")?,
             identity_bundle_fingerprint: text("identityBundleFingerprint")?,
-        },
-        "removeUserFromGroup" => GroupCommitChange::RemoveUser {
-            user_id: text("userId")?,
-        },
-        "setGrant" => GroupCommitChange::SetGrant(PrincipalGrantEntry {
-            container_id: text("containerId")?,
-            access_level: text("accessLevel")?,
         }),
-        _ => GroupCommitChange::RevokeGrant {
+        "removeUserFromGroup" => RequestedGroupChange::Edit(GroupCommitChange::RemoveUser {
+            user_id: text("userId")?,
+        }),
+        "setGrant" => {
+            RequestedGroupChange::Edit(GroupCommitChange::SetGrant(PrincipalGrantEntry {
+                container_id: text("containerId")?,
+                access_level: text("accessLevel")?,
+            }))
+        }
+        _ => RequestedGroupChange::Edit(GroupCommitChange::RevokeGrant {
             container_id: text("containerId")?,
-        },
+        }),
     };
     Ok(OrgWorkflowSpec::GroupCommit(Box::new(GroupCommitSpec {
         scope: parse_journal_scope(params)?,

@@ -343,11 +343,10 @@ export {
 } from "./org/engineOrgReadModelAdapter";
 export {
   canonicalGroupNameKey,
-  decryptEngineSignedGroupName,
   type EngineOrgAuthorityDescriptor,
-  type EngineOrgMetadataKeyring,
-  encryptEngineGroupName,
-  loadEngineOrgMetadataKeyring,
+  type EngineOrgMetadataContainer,
+  loadEngineOrgMetadataContainer,
+  openEngineGroupName,
   parseEngineOrgAuthorityDescriptor,
 } from "./org/enginePolicyMetadata";
 export {

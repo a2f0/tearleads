@@ -11,11 +11,11 @@ import {
 } from "../engineLiveSyncCredentials";
 import {
   collectEnginePolicySigners,
-  decryptEngineSignedGroupName,
-  type EngineOrgMetadataKeyring,
-  loadEngineOrgMetadataKeyring,
+  type EngineOrgMetadataContainer,
+  loadEngineOrgMetadataContainer,
   loadEnginePrincipalPolicyBundle,
   loadEnginePrincipalPolicyHistory,
+  openEngineGroupName,
 } from "./enginePolicyResolution";
 
 const hydratedGroupNamesByClient = new WeakMap<
@@ -30,9 +30,9 @@ const adminsAuthorityCacheByClient = new WeakMap<
   EngineClient,
   Map<string, Readonly<Record<string, unknown>>>
 >();
-const orgKeyringCacheByClient = new WeakMap<
+const metadataContainerCacheByClient = new WeakMap<
   EngineClient,
-  Map<string, EngineOrgMetadataKeyring>
+  Map<string, EngineOrgMetadataContainer>
 >();
 
 function getClientMap<V>(
@@ -130,8 +130,8 @@ interface HydrationInput {
   readonly tearleads: Tearleads;
 }
 
-interface KeyringState {
-  keyring: EngineOrgMetadataKeyring;
+interface MetadataContainerState {
+  container: EngineOrgMetadataContainer;
   wasCached: boolean;
 }
 
@@ -164,28 +164,26 @@ function resolveHydrationAuthContext(tearleads: Tearleads) {
   };
 }
 
-type OrgMetadataCallerKeys = NonNullable<
-  Parameters<typeof loadEngineOrgMetadataKeyring>[0]["callerKeys"]
->;
+type OrgMetadataCallerKeys = Parameters<
+  typeof openEngineGroupName
+>[0]["callerKeys"];
 
-async function loadOrGetCachedOrgKeyring(
+async function loadOrGetCachedMetadataContainer(
   client: EngineClient,
   organizationId: string,
-  callerKeys: OrgMetadataCallerKeys,
-): Promise<KeyringState | null> {
-  const keyringCache = getClientMap(orgKeyringCacheByClient, client);
-  const cached = keyringCache.get(organizationId);
+): Promise<MetadataContainerState | null> {
+  const cache = getClientMap(metadataContainerCacheByClient, client);
+  const cached = cache.get(organizationId);
   if (cached) {
-    return { keyring: cached, wasCached: true };
+    return { container: cached, wasCached: true };
   }
   try {
-    const keyring = await loadEngineOrgMetadataKeyring({
-      callerKeys,
+    const container = await loadEngineOrgMetadataContainer(
       client,
       organizationId,
-    });
-    keyringCache.set(organizationId, keyring);
-    return { keyring, wasCached: false };
+    );
+    cache.set(organizationId, container);
+    return { container, wasCached: false };
   } catch {
     return null;
   }
@@ -275,33 +273,36 @@ async function resolveAdminsExternalAuthority(input: {
   }
 }
 
-async function decryptGroupNameWithKeyringRefresh(input: {
+/** A cached container may predate the key that a new name is sealed under. */
+async function openGroupNameWithContainerRefresh(input: {
   readonly bundle: Awaited<ReturnType<typeof loadEnginePrincipalPolicyBundle>>;
   readonly callerKeys: OrgMetadataCallerKeys;
   readonly client: EngineClient;
-  readonly keyringState: KeyringState;
+  readonly containerState: MetadataContainerState;
   readonly organizationId: string;
 }): Promise<string> {
-  const { bundle, callerKeys, client, keyringState, organizationId } = input;
-  try {
-    return await decryptEngineSignedGroupName(
+  const { bundle, callerKeys, client, containerState, organizationId } = input;
+  const open = () =>
+    openEngineGroupName({
       bundle,
-      organizationId,
-      keyringState.keyring,
-    );
-  } catch (decryptError: unknown) {
-    if (!keyringState.wasCached) throw decryptError;
-    const keyringCache = getClientMap(orgKeyringCacheByClient, client);
-    keyringCache.delete(organizationId);
-    const refreshed = await loadEngineOrgMetadataKeyring({
       callerKeys,
       client,
+      container: containerState.container,
       organizationId,
     });
-    keyringCache.set(organizationId, refreshed);
-    keyringState.keyring = refreshed;
-    keyringState.wasCached = false;
-    return decryptEngineSignedGroupName(bundle, organizationId, refreshed);
+  try {
+    return await open();
+  } catch (openError: unknown) {
+    if (!containerState.wasCached) throw openError;
+    const cache = getClientMap(metadataContainerCacheByClient, client);
+    cache.delete(organizationId);
+    containerState.container = await loadEngineOrgMetadataContainer(
+      client,
+      organizationId,
+    );
+    cache.set(organizationId, containerState.container);
+    containerState.wasCached = false;
+    return open();
   }
 }
 
@@ -312,8 +313,8 @@ async function hydrateSingleGroupName(input: {
   readonly cache: Map<string, string | null>;
   readonly callerKeys: OrgMetadataCallerKeys;
   readonly client: EngineClient;
+  readonly containerState: MetadataContainerState;
   readonly group: OrganizationDirectoryAndGroups["groups"][number];
-  readonly keyringState: KeyringState;
   readonly organizationId: string;
   readonly signers: Awaited<ReturnType<typeof collectEnginePolicySigners>>;
 }): Promise<void> {
@@ -322,8 +323,8 @@ async function hydrateSingleGroupName(input: {
     cache,
     callerKeys,
     client,
+    containerState,
     group,
-    keyringState,
     organizationId,
     signers,
   } = input;
@@ -343,16 +344,16 @@ async function hydrateSingleGroupName(input: {
       principalType: "group",
       signers,
     });
-    const name = await decryptGroupNameWithKeyringRefresh({
+    const name = await openGroupNameWithContainerRefresh({
       bundle,
       callerKeys,
       client,
-      keyringState,
+      containerState,
       organizationId,
     });
     cache.set(key, name);
   } catch {
-    getClientMap(orgKeyringCacheByClient, client).delete(organizationId);
+    getClientMap(metadataContainerCacheByClient, client).delete(organizationId);
     cache.set(key, null);
   }
 }
@@ -388,12 +389,11 @@ async function runHydrateCustomGroupNames(
     return;
   }
   const callerKeys = credentials.callerKeys ?? {};
-  const keyringState = await loadOrGetCachedOrgKeyring(
+  const containerState = await loadOrGetCachedMetadataContainer(
     input.client,
     auth.organizationId,
-    callerKeys,
   );
-  if (!keyringState) return;
+  if (!containerState) return;
   const signers = await resolveHydrationPolicySigners({
     apiBaseUrl: input.apiBaseUrl,
     client: input.client,
@@ -415,8 +415,8 @@ async function runHydrateCustomGroupNames(
       cache,
       callerKeys,
       client: input.client,
+      containerState,
       group,
-      keyringState,
       organizationId: auth.organizationId,
       signers,
     });

@@ -374,7 +374,7 @@ function dispatchExtraCommand(
     case "remoteBillingWorkflow":
     case "remoteRootBillingAdmin":
     case "takeRemoteWorkflowResult":
-    case "unwrapContainerKeks":
+    case "openGroupName":
       return dispatchAsyncWorkflowCommand(engine, command, sync);
     case "getOrgReadModel":
     case "listOrgSyncPauses":
