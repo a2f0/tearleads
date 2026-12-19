@@ -130,10 +130,8 @@ export function mapDigestDocumentFoldersResponse(
 ): EngineDocumentFolderDigest[] {
   return res.folders.map((digest) => ({
     containerId: digest.containerId ?? null,
-    content: digest.content,
     documentCount: Number(digest.documentCount),
     identities: digest.identities,
-    sync: digest.sync,
     members: digest.members,
   }));
 }

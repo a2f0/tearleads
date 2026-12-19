@@ -39,17 +39,13 @@ export interface DocumentIndexes {
   requestRefresh(): void;
 }
 
-/** Compare two of these to learn how a container's documents changed. */
+/** Compare two of these to learn whether a container's documents changed. */
 export interface DocumentFolderFingerprints {
-  /** Changes with anything that a document summary shows. */
-  readonly content: string;
   readonly documentCount: number;
-  /** Changes also when a document gets its remote ID or another place. */
+  /** Changes also when a document gets its remote ID. */
   readonly identities: string;
   /** Changes only when a document enters or leaves. */
   readonly members: string;
-  /** Changes with what waits to sync and with what failed to. */
-  readonly sync: string;
 }
 
 export interface LocalProjectionSnapshot {

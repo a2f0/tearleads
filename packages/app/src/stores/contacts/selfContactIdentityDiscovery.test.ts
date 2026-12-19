@@ -103,7 +103,19 @@ const changes: Array<[string, LocalProjectionSnapshot]> = [
   ["local ID", snapshot([{ ...alias, id: "replacement-alias" }])],
   ["current identity", snapshot([{ ...alias, documentId: "other-stream" }])],
   ["cleared identity", snapshot([{ ...alias, documentId: null }])],
-  ["record placement", snapshot([{ ...alias, containerId: "new-folder" }])],
+  [
+    "record placement",
+    {
+      ...snapshot(),
+      // Still linked in the old folder, and now placed in another.
+      documentFolders: fingerprintDocumentFolders(
+        new Map([
+          ["other-folder", [alias]],
+          ["new-folder", [alias]],
+        ]),
+      ),
+    },
+  ],
   ["bucket membership", snapshot([alias], "new-folder")],
   ["all buckets removed", { ...snapshot(), documentFolders: new Map() }],
 ];

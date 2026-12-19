@@ -23,15 +23,9 @@ export function fingerprintDocumentFolders(
             [
               containerId,
               {
-                content: joined(rows, (row) => row),
                 documentCount: rows.length,
-                identities: joined(rows, (row) => [
-                  row.id,
-                  row.documentId,
-                  row.containerId,
-                ]),
+                identities: joined(rows, (row) => [row.id, row.documentId]),
                 members: joined(rows, (row) => row.id),
-                sync: "",
               },
             ] as const,
           ],

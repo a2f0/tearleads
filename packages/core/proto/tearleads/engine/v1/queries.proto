@@ -148,12 +148,8 @@ message DocumentFolderDigest {
   uint64 document_count = 2;
   // Changes only when a document enters or leaves.
   string members = 3;
-  // Changes also when a document gets its remote ID or another place.
+  // Changes also when a document gets its remote ID.
   string identities = 4;
-  // Changes with anything that a document summary shows.
-  string content = 5;
-  // Changes with what waits to sync and with what failed to.
-  string sync = 6;
 }
 
 message DigestDocumentFoldersResponse {

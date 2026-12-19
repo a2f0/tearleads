@@ -26,47 +26,31 @@ function areFoldersEqual(
   right: DocumentFolders,
 ): boolean {
   if (left.size !== right.size) return false;
-  for (const [containerId, { content, sync }] of left) {
-    const other = right.get(containerId);
-    if (other?.content !== content || other.sync !== sync) return false;
+  for (const [containerId, { identities }] of left) {
+    if (right.get(containerId)?.identities !== identities) return false;
   }
   return true;
 }
 
 type DocumentRows = LocalProjectionSnapshot["documentSummariesByContainerId"];
 
-/**
- * The rows of the opened containers, read again where `folders` has another
- * fingerprint than `heldFolders`. A container whose read fails keeps its old
- * fingerprint with its old rows, so that the next pass finds the same change.
- */
+/** The rows of the opened containers, of which each list reads what changed. */
 async function readOpenedRows(
   opened: ReadonlyMap<string, EngineDocumentList>,
-  heldFolders: DocumentFolders,
   heldRows: DocumentRows,
-  folders: Map<string | null, DocumentFolderFingerprints>,
 ): Promise<DocumentRows> {
   const changed = new Map<string, ReadonlyArray<DocumentSummary>>();
   for (const [containerId, list] of Array.from(opened)) {
-    const heldFolder = heldFolders.get(containerId);
-    const hasRows = heldRows.has(containerId);
-    if (hasRows && heldFolder?.content === folders.get(containerId)?.content) {
-      continue;
-    }
+    // A container whose read fails keeps its rows until the next pass.
     const documents = await list.read().catch(() => null);
-    if (documents) {
-      if (documents !== heldRows.get(containerId))
-        changed.set(containerId, documents);
-    } else if (hasRows && heldFolder) folders.set(containerId, heldFolder);
-    else if (hasRows) folders.delete(containerId);
+    if (documents && documents !== heldRows.get(containerId)) {
+      changed.set(containerId, documents);
+    }
   }
   return changed.size === 0 ? heldRows : new Map([...heldRows, ...changed]);
 }
 
-/**
- * What changed since `held`, or null. Fingerprints and rows go together, so the
- * fingerprints never run ahead of the rows.
- */
+/** What changed since `held`, or null. */
 async function readChanges(
   client: EngineClient,
   opened: ReadonlyMap<string, EngineDocumentList>,
@@ -74,8 +58,8 @@ async function readChanges(
 ): Promise<Partial<LocalProjectionSnapshot> | null> {
   const heldFolders = held.documentFolders ?? NO_FOLDERS;
   const heldRows = held.documentSummariesByContainerId;
-  const folders = new Map(await digestEngineDocumentFolders(client));
-  const rows = await readOpenedRows(opened, heldFolders, heldRows, folders);
+  const folders = await digestEngineDocumentFolders(client);
+  const rows = await readOpenedRows(opened, heldRows);
   const sameFolders = areFoldersEqual(heldFolders, folders);
   if (sameFolders && rows === heldRows) return null;
   return {
@@ -85,10 +69,10 @@ async function readChanges(
 }
 
 /**
- * The device-first view over the engine. It holds fingerprints of every
- * container's documents, and the documents themselves only of containers that
- * were active, so a change costs one pass over the documents and a read of the
- * few rows that changed, however many documents the device holds.
+ * The device-first view over the engine. It knows which documents every
+ * container holds, and has the documents themselves only of containers that
+ * were active. A change costs one pass over the IDs, one over the documents of
+ * those containers, and a read of the few rows that changed.
  */
 export function createEngineLocalProjectionView(
   client: EngineClient,

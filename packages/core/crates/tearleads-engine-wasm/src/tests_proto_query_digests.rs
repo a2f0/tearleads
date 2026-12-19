@@ -72,12 +72,11 @@ fn shards(
         .collect())
 }
 
-/// Which of a folder's fingerprints differ: members, identities, content.
-fn changed(before: &DocumentFolderDigest, after: &DocumentFolderDigest) -> [bool; 3] {
+/// Which of a folder's fingerprints differ: members, identities.
+fn changed(before: &DocumentFolderDigest, after: &DocumentFolderDigest) -> [bool; 2] {
     [
         before.members != after.members,
         before.identities != after.identities,
-        before.content != after.content,
     ]
 }
 
@@ -86,7 +85,7 @@ fn folder(h: &mut ProtoHarness, id: &str) -> TestRes<DocumentFolderDigest> {
 }
 
 #[test]
-fn a_folder_fingerprint_says_what_kind_of_change_there_was() -> TestRes<()> {
+fn a_fingerprint_says_what_kind_of_change_there_was() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     let root = boot_root(&mut h, "root-d", "org-d")?.container_id;
     let _ = create_child(&mut h, &root, "org-d", "other-d", "Other", true)?;
@@ -123,14 +122,12 @@ fn a_folder_fingerprint_says_what_kind_of_change_there_was() -> TestRes<()> {
         format!("UPDATE documents SET snapshot_end_version = '' {row}"),
     ];
     for statement in shown {
-        let before = folder(&mut h, &root)?;
+        let before = (folder(&mut h, &root)?, shards(&mut h, Some(&root), None)?);
         sql(&h, &statement)?;
-        let after = folder(&mut h, &root)?;
-        assert_eq!(
-            changed(&before, &after),
-            [false, false, true],
-            "{statement}"
-        );
+        let after = (folder(&mut h, &root)?, shards(&mut h, Some(&root), None)?);
+        assert_eq!(changed(&before.0, &after.0), [false; 2], "{statement}");
+        assert_ne!(before.1, after.1, "{statement}");
+        assert_eq!(after.1, shards(&mut h, Some(&root), None)?);
     }
 
     let before = folder(&mut h, &root)?;
@@ -139,55 +136,15 @@ fn a_folder_fingerprint_says_what_kind_of_change_there_was() -> TestRes<()> {
         &format!("UPDATE document_projection SET document_id = 'bound' {row}"),
     )?;
     let bound = folder(&mut h, &root)?;
-    assert_eq!(changed(&before, &bound), [false, true, true]);
-    assert_eq!(changed(&bound, &folder(&mut h, &root)?), [false; 3]);
+    assert_eq!(changed(&before, &bound), [false, true]);
+    assert_eq!(changed(&bound, &folder(&mut h, &root)?), [false; 2]);
 
     sql(&h, &format!("DELETE FROM document_projection {row}"))?;
     let after = folder(&mut h, &root)?;
-    assert_eq!(changed(&bound, &after), [true, true, true]);
+    assert_eq!(changed(&bound, &after), [true, true]);
     assert_eq!(after.document_count, 1);
     // None of it touched the folder next to it.
-    assert_eq!(changed(&other, &folder(&mut h, "other-d")?), [false; 3]);
-    Ok(())
-}
-
-#[test]
-fn a_folder_fingerprint_follows_what_waits_to_sync() -> TestRes<()> {
-    let mut h = ProtoHarness::open_migrated()?;
-    let root = boot_root(&mut h, "root-d", "org-d")?.container_id;
-    let _ = create_child(&mut h, &root, "org-d", "other-d", "Other", true)?;
-    save(&mut h, &root, "note-01", "note")?;
-    save(&mut h, "other-d", "note-02", "note")?;
-    let other = folder(&mut h, "other-d")?;
-    let now = "'2026-12-19T00:00:00.000Z'";
-    let steps = [
-        "UPDATE document_history_updates SET update_id = NULL WHERE local_id = 'note-01'"
-            .to_owned(),
-        format!(
-            "INSERT INTO document_pending_attachments \
-               (local_id, slot_id, name, byte_length, storage_key, content_sha256, created_at) \
-             VALUES ('note-01', 'slot', 'photo.png', 7, 'key', 'hash', {now})"
-        ),
-        "UPDATE document_pending_attachments SET byte_length = 8".to_owned(),
-        "DELETE FROM document_pending_attachments".to_owned(),
-        format!(
-            "INSERT INTO local_intents \
-               (id, lane, intent_type, subject_id, target_container_id, sync_status, created_at, updated_at) \
-             VALUES ('i', 'document', 'document.move', 'remote-note-01', 'other-d', 'pending', {now}, {now})"
-        ),
-        "UPDATE local_intents SET sync_status = 'blocked', last_error = 'refused'".to_owned(),
-        "UPDATE local_intents SET sync_status = 'synced'".to_owned(),
-        "UPDATE documents SET sync_failure_code = 'too_large' WHERE local_id = 'note-01'"
-            .to_owned(),
-    ];
-    for statement in steps {
-        let before = folder(&mut h, &root)?;
-        sql(&h, &statement)?;
-        let after = folder(&mut h, &root)?;
-        assert_ne!(before.sync, after.sync, "{statement}");
-        assert_eq!(changed(&before, &after), [false; 3], "{statement}");
-    }
-    assert_eq!(other.sync, folder(&mut h, "other-d")?.sync);
+    assert_eq!(changed(&other, &folder(&mut h, "other-d")?), [false; 2]);
     Ok(())
 }
 
@@ -214,15 +171,34 @@ fn a_linked_document_counts_in_each_folder_that_holds_it() -> TestRes<()> {
         "2026-12-19T00:00:00.000Z",
     )?;
     assert_eq!(folder(&mut h, "other-d")?.document_count, 1);
-    assert_eq!(changed(&before, &folder(&mut h, &root)?), [false; 3]);
+    assert_eq!(changed(&before, &folder(&mut h, &root)?), [false; 2]);
     assert_eq!(shards(&mut h, Some("other-d"), None)?.len(), 1);
+
+    // A link names the document by either ID, and both at once count once.
+    sql(
+        &h,
+        "INSERT INTO document_container_projection (document_id, container_id, updated_at) \
+         VALUES ('note-01', 'other-d', ''), ('unknown', 'other-d', '')",
+    )?;
+    assert_eq!(folder(&mut h, "other-d")?.document_count, 1);
+    for place in ["NULL", "''"] {
+        // A link alone places a document too.
+        sql(
+            &h,
+            &format!(
+                "UPDATE document_projection SET container_id = {place} WHERE local_id = 'note-01'"
+            ),
+        )?;
+        let linked = folders(&mut h)?;
+        assert_eq!(linked.keys().collect::<Vec<_>>(), ["other-d", &root]);
+        assert!(linked.values().all(|f| f.document_count == 1));
+        for id in ["other-d", &root] {
+            assert_eq!(shards(&mut h, Some(id), None)?.len(), 1);
+        }
+    }
 
     // Without a place or a link it is still counted, under no container.
     sql(&h, "DELETE FROM document_container_projection")?;
-    sql(
-        &h,
-        "UPDATE document_projection SET container_id = NULL WHERE local_id = 'note-01'",
-    )?;
     let unplaced = folders(&mut h)?;
     assert_eq!(unplaced.len(), 1);
     assert_eq!(unplaced.get("").map(|f| f.document_count), Some(1));

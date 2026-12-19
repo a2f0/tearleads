@@ -34,20 +34,18 @@ interface LocalProjectionSnapshot {
 
 Every container that holds documents has fingerprints in `documentFolders`,
 and only the containers that were active have rows in
-`documentSummariesByContainerId`. Each fingerprint answers one question, so a
-consumer compares the one it needs and never lists documents to find out:
+`documentSummariesByContainerId`. A consumer compares the fingerprint it needs
+and never lists documents to find out:
 
 | Fingerprint | Changes when |
 | --- | --- |
 | `members` | a document enters or leaves the container |
-| `identities` | also when one gets its remote ID or another place |
-| `content` | anything that a document summary shows changes |
-| `sync` | what waits to sync, or failed to, changes |
+| `identities` | also when one gets its remote ID |
 
-The view calls its listeners after every engine change, also one that moved none
-of these. Explorer then reads what the fingerprints do not cover, such as sync
-notices and the folders in Recovery, and a reader whose own read failed can read
-again.
+They are made of IDs alone, because the engine computes them after every change.
+The view calls its listeners after every change too, also one that moved none of
+these. Explorer then reads its item windows and Recovery again, and Notes asks its
+own list for what changed.
 
 A container without rows was not opened. It can still hold documents.
 

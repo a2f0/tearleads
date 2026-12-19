@@ -117,7 +117,7 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
       [sub, 1],
     ].sort(),
   );
-  expect(new Set(folders.map(({ content }) => content)).size).toBe(2);
+  expect(new Set(folders.map(({ members }) => members)).size).toBe(2);
   const inSub = engine.digestDocuments({
     containerId: sub,
     documentKind: "note",

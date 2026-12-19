@@ -1,34 +1,32 @@
 //! Fingerprints of documents (`digestDocuments`, `digestDocumentFolders`). A
 //! caller that holds a list's rows compares them and reads again only what
-//! changed, however long the list is.
+//! changed, however long the list is. Both run after every change in the
+//! engine, so they sort nothing: SQLite hands over the rows of a group in the
+//! order of its tables, and another order at worst has rows read once more.
+
+use std::hash::{DefaultHasher, Hasher as _};
 
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
-use tearleads_core::encode_lower_hex;
-use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 use tearleads_proto::engine::v1::{DocumentFolderDigest, DocumentShardDigest};
 
 use crate::commands_queries::{HYDRATED_SQL, sql_raw_str, sql_str, sql_u64};
-use crate::document_placements::{in_container_sql, placements_sql};
+use crate::document_placements::{every_place_sql, in_container_sql};
 
 /// The group that a document belongs to for good: the end of its local ID,
 /// which is random in the IDs that devices and the API make.
 pub(crate) const SHARD_SQL: &str = "substr(p.local_id, -2)";
 
 /// Everything a document summary shows, and whether the document's content has
-/// arrived, which listings can ask for. `quote` keeps a value from running into
-/// the next one, and tells `NULL` from an empty string.
+/// arrived, which listings can ask for.
 fn content_sql() -> String {
     format!(
-        "quote(p.local_id) || ',' || quote(p.document_id) || ',' || \
-         quote(p.container_id) || ',' || quote(p.organization_id) || ',' || \
-         quote(p.document_kind) || ',' || quote(p.title) || ',' || quote(p.icon) || ',' || \
-         quote(p.updated_at) || ',' || quote(d.effective_access_level) || ',' || \
-         quote(d.access_state_hash) || ',' || quote((\
+        "json_array(p.local_id, p.document_id, p.container_id, p.organization_id, \
+         p.document_kind, p.title, p.icon, p.updated_at, d.effective_access_level, \
+         d.access_state_hash, (\
            SELECT MIN(h.created_at) FROM \"document_history_updates\" h \
-           WHERE h.app_kind = 'documents' AND h.local_id = d.local_id)) || ',' || \
-         quote(ab.blob_id) || ',' || quote(ab.storage_key) || ',' || \
-         quote(ab.mime_type) || ',' || quote(ab.byte_length) || ',' || ({HYDRATED_SQL})"
+           WHERE h.app_kind = 'documents' AND h.local_id = d.local_id), \
+         ab.blob_id, ab.storage_key, ab.mime_type, ab.byte_length, ({HYDRATED_SQL}))"
     )
 }
 
@@ -38,48 +36,14 @@ LEFT JOIN "document_avatar_projection" av ON av.local_id = p.local_id
 LEFT JOIN "document_attachment_blob_projection" ab
   ON ab.local_id = av.local_id AND ab.slot_id = av.slot_id AND ab.detached_at IS NULL"#;
 
-/// What of each document waits to sync, and what failed: the parts of its sync
-/// badge. Starts from the waiting writes, which are few, not from the documents.
-const WAITING_SQL: &str = r#"
-LEFT JOIN (
-  SELECT local_id, COUNT(*) AS updates FROM "document_history_updates"
-  WHERE app_kind = 'documents' AND update_id IS NOT NULL GROUP BY local_id
-) up ON up.local_id = p.local_id
-LEFT JOIN (
-  SELECT local_id, COUNT(*) || ',' || SUM(byte_length) AS files
-  FROM "document_pending_attachments" GROUP BY local_id
-) att ON att.local_id = p.local_id
-LEFT JOIN (
-  SELECT local_id, group_concat(state, ';' ORDER BY state) AS intents FROM (
-    SELECT q.local_id, quote(i.id) || ',' || quote(i.sync_status) || ',' ||
-      quote(i.failure_code) || ',' || quote(i.last_error) AS state
-    FROM "local_intents" i
-    JOIN "document_projection" q ON q.local_id = i.local_id
-    WHERE i.sync_status <> 'synced'
-    UNION
-    SELECT q.local_id, quote(i.id) || ',' || quote(i.sync_status) || ',' ||
-      quote(i.failure_code) || ',' || quote(i.last_error)
-    FROM "local_intents" i
-    JOIN "document_projection" q ON q.document_id = i.subject_id
-    WHERE i.sync_status <> 'synced'
-  ) GROUP BY local_id
-) work ON work.local_id = p.local_id"#;
-
-/// `NULL`, which `group_concat` leaves out, for a document with nothing to say.
-const SYNC_SQL: &str = "CASE WHEN COALESCE(up.updates, att.files, work.intents, \
-     d.sync_failure_code, d.sync_failure_message) IS NOT NULL THEN \
-     quote(p.local_id) || ',' || quote(up.updates) || ',' || quote(att.files) || ',' || \
-     quote(work.intents) || ',' || quote(d.sync_failure_code) || ',' || \
-     quote(d.sync_failure_message) END";
-
-/// Joins a group's rows in one order, so that the same rows always hash alike.
-fn joined_sql(row: &str, name: &str) -> String {
-    format!("group_concat({row}, ';' ORDER BY p.local_id) AS {name}")
-}
-
-fn digest(row: &SqlRow, name: &str) -> String {
-    let hash = sha256_bytes(sql_raw_str(row, name).as_bytes());
-    encode_lower_hex(hash.get(..16).unwrap_or(&hash))
+/// Hashes columns of a group. A fingerprint is compared only with an earlier
+/// one of the same list on the same device, so this needs speed, not strength.
+fn digest(row: &SqlRow, columns: &[&str]) -> String {
+    let mut hasher = DefaultHasher::new();
+    for column in columns {
+        hasher.write(sql_raw_str(row, column).as_bytes());
+    }
+    format!("{:016x}", hasher.finish())
 }
 
 /// Fingerprints the documents that a listing with the same filters returns,
@@ -103,11 +67,12 @@ pub(crate) fn digest_documents<S: StoragePort + ?Sized>(
         clauses.push(format!("p.document_kind = ?{}", bindings.len()));
     }
     let filter = clauses.join(" AND ");
-    let content = joined_sql(&content_sql(), "content");
+    let content = content_sql();
     let res = storage
         .exec(&SqlQuery {
             sql: format!(
-                "SELECT {SHARD_SQL} AS shard, COUNT(*) AS total, {content} {FROM_SQL} \
+                "SELECT {SHARD_SQL} AS shard, COUNT(*) AS total, \
+                 group_concat({content}) AS content {FROM_SQL} \
                  WHERE {filter} GROUP BY 1 ORDER BY 1"
             ),
             bindings,
@@ -119,32 +84,25 @@ pub(crate) fn digest_documents<S: StoragePort + ?Sized>(
         .map(|row| DocumentShardDigest {
             shard: sql_raw_str(row, "shard"),
             document_count: sql_u64(row, "total"),
-            content: digest(row, "content"),
+            content: digest(row, &["content"]),
         })
         .collect())
 }
 
-/// Fingerprints every container that holds documents, and the documents that
-/// no container holds. A linked document counts in each of its containers.
+/// Fingerprints which documents every container holds, and which no container
+/// does. A linked document counts in each of its containers.
 #[inline(never)]
 pub(crate) fn digest_document_folders<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<DocumentFolderDigest>, (&'static str, String)> {
-    let places = placements_sql(None);
-    let members = joined_sql("quote(p.local_id)", "members");
-    let identities = joined_sql(
-        "quote(p.local_id) || ',' || quote(p.document_id) || ',' || quote(p.container_id)",
-        "identities",
-    );
-    let content = joined_sql(&content_sql(), "content");
-    let sync = joined_sql(SYNC_SQL, "sync");
+    let places = every_place_sql();
     let res = storage
         .exec(&SqlQuery {
             sql: format!(
-                "SELECT place.container_id AS container_id, COUNT(*) AS total, \
-                 {members}, {identities}, {content}, {sync} {FROM_SQL} {WAITING_SQL} \
-                 LEFT JOIN ({places}) place ON place.local_id = p.local_id \
-                 WHERE p.document_kind <> ?1 GROUP BY 1 ORDER BY 1"
+                "{places} SELECT container_id, COUNT(*) AS total, \
+                 json_group_array(local_id) AS members, \
+                 json_group_array(document_id) AS remote_ids \
+                 FROM place WHERE document_kind <> ?1 GROUP BY 1 ORDER BY 1"
             ),
             bindings: vec![SqlValue::Text(
                 ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),
@@ -157,10 +115,8 @@ pub(crate) fn digest_document_folders<S: StoragePort + ?Sized>(
         .map(|row| DocumentFolderDigest {
             container_id: sql_str(row, "container_id"),
             document_count: sql_u64(row, "total"),
-            members: digest(row, "members"),
-            identities: digest(row, "identities"),
-            content: digest(row, "content"),
-            sync: digest(row, "sync"),
+            members: digest(row, &["members"]),
+            identities: digest(row, &["members", "remote_ids"]),
         })
         .collect())
 }

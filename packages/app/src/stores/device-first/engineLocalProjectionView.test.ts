@@ -35,8 +35,9 @@ function silentContainerStore(getSnapshot = () => READY) {
 }
 
 async function openView() {
-  const database = new Database(":memory:");
-  const client = await createWasmTestEngineClient({ database });
+  const client = await createWasmTestEngineClient({
+    database: new Database(":memory:"),
+  });
   closers.push(() => client.close());
   for (const [id, parentId] of [
     [ROOT, undefined],
@@ -85,7 +86,7 @@ async function openView() {
     });
   const held = (containerId: string) =>
     view.getSnapshot().documentSummariesByContainerId.get(containerId);
-  return { client, database, failing, held, reads, reportChange, view };
+  return { client, failing, held, reads, reportChange, view };
 }
 
 async function saveNotes(
@@ -187,7 +188,7 @@ test("a failed read holds back only its own container", async () => {
   await saveNote(client, FOLDER, 1, "Another");
   await waitFor(() => expect(held(FOLDER)).toHaveLength(2));
 
-  // Rows that could not be read stay marked as old: the next pass reads them.
+  // The next pass reads what could not be read.
   failing.add(FOLDER);
   reads.length = 0;
   await saveNote(client, FOLDER, 2, "One more");
@@ -228,26 +229,4 @@ test("a list whose read failed reads again at the engine's next change", async (
   await reportChange("Renamed folder");
   await waitFor(() => expect(loaded).toHaveLength(1));
   expect(view.getSnapshot()).toBe(before);
-});
-
-test("what waits to sync changes the fingerprints and no row", async () => {
-  const { client, database, held, reportChange, view } = await openView();
-  await saveNotes(client, FOLDER, 2);
-  view.setActiveContainer(FOLDER);
-  closers.push(view.subscribe(() => undefined));
-  await waitFor(() => expect(held(FOLDER)).toHaveLength(2));
-  const rows = held(FOLDER);
-  const before = view.getSnapshot().documentFolders?.get(FOLDER);
-
-  database.run("UPDATE document_history_updates SET update_id = NULL");
-  await reportChange("Renamed folder");
-  await waitFor(() =>
-    expect(view.getSnapshot().documentFolders?.get(FOLDER)?.sync).not.toBe(
-      before?.sync,
-    ),
-  );
-  expect(view.getSnapshot().documentFolders?.get(FOLDER)?.content).toBe(
-    before?.content,
-  );
-  expect(held(FOLDER)).toBe(rows);
 });

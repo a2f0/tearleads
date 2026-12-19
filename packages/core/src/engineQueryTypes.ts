@@ -92,13 +92,9 @@ export interface EngineDocumentShardDigest {
 export interface EngineDocumentFolderDigest {
   /** Null for the documents that no container holds. */
   readonly containerId: string | null;
-  /** Changes with anything that a document summary shows. */
-  readonly content: string;
   readonly documentCount: number;
-  /** Changes also when a document gets its remote ID or another place. */
+  /** Changes also when a document gets its remote ID. */
   readonly identities: string;
-  /** Changes with what waits to sync and with what failed to. */
-  readonly sync: string;
   /** Changes only when a document enters or leaves. */
   readonly members: string;
 }

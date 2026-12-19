@@ -198,7 +198,13 @@ function usePersistedDocumentSummaries({
               )
             )?.rows ?? []),
       onLoaded: (summaries) =>
-        setSummaryState({ domainScope, summaries, ready: true }),
+        setSummaryState((current) =>
+          current.ready &&
+          current.domainScope === domainScope &&
+          current.summaries === summaries
+            ? current
+            : { domainScope, summaries, ready: true },
+        ),
       onPersisted: mergeSummary,
       onError: (error) => {
         appData.util.logError(loadErrorMessage, error);

@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import type { DocumentSummary } from "@tearleads/client-sdk";
-import { fingerprintDocumentFolders } from "../../../test/helpers/documentFolders";
 import { subscribeToDocumentSummaryDirectory } from "./documentSummarySubscriptions";
 import { mergeDocumentSummary } from "./useDocumentSummaries";
 
@@ -27,7 +26,6 @@ test("discovery reloads local rows without replaying old titles or overriding a 
   let current = true;
   let notifyView = () => {};
   let notifyPersisted = (_summary: DocumentSummary) => {};
-  let rows = [shell];
   const stop = subscribeToDocumentSummaryDirectory({
     isCurrent: () => current,
     load: () => (++readCount === 1 ? first.promise : second.promise),
@@ -41,9 +39,6 @@ test("discovery reloads local rows without replaying old titles or overriding a 
       return () => {};
     },
     view: {
-      getSnapshot: () => ({
-        documentFolders: fingerprintDocumentFolders(new Map([["root", rows]])),
-      }),
       subscribe: (listener) => {
         notifyView = listener;
         return () => {};
@@ -60,17 +55,11 @@ test("discovery reloads local rows without replaying old titles or overriding a 
   await second.promise;
   expect(loads).toEqual([[hydrated]]);
 
-  // The same documents again ask for nothing.
-  rows = [shell];
-  notifyView();
-  expect(readCount).toBe(2);
-  // Another device renamed one of them: no document came or went.
-  rows = [summary("note", "Renamed elsewhere")];
+  // The view tells of every change in the engine, and the list is asked again.
   notifyView();
   expect(readCount).toBe(3);
   await Bun.sleep(0);
   expect(loads.splice(0)).toEqual([[hydrated], [hydrated]]);
-  rows = [...rows, summary("newly-discovered")];
   notifyView();
   expect(readCount).toBe(4);
   current = false;
@@ -104,7 +93,6 @@ function directoryHarness() {
   const persisted: DocumentSummary[] = [];
   let notifyView = () => {};
   let notifyPersisted = (_summary: DocumentSummary) => {};
-  let rows = [summary("note")];
   const stop = subscribeToDocumentSummaryDirectory({
     isCurrent: () => true,
     load: () => {
@@ -120,9 +108,6 @@ function directoryHarness() {
       return () => {};
     },
     view: {
-      getSnapshot: () => ({
-        documentFolders: fingerprintDocumentFolders(new Map([["root", rows]])),
-      }),
       subscribe: (listener) => {
         notifyView = listener;
         return () => {};
@@ -130,10 +115,6 @@ function directoryHarness() {
     },
   });
   return {
-    discover: (id: string) => {
-      rows = [...rows, summary(id)];
-      notifyView();
-    },
     errors,
     loads,
     notifyView: () => notifyView(),
@@ -148,8 +129,8 @@ test("writes during a query discard its answer and coalesce into one more pass",
   const directory = directoryHarness();
   expect(directory.reads).toHaveLength(1);
   directory.persist(summary("note", "Written"));
-  directory.discover("found");
-  directory.discover("found-again");
+  directory.notifyView();
+  directory.notifyView();
   directory.reads[0]?.resolve([summary("stale")]);
   await Bun.sleep(0);
   expect(directory.loads).toEqual([]);
@@ -173,24 +154,8 @@ test("a failed query reports only when no write landed since it started", async 
   directory.reads[1]?.reject(failure);
   await Bun.sleep(0);
   expect(directory.errors).toEqual([failure]);
-  directory.discover("found");
+  directory.notifyView();
   expect(directory.reads).toHaveLength(3);
-  directory.stop();
-});
-
-test("a failed query runs again at the next notification, changed or not", async () => {
-  const directory = directoryHarness();
-  directory.reads[0]?.reject(new Error("The read failed"));
-  await Bun.sleep(0);
-  directory.notifyView();
-  expect(directory.reads).toHaveLength(2);
-
-  const rows = [summary("note")];
-  directory.reads[1]?.resolve(rows);
-  await Bun.sleep(0);
-  expect(directory.loads).toEqual([rows]);
-  directory.notifyView();
-  expect(directory.reads).toHaveLength(2);
   directory.stop();
 });
 
@@ -201,7 +166,7 @@ test("disposal drops the in-flight answer and ignores later events", async () =>
   directory.reads[0]?.resolve([summary("stale")]);
   await Bun.sleep(0);
   directory.persist(summary("late"));
-  directory.discover("late");
+  directory.notifyView();
   expect(directory.loads).toEqual([]);
   expect(directory.reads).toHaveLength(1);
   expect(directory.persisted).toEqual([summary("note", "Written")]);
