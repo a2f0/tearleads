@@ -78,8 +78,9 @@ test(
     const containerId = folder.id;
     using dispatch = spyOn(client, "dispatch");
 
-    // Stored as sync stores it: it has a metadata document on the server,
-    // without which the app would not ask to sync it.
+    // It has a metadata document on the server, as a synced folder does, and
+    // without which the app would not ask to sync it. This pane never reached
+    // a server and so has no organization: the folder brings one.
     await client.dispatch({
       method: "upsertContainer",
       params: {
