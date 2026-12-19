@@ -55,9 +55,9 @@ const BACKSPACES = 3;
 
 // How the engine syncs what a recovered device writes, with hints and without,
 // is in the simulator's `app_recovery_tests.rs`, with the 51 backspaces that
-// once broke it. This is the app's half, once: both editors write through the
-// engine and show what it receives, on a device that recovered its identity
-// while Notes was open.
+// once broke it. This is the app's half, once: a device that recovered its
+// identity while Notes was open writes in Notes, and the first one answers in
+// Explorer. Both apps draw the same editor, so the other pairs add nothing.
 test(
   "a recovered device and the first one edit the same note in Notes and Explorer",
   async () => {
