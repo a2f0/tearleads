@@ -343,6 +343,18 @@ test("a note found deleted at the last attempt is shown as deleted", async () =>
   });
 });
 
+test("an edit that needs something missing fails while the note is still there", async () => {
+  const { engine, store } = await openNote();
+  engine.nextEdits.push(...Array<"part-missing">(10).fill("part-missing"));
+  await expect(store.setText("Shopping: milk. Bread.")).rejects.toThrow(
+    "blob not found",
+  );
+  expect(store.getSnapshot()).toMatchObject({
+    text: "Shopping: milk. Bread.",
+    unsaved: "refused",
+  });
+});
+
 test("text for a note that could not be opened stays in view", async () => {
   const engine = new ReplaceableEngine();
   const store = getOrCreateEngineDocumentStore(

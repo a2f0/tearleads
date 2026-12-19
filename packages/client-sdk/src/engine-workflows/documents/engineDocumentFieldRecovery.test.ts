@@ -136,6 +136,41 @@ test("field values typed before the document was open are not lost when they are
   expect(store.getSnapshot().unsaved).toBeUndefined();
 });
 
+test("field values for a document that opens as read-only are not shown as typed", async () => {
+  const engine = new ReplaceableEngine();
+  engine.store(CARD, {
+    canWrite: false,
+    documentKind: "contact",
+    structuredFields: { city: "Bern" },
+  });
+  const store = getOrCreateEngineDocumentStore(
+    engine.client,
+    CARD,
+    makeDocumentsRuntime(),
+  );
+  store.retainSession();
+  await store.setStructuredFields("contact", { city: "Basel" });
+  expect(store.getSnapshot()).toMatchObject({
+    structuredFields: { city: "Bern" },
+  });
+  expect(store.getSnapshot().unsaved).toBeUndefined();
+});
+
+test("field values that are refused when nobody wants them any more leave the view", async () => {
+  const { engine, store } = await openCard();
+  engine.nextEdits.push("refused");
+  const typed = store.setStructuredFields(
+    "contact",
+    { city: "Basel" },
+    { stillCurrent: () => engine.nextEdits.length > 0 },
+  );
+  await expect(typed).rejects.toThrow("disk full");
+  expect(store.getSnapshot()).toMatchObject({
+    structuredFields: { city: "Bern", name: "Ada" },
+  });
+  expect(store.getSnapshot().unsaved).toBeUndefined();
+});
+
 test("field values are not lost when the document cannot be saved as another kind", async () => {
   const { engine, store } = await openCard();
   engine.nextEdits.push("refused");

@@ -130,8 +130,10 @@ async function tryWrite(
   } catch (error) {
     if (isCertainlyNotTaken(error)) input.onNotTaken?.();
     const isGone = isDocumentGoneError(error);
-    const opensAgain = isSessionLostError(error) && attempt < MAX_EDIT_ATTEMPTS;
-    if (!isGone && !opensAgain) throw error;
+    // Only opening again tells whether the document itself is gone, so that is
+    // done once more after the last attempt. Anything else can be missing too.
+    const limit = isGone ? MAX_EDIT_ATTEMPTS + 1 : MAX_EDIT_ATTEMPTS;
+    if (attempt >= limit || !(isGone || isSessionLostError(error))) throw error;
     lifecycle.loseSession(sessionId);
     return "lost";
   }

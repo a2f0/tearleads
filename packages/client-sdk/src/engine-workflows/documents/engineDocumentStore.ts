@@ -86,7 +86,11 @@ function createOpsContext(
     getUserId: () => state.runtime.auth.userId,
     isDeferredBirth: () => state.config.deferInitialUpdate,
     localId,
-    openForWriting: writer.openForWriting,
+    async openForWriting(isCurrent) {
+      const isOpen = await writer.openForWriting(isCurrent);
+      if (isOpen) changeTypedFields({ type: "opened" });
+      return isOpen;
+    },
     refreshOpenSnapshot: lifecycle.refreshOpenSnapshot,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
     setAttachmentMeta(nextKeys, nextStatuses) {
@@ -107,9 +111,10 @@ function createOpsContext(
       const edit = ++state.fieldWriteSeq;
       const { canWrite, documentKind, ready } = state.snapshot;
       if (ready && !canWrite) return edit;
-      const isShown = ready && documentKind === kind;
-      changeTypedFields({ edit, isShown, patch, type: "typed" });
-      if (isShown) lifecycle.showUnconfirmed();
+      const openStatus = documentKind === kind ? "typed" : "waiting";
+      const status = ready ? openStatus : "unopened";
+      changeTypedFields({ edit, patch, status, type: "typed" });
+      if (status === "typed") lifecycle.showUnconfirmed();
       return edit;
     },
     showTypedText: writer.showTypedText,

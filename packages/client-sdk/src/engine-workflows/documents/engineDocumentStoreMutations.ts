@@ -162,7 +162,7 @@ async function runEngineSetStructuredFields(input: {
     }
     await settleDeferredDocumentBirthIfNeeded(ctx, editOptions);
   } catch (error) {
-    ctx.failTypedFields(edit);
+    giveUp();
     throw error;
   }
 }

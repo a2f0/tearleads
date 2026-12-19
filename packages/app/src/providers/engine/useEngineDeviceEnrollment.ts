@@ -83,6 +83,7 @@ export function useEngineDeviceEnrollment(input: {
         })
         .then((res) => {
           if (cancelled || tag !== requestTag) return;
+          retryDelayMs = FIRST_ENGINE_RETRY_MS;
           const next = res.kind === "deviceEnrollment" ? res.enrollment : null;
           setScoped((prev) =>
             prev.scopeKey === scopeKey &&

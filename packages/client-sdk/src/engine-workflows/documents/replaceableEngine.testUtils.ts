@@ -83,7 +83,9 @@ export class ReplaceableEngine {
   /** How many of the next openings find no engine. */
   lostOpenings = 0;
   /** What happens to the next edits, one each: the default is to store them. */
-  readonly nextEdits: Array<"lost-after" | "lost-before" | "refused"> = [];
+  readonly nextEdits: Array<
+    "lost-after" | "lost-before" | "part-missing" | "refused"
+  > = [];
   /** Runs after a document was opened, before its first edit arrives. */
   onOpened: () => void = () => undefined;
   /** No engine answers while this is false. */
@@ -231,6 +233,9 @@ export class ReplaceableEngine {
     const fate = this.nextEdits.shift();
     if (fate === "refused")
       throw new Error("[INTERNAL] [repo_error] disk full");
+    // The document is there, and something that the edit names is not.
+    if (fate === "part-missing")
+      throw new Error("[NOT_FOUND] [not_found] blob not found");
     if (fate !== "lost-before") {
       this.edits.push(params.edit);
       this.disk.set(localId, applied(document, params.edit));
