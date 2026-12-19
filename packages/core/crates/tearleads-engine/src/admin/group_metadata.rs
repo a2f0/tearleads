@@ -335,8 +335,8 @@ pub(crate) fn current_group_metadata_key<'a>(
 /// container, which `projection` ends at and `caller_keys` open.
 ///
 /// # Errors
-/// Returns [`SyncError`] if the keys do not open the container or the name is
-/// not valid.
+/// Returns [`SyncError`] if the container is another organization's, the keys do
+/// not open it, or the name is not valid.
 pub fn seal_group_name<C, R>(
     crypto: &C,
     rng: &mut R,
@@ -350,30 +350,38 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    if projection.get("organizationId").and_then(Value::as_str) != Some(organization_id) {
+        return Err(scope_mismatch());
+    }
     let keks =
         unwrap_container_kek_path_for_mutation(crypto, projection, caller_keys, &StringMap::new())?;
     let key = current_group_metadata_key(organization_id, projection, &keks)?;
     encrypt_group_metadata(crypto, rng, &key, group_id, name)
 }
 
-/// The name in a verified group policy, opened with one of `keks` unless the
-/// group is a built-in one.
+/// The name in a verified group policy. A custom group's is sealed under one of
+/// the keys that `open_container` returns; a built-in group needs none.
 ///
 /// # Errors
 /// Returns [`SyncError`] if the payload was sealed for another organization or
-/// group, no key in `keks` opens it, or it holds no valid name.
-pub fn open_group_name<C: BulkCryptoPort + ?Sized>(
+/// group, `open_container` has no key that opens it, or it holds no valid name.
+pub fn open_group_name<C, K>(
     crypto: &C,
     summary: &VerifiedPrincipalHistorySummary,
     organization_id: &str,
-    keks: &StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<String, SyncError> {
+    open_container: K,
+) -> Result<String, SyncError>
+where
+    C: BulkCryptoPort + ?Sized,
+    K: FnOnce() -> Result<StringMap<Zeroizing<[u8; 32]>>, SyncError>,
+{
     let snapshot = parse_snapshot_from_summary(summary)?;
     let payload = decode_payload(&snapshot.payload_ciphertext)?;
     let sealed = match read_group_metadata(&payload)? {
         GroupMetadata::Builtin(name) => return Ok(name.to_owned()),
         GroupMetadata::Sealed(sealed) => sealed,
     };
+    let keks = open_container()?;
     let key = GroupMetadataKey {
         organization_id,
         container_id: sealed.container_id,

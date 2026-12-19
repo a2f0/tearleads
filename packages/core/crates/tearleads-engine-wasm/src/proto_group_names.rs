@@ -33,8 +33,11 @@ pub(crate) fn handle_open_group_name<H: EngineHostCallbacks>(
     let open = || -> Result<String, SyncError> {
         let policy =
             load_cached_group_policy(&mut HostStoragePort::new(ctx.host), group_id, state_hash)?;
-        let keks = match &projection {
-            Some(projection) => unwrap_container_kek_path_for_mutation(
+        open_group_name(&PureRustBulkCrypto, &policy, organization_id, || {
+            let Some(projection) = &projection else {
+                return Ok(StringMap::new());
+            };
+            unwrap_container_kek_path_for_mutation(
                 &PureRustBulkCrypto,
                 projection,
                 &merge_caller_keys(
@@ -42,10 +45,8 @@ pub(crate) fn handle_open_group_name<H: EngineHostCallbacks>(
                     installed,
                 ),
                 &StringMap::new(),
-            )?,
-            None => StringMap::new(),
-        };
-        open_group_name(&PureRustBulkCrypto, &policy, organization_id, &keks)
+            )
+        })
     };
     open()
         .map(|name| OpenGroupNameResponse { name })

@@ -35,6 +35,7 @@ use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_proto_containers::TestRes;
 use crate::tests_proto_dispatch::ProtoHarness;
+use crate::tests_remote_org_groups::ORG_ID;
 
 pub(crate) fn sync_rpc(name: &str) -> String {
     format!("tearleads.engine.v1.EngineSyncService/{name}")
@@ -94,6 +95,7 @@ pub(crate) fn build_kek_fixture(host: &NativeCallbackHost) -> TestRes<KekFixture
     let user_wrap = wrap_container_kek_for_recipient(&mut rng, &user_pub, &kek)?;
     let group_wrap = wrap_container_kek_for_recipient(&mut rng, &group_pub, &kek)?;
     let projection = json!({
+        "organizationId": ORG_ID,
         "path": [{
             "state": {
                 "containerId": container_id,

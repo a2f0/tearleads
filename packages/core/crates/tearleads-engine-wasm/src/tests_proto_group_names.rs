@@ -154,7 +154,8 @@ fn a_builtin_group_name_needs_no_key() -> TestRes<()> {
         organization_id: ORG_ID.to_owned(),
         group_id: GROUP_ID.to_owned(),
         state_hash: cache_group(&h, &payload)?,
-        projection_json: None,
+        // The page sends the container along when it reads every group's name.
+        projection_json: Some("{}".to_owned()),
         caller_keys: None,
     };
     let opened: OpenGroupNameResponse = h.call(&sync_rpc("OpenGroupName"), &request)?;

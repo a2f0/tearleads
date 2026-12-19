@@ -341,6 +341,16 @@ fn group_changes_are_authored_from_the_cached_policies() {
     assert_eq!(deleted.data["groupHead"], Value::Null);
 }
 
+#[test]
+fn a_name_is_not_sealed_for_the_readers_of_another_organization() {
+    let mut groups = Groups::new();
+    let mut change = groups.create();
+    change["metadataProjection"]["organizationId"] = json!("other-org");
+    let refused = groups.ask("createGroup", &change);
+    let error = refused["lastWorkflowResult"]["error"].as_str().unwrap();
+    assert!(error.contains("scope does not match"), "{refused}");
+}
+
 fn head_json(policy: &Value) -> Value {
     compute_authored_policy_head(policy).unwrap().to_json()
 }

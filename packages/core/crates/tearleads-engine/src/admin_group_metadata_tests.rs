@@ -245,8 +245,10 @@ fn team_policy(payload_ciphertext: String) -> VerifiedPrincipalHistorySummary {
 fn the_name_in_a_policy_opens_with_the_key_it_was_sealed_under() {
     let policy = team_policy(seal(&key(), TEAM, "Family"));
     let open = |organization_id: &str, keks: &StringMap<_>| {
-        open_group_name(&PureRustBulkCrypto, &policy, organization_id, keks)
-            .map_err(|err| err.to_string())
+        open_group_name(&PureRustBulkCrypto, &policy, organization_id, || {
+            Ok(keks.clone())
+        })
+        .map_err(|err| err.to_string())
     };
     // The container's key has moved on since; its readers hold both.
     let held = keks(&[(EPOCH, KEY), ("epoch-3", [7; 32])]);
@@ -264,7 +266,7 @@ fn the_name_in_a_policy_opens_with_the_key_it_was_sealed_under() {
     );
     let copied = team_policy(seal(&key(), "other-group", "Family"));
     assert!(
-        open_group_name(&PureRustBulkCrypto, &copied, ORG, &held)
+        open_group_name(&PureRustBulkCrypto, &copied, ORG, || Ok(held.clone()))
             .unwrap_err()
             .to_string()
             .contains("scope does not match")
@@ -276,10 +278,10 @@ fn a_builtin_group_is_named_by_its_role() {
     for (role, name) in [("admins", "Admins"), ("members", "Members")] {
         let payload = json!({ "format": "group-metadata-v1", "role": role }).to_string();
         let policy = team_policy(encode_canonical_base64(payload.as_bytes()));
-        assert_eq!(
-            open_group_name(&PureRustBulkCrypto, &policy, ORG, &StringMap::new()).unwrap(),
-            name
-        );
+        let opened = open_group_name(&PureRustBulkCrypto, &policy, ORG, || {
+            panic!("a built-in group's name needs no key")
+        });
+        assert_eq!(opened.unwrap(), name);
     }
 }
 
