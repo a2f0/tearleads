@@ -96,6 +96,7 @@ async function openSweeps(
   const local = client.dispatch.bind(client);
   const dispatch: Mock<EngineClient["dispatch"]> = spyOn(client, "dispatch");
   dispatch.mockImplementation(async (command) => {
+    onCommand(command);
     if (command.method === "listAllDocuments") {
       const { limit = 200, offset = 0 } = command.options ?? {};
       return {
@@ -109,7 +110,6 @@ async function openSweeps(
     if (!command.method.startsWith("sync")) return local(command);
     if (command.method === "syncStatus") return status();
     commands.push(command);
-    onCommand(command);
     if (command.method === "syncRefreshRootLane" && listingConfirmed) {
       generation += 1;
     }
@@ -170,6 +170,20 @@ test("Rebuild Sync State does what Refresh does, then syncs every document the d
       method: "syncRequestDocumentSync",
     })),
   );
+});
+
+test("a Rebuild cancelled while it lists documents lists no more", async () => {
+  const cancel = new AbortController();
+  const held = Array.from({ length: 2_001 }, (_, index) => heldNote(index));
+  let pages = 0;
+  const { commands, reconciler } = await openSweeps(true, held, (command) => {
+    if (command.method !== "listAllDocuments") return;
+    pages += 1;
+    cancel.abort();
+  });
+  await reconciler.reconcileNow({ signal: cancel.signal });
+  expect(pages).toBe(1);
+  expect(byFolder(commands().slice(1))).toEqual([...listsDocuments]);
 });
 
 test("a cancelled Rebuild syncs no more documents", async () => {

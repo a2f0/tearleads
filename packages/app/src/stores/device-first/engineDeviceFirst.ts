@@ -333,15 +333,16 @@ const HELD_DOCUMENT_PAGE_SIZE = 1_000;
  * leaves out organization profiles and the documents that name folders, which
  * only a listing has read. Like Refresh, it does not wait for the answers.
  *
- * A document changed between two pages moves to the front, so it can repeat
- * another one but hide none.
+ * The pages are newest first, so a document that changes between two of them
+ * can be missed: it was just synced or edited. Oldest first would instead hide
+ * an unchanged one.
  */
 async function revalidateEngineHeldDocuments(
   client: EngineClient,
   signal?: AbortSignal | undefined,
 ): Promise<void> {
   const remoteIdByLocalId = new Map<string, string>();
-  for (let offset = 0; ; offset += HELD_DOCUMENT_PAGE_SIZE) {
+  for (let offset = 0; !signal?.aborted; offset += HELD_DOCUMENT_PAGE_SIZE) {
     const page = await listEngineAllDocuments(client, {
       limit: HELD_DOCUMENT_PAGE_SIZE,
       offset,
@@ -386,9 +387,7 @@ function createEngineReconciliationService(
         crawlDocuments: true,
         signal: options?.signal,
       });
-      if (!options?.signal?.aborted) {
-        await revalidateEngineHeldDocuments(client, options?.signal);
-      }
+      await revalidateEngineHeldDocuments(client, options?.signal);
     },
     reconcileRootContainersNow: (options) =>
       runAwaitedEngineRefresh(client, containerStore, {

@@ -271,9 +271,7 @@ still the active container.
 
 Own remote-backed system containers and foreign organization metadata visible
 through `read`/`admin` membership are included in automatic sweeps; local-only
-slots and write-only foreign system shares are excluded. If the user explicitly
-opens a write-shared system folder, Rebuild Sync State still includes that
-active container so its registered document stores can retry.
+slots and write-only foreign system shares are excluded.
 Discovered system document bodies are pulled eagerly once per remote version
 because Contacts and organization-profile projections may have no document
 window that would open them lazily. The reconciler retains only the latest
