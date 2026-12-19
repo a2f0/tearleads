@@ -124,6 +124,13 @@ A `value` is a `u8` tag and its payload: `0` null, `1` integer (`i64`),
 - One request runs one statement through `exec` with positional bindings and
   returns every row; `rows affected` is the change in SQLite's total change
   count across it, so reads, `SAVEPOINT`, and `PRAGMA` report `0`.
+- A SQLite adapter that offers `execInto` writes a statement's result into the
+  response frame while SQLite steps it
+  ([`engineWasmSqlResult.ts`](../../packages/core/src/engineWasmSqlResult.ts)),
+  so a row is never a JavaScript array of strings on the way. The worker's
+  `sqlite3.wasm` backend does so for the statements it caches: it copies
+  blobs and ASCII text of up to 256 bytes out of the SQLite heap and decodes
+  only other text. The frame is the one `exec` rows encode to, byte for byte.
 - Integers never pass through a JavaScript `number` unchecked: the host hands
   SQLite a `bigint` outside the safe-integer range and refuses a result
   `number` outside it. `sqlite3.wasm` returns whole-number reals as integers,

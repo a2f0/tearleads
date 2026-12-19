@@ -91,11 +91,13 @@ function runStatement(
  * after a clean reset that clears its bindings, so a statement that failed, or
  * one still holding bound values, is never kept.
  */
-export class SqliteStatementCache {
-  private readonly statements = new Map<string, CacheableSqliteStatement>();
+export class SqliteStatementCache<
+  S extends CacheableSqliteStatement = CacheableSqliteStatement,
+> {
+  private readonly statements = new Map<string, S>();
 
   constructor(
-    private readonly prepare: (sql: string) => CacheableSqliteStatement,
+    private readonly prepare: (sql: string) => S,
     private readonly capacity = 64,
   ) {}
 
@@ -109,12 +111,22 @@ export class SqliteStatementCache {
     bind?: ReadonlyArray<SqliteBindScalar>,
     columnNames?: string[],
   ): unknown[][] {
+    return this.use(sql, (statement) =>
+      runStatement(statement, bind, columnNames),
+    );
+  }
+
+  /**
+   * Runs one `cacheable` statement with `run`, which gets it prepared and
+   * unbound and may bind and step it but neither resets nor finalizes it.
+   */
+  use<T>(sql: string, run: (statement: S) => T): T {
     const cached = this.statements.get(sql);
     this.statements.delete(sql);
     const statement = cached ?? this.prepare(sql);
-    let rows: unknown[][];
+    let result: T;
     try {
-      rows = runStatement(statement, bind, columnNames);
+      result = run(statement);
       statement.reset(true);
     } catch (error: unknown) {
       finalizeQuietly(statement);
@@ -128,7 +140,7 @@ export class SqliteStatementCache {
         break;
       }
     }
-    return rows;
+    return result;
   }
 
   /** Finalizes every cached statement: before a schema change and on close. */

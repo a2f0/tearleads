@@ -2,6 +2,7 @@ import {
   closeDatabase,
   deleteDatabase,
   initDatabase,
+  loadSqlite3,
 } from "@tearleads/sqlite-worker/load-sqlite3";
 import { purgeOpfsSqliteDatabase } from "@tearleads/sqlite-worker/purge-opfs-database";
 import type {
@@ -9,6 +10,11 @@ import type {
   CoLocatedSqliteDatabase,
   CoLocatedSqliteStatement,
 } from "./protocol";
+import {
+  type SqliteRowMemory,
+  sqliteRowMemoryOf,
+  stepRowsInto,
+} from "./sqliteRowStream";
 import { classifySql, SqliteStatementCache } from "./sqliteStatementCache";
 
 type SqliteWasmDb = Awaited<ReturnType<typeof initDatabase>>;
@@ -63,7 +69,10 @@ function execUncached(
   return db.exec(sql, bind);
 }
 
-function wrapSqliteWasmDb(db: SqliteWasmDb): CoLocatedSqliteDatabase {
+function wrapSqliteWasmDb(
+  db: SqliteWasmDb,
+  memory: SqliteRowMemory | null,
+): CoLocatedSqliteDatabase {
   const statements = new SqliteStatementCache((sql) => db.prepare(sql));
   const handle: CoLocatedSqliteDatabase = {
     changes(total) {
@@ -93,6 +102,19 @@ function wrapSqliteWasmDb(db: SqliteWasmDb): CoLocatedSqliteDatabase {
       }
       return execUncached(db, sql, options);
     },
+    ...(memory !== null
+      ? {
+          execInto(sql, bind, sink) {
+            if (classifySql(sql) !== "cacheable") {
+              return false;
+            }
+            statements.use(sql, (statement) =>
+              stepRowsInto(statement, bind, sink, memory),
+            );
+            return true;
+          },
+        }
+      : {}),
     prepare(sql): CoLocatedSqliteStatement {
       if (classifySql(sql) === "other") {
         statements.clear();
@@ -129,6 +151,8 @@ export function createSqliteWasmCoLocatedBackend(
 ): CoLocatedDatabaseBackend {
   return {
     async open(options) {
+      // Loaded first: nothing is open yet if it fails.
+      const memory = sqliteRowMemoryOf(await loadSqlite3());
       const db = await sqlite.initDatabase({
         cipher: options.cipher,
         dbName: options.dbName,
@@ -137,7 +161,7 @@ export function createSqliteWasmCoLocatedBackend(
           ? { persistence: options.persistence }
           : {}),
       });
-      return wrapSqliteWasmDb(db);
+      return wrapSqliteWasmDb(db, memory);
     },
     close(db) {
       return sqlite.closeDatabase(releaseForTeardown(db));

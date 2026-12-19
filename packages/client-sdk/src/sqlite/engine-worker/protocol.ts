@@ -1,3 +1,4 @@
+import type { EngineWasmSqlResultSink } from "@tearleads/core/engine-wasm";
 import type {
   CipherName,
   DatabasePersistenceMode,
@@ -31,6 +32,15 @@ export interface CoLocatedSqliteDatabase {
       resultRows?: unknown[][];
     },
   ): unknown;
+  /**
+   * Optional: runs `sql` once and hands its result to `sink` as SQLite steps
+   * it. Returns `false`, having run nothing, for SQL that only `exec` runs.
+   */
+  execInto?(
+    sql: string,
+    bind: ReadonlyArray<SqliteBindScalar>,
+    sink: EngineWasmSqlResultSink,
+  ): boolean;
   prepare?(sql: string): CoLocatedSqliteStatement;
   changes?(total?: boolean): number;
   close(): void;
