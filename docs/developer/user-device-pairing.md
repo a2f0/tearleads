@@ -117,6 +117,22 @@ device key is gone) leaves the install signed out with the reason and the way
 out (log in, pair it again, or restore the recovery key), not a sign-in in
 progress.
 
+## Changing organizations and shares
+
+The enrolled device signs every change to an organization or to who can open a
+container: creating and deleting groups, their members and grants, sharing,
+revoking a grant, and asking to leave. That includes an install that still holds
+the root key, which signs these changes only where no device was ever enrolled.
+
+The page names the device
+([`engineOrgSigner.ts`](../../packages/client-sdk/src/engine-workflows/org/engineOrgSigner.ts))
+and never holds its key. The engine loads the key from its own database
+([`enrolled_signer.rs`](../../packages/core/crates/tearleads-engine/src/auth/enrolled_signer.rs)),
+with the user's encryption keys that the device holds. Before it signs, it
+compares the enrollment with its checkpoint of the user's device list, and reads
+the list from the API if it has moved on. A device that is no longer in the list
+signs nothing, and its stored keys are erased.
+
 ## Logging out
 
 A paired or recovered install's log out always destroys its local data. Its

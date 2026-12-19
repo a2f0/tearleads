@@ -95,6 +95,8 @@ mod auth_device_recovery_tests;
 #[cfg(test)]
 mod auth_device_security_tests;
 #[cfg(test)]
+mod auth_enrolled_signer_tests;
+#[cfg(test)]
 mod auth_org_create_stale_device_tests;
 #[cfg(test)]
 mod auth_register_tests;

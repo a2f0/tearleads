@@ -423,6 +423,9 @@ fn exec_leave_org<H: EngineHostCallbacks>(
                 vec!["org-manager", "system-monitor"],
             ))
         }
+        LeaveOrgPayload::SignWithEnrolledDevice { .. } => Err(SyncError::protocol(
+            "the enrolled device's signing key was not loaded",
+        )),
         LeaveOrgPayload::Sign {
             members_head,
             signer,

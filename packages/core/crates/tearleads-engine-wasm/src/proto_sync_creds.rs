@@ -18,6 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::commands_sync_creds::{SyncAuthorInputCore, SyncInstallCredentialsCoreInput};
 use crate::proto_dispatch::{EngineProtoError, require_non_empty};
+use crate::proto_remote_auth_shared::opt_string;
 
 pub(crate) fn decode_caller_keys_proto(keys: Option<&SyncCallerUnwrapKeys>) -> CallerUnwrapKeys {
     let Some(keys) = keys else {
@@ -37,7 +38,7 @@ pub(crate) fn decode_caller_keys_proto(keys: Option<&SyncCallerUnwrapKeys>) -> C
     }
 }
 
-fn decode_author_proto(
+pub(crate) fn decode_author_proto(
     author: Option<&SyncAuthorCredentials>,
 ) -> Result<SyncAuthorInputCore, EngineProtoError> {
     let Some(a) = author else {
@@ -51,6 +52,7 @@ fn decode_author_proto(
         return Ok(SyncAuthorInputCore::Enrolled {
             organization_id,
             signer_user_id,
+            device_id: opt_string(a.signer_device_id.as_deref(), "signerDeviceId")?,
         });
     }
     let signer_device_id = require_non_empty(
@@ -82,17 +84,6 @@ fn decode_author_proto(
         signer_public_key,
         signer_secret_key,
     }))
-}
-
-pub(crate) fn decode_explicit_author_proto(
-    author: Option<&SyncAuthorCredentials>,
-) -> Result<ContainerMutationAuthor, EngineProtoError> {
-    match decode_author_proto(author)? {
-        SyncAuthorInputCore::Explicit(explicit) => Ok(explicit),
-        SyncAuthorInputCore::Enrolled { .. } => Err(EngineProtoError::invalid_argument(
-            "author.useEnrolledDeviceSigner is not supported for this operation",
-        )),
-    }
 }
 
 pub(crate) fn decode_user_targets_proto(

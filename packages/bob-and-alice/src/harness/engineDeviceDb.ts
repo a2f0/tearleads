@@ -1,7 +1,6 @@
 import type {
   SecurityIncident,
   SecurityIncidentObjectKind,
-  Tearleads,
 } from "@tearleads/client-sdk";
 import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
 import {
@@ -17,9 +16,12 @@ import {
 } from "./engineDeviceTypes";
 
 export interface EnrolledDeviceCrypto {
-  readonly artifactSigner: ReturnType<
-    Tearleads["runtime"]["input"]
-  >["crypto"]["artifactSigner"];
+  readonly artifactSigner: {
+    readonly deviceName: string;
+    readonly fingerprint: string;
+    readonly privateKey: Uint8Array;
+    readonly publicKey: Uint8Array;
+  } | null;
   readonly userEncryptionSecretKeys: Uint8Array[];
 }
 
@@ -155,15 +157,6 @@ export function readEnrolledDeviceCryptoFromDb(
       Reflect.get(row, "key_epoch_secrets"),
     ),
   };
-}
-
-export function readUserEncryptionSecretKeysFromDb(
-  sql: DeviceSql,
-  userId: string | null,
-  origin: string,
-): Uint8Array[] {
-  return readEnrolledDeviceCryptoFromDb(sql, userId, origin)
-    .userEncryptionSecretKeys;
 }
 
 export function readVoidedUpdateErrorsFromDb(sql: DeviceSql): LoggedError[] {

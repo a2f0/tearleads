@@ -229,6 +229,16 @@ impl TapeSlot {
     }
 }
 
+/// A workflow that replays its requests, and everything its steps share.
+pub(crate) struct TapeRun {
+    pub(crate) spec: RemoteTapeSpec,
+    pub(crate) now_ms: u64,
+    pub(crate) now_iso: String,
+    pub(crate) completed: Vec<RecordedHttpStep>,
+    pub(crate) rng_tape: Zeroizing<Vec<u8>>,
+    pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
+}
+
 /// In-flight tape-replayed remote workflow state.
 pub(crate) struct TapeWorkflowOpState {
     pub(crate) slot: TapeSlot,
@@ -238,12 +248,7 @@ pub(crate) struct TapeWorkflowOpState {
     pub(crate) claim_token_digest: Option<[u8; 32]>,
     pub(crate) pending_request_digest: [u8; 32],
     pub(crate) pending_request_mutating: bool,
-    pub(crate) now_ms: u64,
-    pub(crate) now_iso: String,
-    pub(crate) completed: Vec<RecordedHttpStep>,
-    pub(crate) rng_tape: Zeroizing<Vec<u8>>,
-    pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
-    pub(crate) spec: RemoteTapeSpec,
+    pub(crate) run: TapeRun,
 }
 
 /// In-flight state stored inside [`crate::sync_effects::PendingHttpOp::RemoteWorkflow`].
@@ -281,7 +286,7 @@ impl RemoteWorkflowOpState {
 
     pub(crate) const fn workflow_kind(&self) -> &'static str {
         match self {
-            Self::Tape(st) => st.spec.workflow_kind(),
+            Self::Tape(st) => st.run.spec.workflow_kind(),
             Self::OrgReadModel(_) => "remoteOrgWorkflow",
             Self::VerifyDocumentHistory(_) | Self::RecoverDetachedAttachments(_) => {
                 "remoteContainerMutation"
@@ -296,6 +301,7 @@ impl RemoteWorkflowOpState {
             Self::Tape(st) => {
                 st.pending_request_mutating
                     || st
+                        .run
                         .completed
                         .iter()
                         .any(RecordedHttpStep::server_may_have_committed)
@@ -310,7 +316,7 @@ impl RemoteWorkflowOpState {
 
     pub(crate) const fn operation_name(&self) -> &'static str {
         match self {
-            Self::Tape(st) => st.spec.operation_name(),
+            Self::Tape(st) => st.run.spec.operation_name(),
             Self::OrgReadModel(_) => "syncReadModel",
             Self::VerifyDocumentHistory(_) => "verifyDocumentHistory",
             Self::RecoverDetachedAttachments(_) => "recoverDetachedAttachments",
@@ -331,7 +337,7 @@ impl fmt::Debug for RemoteWorkflowOpState {
                 f,
                 "Tape(req={}, steps={})",
                 st.request_id,
-                st.completed.len()
+                st.run.completed.len()
             ),
             Self::OrgReadModel(st) => write!(
                 f,

@@ -259,7 +259,7 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
     }
     let user_targets = current_user_targets(storage, &spec.user_targets, executor.as_deref())?;
     let ctx = ContainerMutationContext {
-        author: &spec.author,
+        author: spec.author.loaded()?,
         caller_keys: &merged_keys,
         user_targets: &user_targets,
         group_policies: &merged_policies,

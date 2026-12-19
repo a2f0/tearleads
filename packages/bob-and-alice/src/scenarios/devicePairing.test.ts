@@ -1,6 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { LEGAL_TERMS_VERSION } from "@tearleads/client-sdk";
-import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
@@ -8,6 +6,7 @@ import {
   loadBuiltinGroupIds,
   readMemberKeyEpoch,
 } from "../harness/groupKeyEpochs";
+import { registerSeedIdentity } from "../harness/registration";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 
@@ -200,25 +199,11 @@ test("public-key pairing creates a seedless device that reads, writes, pairs a 3
 
 test("explicit cold recovery mints a new device, discards root keys, and optionally removes old devices", async () => {
   world = await World.create();
-  const seedPhrase = createIdentitySeedPhraseFromEntropy(
-    new Uint8Array(32).fill(0x55),
-  );
 
   // Register a seed-backed user on device 1.
   const first = await world.openBlankDevice("recovery-first");
   extraDevices.push(first);
-  await first.sdk.identity.importSeedPhrase(seedPhrase);
-  await first.sdk.session.bootstrapLocalRootContainer();
-  const registered = await first.sdk.session.registerIdentity({
-    acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
-  });
-  if (
-    !registered ||
-    "status" in registered ||
-    !(await first.sdk.session.login(registered.challenge))
-  ) {
-    throw new Error("Failed to register seed-backed account");
-  }
+  const seedPhrase = await registerSeedIdentity(first.sdk, 0x55);
   const initialDevices = await first.sdk.devices.list();
   expect(initialDevices).toHaveLength(1);
   const firstDeviceId = initialDevices[0]?.deviceId ?? "";
@@ -233,7 +218,7 @@ test("explicit cold recovery mints a new device, discards root keys, and optiona
   expect(outcome).toMatchObject({
     removedDeviceCount: 1,
     status: "recovered",
-    userId: registered.userId,
+    userId: first.userId,
   });
   if (outcome.status !== "recovered") throw new Error("recovery failed");
   expect(outcome.deviceId).not.toBe(firstDeviceId);

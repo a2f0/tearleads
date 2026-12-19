@@ -173,6 +173,7 @@ test("billing and organization query workflows route through remoteBillingWorkfl
           tearleads,
           "org-1",
           true,
+          "https://api.example.test",
         )
       ).status,
     ).toBe("updated");
@@ -183,6 +184,7 @@ test("billing and organization query workflows route through remoteBillingWorkfl
           tearleads,
           "org-1",
           false,
+          "https://api.example.test",
         )
       ).status,
     ).toBe("updated");

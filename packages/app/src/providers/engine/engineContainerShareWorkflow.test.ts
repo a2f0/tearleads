@@ -35,6 +35,7 @@ describe("engineContainerShareWorkflow", () => {
       directoryUsers: [
         { signingKeyFingerprint: bob.signingFp, userId: "user-bob" },
       ],
+      enrollment: alice.enrollment,
       onWorkflow(kind, op, wfInput) {
         const uid = String(Reflect.get(wfInput, "userId") ?? "");
         const isBob = uid === "user-bob";
@@ -104,10 +105,13 @@ describe("engineContainerShareWorkflow", () => {
       shareCmd?.method === "remoteContainerMutation" &&
       shareCmd.input.operation === "share"
     ) {
-      expect(shareCmd.input.author.signerDeviceId).toBe("device-laptop-1");
-      expect(shareCmd.input.author.signerPublicKeyBase64).toBe(
-        alice.devicePublicKeyBase64 ?? "",
-      );
+      // The page names the device. Its key stays in the engine.
+      expect(shareCmd.input.author).toEqual({
+        organizationId: "org-1",
+        signerDeviceId: "laptop-1",
+        signerUserId: "user-alice",
+        useEnrolledDeviceSigner: true,
+      });
       expect(shareCmd.input.userTargets).toEqual([
         {
           keyFingerprint: aliceEpoch2Fp,
@@ -300,6 +304,7 @@ describe("engineContainerShareWorkflow", () => {
     const importedUserIds: string[] = [];
     const harness = createShareWorkflowHarness({
       containerId: "folder-2",
+      enrollment: alice.enrollment,
       onExtraCommand(cmd) {
         if (cmd.method === "getOrgReadModel") {
           return makeOrgReadModelResult({
@@ -361,6 +366,7 @@ describe("engineContainerShareWorkflow", () => {
     ) =>
       runEngineShareContainerWithGroup({
         accessLevel,
+        apiBaseUrl: "https://api.tearleads.test",
         client: harness.client,
         containerId: "folder-2",
         expectedGroupName,

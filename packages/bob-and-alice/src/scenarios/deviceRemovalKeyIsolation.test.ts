@@ -127,9 +127,8 @@ test("removed device loses access to newly rotated personal root, documents, and
   const alicePhoneOldToken = alicePhone.sdk.session.authToken;
 
   const [aliceEpoch1SecretKey] =
-    alicePhone.sdk.runtime.input().crypto.userEncryptionSecretKeys ?? [];
-  const [bobEpoch1SecretKey] =
-    bobPhone.sdk.runtime.input().crypto.userEncryptionSecretKeys ?? [];
+    alicePhone.heldSecrets().userEncryptionSecretKeys;
+  const [bobEpoch1SecretKey] = bobPhone.heldSecrets().userEncryptionSecretKeys;
   if (!aliceEpoch1SecretKey || !bobEpoch1SecretKey) {
     throw new Error("expected enrolled epoch-1 user encryption secret keys");
   }
@@ -142,8 +141,7 @@ test("removed device loses access to newly rotated personal root, documents, and
     status: "removed",
     thisInstall: false,
   });
-  const bobLaptopKeys =
-    bobLaptop.sdk.runtime.input().crypto.userEncryptionSecretKeys ?? [];
+  const bobLaptopKeys = bobLaptop.heldSecrets().userEncryptionSecretKeys;
   expect(bobLaptopKeys).toHaveLength(2);
 
   await world.editDocument(
@@ -243,8 +241,7 @@ test("removed device loses access to newly rotated personal root, documents, and
     status: "removed",
     thisInstall: false,
   });
-  const aliceLaptopKeys =
-    aliceLaptop.sdk.runtime.input().crypto.userEncryptionSecretKeys ?? [];
+  const aliceLaptopKeys = aliceLaptop.heldSecrets().userEncryptionSecretKeys;
   expect(aliceLaptopKeys).toHaveLength(2);
 
   const postRemovalPersonalFolder = await world.createFolder(

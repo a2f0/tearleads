@@ -2,7 +2,6 @@ import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manage
 import type { UserIdentities } from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useIdentityLinks } from "../../../providers/identity-links/useIdentityLinks";
-import { deriveOrgManagerCryptoCapabilities } from "../deriveOrgManagerState";
 import { prepareRosterImport } from "../groups/orgManagerMutationOperations";
 import type { OrgManagerMutationsParams } from "../hooks/orgManagerMutationsTypes";
 import { runScopedOrgMutation } from "../hooks/runScopedOrgMutation";
@@ -14,6 +13,7 @@ type RosterIdentityLinkImport = Pick<
   | "canImportRosterUser"
   | "directory"
   | "importUserIdDraft"
+  | "keyCapabilities"
   | "memberGroupId"
   | "orgManagerActions"
   | "refreshDirectoryAndGroups"
@@ -51,16 +51,14 @@ async function importRosterIdentityLink(
     logError,
   } = input;
   const identityLink = importUserIdDraft.trim();
-  const cryptoCapabilities = deriveOrgManagerCryptoCapabilities(appData.crypto);
   if (
     !canImportRosterUser ||
     !directory ||
     !memberGroupId ||
     identityLink.length === 0 ||
     !appData.auth.userId ||
-    !cryptoCapabilities.hasSigningFingerprint ||
-    !cryptoCapabilities.hasSigningKeyPair ||
-    !cryptoCapabilities.hasEncapsulationKeyPair
+    !input.keyCapabilities.canSign ||
+    !input.keyCapabilities.canDecrypt
   ) {
     return;
   }
@@ -123,6 +121,7 @@ export function useImportRosterIdentityLink(input: RosterIdentityLinkImport) {
     directory,
     importUserIdDraft,
     isOperationActive,
+    keyCapabilities,
     logError,
     memberGroupId,
     orgManagerActions,
@@ -143,6 +142,7 @@ export function useImportRosterIdentityLink(input: RosterIdentityLinkImport) {
           directory,
           importUserIdDraft,
           isOperationActive,
+          keyCapabilities,
           logError,
           memberGroupId,
           orgManagerActions,
@@ -163,6 +163,7 @@ export function useImportRosterIdentityLink(input: RosterIdentityLinkImport) {
       directory,
       importUserIdDraft,
       isOperationActive,
+      keyCapabilities,
       logError,
       memberGroupId,
       orgManagerActions,

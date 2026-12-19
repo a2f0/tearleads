@@ -1,11 +1,14 @@
 //! Keys go to the newest state of a user or a group that this device or the server
 //! knows, not to the one that the page or the live executor still holds.
 
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
+};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
     advance_user_device_chain_checkpoint, upsert_trusted_user_identity_pin,
 };
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
 use tearleads_engine::admin::policy_snapshot::{group_policy_ref, load_cached_group_policy};
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -19,6 +22,7 @@ use crate::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
 
 const API: &str = "https://api.example";
+const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
 
 /// The cached policy of a group, as the server answers a request for it.
 fn served_group(host: &NativeCallbackHost, group_id: &str) -> Value {
@@ -212,17 +216,16 @@ impl Groups {
         )
     }
 
-    /// This device has followed Bob's devices further than the page.
-    fn follow_bobs_devices(&self) {
-        let bob = &self.fx.bob;
-        pin_identity(&self.host, BOB_ID, bob);
+    /// This device has followed a user's devices to the state `state_hash`.
+    fn follow_devices(&self, user_id: &str, keys: &TestKeys, state_hash: &str) {
+        pin_identity(&self.host, user_id, keys);
         let checkpoint = UserDeviceChainCheckpoint {
             identity_trust_domain: API.to_owned(),
-            user_id: BOB_ID.to_owned(),
-            root_signing_key_fingerprint: bob.signing_fp.clone(),
-            root_recovery_key_fingerprint: hex_lower(&sha256_bytes(&bob.encap_key)),
+            user_id: user_id.to_owned(),
+            root_signing_key_fingerprint: keys.signing_fp.clone(),
+            root_recovery_key_fingerprint: hex_lower(&sha256_bytes(&keys.encap_key)),
             version: 2,
-            state_hash: "b".repeat(64),
+            state_hash: state_hash.to_owned(),
             updated_at: NOW_ISO.to_owned(),
         };
         let _ = advance_user_device_chain_checkpoint(
@@ -230,6 +233,43 @@ impl Groups {
             &checkpoint,
         )
         .unwrap();
+    }
+
+    /// This device has followed Bob's devices further than the page.
+    fn follow_bobs_devices(&self) {
+        self.follow_devices(BOB_ID, &self.fx.bob, &"b".repeat(64));
+    }
+
+    /// Enrols this install as Alice's phone. Returns the author that the page then
+    /// names, without a key, and the name that the phone signs with.
+    fn enrol_phone(&self) -> (Value, String) {
+        let alice = &self.fx.alice;
+        self.follow_devices(USER_ID, alice, &alice.device_hash);
+        let phone = gen_keys(0x91);
+        let row = UserDeviceEnrollment {
+            identity_trust_domain: API.to_owned(),
+            user_id: USER_ID.to_owned(),
+            status: DeviceEnrollmentStatus::Enrolled,
+            device_id: PHONE_ID.to_owned(),
+            signing_public_key: encode_canonical_base64(&phone.verify_key),
+            signing_private_key: encode_canonical_base64(&phone.sign_key),
+            encapsulation_public_key: encode_canonical_base64(&phone.encap_key),
+            encapsulation_secret_key: encode_canonical_base64(&phone.decap_key),
+            key_epoch_secrets: "[]".to_owned(),
+            chain_version: 2,
+            chain_state_hash: alice.device_hash.clone(),
+            updated_at: NOW_ISO.to_owned(),
+        };
+        let mut storage = HostStoragePort::new(&self.host);
+        let _ = save_user_device_enrollment(&mut storage, &row, false).unwrap();
+        let author = json!({
+            "organizationId": ORG_ID,
+            "signerUserId": USER_ID,
+            "signerDeviceId": PHONE_ID,
+            "useEnrolledDeviceSigner": true,
+        });
+        let name = device_signer_name(PHONE_ID, &alice.device_hash).unwrap();
+        (author, name)
     }
 }
 
@@ -242,11 +282,18 @@ fn cited(request: &Value) -> &Value {
 fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
     let with_bob =
         json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
-    for (operation, change) in [
-        ("share", with_bob),
-        ("rekey", json!({ "claimToken": "0123456789abcdef" })),
+    let rekey = json!({ "claimToken": "0123456789abcdef" });
+    for (operation, change, enrolled) in [
+        ("share", &with_bob, false),
+        ("share", &with_bob, true),
+        ("rekey", &rekey, false),
+        ("rekey", &rekey, true),
     ] {
         let mut shared = Shared::new();
+        let mut change = change.clone();
+        if enrolled {
+            (change["author"], _) = shared.groups.enrol_phone();
+        }
         let projection = shared.projection.clone();
         let asked = shared.groups.ask_container(operation, &projection, &change);
         let (id, _, url, first) = first_http(&asked);
@@ -261,11 +308,21 @@ fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
 /// A group is given a container that another group may open already.
 #[test]
 fn a_group_change_refused_over_another_group_is_sent_again_with_its_newer_state() {
+    for enrolled in [false, true] {
+        grant_refused_over_another_group(enrolled);
+    }
+}
+
+fn grant_refused_over_another_group(enrolled: bool) {
     let mut shared = Shared::new();
     let container = shared.served_container();
-    let grant = json!({
+    let mut grant = json!({
         "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
     });
+    let mut signer = "root".to_owned();
+    if enrolled {
+        (grant["author"], signer) = shared.groups.enrol_phone();
+    }
     let mut step = shared.groups.ask("setGrant", &grant);
     for version in [1, 2] {
         let (id, _, url, _) = first_http(&step);
@@ -289,6 +346,8 @@ fn a_group_change_refused_over_another_group_is_sent_again_with_its_newer_state(
             .iter()
             .find(|head| head["principalId"] == GROUP_ID);
         assert_eq!(cited.unwrap()["version"], version, "{refs}");
+        let state = &commit["groupPolicy"]["state"];
+        assert_eq!(state["signerDeviceId"], signer, "{state}");
         if version == 1 {
             step = shared.refuse(id);
         }
@@ -297,17 +356,26 @@ fn a_group_change_refused_over_another_group_is_sent_again_with_its_newer_state(
 
 type Ask = fn(&mut Groups) -> Value;
 
-/// Two ways to wrap a key for Bob, whose devices the page names in both.
-const FOR_BOB: [(&str, Ask); 2] = [
-    ("share", |groups| {
-        let projection = create(&[&groups.container])["metadataProjection"].clone();
-        let with_bob = json!({
-            "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" },
-        });
-        groups.ask_container("share", &projection, &with_bob)
+/// The ways to wrap a key for Bob, whose devices the page names in all of them.
+const FOR_BOB: [(&str, Ask); 4] = [
+    ("share", |groups| share_with_bob(groups, json!({}))),
+    ("share from a phone", |groups| {
+        let (author, _) = groups.enrol_phone();
+        share_with_bob(groups, json!({ "author": author }))
     }),
     ("enrol", |groups| groups.ask("addUserToGroup", &add_bob())),
+    ("enrol from a phone", |groups| {
+        let mut change = add_bob();
+        (change["author"], _) = groups.enrol_phone();
+        groups.ask("addUserToGroup", &change)
+    }),
 ];
+
+fn share_with_bob(groups: &mut Groups, mut change: Value) -> Value {
+    let projection = create(&[&groups.container])["metadataProjection"].clone();
+    change["recipient"] = json!({ "kind": "user", "userId": BOB_ID, "accessLevel": "read" });
+    groups.ask_container("share", &projection, &change)
+}
 
 /// The live executor has read them too.
 #[test]
