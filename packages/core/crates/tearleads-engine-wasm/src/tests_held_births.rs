@@ -216,4 +216,27 @@ fn an_unreadable_document_neither_stops_the_others_nor_loops() {
     assert_eq!(queued(&host, "doc-import"), 1);
     let next = next_pass_at(&mut state).expect("it is tried again");
     assert!(next > host.now_ms(), "but not at once");
+    let failures = |state: &mut WasmEngineState| -> Vec<String> {
+        let engine = &state.sync.as_ref().unwrap().engine;
+        engine
+            .lane_errors()
+            .map(|(_, text)| text.to_owned())
+            .collect()
+    };
+    let reported = failures(&mut state);
+    assert!(
+        reported.iter().any(|text| text.contains("doc-broken")),
+        "the sync status names it: {reported:?}"
+    );
+
+    let removed = storage
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "documents" WHERE local_id = ?1"#.to_owned(),
+            bindings: vec![SqlValue::Text("doc-broken".to_owned())],
+        })
+        .unwrap();
+    assert_eq!(removed.rows_affected, 1);
+    replay(&host, &mut state);
+    let reported = failures(&mut state);
+    assert!(!reported.iter().any(|text| text.contains("doc-broken")));
 }

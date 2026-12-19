@@ -9,6 +9,9 @@ use tearleads_engine::sync::SyncError;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort};
 use crate::sync_runtime::WasmSyncRuntime;
 
+/// Names the release in the sync status while a document cannot be released.
+const RELEASE_FAILURE_KEY: &str = "local_intents:held_births";
+
 impl WasmSyncRuntime {
     /// Asks for a pass when a document that is held back from now on is due.
     /// Without it, an engine with nothing else to do would never look again
@@ -35,6 +38,7 @@ impl WasmSyncRuntime {
         let mut rng = HostRng::new(host);
         let held = list_held_births(&mut storage, &app_kind, &empty_version_vector())?;
         let mut next_pass_at: Option<u64> = None;
+        let mut failure: Option<SyncError> = None;
         for birth in held {
             // A time that cannot be read, or lies in the future, says nothing
             // about the age, and waiting on it could take forever.
@@ -44,14 +48,23 @@ impl WasmSyncRuntime {
                 .map_or(0, |since| since.saturating_add(MAX_BIRTH_HOLD_MS));
             let retry_at = if due_at > now_ms {
                 due_at
-            } else if release_held_birth(&mut storage, &mut rng, &app_kind, &birth.local_id).is_ok()
-            {
-                continue;
             } else {
-                // One document that cannot be read must not stop the others.
-                now_ms.saturating_add(MAX_BIRTH_HOLD_MS)
+                match release_held_birth(&mut storage, &mut rng, &app_kind, &birth.local_id) {
+                    Ok(_) => continue,
+                    // One document that cannot be read must not stop the others.
+                    Err(err) => {
+                        let _ = failure.get_or_insert_with(|| {
+                            SyncError::Protocol(format!("document {}: {err}", birth.local_id))
+                        });
+                        now_ms.saturating_add(MAX_BIRTH_HOLD_MS)
+                    }
+                }
             };
             next_pass_at = Some(next_pass_at.map_or(retry_at, |at| at.min(retry_at)));
+        }
+        match failure {
+            Some(err) => self.engine.record_lane_failure(RELEASE_FAILURE_KEY, &err),
+            None => self.engine.clear_lane_failure(RELEASE_FAILURE_KEY),
         }
         if let Some(at) = next_pass_at {
             self.engine.request_local_intents_replay_after(at);
