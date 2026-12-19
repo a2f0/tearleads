@@ -1,10 +1,11 @@
 # Page WASM callers
 
 The browser page loads `tearleads_wasm_bg.wasm` although the engine worker runs
-its own engine. This page lists every production path in a page that still
-reaches that file, and proposes an order for removing them. It is the audit for
-step 5.1 of [#4060](https://github.com/a2f0/tearleads/issues/4060) and slice B3
-of [#4105](https://github.com/a2f0/tearleads/issues/4105).
+its own engine. This page lists every function that production page code still
+uses to reach that file, with the main callers of each, and proposes an order
+for removing them. It is the audit for step 5.1 of
+[#4060](https://github.com/a2f0/tearleads/issues/4060) and slice B3 of
+[#4105](https://github.com/a2f0/tearleads/issues/4105).
 
 Line numbers are from `cdba601a7`. Re-check them before acting on any of it.
 
@@ -66,8 +67,8 @@ skips the WASM.
 | `parseIdentityKeyPackage`, `createIdentityKeyPackage`, version 1: check an imported package, or build one from a typed seed phrase and derive its key pairs again | [`localIdentitySwitching.ts:246`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts), `localIdentitySeedPhraseRestore.ts:7` | no | none |
 | `exportKeyPackage`, version 1: checks the seed phrase, if there is one, against the key pairs. During a switch the previous identity's database can be open | `localIdentityPersistence.ts:232`, `localIdentityTransition.ts:64`, `identityPairingRollback.ts:38` | no | none |
 | New seed phrase and its key pairs | [`localIdentityGeneration.ts:39`](../../../packages/app/src/providers/identity/localIdentityGeneration.ts) | no | none |
-| Key pairs from a typed seed phrase | [`localIdentitySeedPhraseRestore.ts:6`](../../../packages/app/src/providers/identity/localIdentitySeedPhraseRestore.ts), [`useDevicePairingAndRecoveryActions.ts:276`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no | none |
-| Seed phrase check | `useDevicePairingAndRecoveryActions.ts:372`, [`recoveryKeyScanPhrase.ts:7`](../../../packages/app/src/identity/recoveryKeyScanPhrase.ts) | scan only | none |
+| Key pairs from a typed seed phrase | [`localIdentitySeedPhraseRestore.ts:6`](../../../packages/app/src/providers/identity/localIdentitySeedPhraseRestore.ts), [`useDevicePairingAndRecoveryActions.ts:276`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
+| Seed phrase check | `useDevicePairingAndRecoveryActions.ts:372`, [`recoveryKeyScanPhrase.ts:7`](../../../packages/app/src/identity/recoveryKeyScanPhrase.ts) | scan only | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
 | Seed account key pairs (manual seeding) | [`engineSeedAccounts.ts:57`](../../../packages/app/src/providers/seed/engineSeedAccounts.ts) | no | none |
 
 The worker cannot take these over yet, for two reasons:
@@ -77,7 +78,9 @@ The worker cannot take these over yet, for two reasons:
   [`coLocatedRustEngineWorker.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts)).
 - The engine answers only `tearleads.engine.*` methods
   ([`proto_dispatch.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/proto_dispatch.rs)),
-  and none of them derives or checks identity keys.
+  and none of them returns identity keys or checks a key package. Recovery checks
+  the phrase and derives the keys, but only as part of signing in. The page has
+  to derive them first, because it opens the database by their fingerprint.
 
 ### Can move to the worker
 
@@ -109,7 +112,7 @@ roster and metadata slots, whose callers already wait.
 | Calendar and to-do dates, to-do order (12) | [`calendarRecurrence.ts`](../../../packages/app-domain/src/document-types/calendar/calendarRecurrence.ts), [`todoRecurrence.ts`](../../../packages/app-domain/src/document-types/todo-list/todoRecurrence.ts), [`todoOrder.ts`](../../../packages/app-domain/src/document-types/todo-list/todoOrder.ts) | [`calendarViewModel.ts:101`](../../../packages/app/src/mini-apps/calendar/model/calendarViewModel.ts) and the rest of the calendar and to-do views | after | none |
 | Field readers and value checks | `readProjectedFieldsWithRust`, `validateDocumentValueWithRust` in [`rustDocumentProjector.ts`](../../../packages/app-domain/src/utils/rustDocumentProjector.ts) | document forms, such as [`contactDocumentModel.ts:133`](../../../packages/app/src/document-types/contact/contactDocumentModel.ts) | after | none |
 | File and kind lookups | `inferFileMimeType`, `getDocumentFileImporter`, `isFileBackedDocumentKind` | [`importers.ts:57`](../../../packages/app/src/document-types/importers.ts), [`registry.ts:169`](../../../packages/app/src/document-types/registry.ts) | after | none |
-| Database error class | `isDatabaseUnavailableError`, `isDatabaseTransactionBusyError` | 10 app files through [`databaseUnavailable.ts`](../../../packages/client-sdk/src/data/sqlite/availability/databaseUnavailable.ts), which already has a TypeScript fallback | both | none |
+| Database error class | `isDatabaseUnavailableError`, `isDatabaseTransactionBusyError` | 10 app files through [`databaseUnavailable.ts`](../../../packages/client-sdk/src/data/sqlite/availability/databaseUnavailable.ts), which already has a TypeScript fallback, and 7 more through `retryWhileDatabaseBusy` | both | none |
 | System slots | `deriveOrganizationTrashSystemSlot` and the roster and metadata slots, each one SHA-256 | [`systemContainers.ts:250`](../../../packages/app-domain/src/stores/systemContainers.ts), [`ExplorerSystemContainers.ts:49`](../../../packages/app-domain/src/stores/explorer/ExplorerSystemContainers.ts), [`contactsSlotVersions.ts:23`](../../../packages/app-domain/src/stores/contactsSlotVersions.ts), and six files in [`packages/app/src`](../../../packages/app/src/) | after | none; rows carry `system_slot`, not the slot an organization should have |
 | Device descriptor and pairing code | `userDeviceDescriptorRefusal`, `normalizeUserDeviceDescriptor`, `parseDevicePairingToken` | [`deviceDescriptorText.ts:62`](../../../packages/app/src/components/identity/device-descriptor/deviceDescriptorText.ts), [`deviceDescriptor.ts:63`](../../../packages/app/src/host/deviceDescriptor.ts), [`useApproveDevicePairingActions.ts:22`](../../../packages/app/src/components/identity/device-pairing/useApproveDevicePairingActions.ts) | both | pairing code only: `RemoteAuthWorkflow`, inspect device pairing |
 
