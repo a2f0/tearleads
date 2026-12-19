@@ -244,8 +244,8 @@ pub struct HeldBirth {
     pub held_since: String,
 }
 
-/// Lists up to 256 documents that were never sent and have no edit queued,
-/// longest held first, using `documents_deferred_tail_idx`. `nothing_sent` is
+/// Lists the documents that were never sent and have no edit queued, longest
+/// held first, using `documents_deferred_tail_idx`. `nothing_sent` is
 /// the encoded empty version vector that such a document has as its base.
 ///
 /// The user's own contact is left out. It waits for the sign-in, not for a
@@ -268,10 +268,10 @@ pub fn list_held_births<S: StoragePort + ?Sized>(
              AND d.pending_base_version IS NOT d.snapshot_end_version
              AND d.pending_base_version = ?2
              AND d.document_id IS NULL
-             AND d.local_id NOT LIKE 'self_contact_v1_%'
+             AND d.local_id NOT LIKE 'self\_contact\_v1\_%' ESCAPE '\'
            GROUP BY d.local_id
            HAVING COUNT(u.update_id) = 0
-           ORDER BY held_since ASC, d.local_id ASC LIMIT 256"#,
+           ORDER BY held_since ASC, d.local_id ASC"#,
         vec![
             SqlValue::Text(app_kind.to_owned()),
             SqlValue::Text(nothing_sent.to_owned()),

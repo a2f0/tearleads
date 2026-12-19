@@ -8,7 +8,7 @@ use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::editing::MAX_BIRTH_HOLD_MS;
 
 use crate::WasmEngineState;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
@@ -93,6 +93,49 @@ fn replay(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
     call_ok(host, state, "syncStep", &json!({}))
 }
 
+fn exec(host: &NativeCallbackHost, sql: &str, texts: &[&str]) -> u64 {
+    let bindings = texts
+        .iter()
+        .map(|&text| SqlValue::Text(text.to_owned()))
+        .collect();
+    HostStoragePort::new(host)
+        .exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings,
+        })
+        .unwrap()
+        .rows_affected
+}
+
+/// Adds 300 documents that only differ from `local_id` in their ids.
+fn copy_document(host: &NativeCallbackHost, local_id: &str) {
+    for (table, ids) in [
+        ("documents", "local_id = ?1"),
+        ("document_history_updates", "local_id = ?1, id = ?1"),
+    ] {
+        exec(
+            host,
+            &format!(
+                r#"CREATE TEMP TABLE "copied" AS SELECT * FROM "{table}" WHERE local_id = ?1"#
+            ),
+            &[local_id],
+        );
+        for copy in 0..300 {
+            exec(
+                host,
+                &format!(r#"UPDATE "copied" SET {ids}"#),
+                &[&format!("{local_id}-{copy}")],
+            );
+            exec(
+                host,
+                &format!(r#"INSERT INTO "{table}" SELECT * FROM "copied""#),
+                &[],
+            );
+        }
+        exec(host, r#"DROP TABLE "copied""#, &[]);
+    }
+}
+
 fn queued(host: &NativeCallbackHost, local_id: &str) -> usize {
     let mut storage = HostStoragePort::new(host);
     list_queued_history_updates(&mut storage, "documents", local_id)
@@ -136,21 +179,70 @@ fn an_import_whose_tab_closed_is_released_by_the_engine_that_goes_on() {
 
 #[test]
 fn a_hold_dated_in_the_future_ends_at_once() {
+    // The clock was moved back after the import, by years or by a second.
+    for ahead_ms in [70 * 365 * 24 * 60 * 60 * 1000, 1_000] {
+        let (host, mut state, _) = setup();
+        open_import(&host, &mut state, "doc-import");
+        let dated = exec(
+            &host,
+            r#"UPDATE "document_history_updates" SET created_at = ?1 WHERE local_id = ?2"#,
+            &[&format_epoch_ms_iso(host.now_ms() + ahead_ms), "doc-import"],
+        );
+        assert_eq!(dated, 1);
+
+        replay(&host, &mut state);
+
+        assert_eq!(queued(&host, "doc-import"), 1, "{ahead_ms} ms ahead");
+    }
+}
+
+#[test]
+fn a_release_tells_the_views_that_a_change_waits() {
     let (host, mut state, _) = setup();
     open_import(&host, &mut state, "doc-import");
-    // The clock was moved back after the import, by years.
-    let mut storage = HostStoragePort::new(&host);
-    let dated = storage
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "document_history_updates" SET created_at = ?1 WHERE local_id = ?2"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text("2099-01-01T00:00:00.000Z".to_owned()),
-                SqlValue::Text("doc-import".to_owned()),
-            ],
+    let told = |sent: &Value| {
+        sent["effects"].as_array().unwrap().iter().any(|effect| {
+            effect["type"] == "invalidateSlices"
+                && effect["sliceKeys"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("sync-queues"))
         })
-        .unwrap();
-    assert_eq!(dated.rows_affected, 1);
+    };
+    assert!(!told(&replay(&host, &mut state)), "nothing was released");
+    host.advance_ms(MAX_BIRTH_HOLD_MS);
+    assert!(told(&replay(&host, &mut state)));
+}
+
+#[test]
+fn one_pass_releases_so_many_and_asks_for_the_next() {
+    let (host, mut state, _) = setup();
+    open_import(&host, &mut state, "doc-import");
+    copy_document(&host, "doc-import");
+    host.advance_ms(MAX_BIRTH_HOLD_MS);
+
+    replay(&host, &mut state);
+
+    let released = (0..300)
+        .filter(|copy| queued(&host, &format!("doc-import-{copy}")) == 1)
+        .count();
+    assert_eq!(released + queued(&host, "doc-import"), 256);
+    assert_eq!(next_pass_at(&mut state), Some(host.now_ms()));
+}
+
+#[test]
+fn many_unreadable_documents_do_not_keep_a_newer_one_waiting() {
+    let (host, mut state, _) = setup();
+    open_import(&host, &mut state, "doc-broken");
+    exec(
+        &host,
+        r#"UPDATE "document_history_updates" SET update_data = '!!' WHERE local_id = ?1"#,
+        &["doc-broken"],
+    );
+    copy_document(&host, "doc-broken");
+    host.advance_ms(1_000);
+    open_import(&host, &mut state, "doc-import");
+    host.advance_ms(MAX_BIRTH_HOLD_MS);
 
     replay(&host, &mut state);
 
@@ -201,15 +293,12 @@ fn an_unreadable_document_neither_stops_the_others_nor_loops() {
     let (host, mut state, _) = setup();
     open_import(&host, &mut state, "doc-broken");
     open_import(&host, &mut state, "doc-import");
-    let mut storage = HostStoragePort::new(&host);
-    let broken = storage
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "document_history_updates" SET update_data = '!!' WHERE local_id = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text("doc-broken".to_owned())],
-        })
-        .unwrap();
-    assert_eq!(broken.rows_affected, 1);
+    let broken = exec(
+        &host,
+        r#"UPDATE "document_history_updates" SET update_data = '!!' WHERE local_id = ?1"#,
+        &["doc-broken"],
+    );
+    assert_eq!(broken, 1);
     host.advance_ms(MAX_BIRTH_HOLD_MS);
 
     let sent = replay(&host, &mut state);
@@ -235,13 +324,12 @@ fn an_unreadable_document_neither_stops_the_others_nor_loops() {
     sync.engine.drop_container_lanes(&dropped);
     assert_eq!(failures(&mut state), reported, "it still cannot be sent");
 
-    let removed = storage
-        .exec(&SqlQuery {
-            sql: r#"DELETE FROM "documents" WHERE local_id = ?1"#.to_owned(),
-            bindings: vec![SqlValue::Text("doc-broken".to_owned())],
-        })
-        .unwrap();
-    assert_eq!(removed.rows_affected, 1);
+    let removed = exec(
+        &host,
+        r#"DELETE FROM "documents" WHERE local_id = ?1"#,
+        &["doc-broken"],
+    );
+    assert_eq!(removed, 1);
     // The other document is on its way. Its answer frees the lane, and the
     // planned pass then finds nothing that cannot be sent.
     let (request, _, _, _) = find_http_effect(&sent).unwrap();

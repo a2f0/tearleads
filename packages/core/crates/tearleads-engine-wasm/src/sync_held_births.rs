@@ -1,6 +1,7 @@
 //! Releases local documents that an import held back and never sent.
 
 use tearleads_client::backup::table::parse_iso_timestamp_ms;
+use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::documents::list_held_births;
 use tearleads_engine::crdt::empty_version_vector;
 use tearleads_engine::editing::{MAX_BIRTH_HOLD_MS, release_held_birth};
@@ -11,6 +12,10 @@ use crate::sync_runtime::WasmSyncRuntime;
 
 /// Names the release in the sync status while a document cannot be released.
 const RELEASE_FAILURE_KEY: &str = "local_intents:held_births";
+
+/// How many documents one pass releases. Those that cannot be read do not
+/// count, so they cannot keep the others waiting.
+const MAX_RELEASES_PER_PASS: usize = 256;
 
 impl WasmSyncRuntime {
     /// Asks for a pass when a document that is held back from now on is due.
@@ -32,6 +37,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         now_ms: u64,
+        effects: &mut Vec<HostEffect>,
     ) -> Result<(), SyncError> {
         let app_kind = self.engine.config().app_kind.clone();
         let mut storage = HostStoragePort::new(host);
@@ -39,7 +45,12 @@ impl WasmSyncRuntime {
         let held = list_held_births(&mut storage, &app_kind, &empty_version_vector())?;
         let mut next_pass_at: Option<u64> = None;
         let mut failure: Option<SyncError> = None;
+        let mut released = 0;
         for birth in held {
+            if released == MAX_RELEASES_PER_PASS {
+                next_pass_at = Some(now_ms);
+                break;
+            }
             // A time that cannot be read, or lies in the future, says nothing
             // about the age, and waiting on it could take forever.
             let due_at = parse_iso_timestamp_ms(&birth.held_since)
@@ -50,7 +61,10 @@ impl WasmSyncRuntime {
                 due_at
             } else {
                 match release_held_birth(&mut storage, &mut rng, &app_kind, &birth.local_id) {
-                    Ok(_) => continue,
+                    Ok(queued) => {
+                        released += usize::from(queued);
+                        continue;
+                    }
                     // One document that cannot be read must not stop the others.
                     Err(err) => {
                         let _ = failure.get_or_insert_with(|| {
@@ -68,6 +82,14 @@ impl WasmSyncRuntime {
         }
         if let Some(at) = next_pass_at {
             self.engine.request_local_intents_replay_after(at);
+        }
+        if released > 0 {
+            // They now count as changes that wait to be sent.
+            effects.push(HostEffect::InvalidateSlices {
+                slice_keys: ["explorer", "document-session", "sync-queues"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            });
         }
         Ok(())
     }
