@@ -246,7 +246,9 @@ fn is_route(route: &str, path: &str) -> bool {
         && route
             .split('/')
             .zip(path.split('/'))
-            .all(|(expected, segment)| expected.starts_with(':') || expected == segment)
+            .all(|(expected, segment)| {
+                expected == segment || (expected.starts_with(':') && !segment.is_empty())
+            })
 }
 
 /// Builds the route key of `method` and `path`, replacing IDs by their names.

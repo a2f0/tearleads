@@ -181,12 +181,16 @@ fn an_upload_lists_its_document_and_folder_again() {
     assert_eq!(ids(&notes["page"]["items"]), ["note"]);
     assert_eq!(notes["page"]["items"][0]["updateCount"], 1);
 
-    // Heads list every document, so a position among the rows is not theirs.
+    // Heads are the same rows in short, so they resume from the same position.
     let heads = api.lane(
         DOCUMENTS,
         &json!({ "laneId": "l", "containerId": "plans", "headsOnly": true, "watermark": mark }),
     );
-    assert_eq!(ids(&heads["page"]["heads"]), ["other", "note"]);
+    assert_eq!(ids(&heads["page"]["heads"]), ["note"]);
+    assert_eq!(
+        heads["page"]["nextWatermark"],
+        notes["page"]["nextWatermark"]
+    );
     let missing = api.lane(DOCUMENTS, &json!({ "laneId": "l", "containerId": "gone" }));
     assert_eq!(missing["failure"]["code"], "container_not_found");
     let mut server = api.server.lock().unwrap();
@@ -212,6 +216,17 @@ fn a_retried_upload_is_accepted_once() {
     let (status, conflict) = api.push("note", "u1", "other content");
     assert_eq!(status, 409);
     assert_eq!(conflict["code"], "document_sync_update_id_conflict");
+    // A refused batch stores none of its updates.
+    let mixed = json!([
+        { "id": "u2", "plaintextHash": "h2" },
+        { "id": "u1", "plaintextHash": "other content" },
+    ]);
+    let body = json!({ "outgoingUpdates": mixed });
+    assert_eq!(api.post("/documents/note/sync", &body).0, 409);
+    assert_eq!(
+        api.server.lock().unwrap().documents["note"].updates.len(),
+        1
+    );
     let twice = json!([{ "id": "u2", "plaintextHash": "h" }, { "id": "u2", "plaintextHash": "h" }]);
     let body = json!({ "outgoingUpdates": twice });
     assert_eq!(api.post("/documents/note/sync", &body).0, 400);
@@ -227,13 +242,19 @@ fn a_long_pull_is_paged_to_the_end_it_started_with() {
     let sync = "/documents/note/sync";
     let (_, first) = api.post(sync, &json!({ "processedThroughUpdateId": "u1" }));
     assert_eq!(first["updates"].as_array().unwrap().len(), 64);
-    assert_eq!(first["pullPage"]["throughUpdateId"], "u65");
+    // Every page names the end that the pull was given when it began.
+    assert_eq!(first["pullPage"]["throughUpdateId"], "u69");
+    assert_eq!(first["pullPage"]["throughUpdateCount"], 70);
     assert_eq!(api.push("note", "late", "h").0, 200);
 
     let cursor = &first["pullPage"]["nextCursor"];
     let (_, last) = api.post(sync, &json!({ "pullCursor": cursor }));
     assert_eq!(ids(&last["updates"]), ["u66", "u67", "u68", "u69"]);
     assert_eq!(last["pullPage"]["hasMore"], false);
+    assert_eq!(last["pullPage"]["throughUpdateId"], "u69");
+    let (status, stale) = api.post(sync, &json!({ "pullCursor": "66/900" }));
+    assert_eq!(status, 409);
+    assert_eq!(stale["code"], "document_sync_state_stale");
 
     let items = json!([
         { "documentId": "note", "processedThroughUpdateId": "u69" },

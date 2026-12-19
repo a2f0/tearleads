@@ -158,6 +158,40 @@ fn update_id(update: &Value) -> &str {
     update.get("id").and_then(Value::as_str).unwrap_or("")
 }
 
+/// Refuses a whole batch, as the API's transaction does, if it names one update
+/// twice or reuses the ID of another. A retry of an update whose response was
+/// lost passes.
+fn refuse_outgoing_updates(
+    srv: &SimServer,
+    doc_id: &str,
+    device_id: &str,
+    outgoing: &[Value],
+) -> Option<HttpResponse> {
+    let ids: BTreeSet<_> = outgoing.iter().map(update_id).collect();
+    if ids.len() != outgoing.len() {
+        return Some(json_response(
+            400,
+            &json!({ "code": "invalid_request", "error": "duplicate outgoing update" }),
+        ));
+    }
+    let held = &srv.documents.get(doc_id)?.updates;
+    let reused = outgoing.iter().any(|update| {
+        let content = update.get("plaintextHash").filter(|hash| hash.is_string());
+        held.iter().any(|held| {
+            held.update_id == update_id(update)
+                && (held.writer_device_id != device_id
+                    || content.is_none()
+                    || held.wire_json.get("plaintextHash") != content)
+        })
+    });
+    reused.then(|| {
+        json_response(
+            409,
+            &json!({ "code": "document_sync_update_id_conflict", "error": "duplicate id" }),
+        )
+    })
+}
+
 fn apply_outgoing_updates(
     srv: &mut SimServer,
     doc_id: &str,
@@ -168,36 +202,18 @@ fn apply_outgoing_updates(
     now_iso: &str,
 ) -> Result<PushedUpdates, HttpResponse> {
     let mut pushed = PushedUpdates::default();
-    let ids: BTreeSet<_> = outgoing.iter().map(update_id).collect();
-    if ids.len() != outgoing.len() {
-        return Err(json_response(
-            400,
-            &json!({ "code": "invalid_request", "error": "duplicate outgoing update" }),
-        ));
+    if let Some(refusal) = refuse_outgoing_updates(srv, doc_id, device_id, outgoing) {
+        return Err(refusal);
     }
     for upd in outgoing {
         let uid = update_id(upd);
         if uid.is_empty() {
             continue;
         }
-        let held = srv
-            .documents
-            .get(doc_id)
-            .and_then(|d| d.updates.iter().find(|held| held.update_id == uid));
-        if let Some(held) = held {
-            // A retry of an update whose response was lost is accepted again.
-            let content = upd.get("plaintextHash").filter(|hash| hash.is_string());
-            if held.writer_device_id == device_id
-                && content.is_some()
-                && held.wire_json.get("plaintextHash") == content
-            {
-                pushed.accepted.push(uid.to_owned());
-                continue;
-            }
-            return Err(json_response(
-                409,
-                &json!({ "code": "document_sync_update_id_conflict", "error": "duplicate id" }),
-            ));
+        let held = srv.documents.get(doc_id);
+        if held.is_some_and(|document| document.update_ids.contains(uid)) {
+            pushed.accepted.push(uid.to_owned());
+            continue;
         }
         let seq = srv.alloc_seq();
         let lsn = format!("0/{seq:X}");
@@ -252,17 +268,21 @@ fn build_sync_pull_response(
             srv.audit.adversarial_attacks_injected.saturating_add(1);
     }
     // A cursor resumes one pull, up to the update that was last when it began.
-    let resumed = body
-        .get("pullCursor")
-        .and_then(Value::as_str)
-        .and_then(|cursor| cursor.split_once('/'))
-        .and_then(|(start, end)| Some((start.parse().ok()?, end.parse().ok()?)));
-    let (start_idx, end_idx): (usize, usize) = resumed.unwrap_or_else(|| {
+    let (start_idx, end_idx) = if let Some(cursor) = body.get("pullCursor").and_then(Value::as_str)
+    {
+        let Some(bounds) = read_pull_cursor(cursor, doc.updates.len()) else {
+            return json_response(
+                409,
+                &json!({ "code": "document_sync_state_stale", "error": "stale pull cursor" }),
+            );
+        };
+        bounds
+    } else {
         let processed = cursor_id
             .and_then(|cid| doc.updates.iter().position(|u| u.update_id == cid))
             .map_or(0, |pos| pos + 1);
         (processed, doc.updates.len())
-    });
+    };
     let page_end = end_idx.min(start_idx.saturating_add(pull_page_limit(body)));
     let has_more = page_end < end_idx;
     let mut updates_out: Vec<Value> = doc
@@ -275,7 +295,7 @@ fn build_sync_pull_response(
     if forge && let Some(first) = updates_out.first_mut() {
         corrupt_write_header_signature(first);
     }
-    let through_id = page_end
+    let through_id = end_idx
         .checked_sub(1)
         .and_then(|last| doc.updates.get(last))
         .map(|u| u.update_id.clone());
@@ -297,11 +317,19 @@ fn build_sync_pull_response(
             "pullPage": {
                 "hasMore": has_more,
                 "nextCursor": has_more.then(|| format!("{page_end}/{end_idx}")),
-                "throughUpdateCount": page_end,
+                "throughUpdateCount": end_idx,
                 "throughUpdateId": through_id,
             },
         }),
     )
+}
+
+/// Next and last position of a cursor this server handed out, if the document
+/// still holds them.
+fn read_pull_cursor(cursor: &str, held: usize) -> Option<(usize, usize)> {
+    let (start, end) = cursor.split_once('/')?;
+    let bounds: (usize, usize) = (start.parse().ok()?, end.parse().ok()?);
+    (bounds.0 < bounds.1 && bounds.1 <= held).then_some(bounds)
 }
 
 fn pull_page_limit(body: &Value) -> usize {

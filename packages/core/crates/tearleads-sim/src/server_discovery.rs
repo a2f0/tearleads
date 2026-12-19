@@ -5,7 +5,8 @@
 //! Like the real API, every change republishes its row at the next discovery
 //! order, and a lane lists the rows after the watermark it was given. A
 //! watermark that names another lane reads as none, which lists from the start.
-//! A lane without rows answers the watermark it was given, readable or not.
+//! A lane without rows answers the watermark it was given, readable or not. The
+//! short forms of a lane select the same rows, so they share its watermark.
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
@@ -111,9 +112,7 @@ pub(crate) fn handle_parent_lanes(
             .filter(|container| container.parent_id.as_deref() == parent_id)
             .filter_map(|container| container_row(srv, container, ids_only))
             .collect();
-        let scope = format!("{}:{}", if ids_only { "ids" } else { "tree" }, {
-            parent_id.unwrap_or_default()
-        });
+        let scope = format!("tree:{}", parent_id.unwrap_or_default());
         let page = page_of(&scope, &lane, rows, replay);
         results.push(if ids_only {
             json!({
@@ -228,9 +227,7 @@ pub(crate) fn handle_document_lanes(
             .filter(|document| document.purge_proof.is_none() || replay)
             .map(|document| document_row(document, heads_only))
             .collect();
-        // Heads list every document, so they share no position with the rows.
-        let kind = if heads_only { "heads" } else { "documents" };
-        let page = page_of(&format!("{kind}:{}", container.id), &lane, rows, replay);
+        let page = page_of(&format!("documents:{}", container.id), &lane, rows, replay);
         let mut body = json!({
             "items": [],
             "tombstones": page.tombstones,
