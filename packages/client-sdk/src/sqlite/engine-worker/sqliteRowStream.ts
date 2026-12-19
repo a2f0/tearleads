@@ -84,6 +84,14 @@ function asText(value: unknown): string {
   return value;
 }
 
+/**
+ * A `sqlite3.wasm` pointer as an offset into the heap. The exports return it
+ * as a signed 32-bit integer, negative above 2 GiB.
+ */
+function heapOffset(pointer: number): number {
+  return pointer >>> 0;
+}
+
 function writeColumnName(
   statement: StreamableSqliteStatement,
   pointer: number,
@@ -91,15 +99,18 @@ function writeColumnName(
   sink: EngineWasmSqlResultSink,
   memory: SqliteRowMemory,
 ): void {
-  const at = memory.exports.sqlite3_column_name(pointer, index);
-  const heap = memory.heap8u();
-  let end = at;
-  while (end < heap.byteLength && heap[end] !== 0) {
-    end += 1;
+  const at = heapOffset(memory.exports.sqlite3_column_name(pointer, index));
+  if (at !== 0) {
+    const heap = memory.heap8u();
+    let end = at;
+    while (end < heap.byteLength && heap[end] !== 0) {
+      end += 1;
+    }
+    if (sink.asciiText(heap, at, end - at)) {
+      return;
+    }
   }
-  if (at === 0 || !sink.asciiText(heap, at, end - at)) {
-    sink.text(asText(statement.getColumnName(index)));
-  }
+  sink.text(asText(statement.getColumnName(index)));
 }
 
 function writeCell(
@@ -122,16 +133,24 @@ function writeCell(
       return;
     case SQLITE_TEXT: {
       // The pointer first: SQLite sizes the text when it is asked for it.
-      const at = api.sqlite3_column_text(pointer, index);
+      const at = heapOffset(api.sqlite3_column_text(pointer, index));
       const length = api.sqlite3_column_bytes(pointer, index);
-      if (!sink.asciiText(memory.heap8u(), at, length)) {
+      // No pointer for text that has bytes is SQLite out of memory: `oo1`
+      // reports it.
+      if (
+        (at === 0 && length !== 0) ||
+        !sink.asciiText(memory.heap8u(), at, length)
+      ) {
         sink.text(asText(statement.get(index)));
       }
       return;
     }
     case SQLITE_BLOB: {
-      const at = api.sqlite3_column_blob(pointer, index);
+      const at = heapOffset(api.sqlite3_column_blob(pointer, index));
       const length = api.sqlite3_column_bytes(pointer, index);
+      if (at === 0 && length !== 0) {
+        throw new Error("SQLite returned no memory for a blob column");
+      }
       sink.blob(memory.heap8u(), at, length);
       return;
     }

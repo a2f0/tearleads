@@ -59,13 +59,26 @@ export function writeNumberCell(writer: FrameWriter, raw: number): void {
 }
 
 /**
+ * Where a result stands. `idle` until `start`; `names` while column names
+ * are owed; `rows` once every name is written (at once, with no columns);
+ * `finished` after `finish`. Nothing moves it backwards.
+ */
+type SinkStatus = "idle" | "names" | "rows" | "finished";
+
+/**
  * Writes a statement's result into a `host_sql_exec` response frame as it
  * arrives: the same bytes `oo1.DB.exec()` rows encode to. The counts that are
  * only known at the end are filled in by {@link finish}.
+ *
+ * Every call is checked against {@link SinkStatus} before it writes, so a
+ * result handed over out of order throws and never becomes a frame. The
+ * counters beside the status are its data; they are fields, not a state
+ * object per cell, because a result has one call per cell.
  */
 export class SqlResultFrameSink implements EngineWasmSqlResultSink {
-  private rowsAffectedAt = -1;
-  private rowCountAt = -1;
+  private status: SinkStatus = "idle";
+  private rowsAffectedAt = 0;
+  private rowCountAt = 0;
   private columnCount = 0;
   private namesLeft = 0;
   private cellsInRow = 0;
@@ -75,11 +88,11 @@ export class SqlResultFrameSink implements EngineWasmSqlResultSink {
 
   /** Whether `start` was called, so the frame holds part of a result. */
   get started(): boolean {
-    return this.rowsAffectedAt >= 0;
+    return this.status !== "idle";
   }
 
   start(columnCount: number): void {
-    if (this.started) {
+    if (this.status !== "idle") {
       throw new Error("host SQL result started twice");
     }
     this.writer.u8(SQL_STATUS.ok);
@@ -87,30 +100,41 @@ export class SqlResultFrameSink implements EngineWasmSqlResultSink {
     this.writer.u32(columnCount);
     this.columnCount = columnCount;
     this.namesLeft = columnCount;
-    if (columnCount === 0) {
-      this.rowCountAt = this.writer.reserveU32();
-    }
+    this.status = "names";
+    this.beginRowsAfterNames();
   }
 
-  private named(): void {
-    this.namesLeft -= 1;
+  /** Moves from `names` to `rows` once no column name is owed. */
+  private beginRowsAfterNames(): void {
     if (this.namesLeft === 0) {
       this.rowCountAt = this.writer.reserveU32();
+      this.status = "rows";
     }
   }
 
-  /** Counts one cell, which must follow `start` and every column name. */
-  private cell(): void {
-    if (this.rowCountAt < 0) {
-      throw new Error("host SQL cell precedes its column names");
+  /** Throws unless the current row can take one more cell. */
+  private assertTakesCell(): void {
+    if (this.status !== "rows") {
+      throw new Error(`host SQL cell while the result is ${this.status}`);
     }
+    if (this.cellsInRow >= this.columnCount) {
+      throw new Error(
+        `host SQL row is wider than its ${this.columnCount} columns`,
+      );
+    }
+  }
+
+  /** Counts one cell of the current row. */
+  private cell(): void {
+    this.assertTakesCell();
     this.cellsInRow += 1;
   }
 
   text(value: string): void {
-    if (this.namesLeft > 0) {
+    if (this.status === "names") {
       this.writer.text(value);
-      this.named();
+      this.namesLeft -= 1;
+      this.beginRowsAfterNames();
       return;
     }
     this.cell();
@@ -119,15 +143,19 @@ export class SqlResultFrameSink implements EngineWasmSqlResultSink {
   }
 
   asciiText(memory: Uint8Array, offset: number, length: number): boolean {
-    const name = this.namesLeft > 0;
-    if (!this.writer.asciiText(!name, memory, offset, length)) {
+    if (this.status === "names") {
+      if (!this.writer.asciiText(false, memory, offset, length)) {
+        return false;
+      }
+      this.namesLeft -= 1;
+      this.beginRowsAfterNames();
+      return true;
+    }
+    this.assertTakesCell();
+    if (!this.writer.asciiText(true, memory, offset, length)) {
       return false;
     }
-    if (name) {
-      this.named();
-    } else {
-      this.cell();
-    }
+    this.cellsInRow += 1;
     return true;
   }
 
@@ -149,7 +177,13 @@ export class SqlResultFrameSink implements EngineWasmSqlResultSink {
 
   blob(memory: Uint8Array, offset: number, length: number): void {
     this.cell();
-    if (offset < 0 || length < 0 || offset + length > memory.byteLength) {
+    if (
+      !Number.isInteger(offset) ||
+      !Number.isInteger(length) ||
+      offset < 0 ||
+      length < 0 ||
+      offset + length > memory.byteLength
+    ) {
       throw new Error("host SQL blob lies outside the SQLite heap");
     }
     this.writer.u8(SQL_TAG.blob);
@@ -157,6 +191,12 @@ export class SqlResultFrameSink implements EngineWasmSqlResultSink {
   }
 
   endRow(): void {
+    if (this.status !== "rows") {
+      throw new Error(`host SQL row while the result is ${this.status}`);
+    }
+    if (this.columnCount === 0) {
+      throw new Error("host SQL rows have no columns");
+    }
     if (this.cellsInRow !== this.columnCount) {
       throw new Error(
         `host SQL row width ${this.cellsInRow} disagrees with ${this.columnCount} columns`,
@@ -168,7 +208,7 @@ export class SqlResultFrameSink implements EngineWasmSqlResultSink {
 
   /** Completes the frame once the statement has run. */
   finish(rowsAffected: number): void {
-    if (this.rowCountAt < 0 || this.cellsInRow !== 0) {
+    if (this.status !== "rows" || this.cellsInRow !== 0) {
       throw new Error("host SQL result is incomplete");
     }
     this.writer.setU64(
@@ -176,5 +216,6 @@ export class SqlResultFrameSink implements EngineWasmSqlResultSink {
       BigInt(Number.isSafeInteger(rowsAffected) ? rowsAffected : 0),
     );
     this.writer.setU32(this.rowCountAt, this.rows);
+    this.status = "finished";
   }
 }

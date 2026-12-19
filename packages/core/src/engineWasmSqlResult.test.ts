@@ -9,7 +9,10 @@ import {
   decodeSqlResponseFrame,
   encodeSqlRequestFrame,
 } from "./engineWasmFrame.testUtils";
-import type { EngineWasmSqlResultSink } from "./engineWasmSqlResult";
+import {
+  type EngineWasmSqlResultSink,
+  SqlResultFrameSink,
+} from "./engineWasmSqlResult";
 
 /** One cell as SQLite holds it: TEXT as its UTF-8 bytes. */
 type StoredCell =
@@ -268,9 +271,20 @@ describe("a result streamed into its frame", () => {
       writer.u8(7);
       expect(writer.asciiText(true, secret, 0, secret.byteLength)).toBe(false);
       expect(writer.asciiText(false, secret, 0, secret.byteLength)).toBe(false);
-      // Outside the memory it was handed: refused, not read as zeroes.
+      // Outside the memory it was handed, or no range at all: refused, not
+      // read as zeroes, and nothing is taken back from the frame.
       expect(writer.asciiText(true, secret, 4, secret.byteLength)).toBe(false);
-      expect(writer.asciiText(true, secret, -1, 2)).toBe(false);
+      for (const [offset, length] of [
+        [-1, 2],
+        [0, -1],
+        [0, Number.NaN],
+        [Number.NaN, 1],
+        [0.5, 1],
+        [0, 1.5],
+      ] as const) {
+        expect(writer.asciiText(true, secret, offset, length)).toBe(false);
+        expect(writer.asciiText(false, secret, offset, length)).toBe(false);
+      }
     });
     expect(frame.byteLength).toBe(2);
     const whole = new Uint8Array(frame.buffer);
@@ -342,10 +356,67 @@ describe("a result streamed into its frame", () => {
         },
       ],
       [
-        "precedes its column names",
+        "cell while the result is names",
         (sink) => {
           sink.start(1);
           sink.null();
+          return true;
+        },
+      ],
+      [
+        "cell while the result is idle",
+        (sink) => {
+          sink.asciiText(new Uint8Array(4), 0, 1);
+          return true;
+        },
+      ],
+      [
+        "cell while the result is idle",
+        (sink) => {
+          sink.text("before start");
+          return true;
+        },
+      ],
+      [
+        "row while the result is idle",
+        (sink) => {
+          sink.endRow();
+          return true;
+        },
+      ],
+      [
+        "rows have no columns",
+        (sink) => {
+          sink.start(0);
+          sink.endRow();
+          return true;
+        },
+      ],
+      [
+        "row is wider than its 1 columns",
+        (sink) => {
+          sink.start(1);
+          sink.text("a");
+          sink.null();
+          sink.asciiText(new Uint8Array(4), 0, 1);
+          return true;
+        },
+      ],
+      [
+        "outside the SQLite heap",
+        (sink) => {
+          sink.start(1);
+          sink.text("a");
+          sink.blob(new Uint8Array(4), 0, -1);
+          return true;
+        },
+      ],
+      [
+        "outside the SQLite heap",
+        (sink) => {
+          sink.start(1);
+          sink.text("a");
+          sink.blob(new Uint8Array(4), Number.NaN, 1);
           return true;
         },
       ],
@@ -397,5 +468,22 @@ describe("a result streamed into its frame", () => {
         expect(response.message).toContain(message);
       }
     }
+  });
+});
+
+describe("a finished result", () => {
+  test("takes nothing more", () => {
+    FrameWriter.build(64, (writer) => {
+      const sink = new SqlResultFrameSink(writer);
+      sink.start(1);
+      sink.text("a");
+      sink.null();
+      sink.endRow();
+      sink.finish(0);
+      expect(() => sink.null()).toThrow("cell while the result is finished");
+      expect(() => sink.endRow()).toThrow("row while the result is finished");
+      expect(() => sink.start(1)).toThrow("started twice");
+      expect(() => sink.finish(0)).toThrow("is incomplete");
+    });
   });
 });

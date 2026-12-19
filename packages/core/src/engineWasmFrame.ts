@@ -237,8 +237,11 @@ export class FrameWriter {
     length: number,
   ): boolean {
     if (
-      length > MAX_ASCII_COPY ||
+      !Number.isInteger(offset) ||
+      !Number.isInteger(length) ||
       offset < 0 ||
+      length < 0 ||
+      length > MAX_ASCII_COPY ||
       offset + length > memory.byteLength
     ) {
       return false;
