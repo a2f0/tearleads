@@ -1,0 +1,150 @@
+//! A laptop and a phone of one user, with the reads and the request names that
+//! the app scenarios share.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use tearleads_proto::engine::v1 as pb;
+
+use crate::app_device::AppDevice;
+use crate::app_world::AppWorld;
+use crate::error::SimError;
+use crate::request_log::RequestBudget;
+
+pub(crate) const LAPTOP: &str = "laptop";
+pub(crate) const PHONE: &str = "phone";
+
+pub(crate) const WS_TICKET: &str = "POST /auth/ws-ticket";
+pub(crate) const MEMBERSHIPS: &str = "GET /organization-memberships";
+pub(crate) const DEVICE_CHAIN: &str = "GET /auth/device-states/:userId";
+pub(crate) const FOLDER_LISTING: &str = "POST /containers/parent-lanes/query";
+pub(crate) const DOCUMENT_LISTING: &str = "POST /containers/documents/query";
+pub(crate) const FOLDER_PROJECTION: &str = "POST /containers/writer-projections/query";
+pub(crate) const DOCUMENT_PROJECTION: &str = "POST /documents/writer-projections/query";
+pub(crate) const DOCUMENT_SYNC: &str = "POST /documents/:documentId/sync";
+
+/// A laptop and a phone that have synced one folder with two notes.
+pub(crate) struct Fixture {
+    pub(crate) world: AppWorld,
+    pub(crate) folder: String,
+    pub(crate) note: String,
+    pub(crate) other_note: String,
+}
+
+impl Fixture {
+    pub(crate) fn settled(seed: u64) -> Result<Self, SimError> {
+        let mut world = AppWorld::new(seed, &[LAPTOP, PHONE])?;
+        let folder = world.add_folder("Plans")?;
+        let note = world.add_note(&folder, "Groceries\nmilk")?;
+        let other_note = world.add_note(&folder, "Books\nDune")?;
+        world.start_all()?;
+        Ok(Self {
+            world,
+            folder,
+            note,
+            other_note,
+        })
+    }
+
+    pub(crate) fn device(&mut self, name: &str) -> &mut AppDevice {
+        self.world.device(name).unwrap()
+    }
+
+    /// Runs `action`, settles the world, and checks what each device sent.
+    pub(crate) fn expect_requests(
+        &mut self,
+        label: &str,
+        budgets: &[(&str, RequestBudget)],
+        action: impl FnOnce(&mut Self) -> Result<(), SimError>,
+    ) -> Result<(), SimError> {
+        let mark = self.world.mark_requests()?;
+        action(self)?;
+        self.world.settle()?;
+        for (device, budget) in budgets {
+            let label = format!("{label}, {device}");
+            self.world.check_requests(device, mark, &label, budget)?;
+        }
+        Ok(())
+    }
+
+    /// Runs `action`, settles the world, and checks that the phone sent nothing.
+    pub(crate) fn expect_silent_phone(
+        &mut self,
+        label: &str,
+        action: impl FnOnce(&mut Self) -> Result<(), SimError>,
+    ) -> Result<(), SimError> {
+        self.expect_requests(label, &[(PHONE, RequestBudget::none())], action)
+    }
+
+    /// Titles of the notes the Explorer shows in the folder, sorted.
+    pub(crate) fn titles(&mut self, device: &str) -> Vec<String> {
+        let folder = self.folder.clone();
+        let mut titles: Vec<String> = explorer(self.device(device), &folder)
+            .documents
+            .iter()
+            .map(|document| document.title.clone())
+            .collect();
+        titles.sort();
+        titles
+    }
+
+    pub(crate) fn folder_names(&mut self, device: &str) -> Vec<String> {
+        let folder = self.folder.clone();
+        let mut names: Vec<String> = explorer(self.device(device), &folder)
+            .containers
+            .iter()
+            .map(|container| container.display_name.clone().unwrap_or_default())
+            .collect();
+        names.sort();
+        names
+    }
+
+    pub(crate) fn text(&mut self, device: &str, local_id: &str) -> String {
+        let params = pb::DocumentSessionSliceParams {
+            local_id: Some(local_id.to_owned()),
+        };
+        let state = self.device(device).slice(params).unwrap().state;
+        state.document.expect("an open document").text.clone()
+    }
+
+    /// Updates of `local_id` that wait for upload, as document history lists them.
+    pub(crate) fn queued_updates(&mut self, device: &str, local_id: &str) -> usize {
+        let params = pb::DocumentHistorySliceParams {
+            local_id: Some(local_id.to_owned()),
+            include_payloads: false,
+            limit: None,
+        };
+        let history = self.device(device).slice(params).unwrap().state;
+        history
+            .updates
+            .iter()
+            .filter(|update| update.status == "queued_local")
+            .count()
+    }
+
+    pub(crate) fn expect_healthy(&mut self, device: &str) {
+        let queues = self
+            .device(device)
+            .slice(pb::SyncQueuesSliceParams::default())
+            .unwrap()
+            .state;
+        let status = queues.sync_status.expect("sync runs");
+        assert!(
+            status.last_lane_errors.is_empty(),
+            "{device}: {:?}",
+            status.last_lane_errors
+        );
+        assert_eq!(status.realtime_state(), pb::RealtimeState::Acknowledged);
+        assert!(queues.intents.is_empty() && queues.notices.is_empty());
+        assert_eq!(queues.pending_download_count, 0);
+    }
+}
+
+fn explorer(device: &mut AppDevice, folder: &str) -> pb::ExplorerSliceState {
+    let params = pb::ExplorerSliceParams {
+        organization_id: None,
+        container_id: Some(folder.to_owned()),
+        search_query: None,
+        limit: None,
+    };
+    device.slice(params).unwrap().state
+}

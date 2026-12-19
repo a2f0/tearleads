@@ -119,3 +119,62 @@ in a deterministic seeded multi-device cluster:
   `convergence_tests.rs`): `assert_all_invariants` and
   `assert_cluster_converged` check protocol safety invariants and convergence
   directly against production Rust engine crates across fuzzed schedules.
+
+### The app's runtime on the simulator
+
+`SimCluster` steps `SyncEngine` itself, with keys its devices already hold, so
+it suits protocol safety. `AppWorld` (`app_world.rs`) runs what the app runs:
+each `AppDevice` is an enrolled device of one user whose engine sits behind
+`dispatch_engine_proto_with_state`, the dispatcher that the WASM and native
+builds call, and whose host effects are executed by the rules of
+[`coLocatedRustSyncRunner.ts`](../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts).
+A scenario asserts what a view would render and what it cost:
+
+```rust
+let mut world = AppWorld::new(seed, &["laptop", "phone"])?;
+let folder = world.add_folder("Plans")?;
+let note = world.add_note(&folder, "Groceries")?;
+world.start_all()?;
+
+let mark = world.mark_requests()?;
+world.device("laptop")?.write_text(&note, "Market")?;
+world.settle()?;
+let budget = RequestBudget::none()
+    .exactly("POST /documents/writer-projections/query", 1)
+    .exactly("POST /documents/:documentId/sync", 1);
+world.check_requests("phone", mark, "a peer's edit", &budget)?;
+let session = world.device("phone")?.slice(pb::DocumentSessionSliceParams {
+    local_id: Some(note),
+})?;
+```
+
+`AppDevice::slice` reads any of the ten slices through
+`EngineSliceService/GetSliceSnapshot` and returns the decoded state with its
+revision. `settle` delivers everything on its way in a fixed order on the
+simulated clock, so a seed always gives the same run.
+
+### Where the simulator differs from the API
+
+A budget holds only for what the simulator shares with the API. It does not
+share:
+
+- **Requests that TypeScript sends.** A device sends what the engine asks for.
+  The app adds the billing read, a root listing when Explorer opens or system
+  folders are set up, and every workflow outside sync, so the budgets of the
+  app's request-volume tests are higher.
+- **Creating and moving.** `AppWorld` publishes folders and documents on the
+  server. `POST /documents`, `/containers/with-metadata-document`, `/link`,
+  `/unlink` and `/move` are not served.
+- **Authorization.** A bearer token must name a session, and nothing else is
+  checked: not access, not signatures, not write headers. Sessions are opened
+  without the sign-in exchange and never expire. Only a refusal by the device
+  means anything here.
+- **Hints.** Only `document_update_created` is sent. A new folder, a move, or a
+  membership change reaches a device when it lists, not live.
+- **Pull pages.** A page ends at 64 updates, never at a byte limit, and starts
+  after `processedThroughUpdateId` without looking at version vectors.
+- **Projections.** Every manifest bundle is served in full, even one that the
+  device says it holds, so response sizes mean nothing.
+- **Timing.** The server handles a request when it is sent and answers in
+  order, one simulated millisecond per delivery. There is no rate limit, no
+  replica lag behind `minLsn`, and no race between two requests.

@@ -1,0 +1,329 @@
+//! Scenarios of the app on two devices of one user, asserted on the slices its
+//! views render and on the requests each device sends.
+//!
+//! Every budget names the exact requests the engine needs. The app's own views
+//! add to them: Explorer, for one, asks for a listing when it opens.
+
+use tearleads_proto::engine::v1 as pb;
+
+use crate::app_scenario_fixture::{
+    DEVICE_CHAIN, DOCUMENT_LISTING, DOCUMENT_PROJECTION, DOCUMENT_SYNC, FOLDER_LISTING,
+    FOLDER_PROJECTION, Fixture, LAPTOP, MEMBERSHIPS, PHONE, WS_TICKET,
+};
+use crate::error::SimError;
+use crate::request_log::RequestBudget;
+
+/// What a device that keeps its socket sends for one edited note of a peer.
+fn pulls_one_note() -> RequestBudget {
+    RequestBudget::none()
+        .exactly(DOCUMENT_PROJECTION, 1)
+        .exactly(DOCUMENT_SYNC, 1)
+}
+
+#[test]
+fn edits_on_two_devices_converge() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0001)?;
+    let note = app.note.clone();
+    let shown = pb::DocumentSessionSliceParams {
+        local_id: Some(note.clone()),
+    };
+    let before = app.device(PHONE).slice(shown.clone())?.revision;
+
+    app.expect_requests(
+        "an edit reaches the open peer",
+        &[
+            (LAPTOP, RequestBudget::none().exactly(DOCUMENT_SYNC, 1)),
+            (PHONE, pulls_one_note()),
+        ],
+        |app| app.device(LAPTOP).write_text(&note, "Market\nmilk"),
+    )?;
+    assert_eq!(app.text(PHONE, &note), "Market\nmilk");
+    assert_eq!(app.titles(PHONE), ["Books", "Market"]);
+    // A view reads its slice again only when the revision has moved.
+    assert!(app.device(PHONE).slice(shown)?.revision > before);
+
+    // Both write before either hears of the other, so each pulls once more.
+    // The laptop has not read the phone's signing key yet.
+    app.expect_requests(
+        "concurrent edits",
+        &[
+            (
+                LAPTOP,
+                RequestBudget::none()
+                    .exactly(DEVICE_CHAIN, 1)
+                    .exactly(DOCUMENT_PROJECTION, 1)
+                    .exactly(DOCUMENT_SYNC, 2),
+            ),
+            (
+                PHONE,
+                RequestBudget::none()
+                    .exactly(DOCUMENT_PROJECTION, 1)
+                    .exactly(DOCUMENT_SYNC, 2),
+            ),
+        ],
+        |app| {
+            app.device(LAPTOP).write_text(&note, "Market\nmilk\neggs")?;
+            app.device(PHONE).write_text(&note, "Market\noat milk")
+        },
+    )?;
+    let merged = app.text(LAPTOP, &note);
+    assert_eq!(merged, app.text(PHONE, &note));
+    assert!(
+        merged.contains("eggs") && merged.contains("oat milk"),
+        "{merged}"
+    );
+    app.expect_healthy(LAPTOP);
+    app.expect_healthy(PHONE);
+    Ok(())
+}
+
+#[test]
+fn an_offline_queue_drains_on_reconnect() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0002)?;
+    let (note, other_note) = (app.note.clone(), app.other_note.clone());
+
+    app.expect_requests(
+        "work offline",
+        &[
+            (PHONE, RequestBudget::none()),
+            (LAPTOP, RequestBudget::none()),
+        ],
+        |app| {
+            app.device(PHONE).go_offline()?;
+            app.device(PHONE)
+                .write_text(&note, "Groceries\nmilk\neggs")?;
+            app.device(PHONE)
+                .write_text(&note, "Groceries\nmilk\neggs\nflour")?;
+            app.device(PHONE).write_text(&other_note, "Films\nDune")
+        },
+    )?;
+    assert_eq!(app.titles(PHONE), ["Films", "Groceries"]);
+    assert_eq!(app.queued_updates(PHONE, &note), 2);
+    assert_eq!(app.queued_updates(PHONE, &other_note), 1);
+    assert_eq!(app.titles(LAPTOP), ["Books", "Groceries"]);
+
+    app.expect_requests(
+        "go online",
+        &[(
+            PHONE,
+            RequestBudget::none()
+                .exactly(WS_TICKET, 1)
+                .exactly(FOLDER_LISTING, 1)
+                .exactly(DOCUMENT_LISTING, 1)
+                // One upload per note, however many edits it holds.
+                .exactly(DOCUMENT_SYNC, 2),
+        )],
+        |app| app.device(PHONE).go_online(),
+    )?;
+    assert_eq!(app.queued_updates(PHONE, &note), 0);
+    assert_eq!(app.queued_updates(PHONE, &other_note), 0);
+    assert_eq!(app.titles(LAPTOP), ["Films", "Groceries"]);
+    assert_eq!(app.text(LAPTOP, &note), "Groceries\nmilk\neggs\nflour");
+
+    // The queue is in the database, so it outlives the app that filled it.
+    app.device(PHONE).go_offline()?;
+    app.device(PHONE).write_text(&note, "Shop\nmilk")?;
+    app.device(PHONE).close();
+    app.device(PHONE).go_online()?;
+    app.device(PHONE).open()?;
+    assert_eq!(app.queued_updates(PHONE, &note), 1);
+    app.expect_requests(
+        "open the app again",
+        &[(
+            PHONE,
+            // What it verified was in memory, so it reads the note's writers
+            // again before it uploads.
+            settled_restart()
+                .exactly(DOCUMENT_LISTING, 1)
+                .exactly(DEVICE_CHAIN, 1)
+                .exactly(DOCUMENT_PROJECTION, 1)
+                .exactly(DOCUMENT_SYNC, 1),
+        )],
+        |app| app.device(PHONE).start_sync(),
+    )?;
+    assert_eq!(app.queued_updates(PHONE, &note), 0);
+    assert_eq!(app.titles(LAPTOP), ["Films", "Shop"]);
+    app.expect_healthy(PHONE);
+    app.expect_healthy(LAPTOP);
+    Ok(())
+}
+
+/// What finding one changed note by listing costs, on top of the listing.
+fn lists_and_pulls_one_note() -> RequestBudget {
+    pulls_one_note()
+        .exactly(FOLDER_LISTING, 1)
+        .exactly(DOCUMENT_LISTING, 1)
+}
+
+#[test]
+fn a_lost_document_hint_is_recovered() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0003)?;
+    let note = app.note.clone();
+
+    // Lost with the socket: the note is found when the phone reconnects, and
+    // the note that did not change is not read.
+    app.expect_silent_phone("a peer edits while the phone is away", |app| {
+        app.device(PHONE).go_offline()?;
+        app.device(LAPTOP).write_text(&note, "Market\nmilk")
+    })?;
+    assert_eq!(app.titles(PHONE), ["Books", "Groceries"]);
+    app.expect_requests(
+        "reconnect",
+        &[(PHONE, lists_and_pulls_one_note().exactly(WS_TICKET, 1))],
+        |app| app.device(PHONE).go_online(),
+    )?;
+    assert_eq!(app.titles(PHONE), ["Books", "Market"]);
+
+    // Lost on an open socket: nothing tells the phone until the user refreshes.
+    app.world
+        .server()?
+        .faults
+        .lost_hint_devices
+        .insert(PHONE.to_owned());
+    app.expect_silent_phone("a hint is lost", |app| {
+        app.device(LAPTOP).write_text(&note, "Shop\nmilk")
+    })?;
+    assert_eq!(app.titles(PHONE), ["Books", "Market"]);
+    app.expect_requests("refresh", &[(PHONE, lists_and_pulls_one_note())], |app| {
+        app.device(PHONE).refresh_tree()
+    })?;
+    assert_eq!(app.titles(PHONE), ["Books", "Shop"]);
+    app.expect_healthy(PHONE);
+    Ok(())
+}
+
+/// What a reconnect costs that finds one new or renamed folder.
+fn finds_one_folder() -> RequestBudget {
+    RequestBudget::none()
+        .exactly(WS_TICKET, 1)
+        .exactly(FOLDER_LISTING, 1)
+        .exactly(DOCUMENT_LISTING, 1)
+        .exactly(FOLDER_PROJECTION, 1)
+        .exactly(DOCUMENT_SYNC, 1)
+}
+
+#[test]
+fn folder_changes_missed_while_offline_are_recovered() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0004)?;
+    let folder = app.folder.clone();
+
+    app.device(PHONE).go_offline()?;
+    app.expect_requests(
+        "a peer renames a folder",
+        &[
+            (PHONE, RequestBudget::none()),
+            (LAPTOP, RequestBudget::none().exactly(DOCUMENT_SYNC, 1)),
+        ],
+        |app| app.device(LAPTOP).rename_folder(&folder, "Projects"),
+    )?;
+    assert_eq!(app.folder_names(PHONE), ["Home", "Plans"]);
+    app.expect_requests(
+        "reconnect after the rename",
+        &[(PHONE, finds_one_folder())],
+        |app| app.device(PHONE).go_online(),
+    )?;
+    assert_eq!(app.folder_names(PHONE), ["Home", "Projects"]);
+
+    app.device(PHONE).go_offline()?;
+    app.world.add_folder("Archive")?;
+    app.expect_requests(
+        "reconnect after a peer added a folder",
+        &[(PHONE, finds_one_folder())],
+        |app| app.device(PHONE).go_online(),
+    )?;
+    assert_eq!(app.folder_names(PHONE), ["Archive", "Home", "Projects"]);
+    app.expect_healthy(PHONE);
+    Ok(())
+}
+
+/// What a restart costs when nothing changed. A restarted app holds no
+/// membership list, so it reads it once; a reconnecting one names its revision.
+fn settled_restart() -> RequestBudget {
+    RequestBudget::none()
+        .exactly(WS_TICKET, 1)
+        .exactly(MEMBERSHIPS, 1)
+        .exactly(FOLDER_LISTING, 1)
+}
+
+#[test]
+fn a_restart_reads_only_what_changed() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0005)?;
+    let note = app.note.clone();
+
+    // The database alone shows everything, before sync runs.
+    app.expect_silent_phone("open without sync", |app| {
+        app.device(PHONE).close();
+        app.device(PHONE).open()
+    })?;
+    let runtime = app.device(PHONE).slice(pb::RuntimeSliceParams {})?.state;
+    assert!(!runtime.sync_initialized);
+    assert_eq!(app.titles(PHONE), ["Books", "Groceries"]);
+    assert_eq!(app.text(PHONE, &note), "Groceries\nmilk");
+
+    app.expect_requests("settled restart", &[(PHONE, settled_restart())], |app| {
+        app.device(PHONE).start_sync()
+    })?;
+    app.expect_healthy(PHONE);
+
+    // An edit moves its folder in the listing, so the folder is listed again,
+    // but the device knows its own update and reads no note.
+    app.device(PHONE)
+        .write_text(&note, "Groceries\nmilk\neggs")?;
+    app.world.settle()?;
+    app.expect_requests(
+        "restart after a local edit",
+        &[(PHONE, settled_restart().exactly(DOCUMENT_LISTING, 1))],
+        |app| {
+            app.device(PHONE).close();
+            app.device(PHONE).open()?;
+            app.device(PHONE).start_sync()
+        },
+    )?;
+
+    // A note edited while the app was closed is the only one it reads. The
+    // laptop's signing key was verified in memory, so it is read again too.
+    app.device(PHONE).close();
+    app.device(LAPTOP).write_text(&note, "Market\nmilk")?;
+    app.world.settle()?;
+    app.expect_requests(
+        "restart after a peer's edit",
+        &[(
+            PHONE,
+            settled_restart()
+                .exactly(DOCUMENT_LISTING, 1)
+                .exactly(DEVICE_CHAIN, 1)
+                .exactly(DOCUMENT_PROJECTION, 1)
+                .exactly(DOCUMENT_SYNC, 1),
+        )],
+        |app| {
+            app.device(PHONE).open()?;
+            app.device(PHONE).start_sync()
+        },
+    )?;
+    assert_eq!(app.titles(PHONE), ["Books", "Market"]);
+    app.expect_healthy(PHONE);
+    Ok(())
+}
+
+#[test]
+fn an_idle_device_lists_folders_once() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA991_0006)?;
+    let reconnect = RequestBudget::none()
+        .exactly(WS_TICKET, 1)
+        .exactly(FOLDER_LISTING, 1);
+    app.expect_requests("offline and back", &[(PHONE, reconnect.clone())], |app| {
+        app.device(PHONE).go_offline()?;
+        app.device(PHONE).go_online()
+    })?;
+    app.expect_requests("the gateway restarts", &[(PHONE, reconnect)], |app| {
+        app.device(PHONE).lose_socket();
+        Ok(())
+    })?;
+    app.expect_requests(
+        "sync now",
+        &[(PHONE, RequestBudget::none().exactly(FOLDER_LISTING, 1))],
+        |app| app.device(PHONE).sync_now(),
+    )?;
+    app.expect_healthy(PHONE);
+    Ok(())
+}
