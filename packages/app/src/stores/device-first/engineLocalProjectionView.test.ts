@@ -54,15 +54,16 @@ async function openView() {
     });
   }
   const reads: string[] = [];
-  const failOnce = new Set<string>();
+  const failing = new Set<string>();
   const counted: EngineClient = Object.create(client, {
     dispatch: {
       value: (command: Parameters<EngineClient["dispatch"]>[0]) => {
         reads.push(command.method);
         if (
           command.method === "digestDocuments" &&
-          failOnce.delete(command.options?.containerId ?? "")
+          failing.has(command.options?.containerId ?? "")
         ) {
+          reads.push("failed");
           return Promise.reject(new Error("The read failed"));
         }
         return client.dispatch(command);
@@ -84,7 +85,7 @@ async function openView() {
     });
   const held = (containerId: string) =>
     view.getSnapshot().documentSummariesByContainerId.get(containerId);
-  return { client, database, failOnce, held, reads, reportChange, view };
+  return { client, database, failing, held, reads, reportChange, view };
 }
 
 async function saveNotes(
@@ -172,23 +173,27 @@ test("a view shows containers that loaded before anyone followed it", async () =
 });
 
 test("a failed read holds back only its own container", async () => {
-  const { client, failOnce, held, reportChange, view } = await openView();
+  const { client, failing, held, reads, reportChange, view } = await openView();
   await saveNotes(client, ROOT, 2);
   await saveNotes(client, FOLDER, 1);
-  failOnce.add(FOLDER);
+  failing.add(FOLDER);
   view.setActiveContainer(ROOT);
   view.setActiveContainer(FOLDER);
   closers.push(view.subscribe(() => undefined));
-  await waitFor(() => expect(failOnce.size).toBe(0));
-  // The container that could be read does not wait for the other one.
+  // The container that can be read does not wait for the other one.
   await waitFor(() => expect(held(ROOT)).toHaveLength(2));
+  expect(held(FOLDER)).toBeUndefined();
+  failing.clear();
   await saveNote(client, FOLDER, 1, "Another");
   await waitFor(() => expect(held(FOLDER)).toHaveLength(2));
 
   // Rows that could not be read stay marked as old: the next pass reads them.
-  failOnce.add(FOLDER);
+  failing.add(FOLDER);
+  reads.length = 0;
   await saveNote(client, FOLDER, 2, "One more");
-  await waitFor(() => expect(failOnce.size).toBe(0));
+  await waitFor(() => expect(reads).toContain("failed"));
+  expect(held(FOLDER)).toHaveLength(2);
+  failing.clear();
   await reportChange("Renamed folder");
   await waitFor(() => expect(held(FOLDER)).toHaveLength(3));
 });

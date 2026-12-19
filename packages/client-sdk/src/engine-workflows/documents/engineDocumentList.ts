@@ -10,6 +10,9 @@ import { mapEngineDocumentSummary } from "./engineDocumentQueryMappers";
 /** The most documents the engine returns at once. */
 const MAX_PAGE_SIZE = 2_000;
 
+/** How often to read the same documents before giving up on a quiet moment. */
+const MAX_READS = 5;
+
 type EngineDocumentFilter = Pick<
   EngineListAllDocumentsOptions,
   "containerId" | "documentKind" | "organizationId" | "requireHydrated"
@@ -74,15 +77,19 @@ function* pagesOfShards(
 
 /**
  * Every document of some shards. One page holds them, unless documents arrived
- * since the shards were counted or a single shard is larger than a page.
+ * since the shards were counted or a single shard is larger than a page. A save
+ * between two such pages can move a document past the place that is read next.
+ * The count tells, and then they are all read again.
  */
 async function readShards(
   client: EngineClient,
   filter: EngineDocumentFilter,
   shards: ReadonlyArray<string>,
 ): Promise<Iterable<DocumentSummary>> {
-  const rowsById = new Map<string, DocumentSummary>();
-  for (let offset = 0; ; offset += MAX_PAGE_SIZE) {
+  let rowsById = new Map<string, DocumentSummary>();
+  let reads = 1;
+  let offset = 0;
+  while (true) {
     const { rows, totalCount } = await listEngineDocumentPage(client, {
       ...filter,
       limit: MAX_PAGE_SIZE,
@@ -90,9 +97,14 @@ async function readShards(
       shards,
     });
     for (const row of rows) rowsById.set(row.id, row);
-    if (rows.length === 0 || offset + rows.length >= totalCount) {
+    offset += MAX_PAGE_SIZE;
+    if (rows.length > 0 && offset < totalCount) continue;
+    if (rowsById.size >= totalCount || reads === MAX_READS) {
       return rowsById.values();
     }
+    reads += 1;
+    offset = 0;
+    rowsById = new Map();
   }
 }
 

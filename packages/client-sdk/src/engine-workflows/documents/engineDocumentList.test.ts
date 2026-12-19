@@ -131,6 +131,16 @@ test("documents that share one shard are listed past the first page", async () =
   );
   const engine = holding(held);
   expect(await listEngineAllDocuments(engine.client)).toHaveLength(4_100);
+
+  // The oldest one becomes the newest after the first page of the shard.
+  let pages = 0;
+  engine.onPage(() => {
+    pages += 1;
+    if (pages === 2) engine.documents.set("0-same", note("0-same", 10_000));
+  });
+  const listed = ids(await listEngineAllDocuments(engine.client));
+  expect(listed).toHaveLength(4_100);
+  expect(listed[0]).toBe("0-same");
 });
 
 test("an open list reads again only what changed", async () => {
