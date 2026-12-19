@@ -123,6 +123,7 @@ const CACHE_NAME = ${JSON.stringify(params.cacheName)};
 const CACHE_PREFIX = ${JSON.stringify(CACHE_PREFIX)};
 const PRECACHE_URLS = ${JSON.stringify(params.precacheUrls)};
 const APP_SHELL_URL = "/";
+const PAGE_CORE_URL_PATTERN = ${PAGE_CORE_URL_PATTERN};
 
 // This release first. A file it does not have may still be in the cache kept
 // from the release before it.
@@ -159,10 +160,18 @@ async function retireOldCaches() {
   await Promise.all(PRECACHE_URLS.map((url) => previous.delete(url)));
 }
 
-// The page asks this way after it got a damaged copy, which may be ours.
-async function fetchPastCache(request) {
+// The page asks this way after it got a damaged copy, which may be ours. Replace
+// that one, or the next offline start fails too. Other files have no hash in
+// their name, so the server may already have them from a newer release.
+async function fetchPastCache(event, request, pathname) {
   const response = await fetch(request).catch(() => undefined);
   if (response?.ok) {
+    if (PAGE_CORE_URL_PATTERN.test(pathname) && PRECACHE_URLS.includes(pathname)) {
+      const copy = response.clone();
+      event.waitUntil(
+        caches.open(CACHE_NAME).then((cache) => cache.put(pathname, copy)),
+      );
+    }
     return response;
   }
   return (await matchCached(request)) ?? response ?? Response.error();
@@ -203,7 +212,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (request.cache === "reload") {
-    event.respondWith(fetchPastCache(request));
+    event.respondWith(fetchPastCache(event, request, url.pathname));
     return;
   }
 

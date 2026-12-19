@@ -30,6 +30,9 @@ function fakeCaches(stored: Map<string, Files>) {
       stored.set(key, files);
       return {
         delete: async (request: string) => files.delete(pathOf(request)),
+        put: async (request: string, response: Response) => {
+          files.set(pathOf(request), await response.text());
+        },
       };
     },
   };
@@ -74,13 +77,17 @@ function startWorker(
     },
     get: async (path: string, init?: RequestInit) => {
       let response: Promise<Response> | undefined;
+      const pending: Promise<unknown>[] = [];
       listeners.get("fetch")?.({
         request: new Request(`https://app.test${path}`, init),
-        respondWith: (pending) => {
-          response = pending;
+        respondWith: (answer) => {
+          response = answer;
         },
+        waitUntil: (work) => pending.push(work),
       });
-      return (await response)?.text();
+      const body = await (await response)?.text();
+      await Promise.all(pending);
+      return body;
     },
   };
 }
@@ -155,12 +162,16 @@ test("the release before a rollback target is recognized by its app shell", asyn
   ]);
 });
 
-test("a retry gets past a damaged copy, and back to it without a server", async () => {
+test("a retry replaces a damaged copy, and uses it without a server", async () => {
   const retry = { cache: "reload" } as const;
   const core = "/tearleads-core-new.wasm";
   const online = startWorker(storedReleases(), NEW_URLS);
   expect(await online.get(core)).toBe("new core");
   expect(await online.get(core, retry)).toBe("network");
+  expect(await online.get(core)).toBe("network");
+  // Only the page core is replaced: its name says which release it is from.
+  expect(await online.get("/engine-worker.js", retry)).toBe("network");
+  expect(await online.get("/engine-worker.js")).toBe("new engine");
 
   const offline = startWorker(storedReleases(), NEW_URLS, async () => {
     throw new TypeError("Failed to fetch");
