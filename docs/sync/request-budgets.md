@@ -209,9 +209,9 @@ restart
 The note is not synced and its head is not read, because the device's
 own accepted update is behind its cursor. If the app closed after a listing named
 a changed note or folder and before its read landed, the next start reads that
-one, at one head and one sync, and later starts are settled again. A root refresh
-that arrives while the crawl's answer is on its way costs one more tree request,
-and no document listing.
+one, at one head, one sync and one read of its signer's device chain, and later
+starts are settled again. A root refresh that arrives while the crawl's answer
+is on its way costs one more tree request, and no document listing.
 
 Nothing lists before the acknowledgement, which the pane delays by 300 ms as a
 hub's round trip would, and which the simulator withholds. One case differs: a

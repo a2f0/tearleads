@@ -90,7 +90,7 @@ fn a_folder_that_is_gone_owes_no_read() {
     seed_container(&mut db, "ctr-1", "org-1", None, true);
     let mut folder = get_container(&mut db, "ctr-1").unwrap().unwrap();
     folder.metadata_document_id = Some("meta-held".to_owned());
-    let _ = upsert_container(&mut db, &folder).unwrap();
+    upsert_container(&mut db, &folder).unwrap();
     owe_name(&mut db, "meta-held", 1);
     owe_name(&mut db, "meta-gone", 1);
     assert_eq!(
