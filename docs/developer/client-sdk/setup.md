@@ -51,13 +51,13 @@ inside the Rust engine). Only a database older than the version-1 baseline,
 with an ahead or diverged ledger, or holding obsolete data a step refuses
 requires a reset.
 
-Verified [writer projections](../../glossary/sync.md#writer-projection) leave their
-[access-manifest](../../glossary/access.md#access-manifest) bundles and
+Verified [writer projections](../../glossary/sync.md#writer-projection) leave
+their [access-manifest](../../glossary/access.md#access-manifest) bundles and
 [container KEK](../../glossary/keys.md#container-kek) levels in the local
 `verified_access_manifest_bundles` table (at most 1,024 rows, oldest evicted
 first, cleared with an organization's remote reset). The engine also holds what
-it verified in memory, and cites that on later reads so the API omits those
-bytes; it refills and re-verifies them. Both are byte caches, not a
+it verified or authored in memory, and cites that on later reads so the API
+omits those bytes; it refills and re-verifies them. Both are byte caches, not a
 [checkpoint](../../glossary/sync.md#checkpoint). See [incremental
 evidence](../../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff).
 

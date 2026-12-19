@@ -129,16 +129,18 @@ plus up to 64 organization directory state hashes (`directories`,
 `MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`). The Rust engine cites from an
 in-memory cache
 ([`HeldProjectionCitations`](../../packages/core/crates/tearleads-engine/src/sync/projections_citations.rs))
-of the bundles, KEK levels and directory payloads of projections it verified,
-which takes no more of a kind once that kind's limit is reached. Signing out, an
-organization's remote reset and a restart empty the cache, and the next reads
-are then served in full. The server performs its ordinary authorization, lineage
-walk, stored-evidence verification and policy evidence loading, then omits the
-bundle bytes of exactly the cited hashes it would have served and lists them in
-the response's `omittedBundles`, and replaces each KEK level whose served bytes
-have a cited digest with `{levelDigest, containerManifestHistory}`. Unknown
-hashes are ignored; a rotated or rewrapped level has a new digest and travels in
-full. The routes disable HTTP response caching.
+of the bundles, KEK levels and directory payloads of projections it verified or
+built itself for a new account, and of the bundles it authored once the server
+acknowledged them. The cache takes no more of a kind once that kind's limit is
+reached. Signing out, an organization's remote reset and a restart empty the
+cache, and the next reads are then served in full. The server performs its
+ordinary authorization, lineage walk, stored-evidence verification and policy
+evidence loading, then omits the bundle bytes of exactly the cited hashes it
+would have served and lists them in the response's `omittedBundles`, and
+replaces each KEK level whose served bytes have a cited digest with
+`{levelDigest, containerManifestHistory}`. Unknown hashes are ignored; a rotated
+or rewrapped level has a new digest and travels in full. The routes disable HTTP
+response caching.
 
 The client fills each omission only from bytes it holds under the cited hash,
 and rejects a response that omits anything else. A response it cannot rebuild is
@@ -191,17 +193,18 @@ available under any eviction.
 ([`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts))
 organization states per batch request. These sit beside the 512 manifest and 512
 KEK-level hints and never take their place. The engine holds a payload only from
-a projection it verified, under the hash of the signed state that commits the
-payload's own hash, so a refill is exactly the payload the server would serve
-for that state. A payload is only its ciphertext, so the state's signed hash is
-its whole identity: the client checks every payload, refilled or served, against
-it. The API loads and checks the evidence as for any reader, then serves
-`payload: null` for each directory payload whose organization state the request
-cited, and ignores unknown hashes. The client fills each null from the bytes it
-cited for that request and verifies the evidence exactly as when every payload
-travels: each payload is hashed against its signed organization state and bound
-to the group heads it lists. A null the request did not cite makes the response
-unusable, and the client refetches once with no hints.
+a projection it verified or built itself, under the hash of the signed state
+that commits the payload's own hash, so a refill is exactly the payload the
+server would serve for that state. A payload is only its ciphertext, so the
+state's signed hash is its whole identity: the client checks every payload,
+refilled or served, against it. The API loads and checks the evidence as for any
+reader, then serves `payload: null` for each directory payload whose
+organization state the request cited, and ignores unknown hashes. The client
+fills each null from the bytes it cited for that request and verifies the
+evidence exactly as when every payload travels: each payload is hashed against
+its signed organization state and bound to the group heads it lists. A null the
+request did not cite makes the response unusable, and the client refetches once
+with no hints.
 
 Principal-state and [access-event](../glossary/access.md#access-event) signature
 results are separately memoized by the exact signature, message bytes, and resolved
