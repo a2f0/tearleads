@@ -1,6 +1,6 @@
 //! Paged principal & projection policy history fetching and orchestration.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 
 use super::http::AdminHttpClient;
@@ -8,6 +8,7 @@ pub use super::policy_history_proof::load_verified_principal_history_entry;
 pub use super::policy_history_step::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource,
 };
+use super::policy_history_walk::parse_head_from_state;
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
@@ -85,6 +86,8 @@ pub struct VerifiedPrincipalHistorySummary {
     /// `currentGrants`, `currentPayload`, `currentMemberEnvelopes`) when
     /// payload and member envelopes were included on the final page.
     pub current_bundle: Option<Value>,
+    /// Verified `{ state, projection, grants }` entries from genesis to `head`.
+    pub entries: Vec<Value>,
     /// Verified `{ head, projection }` states across the full policy history
     /// (for supplying as `externalAuthority.states` when verifying groups
     /// authorized by this principal).
@@ -95,6 +98,29 @@ pub struct VerifiedPrincipalHistorySummary {
     pub tree_size: u64,
     /// Number of HTTP pages fetched.
     pub pages_fetched: usize,
+}
+
+impl VerifiedPrincipalHistorySummary {
+    /// This history as the authority that another principal's states cite.
+    #[must_use]
+    pub fn external_authority(&self) -> Value {
+        json!({
+            "currentHead": self.head.to_json(),
+            "states": self.authority_states,
+        })
+    }
+}
+
+/// `{ head, projection }` of each history entry, or `None` if one is malformed.
+pub(super) fn authority_states_of(entries: &[Value]) -> Option<Vec<Value>> {
+    entries
+        .iter()
+        .map(|entry| {
+            let head = parse_head_from_state(entry.get("state")?).ok()?;
+            let projection = entry.get("projection")?;
+            Some(json!({ "head": head.to_json(), "projection": projection }))
+        })
+        .collect()
 }
 
 /// Pages `GET /principals/{principal_type}/{principal_id}/policy`, verifies every

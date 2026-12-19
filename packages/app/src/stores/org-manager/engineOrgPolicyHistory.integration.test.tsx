@@ -1,0 +1,216 @@
+import { expect, test } from "bun:test";
+import { createEngineOrgManagerActions } from "@tearleads/client-sdk/engine-workflows";
+import type { EngineOrgReadModelResult } from "@tearleads/core/engine-wasm";
+import {
+  createTestTearleads,
+  createWorkflowTransportHarness,
+  makeOrgReadModelStateFixture,
+  makeOrgReadModelUserFixture,
+} from "../../../test/helpers/engineIntegrationHarness";
+
+type WorkflowInput = Readonly<Record<string, unknown>>;
+
+function group(groupId: string, name: string, isBuiltin: boolean) {
+  return {
+    groupId,
+    isBuiltin,
+    keyEpoch: 1,
+    keyFingerprint: null,
+    memberCount: 1,
+    membersStateHash: `members-of-${groupId}`,
+    name,
+    sortOrder: 0,
+    stateHash: `head-of-${groupId}`,
+    stateVersion: 1,
+  };
+}
+
+const READ_MODEL: EngineOrgReadModelResult = {
+  appliedCursor: "cur-1",
+  dataUsage: null,
+  directoryUsers: [makeOrgReadModelUserFixture()],
+  grants: [],
+  groupMembers: [
+    {
+      groupId: "grp-team",
+      role: "admin",
+      sortOrder: 0,
+      stateHash: "head-of-grp-team",
+      userId: "user-1",
+    },
+  ],
+  groups: [
+    group("grp-admins", "Admins", true),
+    group("grp-members", "Members", true),
+    group("grp-team", "Team", false),
+  ],
+  organizationId: "org-1",
+  paused: false,
+  state: makeOrgReadModelStateFixture(),
+};
+
+const JOINED = {
+  changeType: "added",
+  nextRole: "admin",
+  previousRole: null,
+  userId: "user-1",
+} as const;
+
+const ENTRY = {
+  changes: [JOINED],
+  createdAt: "2026-01-01T00:00:01Z",
+  keyEpoch: 1,
+  memberCount: 1,
+  signedAt: "2026-01-01T00:00:00Z",
+  signerUserId: "user-1",
+  signerUserKeyFingerprint: "sig-fp-1",
+  stateHash: "state-1",
+  version: 1,
+} as const;
+
+const GROUP_CREATED = {
+  changes: [JOINED],
+  changeType: "created",
+  grantChanges: [
+    { containerId: "c-root", nextAccess: "admin", previousAccess: null },
+  ],
+  groupId: "grp-admins",
+  keyEpoch: 1,
+  previousKeyEpoch: null,
+  previousVersion: null,
+  version: 1,
+} as const;
+
+/** Runs `use` with the history pages that `answer` gives. */
+async function withHistory(
+  answer: (input: WorkflowInput) => WorkflowInput | Error,
+  use: (
+    actions: ReturnType<typeof createEngineOrgManagerActions>,
+    asked: WorkflowInput[],
+  ) => Promise<void>,
+): Promise<void> {
+  const tearleads = await createTestTearleads({
+    authenticated: true,
+    organizationId: "org-1",
+    userId: "user-1",
+  });
+  const asked: WorkflowInput[] = [];
+  const { client } = createWorkflowTransportHarness({
+    onCommand: (command) =>
+      command.method === "getOrgReadModel"
+        ? { kind: "orgReadModel", readModel: READ_MODEL }
+        : { kind: "closed" },
+    onWorkflow: (_kind, operation, input) => {
+      if (operation !== "loadPolicyHistoryPage") return { data: {}, ok: true };
+      asked.push(input);
+      const page = answer(input);
+      return page instanceof Error
+        ? { error: page.message, ok: false }
+        : { data: page, ok: true };
+    },
+  });
+  try {
+    const actions = createEngineOrgManagerActions({
+      apiBaseUrl: "https://api.example.test",
+      client,
+      tearleads,
+    });
+    await use(actions, asked);
+  } finally {
+    await client.close();
+    tearleads.dispose();
+  }
+}
+
+test("the organization's history is read at its newest head", () =>
+  withHistory(
+    () => ({
+      entries: [{ ...ENTRY, groupChanges: [GROUP_CREATED] }],
+      nextBeforeVersion: 4,
+    }),
+    async (actions, asked) => {
+      expect(await actions.loadPolicyHistory()).toEqual({
+        entries: [{ ...ENTRY, groupChanges: [GROUP_CREATED] }],
+        nextBeforeVersion: 4,
+        organizationId: "org-1",
+        principalId: "org-1",
+        principalType: "organization",
+      });
+      await actions.loadPolicyHistory(4);
+      expect(asked).toHaveLength(2);
+      expect(asked[0]).toMatchObject({
+        organizationId: "org-1",
+        pinnedStateHash: "org-hash-1",
+        principalId: "org-1",
+        principalType: "organization",
+      });
+      expect(asked[0]).not.toHaveProperty("beforeVersion");
+      expect(asked[1]).toMatchObject({ beforeVersion: 4 });
+    },
+  ));
+
+test("a group's history is read with the Admins that vouch for it", () =>
+  withHistory(
+    () => ({ entries: [ENTRY], nextBeforeVersion: null }),
+    async (actions, asked) => {
+      const team = await actions.loadGroupPresentationDetails("grp-team");
+      expect(team.members).toHaveLength(1);
+      expect(team.policyHistory).toEqual({
+        entries: [ENTRY],
+        groupId: "grp-team",
+        nextBeforeVersion: null,
+        organizationId: "org-1",
+        principalId: "grp-team",
+        principalType: "group",
+      });
+      expect(asked[0]).toMatchObject({
+        authority: {
+          groupId: "grp-admins",
+          stateHash: "head-of-grp-admins",
+        },
+        pinnedStateHash: "head-of-grp-team",
+      });
+
+      const older = await actions.loadGroupPresentationDetails("grp-team", 2);
+      expect(older.members).toBeNull();
+      expect(asked[1]).toMatchObject({ beforeVersion: 2 });
+
+      // Admins cite nobody but themselves.
+      await actions.loadGroupPresentationDetails("grp-admins");
+      expect(asked[2]).not.toHaveProperty("authority");
+    },
+  ));
+
+test("a history the server did not answer for leaves the members on screen", () =>
+  withHistory(
+    () => ({ entries: null, nextBeforeVersion: null }),
+    async (actions) => {
+      expect(await actions.loadPolicyHistory()).toBeNull();
+      const team = await actions.loadGroupPresentationDetails("grp-team");
+      expect(team.members).toHaveLength(1);
+      expect(team.policyHistory).toBeNull();
+    },
+  ));
+
+test("a refused history is an error, not an absent one", () =>
+  withHistory(
+    () => new Error("keying verification refused"),
+    async (actions) => {
+      const refused = "keying verification refused";
+      await expect(actions.loadPolicyHistory()).rejects.toThrow(refused);
+      await expect(
+        actions.loadGroupPresentationDetails("grp-team"),
+      ).rejects.toThrow(refused);
+    },
+  ));
+
+test("a page the app could not show is refused", () =>
+  withHistory(
+    () => ({
+      entries: [{ ...ENTRY, changes: [{ ...JOINED, nextRole: "owner" }] }],
+      nextBeforeVersion: null,
+    }),
+    async (actions) => {
+      await expect(actions.loadPolicyHistory()).rejects.toThrow("nextRole");
+    },
+  ));

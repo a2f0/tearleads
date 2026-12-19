@@ -50,6 +50,9 @@ pub mod policy_history;
 mod policy_history_bundle;
 /// Organization display policy history, directory payload hash verification, and diffs.
 pub mod policy_history_org;
+mod policy_history_page;
+/// Resumable read of one page of policy history for display.
+pub mod policy_history_page_step;
 mod policy_history_persist;
 /// Merkle inclusion-proof resolution and entry verification against persisted history.
 pub mod policy_history_proof;

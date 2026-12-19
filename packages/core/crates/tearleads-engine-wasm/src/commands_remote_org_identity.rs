@@ -11,6 +11,9 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::admin::policy_history::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, VerifiedPrincipalHistorySummary,
 };
+use tearleads_engine::admin::policy_history_page_step::{
+    PolicyHistoryPageRead, PolicyHistoryPageReadStep,
+};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::{
     ExpectedUserIdentityFingerprints, verify_expected_identity_fingerprints,
@@ -92,9 +95,23 @@ pub(crate) fn prepare_load_policy_history(
     }))
 }
 
+/// The page is read beside whatever the engine shares with sync, so it only
+/// borrows the signers that sync already trusts.
+pub(crate) fn prepare_load_policy_history_page(
+    executor: Option<&DefaultSyncLaneExecutor>,
+    mut read: PolicyHistoryPageRead,
+    now_ms: u64,
+) -> PreparedRead {
+    read.history.signers = merge_trusted_signers(read.history.signers, executor);
+    read.history.now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    PreparedRead::Remote(VerifiedRead::PolicyHistoryPage(Box::new(
+        PolicyHistoryPageReadStep::new(read),
+    )))
+}
+
 pub(crate) fn encode_policy_history(summary: VerifiedPrincipalHistorySummary) -> Value {
-    let raw_head_json = summary.head.to_json();
-    let mut head_json = raw_head_json.clone();
+    let external_authority = summary.external_authority();
+    let mut head_json = summary.head.to_json();
     if let Some(obj) = head_json.as_object_mut() {
         obj.insert(
             "encapsulationPublicKey".to_owned(),
@@ -106,10 +123,7 @@ pub(crate) fn encode_policy_history(summary: VerifiedPrincipalHistorySummary) ->
         "scopeId": summary.scope_id,
         "head": head_json,
         "currentBundle": summary.current_bundle,
-        "externalAuthority": {
-            "currentHead": raw_head_json,
-            "states": summary.authority_states,
-        },
+        "externalAuthority": external_authority,
         "indexRootHash": summary.index_root_hash,
         "treeSize": summary.tree_size,
         "pagesFetched": summary.pages_fetched,

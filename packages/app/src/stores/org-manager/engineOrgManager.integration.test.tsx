@@ -5,7 +5,6 @@ import {
   listEngineLocalOrganizations,
   listEngineOrgSyncPauses,
   projectEngineDirectoryAndGroups,
-  readRecordField,
   setEngineOrgSyncPause,
   subscribeEngineOrgSyncPauses,
 } from "@tearleads/client-sdk/engine-workflows";
@@ -14,6 +13,7 @@ import {
   createTestTearleads,
   createWorkflowTransportHarness,
   makeOrgReadModelStateFixture,
+  makeOrgReadModelUserFixture,
   openEngineClientForTest,
 } from "../../../test/helpers/engineIntegrationHarness";
 
@@ -33,21 +33,10 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
     totalByteLength: 1536,
   },
   directoryUsers: [
-    {
-      disabledAt: null,
-      disabledByUserId: null,
-      encapsulationKeyFingerprint: "enc-fp-1",
-      isPersonalOrganizationOwner: true,
-      joinedAt: "2026-01-01T00:00:00Z",
-      leaveRequest: null,
+    makeOrgReadModelUserFixture({
       profileDocumentId: "doc-prof-1",
-      signingKeyFingerprint: "sig-fp-1",
-      sortOrder: 0,
-      status: "active",
       twoFactorRequired: true,
-      updatedAt: "2026-01-01T00:00:00Z",
-      userId: "user-1",
-    },
+    }),
   ],
   grants: [
     {
@@ -199,7 +188,7 @@ test("org manager actions and policy journal workflows route through EngineClien
       }
       return { kind: "closed" };
     },
-    onWorkflow: (_kind, operation, input) => {
+    onWorkflow: (_kind, operation) => {
       if (operation === "syncReadModel" || operation === "syncDataUsage") {
         return { data: { outcome: "synced" }, ok: true };
       }
@@ -230,22 +219,6 @@ test("org manager actions and policy journal workflows route through EngineClien
               twoFactorRequired: true,
               updatedAt: "2026-01-02T00:00:00Z",
               userId: "user-1",
-            },
-          },
-          ok: true,
-        };
-      }
-      if (operation === "loadPolicyHistory") {
-        return {
-          data: {
-            head: {
-              keyEpoch: 1,
-              keyFingerprint: "fp-1",
-              principalId: String(
-                readRecordField(input, "principalId") ?? "org-1",
-              ),
-              stateHash: "hash-1",
-              version: 3,
             },
           },
           ok: true,
@@ -289,11 +262,6 @@ test("org manager actions and policy journal workflows route through EngineClien
     expect(
       (await actions.setRosterTwoFactorRequired("user-1", true))?.userId,
     ).toBe("user-1");
-    // Policy history fails closed (null) rather than fabricating signer metadata.
-    expect(await actions.loadPolicyHistory()).toBeNull();
-    expect(
-      (await actions.loadGroupPresentationDetails("grp-admins")).policyHistory,
-    ).toBeNull();
     // Policy/grant mutations route through engine remote workflows rather than
     // legacy SQLite; an unbacked stub transport fails cleanly without touching
     // legacy SQLite.

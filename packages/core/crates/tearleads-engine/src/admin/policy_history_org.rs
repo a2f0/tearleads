@@ -8,6 +8,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
 use super::policy_history_proof::load_verified_principal_history_entry;
+use super::policy_history_walk::parse_head_from_state;
 use super::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, PrincipalProjectionEntry,
     parse_organization_authority_descriptor,
@@ -140,13 +141,23 @@ where
             "organization policy-history beforeVersion must be >= 2",
         ));
     }
+    let path = organization_policy_history_path(organization_id, state_hash, before_version);
+    let resp = client.get_json(&path, true)?;
+    parse_organization_policy_history_page(&resp, organization_id, state_hash, before_version)
+}
+
+/// Path of one page of an organization's policy history.
+pub(super) fn organization_policy_history_path(
+    organization_id: &str,
+    state_hash: &str,
+    before_version: Option<u64>,
+) -> String {
     let mut path = format!("/organizations/{organization_id}/policy-history");
     push_query_param(&mut path, "stateHash", state_hash);
     if let Some(bv) = before_version {
         push_query_param(&mut path, "beforeVersion", &bv.to_string());
     }
-    let resp = client.get_json(&path, true)?;
-    parse_organization_policy_history_page(&resp, organization_id, state_hash, before_version)
+    path
 }
 
 /// Cryptographically binds an unverified [`OrganizationDirectoryPayloadEvidence`]
@@ -179,10 +190,24 @@ pub fn verify_organization_directory_payload<S: StoragePort + ?Sized>(
         expected_root_hash,
         expected_tree_size,
     )?;
-    let state_obj = entry
+    bind_organization_directory_payload(payload, &entry)
+}
+
+/// Binds `payload` to the organization version that `entry`, a verified history
+/// entry, signs.
+pub(super) fn bind_organization_directory_payload(
+    payload: &OrganizationDirectoryPayloadEvidence,
+    entry: &Value,
+) -> Result<VerifiedOrganizationDirectoryPayload, SyncError> {
+    let state = entry
         .get("state")
-        .and_then(Value::as_object)
         .ok_or_else(|| SyncError::protocol("verified history entry missing state"))?;
+    if parse_head_from_state(state)? != payload.reference {
+        return Err(SyncError::protocol(
+            "organization directory payload names another version",
+        ));
+    }
+    let state_obj = req_obj(state, "verified_state")?;
     let expected_hash = req_non_empty_str(state_obj, "payloadCiphertextHash", "verified_state")?;
     let actual_hash = hex_lower(&principal_state_payload_ciphertext_hash(
         &payload.ciphertext,
@@ -269,7 +294,7 @@ pub fn diff_organization_group_heads(
     diff
 }
 
-fn parse_organization_policy_history_page(
+pub(super) fn parse_organization_policy_history_page(
     value: &Value,
     expected_org_id: &str,
     expected_state_hash: &str,
