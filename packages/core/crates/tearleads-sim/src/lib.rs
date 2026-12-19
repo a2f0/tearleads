@@ -11,6 +11,10 @@ mod adversarial_tests;
 mod bolero_tests;
 #[cfg(test)]
 mod convergence_tests;
+#[cfg(test)]
+mod request_log_tests;
+#[cfg(test)]
+mod server_lane_tests;
 
 pub mod cluster;
 pub mod device;
@@ -21,7 +25,9 @@ pub mod device_ops;
 pub mod device_rebase;
 pub mod error;
 pub mod invariants;
+pub mod request_log;
 pub mod rng;
+mod server_discovery;
 pub mod server_http;
 pub mod server_http_bindings;
 pub mod server_http_blobs;
@@ -35,6 +41,10 @@ pub use device_crypto::{ClusterTrustPlane, DeviceIdentityKeys};
 pub use device_executor::SimLaneExecutor;
 pub use error::SimError;
 pub use invariants::{InvariantExpectations, assert_all_invariants, assert_cluster_converged};
+pub use request_log::{
+    RequestBudget, RequestMark, SimRequestLog, SimRequestOutcome, SimRequestRecord,
+    summarize_requests,
+};
 pub use rng::{SimClock, SimRng, TempSimDir};
 pub use server_http::{SIM_API_ORIGIN, SIM_R2_ORIGIN, SimHttpPort};
 pub use server_types::{FaultSchedule, SimAuditLog, SimServer};

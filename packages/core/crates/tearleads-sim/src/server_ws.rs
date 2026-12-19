@@ -2,6 +2,7 @@
 //! WebSocket mailbox, supporting controlled frame delivery, reordering,
 //! duplication, drops, and abrupt disconnects.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -114,63 +115,7 @@ impl WebSocketPort for SimWebSocketPort {
                 "simulated network partition on ws.send".to_owned(),
             ));
         }
-        let sess = srv.ws_sessions.entry(self.device_id.clone()).or_default();
-        sess.observed_client_frames.push(text.clone());
-
-        if let Ok(parsed) = serde_json::from_str::<Value>(&text)
-            && let Some(msg_type) = parsed.get("type").and_then(Value::as_str)
-        {
-            let ids: Vec<String> = parsed
-                .get("containerIds")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let decl_id = parsed
-                .get("declarationId")
-                .and_then(Value::as_str)
-                .unwrap_or("decl-auto")
-                .to_owned();
-            match msg_type {
-                "known_containers" => {
-                    sess.declared_containers = ids.iter().cloned().collect();
-                    let ack = json!({
-                        "type": "known_containers_ack",
-                        "declarationId": decl_id,
-                        "containerIds": ids,
-                    })
-                    .to_string();
-                    sess.outbound_frames.push_back(ack);
-                }
-                "known_containers.add" => {
-                    sess.declared_containers.extend(ids.iter().cloned());
-                    let ack = json!({
-                        "type": "known_containers_ack",
-                        "declarationId": decl_id,
-                        "containerIds": ids,
-                    })
-                    .to_string();
-                    sess.outbound_frames.push_back(ack);
-                }
-                "known_containers.remove" => {
-                    for id in &ids {
-                        sess.declared_containers.remove(id);
-                    }
-                    let ack = json!({
-                        "type": "known_containers_ack",
-                        "declarationId": decl_id,
-                        "containerIds": ids,
-                    })
-                    .to_string();
-                    sess.outbound_frames.push_back(ack);
-                }
-                _ => {}
-            }
-        }
+        srv.receive_client_frame(&self.device_id, &text);
         Ok(())
     }
 
@@ -180,5 +125,126 @@ impl WebSocketPort for SimWebSocketPort {
 
     fn state(&self) -> WebSocketState {
         self.state
+    }
+}
+
+fn declared_ids(frame: &Value, field: &str) -> Vec<String> {
+    frame
+        .get(field)
+        .and_then(Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+impl SimServer {
+    /// Whether a device that declared `interest` is hinted about `container_id`.
+    /// Like the real router, a declared folder covers everything below it that
+    /// is not revoked.
+    fn is_covered(&self, container_id: &str, interest: &BTreeSet<String>) -> bool {
+        let mut folder = self.containers.get(container_id);
+        let mut depth = 0;
+        while let Some(current) =
+            folder.filter(|folder| !folder.revoked && depth <= self.containers.len())
+        {
+            if interest.contains(&current.id) {
+                return true;
+            }
+            depth += 1;
+            folder = current
+                .parent_id
+                .as_ref()
+                .and_then(|parent| self.containers.get(parent));
+        }
+        false
+    }
+
+    /// Hints every other connected device whose interest covers a folder of the
+    /// document, naming only the folders it covers.
+    pub(crate) fn hint_document_update(
+        &mut self,
+        document_id: &str,
+        update_ids: &[String],
+        author_device_id: &str,
+    ) {
+        let Some(document) = self.documents.get(document_id) else {
+            return;
+        };
+        let mut hints = Vec::new();
+        for (device_id, session) in &self.ws_sessions {
+            if !session.connected
+                || device_id == author_device_id
+                || self.faults.lost_hint_devices.contains(device_id)
+            {
+                continue;
+            }
+            let container_ids: Vec<&String> = document
+                .linked_container_ids
+                .iter()
+                .filter(|id| self.is_covered(id, &session.declared_containers))
+                .collect();
+            if !container_ids.is_empty() {
+                let hint = json!({
+                    "type": "document_update_created",
+                    "containerIds": container_ids,
+                    "documentId": document_id,
+                    "updateIds": update_ids,
+                });
+                hints.push((device_id.clone(), hint.to_string()));
+            }
+        }
+        for (device_id, hint) in hints {
+            if let Some(session) = self.ws_sessions.get_mut(&device_id) {
+                session.outbound_frames.push_back(hint);
+            }
+        }
+    }
+
+    /// Applies one client declaration and queues its acknowledgement, which
+    /// names only containers the server holds.
+    fn receive_client_frame(&mut self, device_id: &str, text: &str) {
+        let session = self.ws_sessions.entry(device_id.to_owned()).or_default();
+        session.observed_client_frames.push(text.to_owned());
+        let Ok(frame) = serde_json::from_str::<Value>(text) else {
+            return;
+        };
+        let kind = frame.get("type").and_then(Value::as_str).unwrap_or("");
+        let mut container_ids = declared_ids(&frame, "containerIds");
+        let mut ack = match kind {
+            "known_containers" | "known_containers.add" => {
+                // A folder refused now is no longer covered by an earlier grant.
+                let known = &mut session.declared_containers;
+                known.retain(|id| kind == "known_containers.add" && !container_ids.contains(id));
+                container_ids.retain(|id| self.containers.get(id).is_some_and(|c| !c.revoked));
+                session
+                    .declared_containers
+                    .extend(container_ids.iter().cloned());
+                json!({ "type": "known_containers_ack", "containerIds": container_ids })
+            }
+            "known_containers.remove" => {
+                for id in &container_ids {
+                    session.declared_containers.remove(id);
+                }
+                json!({ "type": "known_containers_ack", "containerIds": container_ids })
+            }
+            "known_organizations" => json!({
+                "type": "known_organizations_ack",
+                "organizationId": declared_ids(&frame, "organizationIds").first(),
+                "authorized": true,
+            }),
+            _ => return,
+        };
+        let Some(fields) = ack.as_object_mut() else {
+            return;
+        };
+        let Some(declaration_id) = frame.get("declarationId").and_then(Value::as_str) else {
+            return;
+        };
+        fields.insert("declarationId".to_owned(), json!(declaration_id));
+        session.outbound_frames.push_back(ack.to_string());
     }
 }

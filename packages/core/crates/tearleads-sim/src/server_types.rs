@@ -5,11 +5,15 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::Value;
 
+use crate::request_log::SimRequestLog;
+
 /// Deterministic fault / adversarial-API attack flags evaluated on the simulated server.
 #[derive(Debug, Clone, Default)]
 pub struct FaultSchedule {
     /// Devices currently network-partitioned from both HTTP and WebSocket.
     pub partitioned_devices: BTreeSet<String>,
+    /// Devices whose realtime hints are lost, though their socket stays open.
+    pub lost_hint_devices: BTreeSet<String>,
     /// Number of transient HTTP 500 responses to inject per device before allowing traffic.
     pub transient_500_remaining: BTreeMap<String, u32>,
     /// Number of `409 document_sync_update_id_conflict` responses to inject per device.
@@ -53,8 +57,12 @@ pub struct SimServerContainer {
     pub revoked: bool,
     /// Current `restorationId` minted upon restoration (`None` before any restore).
     pub restoration_id: Option<String>,
+    /// Document that holds the container's name and icon.
+    pub metadata_document_id: String,
     /// Monotonic update ISO-8601 timestamp.
     pub updated_at: String,
+    /// Position in the discovery lanes; see [`SimServer::touch_container`].
+    pub discovery_order: u64,
 }
 
 /// One committed encrypted document update stored on the server.
@@ -99,6 +107,8 @@ pub struct SimServerDocument {
     pub purge_proof: Option<Value>,
     /// Monotonic ISO-8601 timestamp.
     pub updated_at: String,
+    /// Position in the discovery lanes.
+    pub discovery_order: u64,
 }
 
 /// Server-side multipart blob stage.
@@ -208,6 +218,8 @@ pub struct SimServer {
     pub faults: FaultSchedule,
     /// Security & protocol audit log.
     pub audit: SimAuditLog,
+    /// Every request the devices sent, for request budgets.
+    pub requests: SimRequestLog,
 }
 
 impl SimServer {
@@ -217,12 +229,31 @@ impl SimServer {
         self.next_seq
     }
 
-    /// Broadcasts a server hint JSON frame to every connected device except `exclude_device`.
-    pub fn broadcast_ws_hint(&mut self, frame_json: &str, exclude_device: Option<&str>) {
-        for (dev_id, sess) in &mut self.ws_sessions {
-            if sess.connected && exclude_device != Some(dev_id.as_str()) {
-                sess.outbound_frames.push_back(frame_json.to_owned());
-            }
+    /// Republishes a container in its parent's lane at the next discovery order.
+    pub fn touch_container(&mut self, container_id: &str, now_iso: &str) {
+        let order = self.alloc_seq();
+        if let Some(container) = self.containers.get_mut(container_id) {
+            container.discovery_order = order;
+            now_iso.clone_into(&mut container.updated_at);
         }
+    }
+
+    /// Republishes a document, and like the real API every container it is in.
+    pub fn touch_document(&mut self, document_id: &str, now_iso: &str) {
+        let order = self.alloc_seq();
+        let Some(document) = self.documents.get_mut(document_id) else {
+            return;
+        };
+        document.discovery_order = order;
+        now_iso.clone_into(&mut document.updated_at);
+        for container_id in document.linked_container_ids.clone() {
+            self.touch_container(&container_id, now_iso);
+        }
+    }
+
+    pub(crate) fn is_metadata_document(&self, document_id: &str) -> bool {
+        self.containers
+            .values()
+            .any(|container| container.metadata_document_id == document_id)
     }
 }

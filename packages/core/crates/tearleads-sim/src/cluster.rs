@@ -400,6 +400,7 @@ fn seed_server_state(
     let mut srv = server
         .lock()
         .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+    srv.next_seq = 2;
     for id in identities {
         srv.user_by_fingerprint
             .insert(id.signing_fingerprint.clone(), id.user_id.clone());
@@ -414,7 +415,9 @@ fn seed_server_state(
             key_epoch_id: trust.container_key_epoch_id.clone(),
             revoked: false,
             restoration_id: None,
+            metadata_document_id: format!("meta-{SIM_CONTAINER_ID}"),
             updated_at: now_iso.to_owned(),
+            discovery_order: 1,
         },
     );
     let manifest_hash = trust
@@ -442,6 +445,7 @@ fn seed_server_state(
             latest_version_vector: String::new(),
             purge_proof: None,
             updated_at: now_iso.to_owned(),
+            discovery_order: 2,
         },
     );
     Ok(())

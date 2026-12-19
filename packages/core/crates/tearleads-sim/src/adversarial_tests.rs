@@ -188,6 +188,7 @@ fn revoked_container_quarantine_fence_blocks_dishonest_replay() -> Result<(), Si
             .server
             .lock()
             .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+        let discovery_order = srv.alloc_seq();
         srv.containers.insert(
             "ctr-sim-child".to_owned(),
             SimServerContainer {
@@ -198,7 +199,9 @@ fn revoked_container_quarantine_fence_blocks_dishonest_replay() -> Result<(), Si
                 key_epoch_id: cluster.trust.container_key_epoch_id.clone(),
                 revoked: false,
                 restoration_id: None,
+                metadata_document_id: "meta-ctr-sim-child".to_owned(),
                 updated_at: "2026-04-01T00:01:00.000Z".to_owned(),
+                discovery_order,
             },
         );
     }
@@ -220,8 +223,8 @@ fn revoked_container_quarantine_fence_blocks_dishonest_replay() -> Result<(), Si
             .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
         if let Some(c) = srv.containers.get_mut("ctr-sim-child") {
             c.revoked = true;
-            c.updated_at = "2026-04-01T00:02:00.000Z".to_owned();
         }
+        srv.touch_container("ctr-sim-child", "2026-04-01T00:02:00.000Z");
     }
     {
         let dev0 = cluster
