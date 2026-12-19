@@ -13,8 +13,8 @@ use zeroize::Zeroizing;
 
 use crate::crdt::{
     ImportBlobMode, create_document_with_peer_id, decode_base64, encode_base64,
-    encode_version_vector, export_full_history_snapshot, get_import_blob_metadata, import_snapshot,
-    import_updates, merge_version_vectors, satisfies_version_vector,
+    encode_version_vector, export_full_history_snapshot, get_import_blob_metadata,
+    import_decoded_updates, import_snapshot, merge_version_vectors, satisfies_version_vector,
 };
 
 use super::SyncError;
@@ -173,25 +173,26 @@ pub fn compact_deferred_tail_cas<S: StoragePort + ?Sized>(
 
 /// Imports durable-history tail rows matching `documentHistoryImport.ts`:
 /// snapshot-mode rows are imported individually via [`import_snapshot`], while
-/// incremental update rows are imported together via batch [`import_updates`] so
+/// incremental update rows are imported together via batch [`import_decoded_updates`] so
 /// clock-skewed `created_at` ordering between local and remote rows still
 /// resolves causal dependencies cleanly.
 fn import_history_tail_updates<R: std::borrow::Borrow<DocumentHistoryUpdate>>(
     doc: &LoroDoc,
     rows: &[R],
 ) -> Result<(), SyncError> {
-    let mut ordinary: Vec<Zeroizing<Vec<u8>>> = Vec::with_capacity(rows.len());
+    // Each incremental update with the metadata decoded for it here, which the
+    // batch import needs too.
+    let mut ordinary = Vec::with_capacity(rows.len());
     for row in rows {
         let bytes = Zeroizing::new(decode_base64(&row.borrow().update_data)?);
-        match get_import_blob_metadata(&bytes)?.mode {
+        let meta = get_import_blob_metadata(&bytes)?;
+        match meta.mode {
             ImportBlobMode::Snapshot | ImportBlobMode::ShallowSnapshot => {
                 import_snapshot(doc, &bytes)?;
             }
-            ImportBlobMode::Update => ordinary.push(bytes),
+            ImportBlobMode::Update => ordinary.push((bytes, meta)),
         }
     }
-    if !ordinary.is_empty() {
-        import_updates(doc, &ordinary)?;
-    }
+    import_decoded_updates(doc, &ordinary)?;
     Ok(())
 }
