@@ -166,11 +166,10 @@ where
                 held,
                 document_id,
                 &folder,
-                DocumentLinkSetOp::Unlink,
-                &|head| {
+                DocumentLinkSetOp::Unlink.only_if(&|head| {
                     let next = next_unlink(expected, head, shown_elsewhere)?;
                     Ok(next.as_ref() == Some(&folder))
-                },
+                }),
                 now_iso,
             ) {
                 // The folder is gone, so the head that names it must be old.

@@ -7,8 +7,9 @@ use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
 use super::document_link_set_bundle::{
-    LinkSetBundleSpec, ParsedDocLinkState, build_link_set_content_key_bundle,
-    build_updated_doc_projection, collect_keks_for_link_set, parse_doc_link_state,
+    DocumentLinkSetChange, LinkSetBundleSpec, ParsedDocLinkState,
+    build_link_set_content_key_bundle, build_updated_doc_projection, collect_keks_for_link_set,
+    parse_doc_link_state,
 };
 pub use super::document_link_set_helpers::replay_document_placement_intent;
 use super::document_link_set_helpers::{
@@ -363,13 +364,13 @@ fn commit_link_set_success<S: StoragePort + ?Sized>(
 /// mutation, repairing stale container KEK paths if needed, rotating the
 /// document DEK on unlink or stale bundle, and rewrapping active attachments.
 ///
-/// Signs nothing, and reports the current links, unless `still_wanted` holds
-/// for the head it would sign for, which may be newer than the caller's.
+/// Signs nothing, and reports the current links, if `change` is not wanted for
+/// the head it would sign for, which may be newer than the caller's.
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP refusal, verification failure, crypto error, or SQLite error.
 #[allow(clippy::too_many_arguments)]
-pub fn mutate_document_link_set<S, H, K, C, R>(
+pub fn mutate_document_link_set<'w, S, H, K, C, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -378,8 +379,7 @@ pub fn mutate_document_link_set<S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     document_id: &str,
     target_container_id: &str,
-    op: DocumentLinkSetOp,
-    still_wanted: &dyn Fn(&Value) -> Result<bool, SyncError>,
+    change: impl Into<DocumentLinkSetChange<'w>>,
     now_iso: &str,
 ) -> Result<DocumentLinkSetOutcome, SyncError>
 where
@@ -391,10 +391,9 @@ where
 {
     validate_path_segment(document_id, "documentId")?;
     validate_path_segment(target_container_id, "targetContainerId")?;
-    let path = match op {
-        DocumentLinkSetOp::Link => format!("/documents/{document_id}/link"),
-        DocumentLinkSetOp::Unlink => format!("/documents/{document_id}/unlink"),
-    };
+    let change = change.into();
+    let op = change.op;
+    let path = format!("/documents/{document_id}/{}", op.route());
     let mut attempt = 0_usize;
     loop {
         attempt += 1;
@@ -441,7 +440,7 @@ where
             exec.insert_verified_doc_projection(document_id.to_owned(), doc_proj.clone());
         }
         let parsed = parse_doc_link_state(&doc_proj)?;
-        if !still_wanted(&doc_proj)? {
+        if !change.is_wanted_for(&doc_proj)? {
             return Ok(unchanged_link_set(document_id, &parsed));
         }
         if let Some(idempotent) = check_idempotent_link_set(

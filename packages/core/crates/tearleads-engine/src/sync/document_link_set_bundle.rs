@@ -1,6 +1,8 @@
 //! Content-key bundle construction (DEK rotation vs envelope carry/wrap) for
 //! [`super::document_link_set::mutate_document_link_set`].
 
+use std::fmt;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort};
 use zeroize::Zeroizing;
@@ -24,6 +26,56 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
 use super::mutations::author::ContainerMutationAuthor;
 use super::mutations::wraps::unwrap_container_kek_path_for_mutation;
+
+/// Whether a change is still called for by a verified head.
+type StillWanted<'a> = &'a dyn Fn(&Value) -> Result<bool, SyncError>;
+
+/// A link change, with the condition that it is signed on.
+pub struct DocumentLinkSetChange<'a> {
+    pub(super) op: DocumentLinkSetOp,
+    still_wanted: Option<StillWanted<'a>>,
+}
+
+impl fmt::Debug for DocumentLinkSetChange<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DocumentLinkSetChange")
+            .field("op", &self.op)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DocumentLinkSetChange<'_> {
+    pub(super) fn is_wanted_for(&self, head: &Value) -> Result<bool, SyncError> {
+        self.still_wanted.map_or(Ok(true), |wanted| wanted(head))
+    }
+}
+
+impl From<DocumentLinkSetOp> for DocumentLinkSetChange<'_> {
+    fn from(op: DocumentLinkSetOp) -> Self {
+        Self {
+            op,
+            still_wanted: None,
+        }
+    }
+}
+
+impl DocumentLinkSetOp {
+    /// Signs the change only for a head that `still_wanted` holds for. A refused
+    /// attempt is followed by one for a newer head.
+    pub(super) fn only_if(self, still_wanted: StillWanted<'_>) -> DocumentLinkSetChange<'_> {
+        DocumentLinkSetChange {
+            op: self,
+            still_wanted: Some(still_wanted),
+        }
+    }
+
+    pub(super) const fn route(self) -> &'static str {
+        match self {
+            Self::Link => "link",
+            Self::Unlink => "unlink",
+        }
+    }
+}
 
 pub(super) struct ParsedDocLinkState<'a> {
     pub(super) doc_state: &'a Value,

@@ -76,8 +76,8 @@ export function recordHeads(device: Device) {
   );
   device.transport.rewriteResponses(
     ({ path }) => path === DOCUMENT_HEADS,
-    (body) => {
-      const answer = body as ServedHeads;
+    (answer) => {
+      if (!isServedHeads(answer)) throw device.failure("got no heads");
       if (!replayed) {
         served.push(answer);
         return answer;
@@ -102,6 +102,16 @@ export function recordHeads(device: Device) {
       replayed = { documentId, head };
     },
   };
+}
+
+function isServedHeads(body: unknown): body is ServedHeads {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    "bundles" in body &&
+    "results" in body &&
+    Array.isArray(body.results)
+  );
 }
 
 interface ServedHeads {
