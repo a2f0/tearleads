@@ -21,6 +21,7 @@ use crate::sync::mutations::{
     verify_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, share_container_with_writer, sign_document_link_manifest,
 };
@@ -307,6 +308,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
                 group_policies: &group_policies,
                 known_keks: &known_keks,
                 signed_at: ctx.now_iso,
+                checkpoints: &RecipientCheckpoints::none(),
             },
         ),
         Err(SyncError::Crypto(_))
@@ -391,6 +393,7 @@ fn assert_forged_carried_and_missing_grant_history_refused(
             group_policies: ctx.group_policies,
             known_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -423,6 +426,7 @@ fn assert_forged_carried_and_missing_grant_history_refused(
         &alice.author,
         ctx.caller_keys,
         ctx.group_policies,
+        &RecipientCheckpoints::none(),
         known_keks,
         ctx.now_iso,
     )

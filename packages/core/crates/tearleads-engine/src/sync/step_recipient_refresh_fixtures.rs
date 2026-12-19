@@ -1,0 +1,407 @@
+//! A group that Bob was removed from elsewhere, and a server that a lane of this
+//! device asks for a rekey.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::collections::BTreeSet;
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
+use tearleads_core::canonical::StringMap;
+use tearleads_sqlite::NativeSqliteConnection;
+use zeroize::Zeroizing;
+
+use crate::admin::group_commit::GroupCommitChange;
+use crate::admin::policy_history::{
+    PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, VerifiedPrincipalHistorySummary,
+};
+use crate::admin::policy_snapshot::{
+    group_policy_ref, load_cached_group_policy, opened_group_keys,
+};
+use crate::admin_group_commit_fixtures::{ADMINS, ALICE, BOB, ORG, Organization, SIGNED_AT, TEAM};
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
+use crate::sync_container_stale_projection_helpers::{folder_in, opened_with, rekeyed};
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
+};
+use crate::sync_transport_tests::json_resp;
+use crate::test_support::{FixedClock, TestRng};
+
+use super::SyncError;
+use super::executor::DefaultSyncLaneExecutor;
+use super::executor_principals::build_external_authority_json;
+use super::executor_trust::fetch_and_verify_container_projection;
+use super::mutations::{
+    ContainerShareRecipient, GroupPrincipalPolicyRef, rebase_container_writer_projection,
+};
+use super::principal_sync::PrincipalPolicySignerKey;
+use super::projections_wire::HeldProjectionCitations;
+use super::step_http::run_step_machine_blocking;
+use super::step_repair::RepairDocumentAncestorsStep;
+use super::step_repair_stale_tests::lane_of;
+use super::verified_read::run_verified_read;
+
+pub(super) const CLOCK: FixedClock = FixedClock(2_000);
+/// Indexes into the states of the group: with Bob, and after his removal.
+pub(super) const BEFORE: usize = 0;
+pub(super) const AFTER: usize = 1;
+
+pub(super) fn team_of(org: &mut Organization) -> GroupPrincipalPolicyRef {
+    let hash = org.served_group(TEAM)["currentState"]["stateHash"].clone();
+    let summary = load_cached_group_policy(&mut org.storage, TEAM, hash.as_str().unwrap()).unwrap();
+    group_policy_ref(&summary)
+}
+
+/// The server's answer if `request` asks for a group.
+pub(super) fn policy_answer(
+    groups: &StringMap<Value>,
+    request: &HttpRequest,
+) -> Option<HttpResponse> {
+    let (_, path) = request.url.split_once("/principals/group/")?;
+    let (id, _) = path.split_once("/policy")?;
+    Some(json_resp(200, groups.get(id).unwrap()))
+}
+
+/// Alice's organization with a group that Bob was in. Another device of hers has
+/// removed him, and this one has not heard of it yet.
+pub(super) struct Team {
+    pub(super) here: Organization,
+    pub(super) alice: UserActor,
+    /// The group with Bob, and after his removal.
+    pub(super) states: [GroupPrincipalPolicyRef; 2],
+    pub(super) served: [StringMap<Value>; 2],
+    /// The directory of the organization, which names each state.
+    pub(super) directories: [Value; 2],
+    /// The secret key of the group while Bob was in it.
+    pub(super) bobs_group_key: Zeroizing<Vec<u8>>,
+    /// The lane of this device, which has read the group with Bob in it.
+    pub(super) lane: DefaultSyncLaneExecutor,
+}
+
+impl Team {
+    pub(super) fn new() -> Self {
+        let mut here = Organization::new();
+        let mut elsewhere = Organization::new();
+        for org in [&mut here, &mut elsewhere] {
+            let create = GroupCommitChange::Create {
+                payload_ciphertext: "sealed-name".to_owned(),
+            };
+            for (step, change) in [
+                ("create", create),
+                ("add-bob", org.bob.addition()),
+                ("add-carol", org.carol.addition()),
+            ] {
+                let commit = org.author(step, TEAM, &change).unwrap();
+                org.apply(&commit);
+            }
+        }
+        let removal = elsewhere.author("remove-bob", TEAM, &remove(BOB)).unwrap();
+        elsewhere.apply(&removal);
+
+        let states = [team_of(&mut here), team_of(&mut elsewhere)];
+        let served = [&mut here, &mut elsewhere].map(|org| {
+            StringMap::from([ADMINS, TEAM].map(|id| (id.to_owned(), org.served_group(id))))
+        });
+        let directories = [&mut here, &mut elsewhere].map(|org| org.served("organization", ORG));
+        let summary =
+            load_cached_group_policy(&mut here.storage, TEAM, &states[BEFORE].state_hash).unwrap();
+        let (_, bobs_group_key) = opened_group_keys(&summary, &here.bob.caller_keys()).remove(0);
+        let alice = here.alice.actor();
+        let mut team = Self {
+            lane: lane_of(&alice),
+            here,
+            alice,
+            states,
+            served,
+            directories,
+            bobs_group_key,
+        };
+        team.lane.register_user_target(team.alice.target.clone());
+        team.read_folder_shared_with(BEFORE, "ctr-before").unwrap();
+        team
+    }
+
+    pub(super) fn folder_shared_with(&self, state: usize, id: &str) -> Folder {
+        let recipient = ContainerShareRecipient::Group {
+            policy: &self.states[state],
+            access_level: "write",
+        };
+        Folder::new(&self.alice, &recipient, id)
+    }
+
+    /// The lane reads a folder that cites the group's `state`.
+    pub(super) fn read_folder_shared_with(
+        &mut self,
+        state: usize,
+        id: &str,
+    ) -> Result<(), SyncError> {
+        let folder = self.folder_shared_with(state, id).current;
+        let groups = &self.served[state];
+        let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+            policy_answer(groups, request)
+                .unwrap_or_else(|| encode_container_query_response(&[&folder]))
+        });
+        fetch_and_verify_container_projection(
+            &mut self.lane,
+            &mut self.here.storage,
+            &mut authed_mock_client(&mut http, &CLOCK),
+            &mut HeldProjectionCitations::default(),
+            id,
+            SIGNED_AT,
+        )
+        .map(drop)
+    }
+
+    /// The page reads the history of the group, which the lane does not hear of.
+    pub(super) fn read_history_on_the_page(&mut self) {
+        let answer = self.served[AFTER].get(TEAM).unwrap().clone();
+        let summary = self.read_page("group", TEAM, |_| json_resp(200, &answer));
+        assert_eq!(
+            summary.unwrap().head.state_hash,
+            self.states[AFTER].state_hash
+        );
+    }
+
+    /// The page reads the directory. The server serves each of `states` in turn.
+    /// Returns how many it was asked for.
+    pub(super) fn read_directory_on_the_page(
+        &mut self,
+        states: &[usize],
+    ) -> (usize, Result<(), SyncError>) {
+        let directories = self.directories.clone();
+        let mut asked = 0;
+        let read = self.read_page("organization", ORG, |_| {
+            asked += 1;
+            json_resp(200, &directories[states[asked - 1]])
+        });
+        (asked, read.map(drop))
+    }
+
+    fn read_page(
+        &mut self,
+        principal_type: &str,
+        principal_id: &str,
+        answer: impl FnMut(&HttpRequest) -> HttpResponse,
+    ) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
+        let mut http = DynamicMockHttp::new(answer);
+        run_verified_read(
+            &mut self.page_read(principal_type, principal_id),
+            &mut self.here.storage,
+            &mut authed_mock_client(&mut http, &CLOCK),
+            SIGNED_AT,
+        )
+    }
+
+    pub(super) fn page_read(
+        &self,
+        principal_type: &str,
+        principal_id: &str,
+    ) -> PolicyHistoryReadStep {
+        let admins = self.served[AFTER].get(ADMINS).unwrap();
+        let author = &self.alice.author;
+        PolicyHistoryReadStep::new(PolicyHistoryRead {
+            organization_id: ORG.to_owned(),
+            principal_type: principal_type.to_owned(),
+            principal_id: principal_id.to_owned(),
+            source: PolicyHistorySource::Principal {
+                pinned_state_hash: None,
+                stage_id: None,
+            },
+            signers: vec![PrincipalPolicySignerKey {
+                user_id: ALICE.to_owned(),
+                signing_key_fingerprint: author.signer_key_fingerprint(),
+                signing_public_key: author.signer_public_key.clone(),
+            }],
+            external_authority: Some(build_external_authority_json(admins, ADMINS).unwrap()),
+            expected_references: Vec::new(),
+            now_epoch_ms: 2_000,
+        })
+    }
+
+    /// How many container keys in `writes` open with the group key that Bob has.
+    pub(super) fn opened_by_bob(&self, writes: &[RecordedRequest]) -> usize {
+        let key = (
+            self.bobs_group_key.as_slice(),
+            self.states[BEFORE].key_fingerprint.as_str(),
+        );
+        opened_with(writes, &[key])
+    }
+
+    pub(super) fn verified_version(&mut self) -> Option<i64> {
+        let found = get_principal_policy_checkpoint(&mut self.here.storage, "group", TEAM).unwrap();
+        match found?.pin {
+            PrincipalPolicyPin::Pinned { version, .. } => Some(version),
+            PrincipalPolicyPin::OwnerOnly => None,
+        }
+    }
+
+    /// Runs the lane's repair of `folder`. `answer` gets every write, and the
+    /// server's groups are at `state`.
+    pub(super) fn repair(
+        &mut self,
+        folder: &Value,
+        state: usize,
+        answer: impl FnMut(&Value) -> HttpResponse,
+    ) -> Repaired {
+        let groups = &self.served[state];
+        let reads = |request: &HttpRequest| policy_answer(groups, request);
+        repair(
+            &mut self.lane,
+            &mut self.here.storage,
+            folder,
+            reads,
+            answer,
+        )
+    }
+}
+
+/// Runs `lane`'s repair of `folder`. `reads` answers a request for a user or a
+/// group, and `answer` every write.
+pub(super) fn repair(
+    lane: &mut DefaultSyncLaneExecutor,
+    storage: &mut NativeSqliteConnection,
+    folder: &Value,
+    reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
+    answer: impl FnMut(&Value) -> HttpResponse,
+) -> Repaired {
+    repair_while(lane, storage, folder, reads, answer, |_| ())
+}
+
+/// [`repair`], with `meanwhile` running before each of its steps.
+pub(super) fn repair_while(
+    lane: &mut DefaultSyncLaneExecutor,
+    storage: &mut NativeSqliteConnection,
+    folder: &Value,
+    reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
+    mut answer: impl FnMut(&Value) -> HttpResponse,
+    mut meanwhile: impl FnMut(&mut NativeSqliteConnection),
+) -> Repaired {
+    let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+        if let Some(found) = reads(request) {
+            return found;
+        }
+        if request
+            .url
+            .ends_with("/containers/writer-projections/query")
+        {
+            return encode_container_query_response(&[folder]);
+        }
+        answer(&serde_json::from_slice(&request.body).unwrap())
+    });
+    let document = json!({ "authorizingContainerPaths": [folder] });
+    let mut step = RepairDocumentAncestorsStep::new("doc-1".to_owned(), document);
+    let mut warmed = BTreeSet::new();
+    let result = run_step_machine_blocking(
+        lane,
+        storage,
+        &mut authed_mock_client(&mut http, &CLOCK),
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(0xF0DE),
+        &mut HeldProjectionCitations::default(),
+        SIGNED_AT,
+        |deps, incoming| {
+            meanwhile(deps.storage);
+            step.step(deps, incoming, &mut warmed)
+        },
+    );
+    Repaired::new(http.requests, result.map(drop))
+}
+
+/// A folder that Alice shared.
+pub(super) struct Folder {
+    pub(super) current: Value,
+    /// The folder once its parent has a new key, so that it needs one too.
+    pub(super) needs_key: Value,
+}
+
+impl Folder {
+    pub(super) fn new(
+        alice: &UserActor,
+        recipient: &ContainerShareRecipient<'_>,
+        id: &str,
+    ) -> Self {
+        let parent = make_root_plan(&mut TestRng(5), ORG, &format!("{id}-parent"), alice);
+        let folder = folder_in(&mut SplitMixRng(6), &parent.writer_projection, id, alice);
+        let (current, _) =
+            share_container_to(&mut SplitMixRng(7), &folder, alice, recipient, SIGNED_AT);
+        let parent = rekeyed(&parent.writer_projection, alice);
+        Self {
+            needs_key: rebase_container_writer_projection(&current, &parent).unwrap(),
+            current,
+        }
+    }
+}
+
+pub(super) fn remove(user_id: &str) -> GroupCommitChange {
+    GroupCommitChange::RemoveUser {
+        user_id: user_id.to_owned(),
+    }
+}
+
+pub(super) fn stop(_: &Value) -> HttpResponse {
+    json_resp(403, &json!({ "error": "kept what it was sent" }))
+}
+
+/// What became of a request for a new key or a share.
+pub(super) struct Repaired {
+    /// The requests for a user or a group.
+    pub(super) reads: Vec<String>,
+    pub(super) writes: Vec<RecordedRequest>,
+    pub(super) result: Result<(), SyncError>,
+}
+
+impl Repaired {
+    pub(super) fn new(requests: Vec<RecordedRequest>, result: Result<(), SyncError>) -> Self {
+        let (writes, reads): (Vec<_>, Vec<_>) = requests
+            .into_iter()
+            .partition(|request| request.body.is_some());
+        Self {
+            reads: reads.into_iter().map(|read| read.url).collect(),
+            writes: writes
+                .into_iter()
+                .filter(|write| !write.url.ends_with("/query"))
+                .collect(),
+            result,
+        }
+    }
+
+    /// How often the server was asked for the group.
+    pub(super) fn group_reads(&self) -> usize {
+        let path = format!("/principals/group/{TEAM}/policy");
+        self.reads.iter().filter(|url| url.contains(&path)).count()
+    }
+
+    /// The version of the group that each write cites.
+    pub(super) fn cited(&self) -> Vec<u64> {
+        let bodies = self.writes.iter().filter_map(|write| write.body.as_ref());
+        bodies.filter_map(cited_version).collect()
+    }
+}
+
+/// The version of the group that a request cites.
+pub(super) fn cited_version(body: &Value) -> Option<u64> {
+    // A new folder comes with its document.
+    [body, &body["container"]]
+        .into_iter()
+        .find_map(|request| request["principalPolicyRefs"][0]["version"].as_u64())
+}
+
+/// The server's refusal of a request that cites an older state of the group.
+pub(super) fn cites_an_older_group(head: &GroupPrincipalPolicyRef) -> HttpResponse {
+    json_resp(
+        409,
+        &json!({
+            "error": "a newer policy exists",
+            "code": "principal_policy_stale",
+            "principalHeads": [{
+                "principalType": "group",
+                "principalId": head.principal_id,
+                "version": head.version,
+                "keyEpoch": head.key_epoch,
+                "keyFingerprint": head.key_fingerprint,
+                "stateHash": head.state_hash,
+            }],
+        }),
+    )
+}

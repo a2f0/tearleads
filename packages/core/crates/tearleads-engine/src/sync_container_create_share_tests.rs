@@ -26,6 +26,7 @@ use crate::sync::projections_wire::{
     HeldProjectionCitations, complete_served_access_manifest_bundle,
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
     make_group_policy, make_root_plan, signer_keys_for,
@@ -367,6 +368,7 @@ fn assert_tampered_share_ack_refused(
             group_policies: ctx.group_policies,
             known_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -429,6 +431,7 @@ fn verify_group_share_and_bob_revoke(
         &alice.author,
         ctx.caller_keys,
         ctx.group_policies,
+        &RecipientCheckpoints::none(),
         known_keks,
         ctx.now_iso,
     )

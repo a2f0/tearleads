@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
 use tearleads_core::keying::device::progress::UserDeviceChain;
 
@@ -119,7 +120,7 @@ impl DeviceChainSyncStep {
 /// Where a chain sync on the shared sync runtime stands.
 pub(super) enum ChainSyncProgress {
     NeedHttp(HttpRequest),
-    /// The server has no chain for the user, and none is known locally.
+    /// The server has no chain for the user, and this device has verified none.
     NoChain,
     Synced(Box<SyncedUserDeviceChain>),
 }
@@ -132,18 +133,11 @@ impl DeviceChainSyncStep {
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<ChainSyncProgress, SyncError> {
         let incoming = incoming.map(decode_step_json_response);
-        let knows_nothing = self.target.starting_chain.is_none()
-            && self
-                .pages
-                .as_ref()
-                .is_some_and(|(_, pager)| pager.page_count == 0);
-        if knows_nothing
-            && matches!(
-                incoming,
-                Some(Err(SyncError::HttpStatus { status: 404, .. }))
-            )
+        if let Some(Err(SyncError::HttpStatus { status: 404, .. })) = incoming
+            && let Some((prep, pager)) = &self.pages
+            && pager.page_count == 0
         {
-            return Ok(ChainSyncProgress::NoChain);
+            return self.without_chain(prep, deps.env.api_origin);
         }
         let (prep, pages) = match self.fetch(deps.storage, deps.env.api_origin, incoming)? {
             VerifiedReadProgress::Get(path) => {
@@ -155,7 +149,7 @@ impl DeviceChainSyncStep {
             VerifiedReadProgress::Done(fetched) => fetched,
         };
         if pages.links.is_empty() && self.target.starting_chain.is_none() {
-            return Ok(ChainSyncProgress::NoChain);
+            return self.without_chain(&prep, deps.env.api_origin);
         }
         let synced = self.verify(
             deps.storage,
@@ -168,6 +162,24 @@ impl DeviceChainSyncStep {
         deps.exec
             .register_synced_user_chain(&self.target.root_signing_public_key, &synced)?;
         Ok(ChainSyncProgress::Synced(Box::new(synced)))
+    }
+
+    /// The server has no chain for the user. It never drops one, so it withholds
+    /// a chain that this device has verified before.
+    fn without_chain(
+        &self,
+        prep: &PreparedDeviceChainSync,
+        api_origin: &str,
+    ) -> Result<ChainSyncProgress, SyncError> {
+        match &prep.stored_cp {
+            None => Ok(ChainSyncProgress::NoChain),
+            Some(verified) => Err(RepoError::RollbackDetected {
+                scope: format!("user_device_chain:{api_origin}/{}", self.target.user_id),
+                stored_version: verified.version,
+                candidate_version: 0,
+            }
+            .into()),
+        }
     }
 
     /// Reads the pages, again if the checkpoint they must extend moved meanwhile.

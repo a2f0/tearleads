@@ -13,7 +13,9 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
-use super::policy_history_persist::{FinalizeHistoryContext, finalize_verified_history};
+use super::policy_history_persist::{
+    FinalizeHistoryContext, finalize_verified_history, names_outdated_group,
+};
 use super::policy_history_signers::{
     add_device_signers, missing_device_signers, pinned_chain_target,
 };
@@ -77,6 +79,8 @@ struct Walk {
     checkpoint: PrincipalPolicyPin,
     state: HistoryWalkState,
     after_version: u64,
+    /// Head the caller asked for, or `None` for the current one.
+    requested_head: Option<String>,
     active_pin: Option<String>,
     signers: Vec<PrincipalPolicySignerKey>,
     warmed_users: BTreeSet<String>,
@@ -99,7 +103,15 @@ enum Phase {
 pub struct PolicyHistoryReadStep {
     read: PolicyHistoryRead,
     phase: Phase,
-    restarts: u8,
+    restarts: Restarts,
+}
+
+/// How often a read started over, by what another operation did meanwhile. Each
+/// has its own bound, as only the second one may end in a refusal of the server.
+#[derive(Debug, Clone, Copy, Default)]
+struct Restarts {
+    checkpoint_moved: u8,
+    group_read: u8,
 }
 
 impl std::fmt::Debug for PolicyHistoryReadStep {
@@ -120,7 +132,10 @@ impl PolicyHistoryReadStep {
         Self {
             read,
             phase: Phase::Start,
-            restarts: 0,
+            restarts: Restarts {
+                checkpoint_moved: 0,
+                group_read: 0,
+            },
         }
     }
 
@@ -204,7 +219,8 @@ impl PolicyHistoryReadStep {
             checkpoint,
             state: HistoryWalkState::new(),
             after_version: 0,
-            active_pin: requested_head,
+            active_pin: requested_head.clone(),
+            requested_head,
             signers: self.read.signers.clone(),
             warmed_users: BTreeSet::new(),
         })))
@@ -359,13 +375,12 @@ impl PolicyHistoryReadStep {
         if self.load_checkpoint(storage)? != walk.checkpoint {
             // The walk proved descent from the checkpoint it started with, which
             // says nothing about one that another operation set since.
-            if self.restarts >= MAX_VERIFIED_READ_RESTARTS {
-                return Err(SyncError::protocol(
+            let again = self.restart(storage, |count| &mut count.checkpoint_moved);
+            return again.unwrap_or_else(|| {
+                Err(SyncError::protocol(
                     "principal policy kept changing while its history was read",
-                ));
-            }
-            self.restarts += 1;
-            return self.start(storage);
+                ))
+            });
         }
         let checkpoint = pin_principal_policy_owner(
             storage,
@@ -373,7 +388,7 @@ impl PolicyHistoryReadStep {
             &read.principal_id,
             &read.organization_id,
         )?;
-        finalize_verified_history(
+        let verified = finalize_verified_history(
             storage,
             &mut walk.state,
             &FinalizeHistoryContext {
@@ -393,8 +408,35 @@ impl PolicyHistoryReadStep {
                     PolicyHistorySource::Projection { .. } => None,
                 },
             },
-        )
-        .map(VerifiedReadProgress::Done)
+        )?;
+        if self.read.principal_type == "organization"
+            && walk.requested_head.is_none()
+            && names_outdated_group(storage, &verified)?
+        {
+            // Another operation may have read the group while this one waited.
+            let again = self.restart(storage, |count| &mut count.group_read);
+            return again.unwrap_or_else(|| {
+                Err(SyncError::Keying(KeyingRefusal::verification(
+                    KeyingVerificationCode::Rollback,
+                    "Requested principal history predates the local checkpoint: the organization directory names an older group",
+                )))
+            });
+        }
+        Ok(VerifiedReadProgress::Done(verified))
+    }
+
+    /// Starts over, or returns `None` if it did so often enough.
+    fn restart<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        restarts: impl FnOnce(&mut Restarts) -> &mut u8,
+    ) -> Option<Result<Progress, SyncError>> {
+        let restarts = restarts(&mut self.restarts);
+        if *restarts >= MAX_VERIFIED_READ_RESTARTS {
+            return None;
+        }
+        *restarts += 1;
+        Some(self.start(storage))
     }
 }
 

@@ -43,6 +43,7 @@ use crate::sync::mutations::{ChildContainerCreateInput, recite_held_descendants}
 use crate::sync::projections::{
     recover_document_dek_epochs, verify_signed_document_content_key_bundle,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
 };
@@ -430,6 +431,7 @@ fn child_create_input_debug_redacts_known_keks_and_recite_rejects_malformed() {
         group_policies: &group_policies,
         known_keks: &known_keks,
         signed_at: "2026-04-01T00:00:00.000Z",
+        checkpoints: &RecipientCheckpoints::none(),
     };
     let debug_str = format!("{child_input:?}");
     assert!(debug_str.contains("known_keks_count: 1"));

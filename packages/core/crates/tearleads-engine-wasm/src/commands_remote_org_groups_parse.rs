@@ -13,6 +13,7 @@ use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget,
 };
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -34,12 +35,13 @@ pub(crate) struct OwnedPrincipalSigner {
 }
 
 impl OwnedPrincipalSigner {
-    pub(crate) fn borrow(&self) -> PrincipalSigner<'_> {
+    pub(crate) fn borrow(&self, checkpoints: RecipientCheckpoints) -> PrincipalSigner<'_> {
         PrincipalSigner {
             user_id: &self.user_id,
             device_id: &self.device_id,
             signing_public_key: &self.signing_public_key,
             signing_secret_key: &self.signing_secret_key,
+            checkpoints,
         }
     }
 }

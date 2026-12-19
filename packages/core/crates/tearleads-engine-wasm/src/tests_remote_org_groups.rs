@@ -19,6 +19,7 @@ use tearleads_engine::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
     decode_container_writer_projections_batch,
 };
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
@@ -34,6 +35,8 @@ use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
 mod checkpoints;
 #[path = "tests_remote_org_group_names.rs"]
 mod names;
+#[path = "tests_remote_org_group_recipients.rs"]
+mod recipients;
 use names::create;
 
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -62,6 +65,7 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
         device_id: "root",
         signing_public_key: &alice.verify_key,
         signing_secret_key: &alice.sign_key,
+        checkpoints: RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
     };
     let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
     let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str, grants: &[_]| {

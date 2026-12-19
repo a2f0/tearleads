@@ -19,6 +19,7 @@ use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::hex_lower;
 use crate::sync::http::SessionContext;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
@@ -112,6 +113,7 @@ pub(super) fn make_roster_ctx<'a>(
             device_id: "dev-a",
             signing_public_key: &alice.author.signer_public_key,
             signing_secret_key: &alice.author.signer_secret_key,
+            checkpoints: RecipientCheckpoints::none(),
         },
         admin_group_id: "grp-admins",
         admin_group_head: admin_head,
