@@ -18,9 +18,9 @@ Line numbers are from `cdba601a7`. Re-check them before acting on any of it.
 - The page compiles the file while its modules load, before the first render.
   The host profile asks for it.
 - Most callers are small UI helpers that need a synchronous answer, so they
-  cannot become worker calls as they are. The main exception is identity code,
-  which mostly runs before a database is open and which the worker cannot answer
-  today.
+  cannot become worker calls as they are. The main exception is code for
+  identities that hold root keys. It mostly runs before a database is open, and
+  the worker cannot answer it today.
 - Removing the file depends on Phase 4 and on an engine change that B6 may not
   make. See [what must go first](#before-the-page-can-drop-the-file).
 
@@ -55,11 +55,16 @@ yet, or while one identity replaces another. Between them they use
 `identityClient`, `pqcClient` and `envelopeClient`; the seed phrase functions
 use only `identityClient`.
 
+Only identities that hold root keys (package version 1) need the WASM here.
+Pairing and recovery set a device-backed identity (version 2), which holds none.
+Importing or exporting its package calls only `toFingerprint`, so it already
+skips the WASM.
+
 | Caller | Reached from | Sync | RPC |
 | --- | --- | --- | --- |
-| `importKeyPackage`: checks both key pairs and the seed phrase | [`localIdentityPersistence.ts:91`](../../../packages/app/src/providers/identity/localIdentityPersistence.ts), on every start with a saved identity; `localIdentityTransition.ts:97`; `identityPairingRollback.ts:97` | no | none |
-| `parseIdentityKeyPackage`, `createIdentityKeyPackage`: check an imported package | [`localIdentitySwitching.ts:246`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts) | no | none |
-| `exportKeyPackage`: the current identity's package. A database can be open: the previous identity's during a switch, or the new one after pairing or recovery | `localIdentityPersistence.ts:232`, `localIdentityTransition.ts:64`, `identityPairingRollback.ts:38` | no | none |
+| `importKeyPackage`, version 1: checks both key pairs and the seed phrase | [`localIdentityPersistence.ts:91`](../../../packages/app/src/providers/identity/localIdentityPersistence.ts), on every start with a saved root-key identity; `localIdentityTransition.ts:97`; `identityPairingRollback.ts:97` | no | none |
+| `parseIdentityKeyPackage`, `createIdentityKeyPackage`, version 1: check an imported package | [`localIdentitySwitching.ts:246`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts) | no | none |
+| `exportKeyPackage`, version 1: checks the seed phrase, if there is one, against the key pairs. During a switch the previous identity's database can be open | `localIdentityPersistence.ts:232`, `localIdentityTransition.ts:64`, `identityPairingRollback.ts:38` | no | none |
 | New seed phrase and its key pairs | [`localIdentityGeneration.ts:39`](../../../packages/app/src/providers/identity/localIdentityGeneration.ts) | no | none |
 | Key pairs from a typed seed phrase | [`localIdentitySeedPhraseRestore.ts:6`](../../../packages/app/src/providers/identity/localIdentitySeedPhraseRestore.ts), [`useDevicePairingAndRecoveryActions.ts:276`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no | none |
 | Seed phrase check | `useDevicePairingAndRecoveryActions.ts:372`, [`recoveryKeyScanPhrase.ts:7`](../../../packages/app/src/identity/recoveryKeyScanPhrase.ts) | scan only | none |
@@ -81,7 +86,7 @@ These run after the database opens and can wait for an answer.
 | Caller | Reached from | RPC |
 | --- | --- | --- |
 | Two-factor setup and enable signatures | [`useTwoFactorPanel.ts:82` and `:108`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts), only when there is no engine client | `RemoteAuthWorkflow`, two-factor setup and enable; the panel already prefers it |
-| Own identity link | [`useIdentityLinks.ts:55`](../../../packages/app/src/providers/identity-links/useIdentityLinks.ts), [`usePublishIdentityLink.ts:41`](../../../packages/app/src/shell/pane/dual-pane/usePublishIdentityLink.ts) | none; needs one fingerprint |
+| Own identity link | [`useIdentityLinks.ts:55`](../../../packages/app/src/providers/identity-links/useIdentityLinks.ts), [`usePublishIdentityLink.ts:41`](../../../packages/app/src/shell/pane/dual-pane/usePublishIdentityLink.ts) | none; needs one fingerprint, a SHA-256 over a framed tuple |
 | Security incident id | [`securityIncidents/index.ts:118`](../../../packages/client-sdk/src/client/securityIncidents/index.ts), from a failed check while document info loads | `RecordSecurityIncident` |
 | Backup file header | [`BackupRestoreController.ts:261`](../../../packages/app/src/mini-apps/backup-restore/BackupRestoreController.ts) | `InspectBackup`, but it takes the whole archive; the page wants one flag from the header |
 | Seeding digests and ids (demo and development) | [`engineSeedRunner.ts:116` and `:319`](../../../packages/app/src/providers/seed/engineSeedRunner.ts) | none; SHA-256 and HMAC only |
@@ -175,8 +180,8 @@ also uses. Deleting the Rust copies would be Team A's work.
 
 1. **Host profile and device reset gate.** One fixed table and a five-state
    machine. Safe: no storage, keys or network. Afterwards the page no longer
-   compiles the WASM before its first render. The runtime machine or a saved
-   identity still compiles it soon after.
+   compiles the WASM before its first render. The runtime machine, or a
+   saved root-key identity, still compiles it soon after.
 2. **Classifiers and lookups.** Database error class (keep the fallback that
    exists), sync refusal class, backup header flag, MIME type and document kind.
    Safe: pure functions over short inputs, and the Rust answers can be recorded
@@ -193,13 +198,15 @@ also uses. Deleting the Rust copies would be Team A's work.
    byte for byte what Rust accepts.
 6. **Slots and hashes.** Compute each organization's slots once with WebCrypto
    and keep them in a provider, since renders need them at once. Use WebCrypto
-   for seeding, incident ids and the identity link too. Blocked only by the
-   callers becoming asynchronous where they are not.
-7. **Unlock paths.** Blocked. They need an engine RPC that derives and checks
-   identity keys and, for all but the exports, a worker that answers it before a
-   database is open. The RPC changes the engine's WASM file, so they wait for B7
-   or for Team A. They should not be ported to TypeScript: they handle private
-   keys.
+   for seeding, incident ids and the identity link too. Signed policy members
+   use the link's fingerprint as well, so its framing must match the vector in
+   [`identity.rs`](../../../packages/core/crates/tearleads-core/src/handlers/identity.rs).
+   Blocked only by the callers becoming asynchronous where they are not.
+7. **Unlock paths for root-key identities.** Blocked. They need an engine RPC
+   that derives and checks identity keys and, for all but the exports, a worker
+   that answers it before a database is open. The RPC changes the engine's WASM
+   file, so they wait for B7 or for Team A. They should not be ported to
+   TypeScript: they handle private keys.
 
 ## Before the page can drop the file
 
