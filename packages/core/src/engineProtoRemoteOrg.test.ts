@@ -48,6 +48,23 @@ const GROUP_CHANGES: ReadonlyArray<EngineRemoteGroupCommitChange> = [
   { containerId: CONTAINER_ID, operation: "revokeGrant" },
 ];
 
+const ADMINS_HEAD = { groupId: CONTAINER_ID, stateHash: HEX64_B };
+
+const HISTORY_PAGE: EngineRemoteOrgWorkflowInput = {
+  operation: "loadPolicyHistoryPage",
+  organizationId: ORG_ID,
+  pinnedStateHash: HEX64_A,
+  principalId: GROUP_ID,
+  principalType: "group",
+  signers: [{ signingPublicKeyBase64: SIG_PUB_B64, userId: USER_ID }],
+};
+
+/** The request that starts reading a group's history up to `stateHash`. */
+function firstHistoryRead(groupId: string, stateHash: string) {
+  const path = `/principals/group/${groupId}/policy?stateHash=${stateHash}&afterVersion=0`;
+  return { kind: "http", method: "GET", path } as const;
+}
+
 describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
   test("preserves security-bearing fields across org operations", () => {
     const profileClear = buildRemoteOrgWorkflowRequest({
@@ -85,6 +102,23 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     expect(verifiedUser.request.provenance).toBe(IdentityPinProvenance.SELF);
     expect(verifiedUser.request.useCachedPin).toBe(true);
     expect(verifiedUser.request.pinOnly).toBe(true);
+  });
+
+  test("a history page names its cursor and the Admins it cites", () => {
+    const { request } = buildRemoteOrgWorkflowRequest({
+      ...HISTORY_PAGE,
+      authority: ADMINS_HEAD,
+      beforeVersion: 40,
+    });
+    expect(request).toMatchObject({
+      authorityGroupId: ADMINS_HEAD.groupId,
+      authorityStateHash: ADMINS_HEAD.stateHash,
+      beforeVersion: 40n,
+      operation: RemoteOrgWorkflowOperation.LOAD_POLICY_HISTORY_PAGE,
+      pinnedStateHash: HEX64_A,
+      principalId: GROUP_ID,
+    });
+    expect(request.policySigners).toHaveLength(1);
   });
 
   test("a group commit carries the change, the author and every key it needs", () => {
@@ -156,7 +190,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     }
   });
 
-  test("all 22 RemoteOrgWorkflow operations + finalize/leave emit expected outcomes", () => {
+  test("all 23 RemoteOrgWorkflow operations + finalize/leave emit expected outcomes", () => {
     const host = openAuthedRemoteHost();
     try {
       const cases: ReadonlyArray<
@@ -371,6 +405,14 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           },
         ],
         [
+          { ...HISTORY_PAGE, beforeVersion: 40 },
+          firstHistoryRead(GROUP_ID, HEX64_A),
+        ],
+        [
+          { ...HISTORY_PAGE, authority: ADMINS_HEAD },
+          firstHistoryRead(ADMINS_HEAD.groupId, ADMINS_HEAD.stateHash),
+        ],
+        [
           {
             operation: "importVerifiedUser",
             provenance: "observed",
@@ -411,7 +453,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           },
         ],
       ];
-      expect(cases).toHaveLength(25);
+      expect(cases).toHaveLength(27);
 
       assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>
         host.remoteOrgWorkflow(input),

@@ -5,6 +5,7 @@ import type {
   OrganizationProfile,
   Organizations,
 } from "../../client";
+import { errorMessage } from "../../data/shared/errorMessage";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
@@ -20,6 +21,10 @@ import {
   removeEngineUserFromGroup,
   revokeEngineOrganizationGrant,
 } from "./engineOrgGroupMutations";
+import {
+  loadEngineGroupPolicyHistory,
+  loadEngineOrganizationPolicyHistory,
+} from "./engineOrgPolicyHistory";
 import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
 import {
   projectEngineContainerGrants,
@@ -282,22 +287,35 @@ function createEngineOrgUsageAndHistoryActions(
       if (!scope || groupId.length === 0) {
         return { members: null, policyHistory: null };
       }
+      const history = { apiBaseUrl, client, groupId, tearleads };
+      if (beforeVersion !== undefined) {
+        const policyHistory = await loadEngineGroupPolicyHistory({
+          ...history,
+          beforeVersion,
+        });
+        return { members: null, policyHistory };
+      }
       const readModel = await fetchEngineOrgReadModel(client, scope);
-      const members =
-        beforeVersion === undefined && readModel
-          ? projectEngineGroupMembers(readModel, groupId)
-          : null;
-      // The engine's `loadPolicyHistory` workflow currently returns only the
-      // verified head summary without per-entry signer attribution or changes;
-      // return null rather than fabricating signer metadata in the audit view.
-      return { members, policyHistory: null };
+      const members = readModel
+        ? projectEngineGroupMembers(readModel, groupId)
+        : null;
+      try {
+        const policyHistory = await loadEngineGroupPolicyHistory(history);
+        return { members, policyHistory };
+      } catch (error: unknown) {
+        // The members are held here, so the history's failure is not theirs.
+        const policyHistoryError = errorMessage(error);
+        return { members, policyHistory: null, policyHistoryError };
+      }
     },
     loadLocalDataUsage,
-    async loadPolicyHistory() {
-      // Fail closed until `remoteOrgWorkflow("loadPolicyHistory")` returns
-      // per-entry signer attribution and changes rather than only the head.
-      return null;
-    },
+    loadPolicyHistory: (beforeVersion) =>
+      loadEngineOrganizationPolicyHistory({
+        apiBaseUrl,
+        beforeVersion,
+        client,
+        tearleads,
+      }),
   };
 }
 

@@ -12,7 +12,10 @@ import {
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { readRecordField } from "@tearleads/client-sdk/engine-workflows";
-import type { EngineWasmRemoteWorkflowKind } from "@tearleads/core/engine-wasm";
+import type {
+  EngineOrgReadModelResult,
+  EngineWasmRemoteWorkflowKind,
+} from "@tearleads/core/engine-wasm";
 import { openNativeMemoryEngine } from "@tearleads/core/native";
 import {
   createIdentitySeedPhrase,
@@ -157,6 +160,27 @@ export function makeInspectPairingDataFixture(overrides?: {
     pairingId: overrides?.pairingId ?? "pair-1",
     sasCode: overrides?.sasCode ?? "123456",
     signingKeyFingerprint: "sig-1",
+  };
+}
+
+export function makeOrgReadModelUserFixture(
+  overrides: Partial<EngineOrgReadModelResult["directoryUsers"][number]> = {},
+): EngineOrgReadModelResult["directoryUsers"][number] {
+  return {
+    disabledAt: null,
+    disabledByUserId: null,
+    encapsulationKeyFingerprint: "enc-fp-1",
+    isPersonalOrganizationOwner: true,
+    joinedAt: "2026-01-01T00:00:00Z",
+    leaveRequest: null,
+    profileDocumentId: null,
+    signingKeyFingerprint: "sig-fp-1",
+    sortOrder: 0,
+    status: "active",
+    twoFactorRequired: false,
+    updatedAt: "2026-01-01T00:00:00Z",
+    userId: "user-1",
+    ...overrides,
   };
 }
 
