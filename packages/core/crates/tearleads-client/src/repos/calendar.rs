@@ -150,7 +150,6 @@ fn item_bindings(local_id: &str, item: &DocumentCalendarItem) -> Vec<SqlValue> {
 /// in both FTS5 tables.
 fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
     tx: &mut S,
-    local_id: &str,
     batch: &[Vec<SqlValue>],
 ) -> Result<(), RepoError> {
     if batch.is_empty() {
@@ -183,9 +182,9 @@ fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
                 r#"INSERT INTO "{table}" (rowid, title, location, notes)
                    SELECT calendar_item_rowid, title, location, notes
                    FROM "document_calendar_items"
-                   WHERE local_id = ?1 AND calendar_item_rowid > ?2"#
+                   WHERE calendar_item_rowid > ?1"#
             ),
-            vec![SqlValue::Text(local_id.to_owned()), SqlValue::Integer(last)],
+            vec![SqlValue::Integer(last)],
         )?;
     }
     Ok(())
@@ -349,7 +348,7 @@ pub fn replace_document_calendar<S: StoragePort + ?Sized>(
                 opt_text_bind(index.calendar_time_zone.as_deref()),
             ],
         )?;
-        insert_calendar_items_and_fts(tx, &index.local_id, &missing)
+        insert_calendar_items_and_fts(tx, &missing)
     })
 }
 

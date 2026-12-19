@@ -26,6 +26,10 @@ const SECONDARY_TABLES: [&str; 3] = [
     "document_calendar_items",
     "contact_projection",
 ];
+const CALENDAR_FTS: [&str; 2] = [
+    "document_calendar_items_fts_word",
+    "document_calendar_items_fts_trigram",
+];
 
 /// Records every statement on its way to the database.
 struct Recording<'a> {
@@ -125,24 +129,28 @@ fn secondary_rows(conn: &mut NativeSqliteConnection) -> [usize; 3] {
     SECONDARY_TABLES.map(|table| count(conn, table))
 }
 
+/// Both FTS5 tables agree with the item rows.
 fn assert_calendar_fts_intact(conn: &mut NativeSqliteConnection) {
-    for fts in [
-        "document_calendar_items_fts_word",
-        "document_calendar_items_fts_trigram",
-    ] {
+    for fts in CALENDAR_FTS {
         conn.exec(&SqlQuery {
             sql: format!(r#"INSERT INTO "{fts}" ("{fts}") VALUES ('integrity-check')"#),
             bindings: Vec::new(),
         })
         .unwrap();
-        let left = conn
-            .exec(&SqlQuery {
-                sql: format!(r#"SELECT rowid FROM "{fts}" WHERE "{fts}" MATCH '"Cutover"'"#),
-                bindings: Vec::new(),
-            })
-            .unwrap();
-        assert_eq!(left.rows.len(), 0, "{fts} still indexes the event");
     }
+}
+
+/// How many entries each FTS5 table holds for `term`.
+fn indexed(conn: &mut NativeSqliteConnection, term: &str) -> [usize; 2] {
+    CALENDAR_FTS.map(|fts| {
+        conn.exec(&SqlQuery {
+            sql: format!(r#"SELECT rowid FROM "{fts}" WHERE "{fts}" MATCH '"{term}"'"#),
+            bindings: Vec::new(),
+        })
+        .unwrap()
+        .rows
+        .len()
+    })
 }
 
 #[test]
@@ -151,6 +159,7 @@ fn a_document_that_becomes_a_note_loses_its_calendar_and_contact_rows() {
     let mut conn = open();
     let _ = materialize(&mut conn, &calendar());
     assert_eq!(secondary_rows(&mut conn), [1, 1, 0]);
+    assert_eq!(indexed(&mut conn, "Cutover"), [1, 1]);
     let summary = materialize(&mut conn, &note("Now a note"));
     assert_eq!(secondary_rows(&mut conn), [0, 0, 0]);
     assert_eq!(
@@ -161,6 +170,7 @@ fn a_document_that_becomes_a_note_loses_its_calendar_and_contact_rows() {
         }
     );
     assert_calendar_fts_intact(&mut conn);
+    assert_eq!(indexed(&mut conn, "Cutover"), [0, 0]);
     // Settled: the next materialization reports no change.
     let summary = materialize(&mut conn, &note("Still a note"));
     assert_eq!(summary.slice_changes, ProjectionSliceChanges::default());
