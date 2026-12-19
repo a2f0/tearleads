@@ -15,7 +15,6 @@ export class ApiClient extends ApiClientAreas {
   setOnApiVersion = this.session.setOnApiVersion;
   setOnSessionExpired = this.session.setOnSessionExpired;
   setOnPaymentRequired = this.session.setOnPaymentRequired;
-  setVerifiedManifestCitations = this.session.setVerifiedManifestCitations;
   setAuthToken = this.session.setAuthToken;
   getAuthToken = this.session.getAuthToken;
   getAuthOrigin = this.session.getAuthOrigin;

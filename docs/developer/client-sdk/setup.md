@@ -55,11 +55,10 @@ Verified [writer projections](../../glossary/sync.md#writer-projection) leave th
 [access-manifest](../../glossary/access.md#access-manifest) bundles and
 [container KEK](../../glossary/keys.md#container-kek) levels in the local
 `verified_access_manifest_bundles` table (at most 1,024 rows, oldest evicted
-first, cleared with an organization's remote reset). Later reads cite up to 48
-from the read object's organization so the API omits those bytes; the SDK
-refills and re-verifies them. The table is a byte cache, not a
-[checkpoint](../../glossary/sync.md#checkpoint): losing it only makes reads
-larger. See [incremental evidence](../../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff).
+first, cleared with an organization's remote reset). The
+engine also holds what it verified in memory, and cites that on later reads so
+the API omits those bytes; it refills and re-verifies them. Both are byte caches,
+not a [checkpoint](../../glossary/sync.md#checkpoint). See [incremental evidence](../../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff).
 
 [Principal-policy](../../glossary/principals.md#principal-policy-state) warming
 verifies and persists its cache. Group policy writes pin an organization owner atomically

@@ -36,4 +36,3 @@ export type {
   RequestResultOptions,
   RequestSuccess,
 } from "./types";
-export type { VerifiedManifestCitations } from "./verifiedManifestCitations";

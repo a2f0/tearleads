@@ -73,8 +73,8 @@
       "bytes": 19998
     },
     "packages/crypto/src/index.ts": {
-      "lines": 592,
-      "bytes": 19300
+      "lines": 591,
+      "bytes": 19266
     },
     "scripts/architecture/subsystems.ts": {
       "lines": 629,
