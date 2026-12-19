@@ -52,11 +52,15 @@ test("a user share right after a group share above it lands", async () => {
     "before-request",
     ({ path }) => path === sharePath,
   );
-  const userShare = world.shareWithUser(alice, during.c, dave);
-  await planned.wait();
+  const userShare = world.shareWithUser(alice, during.c, dave).then(
+    () => ({ ok: true as const }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+  // A share that fails before it is sent must not hide behind the gate's wait.
+  await Promise.race([planned.wait(), userShare]);
   await world.shareWithUser(alice, during.b, bob, peer);
   planned.release();
-  await userShare;
+  expect(await userShare).toEqual({ ok: true });
   expect(
     device.transport.history
       .filter(({ path }) => path === sharePath)
