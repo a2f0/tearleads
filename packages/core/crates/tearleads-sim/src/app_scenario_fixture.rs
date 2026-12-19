@@ -249,9 +249,7 @@ pub(crate) fn settled_refresh() -> RequestBudget {
 /// What a refresh costs when it finds one new or changed note, and reads only
 /// that one.
 pub(crate) fn refresh_that_finds_one_note() -> RequestBudget {
-    settled_refresh()
-        .exactly(DOCUMENT_PROJECTION, 1)
-        .exactly(DOCUMENT_SYNC, 1)
+    and_reads_one(settled_refresh(), DOCUMENT_PROJECTION)
 }
 
 fn explorer(device: &mut AppDevice, folder: &str) -> pb::ExplorerSliceState {
