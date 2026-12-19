@@ -279,12 +279,28 @@ pub fn import_snapshot(doc: &LoroDoc, snapshot: &[u8]) -> Result<(), EngineCrdtE
 /// Returns [`EngineCrdtError::ObsoleteEncoding`], [`EngineCrdtError::ReusedOperationId`],
 /// [`EngineCrdtError::UnresolvedDependencies`], or [`EngineCrdtError::Loro`].
 pub fn import_updates<T: AsRef<[u8]>>(doc: &LoroDoc, updates: &[T]) -> Result<(), EngineCrdtError> {
-    if updates.is_empty() {
-        return Ok(());
-    }
     let mut metas = Vec::with_capacity(updates.len());
     for update in updates {
         metas.push(get_import_blob_metadata(update.as_ref())?);
+    }
+    import_decoded_updates(doc, updates, &metas)
+}
+
+/// [`import_updates`] for a caller that has already decoded every blob's
+/// metadata with [`get_import_blob_metadata`]: `metas[i]` is the metadata of
+/// `updates[i]`, and decoding it is the validation that precedes any change
+/// to `doc`.
+///
+/// # Errors
+/// Returns [`EngineCrdtError::ReusedOperationId`],
+/// [`EngineCrdtError::UnresolvedDependencies`], or [`EngineCrdtError::Loro`].
+pub fn import_decoded_updates<T: AsRef<[u8]>>(
+    doc: &LoroDoc,
+    updates: &[T],
+    metas: &[DecodedImportBlobMeta],
+) -> Result<(), EngineCrdtError> {
+    if updates.is_empty() {
+        return Ok(());
     }
     let mut raw: Vec<Vec<u8>> = updates.iter().map(|u| u.as_ref().to_vec()).collect();
     let import_res = doc.import_batch(&raw);
@@ -294,7 +310,7 @@ pub fn import_updates<T: AsRef<[u8]>>(doc: &LoroDoc, updates: &[T]) -> Result<()
     let status = import_res?;
     if status.pending.as_ref().is_some_and(|p| !p.is_empty()) {
         let doc_vv = encode_version_vector(doc);
-        for meta in &metas {
+        for meta in metas {
             if !satisfies_version_vector(Some(&doc_vv), &meta.partial_end_version_vector)? {
                 return Err(EngineCrdtError::UnresolvedDependencies {
                     kind: ImportKind::Updates,

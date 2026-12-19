@@ -221,6 +221,8 @@ mod sync_transport_tests;
 #[cfg(test)]
 mod sync_version_vector_catchup_tests;
 #[cfg(test)]
+mod tail_import_tests;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod verified_read_race_tests;
