@@ -1,3 +1,4 @@
+import { isPrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import type { Device } from "./device";
 
 /**
@@ -16,14 +17,9 @@ export async function readMemberKeyEpoch(
   if (response.status === 202) return null;
   if (response.status !== 200)
     throw new Error(`group ${groupId} answered ${response.status}`);
-  const policy = (await response.json()) as {
-    readonly currentMemberEnvelopes: {
-      readonly envelopes: ReadonlyArray<{
-        readonly userId: string;
-        readonly userKeyEpoch: number;
-      }>;
-    };
-  };
+  const policy: unknown = await response.json();
+  if (!isPrincipalPolicyBundleResponse(policy))
+    throw new Error(`group ${groupId} answered with no policy`);
   const own = policy.currentMemberEnvelopes.envelopes.find(
     (envelope) => envelope.userId === userId,
   );
