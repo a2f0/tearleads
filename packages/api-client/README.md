@@ -17,8 +17,8 @@ contracts, but must not import server, app, SDK, UI, or deployment code.
 surface: [`ApiClient`](src/ApiClient.ts), request results and failures, the
 options and ports its methods take, the reachability probe, request metrics, and
 [`openServerEventsSocket`](src/serverEventsSocket.ts). It does not re-export wire
-or protocol types: import those, such as `PrincipalPolicyPageCurrent` or the
-held writer projection citation types, from `@tearleads/validators/response`.
+or protocol types: import those, such as
+`ContainerWriterProjectionResponse`, from `@tearleads/validators/response`.
 The `api-client-exports-only-transport-surface` check in
 `bun run lint:architecture` holds the export list to
 [`apiClientRootExports`](../../scripts/architecture/apiClientSurface.ts).
@@ -39,9 +39,6 @@ failures.
 - [`src/policyHistoryPageChecks.ts`](src/policyHistoryPageChecks.ts) holds
   the pure checks that decide whether a projection history page continues its
   cursor chain; the pager calls them per page.
-- Writer projection reads cite held bytes prepared by `@tearleads/crypto`'s
-  `prepareHeldProjectionCitations`, within the
-  [citation deadline](src/verifiedManifestCitations.ts).
 - [API network failures](../../docs/developer/api/api-network-failures.md)
   describes what a failed request reports and how reachability is probed.
 - [API request cost](../../docs/developer/api/api-request-cost.md) covers the

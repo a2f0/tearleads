@@ -132,9 +132,3 @@ export function completeServedAccessManifestBundle(
   }
   return { ...bundle, state };
 }
-
-export function isServedAccessManifestBundleWireResponse(
-  value: unknown,
-): value is ServedAccessManifestBundleWireResponse {
-  return ServedAccessManifestBundleWireResponseSchema.safeParse(value).success;
-}

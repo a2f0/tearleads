@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import { db } from "@tearleads/api-shared/postgres";
 import { computePrincipalStatePayloadCiphertextHash } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
@@ -8,7 +7,7 @@ import {
   PrincipalPolicyBundleResponseSchema,
   QueryContainerWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
-import { createHeldManifestCitations } from "../../../test/helpers/heldManifestCitations";
+import { createCitingDevice } from "../../../test/helpers/citingDevice";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import {
   getPolicy,
@@ -109,16 +108,11 @@ test("container projections serve policy successors over cited manifests and rec
       return response;
     },
   });
-  const client = new ApiClient(server.url.origin);
-  client.setAuthToken(owner.token);
-  const held = createHeldManifestCitations();
-  client.setVerifiedManifestCitations(held.citations);
-  const read = async (apiClient: ApiClient) => {
-    apiClient.clearWriterProjectionCaches();
-    const projection = await apiClient.getContainerWriterProjection(
-      root.kekState.containerId,
-    );
-    if (!projection) throw new Error("Missing projection");
+  const signIn = () =>
+    createCitingDevice({ origin: server.url.origin, token: owner.token });
+  const device = signIn();
+  const read = async (reader = device) => {
+    const projection = await reader.readContainer(root.kekState.containerId);
     for (const entry of projection.policyEvidence.organizationPayloads) {
       const actualHash = await computePrincipalStatePayloadCiphertextHash(
         entry.payload.ciphertext,
@@ -129,19 +123,19 @@ test("container projections serve policy successors over cited manifests and rec
         });
       }
     }
-    if (apiClient === client) held.holdContainer(projection);
+    reader.holdContainer(projection);
     return projection;
   };
   try {
-    const first = await read(client);
-    const repeated = await read(client);
+    const first = await read();
+    const repeated = await read();
     expect(repeated.policyEvidence).toEqual(first.policyEvidence);
     expect(samples[0]?.hinted).toBe(false);
     expect(samples[1]?.hinted).toBe(true);
     expect(samples[1]?.omitted).toBeGreaterThan(0);
     expect(samples[1]?.bytes).toBeLessThan(samples[0]?.bytes ?? 0);
     await advance();
-    const next = await read(client);
+    const next = await read();
     expect(next.policyEvidence.organization?.head.version).toBe(
       previous.version,
     );
@@ -152,24 +146,18 @@ test("container projections serve policy successors over cited manifests and rec
     // container manifests stay cited.
     expect(samples[2]?.omitted).toBe(samples[1]?.omitted);
     expect(samples[2]?.bytes).toBeLessThan(samples[0]?.bytes ?? 0);
-    const freshClient = new ApiClient(server.url.origin);
-    freshClient.setAuthToken(owner.token);
-    const recovered = await read(freshClient);
+    const recovered = await read(signIn());
     expect(recovered.policyEvidence).toEqual(next.policyEvidence);
     expect(samples[3]?.hinted).toBe(false);
     expect(samples[3]?.omitted).toBe(0);
     // Tampered successor directory payload fails hash verification.
-    client.setAuthToken(null);
-    client.setAuthToken(owner.token);
     tamper = true;
-    await expect(read(client)).rejects.toMatchObject({
+    await expect(read()).rejects.toMatchObject({
       code: "object_mismatch",
     });
     tamper = false;
-    // Hints carry no authority: a cited read after re-authentication succeeds.
-    client.setAuthToken(null);
-    client.setAuthToken(owner.token);
-    await read(client);
+    // Hints carry no authority: a cited read after the refusal succeeds.
+    await read();
     expect(samples.at(-1)?.hinted).toBe(true);
     expect(preparations).toBeGreaterThan(0);
     console.info("Cited policy projection bytes", JSON.stringify(samples));

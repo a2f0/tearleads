@@ -1,7 +1,6 @@
 import type {
   ContainerWriterProjectionResponse,
   DocumentWriterProjectionResponse,
-  WriterProjectionListing,
 } from "@tearleads/validators/response";
 import type { BoundedCache } from "../ApiCache";
 import { boundedMetadata } from "../boundedMetadataResponse";
@@ -38,17 +37,6 @@ interface ProjectionSlots<T> {
   readonly cache: BoundedCache<Promise<T | null>>;
   readonly inFlightResults: Map<string, InFlightWriterProjectionResult<T>>;
 }
-
-/** A container projection read cites a listing or carries a scope, not both. */
-type ContainerWriterProjectionReadOptions =
-  | {
-      readonly listing?: WriterProjectionListing | undefined;
-      readonly stillCurrent?: undefined;
-    }
-  | {
-      readonly listing?: undefined;
-      readonly stillCurrent?: (() => boolean) | undefined;
-    };
 
 interface ProjectionRead<T> {
   readonly batchPath: string;
@@ -240,26 +228,22 @@ export class WriterProjectionArea {
   }
 
   /**
-   * A `listing` only picks which held bytes an unstored container cites. A
-   * `stillCurrent` joins the shared read instead, which renews and delivers
-   * only while some caller is current.
+   * A `stillCurrent` joins the shared read, which renews and delivers only
+   * while some caller is current.
    */
   getContainerWriterProjection(
     containerId: string,
-    options?: ContainerWriterProjectionReadOptions,
+    options?: { readonly stillCurrent?: (() => boolean) | undefined },
   ) {
     if (options?.stillCurrent)
       return this.getContainerWriterProjectionResult(containerId, {
         stillCurrent: options.stillCurrent,
       }).then((result) => (result.ok ? result.data : null));
 
-    const listing = options?.listing;
     return cachedRequest(this.containers.cache, containerId, async () => {
-      const result = await singleContainerProjectionRead(
-        this.context.runtime,
-        this.context.verifiedManifestCitations,
-        { id: containerId, listing },
-      );
+      const result = await singleContainerProjectionRead(this.context.runtime, {
+        id: containerId,
+      });
       return result.ok ? result.data : null;
     });
   }
@@ -282,7 +266,6 @@ export class WriterProjectionArea {
         singleRead: (readOptions) =>
           singleContainerProjectionRead(
             this.context.runtime,
-            this.context.verifiedManifestCitations,
             { id: containerId },
             readOptions,
           ),
@@ -300,10 +283,7 @@ export class WriterProjectionArea {
     },
   ): Promise<ReadonlyMap<string, ContainerWriterProjectionBatchEntry>> {
     return this.batchCoalescer.queryContainers(targets, options, (target) =>
-      this.getContainerWriterProjection(
-        target.id,
-        target.listing ? { listing: target.listing } : undefined,
-      ),
+      this.getContainerWriterProjection(target.id),
     );
   }
 
@@ -330,7 +310,6 @@ export class WriterProjectionArea {
     return cachedRequest(this.documents.cache, documentId, async () => {
       const result = await singleDocumentProjectionRead(
         this.context.runtime,
-        this.context.verifiedManifestCitations,
         documentId,
       );
       return result.ok ? result.data : null;
@@ -355,7 +334,6 @@ export class WriterProjectionArea {
         singleRead: (readOptions) =>
           singleDocumentProjectionRead(
             this.context.runtime,
-            this.context.verifiedManifestCitations,
             documentId,
             readOptions,
           ),

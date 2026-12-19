@@ -8,37 +8,25 @@ use tearleads_core::keying::principal::{
 };
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
 
-use super::policy_history::{VerifiedPrincipalHistorySummary, principal_history_scope_id};
+use super::policy_history::{
+    VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
+};
 use super::policy_history_walk::parse_head_from_state;
 use super::wire::{req_non_empty_str, req_obj, req_str};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
-fn load_cached_previous_authority_states(
+fn load_cached_previous_entries(
     previous_states_json: &str,
     head_version: u64,
 ) -> Option<Vec<Value>> {
-    let mut authority_states = Vec::new();
     if head_version <= 1 {
-        return Some(authority_states);
+        return Some(Vec::new());
     }
-    let prev_arr = serde_json::from_str::<Vec<Value>>(previous_states_json).ok()?;
-    if u64::try_from(prev_arr.len()).unwrap_or(0) != head_version - 1 {
-        return None;
-    }
-    for entry in &prev_arr {
-        let (Some(st), Some(proj)) = (entry.get("state"), entry.get("projection")) else {
-            return None;
-        };
-        let prev_head = parse_head_from_state(st).ok()?;
-        authority_states.push(json!({
-            "head": prev_head.to_json(),
-            "projection": proj,
-        }));
-    }
-    Some(authority_states)
+    let entries = serde_json::from_str::<Vec<Value>>(previous_states_json).ok()?;
+    (u64::try_from(entries.len()).ok()? == head_version - 1).then_some(entries)
 }
 
-fn extract_projection_member_user_ids(current_projection: &Value) -> Vec<String> {
+pub(super) fn extract_projection_member_user_ids(current_projection: &Value) -> Vec<String> {
     current_projection
         .as_array()
         .map(|arr| {
@@ -100,9 +88,17 @@ pub(super) fn try_load_cached_principal_history<S: StoragePort + ?Sized>(
     else {
         return Ok(None);
     };
-    let Some(mut authority_states) =
-        load_cached_previous_authority_states(&stored.previous_states_json, head.version)
+    let Some(mut entries) =
+        load_cached_previous_entries(&stored.previous_states_json, head.version)
     else {
+        return Ok(None);
+    };
+    entries.push(json!({
+        "state": current_state,
+        "projection": current_projection,
+        "grants": current_grants,
+    }));
+    let Some(authority_states) = authority_states_of(&entries) else {
         return Ok(None);
     };
     let current_member_envelopes = if raw_envelopes.is_array() {
@@ -129,10 +125,6 @@ pub(super) fn try_load_cached_principal_history<S: StoragePort + ?Sized>(
         .unwrap_or_default()
         .to_owned();
     let member_user_ids = extract_projection_member_user_ids(&current_projection);
-    authority_states.push(json!({
-        "head": head.to_json(),
-        "projection": current_projection,
-    }));
     let tree_size = head.version;
     Ok(Some(VerifiedPrincipalHistorySummary {
         scope_id: principal_history_scope_id(principal_type, principal_id),
@@ -140,6 +132,7 @@ pub(super) fn try_load_cached_principal_history<S: StoragePort + ?Sized>(
         encapsulation_public_key,
         member_user_ids,
         current_bundle,
+        entries,
         authority_states,
         index_root_hash: String::new(),
         tree_size,

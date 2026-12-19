@@ -135,6 +135,8 @@ the API, with its reason:
 - same-origin static Continuity seed assets loaded on demand by the demo and
   developer seeding tools
   ([`continuityAssetFetcher.ts`](../../../packages/app/src/providers/seed/continuityAssetFetcher.ts));
+- the web page downloading its same-origin WebAssembly file
+  ([`fetchPageCore.ts`](../../../packages/app-web/src/page-core/fetchPageCore.ts));
 - Sentry envelopes and the packaged `sentry-assets.json`
   ([`packages/diagnostics`](../../../packages/diagnostics/));
 - the Capacitor scanner reading a captured photo from a local file URL;

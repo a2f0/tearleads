@@ -19,7 +19,6 @@ import {
 } from "../routes/auth/session";
 import type { SessionBoundary } from "../sessionRenewal";
 import type { HttpMethod, RequestResult } from "../types";
-import type { VerifiedManifestCitations } from "../verifiedManifestCitations";
 import type { ApiClientContext } from "./apiClientContext";
 
 type ExpiredHandler = () => boolean | Promise<boolean>;
@@ -58,11 +57,6 @@ export class SessionArea {
 
   setOnPaymentRequired(handler: PaymentRequiredHandler | null): void {
     this.context.runtime.setOnPaymentRequired(handler);
-  }
-
-  /** Verified bundles to cite on projection reads, scoped by their owner. */
-  setVerifiedManifestCitations(source: VerifiedManifestCitations | null): void {
-    this.context.verifiedManifestCitations = source;
   }
 
   setAuthToken(

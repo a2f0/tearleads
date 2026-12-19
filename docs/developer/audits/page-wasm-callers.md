@@ -27,12 +27,16 @@ Line numbers are from `cdba601a7`. Re-check them before acting on any of it.
 
 ## How the page loads the file
 
-- `@tearleads/core/wasm` resolves to `pkg/inline.js`, which
+- In the production web app, `@tearleads/core/wasm` resolves to a module that
+  downloads the WASM as a [file of its
+  own](../../../packages/app-web/README.md#the-page-core) and compiles it before
+  any of the app's modules run. Slice B8 of #4105 added this after the audit.
+- Everywhere else it resolves to `pkg/inline.js`, which
   [`emitInlineWasm.ts`](../../../packages/core/scripts/emitInlineWasm.ts) writes
   with the WASM inside it as base64. Nothing is fetched. The module is compiled
   synchronously on the first call, not on import.
-- The WASM is 1,526,178 B, or 559,552 B with gzip. The page pays for the base64
-  form: `inline.js` is 2,036,836 B, or 746,644 B with gzip.
+- At the audited commit the WASM was 1,526,178 B, or 559,552 B with gzip, and
+  `inline.js` was 2,036,836 B, or 746,644 B with gzip.
 - The worker does not load it. Nor do `website`, `ui` or `windowing`. The
   Capacitor and Electrobun renderers do, although their engine is native.
 - `import type` adds nothing to the page. Any other import from
@@ -139,9 +143,9 @@ sync refusal class, but never with a refusal code or an error. Only
 
 A symbol-level search of every `packages/*/src`, then a text search of
 `packages` and `scripts`, found page code with no production caller. Slice B6b
-removed most of it: sign-in and the principal policy readers in the API client,
-the sync refusal helpers in the SDK, and the contact projection and seed helpers
-in the app domain. These are left:
+removed most of it: sign-in, the principal policy readers and manifest citations
+in the API client, the sync refusal helpers in the SDK, and the contact
+projection and seed helpers in the app domain. These are left:
 
 - Document projectors: `extractStoredDocumentSearchProjection`,
   `extractStoredDocumentCalendarProjection` and `projectStoredDocumentState` in
@@ -149,9 +153,7 @@ in the app domain. These are left:
   and with them every definition's `project`, `extractSearchText` and
   `extractCalendarItems`. The page reads only labels, titles and whether a kind
   has a calendar. The definition type is public.
-- API client: `prepareHeldProjectionCitations`, whose source
-  (`setVerifiedManifestCitations`) is only set in tests, and
-  `getProjectionPolicyHistoryPages`, which only the API's tests call.
+- API client: `getProjectionPolicyHistoryPages`, which only the API's tests call.
 - SDK: `IdentityService.generate` and `importSeedPhrase`, which the
   [initialization guide](../client-sdk/sdk-initialization.md) documents, and
   `buildInitialGroupPolicyRequest`.
@@ -236,3 +238,41 @@ whole until its last importer is gone. All of these must be true first:
   native engine.
 
 The WASM itself stays for [`packages/api`](../../../packages/api/), Node and Bun.
+
+## A file with only the helpers
+
+The UI helpers stay in Rust, so after Phase 4 the page can load a smaller build
+that answers only their calls. A scratch build measured it. It changed
+[`tearleads-proto/build.rs`](../../../packages/core/crates/tearleads-proto/build.rs)
+to leave every stateless RPC that is not on a list out of the generated
+dispatcher, and the linker then dropped the code behind those RPCs.
+
+| Build | WASM with gzip |
+| --- | --- |
+| All RPCs | 525,517 B |
+| Helpers and unlock | 194,712 B |
+| Helpers only | 148,391 B |
+
+These RPCs are on the list for the helpers:
+
+- `SliceViewModelService` and `DocumentProjectorService`: all.
+- `RuntimeViewModelService`: `ResolveAppHostProfile`,
+  `TransitionDeviceResetGate`, `TransitionRootBootstrap`,
+  `TransitionSeedRunner`, `TransitionProvisionedPull`,
+  `TransitionSystemBootstrap`, `TransitionAppRuntime`.
+- `ClientPersistenceService`: `ClassifyDatabaseErrorChain`.
+- `ClientBackupService`: `ParseBackupFileHeader`.
+- `HashService`: `Sha256`, `HmacSha256`.
+- `CanonicalService`: `KeyingDomainFrame`, `KeyingDomainHash`,
+  `CanonicalizeJson`.
+- `UserDeviceStateService`: `ParseDevicePairingToken`,
+  `FormatDevicePairingToken`, `NormalizeUserDeviceState`.
+
+The [unlock paths](#unlock-only) need these as well, until a worker can answer
+them:
+
+- `IdentityService`: all.
+- `PqcService`: `MlDsa87Keygen`, `MlDsa87Sign`, `MlDsa87Verify`,
+  `MlKem1024Keygen`, `MlKem1024ValidatePublicKey`.
+- `EnvelopeService`: `WrapDek`, `UnwrapDek`, `WrapContentKey`,
+  `UnwrapContentKey`.

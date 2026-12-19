@@ -94,6 +94,7 @@ enum RemoteOrgWorkflowOperation {
   REMOTE_ORG_WORKFLOW_OPERATION_VERIFY_ROSTER_RECIPIENT = 21;
   REMOTE_ORG_WORKFLOW_OPERATION_FLUSH_PERSONAL_ORG_ROTATION = 22;
   REMOTE_ORG_WORKFLOW_OPERATION_SET_GRANT = 23;
+  REMOTE_ORG_WORKFLOW_OPERATION_LOAD_POLICY_HISTORY_PAGE = 24;
 }
 
 message RemotePrincipalSigner {
@@ -210,7 +211,8 @@ message RemoteOrgWorkflowRequest {
   // Explicit clear flag: neither set nor cleared fails closed on profile updates.
   bool clear_profile_document_id = 48;
   optional bool required = 49;
-  // `loadPolicyHistory`, `importVerifiedUser`, `verifyRosterRecipient`.
+  // `loadPolicyHistory`, `loadPolicyHistoryPage`, `importVerifiedUser`,
+  // `verifyRosterRecipient`.
   optional string principal_type = 50 [(tearleads.core.v1.require_well_formed) = true];
   optional string principal_id = 51 [(tearleads.core.v1.require_well_formed) = true];
   optional string pinned_state_hash = 52 [(tearleads.core.v1.require_well_formed) = true];
@@ -245,6 +247,12 @@ message RemoteOrgWorkflowRequest {
   // `createGroup`, `deleteGroup`, `addUserToGroup`, `removeUserFromGroup`,
   // `setGrant` and `revokeGrant`.
   optional RemoteGroupCommit group_commit = 75;
+  // `loadPolicyHistoryPage`: the version after the newest one wanted.
+  optional uint64 before_version = 76;
+  // `loadPolicyHistoryPage`: the Admins group that the principal's states cite,
+  // and the state hash of its newest known state. Set both or neither.
+  optional string authority_group_id = 77 [(tearleads.core.v1.require_well_formed) = true];
+  optional string authority_state_hash = 78 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteOrgWorkflowResponse {

@@ -290,6 +290,8 @@ const productionConfig = {
     "packages/app-domain": { project: productionProject },
     "packages/app-web": {
       entry: [
+        // The production build resolves @tearleads/core/wasm to this file.
+        "src/page-core/webCoreTransport.ts!",
         "scripts/buildApp.ts!",
         "src/index.tsx!",
         "src/servers/devServer.ts!",

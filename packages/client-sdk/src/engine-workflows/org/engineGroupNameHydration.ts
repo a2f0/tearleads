@@ -1,5 +1,3 @@
-import { toFingerprint } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type { OrganizationDirectoryAndGroups } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
@@ -7,10 +5,13 @@ import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionH
 import {
   buildSyncCredentialsPayload,
   resolveEncryptionSecretKeys,
-  resolveSignerMaterial,
 } from "../engineLiveSyncCredentials";
 import {
-  collectEnginePolicySigners,
+  resolvePolicyReader,
+  resolvePolicyReaderSigners,
+} from "./enginePolicyReader";
+import {
+  type EngineCollectedPolicySigner,
   type EngineOrgMetadataContainer,
   loadEngineOrgMetadataContainer,
   loadEnginePrincipalPolicyBundle,
@@ -135,35 +136,6 @@ interface MetadataContainerState {
   wasCached: boolean;
 }
 
-function resolveHydrationAuthContext(tearleads: Tearleads) {
-  const runtime = tearleads.runtime.input();
-  const organizationId =
-    runtime.auth.organizationId ?? tearleads.session.organizationId;
-  const userId = runtime.auth.userId ?? tearleads.session.userId;
-  const rootSigningFingerprint =
-    runtime.crypto.signingFingerprint ?? tearleads.identity.signingFingerprint;
-  const liveSigner = resolveSignerMaterial(
-    runtime.crypto,
-    rootSigningFingerprint,
-  );
-  if (
-    !runtime.auth.isAuthenticated ||
-    !organizationId ||
-    !userId ||
-    !rootSigningFingerprint ||
-    !liveSigner
-  ) {
-    return null;
-  }
-  return {
-    liveSigner,
-    organizationId,
-    rootSigningFingerprint,
-    runtime,
-    userId,
-  };
-}
-
 type OrgMetadataCallerKeys = Parameters<
   typeof openEngineGroupName
 >[0]["callerKeys"];
@@ -189,55 +161,11 @@ async function loadOrGetCachedMetadataContainer(
   }
 }
 
-async function resolveHydrationPolicySigners(input: {
-  readonly apiBaseUrl: string | undefined;
-  readonly client: EngineClient;
-  readonly directoryUsers: ReadonlyArray<{
-    readonly signingKeyFingerprint: string | null;
-    readonly userId: string;
-  }>;
-  readonly liveSigner: NonNullable<ReturnType<typeof resolveSignerMaterial>>;
-  readonly rootSigningFingerprint: string;
-  readonly runtime: ReturnType<Tearleads["runtime"]["input"]>;
-  readonly userId: string;
-}) {
-  const {
-    apiBaseUrl,
-    client,
-    directoryUsers,
-    liveSigner,
-    rootSigningFingerprint,
-    runtime,
-    userId,
-  } = input;
-  const signerFingerprint = await toFingerprint(liveSigner.publicKey);
-  const callerDeviceSigner = runtime.crypto.artifactSigner
-    ? {
-        fingerprint: signerFingerprint,
-        publicKeyBase64: bytesToBase64(liveSigner.publicKey),
-        userId,
-      }
-    : null;
-  return collectEnginePolicySigners({
-    apiBaseUrl,
-    callerDeviceSigner,
-    callerRootSigner: {
-      signingKeyFingerprint: rootSigningFingerprint,
-      signingPublicKeyBase64: runtime.crypto.signingKeyPair
-        ? bytesToBase64(runtime.crypto.signingKeyPair.signingPublicKey)
-        : null,
-      userId,
-    },
-    client,
-    directoryUsers,
-  });
-}
-
 async function resolveAdminsExternalAuthority(input: {
   readonly client: EngineClient;
   readonly directory: OrganizationDirectoryAndGroups;
   readonly organizationId: string;
-  readonly signers: Awaited<ReturnType<typeof collectEnginePolicySigners>>;
+  readonly signers: ReadonlyArray<EngineCollectedPolicySigner>;
 }): Promise<Readonly<Record<string, unknown>> | undefined> {
   const { client, directory, organizationId, signers } = input;
   const adminsGroup = directory.groups.find(
@@ -316,7 +244,7 @@ async function hydrateSingleGroupName(input: {
   readonly containerState: MetadataContainerState;
   readonly group: OrganizationDirectoryAndGroups["groups"][number];
   readonly organizationId: string;
-  readonly signers: Awaited<ReturnType<typeof collectEnginePolicySigners>>;
+  readonly signers: ReadonlyArray<EngineCollectedPolicySigner>;
 }): Promise<void> {
   const {
     adminsExternalAuthority,
@@ -363,7 +291,7 @@ async function runHydrateCustomGroupNames(
   cache: Map<string, string | null>,
   unresolved: ReadonlyArray<OrganizationDirectoryAndGroups["groups"][number]>,
 ): Promise<void> {
-  const auth = resolveHydrationAuthContext(input.tearleads);
+  const auth = resolvePolicyReader(input.tearleads);
   if (!auth) return;
   try {
     await ensureAuthenticatedEngineSyncSession(
@@ -394,7 +322,7 @@ async function runHydrateCustomGroupNames(
     auth.organizationId,
   );
   if (!containerState) return;
-  const signers = await resolveHydrationPolicySigners({
+  const signers = await resolvePolicyReaderSigners({
     apiBaseUrl: input.apiBaseUrl,
     client: input.client,
     directoryUsers: readModelRes.readModel.directoryUsers,

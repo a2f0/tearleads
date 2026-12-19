@@ -194,7 +194,6 @@ export function createMockApiClient(
             > => {
               const projection = await apiClient.getContainerWriterProjection(
                 target.id,
-                target.listing ? { listing: target.listing } : undefined,
               );
               if (!projection) {
                 return [

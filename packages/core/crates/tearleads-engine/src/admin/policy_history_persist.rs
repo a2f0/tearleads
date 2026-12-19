@@ -17,8 +17,12 @@ use tearleads_client::repos::principal_policy::{
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::policy_history::{VerifiedPrincipalHistorySummary, principal_history_scope_id};
-use super::policy_history_bundle::verify_and_build_current_bundle;
+use super::policy_history::{
+    VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
+};
+use super::policy_history_bundle::{
+    extract_projection_member_user_ids, verify_and_build_current_bundle,
+};
 use super::policy_history_walk::{HistoryWalkState, parse_head_from_state};
 use super::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -185,18 +189,6 @@ fn persist_verified_history_rows<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn collect_authority_states(walk: &HistoryWalkState) -> Vec<Value> {
-    walk.leaf_entries
-        .iter()
-        .filter_map(|(_, entry)| {
-            let entry_state = entry.get("state")?;
-            let entry_head = parse_head_from_state(entry_state).ok()?;
-            let projection = entry.get("projection")?.clone();
-            Some(json!({ "head": entry_head.to_json(), "projection": projection }))
-        })
-        .collect()
-}
-
 pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
     storage: &mut S,
     walk: &mut HistoryWalkState,
@@ -280,19 +272,15 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let member_user_ids: Vec<String> = ctx
-        .current_projection
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    item.get("userId")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let member_user_ids = extract_projection_member_user_ids(ctx.current_projection);
+
+    let entries: Vec<Value> = walk
+        .leaf_entries
+        .iter()
+        .map(|(_, entry)| entry.clone())
+        .collect();
+    let authority_states = authority_states_of(&entries)
+        .ok_or_else(|| SyncError::protocol("verified principal history entry is malformed"))?;
 
     Ok(VerifiedPrincipalHistorySummary {
         scope_id,
@@ -300,7 +288,8 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
         encapsulation_public_key,
         member_user_ids,
         current_bundle,
-        authority_states: collect_authority_states(walk),
+        entries,
+        authority_states,
         index_root_hash: root_hex,
         tree_size,
         pages_fetched: walk.pages_fetched,

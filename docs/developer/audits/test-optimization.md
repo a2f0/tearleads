@@ -39,8 +39,8 @@ identify leads, not elapsed time. The known expensive files are:
   `syncContainerRekeyPrefix.test.ts`).
 - **App**: the `DualPaneProvider.*.test.tsx` files under
   [`src/shell/pane/tests`](../../../packages/app/src/shell/pane/tests/), led by
-  `recoveredNoteBackspace`, `sharing`, `groups`, `miniAppWrites`,
-  `currentPrincipalRecovery`, and `attribution`.
+  `sharing`, `groups`, `miniAppWrites`, `currentPrincipalRecovery`, and
+  `attribution`.
 
 Some of that cost is deliberate:
 
@@ -48,13 +48,12 @@ Some of that cost is deliberate:
   [4,096 entries](../../limits-hard.md#container-hierarchy) on purpose;
   shrinking them would drop the regression they guard. Building the signed
   history dominates their cost; verification is the smaller part.
-- [`DualPaneProvider.recoveredNoteBackspace.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.recoveredNoteBackspace.test.tsx)
-  is CPU-bound. Each of its 51 sequential uploads spends roughly 100-200 ms in
-  client commit, upload, and API work, and each cell of its creator, editor, and
-  sync-mode matrix drives a different UI or delivery path. Its upload helper
-  already returns within a millisecond of the server accepting the update, so
-  the remaining per-update cost is a production-performance lead, not a fixture
-  problem.
+- [`app_recovery_tests.rs`](../../../packages/core/crates/tearleads-sim/src/app_recovery_tests.rs)
+  uploads 51 backspaces one at a time, because a batch of that size once broke a
+  recovered device. The same edits took eight dual-pane cases over a minute, at
+  roughly 100-200 ms an upload; the simulator runs them without the app, and
+  [`DualPaneProvider.recoveredNoteEditing.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.recoveredNoteEditing.test.tsx)
+  keeps one case, with three backspaces.
 
 ## Techniques that work
 
@@ -208,13 +207,13 @@ Some of that cost is deliberate:
   | Run | WASM wall | WASM CPU | Native wall | Native CPU |
   | --- | --- | --- | --- | --- |
   | `src/shell/pane/tests` (66 files) | 205-211 s | 389-399 s | 165-175 s | 283-300 s |
-  | `DualPaneProvider.recoveredNoteBackspace` | 56-76 s | 66-85 s | 45-46 s | 52-53 s |
+  | `DualPaneProvider.recoveredNoteBackspace` (since moved to the simulator) | 56-76 s | 66-85 s | 45-46 s | 52-53 s |
   | `DualPaneProvider.groups` | 27 s | 35-36 s | 21-22 s | 27 s |
   | `DualPaneProvider.miniAppWrites` | 25 s | 26-27 s | 22-23 s | 22 s |
   | `DualPaneProvider.sharing` | 16-17 s | 23-25 s | 12 s | 18 s |
 
-  `PaneRestartRequestVolume`, the directory's second-longest file, reads SQL
-  beside its live engine and stays on the WASM engine at 33 s.
+  `PaneRestartRequestVolume` reads SQL beside its live engine and stays on the
+  WASM engine.
 
 ## Balance shards by measured time
 

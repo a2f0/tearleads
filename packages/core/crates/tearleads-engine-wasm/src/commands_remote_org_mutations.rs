@@ -275,11 +275,11 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         | OrgWorkflowSpec::SetRosterTwoFactorRequired { .. } => {
             exec_org_grant_or_roster(client, spec)
         }
-        OrgWorkflowSpec::LoadPolicyHistory { .. } | OrgWorkflowSpec::ImportVerifiedUser { .. } => {
-            Err(SyncError::Protocol(
-                "verified reads do not run as replayed workflows".to_owned(),
-            ))
-        }
+        OrgWorkflowSpec::LoadPolicyHistory { .. }
+        | OrgWorkflowSpec::LoadPolicyHistoryPage(_)
+        | OrgWorkflowSpec::ImportVerifiedUser { .. } => Err(SyncError::Protocol(
+            "verified reads do not run as replayed workflows".to_owned(),
+        )),
         OrgWorkflowSpec::VerifyRosterRecipient(inner) => {
             exec_verify_roster_recipient(storage, client, inner, now_iso)
         }

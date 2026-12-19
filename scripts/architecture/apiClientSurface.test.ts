@@ -34,20 +34,20 @@ test("a protocol type, a local declaration or a default export is outside the su
     findEntryExportViolations(
       [
         'export { ApiClient } from "./ApiClient";',
-        'export type { HeldDirectoryCitation } from "@tearleads/validators/response";',
-        "export const MANIFEST_CITATION_DEADLINE_MS = 250;",
-        "export interface WriterProjectionTarget { readonly id: string }",
-        "export const { isHeldDirectoryCitation, nested: [signed] } = guards;",
+        'export type { ContainerKekWireLevel } from "@tearleads/validators/response";',
+        "export const REQUEST_DEADLINE_MS = 250;",
+        "export interface RequestTarget { readonly id: string }",
+        "export const { isRequestTarget, nested: [signed] } = guards;",
         "export default class Client {}",
       ].join("\n"),
       ["ApiClient"],
     ),
   ).toEqual(
     [
-      "HeldDirectoryCitation",
-      "MANIFEST_CITATION_DEADLINE_MS",
-      "WriterProjectionTarget",
-      "isHeldDirectoryCitation",
+      "ContainerKekWireLevel",
+      "REQUEST_DEADLINE_MS",
+      "RequestTarget",
+      "isRequestTarget",
       "signed",
       "default",
     ].map((name) => ({

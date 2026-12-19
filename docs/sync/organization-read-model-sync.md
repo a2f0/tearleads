@@ -440,7 +440,10 @@ Trash.
 organization `stateHash` and returns existing organization payloads plus public
 group policy snapshots up to that head. Deleted groups retain the signed states
 and projections needed for this history, while their encrypted names and key
-envelopes remain deleted. Clients verify all evidence and derive differences in
-memory. The history response contains no group or roster display names, and
-viewing it writes no new history data. Names are resolved through the same
-encrypted metadata and roster profiles used elsewhere in Org Manager.
+envelopes remain deleted. Clients verify all evidence and derive the differences
+on every read, without storing them. Viewing the history stores only the verified
+group histories that the device did not hold yet, so a later read asks for less;
+see [client behavior](../developer/client-sdk/runtime-behavior.md#organization-policy-history).
+The response contains no group or roster display names. Names are resolved
+through the same encrypted metadata and roster profiles used elsewhere in Org
+Manager.

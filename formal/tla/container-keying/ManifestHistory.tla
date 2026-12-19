@@ -8,7 +8,7 @@ ASSUME /\ ReadBound > 0 /\ MaxHistory > ReadBound /\ MaxCitations \in Nat
        /\ {IterativeVerification, CapMutations, CiteHeldBytes, OmitOnlyCited,
            RefetchUncited, RotationBypassesBudget} \subseteq BOOLEAN
 \* history: the honest lineage 1..history; warm: server verification markers.
-\* held: versions whose verified bundle bytes the device's durable table stores.
+\* held: versions whose verified bundle bytes the device's citation cache holds.
 \* known: versions the device has ever verified; a hash list without bytes.
 \* sameKek: manifests committed under the current container key, which the
 \* API caps; a rotation (rekey or revoke) starts a new key.
@@ -52,7 +52,7 @@ Rekey == /\ history < MaxHistory /\ RotationAllowed
          /\ UNCHANGED <<revoked, held, known, honestRefused>>
 Restart == /\ warm' = FALSE
            /\ UNCHANGED <<history, revoked, held, known, honestRefused, sameKek>>
-\* Eviction or loss of the device's bundle table, down to nothing. The
+\* Eviction or loss of the device's citation cache, down to nothing. The
 \* faulty hash-only variant keeps its hashes while the bytes go.
 Evict == /\ \E kept \in SUBSET held : held' = kept
          /\ UNCHANGED <<history, warm, revoked, known, honestRefused, sameKek>>

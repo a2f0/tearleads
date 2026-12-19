@@ -8,35 +8,17 @@ import invariant from "invariant";
 import { listProxiedApiRequests } from "../msw/server";
 import type { ProxiedApiRequest } from "../proxiedApiResponse";
 import { waitForCondition } from "../waitForCondition";
-import {
-  DUAL_PANE_TEST_TIMEOUT_MS,
-  getExplorerWindowRoot,
-  interact,
-} from "./dualPaneCore";
-import {
-  createNoteWithAttachment,
-  editSelectedNoteText,
-  openExplorer,
-  selectExplorerNoteByName,
-} from "./dualPaneExplorerKit";
+import { DUAL_PANE_TEST_TIMEOUT_MS, interact } from "./dualPaneCore";
+import { editSelectedNoteText } from "./dualPaneExplorerKit";
 import { openMiniApp, typeMiniAppNote } from "./dualPaneMiniAppKit";
 import { waitForRemoteAttachmentBlob } from "./dualPaneSyncKit";
 
-export type NoteEntryPoint = "Notes" | "Explorer";
-
+/** Writes a note with a file in Notes, and returns the Notes window. */
 export async function createAttachedMiniAppNote(
   pane: HTMLElement,
-  app: NoteEntryPoint,
   title: string,
   attachmentName: string,
 ): Promise<HTMLElement> {
-  if (app === "Explorer") {
-    await openExplorer(pane);
-    await createNoteWithAttachment(pane, { title, attachmentName });
-    await selectExplorerNoteByName(pane, title);
-    return getExplorerWindowRoot(pane);
-  }
-
   const window = await openMiniApp(pane, "Notes");
   // Write the automatically selected draft without clicking New Note.
   await typeMiniAppNote(window, title);

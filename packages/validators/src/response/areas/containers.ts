@@ -80,14 +80,6 @@ export {
   type ContainerUnavailableErrorCode,
 } from "../containerUnavailableError";
 export {
-  type HeldDirectoryCitation,
-  type HeldProjectionCitation,
-  type HeldProjectionCitations,
-  isHeldDirectoryCitation,
-  type WriterProjectionListing,
-  type WriterProjectionTarget,
-} from "../heldProjectionCitations";
-export {
   type ContainerWriterProjectionBatchItemInput,
   type DecodedContainerWriterProjectionBatchItem,
   decodeContainerWriterProjectionBatch,

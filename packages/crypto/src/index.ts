@@ -408,7 +408,6 @@ export {
   parseArtifactSigner,
   parseDevicePairingToken,
   parseUserRecipientKeyEpochId,
-  prepareHeldProjectionCitations,
   principalHistoryIndexLeaf,
   principalPolicyMatchesReference,
   principalPolicyTransparencyLeaf,
