@@ -167,7 +167,10 @@ fn what_this_device_takes_out_while_its_folder_is_checked_is_kept() {
 
 /// Empties a Trash with `SHARED` in two of its folders, `CHILD` and `KEEP`, while
 /// the user restores `restored` when the server is asked at `path`.
-fn empty_two_folders(restored: (&str, &str), path: &str) -> (NativeCallbackHost, Value, usize) {
+fn empty_two_folders(
+    restored: (&str, &str),
+    path: &str,
+) -> (NativeCallbackHost, Value, Vec<String>) {
     let (host, mut state, actor) = engine_with_trash_tree();
     add_home(&host, &mut state);
     upsert_synced_ctr(&host, &mut state, KEEP, Some(TRASH), "Keep", None);
@@ -178,7 +181,7 @@ fn empty_two_folders(restored: (&str, &str), path: &str) -> (NativeCallbackHost,
     let projs = build_trash_purge_projections(&host, ORG_ID, folders, documents, signed, &actor);
     let proof = RefCell::new(None);
     let restore: &Meanwhile<'_> = &|host, state, url| {
-        if url.contains(SHARED) && url.contains(path) {
+        if url.contains(path) {
             upsert_synced_ctr(host, state, restored.0, Some(HOME), restored.1, None);
         }
     };
@@ -190,14 +193,14 @@ fn empty_two_folders(restored: (&str, &str), path: &str) -> (NativeCallbackHost,
     let input = json!({ "trashContainerId": TRASH });
     let (result, ops) = run_purge(&host, &mut state, "emptyTrash", &input, &mock);
     assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
-    let asked = ops.iter().filter(|op| op.contains(SHARED)).count();
-    (host, result["data"].clone(), asked)
+    let asked = ops.into_iter().filter(|op| op.contains(SHARED));
+    (host, result["data"].clone(), asked.collect())
 }
 
 #[test]
 fn a_document_in_two_selected_folders_stays_in_the_one_restored_during_its_unlink() {
     let (host, data, asked) = empty_two_folders((PARENT, "Parent"), "/unlink");
-    assert_eq!(asked, 1);
+    assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(data["unlinkedDocumentCount"], 1);
     assert_eq!(shown_folder(&host, "l-shared").as_deref(), Some(CHILD));
 }
@@ -205,8 +208,9 @@ fn a_document_in_two_selected_folders_stays_in_the_one_restored_during_its_unlin
 #[test]
 fn a_document_is_not_taken_out_of_a_folder_restored_before_the_unlink_is_sent() {
     // It would be taken out of KEEP first, and then purged from CHILD.
-    let (host, data, asked) = empty_two_folders((KEEP, "Keep"), "/attachments");
-    assert_eq!(asked, 1);
+    let read = "/containers/writer-projections/query";
+    let (host, data, asked) = empty_two_folders((KEEP, "Keep"), read);
+    assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(data["unlinkedDocumentCount"], 1);
     assert_eq!(shown_folder(&host, "l-shared").as_deref(), Some(KEEP));
     assert_eq!(data["deletedContainerIds"], json!([CHILD, PARENT]));
@@ -219,8 +223,10 @@ fn a_checked_folder_that_is_gone_here_later_does_not_end_the_run() {
     let (data, _) = run_with_an_edit(&mut trash, "/purge", |host, _| {
         delete_containers_cascade(&mut HostStoragePort::new(host), &[CHILD]).unwrap();
     });
-    assert_eq!(data["keptDocumentCount"], 0);
-    assert_eq!(data["keptContainerIds"], json!([]));
+    // The documents after it are in no folder that this device still shows.
+    assert_eq!(data["purgedDocumentCount"], 2);
+    assert_eq!(data["keptDocumentCount"], 2);
+    assert_eq!(data["deletedContainerIds"], json!([PARENT]));
 }
 
 #[test]
@@ -307,4 +313,28 @@ fn a_forged_proof_keeps_the_document_and_is_recorded_as_in_its_own_sync() {
         .map(|incident| (incident.operation.as_str(), incident.object_id.as_deref()))
         .collect();
     assert_eq!(recorded, [("document.sync", Some(ONLY))]);
+}
+
+#[test]
+fn a_folder_outside_the_trash_goes_with_a_folder_in_it_that_was_never_sent() {
+    let mut trash = LargeTrash::with(0, 0);
+    add_home(&trash.host, &mut trash.state);
+    let emptied = "20000000-0000-4000-8000-0000000000b5";
+    upsert_synced_ctr(
+        &trash.host,
+        &mut trash.state,
+        emptied,
+        Some(HOME),
+        "Emptied",
+        None,
+    );
+    let new_folder = "20000000-0000-4000-8000-0000000000b6";
+    let input = json!({
+        "id": new_folder, "organizationId": ORG_ID, "parentId": emptied, "displayName": "New",
+        "effectiveAccessLevel": "admin",
+    });
+    let _ = call_ok(&trash.host, &mut trash.state, "upsertContainer", &input);
+    let (data, ops) = trash.purge_folder(emptied);
+    assert_eq!(data["deletedContainerIds"], json!([new_folder, emptied]));
+    assert_eq!(ops.len(), 1, "{ops:?}");
 }

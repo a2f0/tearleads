@@ -358,7 +358,7 @@ pub fn mutate_document_link_set<'w, S, H, K, C, R>(
     now_iso: &str,
 ) -> Result<DocumentLinkSetOutcome, SyncError>
 where
-    S: StoragePort + ?Sized,
+    S: StoragePort + ?Sized + 'w,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,

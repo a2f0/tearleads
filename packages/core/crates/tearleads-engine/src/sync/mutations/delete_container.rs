@@ -14,7 +14,9 @@ use super::super::executor_doc_purge::{submit_and_commit_document_purge, sync_do
 use super::super::executor_trust::fetch_and_verify_document_projection;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
-use super::super::purge_placement::{DocumentPurgeOutcome, settle_document_reported_gone};
+use super::super::purge_placement::{
+    DocumentPurgeOutcome, PlacementLinks, settle_document_reported_gone,
+};
 use super::super::purge_run::{PurgeRun, ShownDocument};
 pub use super::delete_container_local::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
@@ -52,6 +54,38 @@ fn next_unlink(shown: &ShownDocument, head: &Value) -> Result<Option<String>, Sy
     } else {
         None
     })
+}
+
+/// Like [`next_unlink`], with what this device showed once `requests` requests
+/// were sent. None is taken if the document was taken out here by then.
+fn next_unlink_at<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    run: &PurgeRun,
+    requests: usize,
+    local_id: &str,
+    head: &Value,
+) -> Result<Option<String>, SyncError> {
+    match run.document_at(storage, requests, local_id)? {
+        Some(shown) if !shown.is_taken_out => next_unlink(&shown, head),
+        _ => Ok(None),
+    }
+}
+
+/// Shows a document that was just taken out of a folder in one that its verified
+/// head still names, so that it does not hold back the folder it has left.
+fn show_where_still_linked<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    run: &PurgeRun,
+    local_id: &str,
+    links: &PlacementLinks,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    if let Some(next) = links.shown_first(storage)? {
+        let mut left = run.selection().expected.folders().clone();
+        left.retain(|folder| links.all().all(|linked| linked != folder));
+        repoint_unlinked_doc_primary(storage, local_id, &left, next, now_iso)?;
+    }
+    Ok(())
 }
 
 /// Deletes or unlinks one synced document as its verified head allows. Only
@@ -111,12 +145,9 @@ where
             return Ok(DocPurgeDisposition::Kept);
         };
         let links = shown.expected.split_links(&current)?;
-        // Whatever comes next, it no longer holds back the folder it was taken out of.
-        if unlinked && let Some(next) = links.shown_first(storage)? {
-            let mut left = run.selection().expected.folders().clone();
-            left.retain(|folder| links.all().all(|linked| linked != folder));
-            repoint_unlinked_doc_primary(storage, local_id, &left, next, now_iso)?;
-            if links.inside.is_empty() {
+        if unlinked {
+            show_where_still_linked(storage, run, local_id, &links, now_iso)?;
+            if links.inside.is_empty() && !links.outside.is_empty() {
                 return Ok(DocPurgeDisposition::Unlinked);
             }
         }
@@ -135,11 +166,7 @@ where
                 document_id,
                 &folder,
                 DocumentLinkSetOp::Unlink.only_if(&|storage: &mut S, requests, head: &Value| {
-                    let shown = run.document_at(storage, requests, local_id)?;
-                    let next = match shown.filter(|shown| !shown.is_taken_out) {
-                        Some(shown) => next_unlink(&shown, head)?,
-                        None => None,
-                    };
+                    let next = next_unlink_at(storage, run, requests, local_id, head)?;
                     Ok(next.as_ref() == Some(&folder))
                 }),
                 now_iso,
@@ -272,10 +299,10 @@ where
     let in_place = if let Some(known) = signed_places.get(&folder) {
         *known
     } else {
-        let place = run.folder_at(storage, client.requests_sent(), &folder)?;
+        let was_sent = run.was_sent_at(storage, client.requests_sent(), &folder)?;
         let holds = shown
             .expected
-            .holds_folder(exec, storage, client, held, &folder, place, now_iso);
+            .holds_folder(exec, storage, client, held, &folder, was_sent, now_iso);
         let known = false_if_out_of_reach(holds)?;
         let _ = signed_places.insert(folder, known);
         known
@@ -403,25 +430,34 @@ where
             folders_left.push(folder.clone());
             continue;
         }
-        let Some(mut shown) = run.folder_at(storage, client.requests_sent(), folder)? else {
+        let Some(was_sent) = run.was_sent_at(storage, client.requests_sent(), folder)? else {
             continue;
         };
-        if shown.is_deletable && !signed_places.contains_key(root_id) {
+        let mut is_deletable = run.is_deletable_at(storage, client.requests_sent(), folder)?;
+        if is_deletable && !signed_places.contains_key(root_id) {
             let expected = &selection.expected;
-            let place = run.folder_at(storage, client.requests_sent(), root_id)?;
-            let known = false_if_out_of_reach(
-                expected.root_is_in_signed_trash(exec, storage, client, held, place, now_iso),
-            )?;
+            let root_was_sent = run.was_sent_at(storage, client.requests_sent(), root_id)?;
+            let known = false_if_out_of_reach(expected.root_is_in_signed_trash(
+                exec,
+                storage,
+                client,
+                held,
+                root_was_sent,
+                now_iso,
+            ))?;
             let _ = signed_places.insert(root_id.clone(), known);
-            let Some(now) = run.folder_at(storage, client.requests_sent(), folder)? else {
+            if run
+                .was_sent_at(storage, client.requests_sent(), folder)?
+                .is_none()
+            {
                 continue;
-            };
-            shown = now;
+            }
+            is_deletable = run.is_deletable_at(storage, client.requests_sent(), folder)?;
         }
         let ancestor = selection.required_ancestor(folder);
-        let deleted = shown.is_deletable
+        let deleted = is_deletable
             && signed_places.get(root_id) != Some(&false)
-            && delete_selected_folder(storage, client, folder, shown.is_sent, ancestor, now_iso)?;
+            && delete_selected_folder(storage, client, folder, was_sent, ancestor, now_iso)?;
         if deleted {
             deleted_container_ids.push(folder.clone());
         } else {

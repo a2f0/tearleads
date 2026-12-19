@@ -363,6 +363,7 @@ function useExplorerPurgeDocument(
         return purgedDocument;
       } catch (error) {
         appData.util.logError("Failed to purge explorer document", error);
+        reportBackgroundError(EXPLORER_LABELS.purgeProgressPartialFailure);
         return null;
       }
     },

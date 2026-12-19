@@ -315,7 +315,7 @@ const DELETED = {
 };
 
 /** What the Explorer does, in order, when Delete Forever ends with `outcome`. */
-async function deleteForever(outcome: typeof DELETED | null) {
+async function deleteForever(outcome: typeof DELETED | Error | null) {
   const steps: string[] = [];
   const step = (name: string) => (detail?: unknown) => {
     steps.push(detail === undefined ? name : `${name}: ${detail}`);
@@ -327,7 +327,10 @@ async function deleteForever(outcome: typeof DELETED | null) {
       bumpDocumentListRevision: step("read the list"),
       moveDocument: async () => null,
       onDocumentLinksChanged: step("links changed"),
-      purgeDocument: async () => outcome,
+      purgeDocument: async () => {
+        if (outcome instanceof Error) throw outcome;
+        return outcome;
+      },
       reportBackgroundError: step("report"),
     }),
   );
@@ -340,6 +343,13 @@ test("a document that Delete Forever kept is reported, and its folder read again
     "report: null",
     "read the list",
     "links changed: viewer-trash",
+    "report: Some items could not be permanently deleted.",
+  ]);
+});
+
+test("a document that Delete Forever could not delete is reported", async () => {
+  expect(await deleteForever(new Error("offline"))).toEqual([
+    "report: null",
     "report: Some items could not be permanently deleted.",
   ]);
 });

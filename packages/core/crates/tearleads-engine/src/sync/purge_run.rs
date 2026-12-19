@@ -27,7 +27,8 @@ pub struct PurgeRun {
     selection: PurgeSelection,
     places: RefCell<BTreeMap<usize, Arc<ExpectedPurgePlacement>>>,
     documents: RefCell<BTreeMap<(usize, String), Option<ShownDocument>>>,
-    folders: RefCell<BTreeMap<(usize, String), Option<ShownFolder>>>,
+    sent: RefCell<BTreeMap<(usize, String), Option<bool>>>,
+    deletable: RefCell<BTreeMap<(usize, String), bool>>,
 }
 
 /// Where this device shows a document of the selection.
@@ -46,14 +47,6 @@ pub(super) struct ShownDocument {
     pub(super) has_several_links: bool,
 }
 
-/// How this device shows a folder of the selection.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ShownFolder {
-    pub(super) is_sent: bool,
-    /// It is still in its place and holds nothing.
-    pub(super) is_deletable: bool,
-}
-
 impl PurgeRun {
     /// Starts a run over everything that is left of `selection`.
     #[must_use]
@@ -62,7 +55,8 @@ impl PurgeRun {
             selection,
             places: RefCell::new(BTreeMap::new()),
             documents: RefCell::new(BTreeMap::new()),
-            folders: RefCell::new(BTreeMap::new()),
+            sent: RefCell::new(BTreeMap::new()),
+            deletable: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -115,27 +109,39 @@ impl PurgeRun {
         Ok(shown)
     }
 
-    /// How this device showed a folder when `requests` requests were sent, or
+    /// Whether a folder had been sent when `requests` requests were sent, or
     /// `None` if its row was gone.
-    pub(super) fn folder_at<S: StoragePort + ?Sized>(
+    pub(super) fn was_sent_at<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
         requests: usize,
         folder: &str,
-    ) -> Result<Option<ShownFolder>, SyncError> {
+    ) -> Result<Option<bool>, SyncError> {
         let key = (requests, folder.to_owned());
-        if let Some(known) = self.folders.borrow().get(&key) {
+        if let Some(known) = self.sent.borrow().get(&key) {
             return Ok(*known);
         }
-        let shown = match get_container(storage, folder)? {
-            Some(container) => Some(ShownFolder {
-                is_sent: container.server_created_at.is_some(),
-                is_deletable: self.place_at(storage, requests)?.folders().contains(folder)
-                    && local_container_content(storage, folder)?.is_none(),
-            }),
-            None => None,
-        };
-        let _ = self.folders.borrow_mut().insert(key, shown);
+        let shown = get_container(storage, folder)?.map(|row| row.server_created_at.is_some());
+        let _ = self.sent.borrow_mut().insert(key, shown);
+        Ok(shown)
+    }
+
+    /// Whether a folder was in its place and held nothing when `requests` requests
+    /// were sent. To be asked only once the folders in it had their turn: deleting
+    /// one that was never sent takes no request.
+    pub(super) fn is_deletable_at<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        requests: usize,
+        folder: &str,
+    ) -> Result<bool, SyncError> {
+        let key = (requests, folder.to_owned());
+        if let Some(known) = self.deletable.borrow().get(&key) {
+            return Ok(*known);
+        }
+        let shown = self.place_at(storage, requests)?.folders().contains(folder)
+            && local_container_content(storage, folder)?.is_none();
+        let _ = self.deletable.borrow_mut().insert(key, shown);
         Ok(shown)
     }
 

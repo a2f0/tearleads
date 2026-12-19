@@ -20,7 +20,7 @@ use crate::tests_mutations::ROOT_ID;
 use crate::tests_remote_purge::{CHILD, Meanwhile, PARENT, PurgeMock, TRASH, drive_purge_tape};
 use crate::tests_remote_purge_fixtures::TrashPurgeProjections;
 use crate::tests_remote_purge_placement::{
-    HOME, SIGNED_TRASH, engine_with_trash_tree, failing, forbidden, not_found, serving,
+    HOME, SIGNED_TRASH, engine_with_trash_tree, failing, forbidden, not_found, run_purge, serving,
     shown_folder, signed_with,
 };
 
@@ -94,6 +94,16 @@ impl LargeTrash {
     ) -> (Value, Vec<String>) {
         let (result, ops) = self.result_with(continuation, forbidden, meanwhile);
         assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+        (result["data"].clone(), ops)
+    }
+
+    /// Deletes `folder` and what is in it, which this device shows outside the Trash.
+    pub(crate) fn purge_folder(&mut self, folder: &str) -> (Value, Vec<String>) {
+        let mock = serving(&self.projs, &self.proof);
+        let input = json!({ "containerId": folder });
+        let (host, state) = (&self.host, &mut self.state);
+        let (result, ops) = run_purge(host, state, "purgeContainer", &input, &mock);
+        assert_eq!(result["ok"], true, "purgeContainer failed: {result}");
         (result["data"].clone(), ops)
     }
 
