@@ -6,7 +6,8 @@
 use std::cell::Cell;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::HttpRequest;
+use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -22,10 +23,10 @@ use crate::sync_container_stale_projection_helpers::{
     assert_refused, folder_in, opened_with, rekeyed,
 };
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
+    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
 };
 use crate::sync_transport_tests::json_resp;
-use crate::test_support::TestRng;
+use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 use super::SyncError;
 use super::mutations::{
@@ -39,6 +40,7 @@ use super::step_recipient_refresh_fixtures::{
     AFTER, BEFORE, CLOCK, Repaired, Team, cited_version, cites_an_older_group, policy_answer,
     remove, repair, repair_while, stop,
 };
+use super::verified_read::{VerifiedReadProgress, VerifiedReadStep};
 
 /// Whether Bob can open the group key that `commit` signs.
 fn bob_gets_the_key_of(commit: &Value, bob: &UserActor) -> bool {
@@ -168,10 +170,17 @@ fn a_group_is_read_again_a_few_times_at_most() {
     );
 }
 
-/// While the lane reads the group, another one reads the folder. Someone may have
-/// been removed from it, so the new key is for the folder as it is now.
+/// While the lane reads the group, or the folder below, another one reads the
+/// folder. Someone may have been removed from it, so the new key is for the folder
+/// as it is now.
 #[test]
-fn a_folder_that_changed_while_its_group_was_read_is_read_again() {
+fn a_folder_that_changed_before_its_rekey_was_sent_is_read_again() {
+    for below_asked in [false, true] {
+        rekey_of_a_folder_that_changes(below_asked);
+    }
+}
+
+fn rekey_of_a_folder_that_changes(below_asked: bool) {
     let mut team = Team::new();
     let older = team.folder_shared_with(BEFORE, "ctr-team").needs_key;
     let group = ContainerShareRecipient::Group {
@@ -180,7 +189,10 @@ fn a_folder_that_changed_while_its_group_was_read_is_read_again() {
     };
     let rng = &mut SplitMixRng(8);
     let (newer, _) = share_container_to(rng, &older, &team.alice, &group, SIGNED_AT);
-    team.read_history_on_the_page();
+    let below = folder_in(&mut SplitMixRng(9), &older, "ctr-below", &team.alice);
+    if !below_asked {
+        team.read_history_on_the_page();
+    }
 
     let groups = &team.served[AFTER];
     let changed = Cell::new(false);
@@ -188,7 +200,13 @@ fn a_folder_that_changed_while_its_group_was_read_is_read_again() {
         if changed.get() && request.url.ends_with("/query") {
             return Some(encode_container_query_response(&[&newer]));
         }
-        policy_answer(groups, request).inspect(|_| changed.set(true))
+        let read = policy_answer(groups, request);
+        read.or_else(|| asks_below(request).then(|| encode_container_query_response(&[&below])))
+            .inspect(|_| changed.set(true))
+    };
+    let answer = |body: &Value| match below_asked && !changed.get() {
+        true => needs_a_key_below(body),
+        false => stop(body),
     };
     let signers = team.lane.signer_public_keys().clone();
     let meanwhile = |storage: &mut NativeSqliteConnection| {
@@ -198,15 +216,35 @@ fn a_folder_that_changed_while_its_group_was_read_is_read_again() {
         }
     };
     let storage = &mut team.here.storage;
-    let repaired = repair_while(&mut team.lane, storage, &older, reads, stop, meanwhile);
-    let [write] = repaired.writes.as_slice() else {
-        panic!("{} writes: {:?}", repaired.writes.len(), repaired.result);
-    };
+    let repaired = repair_while(&mut team.lane, storage, &older, reads, answer, meanwhile);
+    let writes = repaired.writes.as_slice();
+    let counts = (writes.len(), usize::from(below_asked) + 1);
+    assert_eq!(counts.0, counts.1, "{:?}", repaired.result);
+    let write = writes.last().unwrap();
     let follows = &write.body.as_ref().unwrap()["event"]["previousManifestHash"];
     let [.., leaf] = newer["path"].as_array().unwrap().as_slice() else {
         panic!("the folder has a path");
     };
     assert_eq!(follows, &leaf["manifestHash"]);
+}
+
+fn asks_below(request: &HttpRequest) -> bool {
+    let body = String::from_utf8_lossy(&request.body);
+    request.url.ends_with("/query") && body.contains(r#"["ctr-below"]"#)
+}
+
+/// The server wants a new key of the folder below in the same request.
+fn needs_a_key_below(body: &Value) -> HttpResponse {
+    match body["containerRekeys"].as_array() {
+        Some(carried) if !carried.is_empty() => stop(body),
+        _ => json_resp(
+            409,
+            &json!({
+                "error": "descendants", "code": "container_descendant_rekeys_required",
+                "requiredContainerIds": ["ctr-below"],
+            }),
+        ),
+    }
 }
 
 /// The server asks for a new key of the folder below as well, which is the one
@@ -230,26 +268,17 @@ fn a_carried_rekey_reads_the_group_of_the_folder_below() {
 
     let groups = &team.served[AFTER];
     let reads = |request: &HttpRequest| {
-        let below_asked = String::from_utf8_lossy(&request.body).contains(r#"["ctr-below"]"#);
-        if below_asked && request.url.ends_with("/query") {
+        if asks_below(request) {
             return Some(encode_container_query_response(&[&below]));
         }
         policy_answer(groups, request)
-    };
-    let needs_below = json!({
-        "error": "descendants", "code": "container_descendant_rekeys_required",
-        "requiredContainerIds": ["ctr-below"],
-    });
-    let answer = |body: &Value| match body["containerRekeys"].as_array() {
-        Some(carried) if !carried.is_empty() => stop(body),
-        _ => json_resp(409, &needs_below),
     };
     let repaired = repair(
         &mut team.lane,
         &mut team.here.storage,
         &above,
         reads,
-        answer,
+        needs_a_key_below,
     );
     let counts = (repaired.group_reads(), repaired.writes.len());
     assert_eq!(counts, (1, 2), "{:?}", repaired.result);
@@ -260,6 +289,59 @@ fn a_carried_rekey_reads_the_group_of_the_folder_below() {
     assert_eq!(opened_with(&repaired.writes, &[key]), 0);
     let carried = &repaired.writes[1].body.as_ref().unwrap()["containerRekeys"][0];
     assert_eq!(cited_version(carried), Some(4), "{carried}");
+}
+
+/// The group may open the folder above. The lane hears that Bob was removed from
+/// it while the server is asked for the folder below. If the group may open that
+/// one too, it is read for it, and no request in between is needed.
+#[test]
+fn a_rekey_is_planned_again_once_the_folders_below_are_read() {
+    for (group_below, cited) in [(false, vec![3, 4, 4]), (true, vec![3, 4])] {
+        let (team, writes) = rekey_while_a_member_is_removed(group_below);
+        assert_eq!(team.opened_by_bob(&writes[1..]), 0);
+        assert_eq!(Repaired::new(writes, Ok(())).cited(), cited);
+    }
+}
+
+fn rekey_while_a_member_is_removed(group_below: bool) -> (Team, Vec<RecordedRequest>) {
+    let mut team = Team::new();
+    let above = team.folder_shared_with(BEFORE, "ctr-team").needs_key;
+    let mut below = folder_in(&mut SplitMixRng(9), &above, "ctr-below", &team.alice);
+    if group_below {
+        let group = ContainerShareRecipient::Group {
+            policy: &team.states[BEFORE],
+            access_level: "read",
+        };
+        let rng = &mut SplitMixRng(8);
+        (below, _) = share_container_to(rng, &below, &team.alice, &group, SIGNED_AT);
+    }
+
+    let groups = &team.served[AFTER];
+    let asked = Cell::new(false);
+    let reads = |request: &HttpRequest| {
+        if asks_below(request) {
+            asked.set(true);
+            return Some(encode_container_query_response(&[&below]));
+        }
+        policy_answer(groups, request)
+    };
+    let meanwhile = |storage: &mut NativeSqliteConnection| {
+        if asked.get() {
+            let newer = &team.states[AFTER].state_hash;
+            advance_principal_policy_checkpoint(storage, "group", TEAM, ORG, 4, newer, SIGNED_AT)
+                .unwrap();
+        }
+    };
+    let storage = &mut team.here.storage;
+    let repaired = repair_while(
+        &mut team.lane,
+        storage,
+        &above,
+        reads,
+        needs_a_key_below,
+        meanwhile,
+    );
+    (team, repaired.writes)
 }
 
 /// The caller names the group it shares with by the state that it has.
@@ -326,4 +408,44 @@ fn a_directory_may_not_name_a_group_older_than_the_one_verified() {
     // The lane may have read the group while the directory was on its way.
     let (asked, overtaken) = team.read_directory_on_the_page(&[BEFORE, AFTER]);
     assert_eq!((asked, overtaken.is_ok()), (2, true), "{overtaken:?}");
+}
+
+/// Other operations move the checkpoint of the organization twice, and then that
+/// of the group. The server did nothing wrong, so it is asked once more.
+#[test]
+fn a_directory_read_that_was_overtaken_twice_still_asks_again_for_a_group() {
+    let team = Team::new();
+    let dir = TempTestDir::new("recipient-restless");
+    let mut db = open_chacha_db(&dir, "db", 0x18);
+    let older = &team.directories[BEFORE];
+    let organization = |version: usize| {
+        let state = &older["previousStates"][version - 1]["state"]["stateHash"];
+        ("organization", ORG, version, state.as_str().unwrap())
+    };
+    let group = ("group", TEAM, 4, team.states[AFTER].state_hash.as_str());
+    let mut read = team.page_read("organization", ORG);
+    let mut step = |storage: &mut NativeSqliteConnection, answer: Option<&Value>| {
+        read.step(
+            storage,
+            "https://api.test",
+            SIGNED_AT,
+            answer.cloned().map(Ok),
+        )
+    };
+    assert!(step(&mut db, None).is_ok());
+    for (kind, id, version, hash) in [organization(1), organization(2), group] {
+        let version = i64::try_from(version).unwrap();
+        advance_principal_policy_checkpoint(&mut db, kind, id, ORG, version, hash, SIGNED_AT)
+            .unwrap();
+        let again = step(&mut db, Some(older));
+        assert!(
+            matches!(again, Ok(VerifiedReadProgress::Get(_))),
+            "{kind} {version}: {again:?}"
+        );
+    }
+    let done = step(&mut db, Some(&team.directories[AFTER]));
+    assert!(
+        matches!(done, Ok(VerifiedReadProgress::Done(_))),
+        "{done:?}"
+    );
 }

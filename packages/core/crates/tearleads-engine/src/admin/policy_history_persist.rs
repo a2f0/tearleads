@@ -20,7 +20,8 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use super::policy_history::{VerifiedPrincipalHistorySummary, principal_history_scope_id};
 use super::policy_history_bundle::verify_and_build_current_bundle;
 use super::policy_history_walk::{HistoryWalkState, parse_head_from_state};
-use super::policy_types::PrincipalHeadRef;
+use super::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 
 const DEFAULT_IDENTITY_BUNDLE_FORMAT: i64 = 1;
@@ -364,4 +365,33 @@ pub(super) fn assert_no_checkpoint_rollback(
         }
     }
     Ok(())
+}
+
+/// Whether the directory that `organization` signs names a group by a state older
+/// than its checkpoint. Both change in one commit, so the server has a newer
+/// directory then.
+pub(super) fn names_outdated_group<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization: &VerifiedPrincipalHistorySummary,
+) -> Result<bool, SyncError> {
+    let Some(directory) = organization
+        .current_bundle
+        .as_ref()
+        .and_then(|bundle| bundle.pointer("/currentPayload/ciphertext"))
+        .and_then(Value::as_str)
+        .and_then(|payload| parse_organization_authority_descriptor(payload).ok())
+    else {
+        return Ok(false);
+    };
+    let checkpoints = RecipientCheckpoints::load(storage)?;
+    Ok(directory.group_heads.iter().any(|group| {
+        checkpoints
+            .check_principal(
+                "group",
+                &group.principal_id,
+                group.version,
+                &group.state_hash,
+            )
+            .is_err()
+    }))
 }

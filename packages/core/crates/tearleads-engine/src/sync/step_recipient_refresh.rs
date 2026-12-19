@@ -53,6 +53,17 @@ impl OutdatedRecipients {
         self.users.is_empty() && self.groups.is_empty()
     }
 
+    /// Whom to read before the folder of `projection` gets a new key.
+    pub(super) fn of_folder<P: StepPorts>(
+        deps: &mut StepRuntimeDeps<'_, P>,
+        projection: &Value,
+    ) -> Result<Self, SyncError> {
+        let checkpoints = RecipientCheckpoints::load(deps.storage)?;
+        let mut outdated = Self::default();
+        outdated.add_direct_grants(projection, deps.exec, &checkpoints);
+        Ok(outdated)
+    }
+
     /// Adds whoever the container of `projection` is shared with directly and the
     /// executor holds no state of, or an older one than it has verified.
     pub(super) fn add_direct_grants(

@@ -12,10 +12,8 @@ use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use crate::admin::group_commit::GroupCommitChange;
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_history::{
-    PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary,
-    fetch_and_verify_principal_policy_history,
+    PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, VerifiedPrincipalHistorySummary,
 };
 use crate::admin::policy_snapshot::{
     group_policy_ref, load_cached_group_policy, opened_group_keys,
@@ -42,6 +40,7 @@ use super::projections_wire::HeldProjectionCitations;
 use super::step_http::run_step_machine_blocking;
 use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_stale_tests::lane_of;
+use super::verified_read::run_verified_read;
 
 pub(super) const CLOCK: FixedClock = FixedClock(2_000);
 /// Indexes into the states of the group: with Bob, and after his removal.
@@ -73,7 +72,7 @@ pub(super) struct Team {
     pub(super) states: [GroupPrincipalPolicyRef; 2],
     pub(super) served: [StringMap<Value>; 2],
     /// The directory of the organization, which names each state.
-    directories: [Value; 2],
+    pub(super) directories: [Value; 2],
     /// The secret key of the group while Bob was in it.
     pub(super) bobs_group_key: Zeroizing<Vec<u8>>,
     /// The lane of this device, which has read the group with Bob in it.
@@ -185,30 +184,39 @@ impl Team {
         principal_id: &str,
         answer: impl FnMut(&HttpRequest) -> HttpResponse,
     ) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
-        let admins = self.served[AFTER].get(ADMINS).unwrap();
-        let admins = build_external_authority_json(admins, ADMINS).unwrap();
         let mut http = DynamicMockHttp::new(answer);
-        let author = &self.alice.author;
-        fetch_and_verify_principal_policy_history(
+        run_verified_read(
+            &mut self.page_read(principal_type, principal_id),
             &mut self.here.storage,
-            &mut AdminHttpClient::from_sync_client(authed_mock_client(&mut http, &CLOCK)),
-            &PrincipalHistoryFetchRequest {
-                organization_id: ORG,
-                principal_type,
-                principal_id,
+            &mut authed_mock_client(&mut http, &CLOCK),
+            SIGNED_AT,
+        )
+    }
+
+    pub(super) fn page_read(
+        &self,
+        principal_type: &str,
+        principal_id: &str,
+    ) -> PolicyHistoryReadStep {
+        let admins = self.served[AFTER].get(ADMINS).unwrap();
+        let author = &self.alice.author;
+        PolicyHistoryReadStep::new(PolicyHistoryRead {
+            organization_id: ORG.to_owned(),
+            principal_type: principal_type.to_owned(),
+            principal_id: principal_id.to_owned(),
+            source: PolicyHistorySource::Principal {
                 pinned_state_hash: None,
-                signers: &[PrincipalPolicySignerKey {
-                    user_id: ALICE.to_owned(),
-                    signing_key_fingerprint: author.signer_key_fingerprint(),
-                    signing_public_key: author.signer_public_key.clone(),
-                }],
-                external_authority: Some(&admins),
-                expected_references: &[],
-                now_iso: SIGNED_AT,
-                now_epoch_ms: 2_000,
                 stage_id: None,
             },
-        )
+            signers: vec![PrincipalPolicySignerKey {
+                user_id: ALICE.to_owned(),
+                signing_key_fingerprint: author.signer_key_fingerprint(),
+                signing_public_key: author.signer_public_key.clone(),
+            }],
+            external_authority: Some(build_external_authority_json(admins, ADMINS).unwrap()),
+            expected_references: Vec::new(),
+            now_epoch_ms: 2_000,
+        })
     }
 
     /// How many container keys in `writes` open with the group key that Bob has.

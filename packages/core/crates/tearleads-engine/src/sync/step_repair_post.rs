@@ -115,14 +115,14 @@ impl RepairDocumentAncestorsStep {
                 target,
                 stale_level_id,
                 inaccessible_policy,
-                &stale_proj,
+                stale_proj,
             ),
             Err(err) if self.rollback.excuses(&err) => self.plan_and_start_rekey(
                 deps,
                 target,
                 stale_level_id,
                 inaccessible_policy,
-                &stale_proj,
+                stale_proj,
             ),
             Err(err) => Err(err),
         }

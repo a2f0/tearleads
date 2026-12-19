@@ -22,6 +22,7 @@ use super::projections_wire::{
 };
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::step_projection::FetchVerifiedProjectionStep;
+use super::step_projection_checkpoints::container_projection_is_current;
 use super::step_recipient_refresh::OutdatedRecipients;
 use super::step_repair::{RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
 use super::{SyncError, validate_path_segment};
@@ -278,10 +279,27 @@ impl RepairDocumentAncestorsStep {
     pub(super) fn submit_carried_rekey<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        ctx: Box<RekeyContext>,
+        mut ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
         served_by_id: &BTreeMap<String, Value>,
     ) -> Result<Option<HttpRequest>, SyncError> {
+        // The server was asked for the folders below since the rekey was planned.
+        if !container_projection_is_current(deps.storage, &ctx.stale_proj)?
+            || !OutdatedRecipients::of_folder(deps, &ctx.stale_proj)?.is_empty()
+        {
+            self.read_target_again(ctx.target, &ctx.stale_level_id);
+            return Ok(None);
+        }
+        let Some((_, plan, _)) = build_primary_rekey_request(
+            deps,
+            &ctx.stale_proj,
+            ctx.stale_level_id.clone(),
+            ctx.inaccessible_policy,
+        )?
+        else {
+            return Ok(None);
+        };
+        *ctx.primary_plan = plan;
         let planned = build_carried_rekey_request(
             deps,
             &ctx.endpoint,

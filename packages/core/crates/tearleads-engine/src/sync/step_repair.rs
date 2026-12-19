@@ -15,7 +15,6 @@ use super::mutations::ancestor_repair::{
     first_stale_kek_level_id, is_fetch_inaccessible_error,
 };
 use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
-use super::recipient_checkpoints::RecipientCheckpoints;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::container_projection_is_current;
@@ -34,6 +33,8 @@ pub(super) struct RekeyContext {
     pub(super) target: Box<TargetRepairState>,
     pub(super) stale_level_id: String,
     pub(super) inaccessible_policy: InaccessiblePolicy,
+    /// The folder that the rekey was planned from.
+    pub(super) stale_proj: Value,
     pub(super) endpoint: String,
     pub(super) primary_plan: Box<ContainerRotationPlan>,
 }
@@ -324,7 +325,7 @@ impl RepairDocumentAncestorsStep {
                 target,
                 stale_level_id,
                 inaccessible_policy,
-                &stale_proj,
+                stale_proj,
             ),
             Err(err) if is_fetch_inaccessible_error(&err) => match inaccessible_policy {
                 InaccessiblePolicy::ServerDecides => Ok(None),
@@ -363,7 +364,7 @@ impl RepairDocumentAncestorsStep {
             };
         if stale_level_id == target.container_id {
             let stale_proj = target.projection.clone();
-            return self.plan_and_start_rekey(deps, target, stale_level_id, policy, &stale_proj);
+            return self.plan_and_start_rekey(deps, target, stale_level_id, policy, stale_proj);
         }
         self.phase = RepairPhase::FetchStaleLevelContainer {
             target,
@@ -388,18 +389,16 @@ impl RepairDocumentAncestorsStep {
         target: Box<TargetRepairState>,
         stale_level_id: String,
         inaccessible_policy: InaccessiblePolicy,
-        stale_proj: &Value,
+        stale_proj: Value,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let mut outdated = OutdatedRecipients::default();
-        let checkpoints = RecipientCheckpoints::load(deps.storage)?;
-        outdated.add_direct_grants(stale_proj, deps.exec, &checkpoints);
+        let outdated = OutdatedRecipients::of_folder(deps, &stale_proj)?;
         if !outdated.is_empty() {
             self.rollback.query_sent();
             self.phase = RepairPhase::RefreshRecipients {
                 target,
                 stale_level_id,
                 inaccessible_policy,
-                stale_proj: stale_proj.clone(),
+                stale_proj,
                 refresh: RecipientRefreshStep::new(outdated, &self.warmed_target_users),
             };
             return Ok(None);
@@ -416,25 +415,19 @@ impl RepairDocumentAncestorsStep {
     pub(super) fn submit_primary_rekey<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        mut target: Box<TargetRepairState>,
+        target: Box<TargetRepairState>,
         stale_level_id: String,
         inaccessible_policy: InaccessiblePolicy,
-        stale_proj: &Value,
+        stale_proj: Value,
     ) -> Result<Option<HttpRequest>, SyncError> {
         // Its recipients may have been read meanwhile, and one of them removed.
-        if !container_projection_is_current(deps.storage, stale_proj)? {
-            let _ = target.repaired_set.remove(&stale_level_id);
-            self.phase = RepairPhase::RefreshTarget {
-                sub: Box::new(FetchVerifiedProjectionStep::container(
-                    target.container_id.clone(),
-                )),
-                target,
-            };
+        if !container_projection_is_current(deps.storage, &stale_proj)? {
+            self.read_target_again(target, &stale_level_id);
             return Ok(None);
         }
         let Some((endpoint, plan, req)) = build_primary_rekey_request(
             deps,
-            stale_proj,
+            &stale_proj,
             stale_level_id.clone(),
             inaccessible_policy,
         )?
@@ -445,9 +438,25 @@ impl RepairDocumentAncestorsStep {
             target,
             stale_level_id,
             inaccessible_policy,
+            stale_proj,
             endpoint,
             primary_plan: Box::new(plan),
         }));
         Ok(Some(req))
+    }
+
+    /// Starts over with a folder, as the copy of `stale_level_id` is outdated.
+    pub(super) fn read_target_again(
+        &mut self,
+        mut target: Box<TargetRepairState>,
+        stale_level_id: &str,
+    ) {
+        let _ = target.repaired_set.remove(stale_level_id);
+        self.phase = RepairPhase::RefreshTarget {
+            sub: Box::new(FetchVerifiedProjectionStep::container(
+                target.container_id.clone(),
+            )),
+            target,
+        };
     }
 }

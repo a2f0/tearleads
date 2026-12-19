@@ -13,7 +13,9 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
-use super::policy_history_persist::{FinalizeHistoryContext, finalize_verified_history};
+use super::policy_history_persist::{
+    FinalizeHistoryContext, finalize_verified_history, names_outdated_group,
+};
 use super::policy_history_signers::{
     add_device_signers, missing_device_signers, pinned_chain_target,
 };
@@ -21,11 +23,10 @@ use super::policy_history_walk::{
     HistoryWalkState, VerifiedPageSlice, WalkPageContext, checkpoint_to_json, extract_state_hash,
     parse_policy_page, validate_principal_kind, walk_and_verify_page,
 };
-use super::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
+use super::policy_types::PrincipalHeadRef;
 use super::wire::push_query_param;
 use crate::sync::device_chain_step::DeviceChainSyncStep;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::verified_read::{
     MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, take_read_response,
 };
@@ -102,7 +103,15 @@ enum Phase {
 pub struct PolicyHistoryReadStep {
     read: PolicyHistoryRead,
     phase: Phase,
-    restarts: u8,
+    restarts: Restarts,
+}
+
+/// How often a read started over, by what another operation did meanwhile. Each
+/// has its own bound, as only the second one may end in a refusal of the server.
+#[derive(Debug, Clone, Copy, Default)]
+struct Restarts {
+    checkpoint_moved: u8,
+    group_read: u8,
 }
 
 impl std::fmt::Debug for PolicyHistoryReadStep {
@@ -123,7 +132,10 @@ impl PolicyHistoryReadStep {
         Self {
             read,
             phase: Phase::Start,
-            restarts: 0,
+            restarts: Restarts {
+                checkpoint_moved: 0,
+                group_read: 0,
+            },
         }
     }
 
@@ -363,7 +375,8 @@ impl PolicyHistoryReadStep {
         if self.load_checkpoint(storage)? != walk.checkpoint {
             // The walk proved descent from the checkpoint it started with, which
             // says nothing about one that another operation set since.
-            return self.restart(storage).unwrap_or_else(|| {
+            let again = self.restart(storage, |count| &mut count.checkpoint_moved);
+            return again.unwrap_or_else(|| {
                 Err(SyncError::protocol(
                     "principal policy kept changing while its history was read",
                 ))
@@ -401,7 +414,8 @@ impl PolicyHistoryReadStep {
             && names_outdated_group(storage, &verified)?
         {
             // Another operation may have read the group while this one waited.
-            return self.restart(storage).unwrap_or_else(|| {
+            let again = self.restart(storage, |count| &mut count.group_read);
+            return again.unwrap_or_else(|| {
                 Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::Rollback,
                     "the organization directory names an older group policy than this device has verified",
@@ -415,42 +429,15 @@ impl PolicyHistoryReadStep {
     fn restart<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
+        restarts: impl FnOnce(&mut Restarts) -> &mut u8,
     ) -> Option<Result<Progress, SyncError>> {
-        if self.restarts >= MAX_VERIFIED_READ_RESTARTS {
+        let restarts = restarts(&mut self.restarts);
+        if *restarts >= MAX_VERIFIED_READ_RESTARTS {
             return None;
         }
-        self.restarts += 1;
+        *restarts += 1;
         Some(self.start(storage))
     }
-}
-
-/// Whether the directory that `organization` signs names a group by a state older
-/// than its checkpoint. Both change in one commit, so the server has a newer
-/// directory then.
-fn names_outdated_group<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization: &VerifiedPrincipalHistorySummary,
-) -> Result<bool, SyncError> {
-    let Some(directory) = organization
-        .current_bundle
-        .as_ref()
-        .and_then(|bundle| bundle.pointer("/currentPayload/ciphertext"))
-        .and_then(Value::as_str)
-        .and_then(|payload| parse_organization_authority_descriptor(payload).ok())
-    else {
-        return Ok(false);
-    };
-    let checkpoints = RecipientCheckpoints::load(storage)?;
-    Ok(directory.group_heads.iter().any(|group| {
-        checkpoints
-            .check_principal(
-                "group",
-                &group.principal_id,
-                group.version,
-                &group.state_hash,
-            )
-            .is_err()
-    }))
 }
 
 impl VerifiedReadStep for PolicyHistoryReadStep {
