@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{PortError, StoragePort};
+use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -42,7 +43,7 @@ pub(crate) struct Server {
     pub(crate) answers: usize,
 }
 
-fn create() -> GroupCommitChange {
+pub(crate) fn create() -> GroupCommitChange {
     GroupCommitChange::Create {
         payload_ciphertext: "team-payload".to_owned(),
     }
@@ -73,10 +74,23 @@ impl World {
     }
 
     pub(crate) fn commit(&mut self, step: &str, change: &GroupCommitChange) {
-        let commit = self.org.author(step, TEAM, change).unwrap();
+        self.commit_to(TEAM, step, change);
+    }
+
+    pub(crate) fn commit_to(&mut self, group_id: &str, step: &str, change: &GroupCommitChange) {
+        let commit = self.org.author(step, group_id, change).unwrap();
         self.directories
             .push(directory_of(&request_of(&commit)["organizationPolicy"]));
         self.org.apply(&commit);
+    }
+
+    /// Team's grant changes, after Bob became an admin if `promoted`.
+    pub(crate) fn move_on(&mut self, promoted: bool) {
+        if promoted {
+            let bob = self.org.bob.addition();
+            self.commit_to(ADMINS, "promote", &bob);
+        }
+        self.commit("regrant", &grant("write"));
     }
 
     pub(crate) fn server(&mut self) -> Server {
@@ -176,6 +190,22 @@ impl Server {
         state["stateHash"].as_str().unwrap().to_owned()
     }
 
+    /// Moves `device`'s checkpoint to the newest head of a group, as sync does,
+    /// without its history.
+    pub(crate) fn sync_checkpoint<S: StoragePort>(&self, device: &mut S, group_id: &str) {
+        let state = &self.histories[group_id].last().unwrap()["state"];
+        let _ = advance_principal_policy_checkpoint(
+            device,
+            "group",
+            group_id,
+            ORG,
+            state["version"].as_i64().unwrap(),
+            state["stateHash"].as_str().unwrap(),
+            SIGNED_AT,
+        )
+        .unwrap();
+    }
+
     /// The history of the principal that has `state_hash`, up to it.
     fn history_up_to(&self, state_hash: &str) -> Value {
         let (entries, end) = self
@@ -214,7 +244,7 @@ impl Server {
             }
             payloads.push(json!({
                 "reference": head_of(&organization[version - 1]["state"]),
-                "payload": { "ciphertext": ciphertext, "createdAt": SIGNED_AT },
+                "payload": { "ciphertext": ciphertext },
             }));
         }
         let head = organization

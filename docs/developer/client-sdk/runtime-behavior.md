@@ -110,7 +110,10 @@ trailing refresh.
 newest first, each with its signer and what it changed. The Rust engine reads and
 verifies them
 ([`policy_history_page_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs))
-at the organization state hash of the local read model. The signed directory of
+at the organization state hash of the local read model. Sync may already have
+verified a newer head than that one: the history is then read up to the local
+[checkpoint](../../glossary/sync.md#checkpoint), and must still contain the head
+the read model names. The signed directory of
 each version comes from `GET /organizations/:organizationId/policy-history` and
 must be the one that version signed. The group versions it names come from the
 verified histories this device holds, and otherwise from the server, with

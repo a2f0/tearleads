@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import type {
+  OrganizationGroupPolicyHistory,
+  OrganizationPolicyGroupChange,
+} from "@tearleads/client-sdk";
 import { createEngineOrgManagerActions } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineOrgReadModelResult } from "@tearleads/core/engine-wasm";
 import {
@@ -49,14 +53,16 @@ const READ_MODEL: EngineOrgReadModelResult = {
   state: makeOrgReadModelStateFixture(),
 };
 
-const JOINED = {
+type GroupEntry = OrganizationGroupPolicyHistory["entries"][number];
+
+const JOINED: GroupEntry["changes"][number] = {
   changeType: "added",
   nextRole: "admin",
   previousRole: null,
   userId: "user-1",
-} as const;
+};
 
-const ENTRY = {
+const ENTRY: GroupEntry = {
   changes: [JOINED],
   createdAt: "2026-01-01T00:00:01Z",
   keyEpoch: 1,
@@ -66,9 +72,9 @@ const ENTRY = {
   signerUserKeyFingerprint: "sig-fp-1",
   stateHash: "state-1",
   version: 1,
-} as const;
+};
 
-const GROUP_CREATED = {
+const GROUP_CREATED: OrganizationPolicyGroupChange = {
   changes: [JOINED],
   changeType: "created",
   grantChanges: [
@@ -79,7 +85,7 @@ const GROUP_CREATED = {
   previousKeyEpoch: null,
   previousVersion: null,
   version: 1,
-} as const;
+};
 
 /** Runs `use` with the history pages that `answer` gives. */
 async function withHistory(
@@ -154,7 +160,7 @@ test("a group's history is read with the Admins that vouch for it", () =>
     () => ({ entries: [ENTRY], nextBeforeVersion: null }),
     async (actions, asked) => {
       const team = await actions.loadGroupPresentationDetails("grp-team");
-      expect(team.members).toHaveLength(1);
+      expect(team.members?.members).toHaveLength(1);
       expect(team.policyHistory).toEqual({
         entries: [ENTRY],
         groupId: "grp-team",
@@ -187,7 +193,7 @@ test("a history the server did not answer for leaves the members on screen", () 
     async (actions) => {
       expect(await actions.loadPolicyHistory()).toBeNull();
       const team = await actions.loadGroupPresentationDetails("grp-team");
-      expect(team.members).toHaveLength(1);
+      expect(team.members?.members).toHaveLength(1);
       expect(team.policyHistory).toBeNull();
     },
   ));

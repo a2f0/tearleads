@@ -40,8 +40,6 @@ pub struct OrganizationDirectoryPayloadEvidence {
     /// Local SHA-256 hex digest of `ciphertext` (`principal_state_payload_ciphertext_hash`),
     /// not yet compared against a signed history state.
     pub ciphertext_hash: String,
-    /// Server-recorded timestamp for this payload.
-    pub created_at: String,
     /// Structurally parsed v2 organization authority descriptor (unverified until bound).
     pub descriptor: OrganizationAuthorityDescriptor,
 }
@@ -56,8 +54,6 @@ pub struct VerifiedOrganizationDirectoryPayload {
     pub ciphertext: String,
     /// Verified SHA-256 hex digest matching `state.payloadCiphertextHash`.
     pub ciphertext_hash: String,
-    /// Server-recorded timestamp for this payload.
-    pub created_at: String,
     /// Decoded v2 organization authority descriptor bound to the signed state.
     pub descriptor: OrganizationAuthorityDescriptor,
 }
@@ -230,7 +226,6 @@ pub(super) fn bind_organization_directory_payload(
         reference: payload.reference.clone(),
         ciphertext: payload.ciphertext.clone(),
         ciphertext_hash: actual_hash,
-        created_at: payload.created_at.clone(),
         descriptor,
     })
 }
@@ -400,7 +395,6 @@ fn parse_organization_payload_evidence(
         .ok_or_else(|| SyncError::protocol("organizationPayload missing payload"))?;
     let payload_obj = req_obj(payload_val, "org_policy_history.payload")?;
     let ciphertext = req_non_empty_str(payload_obj, "ciphertext", "payload")?;
-    let created_at = req_non_empty_str(payload_obj, "createdAt", "payload")?;
     let ciphertext_hash = hex_lower(&principal_state_payload_ciphertext_hash(&ciphertext));
     let descriptor = parse_organization_authority_descriptor(&ciphertext)?;
     if descriptor.organization_id != expected_org_id {
@@ -412,7 +406,6 @@ fn parse_organization_payload_evidence(
         reference,
         ciphertext,
         ciphertext_hash,
-        created_at,
         descriptor,
     })
 }

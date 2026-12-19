@@ -190,7 +190,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     }
   });
 
-  test("all 22 RemoteOrgWorkflow operations + finalize/leave emit expected outcomes", () => {
+  test("all 23 RemoteOrgWorkflow operations + finalize/leave emit expected outcomes", () => {
     const host = openAuthedRemoteHost();
     try {
       const cases: ReadonlyArray<
@@ -453,7 +453,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           },
         ],
       ];
-      expect(cases).toHaveLength(25);
+      expect(cases).toHaveLength(27);
 
       assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>
         host.remoteOrgWorkflow(input),

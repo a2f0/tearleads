@@ -4,13 +4,16 @@
 //! and what it refuses.
 
 use serde_json::{Value, json};
-use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
+use tearleads_client::repos::principal_policy::{
+    get_current_principal_policy_bundle, save_current_principal_policy_bundle,
+};
 
 use crate::admin::group_commit::GroupCommitChange;
+use crate::admin::policy_history::PolicyHistorySource;
 use crate::admin_group_commit_fixtures::{
     ADMINS, ALICE, BOB, CONTAINER, MEMBERS, ORG, SIGNED_AT, TEAM,
 };
-use crate::admin_policy_history_page_fixtures::{World, grant, new_device, query};
+use crate::admin_policy_history_page_fixtures::{World, create, grant, new_device, query};
 use crate::sync::SyncError;
 use crate::test_support::TempTestDir;
 
@@ -236,6 +239,98 @@ fn a_group_page_reads_the_admins_that_its_states_cite() {
 }
 
 #[test]
+fn a_group_page_behind_the_local_checkpoints_is_no_rollback() {
+    // Sync moves the checkpoint of Admins together with that of a group whose
+    // newest state cites them.
+    for (promoted, synced, expected) in [
+        (false, &[TEAM][..], vec![4, 3, 2, 1]),
+        (true, &[ADMINS][..], vec![3, 2, 1]),
+        (true, &[ADMINS, TEAM][..], vec![4, 3, 2, 1]),
+    ] {
+        let mut world = World::with_team();
+        let read = {
+            let server = world.server();
+            world.group_read(&server, TEAM)
+        };
+        world.move_on(promoted);
+        let mut server = world.server();
+        let dir = TempTestDir::new("history-page-behind");
+        let mut device = new_device(&dir);
+        for group_id in synced {
+            server.sync_checkpoint(&mut device, group_id);
+        }
+        let page = server.read(&mut device, read).unwrap();
+        assert_eq!(versions(&page), expected, "{promoted} {synced:?}");
+    }
+}
+
+#[test]
+fn admins_held_from_before_the_checkpoint_are_read_again() {
+    let mut world = World::with_team();
+    let admins = get_current_principal_policy_bundle(&mut world.org.storage, "group", ADMINS);
+    let admins = admins.unwrap().unwrap();
+    let group = {
+        let server = world.server();
+        world.group_read(&server, TEAM)
+    };
+    let organization = world.read(None);
+    world.move_on(true);
+    let mut server = world.server();
+    for (read, expected) in [(group, vec![4, 3, 2, 1]), (organization, vec![4, 3, 2, 1])] {
+        let dir = TempTestDir::new("history-page-held-admins");
+        let mut device = new_device(&dir);
+        let _ =
+            save_current_principal_policy_bundle(&mut device, &admins, 1, None, None, &[]).unwrap();
+        server.sync_checkpoint(&mut device, ADMINS);
+        server.sync_checkpoint(&mut device, TEAM);
+        let page = server.read(&mut device, read).unwrap();
+        assert_eq!(versions(&page), expected);
+        let details = |entry: &Value| entry.get("groupChanges") != Some(&Value::Null);
+        assert!(page["entries"].as_array().unwrap().iter().all(details));
+    }
+}
+
+#[test]
+fn a_head_that_the_checkpoint_does_not_descend_from_is_refused() {
+    let mut world = World::with_team();
+    let mut server = world.server();
+    // Another history of Team, which parted from this one after it was created.
+    let mut fork = World::new();
+    fork.commit("create", &create());
+    fork.commit("fork", &grant("write"));
+    let forked = fork.server().histories[TEAM].clone();
+    assert_eq!(forked[0], server.histories[TEAM][0]);
+    let mut read = world.group_read(&server, TEAM);
+    let forked_head = forked[1]["state"]["stateHash"].as_str().unwrap();
+    read.history.source = PolicyHistorySource::Principal {
+        pinned_state_hash: Some(forked_head.to_owned()),
+        stage_id: None,
+    };
+    let _ = server.histories.insert("fork".to_owned(), forked.clone());
+
+    let dir = TempTestDir::new("history-page-fork");
+    let mut device = new_device(&dir);
+    server.sync_checkpoint(&mut device, TEAM);
+    let refused = server.read(&mut device, read).unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("conflicts with the local checkpoint"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_group_held_whole_is_shown_without_asking_the_server() {
+    let mut world = World::with_team();
+    let mut server = world.server();
+    let read = world.group_read(&server, TEAM);
+    let page = server.read(&mut world.org.storage, read).unwrap();
+    assert_eq!(versions(&page), [3, 2, 1]);
+    assert!(server.asked.is_empty(), "{:?}", server.asked);
+}
+
+#[test]
 fn older_versions_page_back_to_the_first() {
     let mut world = World::with_team();
     for version in 5..=35 {
@@ -246,17 +341,7 @@ fn older_versions_page_back_to_the_first() {
     let dir = TempTestDir::new("history-page-older");
     let mut device = new_device(&dir);
     // Sync has moved on to Team's newest head without its history.
-    let team = server.histories[TEAM].last().unwrap()["state"].clone();
-    let _ = advance_principal_policy_checkpoint(
-        &mut device,
-        "group",
-        TEAM,
-        ORG,
-        team["version"].as_i64().unwrap(),
-        team["stateHash"].as_str().unwrap(),
-        SIGNED_AT,
-    )
-    .unwrap();
+    server.sync_checkpoint(&mut device, TEAM);
 
     // The oldest page names heads of Team from before that checkpoint.
     let oldest = server.read(&mut device, world.read(Some(4))).unwrap();
