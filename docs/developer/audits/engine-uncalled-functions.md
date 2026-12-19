@@ -235,8 +235,7 @@ stores hold this state.
 - Sessions and documents: `apply_edit`, `is_open`, `open_local_ids`,
   `project_loro_document`, `resolve_op_id_attribution`,
   `order_history_stops_by_lamport`, `encode_version_vector_counters`,
-  `decrypt_document_loro_update`, `query_document_pulls`,
-  `single_direct_container`.
+  `decrypt_document_loro_update`, `query_document_pulls`.
 - Files and backups: `encode_backup_archive`, `open_blob_source_at`,
   `inner_mut`, `insert_raw`, `passphrase_key`, `encrypt_blob_bytes`,
   `with_range_chunk_bytes`.
@@ -251,7 +250,7 @@ stores hold this state.
   `collect_projection_container_event_deps`.
 - Compiled only for tests (`#[cfg(test)]`):
   `verify_adoptable_self_authored_create`, `resolve_document_peer_id`,
-  `for_projection`.
+  `for_projection`, `single_direct_container`.
 
 ## Session methods that throw
 
@@ -310,7 +309,12 @@ or when the function goes.
   the dormant metadata sweep.
 - [Local keyring](../client-sdk/local-keyring.md): the two subscription restore
   calls.
-- The mapping tables of these models: `VoidUpdateProgress`,
+- [Runtime behavior](../client-sdk/runtime-behavior.md),
+  [Principal directory bindings](../principals/principal-directory-bindings.md),
+  [Principal history recovery](../principals/principal-history-recovery.md) and
+  the model `PrincipalRecoveryReuse`:
+  `fetch_and_verify_projection_policy_history`.
+- The mapping tables of these models: `DiscoveryLaneResumption`, `VoidUpdateProgress`,
   `ContainerTombstoneRecovery`, `DocumentListingConvergence`,
   `MetadataListingConvergence`, `SharedDatabaseListing`,
   `DocumentMovePlacement`, `DocumentCreateAdoption`, `ContainerCreateAdoption`,

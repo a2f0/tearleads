@@ -6,8 +6,7 @@ now, the jobs the test harness does in the app's place, and what took over the
 rest. It is slice B9 of
 [#4105](https://github.com/a2f0/tearleads/issues/4105).
 
-Line numbers are from `15752a743`, and from `fd9aec217` in entries 14 to 20.
-Re-check them before acting on any of it.
+Line numbers are from `fd9aec217`. Re-check them before acting on any of it.
 "Before" is `f55c81e03^`, the last commit before pull request #3960.
 
 **Run** means a temporary scenario showed it, with a control, and was removed
@@ -29,8 +28,9 @@ afterwards. **Read** means it comes from the code alone.
   signed a leave request ([16](#16-leave-requests-are-not-checked)).
 - Three leave a user stuck: a group member who cannot be removed
   ([3](#3-a-deleted-folder-blocks-group-changes)), an edit that never shows
-  ([4](#4-an-edit-listed-before-a-restart-is-never-read)), and a refused move
-  that Retry cannot send ([7](#7-a-refused-move-is-never-sent-again)).
+  ([4](#4-an-edit-listed-before-a-restart-is-never-read), fixed since), and a
+  refused move that Retry cannot send
+  ([7](#7-a-refused-move-is-never-sent-again)).
 - The scenarios stayed green because the harness does some of these jobs itself.
   See [What the harness supplies](#what-the-harness-supplies).
 - [Engine functions that nothing calls](engine-uncalled-functions.md) goes
@@ -41,7 +41,7 @@ afterwards. **Read** means it comes from the code alone.
 | 1 | Checking folder listings against the signed head | Run | B12, design approved; Team A for the purge, in `fix/purge-placement-check` |
 | 2 | Key rotation after a device removal | Run, see the sign-in audit | B7b, the personal organization first; shared ones after Team A's `fix/new-organization-current-key-stack` |
 | 3 | Changing a group after its folder was deleted | Run | Team A |
-| 4 | Remembering a listed edit, or a folder's name, across a restart | Run, folder names read | B15, [#4129](https://github.com/a2f0/tearleads/pull/4129) |
+| 4 | Remembering a listed edit, or a folder's name, across a restart | Run, folder names read | Fixed by B15, [#4129](https://github.com/a2f0/tearleads/pull/4129) |
 | 5 | Catching up while the live connection is down | Run | Team A (B16) |
 | 6 | Changing an organization from a paired install | Read | Team A, `fix/enrolled-device-org-signer` |
 | 7 | Sending a refused move again | Run, folder moves read | B10 |
