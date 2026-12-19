@@ -4,10 +4,7 @@ import {
   getOrganizationProfileDocumentLocalId,
   ORGANIZATION_PROFILE_DOCUMENT_KIND,
 } from "@tearleads/client-sdk";
-import {
-  findEngineDocumentOwner,
-  runEngineRefreshRootLane,
-} from "@tearleads/client-sdk/engine-workflows";
+import { findEngineDocumentOwner } from "@tearleads/client-sdk/engine-workflows";
 import type { Device } from "../harness/device";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
@@ -27,10 +24,11 @@ function nameIn(store: DocumentStore): string | undefined {
 /**
  * Opens the organization's profile as Org Manager's editor does: the row that
  * the SDK says owns it, in the folder that holds it. The only request for it is
- * the folder refresh that the app makes at launch.
+ * the listing that the app's bootstrap asks of its folder store after sign-in.
  */
 async function openProfile(device: Device, documentId: string | null) {
-  await runEngineRefreshRootLane(device.engine);
+  const folders = await device.tree();
+  await folders.refreshRootLane({ includeActiveRootChildLane: true });
   const organizationId = device.organizationId;
   const preferredLocalId = getOrganizationProfileDocumentLocalId({
     organizationId,
