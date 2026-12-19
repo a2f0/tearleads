@@ -43,8 +43,9 @@ fn a_recovered_device_reads_notes_and_files() -> Result<(), SimError> {
             app.device(PHONE).start_sync()
         },
     )?;
-    // A second install of that name would open the same database.
-    assert!(app.world.recover_device(PHONE).is_err());
+    // It refuses the name before it touches the phone's database.
+    let refusal = app.world.recover_device(PHONE).unwrap_err().to_string();
+    assert!(refusal.contains("phone exists already"), "{refusal}");
 
     let (note, other_note) = (app.note.clone(), app.other_note.clone());
     assert_eq!(app.titles(PHONE), ["Books", "Groceries"]);
