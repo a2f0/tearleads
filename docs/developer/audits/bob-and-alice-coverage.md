@@ -65,7 +65,7 @@ so it accepts an update that was encrypted again and the API does not.
 ### Covering tests
 
 The tables below name these tests. "Sim" is `tearleads-sim`, and "live" is a
-Rust test against the real API, run by `bun run test:rust-live-api` in CI.
+test against the real API, run by `bun run test:rust-live-api` in CI.
 
 | Suite | File | Tests cited |
 | --- | --- | --- |
@@ -76,11 +76,18 @@ Rust test against the real API, run by `bun run test:rust-live-api` in CI.
 | Sim server | [`server_lane_tests.rs`](../../../packages/core/crates/tearleads-sim/src/server_lane_tests.rs) | `a_hint_reaches_peers_that_cover_the_folder`, `a_revoked_folder_hints_nobody`, `a_retried_upload_is_accepted_once` |
 | Live | [`conformance_live_api.rs`](../../../packages/core/crates/tearleads-native/tests/conformance_live_api.rs) | `live_api_black_box_c_abi_auth_ws_org_and_sync` |
 | Live | [`live_api_parity.rs`](../../../packages/core/crates/tearleads-host/tests/live_api_parity.rs) | `live_api_01_auth_device_chain_key_recovery_and_realtime_ws`, `live_api_02_containers_create_share_move_and_rekey`, `live_api_03_multi_device_crdt_sync_conflict_recovery_and_realtime_invalidation`, `live_api_04_encrypted_attachment_v2_round_trip`, `live_api_05_document_purge_proof_verification`, `live_api_06_principal_policy_sync_and_org_read_model_v6`, `live_api_07_catchup_propagates_access_below_root` |
+| Live | [`live_api_cli.rs`](../../../packages/core/crates/tearleads-cli/tests/live_api_cli.rs) | `live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusals` |
+| Live | [`protoLiveApiConformance.test.ts`](../../../packages/core/src/protoLiveApiConformance.test.ts) | `drives login, one-shot secret claim, realtime WS, devices, org read model, and logout over generated TS clients` |
 
 The sim server tests check the simulator's own server, so they say nothing about
 the API. `conformance_live_api.rs` is one test with one user: it signs in, opens
-the realtime socket, lists devices and the organization, and signs out. It
-covers no file here. The tables shorten the `live_api_*` names to their number.
+the realtime socket, lists devices and the organization, and signs out.
+`protoLiveApiConformance.test.ts` does the same through the generated TypeScript
+clients. `live_api_cli.rs` is one long run of the `tearleads` command: it
+registers, seeds a group with a member and an attachment, shares a folder
+read-only, and backs up. It checks printed counts and exported files, and never
+takes access away. None of the three covers a file here. The tables shorten the
+`live_api_*` names to their number.
 
 Unit tests of the engine were not counted. Some sit close to these scenarios,
 such as `sync_document_voids_tests.rs`, `executor_doc_adopt_tests.rs`, and
@@ -178,12 +185,12 @@ No single test matches the whole file. Each assertion has its own:
 
 | File | Seconds | Establishes | Only the real API shows | Nearest test, and what it leaves out |
 | --- | --- | --- | --- | --- |
-| [`groupShrinkCarry`](../../../packages/bob-and-alice/src/scenarios/groupShrinkCarry.test.ts) | 109.3 | Removing a group member rotates the levels above a deeper grant in the same commit, with exact epochs. | Accepting the combined commit. | Live 02 carries one folder for a user's revoke. Left out: groups, two levels, the repair below. |
+| [`groupShrinkCarry`](../../../packages/bob-and-alice/src/scenarios/groupShrinkCarry.test.ts) | 109.3 | Removing a group member rotates the levels above a deeper grant in the same commit, with exact epochs. | Accepting the combined commit. | Live 02 carries one folder in a plain rekey that removes nobody. Left out: the member removal, groups, two levels, the repair below. |
 | [`manyRotations`](../../../packages/bob-and-alice/src/scenarios/manyRotations.test.ts) | 84.4 | Eight rounds of adding and removing a member rotate the folder sixteen times and leak nothing. | Rekeying each granted folder. | None. |
 | [`heldPathRehydration`](../../../packages/bob-and-alice/src/scenarios/heldPathRehydration.test.ts) | 60.5 | Writers holding an old path refetch, repair, and write after three rotations. | Refusing the old path. | None. |
 | [`groupRevoke`](../../../packages/bob-and-alice/src/scenarios/groupRevoke.test.ts) | 59.9 | Unsharing from a group rotates the level between, and a second grant keeps its reach. | Accepting the commit. | None. |
 | [`writeAccessRecovery`](../../../packages/bob-and-alice/src/scenarios/writeAccessRecovery.test.ts) | 59.7 | A lost and restored write level is stored, refuses edits meanwhile, and lets the same database write again. | The refused edit. | Live 07 changes a user's level. Left out: groups, the refusal, empty text. |
-| [`nestedTree`](../../../packages/bob-and-alice/src/scenarios/nestedTree.test.ts) | 58.3 | A revoke rotates exactly two levels, the grantee repairs the rest, and a move ends a group's access. | Access after the move. | Live 02. Left out: the exact levels, the repair, group access. |
+| [`nestedTree`](../../../packages/bob-and-alice/src/scenarios/nestedTree.test.ts) | 58.3 | A revoke rotates exactly two levels, the grantee repairs the rest, and a move ends a group's access. | Access after the move. | Live 02 rekeys and moves folders but revokes nobody. Live 07 revokes a direct grant whose reader keeps access through the outer folder. Left out: losing access, the exact levels, the repair, group access. |
 | [`rotationHistory`](../../../packages/bob-and-alice/src/scenarios/rotationHistory.test.ts) | 52.3 | A shrink, a revoke, and a move each rotate keys, and a newcomer reads the old text. | Serving old epochs. | Live 02 keeps an old key. Left out: content keys, the newcomer, the first write. |
 | [`multiLinkDocument`](../../../packages/bob-and-alice/src/scenarios/multiLinkDocument.test.ts) | 38.6 | Access to a document in two folders follows each link. | The refused edit. | None. |
 | [`healFromBehind`](../../../packages/bob-and-alice/src/scenarios/healFromBehind.test.ts) | 32.8 | A writer, or a rename, that comes after a revoke heals the old key bundle. | Accepting the healed bundle. | None. |
