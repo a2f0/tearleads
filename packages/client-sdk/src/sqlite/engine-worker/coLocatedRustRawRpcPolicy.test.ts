@@ -31,125 +31,100 @@ function rulesOf(methods: ReadonlyArray<string>): Record<string, string> {
   );
 }
 
-function allRuled(
-  kind: string,
-  prefix: string,
-  names: ReadonlyArray<string>,
-): Record<string, string> {
-  return Object.fromEntries(names.map((name) => [`${prefix}${name}`, kind]));
-}
+const REMOTE = `${ENGINE}EngineRemoteWorkflowService/`;
+
+/** Every rule the worker has, as `[rule, service, methods]`. */
+const RULE_TABLE: ReadonlyArray<
+  readonly [string, string, ReadonlyArray<string>]
+> = [
+  // The engine lifecycle and the sync runtime stay with the worker.
+  ["refuse", SYSTEM, ["InstallBlobKey", "ClearSession"]],
+  [
+    "refuse",
+    SYNC,
+    "SyncInit SyncSetSession SyncInstallCredentials SyncRequestCrawl SyncSetOnline SyncLogout SyncDeliverHttpResponse SyncDeliverHttpError SyncOnWsOpen SyncOnWsFrame SyncOnWsClose SyncOnTimer".split(
+      " ",
+    ),
+  ],
+  // A method with no rule, in a service where every call needs one.
+  ["refuse", SYNC, ["SyncAddedLater"]],
+  ["refuse", SYSTEM, ["AddedLater"]],
+  ["refuse", REMOTE, ["SeedAddedLater"]],
+  ["refuse", BILLING, ["WorkflowAddedLater"]],
+  [
+    "forward",
+    SYSTEM,
+    "GetVersion MigrateSchema GetDatabaseCharacteristics".split(" "),
+  ],
+  [
+    "forward",
+    SYNC,
+    "GetSyncStatus SyncRequestDocumentSync SyncRequestAttachmentSync ClearRemoteSyncState UnwrapContainerKeks".split(
+      " ",
+    ),
+  ],
+  ["forward", REMOTE, ["TakeRemoteWorkflowResult", "SeedVerifyLocal"]],
+  ["forward", BILLING, ["ResolveBillingView"]],
+  // Every other service is forwarded, listed or not.
+  [
+    "forward",
+    ENGINE,
+    "EngineDocumentService/SaveDocument EngineSliceService/GetSliceSnapshot EngineServiceAddedLater/AnyMethod".split(
+      " ",
+    ),
+  ],
+  // `SyncStatus status = 1` on the response.
+  [
+    "applyStatus:1",
+    SYNC,
+    "SyncStep SyncRefreshRootLane SyncPullDocumentPage SyncFetchPurgeProof SyncListDocumentAttachments SyncQueryContainerProjections".split(
+      " ",
+    ),
+  ],
+  [
+    "applyStatus:1",
+    REMOTE,
+    "RemoteContainerMutation RemoteAuthWorkflow RemoteOrgWorkflow RemoteRootAdmin".split(
+      " ",
+    ),
+  ],
+  [
+    "applyStatus:1",
+    BILLING,
+    ["RemoteBillingWorkflow", "RemoteRootBillingAdmin"],
+  ],
+  // `SyncStatus remote_sync_status = 2`, set when the engine went remote.
+  [
+    "applyStatus:2",
+    ENGINE,
+    "EngineContainerService/DeleteContainer EngineContainerService/PurgeContainer EngineContainerService/EmptyTrash EngineDocumentService/PurgeDocument".split(
+      " ",
+    ),
+  ],
+  ["localSeed", REMOTE, ["SeedLocalContinuity", "SeedLocalSyncRefusals"]],
+];
 
 describe("coLocatedRustRawRpcRule", () => {
-  test("keeps the engine lifecycle and the sync runtime with the worker", () => {
-    const owned = {
-      ...allRuled("refuse", SYSTEM, ["InstallBlobKey", "ClearSession"]),
-      ...allRuled("refuse", SYNC, [
-        "SyncInit",
-        "SyncSetSession",
-        "SyncInstallCredentials",
-        "SyncRequestCrawl",
-        "SyncSetOnline",
-        "SyncLogout",
-        "SyncDeliverHttpResponse",
-        "SyncDeliverHttpError",
-        "SyncOnWsOpen",
-        "SyncOnWsFrame",
-        "SyncOnWsClose",
-        "SyncOnTimer",
-      ]),
-    };
-    expect(rulesOf(Object.keys(owned))).toEqual(owned);
-  });
-
-  test("refuses a method it has no rule for in a service it rules", () => {
-    const unknown = {
-      ...allRuled("refuse", SYNC, ["SyncAddedLater"]),
-      ...allRuled("refuse", SYSTEM, ["AddedLater"]),
-      ...allRuled("refuse", `${ENGINE}EngineRemoteWorkflowService/`, [
-        "SeedAddedLater",
-      ]),
-      ...allRuled("refuse", BILLING, ["WorkflowAddedLater"]),
-    };
-    expect(rulesOf(Object.keys(unknown))).toEqual(unknown);
-  });
-
-  test("forwards the calls of every other service", () => {
-    const forwarded = {
-      ...allRuled("forward", SYSTEM, [
-        "GetVersion",
-        "MigrateSchema",
-        "GetDatabaseCharacteristics",
-      ]),
-      ...allRuled("forward", SYNC, [
-        "GetSyncStatus",
-        "SyncRequestDocumentSync",
-        "SyncRequestAttachmentSync",
-        "ClearRemoteSyncState",
-        "UnwrapContainerKeks",
-      ]),
-      ...allRuled("forward", ENGINE, [
-        "EngineDocumentService/SaveDocument",
-        "EngineSliceService/GetSliceSnapshot",
-        "EngineRemoteWorkflowService/TakeRemoteWorkflowResult",
-        "EngineRemoteWorkflowService/SeedVerifyLocal",
-        "EngineServiceAddedLater/AnyMethod",
-      ]),
-      ...allRuled("forward", BILLING, ["ResolveBillingView"]),
-    };
-    expect(rulesOf(Object.keys(forwarded))).toEqual(forwarded);
-  });
-
-  test("names the response field that carries a status to apply", () => {
-    const applied = {
-      ...allRuled("applyStatus:1", SYNC, [
-        "SyncStep",
-        "SyncRefreshRootLane",
-        "SyncPullDocumentPage",
-        "SyncFetchPurgeProof",
-        "SyncListDocumentAttachments",
-        "SyncQueryContainerProjections",
-      ]),
-      ...allRuled("applyStatus:1", `${ENGINE}EngineRemoteWorkflowService/`, [
-        "RemoteContainerMutation",
-        "RemoteAuthWorkflow",
-        "RemoteOrgWorkflow",
-        "RemoteRootAdmin",
-      ]),
-      ...allRuled("applyStatus:1", BILLING, [
-        "RemoteBillingWorkflow",
-        "RemoteRootBillingAdmin",
-      ]),
-      ...allRuled("applyStatus:2", ENGINE, [
-        "EngineContainerService/DeleteContainer",
-        "EngineContainerService/PurgeContainer",
-        "EngineContainerService/EmptyTrash",
-        "EngineDocumentService/PurgeDocument",
-      ]),
-    };
-    expect(rulesOf(Object.keys(applied))).toEqual(applied);
+  test("gives each method its rule", () => {
+    const expected = Object.fromEntries(
+      RULE_TABLE.flatMap(([rule, service, names]) =>
+        names.map((name) => [`${service}${name}`, rule]),
+      ),
+    );
+    expect(rulesOf(Object.keys(expected))).toEqual(expected);
   });
 
   test("lets only the auth workflow be flagged as signing out", () => {
-    const remote = `${ENGINE}EngineRemoteWorkflowService/`;
     const mayFlag = [
       `${SYNC}SyncStep`,
-      `${remote}RemoteOrgWorkflow`,
-      `${remote}RemoteAuthWorkflow`,
+      `${REMOTE}RemoteOrgWorkflow`,
+      `${REMOTE}RemoteAuthWorkflow`,
       `${ENGINE}EngineContainerService/DeleteContainer`,
     ].filter((method) => {
       const rule = coLocatedRustRawRpcRule(method);
       return rule.kind === "applyStatus" && rule.maySignOut === true;
     });
-    expect(mayFlag).toEqual([`${remote}RemoteAuthWorkflow`]);
-  });
-
-  test("gates the local seed calls", () => {
-    const seeds = allRuled(
-      "localSeed",
-      `${ENGINE}EngineRemoteWorkflowService/`,
-      ["SeedLocalContinuity", "SeedLocalSyncRefusals"],
-    );
-    expect(rulesOf(Object.keys(seeds))).toEqual(seeds);
+    expect(mayFlag).toEqual([`${REMOTE}RemoteAuthWorkflow`]);
   });
 });
 

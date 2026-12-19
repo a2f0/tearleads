@@ -39,39 +39,62 @@ const REMOTE_STATUS: CoLocatedRustRawRpcRule = {
   statusField: 2,
 };
 
+function ruled(
+  service: string,
+  rule: CoLocatedRustRawRpcRule,
+  names: ReadonlyArray<string>,
+): [string, CoLocatedRustRawRpcRule][] {
+  return names.map((name) => [`${service}${name}`, rule]);
+}
+
 const RULES = new Map<string, CoLocatedRustRawRpcRule>([
-  [`${SYSTEM_SERVICE}GetVersion`, FORWARD],
-  [`${SYSTEM_SERVICE}MigrateSchema`, FORWARD],
-  [`${SYSTEM_SERVICE}GetDatabaseCharacteristics`, FORWARD],
-
-  [`${SYNC_SERVICE}GetSyncStatus`, FORWARD],
-  [`${SYNC_SERVICE}SyncRequestDocumentSync`, FORWARD],
-  [`${SYNC_SERVICE}SyncRequestAttachmentSync`, FORWARD],
-  [`${SYNC_SERVICE}ClearRemoteSyncState`, FORWARD],
-  [`${SYNC_SERVICE}UnwrapContainerKeks`, FORWARD],
-  [`${SYNC_SERVICE}SyncStep`, STATUS],
-  [`${SYNC_SERVICE}SyncRefreshRootLane`, STATUS],
-  [`${SYNC_SERVICE}SyncPullDocumentPage`, STATUS],
-  [`${SYNC_SERVICE}SyncFetchPurgeProof`, STATUS],
-  [`${SYNC_SERVICE}SyncListDocumentAttachments`, STATUS],
-  [`${SYNC_SERVICE}SyncQueryContainerProjections`, STATUS],
-
-  [`${REMOTE_SERVICE}RemoteContainerMutation`, STATUS],
-  [`${REMOTE_SERVICE}RemoteAuthWorkflow`, { ...STATUS, maySignOut: true }],
-  [`${REMOTE_SERVICE}RemoteOrgWorkflow`, STATUS],
-  [`${REMOTE_SERVICE}RemoteRootAdmin`, STATUS],
-  [`${REMOTE_SERVICE}TakeRemoteWorkflowResult`, FORWARD],
-  [`${REMOTE_SERVICE}SeedVerifyLocal`, FORWARD],
-  [`${REMOTE_SERVICE}SeedLocalContinuity`, LOCAL_SEED],
-  [`${REMOTE_SERVICE}SeedLocalSyncRefusals`, LOCAL_SEED],
-  [`${BILLING_SERVICE}ResolveBillingView`, FORWARD],
-  [`${BILLING_SERVICE}RemoteBillingWorkflow`, STATUS],
-  [`${BILLING_SERVICE}RemoteRootBillingAdmin`, STATUS],
-
-  [`${CONTAINER_SERVICE}DeleteContainer`, REMOTE_STATUS],
-  [`${CONTAINER_SERVICE}PurgeContainer`, REMOTE_STATUS],
-  [`${CONTAINER_SERVICE}EmptyTrash`, REMOTE_STATUS],
-  [`${DOCUMENT_SERVICE}PurgeDocument`, REMOTE_STATUS],
+  ...ruled(SYSTEM_SERVICE, FORWARD, [
+    "GetVersion",
+    "MigrateSchema",
+    "GetDatabaseCharacteristics",
+  ]),
+  ...ruled(SYNC_SERVICE, FORWARD, [
+    "GetSyncStatus",
+    "SyncRequestDocumentSync",
+    "SyncRequestAttachmentSync",
+    "ClearRemoteSyncState",
+    "UnwrapContainerKeks",
+  ]),
+  ...ruled(SYNC_SERVICE, STATUS, [
+    "SyncStep",
+    "SyncRefreshRootLane",
+    "SyncPullDocumentPage",
+    "SyncFetchPurgeProof",
+    "SyncListDocumentAttachments",
+    "SyncQueryContainerProjections",
+  ]),
+  ...ruled(REMOTE_SERVICE, STATUS, [
+    "RemoteContainerMutation",
+    "RemoteOrgWorkflow",
+    "RemoteRootAdmin",
+  ]),
+  ...ruled(REMOTE_SERVICE, { ...STATUS, maySignOut: true }, [
+    "RemoteAuthWorkflow",
+  ]),
+  ...ruled(REMOTE_SERVICE, FORWARD, [
+    "TakeRemoteWorkflowResult",
+    "SeedVerifyLocal",
+  ]),
+  ...ruled(REMOTE_SERVICE, LOCAL_SEED, [
+    "SeedLocalContinuity",
+    "SeedLocalSyncRefusals",
+  ]),
+  ...ruled(BILLING_SERVICE, FORWARD, ["ResolveBillingView"]),
+  ...ruled(BILLING_SERVICE, STATUS, [
+    "RemoteBillingWorkflow",
+    "RemoteRootBillingAdmin",
+  ]),
+  ...ruled(CONTAINER_SERVICE, REMOTE_STATUS, [
+    "DeleteContainer",
+    "PurgeContainer",
+    "EmptyTrash",
+  ]),
+  ...ruled(DOCUMENT_SERVICE, REMOTE_STATUS, ["PurgeDocument"]),
 ]);
 
 /** Services whose every call needs a rule: an unlisted one is refused. */
