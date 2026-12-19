@@ -114,7 +114,10 @@ fn build_fixture_grants_and_heads(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_container_fixture_impl(
+/// The key of a container fixture without a parent.
+pub(crate) const ROOT_CONTAINER_KEK: [u8; 32] = [0x4D; 32];
+
+pub(crate) fn build_container_fixture_impl(
     rng: &mut HostRng<'_, NativeCallbackHost>,
     org_id: &str,
     container_id: &str,
@@ -126,7 +129,7 @@ fn build_container_fixture_impl(
     let kek = if parent.is_some() {
         [0x6E_u8; 32]
     } else {
-        [0x4D_u8; 32]
+        ROOT_CONTAINER_KEK
     };
     let pair = derive_container_kek_wrapping_key_pair(container_id, &kek).unwrap();
     let key_pk_b64 = encode_canonical_base64(&pair.public_key);

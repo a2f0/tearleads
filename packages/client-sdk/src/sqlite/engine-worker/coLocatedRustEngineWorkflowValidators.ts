@@ -364,9 +364,9 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
       const params = prop(obj, "params");
       return (
         isPlainRecord(params) &&
-        isNonEmptyString(prop(params, "groupId")) &&
-        isNonEmptyString(prop(params, "organizationId")) &&
-        isNonEmptyString(prop(params, "stateHash")) &&
+        ["groupId", "organizationId", "stateHash"].every((field) =>
+          isNonEmptyString(prop(params, field)),
+        ) &&
         (prop(params, "projection") === undefined ||
           isPlainRecord(prop(params, "projection")))
       );

@@ -1,0 +1,104 @@
+//! The organization directory a group commit builds on, read from the cache.
+
+use tearleads_client::ports::StoragePort;
+use tearleads_core::canonical::StringMap;
+
+use super::group_commit::GroupCommitInput;
+use super::policy_mutations::{
+    OrganizationAuthorityDescriptor, PrincipalHeadRef, parse_organization_authority_descriptor,
+};
+use super::policy_snapshot::{CachedPolicy, group_policy_ref, load_cached_policy};
+use crate::sync::SyncError;
+use crate::sync::mutations::GroupPrincipalPolicyRef;
+
+/// The policies a commit builds on.
+pub(super) struct Directory {
+    pub(super) organization: CachedPolicy,
+    pub(super) descriptor: OrganizationAuthorityDescriptor,
+    pub(super) admins: CachedPolicy,
+}
+
+fn load_descriptor<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    state_hash: &str,
+) -> Result<(CachedPolicy, OrganizationAuthorityDescriptor), SyncError> {
+    let organization = load_cached_policy(storage, "organization", organization_id, state_hash)?;
+    let descriptor =
+        parse_organization_authority_descriptor(&organization.snapshot.payload_ciphertext)?;
+    if descriptor.organization_id != organization_id {
+        return Err(SyncError::protocol(
+            "organization directory names another organization",
+        ));
+    }
+    Ok((organization, descriptor))
+}
+
+/// Every group in an organization's directory, to verify containers against.
+///
+/// # Errors
+/// Returns [`SyncError`] if the organization's policy is not cached under
+/// `state_hash`, or one of its groups is not cached as the directory names it.
+pub fn directory_group_policies<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    state_hash: &str,
+) -> Result<StringMap<GroupPrincipalPolicyRef>, SyncError> {
+    let (_, descriptor) = load_descriptor(storage, organization_id, state_hash)?;
+    descriptor
+        .group_heads
+        .iter()
+        .map(|head| {
+            let group = load_directory_group(storage, &descriptor, &head.principal_id)?;
+            Ok((head.principal_id.clone(), group_policy_ref(&group.summary)))
+        })
+        .collect()
+}
+
+impl Directory {
+    pub(super) fn load<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        input: &GroupCommitInput<'_>,
+    ) -> Result<Self, SyncError> {
+        let (organization, descriptor) = load_descriptor(
+            storage,
+            input.organization_id,
+            input.organization_state_hash,
+        )?;
+        let admins = load_directory_group(storage, &descriptor, &descriptor.admin_group_id)?;
+        Ok(Self {
+            organization,
+            descriptor,
+            admins,
+        })
+    }
+
+    /// The head that authorizes a signer who is no admin of the group itself.
+    /// Admins has none: only its own admins can change it.
+    pub(super) fn external_authority(&self, group_id: &str) -> Option<&PrincipalHeadRef> {
+        (group_id != self.descriptor.admin_group_id).then_some(&self.admins.snapshot.head)
+    }
+}
+
+pub(super) fn load_directory_group<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    descriptor: &OrganizationAuthorityDescriptor,
+    group_id: &str,
+) -> Result<CachedPolicy, SyncError> {
+    let head = descriptor
+        .group_heads
+        .iter()
+        .find(|h| h.principal_id == group_id)
+        .ok_or_else(|| {
+            SyncError::Protocol(format!(
+                "group {group_id} is not in the organization directory"
+            ))
+        })?;
+    let policy = load_cached_policy(storage, "group", group_id, &head.state_hash)?;
+    if policy.snapshot.head != *head {
+        return Err(SyncError::Protocol(format!(
+            "the organization directory's entry for group {group_id} does not match its policy"
+        )));
+    }
+    Ok(policy)
+}

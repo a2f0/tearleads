@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tearleads_client::repos::org_anchors::record_principal_grant_retirement;
 use tearleads_engine::admin::group_commit::{
     AuthoredGroupCommit, GrantedContainers, GroupCommitChange, GroupCommitInput,
-    author_group_commit,
+    author_group_commit, directory_group_policies,
 };
 use tearleads_engine::admin::group_metadata::seal_group_name;
 use tearleads_engine::admin::http::AdminHttpClient;
@@ -20,7 +20,9 @@ use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, PrincipalSigne
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::step_projection_checkpoints::enforce_container_projection_checkpoint;
 
 use crate::commands_remote_containers::{
     merge_caller_keys, merge_group_policies, merge_signer_public_keys,
@@ -30,7 +32,9 @@ use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupCha
 use crate::commands_remote_org_remat::{
     persist_container_rewrite, plan_container_rewrite, submit_with_carried_retries,
 };
-use crate::commands_remote_org_remat_plan::{RematClientPorts, RematMutationInputs};
+use crate::commands_remote_org_remat_plan::{
+    RematClientPorts, RematMutationInputs, fetch_verified_projections_batch,
+};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::encode_sync_error_payload;
 use crate::sync_effects::StepHttpPort;
@@ -132,6 +136,56 @@ fn finish_commit<H: EngineHostCallbacks>(
     ))
 }
 
+/// Seals the name of a new group with the current key of the organization's
+/// metadata container.
+///
+/// The container is fetched and verified here. Anyone can wrap a key to the
+/// caller, so a key that no signed manifest names could be the server's own.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn seal_new_group_name<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
+    executor: Option<&DefaultSyncLaneExecutor>,
+    spec: &GroupCommitSpec,
+    (name, container_id): (&str, &String),
+    caller_keys: &CallerUnwrapKeys,
+    now_iso: &str,
+) -> Result<String, SyncError> {
+    let organization_id = &spec.scope.organization_id;
+    let group_policies = merge_group_policies(
+        &directory_group_policies(storage, organization_id, &spec.organization_state_hash)?,
+        executor.map(DefaultSyncLaneExecutor::group_policies),
+    );
+    let mut signers = merge_signer_public_keys(
+        &spec.signer_public_keys,
+        executor.map(DefaultSyncLaneExecutor::signer_public_keys),
+    );
+    let verified = fetch_verified_projections_batch(
+        storage,
+        client,
+        held,
+        std::slice::from_ref(container_id),
+        &mut signers,
+        &mut Vec::new(),
+        &group_policies,
+        now_iso,
+    )?;
+    let projection = verified.get(container_id).unwrap_or(&Value::Null);
+    enforce_container_projection_checkpoint(storage, projection, now_iso)?;
+    seal_group_name(
+        &PureRustBulkCrypto,
+        rng,
+        organization_id,
+        &spec.group_id,
+        name,
+        projection,
+        caller_keys,
+    )
+}
+
 /// Authors, submits and stores one group commit.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
@@ -156,17 +210,19 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
         RequestedGroupChange::Edit(change) => change,
         RequestedGroupChange::Create {
             name,
-            metadata_projection,
+            metadata_container_id,
         } => {
             created = GroupCommitChange::Create {
-                payload_ciphertext: seal_group_name(
-                    &PureRustBulkCrypto,
+                payload_ciphertext: seal_new_group_name(
+                    storage,
+                    client,
                     rng,
-                    &spec.scope.organization_id,
-                    &spec.group_id,
-                    name,
-                    metadata_projection,
+                    held,
+                    executor.as_deref(),
+                    spec,
+                    (name, metadata_container_id),
                     &caller_keys,
+                    now_iso,
                 )?,
             };
             &created

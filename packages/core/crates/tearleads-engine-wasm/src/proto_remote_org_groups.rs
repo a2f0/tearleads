@@ -13,7 +13,6 @@ use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty, require_opt_non_empty};
 use crate::proto_org_encode::decode_journal_scope_proto;
 use crate::proto_remote_auth_shared::opt_string;
-use crate::proto_remote_containers::decode_req_json_object;
 use crate::proto_sync_creds::{
     decode_caller_keys_proto, decode_explicit_author_proto, decode_signer_public_keys_proto,
     decode_user_targets_proto,
@@ -30,10 +29,7 @@ fn decode_change(
         RemoteOrgWorkflowOperation::CreateGroup => {
             return Ok(RequestedGroupChange::Create {
                 name: Zeroizing::new(text(&commit.name, "name")?),
-                metadata_projection: decode_req_json_object(
-                    commit.metadata_projection_json.as_deref(),
-                    "metadataProjectionJson",
-                )?,
+                metadata_container_id: text(&commit.metadata_container_id, "metadataContainerId")?,
             });
         }
         RemoteOrgWorkflowOperation::DeleteGroup => GroupCommitChange::Delete,

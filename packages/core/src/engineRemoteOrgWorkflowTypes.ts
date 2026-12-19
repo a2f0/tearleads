@@ -24,7 +24,7 @@ export type EngineRemoteGroupCommitChange =
       /** Sealed by the engine: the server never sees it. */
       readonly name: string;
       /** The organization's metadata container, whose key seals the name. */
-      readonly metadataProjection: Readonly<Record<string, unknown>>;
+      readonly metadataContainerId: string;
     }
   | { readonly operation: "deleteGroup" }
   | {

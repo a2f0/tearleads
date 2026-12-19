@@ -9,6 +9,7 @@ use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::hkdf_sha256;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use zeroize::Zeroizing;
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
@@ -55,8 +56,6 @@ enum GroupMetadata<'a> {
 }
 
 struct SealedGroupName<'a> {
-    organization_id: &'a str,
-    group_id: &'a str,
     container_id: &'a str,
     container_key_epoch_id: &'a str,
     iv: Vec<u8>,
@@ -224,7 +223,12 @@ fn decode_payload(payload: &str) -> Result<Value, SyncError> {
         .ok_or_else(invalid)
 }
 
-fn read_group_metadata(payload: &Value) -> Result<GroupMetadata<'_>, SyncError> {
+/// Reads what `payload` says about the name of `group_id`.
+fn read_group_metadata<'a>(
+    payload: &'a Value,
+    organization_id: &str,
+    group_id: &str,
+) -> Result<GroupMetadata<'a>, SyncError> {
     let obj = payload
         .as_object()
         .filter(|obj| obj.get("format").and_then(Value::as_str) == Some(GROUP_METADATA_FORMAT))
@@ -242,9 +246,9 @@ fn read_group_metadata(payload: &Value) -> Result<GroupMetadata<'_>, SyncError> 
     }
     let bytes =
         |field| decode_canonical_base64(read_non_empty_field(obj, field)?).ok_or_else(invalid);
+    let owner = read_non_empty_field(obj, "organizationId")?;
+    let group = read_non_empty_field(obj, "groupId")?;
     let sealed = SealedGroupName {
-        organization_id: read_non_empty_field(obj, "organizationId")?,
-        group_id: read_non_empty_field(obj, "groupId")?,
         container_id: read_non_empty_field(obj, "containerId")?,
         container_key_epoch_id: read_non_empty_field(obj, "containerKeyEpochId")?,
         iv: bytes("iv")?,
@@ -252,6 +256,9 @@ fn read_group_metadata(payload: &Value) -> Result<GroupMetadata<'_>, SyncError> 
     };
     if sealed.iv.len() != 12 || sealed.ciphertext.len() < 16 {
         return Err(invalid());
+    }
+    if owner != organization_id || group != group_id {
+        return Err(scope_mismatch());
     }
     Ok(GroupMetadata::Sealed(sealed))
 }
@@ -263,9 +270,7 @@ fn open_sealed_name<C: BulkCryptoPort + ?Sized>(
     sealed: &SealedGroupName<'_>,
 ) -> Result<String, SyncError> {
     let context = encryption_context(key, group_id)?;
-    if sealed.organization_id != key.organization_id
-        || sealed.group_id != group_id
-        || sealed.container_id != key.container_id
+    if sealed.container_id != key.container_id
         || sealed.container_key_epoch_id != key.container_key_epoch_id
     {
         return Err(scope_mismatch());
@@ -302,7 +307,7 @@ where
     C: BulkCryptoPort + ?Sized,
 {
     let payload = decode_payload(payload)?;
-    match read_group_metadata(&payload)? {
+    match read_group_metadata(&payload, key.organization_id, group_id)? {
         GroupMetadata::Sealed(sealed) => open_sealed_name(crypto, key, group_id, &sealed),
         GroupMetadata::Builtin(_) => Err(scope_mismatch()),
     }
@@ -331,12 +336,26 @@ pub(crate) fn current_group_metadata_key<'a>(
         .ok_or_else(|| SyncError::protocol("Group metadata container key is unavailable"))
 }
 
+/// Whether the verified `projection` ends at the container that `organization_id`
+/// keeps its group names in. Its signed slot names the organization as well.
+fn is_metadata_container(projection: &Value, organization_id: &str) -> Result<bool, SyncError> {
+    let slot = derive_organization_metadata_container_system_slot(organization_id)?;
+    let container = projection
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|path| path.last()?.get("state"));
+    Ok(container
+        .and_then(|state| state.get("systemSlot"))
+        .and_then(Value::as_str)
+        == Some(slot.as_str()))
+}
+
 /// Seals a new group's name under the current key of the organization's metadata
-/// container, which `projection` ends at and `caller_keys` open.
+/// container, which the verified `projection` ends at and `caller_keys` open.
 ///
 /// # Errors
-/// Returns [`SyncError`] if the container is another organization's, the keys do
-/// not open it, or the name is not valid.
+/// Returns [`SyncError`] if `projection` ends at any other container, the keys
+/// do not open it, or the name is not valid.
 pub fn seal_group_name<C, R>(
     crypto: &C,
     rng: &mut R,
@@ -350,8 +369,10 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if projection.get("organizationId").and_then(Value::as_str) != Some(organization_id) {
-        return Err(scope_mismatch());
+    if !is_metadata_container(projection, organization_id)? {
+        return Err(SyncError::protocol(
+            "group names are sealed only for the organization's metadata container",
+        ));
     }
     let keks =
         unwrap_container_kek_path_for_mutation(crypto, projection, caller_keys, &StringMap::new())?;
@@ -377,7 +398,8 @@ where
 {
     let snapshot = parse_snapshot_from_summary(summary)?;
     let payload = decode_payload(&snapshot.payload_ciphertext)?;
-    let sealed = match read_group_metadata(&payload)? {
+    let group_id = &snapshot.head.principal_id;
+    let sealed = match read_group_metadata(&payload, organization_id, group_id)? {
         GroupMetadata::Builtin(name) => return Ok(name.to_owned()),
         GroupMetadata::Sealed(sealed) => sealed,
     };
@@ -390,5 +412,5 @@ where
             .get(sealed.container_key_epoch_id)
             .ok_or_else(|| SyncError::protocol("Group metadata historical key is unavailable"))?,
     };
-    open_sealed_name(crypto, &key, &snapshot.head.principal_id, &sealed)
+    open_sealed_name(crypto, &key, group_id, &sealed)
 }

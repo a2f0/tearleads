@@ -150,12 +150,8 @@ message RemoteGroupCommit {
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
-  // `createGroup`: opaque server-signed ContainerWriterProjectionResponse JSON
-  // object of that container (zeroized on drop).
-  optional string metadata_projection_json = 15 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
+  // `createGroup`: that container, which the engine fetches and verifies.
+  optional string metadata_container_id = 15 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteOrgWorkflowRequest {

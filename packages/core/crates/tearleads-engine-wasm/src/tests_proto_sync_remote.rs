@@ -7,15 +7,15 @@ use tearleads_proto::engine::v1::{
     ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, ContactsSliceParams,
     DocumentHistorySliceParams, DocumentSessionSliceParams, ExplorerSliceParams,
     FavoritesSliceParams, GetSliceSnapshotRequest, GetSliceSnapshotResponse, GetSyncStatusRequest,
-    GetSyncStatusResponse, InstallBlobKeyRequest, InstallBlobKeyResponse, OpenGroupNameRequest,
-    OrgManagerSliceParams, RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest,
-    RemoteAuthWorkflowResponse, RemoteContainerMutationRequest, RemoteOrgWorkflowRequest,
-    RemoteRootAdminRequest, RemoteRootAdminResponse, RootAdminOperation, RuntimeSliceParams,
-    SaveDocumentRequest, SaveDocumentResponse, SeedLocalSyncRefusalsRequest,
-    SeedLocalSyncRefusalsResponse, SyncAuthorCredentials, SyncDeliverHttpErrorRequest,
-    SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse,
-    SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse, SyncHttpHeader, SyncInitRequest,
-    SyncInitResponse, SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLifecycle,
+    GetSyncStatusResponse, InstallBlobKeyRequest, InstallBlobKeyResponse, OrgManagerSliceParams,
+    RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse,
+    RemoteContainerMutationRequest, RemoteOrgWorkflowRequest, RemoteRootAdminRequest,
+    RemoteRootAdminResponse, RootAdminOperation, RuntimeSliceParams, SaveDocumentRequest,
+    SaveDocumentResponse, SeedLocalSyncRefusalsRequest, SeedLocalSyncRefusalsResponse,
+    SyncAuthorCredentials, SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse,
+    SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse, SyncFetchPurgeProofRequest,
+    SyncFetchPurgeProofResponse, SyncHttpHeader, SyncInitRequest, SyncInitResponse,
+    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLifecycle,
     SyncListDocumentAttachmentsRequest, SyncListDocumentAttachmentsResponse, SyncLoginWsTicket,
     SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest, SyncOnTimerResponse,
     SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest, SyncOnWsFrameResponse,
@@ -384,7 +384,7 @@ fn sync_service_workflow_queries_and_unwrap_validation() -> TestRes<()> {
 
     h.expect_err(
         &sync_rpc("OpenGroupName"),
-        &OpenGroupNameRequest {
+        &tearleads_proto::engine::v1::OpenGroupNameRequest {
             organization_id: "org-1".to_owned(),
             group_id: "group-1".to_owned(),
             state_hash: "a".repeat(64),

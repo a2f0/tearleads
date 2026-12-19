@@ -2,6 +2,7 @@
 //! `deleteGroup`, `addUserToGroup`, `removeUserFromGroup`, `setGrant`,
 //! `revokeGrant`).
 
+#[cfg(test)]
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
@@ -47,11 +48,11 @@ impl OwnedPrincipalSigner {
 /// What a group commit asks for.
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum RequestedGroupChange {
-    /// A new group, whose name is still to be sealed with the key of the
+    /// A new group, whose name is still to be sealed with the current key of the
     /// organization's metadata container.
     Create {
         name: Zeroizing<String>,
-        metadata_projection: Value,
+        metadata_container_id: String,
     },
     /// A change that can be authored as it is.
     Edit(GroupCommitChange),
@@ -123,7 +124,7 @@ pub(crate) fn parse_group_commit_spec(
     let change = match operation {
         "createGroup" => RequestedGroupChange::Create {
             name: Zeroizing::new(text("name")?),
-            metadata_projection: req_obj_field(params, "metadataProjection")?.clone(),
+            metadata_container_id: text("metadataContainerId")?,
         },
         "deleteGroup" => RequestedGroupChange::Edit(GroupCommitChange::Delete),
         "addUserToGroup" => RequestedGroupChange::Edit(GroupCommitChange::AddUser {

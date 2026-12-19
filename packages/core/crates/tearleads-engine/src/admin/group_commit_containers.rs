@@ -5,7 +5,8 @@ use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::StringMap;
 
-use super::group_commit::{GroupCommitChange, GroupCommitInput, load_directory_group};
+use super::group_commit::{GroupCommitChange, GroupCommitInput};
+use super::group_commit_directory::load_directory_group;
 use super::policy_mutations::{
     OrganizationAuthorityDescriptor, PrincipalGrantEntry, PrincipalProjectionEntry,
     SignedPrincipalPolicyOutput,

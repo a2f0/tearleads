@@ -29,7 +29,7 @@ const OTHER_USER_ID = "66666666-6666-4666-8666-666666666666";
 
 const GROUP_CHANGES: ReadonlyArray<EngineRemoteGroupCommitChange> = [
   {
-    metadataProjection: { containerKeks: [] },
+    metadataContainerId: CONTAINER_ID,
     name: "Family",
     operation: "createGroup",
   },
@@ -135,7 +135,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
       "accessLevel",
       "containerId",
       "identityBundleFingerprint",
-      "metadataProjectionJson",
+      "metadataContainerId",
       "name",
       "userId",
     ];
@@ -144,11 +144,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
         ...GROUP_COMMIT,
         ...change,
       });
-      const { operation, ...named } = change;
-      const fields =
-        operation === "createGroup"
-          ? { metadataProjectionJson: '{"containerKeks":[]}', name: "Family" }
-          : named;
+      const { operation: _, ...fields } = change;
       const sent = Object.entries(request.groupCommit ?? {}).filter(([field]) =>
         changeFields.includes(field),
       );
@@ -308,11 +304,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
             [
               { ...GROUP_COMMIT, ...change },
               {
-                // A new group's name is sealed before its policy is authored.
-                errorIncludes:
-                  change.operation === "createGroup"
-                    ? "containerKeks"
-                    : "organization policy",
+                errorIncludes: "organization policy",
                 kind: "local",
                 ok: false,
               },
