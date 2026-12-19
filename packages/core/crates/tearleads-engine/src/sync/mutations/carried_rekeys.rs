@@ -19,6 +19,7 @@ use super::wire_types::{
     classify_container_mutation_http_error, parse_descendant_rekeys_required,
 };
 use super::workflows::ContainerMutationContext;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Re-roots `descendant` on an unaccepted speculative `rotated` ancestor
 /// projection (`rebaseContainerWriterProjection` in `rekeyProjection.ts`).
@@ -192,6 +193,7 @@ where
     R: RngPort + ?Sized,
 {
     let primary_org_id = &primary_plan.head.organization_id;
+    let checkpoints = RecipientCheckpoints::load(storage)?;
     let mut speculative_paths: Vec<Value> = vec![primary_plan.writer_projection.clone()];
     let mut known_keks = base_known_keks.clone();
     let _ = known_keks.insert(
@@ -225,7 +227,7 @@ where
                 "required descendant {container_id} does not sit below the rotated container"
             ))
         })?;
-        let input = ctx.rotation_input(&rebased, None, &known_keks);
+        let input = ctx.rotation_input(&rebased, None, &checkpoints, &known_keks);
         let rekey_plan = build_container_rekey_plan(crypto, rng, &input)?;
         let _ = known_keks.insert(
             rekey_plan.container_key_epoch_id.clone(),

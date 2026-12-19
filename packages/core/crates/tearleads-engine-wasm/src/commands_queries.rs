@@ -1,5 +1,5 @@
 //! Enriched document summaries and cross-container listing (`listAllDocuments`,
-//! `loadDocumentSummary`) for `tearleads-engine-wasm`.
+//! `loadDocumentSummary`, `findDocumentSummary`) for `tearleads-engine-wasm`.
 
 #[cfg(test)]
 use serde_json::{Value, json};
@@ -169,6 +169,19 @@ pub(crate) fn decode_proj_row(row: &SqlRow) -> Option<DocumentProjectionRecord> 
     })
 }
 
+const HYDRATED_SQL: &str =
+    "NOT (d.document_id IS NOT NULL AND COALESCE(d.snapshot_end_version, '') = '')";
+
+/// Matches a document that the container bound at `?idx` holds, as its place
+/// or as a link.
+fn in_container_sql(idx: usize) -> String {
+    format!(
+        "(p.container_id = ?{idx} OR EXISTS (SELECT 1 FROM \"document_container_projection\" l \
+          WHERE (l.document_id = p.local_id OR (p.document_id IS NOT NULL AND l.document_id = p.document_id)) \
+            AND l.container_id = ?{idx}))"
+    )
+}
+
 /// Lists documents across containers with optional filters.
 #[inline(never)]
 pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
@@ -195,11 +208,7 @@ pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
     )];
     if let Some(cid) = input.container_id {
         let idx = bindings.len() + 1;
-        clauses.push(format!(
-            "(p.container_id = ?{idx} OR EXISTS (SELECT 1 FROM \"document_container_projection\" l \
-              WHERE (l.document_id = p.local_id OR (p.document_id IS NOT NULL AND l.document_id = p.document_id)) \
-                AND l.container_id = ?{idx}))"
-        ));
+        clauses.push(in_container_sql(idx));
         bindings.push(SqlValue::Text(cid.to_owned()));
     }
     if let Some(kind) = input.document_kind {
@@ -216,10 +225,7 @@ pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
         bindings.push(SqlValue::Text(org.to_owned()));
     }
     if input.require_hydrated {
-        clauses.push(
-            "NOT (d.document_id IS NOT NULL AND COALESCE(d.snapshot_end_version, '') = '')"
-                .to_owned(),
-        );
+        clauses.push(HYDRATED_SQL.to_owned());
     }
     let where_sql = clauses.join(" AND ");
     let mut storage = HostStoragePort::new(host);
@@ -288,22 +294,57 @@ pub(crate) fn load_document_summary_core<H: EngineHostCallbacks>(
     local_id: &str,
     require_hydrated: bool,
 ) -> Result<Option<DocumentProjectionRecord>, (&'static str, String)> {
-    let mut storage = HostStoragePort::new(host);
-    let hydrated_sql = if require_hydrated {
-        "AND NOT (d.document_id IS NOT NULL AND COALESCE(d.snapshot_end_version, '') = '')"
-    } else {
-        ""
-    };
-    let res = storage
+    let mut matching = "p.local_id = ?1".to_owned();
+    if require_hydrated {
+        matching.push_str(" AND ");
+        matching.push_str(HYDRATED_SQL);
+    }
+    first_projection_row(host, &matching, vec![SqlValue::Text(local_id.to_owned())])
+}
+
+/// Finds the local row of one remote document, whatever its kind. Every device
+/// but the one that made a document holds it under its remote ID, so a caller
+/// that knows a document by that ID cannot guess its local one.
+#[inline(never)]
+pub(crate) fn find_document_summary_core<H: EngineHostCallbacks>(
+    host: &H,
+    document_id: &str,
+    container_id: Option<&str>,
+    require_hydrated: bool,
+) -> Result<Option<DocumentProjectionRecord>, (&'static str, String)> {
+    let mut matching =
+        "(p.document_id = ?1 OR (p.local_id = ?1 AND p.document_id IS NULL))".to_owned();
+    let mut bindings = vec![SqlValue::Text(document_id.to_owned())];
+    if let Some(container_id) = container_id {
+        matching.push_str(" AND ");
+        matching.push_str(&in_container_sql(2));
+        bindings.push(SqlValue::Text(container_id.to_owned()));
+    }
+    if require_hydrated {
+        matching.push_str(" AND ");
+        matching.push_str(HYDRATED_SQL);
+    }
+    first_projection_row(host, &matching, bindings)
+}
+
+/// The first row that `matching` accepts, one with a remote ID before one
+/// without.
+fn first_projection_row<H: EngineHostCallbacks>(
+    host: &H,
+    matching: &str,
+    bindings: Vec<SqlValue>,
+) -> Result<Option<DocumentProjectionRecord>, (&'static str, String)> {
+    let res = HostStoragePort::new(host)
         .exec(&SqlQuery {
             sql: format!(
                 r#"SELECT p.local_id, p.document_id, p.container_id, p.organization_id,
                           p.document_kind, p.icon, p.title, p.updated_at
                    FROM "document_projection" p
                    LEFT JOIN "documents" d ON d.app_kind = 'documents' AND d.local_id = p.local_id
-                   WHERE p.local_id = ?1 {hydrated_sql} LIMIT 1"#
+                   WHERE {matching}
+                   ORDER BY p.document_id IS NULL, p.local_id LIMIT 1"#
             ),
-            bindings: vec![SqlValue::Text(local_id.to_owned())],
+            bindings,
         })
         .map_err(crate::cmd_errors::repo_err)?;
     Ok(res.rows.first().and_then(decode_proj_row))

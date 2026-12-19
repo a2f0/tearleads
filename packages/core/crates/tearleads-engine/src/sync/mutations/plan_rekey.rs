@@ -29,6 +29,7 @@ use super::wire_types::ContainerMutationPlanHead;
 use super::wraps::{
     CallerUnwrapKeys, assert_author_access_on_projection, unwrap_container_kek_path_for_mutation,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Authored container rotation plan (`rekey`, `revoke`, or `move`) carrying the
 /// newly minted 32-byte KEK and speculative post-rotation projection.
@@ -73,6 +74,8 @@ pub struct ContainerRotationPlanInput<'a> {
     pub user_targets: &'a tearleads_core::canonical::StringMap<UserEncryptionTarget>,
     /// Current verified group principal policy refs indexed by `principalId`.
     pub group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    /// The newest states this device has verified. No key is wrapped for an older one.
+    pub checkpoints: &'a RecipientCheckpoints,
     /// Pre-unwrapped container KEKs indexed by `containerKeyEpochId`.
     pub known_keks: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     /// ISO-8601 UTC `signedAt` timestamp.
@@ -374,6 +377,7 @@ pub(super) fn finalize_rotation_plan<R: RngPort + ?Sized>(
         &spec.direct_grants,
         spec.input.user_targets,
         spec.input.group_policies,
+        spec.input.checkpoints,
     )?;
     build_rotation_plan_output(
         spec, &paths, dest_path, next_epoch, signed, derived, key_epoch, wraps_out,

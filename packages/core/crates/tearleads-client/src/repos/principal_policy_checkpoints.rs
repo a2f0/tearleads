@@ -1,7 +1,7 @@
 //! SQLite repository for `principal_policy_checkpoints` monotonic ownership
 //! and anti-rollback pins, re-exported through [`super::checkpoints`].
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::checkpoint_decisions::{
     PrincipalPolicyCheckpointDecision, PrincipalPolicyPinRef, PrincipalPolicyStateRef,
@@ -78,9 +78,26 @@ pub fn get_principal_policy_checkpoint<S: StoragePort + ?Sized>(
             SqlValue::Text(principal_id.to_owned()),
         ],
     )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
+    res.rows.first().map(checkpoint_from_row).transpose()
+}
+
+/// Reads every `principal_policy_checkpoints` row.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_principal_policy_checkpoints<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<PrincipalPolicyCheckpoint>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT principal_type, principal_id, organization_id, version, state_hash, updated_at
+           FROM "principal_policy_checkpoints""#,
+        Vec::new(),
+    )?;
+    res.rows.iter().map(checkpoint_from_row).collect()
+}
+
+fn checkpoint_from_row(row: &SqlRow) -> Result<PrincipalPolicyCheckpoint, RepoError> {
     let version = opt_i64(row, "principal_policy_checkpoints", "version")?;
     let state_hash = opt_text(row, "principal_policy_checkpoints", "state_hash")?;
     let updated_at = opt_text(row, "principal_policy_checkpoints", "updated_at")?;
@@ -99,12 +116,12 @@ pub fn get_principal_policy_checkpoint<S: StoragePort + ?Sized>(
             });
         }
     };
-    Ok(Some(PrincipalPolicyCheckpoint {
+    Ok(PrincipalPolicyCheckpoint {
         principal_type: req_text(row, "principal_policy_checkpoints", "principal_type")?,
         principal_id: req_text(row, "principal_policy_checkpoints", "principal_id")?,
         organization_id: req_text(row, "principal_policy_checkpoints", "organization_id")?,
         pin,
-    }))
+    })
 }
 
 /// Pins the immutable owning `organization_id` for a principal before any

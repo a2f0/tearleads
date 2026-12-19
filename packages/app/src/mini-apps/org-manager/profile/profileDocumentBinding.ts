@@ -1,13 +1,6 @@
 import { isDocumentsAuthorityCurrent } from "@tearleads/app-domain/stores/documents/documentsAuthority";
-import {
-  deriveStableDocumentId,
-  type EngineClient,
-  type Tearleads,
-} from "@tearleads/client-sdk";
-import {
-  listEngineAllDocuments,
-  loadEngineDocumentSummary,
-} from "@tearleads/client-sdk/engine-workflows";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import { findEngineDocumentOwner } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -59,38 +52,11 @@ async function resolveEngineProfileBinding(
   const container = await request.ensureContainer();
   if (!stillCurrent()) return { status: "unavailable" };
   if (!container?.id) return { status: "retry" };
-  const preferred = await loadEngineDocumentSummary(
-    engineClient,
-    request.preferredLocalId,
-  );
+  const owner = await findEngineDocumentOwner(engineClient, {
+    documentId: targetDocumentId,
+    preferredLocalId: request.preferredLocalId,
+  });
   if (!stillCurrent()) return { status: "unavailable" };
-  if (preferred) {
-    const preferredIdentity =
-      preferred.documentId ?? (await deriveStableDocumentId(preferred.id));
-    if (!stillCurrent()) return { status: "unavailable" };
-    if (preferredIdentity === targetDocumentId) {
-      return {
-        status: "ready",
-        value: {
-          containerId: container.id,
-          documentId: targetDocumentId,
-          localId: preferred.id,
-        },
-      };
-    }
-  }
-  const allDocuments = await listEngineAllDocuments(engineClient);
-  if (!stillCurrent()) return { status: "unavailable" };
-  const owner =
-    allDocuments.find(
-      (doc) =>
-        doc.documentId === targetDocumentId && doc.containerId === container.id,
-    ) ??
-    allDocuments.find((doc) => doc.documentId === targetDocumentId) ??
-    allDocuments.find(
-      (doc) => doc.id === targetDocumentId && doc.documentId === null,
-    ) ??
-    null;
   if (owner) {
     return {
       status: "ready",

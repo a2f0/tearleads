@@ -31,6 +31,7 @@ use super::wraps::{
     build_container_parent_wrap, resolve_author_access_on_projection,
     unwrap_container_kek_path_for_mutation,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Authored container create plan (root or child) ready for HTTP submission.
 pub struct ContainerCreatePlan {
@@ -78,6 +79,8 @@ pub struct ChildContainerCreateInput<'a> {
     pub caller_keys: &'a CallerUnwrapKeys,
     /// Group principal policies for author access & request policy refs.
     pub group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    /// The newest states this device has verified. No key is wrapped for an older one.
+    pub checkpoints: &'a RecipientCheckpoints,
     /// Pre-unwrapped KEKs indexed by `containerKeyEpochId`.
     pub known_keks: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     /// ISO-8601 UTC `signedAt` timestamp.
@@ -145,6 +148,7 @@ pub(crate) fn build_child_container_create_plan<C: BulkCryptoPort + ?Sized, R: R
         &container_kek,
         &unwrapped,
         input.initial_group_grants,
+        input.checkpoints,
     )?;
     let key_epoch = build_container_key_epoch_json(
         &container_id,
@@ -238,6 +242,7 @@ fn validate_child_create_parent<C: BulkCryptoPort + ?Sized>(
     Ok((unwrapped, author_access))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_child_create_wraps<R: RngPort + ?Sized>(
     rng: &mut R,
     epoch_id: &str,
@@ -246,6 +251,7 @@ fn build_child_create_wraps<R: RngPort + ?Sized>(
     container_kek: &[u8; 32],
     unwrapped_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     initial_group_grants: &[(&GroupPrincipalPolicyRef, &str)],
+    checkpoints: &RecipientCheckpoints,
 ) -> Result<Vec<Value>, SyncError> {
     let parent_pk = parent_kek_public_key(parent.manifest_bundle, parent.kek)?;
     assert_parent_public_key_matches_held_kek(
@@ -267,6 +273,7 @@ fn build_child_create_wraps<R: RngPort + ?Sized>(
     )?;
     let mut wraps = vec![parent_wrap];
     for &(pol, _) in initial_group_grants {
+        checkpoints.check_group(pol)?;
         let (gw, _) = build_container_group_wrap(rng, epoch_id, manifest_hash, pol, container_kek)?;
         wraps.push(gw);
     }

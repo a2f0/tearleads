@@ -5,6 +5,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::org_anchors::record_principal_grant_retirement;
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_commit::{
     AuthoredGroupCommit, GrantedContainers, GroupCommitChange, GroupCommitInput,
     author_group_commit, directory_group_policies,
@@ -18,15 +19,16 @@ use tearleads_engine::admin::policy_journal::{
 };
 use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, PrincipalSigner};
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::mutations::CallerUnwrapKeys;
+use tearleads_engine::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 use tearleads_engine::sync::warm_missing_projection_device_signers;
+use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
 
 use crate::commands_remote_containers::{
-    merge_caller_keys, merge_group_policies, merge_signer_public_keys,
+    current_user_targets, merge_caller_keys, merge_group_policies, merge_signer_public_keys,
 };
 use crate::commands_remote_org_group_keys::adopt_committed_groups;
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
@@ -38,7 +40,15 @@ use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePo
 use crate::remote_tape::encode_sync_error_payload;
 use crate::sync_effects::StepHttpPort;
 
-type CommitResult = Result<(Value, Vec<&'static str>), SyncError>;
+type CommitReport = (Value, Vec<&'static str>);
+type CommitResult = Result<CommitReport, SyncError>;
+
+/// What became of one attempt to commit a group change.
+enum CommitAttempt {
+    Finished(CommitReport),
+    /// The server refused it, so nothing was committed.
+    Refused(SyncError),
+}
 
 /// The signed request that `mutation` submits.
 pub(crate) const fn request_of(mutation: &AuthoredPrincipalMutation) -> &Value {
@@ -192,7 +202,9 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
     )
 }
 
-/// Authors, submits and stores one group commit.
+/// Authors, submits and stores one group commit. If it fails because a user or
+/// another group is out of date, reads that one and authors it again: nothing of
+/// the failed attempt was committed.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
@@ -204,6 +216,46 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
     spec: &GroupCommitSpec,
     now_iso: &str,
 ) -> CommitResult {
+    let mut reads = RecipientReads::default();
+    loop {
+        let live = executor.as_deref_mut();
+        let (err, report) =
+            match attempt_group_commit(storage, client, rng, held, live, spec, now_iso) {
+                Ok(CommitAttempt::Finished(report)) => return Ok(report),
+                Ok(CommitAttempt::Refused(err)) => {
+                    let report = encode_uncommitted("initial_refusal", spec, &err, false);
+                    (err, Some(report))
+                }
+                Err(err) => (err, None),
+            };
+        let Some(exec) = executor.as_deref_mut() else {
+            return report.ok_or(err);
+        };
+        let mut ports = MutationPorts {
+            exec,
+            storage: &mut *storage,
+            client: client.as_sync_client_mut(),
+            crypto: &PureRustBulkCrypto,
+            rng: &mut *rng,
+            held: &mut *held,
+        };
+        if !ports.refresh_named_by(&err, &mut reads, now_iso)? {
+            return report.ok_or(err);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attempt_group_commit<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
+    mut executor: Option<&mut DefaultSyncLaneExecutor>,
+    spec: &GroupCommitSpec,
+    now_iso: &str,
+) -> Result<CommitAttempt, SyncError> {
+    let user_targets = current_user_targets(storage, &spec.user_targets, executor.as_deref())?;
     let author = &spec.author;
     let mut caller_keys = merge_caller_keys(
         &spec.caller_keys,
@@ -233,6 +285,7 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             &created
         }
     };
+    let checkpoints = RecipientCheckpoints::load(storage)?;
     let AuthoredGroupCommit {
         mut mutation,
         group_head,
@@ -249,13 +302,14 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             },
             signing_public_key: &author.signer_public_key,
             signing_secret_key: &author.signer_secret_key,
+            checkpoints,
         },
         &GroupCommitInput {
             organization_id: &spec.scope.organization_id,
             organization_state_hash: &spec.organization_state_hash,
             group_id: &spec.group_id,
             change,
-            user_targets: &spec.user_targets,
+            user_targets: &user_targets,
             caller_keys: &caller_keys,
             signed_at: now_iso,
         },
@@ -269,6 +323,7 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             held,
             executor.as_deref_mut(),
             spec,
+            &user_targets,
             containers,
             &mut mutation,
             group_head.as_ref(),
@@ -284,13 +339,12 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             group_head.as_ref(),
             &response,
             now_iso,
-        ),
-        JournalSubmitOutcome::InitialRefusal { error } => {
-            Ok(encode_uncommitted("initial_refusal", spec, &error, false))
-        }
-        JournalSubmitOutcome::OutcomeUnknown { error } => {
-            Ok(encode_uncommitted("outcome_unknown", spec, &error, true))
-        }
+        )
+        .map(CommitAttempt::Finished),
+        JournalSubmitOutcome::InitialRefusal { error } => Ok(CommitAttempt::Refused(error)),
+        JournalSubmitOutcome::OutcomeUnknown { error } => Ok(CommitAttempt::Finished(
+            encode_uncommitted("outcome_unknown", spec, &error, true),
+        )),
     }
 }
 
@@ -305,6 +359,7 @@ fn submit_with_containers<H: EngineHostCallbacks>(
     held: &mut HeldProjectionCitations,
     executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &GroupCommitSpec,
+    user_targets: &StringMap<UserEncryptionTarget>,
     containers: &GrantedContainers,
     mutation: &mut AuthoredPrincipalMutation,
     group_head: Option<&PrincipalHeadRef>,
@@ -325,7 +380,7 @@ fn submit_with_containers<H: EngineHostCallbacks>(
     let mut warmed_chains = Vec::new();
     let inputs = RematMutationInputs {
         author: &spec.author,
-        user_targets: &spec.user_targets,
+        user_targets,
         caller_keys: &containers.caller_keys,
         group_policies: &group_policies,
         now_iso,

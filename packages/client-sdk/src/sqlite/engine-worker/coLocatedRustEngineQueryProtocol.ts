@@ -6,6 +6,7 @@ import type {
   EngineContactIdentityCandidate,
   EngineDatabaseCharacteristicsResult,
   EngineDismissLocalSyncNoticeResult,
+  EngineFindDocumentSummaryOptions,
   EngineIdentityAccountBindingResult,
   EngineListAllDocumentsOptions,
   EngineListAllDocumentsResult,
@@ -57,6 +58,12 @@ export type CoLocatedRustEngineQueryRequest =
       readonly method: "loadDocumentSummary";
       readonly localId: string;
       readonly requireHydrated?: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly method: "findDocumentSummary";
+      readonly documentId: string;
+      readonly options?: EngineFindDocumentSummaryOptions;
     }
   | {
       readonly id: number;

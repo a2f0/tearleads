@@ -34,6 +34,7 @@ use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 type TwoDevices = (
@@ -129,6 +130,7 @@ pub(crate) fn setup_with_admin_grants(
         device_id: "root",
         signing_public_key: &root.signing_public_key,
         signing_secret_key: &root.signing_secret_key,
+        checkpoints: RecipientCheckpoints::none(),
     };
     let mut rng_a = TestRng(71);
     let admins_v1 = build_initial_group_policy(
@@ -313,7 +315,7 @@ fn pending_marker_survives_503_and_clears_when_flush_rotates_personal_org() {
     let mut held = HeldProjectionCitations::default();
 
     // 1) Offline 503 fails flush and leaves durable pending marker intact!
-    http.fail_commits_with_503 = true;
+    http.commit_failure = Some(503);
     let err = run_flush(&mut db1, &mut http, &mut rng, &mut held, &actor).unwrap_err();
     assert!(matches!(
         err,
@@ -325,7 +327,7 @@ fn pending_marker_survives_503_and_clears_when_flush_rotates_personal_org() {
     );
 
     // 2) Online retry recovers pending Admins journal, rotates Members to epoch 2, clears marker!
-    http.fail_commits_with_503 = false;
+    http.commit_failure = None;
     let outcome = run_flush(&mut db1, &mut http, &mut rng, &mut held, &actor).unwrap();
     assert!(matches!(
         outcome,

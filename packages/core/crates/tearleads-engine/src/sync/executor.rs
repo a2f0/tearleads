@@ -236,40 +236,10 @@ impl DefaultSyncLaneExecutor {
     /// Merges a verified [`GroupPrincipalPolicyRef`] while preserving verified
     /// historical heads across versions (keeping the highest version as head).
     pub fn merge_group_policy(&mut self, incoming: GroupPrincipalPolicyRef) {
-        let pid = incoming.principal_id.clone();
-        let Some(existing_slot) = self.group_policies.get_mut(&pid) else {
-            let _ = self.group_policies.insert(pid, incoming);
-            return;
-        };
-        let existing = existing_slot.clone();
-        let (mut primary, secondary) = if incoming.version >= existing.version {
-            (incoming, existing)
-        } else {
-            (existing, incoming)
-        };
-        let mut seen = tearleads_core::canonical::collect_btree_set([primary.state_hash.clone()]);
-        let mut merged_hist = Vec::new();
-        for h in primary.historical_heads {
-            if seen.insert(h.state_hash.clone()) {
-                merged_hist.push(h);
-            }
+        match self.group_policies.get_mut(&incoming.principal_id) {
+            Some(held) => *held = incoming.merged_with(held.clone()),
+            None => self.register_group_policy(incoming),
         }
-        if seen.insert(secondary.state_hash.clone()) {
-            merged_hist.push(super::mutations::author::HistoricalGroupPrincipalHead {
-                version: secondary.version,
-                key_epoch: secondary.key_epoch,
-                state_hash: secondary.state_hash,
-                key_fingerprint: secondary.key_fingerprint,
-                member_user_ids: secondary.member_user_ids,
-            });
-        }
-        for h in secondary.historical_heads {
-            if seen.insert(h.state_hash.clone()) {
-                merged_hist.push(h);
-            }
-        }
-        primary.historical_heads = merged_hist;
-        *existing_slot = primary;
     }
 
     /// Tracks removed attachment slots for detach reconciliation on `document_id`.

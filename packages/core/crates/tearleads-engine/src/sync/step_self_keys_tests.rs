@@ -28,6 +28,7 @@ use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::step_policy_warmup::GroupPolicyWarmupStep;
 use crate::sync::step_self_keys::SelfKeyEpochRefreshStep;
@@ -189,6 +190,7 @@ fn surviving_device_refreshes_epoch2_mid_session_while_removed_device_stays_isol
             device_id: "root",
             signing_public_key: &root.signing_public_key,
             signing_secret_key: &root.signing_secret_key,
+            checkpoints: RecipientCheckpoints::none(),
         },
         &InitialGroupPolicyInput {
             group_id: GRP_ID,

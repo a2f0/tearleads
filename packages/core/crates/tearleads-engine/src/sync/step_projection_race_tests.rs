@@ -30,6 +30,7 @@ use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair_carried::commit_rotation_ack;
 use super::verified_read::is_rollback_refusal;
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_test_helpers::{UserActor, ack_from_mutation_request, make_root_plan};
 use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
 use crate::sync_transport_tests::json_resp;
@@ -216,6 +217,7 @@ fn an_acknowledged_ancestor_rekey_counts_as_a_trust_commit() {
             group_policies: &StringMap::new(),
             known_keks: &StringMap::new(),
             signed_at: "2026-04-01T00:00:00.000Z",
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();

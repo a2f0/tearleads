@@ -14,6 +14,7 @@ use super::document_write::random_uuid_v4;
 use super::executor_doc_purge::{
     read_bundle_epoch, record_sync_failure, sync_document_access_metadata,
 };
+use super::listing_reads::settle_listed_document_read;
 use super::peer_rebase::PeerRefusalKind;
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
@@ -176,6 +177,13 @@ impl DocumentSyncStepMachine {
                 deps.env.now_iso,
             )?;
         }
+        settle_listed_document_read(
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            proj,
+        )?;
         deps.exec
             .insert_verified_doc_projection(self.document_id.clone(), proj.clone());
         deps.exec.stats_mut().incr_document_sync();

@@ -7,6 +7,7 @@ use tearleads_core::CoreError;
 use tearleads_core::keying::KeyingRefusal;
 use thiserror::Error;
 
+use super::recipient_checkpoints::Recipient;
 use crate::blobs::BlobError;
 use crate::crdt::EngineCrdtError;
 
@@ -110,6 +111,9 @@ pub enum SyncError {
         "container rekey keyring override omits an epoch the container's signed lineage names; rebuild from current log"
     )]
     ContainerKeyringOverrideStale,
+    /// A key was about to be wrapped for a state this device has moved past.
+    #[error("the state held for {0} is stale")]
+    RecipientBehind(Recipient),
     /// Container path exceeds `MAX_CONTAINER_PATH_LENGTH` (`container_path_too_deep`).
     #[error("container path exceeds maximum depth")]
     ContainerPathTooDeep,
@@ -159,10 +163,9 @@ impl SyncError {
         matches!(self, Self::Port(PortError::Network(_)))
     }
 
-    /// Returns `true` when the failure is temporary (unreachable server,
-    /// timeout, rate limit, `5xx` server/gateway outage, `202` preparation
-    /// pending, or expired session awaiting renewal), so the engine retries it
-    /// without raising a user-facing refusal code.
+    /// Returns `true` when the failure is temporary (no answer, rate limit, `5xx`,
+    /// `202` preparation pending, expired session, or a recipient to read again),
+    /// so the engine retries it without raising a user-facing refusal code.
     #[must_use]
     pub const fn is_transient_failure(&self) -> bool {
         matches!(
@@ -170,6 +173,7 @@ impl SyncError {
             Self::Port(PortError::Network(_))
                 | Self::PreparationExhausted { .. }
                 | Self::AmbiguousPreparationOutcome(_)
+                | Self::RecipientBehind(_)
                 | Self::HttpStatus {
                     status: 401 | 408 | 429 | 500..=599,
                     ..

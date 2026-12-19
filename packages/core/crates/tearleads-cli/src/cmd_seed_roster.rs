@@ -22,6 +22,7 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::derive_organization_roster_profile_system_slot;
 use tearleads_engine::seed::roster::RosterProvisioningContext;
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_host::account_store::NativeAccountStore;
 use zeroize::Zeroizing;
 
@@ -61,6 +62,7 @@ impl PreparedRosterState {
         api_origin: &'a str,
         account: &'a PersonalAccountContext,
         derived: &'a DerivedIdentity,
+        checkpoints: RecipientCheckpoints,
         now_iso: &'a str,
     ) -> RosterProvisioningContext<'a> {
         RosterProvisioningContext {
@@ -71,6 +73,7 @@ impl PreparedRosterState {
                 device_id: &account.author.signer_device_id,
                 signing_public_key: &account.author.signer_public_key,
                 signing_secret_key: &account.author.signer_secret_key,
+                checkpoints,
             },
             owner_signing_private_key: &derived.keys.signing_secret_key,
             owner_encryption_secret_key: account

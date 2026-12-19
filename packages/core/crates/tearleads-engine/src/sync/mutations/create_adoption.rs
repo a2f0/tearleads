@@ -27,6 +27,7 @@ use super::wire_types::{
     park_or_propagate_intent_http_error,
 };
 use super::workflows::{CreatedContainerResult, create_container};
+use crate::sync::step_recipient_refresh::MutationPorts;
 
 const CODE_CONTAINER_ALREADY_EXISTS: &str = "container_already_exists";
 const CODE_SYSTEM_SLOT_EXISTS: &str = "container_system_slot_exists";
@@ -74,23 +75,6 @@ enum CreateReplayPrep {
         container: Box<ContainerRecord>,
         parent_org_id: String,
     },
-}
-
-struct CreateAttemptPorts<
-    'a,
-    'b,
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-> {
-    exec: &'a mut DefaultSyncLaneExecutor,
-    storage: &'a mut S,
-    client: &'a mut SyncHttpClient<'b, H, K>,
-    crypto: &'a C,
-    rng: &'a mut R,
-    held: &'a mut HeldProjectionCitations,
 }
 
 fn prepare_create_replay<S: StoragePort + ?Sized>(
@@ -143,7 +127,7 @@ fn prepare_create_replay<S: StoragePort + ?Sized>(
 }
 
 fn fetch_or_prime_parent_projection<S, H, K, C, R>(
-    ports: &mut CreateAttemptPorts<'_, '_, S, H, K, C, R>,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     target_container_id: &str,
     allow_cached: bool,
     now_iso: &str,
@@ -174,10 +158,10 @@ where
 }
 
 fn submit_container_create<S, H, K, C, R>(
-    ports: &mut CreateAttemptPorts<'_, '_, S, H, K, C, R>,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     parent_org_id: &str,
     container: &ContainerRecord,
-    parent_proj: Value,
+    parent_proj: &Value,
     now_iso: &str,
 ) -> Result<CreatedContainerResult, SyncError>
 where
@@ -188,23 +172,25 @@ where
     R: RngPort + ?Sized,
 {
     let author = ports.exec.author_for_organization(parent_org_id);
-    let (ctx, known_keks) = ports
-        .exec
-        .split_mutation_context_with_author_mut(&author, now_iso);
-    create_container(
-        ports.storage,
-        ports.client,
-        ports.crypto,
-        ports.rng,
-        ports.held,
-        parent_proj,
-        Some(&container.id),
-        None,
-        container.system_slot.as_deref(),
-        &[],
-        &ctx,
-        known_keks,
-    )
+    ports.retry_with_current(now_iso, |ports| {
+        let (ctx, known_keks) = ports
+            .exec
+            .split_mutation_context_with_author_mut(&author, now_iso);
+        create_container(
+            ports.storage,
+            ports.client,
+            ports.crypto,
+            ports.rng,
+            ports.held,
+            parent_proj.clone(),
+            Some(&container.id),
+            None,
+            container.system_slot.as_deref(),
+            &[],
+            &ctx,
+            known_keks,
+        )
+    })
 }
 
 fn settle_created_container<S: StoragePort + ?Sized>(
@@ -280,7 +266,7 @@ where
                 parent_org_id,
             } => (*container, parent_org_id),
         };
-    let mut ports = CreateAttemptPorts {
+    let mut ports = MutationPorts {
         exec,
         storage,
         client,
@@ -297,8 +283,13 @@ where
         Ok(pair) => pair,
         Err(err) => return park_or_propagate_create_error(ports.storage, intent, err, now_iso),
     };
-    let mut create_res =
-        submit_container_create(&mut ports, &parent_org_id, &container, parent_proj, now_iso);
+    let mut create_res = submit_container_create(
+        &mut ports,
+        &parent_org_id,
+        &container,
+        &parent_proj,
+        now_iso,
+    );
     if used_primed_parent && matches!(create_res, Err(SyncError::HttpStatus { status: 409, .. })) {
         ports
             .exec
@@ -318,7 +309,7 @@ where
             &mut ports,
             &parent_org_id,
             &container,
-            fresh_parent,
+            &fresh_parent,
             now_iso,
         );
     }

@@ -22,7 +22,6 @@ use super::ancestor_repair::fetch_single_container_projection;
 use super::plan_move_recite::{
     AppliedContainerMove, MovePlanOutcome, build_container_move_plan, build_container_recite_plan,
 };
-use super::plan_rekey::ContainerRotationPlanInput;
 use super::projection_verify::verify_container_writer_projection;
 use super::wire_types::{
     ContainerReciteAck, MAX_CONTAINER_PATH_LENGTH, MAX_RECITES_PER_PASS,
@@ -31,6 +30,7 @@ use super::wire_types::{
 use super::workflows::{
     ContainerMutationContext, RotatedContainerResult, finish_rotation_workflow,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Outcome of [`move_container`] or [`replay_move_container`].
 #[derive(Debug)]
@@ -76,16 +76,12 @@ where
     let outcome = build_container_move_plan(
         crypto,
         rng,
-        &ContainerRotationPlanInput {
-            projection: source_projection,
-            keyring_entries_override: None,
-            author: ctx.author,
-            caller_keys: ctx.caller_keys,
-            user_targets: ctx.user_targets,
-            group_policies: ctx.group_policies,
+        &ctx.rotation_input(
+            source_projection,
+            None,
+            &RecipientCheckpoints::load(storage)?,
             known_keks,
-            signed_at: ctx.now_iso,
-        },
+        ),
         dest_projection,
         adopt_applied_move,
     )?;

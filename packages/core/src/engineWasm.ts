@@ -101,6 +101,7 @@ export type {
   EngineDatabaseCharacteristicsResult,
   EngineDatabaseTableCharacteristic,
   EngineDismissLocalSyncNoticeResult,
+  EngineFindDocumentSummaryOptions,
   EngineIdentityAccountBindingResult,
   EngineListAllDocumentsOptions,
   EngineListAllDocumentsResult,

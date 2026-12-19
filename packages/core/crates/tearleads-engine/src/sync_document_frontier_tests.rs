@@ -22,6 +22,7 @@ use crate::sync::mutations::{
     build_metadata_document_create_plan,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_with_writer,
     sign_document_link_manifest,
@@ -61,6 +62,7 @@ fn rekey_once(
             group_policies: ctx.group_policies,
             known_keks: &empty_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap()
@@ -367,6 +369,7 @@ fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhe
             group_policies: &group_policies,
             known_keks: &known_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();

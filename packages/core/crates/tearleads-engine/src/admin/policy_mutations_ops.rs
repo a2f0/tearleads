@@ -124,7 +124,12 @@ pub fn build_initial_group_policy<R: RngPort + ?Sized>(
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
     assert_targets_match_projection(input.initial_projection, input.initial_member_targets)?;
     let (pk, sk) = generate_principal_kem(rng)?;
-    let envelopes = wrap_principal_secret_for_members(rng, &sk, input.initial_member_targets)?;
+    let envelopes = wrap_principal_secret_for_members(
+        rng,
+        &sk,
+        input.initial_member_targets,
+        &signer.checkpoints,
+    )?;
     let pk_b64 = encode_canonical_base64(&pk);
     let key_fp = hex_lower(&sha256_bytes(&pk));
     sign_principal_policy_request(
@@ -171,8 +176,12 @@ pub fn build_initial_organization_policy<R: RngPort + ?Sized>(
     };
     let payload_ct = encode_organization_authority_descriptor(&descriptor)?;
     let (pk, sk) = generate_principal_kem(rng)?;
-    let envelopes =
-        wrap_principal_secret_for_members(rng, &sk, std::slice::from_ref(input.founder_target))?;
+    let envelopes = wrap_principal_secret_for_members(
+        rng,
+        &sk,
+        std::slice::from_ref(input.founder_target),
+        &signer.checkpoints,
+    )?;
     let pk_b64 = encode_canonical_base64(&pk);
     let key_fp = hex_lower(&sha256_bytes(&pk));
     sign_principal_policy_request(
@@ -241,6 +250,7 @@ pub fn build_add_group_member_policy<R: RngPort + ?Sized>(
             rng,
             &group_sk,
             std::slice::from_ref(input.target_encryption),
+            &signer.checkpoints,
         )?;
         let mut envelopes: Vec<PrincipalMemberEnvelope> = cur
             .member_envelopes
@@ -351,7 +361,8 @@ pub(super) fn build_rotated_group_policy<R: RngPort + ?Sized>(
     let cur = context.current;
     let ext_auth = resolve_ext_auth(cur, signer.user_id, context.external_authority)?;
     let (pk, sk) = generate_principal_kem(rng)?;
-    let envelopes = wrap_principal_secret_for_members(rng, &sk, member_targets)?;
+    let envelopes =
+        wrap_principal_secret_for_members(rng, &sk, member_targets, &signer.checkpoints)?;
     let pk_b64 = encode_canonical_base64(&pk);
     let key_fp = hex_lower(&sha256_bytes(&pk));
     sign_principal_policy_request(

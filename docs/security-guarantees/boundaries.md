@@ -51,6 +51,19 @@ transparency log.
   asked for by itself. Not compared yet are folders that a document is linked to
   and this user cannot open: the document's key is wrapped to the state of them
   that the server names.
+- **Recipients are compared before a key is wrapped for them:** A user who
+  removed a device and a group that lost a member have a new key, while whoever
+  was removed keeps the old one. The functions that wrap a key for a user or a
+  group compare that state with
+  [`RecipientCheckpoints`](../../packages/core/crates/tearleads-engine/src/sync/recipient_checkpoints.rs),
+  and a policy is signed only on top of the newest state that this device has
+  verified. Nothing is sent for a recipient that is behind. The client reads it
+  again, at most twice for one operation, also when the server refuses a request
+  because it cites an older group. A server that goes on serving the older state
+  is refused, and the app records a security incident. The same happens if the
+  organization's directory names a group older than its checkpoint, since both
+  change in one commit. Not compared yet is the user's own device key when the
+  client creates an organization.
 - **Containers a device has not seen:** With no checkpoint there is nothing to
   compare. The server can then serve an older state of a container, or a
   different root with the same id signed by anyone whose identity the device has

@@ -24,9 +24,11 @@ use crate::admin::policy_mutations::{
     PrincipalProjectionEntry, PrincipalSigner, build_initial_group_policy,
     build_initial_organization_policy, build_projection_member, compute_authored_policy_head,
 };
-use crate::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
+use crate::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget};
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
+use crate::sync_container_test_helpers::UserActor;
 use crate::test_support::{TempTestDir, open_chacha_db};
 
 pub(crate) use crate::admin_roster_vouching_fixtures::{
@@ -123,6 +125,7 @@ impl User {
             device_id: "root",
             signing_public_key: &self.signing_public_key,
             signing_secret_key: &self.signing_secret_key,
+            checkpoints: RecipientCheckpoints::none(),
         }
     }
 
@@ -159,6 +162,21 @@ impl User {
             Zeroizing::new(self.secret_key.clone()),
         );
         keys
+    }
+
+    /// This user, signing for containers with the root key.
+    pub(crate) fn actor(&self) -> UserActor {
+        UserActor {
+            author: ContainerMutationAuthor {
+                organization_id: ORG.to_owned(),
+                signer_user_id: self.id.to_owned(),
+                signer_device_id: "root".to_owned(),
+                signer_public_key: self.signing_public_key.clone(),
+                signer_secret_key: Zeroizing::new(self.signing_secret_key.clone()),
+            },
+            target: self.target.clone(),
+            kem_sk: Zeroizing::new(self.secret_key.clone()),
+        }
     }
 
     pub(crate) fn addition(&self) -> GroupCommitChange {
@@ -327,10 +345,14 @@ impl Organization {
         } = authoring(self);
         // The signer borrows the organization, whose storage is written below.
         let signer = User::new(signer.id, 1);
+        let checkpoints = RecipientCheckpoints::load(&mut self.storage)?;
         author_group_commit(
             &mut self.storage,
             rng,
-            &signer.signer(),
+            &PrincipalSigner {
+                checkpoints,
+                ..signer.signer()
+            },
             &GroupCommitInput {
                 organization_id: ORG,
                 organization_state_hash: &self.state_hash,
@@ -359,6 +381,36 @@ impl Organization {
         self.state_hash = compute_authored_policy_head(&request["organizationPolicy"])
             .unwrap()
             .state_hash;
+    }
+
+    /// The cached policy of a group, as the server answers a request for it.
+    pub(crate) fn served_group(&mut self, group_id: &str) -> Value {
+        self.served("group", group_id)
+    }
+
+    /// The same of a group or the organization.
+    pub(crate) fn served(&mut self, kind: &str, id: &str) -> Value {
+        let held = get_current_principal_policy_bundle(&mut self.storage, kind, id)
+            .unwrap()
+            .unwrap();
+        let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+        let state = parse(&held.current_state_json);
+        json!({
+            "principalType": kind,
+            "principalId": id,
+            "currentState": state,
+            "currentPayload": parse(&held.current_payload_json),
+            "currentProjection": parse(&held.current_projection_json),
+            "currentGrants": parse(&held.current_grants_json),
+            "currentMemberEnvelopes": {
+                "principalType": kind,
+                "principalId": id,
+                "epoch": state["keyEpoch"],
+                "stateHash": state["stateHash"],
+                "envelopes": parse(&held.current_member_envelopes_json),
+            },
+            "previousStates": parse(&held.previous_states_json),
+        })
     }
 
     pub(crate) fn cache(&mut self, request: &Value) {

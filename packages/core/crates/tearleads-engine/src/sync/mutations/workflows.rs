@@ -41,6 +41,7 @@ use super::wire_types::{
 };
 pub use super::workflows_create::{CreatedContainerResult, create_container};
 use super::wraps::CallerUnwrapKeys;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Shared author identity, unwrap keys, verified recipient directories, and
 /// timestamp passed into container mutation workflows.
@@ -61,10 +62,11 @@ pub struct ContainerMutationContext<'a> {
 }
 
 impl ContainerMutationContext<'_> {
-    pub(super) fn rotation_input<'b>(
+    pub(in crate::sync) fn rotation_input<'b>(
         &'b self,
         projection: &'b Value,
         keyring_entries_override: Option<&'b [ContainerKekKeyringEntryInput]>,
+        checkpoints: &'b RecipientCheckpoints,
         known_keks: &'b tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     ) -> ContainerRotationPlanInput<'b> {
         ContainerRotationPlanInput {
@@ -74,6 +76,7 @@ impl ContainerMutationContext<'_> {
             caller_keys: self.caller_keys,
             user_targets: self.user_targets,
             group_policies: self.group_policies,
+            checkpoints,
             known_keks,
             signed_at: self.now_iso,
         }
@@ -231,6 +234,7 @@ where
                 "share_container target {container_id} disagrees with projection leaf {leaf_cid}"
             )));
         }
+        let checkpoints = RecipientCheckpoints::load(storage)?;
         let plan = build_container_share_plan(
             crypto,
             rng,
@@ -239,6 +243,7 @@ where
             ctx.author,
             ctx.caller_keys,
             ctx.group_policies,
+            &checkpoints,
             known_keks,
             ctx.now_iso,
         )?;
@@ -316,7 +321,13 @@ where
     R: RngPort + ?Sized,
 {
     let projection = &*ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
-    let input = ctx.rotation_input(projection, keyring_entries_override, known_keks);
+    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let input = ctx.rotation_input(
+        projection,
+        keyring_entries_override,
+        &checkpoints,
+        known_keks,
+    );
     let plan = build_container_rekey_plan(crypto, rng, &input)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/rekey", plan.head.container_id);
@@ -363,7 +374,8 @@ where
             "the container that the remaining recipients were chosen for is stale",
         ));
     };
-    let input = ctx.rotation_input(projection, None, known_keks);
+    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let input = ctx.rotation_input(projection, None, &checkpoints, known_keks);
     let plan = build_container_revoke_plan(crypto, rng, &input, subject_type, subject_id)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/revoke", plan.head.container_id);

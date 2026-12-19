@@ -4,11 +4,12 @@
 
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+    advance_principal_policy_checkpoint,
 };
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::admin::policy_types::PrincipalGrantEntry;
-use crate::admin_personal_org_rotation_fixtures::{ALICE, NOW_ISO, ORG_ID};
+use crate::admin_personal_org_rotation_fixtures::{ADMIN_GRP, ALICE, NOW_ISO, ORG_ID};
 use crate::admin_personal_org_rotation_tests::{
     build_user_keys_map, run_flush, setup_with_admin_grants,
 };
@@ -63,6 +64,45 @@ fn a_rotation_gives_no_key_to_a_container_older_than_the_one_verified() {
 
         let actor = mat.actor(&root);
         let mut held = HeldProjectionCitations::default();
+        let result = run_flush(&mut db, &mut http, &mut rng, &mut held, &actor);
+        assert_eq!(http.commit_count, commits, "{result:?}");
+        if commits == 0 {
+            assert_refused(
+                "rotation",
+                result.map(drop),
+                KeyingVerificationCode::Rollback,
+            );
+        }
+    }
+}
+
+/// The device keeps the group as it was when it last read it. A lane has read a
+/// newer state since, whose removed members the older one still lists.
+#[test]
+fn a_rotation_does_not_start_from_an_older_group_than_the_one_verified() {
+    for (newest_verified, commits) in [(None, 2), (Some(2), 0)] {
+        let mut rng = TestRng(61);
+        let (root, _dir1, mut db, _dir3, _db3, mut http) = setup_with_admin_grants(&mut rng, &[]);
+        let mat = build_user_keys_map(&mut db);
+        let actor = mat.actor(&root);
+        let mut held = HeldProjectionCitations::default();
+        http.commit_failure = Some(403);
+        let refused = run_flush(&mut db, &mut http, &mut rng, &mut held, &actor);
+        assert!(refused.is_err(), "{refused:?}");
+        http.commit_failure = None;
+
+        if let Some(version) = newest_verified {
+            let _ = advance_principal_policy_checkpoint(
+                &mut db,
+                "group",
+                ADMIN_GRP,
+                ORG_ID,
+                version,
+                &hex_lower(&[7; 32]),
+                NOW_ISO,
+            )
+            .unwrap();
+        }
         let result = run_flush(&mut db, &mut http, &mut rng, &mut held, &actor);
         assert_eq!(http.commit_count, commits, "{result:?}");
         if commits == 0 {

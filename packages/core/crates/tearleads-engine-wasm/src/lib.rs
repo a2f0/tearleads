@@ -211,6 +211,8 @@ mod tests_mutations_container;
 #[cfg(test)]
 mod tests_mutations_doc;
 #[cfg(test)]
+mod tests_owed_reads;
+#[cfg(test)]
 mod tests_placement_cache_reconcile;
 #[cfg(test)]
 mod tests_projection;
@@ -236,6 +238,8 @@ mod tests_proto_org;
 mod tests_proto_org_typed;
 #[cfg(test)]
 mod tests_proto_queries;
+#[cfg(test)]
+mod tests_proto_query_lookup;
 #[cfg(test)]
 mod tests_proto_sessions;
 #[cfg(test)]

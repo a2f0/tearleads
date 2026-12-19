@@ -31,6 +31,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -123,6 +124,7 @@ impl RosterUser {
             device_id: "root",
             signing_public_key: &self.root.signing_public_key,
             signing_secret_key: &self.root.signing_secret_key,
+            checkpoints: RecipientCheckpoints::none(),
         }
     }
 
