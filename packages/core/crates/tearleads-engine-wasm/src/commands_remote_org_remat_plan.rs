@@ -15,12 +15,13 @@ use tearleads_engine::sync::mutations::{
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
     MAX_ROTATION_CONTAINER_REKEYS, UserEncryptionTarget, build_container_rekey_plan,
     build_container_revoke_plan, build_container_share_plan, rebase_on_deepest_ancestor,
-    speculative_projection_from_rotation_plan, verify_container_writer_projection,
+    speculative_projection_from_rotation_plan,
 };
 use tearleads_engine::sync::projections::query_container_writer_projections;
 use tearleads_engine::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
 };
+use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 use tearleads_engine::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
 use zeroize::Zeroizing;
 
@@ -125,7 +126,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     )?;
     let mut out = BTreeMap::new();
     for (container_id, projection) in raw_projs {
-        verify_container_writer_projection(&projection, &[], signers, group_policies)?;
+        accept_container_projection(storage, &projection, signers, group_policies, now_iso)?;
         let _ = out.insert(container_id, projection);
     }
     for id in ids {

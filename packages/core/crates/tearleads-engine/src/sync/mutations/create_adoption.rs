@@ -158,7 +158,7 @@ where
     if allow_cached
         && let Some(cached) = ports
             .exec
-            .get_verified_container_projection(target_container_id)
+            .cached_container_projection(ports.storage, target_container_id)?
     {
         return Ok((cached.clone(), true));
     }

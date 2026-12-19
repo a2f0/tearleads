@@ -19,6 +19,9 @@ use super::projections_citations::{
 };
 use super::step_http::run_step_machine_blocking;
 use super::step_projection::FetchVerifiedProjectionStep;
+use super::step_projection_checkpoints::{
+    container_projection_is_current, document_projection_is_current,
+};
 
 struct NoopRng;
 
@@ -98,7 +101,7 @@ pub(super) fn fetch_and_verify_container_projections_pair<
         now_iso,
         |deps, incoming| step.step(deps, incoming, &mut warmed_users),
     )?;
-    let secondary = match exec.get_verified_container_projection(secondary_id) {
+    let secondary = match exec.cached_container_projection(storage, secondary_id)? {
         Some(cached) => cached.clone(),
         None => fetch_and_verify_container_projection(
             exec,
@@ -227,6 +230,52 @@ fn cache_policy_evidence_directories(held: &mut HeldProjectionCitations, project
             entry.get("payload").filter(|v| !v.is_null()),
         ) {
             held.insert_directory_payload(sh.to_owned(), payload.clone());
+        }
+    }
+}
+
+impl DefaultSyncLaneExecutor {
+    /// The cached projection of a container, unless this device has verified a
+    /// newer state since: its keys may belong to someone who has left.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if the checkpoints cannot be read.
+    pub fn cached_container_projection<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        container_id: &str,
+    ) -> Result<Option<&Value>, SyncError> {
+        match self.verified_container_projections.get(container_id) {
+            Some(cached) if container_projection_is_current(storage, cached)? => Ok(Some(cached)),
+            _ => Ok(None),
+        }
+    }
+
+    /// The cached projection of a document, unless this device has verified a
+    /// newer state since of the document or of a container it is in.
+    pub(super) fn cached_document_projection<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        document_id: &str,
+    ) -> Result<Option<Value>, SyncError> {
+        match self.verified_doc_projections.get(document_id) {
+            Some(cached) if document_projection_is_current(storage, cached)? => {
+                Ok(Some(cached.clone()))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Takes the projection prefetched for a document's next sync, on the same
+    /// condition as [`Self::cached_document_projection`].
+    pub(super) fn take_prefetched_doc_projection<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        document_id: &str,
+    ) -> Result<Option<Value>, SyncError> {
+        match self.prefetched_doc_projections.remove(document_id) {
+            Some(cached) if document_projection_is_current(storage, &cached)? => Ok(Some(cached)),
+            _ => Ok(None),
         }
     }
 }

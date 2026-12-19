@@ -37,6 +37,25 @@ transparency log.
   reservation, and organization purge is terminal (mutations stay refused and a
   replacement receives a fresh organization id), so a checkpointed
   `(kind, organization, id)` is never recreated from version 1.
+- **Containers are compared before their keys are used:** An older container
+  state is signed too. It still lists members who were removed and names a key
+  they hold, so a key wrapped from it would reach them. Before the client opens,
+  wraps, or rotates a key of a served container,
+  [`accept_container_projection`](../../packages/core/crates/tearleads-engine/src/sync/step_projection_checkpoints.rs)
+  compares every container on its path with the checkpoints. The sync lane does
+  the same for everything it caches, and drops a cached container or document
+  once a container it names has moved on. A copy that the client itself held for
+  too long is fetched again first; a served state that is older, or of another
+  history, is refused, and the app records a security incident. One that came
+  beside the answer to another query is only left out, and judged when it is
+  asked for by itself. Not compared yet are folders that a document is linked to
+  and this user cannot open: the document's key is wrapped to the state of them
+  that the server names.
+- **Containers a device has not seen:** With no checkpoint there is nothing to
+  compare. The server can then serve an older state of a container, or a
+  different root with the same id signed by anyone whose identity the device has
+  pinned, and the client wraps keys for it. Only a signed statement of the
+  current state would close this.
 - **Durable identity pins:** User identity trust uses an exact durable
   full-bundle pin: any later change to either public key, fingerprint, suite,
   or format is rejected. Logout and session recreation retain these pins. An

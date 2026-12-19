@@ -262,7 +262,9 @@ impl WasmSyncRuntime {
         }
         if !include_metadata_document
             && !bypass_cache
-            && let Some(cached) = self.try_cached_container_projections_raw(&container_ids)
+            && let Some(cached) = self
+                .try_cached_container_projections_raw(host, &container_ids)
+                .map_err(crate::cmd_errors::sync_err)?
         {
             return Ok((Vec::new(), Some(cached)));
         }

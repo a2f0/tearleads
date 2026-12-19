@@ -5,12 +5,14 @@ use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
 use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
+use crate::sync::SyncError;
 use crate::sync::crypto_dek::{
     DocumentDekPredecessorBridgeInput, open_document_dek_keyring,
     open_document_dek_predecessor_bridge, unwrap_document_dek_from_targets,
@@ -18,7 +20,7 @@ use crate::sync::crypto_dek::{
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::document_stale_heal::{
-    is_content_key_bundle_stale, plan_stale_document_content_key_heal,
+    DocumentHealedPushResult, is_content_key_bundle_stale, plan_stale_document_content_key_heal,
     push_queued_document_updates_with_heal,
 };
 use crate::sync::document_sync_wire::DocumentPullFrontier;
@@ -28,6 +30,7 @@ use crate::sync::mutations::{
 use crate::sync::projections::verify_signed_document_content_key_bundle;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_query_helpers::encode_document_query_response;
+use crate::sync_container_stale_projection_helpers::assert_refused;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for, status_resp,
@@ -39,7 +42,6 @@ use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 #[test]
 fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
     let dir = TempTestDir::new("doc-stale-heal");
-    let mut db = open_chacha_db(&dir, "client.db", 6);
     let crypto = PureRustBulkCrypto;
     let mut key_rng = TestRng(67);
     let mut rng = SplitMixRng(0xCAFE_BABE_1234_5678);
@@ -121,17 +123,53 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
         &ctx,
         &known_keks,
     );
-    verify_409_push_heal_recovery(
-        &mut db,
-        &mut rng,
-        &mut held,
-        &clock,
-        &doc_plan,
-        stale_doc_proj,
-        &v2_target_hash,
-        &ctx,
-        &mut known_keks,
-    );
+    let older = before_the_rekey(&stale_doc_proj, &root);
+    let mut push = |db_name: &str, refreshed: &Value| {
+        push_again_after_409(
+            &mut open_chacha_db(&dir, db_name, 7),
+            &mut rng,
+            &mut held,
+            &clock,
+            &doc_plan,
+            &stale_doc_proj,
+            refreshed,
+            &v2_target_hash,
+            &ctx,
+            &mut known_keks,
+        )
+    };
+    let refused = push("older.db", &older).map(drop);
+    assert_refused("document", refused, KeyingVerificationCode::Rollback);
+
+    let res = push("client.db", &stale_doc_proj).unwrap();
+    assert!(res.healed_material.is_some());
+    assert!(matches!(
+        res.outcome,
+        DocumentPushOutcome::Synced {
+            settled_count: 1,
+            ..
+        }
+    ));
+}
+
+/// The document as it was before `root` got a new key: it still names the key
+/// that the rekey replaced.
+fn before_the_rekey(
+    doc_projection: &Value,
+    root: &crate::sync::mutations::ContainerCreatePlan,
+) -> Value {
+    let targets = json!([{
+        "containerId": "ctr-root",
+        "containerManifestHash": root.head.manifest_hash,
+        "containerKeyEpochId": root.container_key_epoch_id,
+        "containerKeyEpoch": 1,
+    }]);
+    let mut older = doc_projection.clone();
+    older["authorizingContainerPaths"] = json!([root.writer_projection]);
+    older["documentKekTargets"]["documentKeyTargetHash"] =
+        json!(compute_document_content_key_target_hash(&targets).unwrap());
+    older["documentKekTargets"]["targets"] = targets;
+    older
 }
 
 pub(crate) fn make_stale_doc_projection(
@@ -322,17 +360,18 @@ fn verify_dek_log_fallback_epoch3(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn verify_409_push_heal_recovery(
+fn push_again_after_409(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     rng: &mut SplitMixRng,
     held: &mut HeldProjectionCitations,
     clock: &FixedClock,
     doc_plan: &crate::sync::mutations::MetadataDocumentCreatePlan,
-    stale_doc_proj: Value,
+    stale_doc_proj: &Value,
+    refreshed: &Value,
     v2_target_hash: &str,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &mut StringMap<zeroize::Zeroizing<[u8; 32]>>,
-) {
+) -> Result<DocumentHealedPushResult, SyncError> {
     let crypto = &PureRustBulkCrypto;
     let loro = create_document_with_peer_id(101).unwrap();
     initialize_document_kind(&loro, "note").unwrap();
@@ -360,7 +399,7 @@ fn verify_409_push_heal_recovery(
     )
     .unwrap();
 
-    let proj_for_retry = stale_doc_proj.clone();
+    let proj_for_retry = refreshed.clone();
     let mut first_sync = true;
     let did_push = doc_plan.document_id.clone();
     let mut http_push = DynamicMockHttp::new(move |req| {
@@ -410,7 +449,7 @@ fn verify_409_push_heal_recovery(
         processed_through_update_id: None,
         pull_cursor: None,
     };
-    let res = push_queued_document_updates_with_heal(
+    push_queued_document_updates_with_heal(
         db,
         &mut c_push,
         crypto,
@@ -419,19 +458,10 @@ fn verify_409_push_heal_recovery(
         "note",
         "local-note-1",
         &doc_plan.document_id,
-        stale_doc_proj,
+        stale_doc_proj.clone(),
         &frontier,
         0,
         ctx,
         known_keks,
     )
-    .unwrap();
-    assert!(res.healed_material.is_some());
-    assert!(matches!(
-        res.outcome,
-        DocumentPushOutcome::Synced {
-            settled_count: 1,
-            ..
-        }
-    ));
 }

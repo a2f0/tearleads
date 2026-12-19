@@ -13,11 +13,11 @@ use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_engine::seed::deterministic::derive_organization_system_slot;
 use tearleads_engine::sync::local_root_reconcile::verify_system_reconciliation_target;
-use tearleads_engine::sync::mutations::verify_container_writer_projection;
 use tearleads_engine::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
     decode_container_writer_projections_batch,
 };
+use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 
 use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
@@ -281,6 +281,7 @@ fn kept_root_sharing_session_id_folds_pre_auth_system_container() {
 }
 
 fn assert_foreign_projection_fails_only_creator_check(
+    host: &NativeCallbackHost,
     state: &WasmEngineState,
     foreign_batch: &serde_json::Value,
     slot: &str,
@@ -297,11 +298,12 @@ fn assert_foreign_projection_fails_only_creator_check(
         panic!("expected decoded projection item");
     };
     let exec = state.sync.as_ref().unwrap().executor.as_ref().unwrap();
-    verify_container_writer_projection(
+    accept_container_projection(
+        &mut HostStoragePort::new(host),
         projection,
-        &[],
         exec.signer_public_keys(),
         &tearleads_core::canonical::StringMap::new(),
+        NOW,
     )
     .expect("two-actor projection must pass cryptographic verification");
     let target_err = verify_system_reconciliation_target(
@@ -351,6 +353,7 @@ fn kept_root_refuses_foreign_system_container_and_preserves_local_copy() {
         &foreign_actor,
     );
     assert_foreign_projection_fails_only_creator_check(
+        &host,
         &state,
         &foreign_batch,
         &slot,

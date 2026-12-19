@@ -255,38 +255,37 @@ impl WasmSyncRuntime {
         }))
     }
 
-    pub(crate) fn try_cached_container_projections_raw(
+    /// Answers the query from the cache, unless one of the containers is not
+    /// cached or is behind what this device has verified since.
+    pub(crate) fn try_cached_container_projections_raw<H: crate::EngineHostCallbacks>(
         &mut self,
+        host: &H,
         container_ids: &[String],
-    ) -> Option<Value> {
-        let exec = self.executor.as_ref()?;
-        if !container_ids
-            .iter()
-            .all(|cid| exec.cached_verified_container_projection(cid).is_some())
-        {
-            return None;
+    ) -> Result<Option<Value>, tearleads_engine::sync::SyncError> {
+        let Some(exec) = self.executor.as_ref() else {
+            return Ok(None);
+        };
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        let mut results = Vec::with_capacity(container_ids.len());
+        for cid in container_ids {
+            let Some(proj) = exec.cached_container_projection(&mut storage, cid)? else {
+                return Ok(None);
+            };
+            results.push(json!({
+                "kind": "projection",
+                "containerId": cid,
+                "projection": proj,
+                "metadataDocument": Value::Null,
+                "metadataDocumentFailure": Value::Null,
+            }));
         }
-        let results: Vec<Value> = container_ids
-            .iter()
-            .filter_map(|cid| {
-                exec.cached_verified_container_projection(cid).map(|proj| {
-                    json!({
-                        "kind": "projection",
-                        "containerId": cid,
-                        "projection": proj,
-                        "metadataDocument": Value::Null,
-                        "metadataDocumentFailure": Value::Null,
-                    })
-                })
-            })
-            .collect();
         let request_id = self.driver.alloc_request_id();
-        Some(json!({
+        Ok(Some(json!({
             "kind": "containerProjectionsQuery",
             "requestId": request_id,
             "ok": true,
             "results": results,
-        }))
+        })))
     }
 
     pub(crate) fn request_container_document_crawl_recovery<H: crate::EngineHostCallbacks>(

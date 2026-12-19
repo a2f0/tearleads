@@ -21,14 +21,14 @@ use crate::admin::policy_types::{
 };
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef, share_container,
+    ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef,
+    fetch_single_container_projection, share_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::validate_path_segment;
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
-use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
 use super::roster_rematerialize::{
     RosterRematContext, commit_group_policy_with_rematerialization, snapshot_to_policy_ref,
@@ -435,7 +435,7 @@ where
             known_keks,
         )?;
         *folder_projection =
-            fetch_verified_container_projection(client, folder_id, held, &effective_ctx)?;
+            fetch_single_container_projection(storage, client, held, folder_id, &effective_ctx)?;
         granted += 1;
     }
     Ok(granted)

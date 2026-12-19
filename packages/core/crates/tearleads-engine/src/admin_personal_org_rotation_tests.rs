@@ -18,7 +18,7 @@ use crate::admin::policy_mutations_ops::{
     build_initial_organization_policy,
 };
 use crate::admin::policy_types::{
-    MemberEncryptionTarget, PrincipalProjectionEntry, PrincipalSigner,
+    MemberEncryptionTarget, PrincipalGrantEntry, PrincipalProjectionEntry, PrincipalSigner,
 };
 use crate::admin_personal_org_rotation_fixtures::{
     ADMIN_GRP, ALICE, MEMBER_GRP, NOW_ISO, NOW_MS, ORG_ID, ORIGIN, StatefulPersonalOrgHttp,
@@ -36,17 +36,24 @@ use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
-#[allow(clippy::too_many_lines)]
-fn setup_two_devices_removed_to_epoch2(
-    rng: &mut TestRng,
-) -> (
+type TwoDevices = (
     RootKeyMaterial,
     TempTestDir,
     tearleads_sqlite::NativeSqliteConnection,
     TempTestDir,
     tearleads_sqlite::NativeSqliteConnection,
     StatefulPersonalOrgHttp,
-) {
+);
+
+fn setup_two_devices_removed_to_epoch2(rng: &mut TestRng) -> TwoDevices {
+    setup_with_admin_grants(rng, &[])
+}
+
+#[allow(clippy::too_many_lines)]
+pub(crate) fn setup_with_admin_grants(
+    rng: &mut TestRng,
+    initial_grants: &[PrincipalGrantEntry],
+) -> TwoDevices {
     let root = gen_root_keys(rng);
     let mut chain_http = StatefulDeviceChainHttp::new();
     let clock = FixedClock(NOW_MS);
@@ -132,7 +139,7 @@ fn setup_two_devices_removed_to_epoch2(
             payload_ciphertext: "admins",
             initial_projection: std::slice::from_ref(&alice_admin_proj),
             initial_member_targets: std::slice::from_ref(&alice_ep1_target),
-            initial_grants: &[],
+            initial_grants,
             external_authority: None,
             signed_at: NOW_ISO,
         },
@@ -214,15 +221,32 @@ fn setup_two_devices_removed_to_epoch2(
     (root, dir1, db1, dir3, db3, http)
 }
 
-struct DeviceActorMaterial {
-    device_id: String,
-    signer_device_id: String,
-    signing_public_key: Vec<u8>,
-    signing_secret_key: Zeroizing<Vec<u8>>,
-    user_keys: StringMap<Zeroizing<Vec<u8>>>,
+pub(crate) struct DeviceActorMaterial {
+    pub(crate) device_id: String,
+    pub(crate) signer_device_id: String,
+    pub(crate) signing_public_key: Vec<u8>,
+    pub(crate) signing_secret_key: Zeroizing<Vec<u8>>,
+    pub(crate) user_keys: StringMap<Zeroizing<Vec<u8>>>,
 }
 
-fn build_user_keys_map(db: &mut tearleads_sqlite::NativeSqliteConnection) -> DeviceActorMaterial {
+impl DeviceActorMaterial {
+    pub(crate) fn actor<'a>(&'a self, root: &'a RootKeyMaterial) -> PersonalOrgRotationActor<'a> {
+        PersonalOrgRotationActor {
+            user_id: ALICE,
+            root_signing_public_key: &root.signing_public_key,
+            root_recovery_public_key: &root.recovery_public_key,
+            signer_device_id: &self.signer_device_id,
+            device_id: Some(&self.device_id),
+            signer_signing_public_key: &self.signing_public_key,
+            signer_signing_secret_key: &self.signing_secret_key,
+            user_secret_keys_by_fingerprint: self.user_keys.clone(),
+        }
+    }
+}
+
+pub(crate) fn build_user_keys_map(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+) -> DeviceActorMaterial {
     let row = get_user_device_enrollment(db, ORIGIN, ALICE)
         .unwrap()
         .unwrap();
@@ -244,7 +268,7 @@ fn build_user_keys_map(db: &mut tearleads_sqlite::NativeSqliteConnection) -> Dev
     }
 }
 
-fn run_flush(
+pub(crate) fn run_flush(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     http: &mut StatefulPersonalOrgHttp,
     rng: &mut TestRng,
@@ -285,16 +309,7 @@ fn pending_marker_survives_503_and_clears_when_flush_rotates_personal_org() {
         Some(2)
     );
     let mat = build_user_keys_map(&mut db1);
-    let actor = PersonalOrgRotationActor {
-        user_id: ALICE,
-        root_signing_public_key: &root.signing_public_key,
-        root_recovery_public_key: &root.recovery_public_key,
-        signer_device_id: &mat.signer_device_id,
-        device_id: Some(&mat.device_id),
-        signer_signing_public_key: &mat.signing_public_key,
-        signer_signing_secret_key: &mat.signing_secret_key,
-        user_secret_keys_by_fingerprint: mat.user_keys,
-    };
+    let actor = mat.actor(&root);
     let mut held = HeldProjectionCitations::default();
 
     // 1) Offline 503 fails flush and leaves durable pending marker intact!
@@ -345,16 +360,7 @@ fn surviving_device_without_marker_detects_stale_envelopes_and_rotates() {
         None
     );
     let mat = build_user_keys_map(&mut db3);
-    let actor = PersonalOrgRotationActor {
-        user_id: ALICE,
-        root_signing_public_key: &root.signing_public_key,
-        root_recovery_public_key: &root.recovery_public_key,
-        signer_device_id: &mat.signer_device_id,
-        device_id: Some(&mat.device_id),
-        signer_signing_public_key: &mat.signing_public_key,
-        signer_signing_secret_key: &mat.signing_secret_key,
-        user_secret_keys_by_fingerprint: mat.user_keys,
-    };
+    let actor = mat.actor(&root);
     let mut held = HeldProjectionCitations::default();
     let outcome = run_flush(&mut db3, &mut http, &mut rng, &mut held, &actor).unwrap();
     assert!(matches!(

@@ -30,6 +30,8 @@ use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync
 use crate::tests_remote_mutations_fixtures::build_share_ack;
 use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
 
+#[path = "tests_remote_org_group_checkpoints.rs"]
+mod checkpoints;
 #[path = "tests_remote_org_group_names.rs"]
 mod names;
 use names::create;

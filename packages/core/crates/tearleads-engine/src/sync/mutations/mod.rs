@@ -32,7 +32,7 @@ mod plan_share;
 mod projection_citations;
 mod projection_replay;
 /// Cryptographic verification of container and document writer projections.
-pub mod projection_verify;
+pub(super) mod projection_verify;
 mod projection_verify_doc;
 mod projection_verify_doc_chain;
 /// Wire constants, acknowledgement structs, and `409` conflict parsers.
@@ -55,6 +55,7 @@ pub use self::ack_verify::{
     parse_and_verify_container_create_ack, parse_and_verify_container_mutation_ack,
     parse_and_verify_container_recite_ack, parse_and_verify_container_rotation_ack,
 };
+pub(crate) use self::ancestor_repair::fetch_single_container_projection;
 pub use self::ancestor_repair::{
     StaleDocumentContainer, carries_direct_grant, first_stale_document_container,
     first_stale_kek_level_id, projection_with_current_ancestors,
@@ -84,7 +85,6 @@ pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
 pub(crate) use self::plan_create::{
     build_child_container_create_plan, build_root_container_create_plan,
 };
-pub(crate) use self::plan_helpers::read_projection_leaf;
 pub use self::plan_metadata_doc::MetadataDocumentCreatePlan;
 #[cfg(test)]
 pub(crate) use self::plan_metadata_doc::build_metadata_document_create_plan;
@@ -100,9 +100,13 @@ pub use self::plan_share::{
     ContainerSharePlan, ContainerShareRecipient, build_container_share_plan,
 };
 pub(crate) use self::projection_verify::verify_container_manifest_path_bundles;
-pub use self::projection_verify::{
-    verify_container_writer_projection, verify_document_writer_projection,
-};
+// Checks signatures only. Callers outside `sync` get
+// `step_projection_checkpoints::accept_container_projection` instead.
+#[cfg(test)]
+pub(crate) use self::projection_verify::verify_container_writer_projection;
+#[cfg(not(test))]
+pub(super) use self::projection_verify::verify_container_writer_projection;
+pub use self::projection_verify::verify_document_writer_projection;
 pub use self::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED,
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,

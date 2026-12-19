@@ -142,6 +142,8 @@ pub mod peer_rebase;
 pub mod principal_sync;
 mod principal_sync_fetch;
 #[cfg(test)]
+mod projection_cache_stale_tests;
+#[cfg(test)]
 mod projection_verify_doc_chain_tests;
 /// Writer-projection batch queries and KEK/DEK log pagination.
 pub mod projections;
@@ -218,6 +220,8 @@ mod step_projection_race_tests;
 mod step_repair;
 mod step_repair_carried;
 mod step_repair_post;
+#[cfg(test)]
+mod step_repair_stale_tests;
 /// Mid-session self device-chain and key-epoch refresh sub-machine.
 pub mod step_self_keys;
 #[cfg(test)]

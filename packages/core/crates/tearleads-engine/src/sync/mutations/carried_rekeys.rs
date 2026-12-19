@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
@@ -13,10 +13,7 @@ use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 use super::ack_verify::parse_and_verify_container_rotation_ack;
 use super::plan_helpers::read_projection_leaf;
-use super::plan_rekey::{
-    ContainerRotationPlan, ContainerRotationPlanInput, build_container_rekey_plan,
-};
-use super::projection_verify::verify_container_writer_projection;
+use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::wire_types::{
     ContainerMutationPlanHead, ContainerRotationAck, MAX_ROTATION_CONTAINER_REKEYS,
     classify_container_mutation_http_error, parse_descendant_rekeys_required,
@@ -96,7 +93,8 @@ pub fn rebase_on_deepest_ancestor(served: &Value, speculative_paths: &[Value]) -
 /// [`SyncError::Protocol`] if a served projection is unrelated or cross-org, or
 /// [`SyncError`] on HTTP/crypto/access failure.
 #[allow(clippy::too_many_arguments)]
-pub fn plan_carried_descendant_rekeys<H, K, C, R>(
+pub fn plan_carried_descendant_rekeys<S, H, K, C, R>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
@@ -107,31 +105,17 @@ pub fn plan_carried_descendant_rekeys<H, K, C, R>(
     base_known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Vec<ContainerRotationPlan>, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut seen = BTreeSet::new();
-    let mut unique_ids = Vec::with_capacity(required_container_ids.len());
-    for id in required_container_ids {
-        if id.is_empty() {
-            return Err(SyncError::protocol(
-                "requiredContainerIds contains empty container ID",
-            ));
-        }
-        if seen.insert(id.clone()) {
-            unique_ids.push(id.clone());
-        }
-    }
+    let unique_ids = validate_descendant_ids(required_container_ids)?;
     if unique_ids.is_empty() {
         return Ok(Vec::new());
     }
-    if unique_ids.len() > MAX_ROTATION_CONTAINER_REKEYS {
-        return Err(SyncError::ContainerCarriedRekeyLimit);
-    }
 
-    let primary_org_id = &primary_plan.head.organization_id;
     let batch = query_container_writer_projections(client, &unique_ids, false, held)?;
     let mut served_by_id: BTreeMap<String, Value> = BTreeMap::new();
     for item in batch.results {
@@ -155,6 +139,59 @@ where
         }
     }
 
+    plan_served_descendant_rekeys(
+        storage,
+        crypto,
+        rng,
+        primary_plan,
+        &unique_ids,
+        &served_by_id,
+        ctx,
+        base_known_keks,
+    )
+}
+
+/// The container ids in `required_ids`, each once.
+pub(in crate::sync) fn validate_descendant_ids(
+    required_ids: &[String],
+) -> Result<Vec<String>, SyncError> {
+    let mut seen = BTreeSet::new();
+    let mut unique = Vec::with_capacity(required_ids.len());
+    for id in required_ids {
+        if id.is_empty() {
+            return Err(SyncError::protocol(
+                "requiredContainerIds contains empty container ID",
+            ));
+        }
+        if seen.insert(id.clone()) {
+            unique.push(id.clone());
+        }
+    }
+    if unique.len() > MAX_ROTATION_CONTAINER_REKEYS {
+        return Err(SyncError::ContainerCarriedRekeyLimit);
+    }
+    Ok(unique)
+}
+
+/// Plans the rekeys of `unique_ids`, which `primary_plan` carries, from what
+/// the server sent for them.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::sync) fn plan_served_descendant_rekeys<S, C, R>(
+    storage: &mut S,
+    crypto: &C,
+    rng: &mut R,
+    primary_plan: &ContainerRotationPlan,
+    unique_ids: &[String],
+    served_by_id: &BTreeMap<String, Value>,
+    ctx: &ContainerMutationContext<'_>,
+    base_known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<Vec<ContainerRotationPlan>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let primary_org_id = &primary_plan.head.organization_id;
     let mut speculative_paths: Vec<Value> = vec![primary_plan.writer_projection.clone()];
     let mut known_keks = base_known_keks.clone();
     let _ = known_keks.insert(
@@ -163,18 +200,13 @@ where
     );
     let mut planned = Vec::with_capacity(unique_ids.len());
 
-    for container_id in &unique_ids {
+    for container_id in unique_ids {
         let served = served_by_id.get(container_id).ok_or_else(|| {
             SyncError::Protocol(format!(
                 "missing served writer projection for required descendant {container_id}"
             ))
         })?;
-        verify_container_writer_projection(
-            served,
-            &[],
-            ctx.signer_public_keys,
-            ctx.group_policies,
-        )?;
+        ctx.accept(storage, served)?;
         let served_leaf = read_projection_leaf(served)?;
         if served_leaf.container_id != container_id {
             return Err(SyncError::Protocol(format!(
@@ -193,20 +225,8 @@ where
                 "required descendant {container_id} does not sit below the rotated container"
             ))
         })?;
-        let rekey_plan = build_container_rekey_plan(
-            crypto,
-            rng,
-            &ContainerRotationPlanInput {
-                projection: &rebased,
-                keyring_entries_override: None,
-                author: ctx.author,
-                caller_keys: ctx.caller_keys,
-                user_targets: ctx.user_targets,
-                group_policies: ctx.group_policies,
-                known_keks: &known_keks,
-                signed_at: ctx.now_iso,
-            },
-        )?;
+        let input = ctx.rotation_input(&rebased, None, &known_keks);
+        let rekey_plan = build_container_rekey_plan(crypto, rng, &input)?;
         let _ = known_keks.insert(
             rekey_plan.container_key_epoch_id.clone(),
             rekey_plan.container_kek.clone(),
@@ -237,7 +257,8 @@ pub struct SubmittedContainerRotation {
 /// Returns [`SyncError`] on HTTP failure, `ContainerCarriedRekeyLimit`,
 /// `ContainerPathTooDeep`, or ack correlation mismatch.
 #[allow(clippy::too_many_arguments)]
-pub fn submit_rotation_carrying_descendants<H, K, C, R>(
+pub fn submit_rotation_carrying_descendants<S, H, K, C, R>(
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
@@ -248,6 +269,7 @@ pub fn submit_rotation_carrying_descendants<H, K, C, R>(
     known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<SubmittedContainerRotation, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -269,6 +291,7 @@ where
                 return Err(classify_container_mutation_http_error(err));
             }
             let carried_plans = plan_carried_descendant_rekeys(
+                storage,
                 client,
                 crypto,
                 rng,

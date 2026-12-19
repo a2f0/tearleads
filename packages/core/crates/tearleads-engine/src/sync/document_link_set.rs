@@ -324,7 +324,9 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if use_cache && let Some(cached) = exec.get_verified_container_projection(target_container_id) {
+    if use_cache
+        && let Some(cached) = exec.cached_container_projection(storage, target_container_id)?
+    {
         return Ok(cached.clone());
     }
     fetch_and_verify_container_projection(exec, storage, client, held, target_container_id, now_iso)
@@ -392,9 +394,9 @@ where
     loop {
         attempt += 1;
         let (doc_proj_raw, fetched_fresh) = if attempt == 1
-            && let Some(cached) = exec.get_verified_doc_projection(document_id)
+            && let Some(cached) = exec.cached_document_projection(storage, document_id)?
         {
-            (cached.clone(), false)
+            (cached, false)
         } else {
             (
                 fetch_and_verify_document_projection(

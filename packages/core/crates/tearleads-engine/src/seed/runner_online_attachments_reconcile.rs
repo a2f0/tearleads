@@ -17,6 +17,7 @@ use crate::sync::attachments::{
     AttachmentAccessMaterial, BlobContentKeyTargetRef, list_document_attachments,
 };
 use crate::sync::document_pull::read_sendable_processed_cursor;
+use crate::sync::document_stale_heal::fetch_single_document_projection;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
@@ -24,7 +25,6 @@ use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use super::SeedError;
 use super::container_metadata::extract_container_path_refs;
 use super::container_metadata_pull::pull_and_apply_verified_doc_pages;
-use super::document_online_recovery::fetch_verified_doc_projection;
 use super::documents::PreparedAttachment;
 use super::runner_online::SeedContinuityOnlineInput;
 
@@ -41,7 +41,7 @@ pub(super) fn build_initial_bind_state<S: StoragePort + ?Sized>(
     document_id: &str,
     document_manifest_hash: &str,
     initial_vv: &str,
-    initial_access: &AttachmentAccessMaterial,
+    access: AttachmentAccessMaterial,
 ) -> Result<BindAttemptState, SeedError> {
     Ok(BindAttemptState {
         vv: initial_vv.to_owned(),
@@ -52,7 +52,7 @@ pub(super) fn build_initial_bind_state<S: StoragePort + ?Sized>(
             document_id,
             initial_vv,
         )?,
-        access: initial_access.clone(),
+        access,
         doc_mh: document_manifest_hash.to_owned(),
     })
 }
@@ -128,9 +128,13 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut held = HeldProjectionCitations::default();
-    let doc_proj =
-        fetch_verified_doc_projection(sync_client, document_id, &mut held, &input.mutation_ctx)?;
+    let doc_proj = fetch_single_document_projection(
+        storage,
+        sync_client,
+        &mut HeldProjectionCitations::default(),
+        document_id,
+        &input.mutation_ctx,
+    )?;
     let _ = pull_and_apply_verified_doc_pages(
         storage,
         sync_client,

@@ -136,8 +136,7 @@ impl AttachmentSyncStepMachine {
         }
         if let Some(proj) = deps
             .exec
-            .get_verified_doc_projection(&self.document_id)
-            .cloned()
+            .cached_document_projection(deps.storage, &self.document_id)?
         {
             let sub = Box::new(HydrateContainerKeksStep::new(proj.clone(), false, false));
             self.phase = AttachPhase::HydrateInitialKeks {

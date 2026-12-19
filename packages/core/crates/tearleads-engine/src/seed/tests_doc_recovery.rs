@@ -189,7 +189,17 @@ pub(super) fn handle_doc_recovery_http(
     if req.url.ends_with("/documents/writer-projections/query") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let did = body["documentIds"][0].as_str().unwrap();
-        return encode_document_query_response(st.doc_projections.get(did).unwrap());
+        let mut projection = st.doc_projections.get(did).unwrap().clone();
+        // Like the API, answer with the containers as they are now.
+        for path in projection["authorizingContainerPaths"]
+            .as_array_mut()
+            .unwrap()
+        {
+            if let Some(current) = st.projections.get(path["containerId"].as_str().unwrap()) {
+                *path = current.clone();
+            }
+        }
+        return encode_document_query_response(&projection);
     }
     if let Some(resp) = handle_container_create_or_move(req, &mut st) {
         return resp;

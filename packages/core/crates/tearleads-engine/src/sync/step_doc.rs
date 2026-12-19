@@ -341,19 +341,15 @@ impl DocumentSyncStepMachine {
         }
         let has_queued_local = !self.pull_only
             && has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-        if let Some(proj) = deps
+        let mut held = deps
             .exec
-            .take_prefetched_doc_projection(&self.document_id)
-            .or_else(|| {
-                has_queued_local
-                    .then(|| {
-                        deps.exec
-                            .get_verified_doc_projection(&self.document_id)
-                            .cloned()
-                    })
-                    .flatten()
-            })
-        {
+            .take_prefetched_doc_projection(deps.storage, &self.document_id)?;
+        if held.is_none() && has_queued_local {
+            held = deps
+                .exec
+                .cached_document_projection(deps.storage, &self.document_id)?;
+        }
+        if let Some(proj) = held {
             let _ = super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
                 deps.storage,
                 &self.app_kind,

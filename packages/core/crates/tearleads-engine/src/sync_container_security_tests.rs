@@ -352,6 +352,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
     }
 
     assert_forged_carried_and_missing_grant_history_refused(
+        &mut db,
         &mut rng,
         &mut held,
         &clock,
@@ -366,6 +367,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
 
 #[allow(clippy::too_many_arguments)]
 fn assert_forged_carried_and_missing_grant_history_refused(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
     rng: &mut TestRng,
     held: &mut HeldProjectionCitations,
     clock: &FixedClock,
@@ -397,6 +399,7 @@ fn assert_forged_carried_and_missing_grant_history_refused(
     let mut cc = authed_mock_client(&mut http_carried, clock);
     assert!(matches!(
         plan_carried_descendant_rekeys(
+            db,
             &mut cc,
             &crypto,
             rng,
