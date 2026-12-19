@@ -35,6 +35,10 @@ interface PolicyJournalContext {
  * Each is kept under the key that signed it. An install that holds the root key
  * signed with that key before its enrolled device did, so a commit it left
  * unfinished is under the root key.
+ *
+ * The root key's journal does not hold up the device's, as another device's would
+ * not. The server answers a resent commit with its first outcome, and refuses one
+ * that does not follow the current state.
  */
 async function resolvePolicyJournalContexts(
   client: EngineClient,

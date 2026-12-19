@@ -96,7 +96,9 @@ describe("resolveEngineOrgSigner", () => {
       rootFingerprint,
       userId: USER,
     };
-    expect(await resolveEngineOrgSigner(input)).toBeNull();
+    await expect(resolveEngineOrgSigner(input)).rejects.toThrow(
+      "The device enrollment could not be read.",
+    );
     expect(
       await resolveEngineOrgSigner({ ...input, apiBaseUrl: undefined }),
     ).toBeNull();
@@ -125,11 +127,17 @@ test("a failed enrollment lookup is not reported as nothing pending", async () =
       tearleads,
       API,
     );
-  await expect(
-    actionsAfter(() => {
+  const failures = [
+    () => {
       throw new Error("the engine is busy");
-    }).readPendingPolicyMutation("org-1"),
-  ).rejects.toThrow("the engine is busy");
+    },
+    () => ({ kind: "closed" }),
+  ];
+  for (const failure of failures) {
+    await expect(
+      actionsAfter(failure).readPendingPolicyMutation("org-1"),
+    ).rejects.toThrow();
+  }
   expect(asked).toEqual([]);
 
   // A removed device signs nothing more, but the root key's journal remains.
@@ -195,4 +203,47 @@ test("a commit that the root key left unfinished is still found and dropped afte
       signingPublicKeyBase64: bytesToBase64(root.signingPublicKey),
     },
   ]);
+});
+
+test("with a commit pending in each journal, the device's comes first and hides neither", async () => {
+  const pending = new Map([
+    [deviceFingerprint, "device-record"],
+    [rootFingerprint, "root-record"],
+  ]);
+  const actions = createEnginePolicyJournalActions(
+    engineWith((command) => {
+      if (command.method === "getPolicyJournalStatus") {
+        const recordId = pending.get(command.scope.signingFingerprint);
+        return {
+          kind: "policyJournalStatus",
+          status: recordId
+            ? { reason: "format", recordId, status: "unreadable" }
+            : { status: "empty" },
+        };
+      }
+      if (command.method === "discardUnreadablePolicyJournal") {
+        const { expectedRecordId, scope } = command.params;
+        const discarded =
+          pending.get(scope.signingFingerprint) === expectedRecordId &&
+          pending.delete(scope.signingFingerprint);
+        return { discarded, kind: "policyJournalDiscarded" };
+      }
+      return { enrollment: enrollmentOf("enrolled"), kind: "deviceEnrollment" };
+    }),
+    tearleads,
+    API,
+  );
+  for (const recordId of ["device-record", "root-record"]) {
+    await expect(
+      actions.readPendingPolicyMutation("org-1"),
+    ).rejects.toMatchObject({ recordId });
+    expect(
+      await actions.discardUnreadablePolicyMutation({
+        acknowledgeUnknownOutcome: true,
+        organizationId: "org-1",
+        recordId,
+      }),
+    ).toBe(true);
+  }
+  expect(await actions.readPendingPolicyMutation("org-1")).toBeNull();
 });

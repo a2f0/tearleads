@@ -70,7 +70,9 @@ export async function resolveEngineOrgSigner(input: {
     method: "getDeviceEnrollment",
     userId,
   });
-  if (response.kind !== "deviceEnrollment") return null;
+  if (response.kind !== "deviceEnrollment") {
+    throw new Error("The device enrollment could not be read.");
+  }
   const { enrollment } = response;
   if (enrollment?.status === "removed") {
     throw new DeviceRemovedError();
