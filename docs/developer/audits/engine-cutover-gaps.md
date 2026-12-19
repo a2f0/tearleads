@@ -155,6 +155,12 @@ feed the check.
 
 ### 4. An edit listed before a restart is never read
 
+**Fixed**, for folder names too, which had the same gap. The debt is stored with
+the listing's position, asked for again at start, and paid by a completed read
+([`listing_reads.rs`](../../../packages/core/crates/tearleads-engine/src/sync/listing_reads.rs)).
+The simulator's [`app_restart_tests.rs`](../../../packages/core/crates/tearleads-sim/src/app_restart_tests.rs)
+closes the app between a listing and its read. The rest describes `3bc45ccf7`.
+
 A folder listing tells the device that a document changed, and the device then
 reads the document. The listing's position is saved at once, but only memory
 holds the read. If the app closes in between, the next start finds nothing new
@@ -172,9 +178,6 @@ check above looks in it, but `request_document_listing_revalidations`
 has no caller outside tests. A user sees an old version, with nothing to say so,
 until the document changes again. A dishonest server gains nothing: it can
 withhold an edit anyway.
-
-**Fix:** write the owed read in the transaction that saves the listing's
-position, and clear it when the read lands.
 
 ### 5. No catch-up while the live connection is down
 

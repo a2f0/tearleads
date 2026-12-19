@@ -3,9 +3,15 @@
 //! uncrawled containers resume cleanly across page reloads and restarts.
 
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
+use tearleads_client::repos::container_reconcile::{
+    forget_unheld_container_metadata_revalidations, list_container_metadata_revalidations,
+};
+use tearleads_client::repos::document_discovery::{
+    find_document_listing_revalidation, forget_unheld_document_listing_revalidations,
+    list_owed_document_listing_revalidations,
+};
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, get_document, list_document_container_links,
+    DocumentSyncFailure, find_document_by_server_id, get_document, list_document_container_links,
 };
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::watermarks::{
@@ -45,8 +51,8 @@ impl WasmSyncRuntime {
     }
 
     /// Enqueues durable inbound discovery & hydration lanes (unhydrated container
-    /// metadata, unhydrated documents, unhydrated attachments, and uncrawled
-    /// container document lanes).
+    /// metadata, unhydrated documents, documents that a listing still owes a
+    /// read, unhydrated attachments, and uncrawled container document lanes).
     pub(crate) fn enqueue_durable_discovery_syncs<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -54,6 +60,7 @@ impl WasmSyncRuntime {
         let app_kind = self.engine.config().app_kind.clone();
         self.enqueue_unhydrated_container_metadata(storage);
         self.enqueue_unhydrated_documents(storage, &app_kind);
+        self.enqueue_owed_document_reads(storage, &app_kind);
         self.enqueue_unhydrated_attachments(storage, &app_kind);
         self.enqueue_uncrawled_containers(storage);
     }
@@ -392,6 +399,35 @@ impl WasmSyncRuntime {
             {
                 self.engine
                     .request_document_sync(local_id.clone(), doc_id.clone());
+            }
+        }
+    }
+
+    /// Asks again for the notes and folder names that an earlier launch saw
+    /// change in a listing but did not get to read. One whose last sync failed
+    /// waits for another reason to sync, like an unhydrated one.
+    fn enqueue_owed_document_reads<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+    ) {
+        let _ = forget_unheld_document_listing_revalidations(storage);
+        for owed in list_owed_document_listing_revalidations(storage).unwrap_or_default() {
+            if let Ok(Some(doc)) = get_document(storage, app_kind, &owed.local_id)
+                && matches!(doc.sync_failure, DocumentSyncFailure::None)
+            {
+                self.engine
+                    .request_document_sync(owed.local_id, owed.document_id);
+            }
+        }
+        let _ = forget_unheld_container_metadata_revalidations(storage);
+        for owed in list_container_metadata_revalidations(storage).unwrap_or_default() {
+            if let Ok(Some(doc)) =
+                find_document_by_server_id(storage, CONTAINER_METADATA_APP_KIND, &owed.document_id)
+                && matches!(doc.sync_failure, DocumentSyncFailure::None)
+            {
+                self.engine
+                    .request_metadata_document_sync(doc.local_id, owed.document_id);
             }
         }
     }

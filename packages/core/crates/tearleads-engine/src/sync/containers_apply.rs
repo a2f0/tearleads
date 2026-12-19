@@ -16,13 +16,11 @@ use tearleads_client::repos::containers::{
     update_unsynced_container_move_source, upsert_container,
 };
 use tearleads_client::repos::documents::get_document;
-use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::intent_ops::{
     get_local_intent, settle_quarantined_container_create_cas,
     wake_hydrated_container_creates_in_tx,
 };
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
-use tearleads_client::repos::verdicts::get_document_sync_progress;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
     request_document_lane_revalidations, save_container_sync_watermark,
@@ -38,6 +36,7 @@ use super::containers_types::{ParentLaneCrawlOutcome, build_hydrated_container_r
 use super::containers_wire::{
     ContainerParentIdItemWire, ContainerSummaryWire, ContainerTombstoneWire, SyncWatermarkWire,
 };
+use super::listing_reads::owe_listed_metadata_read;
 
 fn validate_parent_lane_entries(
     expected_parent_id: Option<&str>,
@@ -87,34 +86,6 @@ pub(super) fn frontier_covers_through_version(
         return true;
     }
     crate::crdt::satisfies_version_vector(Some(frontier), through).unwrap_or(false)
-}
-
-fn is_container_metadata_caught_up<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    item: &ContainerSummaryWire,
-) -> Result<bool, RepoError> {
-    let meta_kind = crate::editing::CONTAINER_METADATA_APP_KIND;
-    let meta_doc = get_document(tx, meta_kind, &item.id)?;
-    let has_snapshot = meta_doc
-        .as_ref()
-        .is_some_and(|d| !d.snapshot_end_version.is_empty());
-    if item.metadata_update_count == 0 {
-        return Ok(has_snapshot);
-    }
-    Ok(has_snapshot
-        && get_document_sync_progress(tx, meta_kind, &item.id)?.is_some_and(|prog| {
-            prog.document_id == item.metadata_document_id
-                && prog
-                    .through_update_count
-                    .is_some_and(|c| c >= item.metadata_update_count)
-                && meta_doc.as_ref().is_some_and(|d| {
-                    frontier_covers_through_version(
-                        &d.snapshot_end_version,
-                        prog.through_version.as_deref(),
-                    )
-                })
-        })
-        && !has_queued_history_updates(tx, meta_kind, &item.id)?)
 }
 
 pub(super) struct ParentLanePageApplyOptions<'a> {
@@ -266,7 +237,9 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
         if item.has_child_containers {
             buf.child_crawls.push(item.id.clone());
         }
-        if !item.metadata_document_id.is_empty() && !is_container_metadata_caught_up(tx, item)? {
+        if !item.metadata_document_id.is_empty()
+            && owe_listed_metadata_read(tx, item, opts.now_iso)?
+        {
             buf.metadata_syncs
                 .push((item.id.clone(), item.metadata_document_id.clone()));
         }

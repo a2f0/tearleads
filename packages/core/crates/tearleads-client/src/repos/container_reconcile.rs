@@ -426,6 +426,25 @@ pub fn request_container_metadata_revalidation<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Deletes revalidations of metadata documents that no container names any more.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn forget_unheld_container_metadata_revalidations<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<u64, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"DELETE FROM "container_metadata_revalidations"
+           WHERE NOT EXISTS (
+             SELECT 1 FROM "containers" c
+             WHERE c.metadata_document_id = container_metadata_revalidations.document_id
+           )"#,
+        Vec::new(),
+    )?;
+    Ok(res.rows_affected)
+}
+
 /// Lists all pending `container_metadata_revalidations`, ordered by `document_id ASC`.
 ///
 /// # Errors
