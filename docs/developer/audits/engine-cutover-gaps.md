@@ -6,7 +6,7 @@ now, the jobs the test harness does in the app's place, and what took over the
 rest. It is slice B9 of
 [#4105](https://github.com/a2f0/tearleads/issues/4105).
 
-Line numbers are from `fd9aec217`. Re-check them before acting on any of it.
+Line numbers are from `5eb6eb47f`. Re-check them before acting on any of it.
 "Before" is `f55c81e03^`, the last commit before pull request #3960.
 
 **Run** means a temporary scenario showed it, with a control, and was removed
@@ -26,6 +26,9 @@ afterwards. **Read** means it comes from the code alone.
   Removed devices keep their keys
   ([2](#2-nothing-rotates-keys-after-a-device-removal)). Nobody checks who
   signed a leave request ([16](#16-leave-requests-are-not-checked)).
+- One deletes a note for good, with an honest server and two devices: "Empty
+  Trash" on a device that has not heard that the note's folder left Trash
+  ([1](#1-folder-listings-are-believed)).
 - Three leave a user stuck: a group member who cannot be removed
   ([3](#3-a-deleted-folder-blocks-group-changes)), an edit that never shows
   ([4](#4-an-edit-listed-before-a-restart-is-never-read), fixed since), and a
@@ -80,7 +83,7 @@ treated it as a hint: it fetched the document's signed head before it took a
 document out of a folder, and held back a removal it could not prove.
 
 Now the engine applies the list as it is. `apply_document_lane_tombstones`
-([`containers_docs.rs:227`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs))
+([`containers_docs.rs:199`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs))
 unlinks every document the page says was removed, and
 `reconcile_discovered_item_links` (`:274`) replaces a document's folders with
 the ones the page names. The functions that hold back a removal were ported
@@ -448,7 +451,7 @@ These are the jobs it does that the app does not, or does elsewhere.
 | Renews expired sessions ([`engineDeviceSdk.ts:108`](../../../packages/bob-and-alice/src/harness/engineDeviceSdk.ts)) | [`useEngineSessionRenewal.ts:18`](../../../packages/app/src/providers/crypto/useEngineSessionRenewal.ts) does |
 | Tells the engine about the network | `useEngineLiveSync.ts` does |
 | Reads the organization again after each change ([`world.ts:17`](../../../packages/bob-and-alice/src/harness/world.ts)) | The same call exists, and Org Manager makes it |
-| Forces a read when it opens a document ([`documentReads.ts`](../../../packages/bob-and-alice/src/harness/documentReads.ts)) | Asks only if the engine thinks it is needed, which hides entry 4 from the scenarios |
+| Forces a read when it opens a document ([`documentReads.ts`](../../../packages/bob-and-alice/src/harness/documentReads.ts)) | Asks only if the engine thinks it is needed. This hid entry 4, fixed since |
 | Evicts the document projection after a change ([`engineDeviceDataFacade.ts:63`](../../../packages/bob-and-alice/src/harness/engineDeviceDataFacade.ts)) | Nothing. Entry 13 |
 | Records lane errors ([`engineDeviceHost.ts:267`](../../../packages/bob-and-alice/src/harness/engineDeviceHost.ts)) | The sync status and System Monitor show them |
 

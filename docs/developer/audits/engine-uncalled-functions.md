@@ -8,8 +8,10 @@ losses. Numbers like "entry 14" refer to that document.
 
 The search covered `tearleads-client` and `tearleads-engine`. A second one
 looked for calls in every crate, the command line and the simulator among them,
-and found a caller for two. Line numbers are from `fd9aec217`. Everything here
-is **read**, not run, unless an entry says otherwise.
+and found a caller for two. The search ran before
+[#4129](https://github.com/a2f0/tearleads/pull/4129), which put seven of the
+functions to use; the table below marks them. Line numbers are from `5eb6eb47f`.
+Everything here is **read**, not run, unless an entry says otherwise.
 
 The words used below:
 
@@ -29,8 +31,8 @@ those in `tearleads-cli` call `list_user_devices`.
 | Job | Functions | Where |
 | --- | --- | --- |
 | Holding back a removal the server cannot prove | `hold_container_document_tombstones`, `refute_container_document_tombstone_holds`, `list_hidden_tombstone_holds_for_documents`, `delete_tombstone_holds_by_pairs`, `prune_orphaned_holds_and_list_live` | Entry 1, B12 |
-| Remembering that a listed document must be read | `request_document_listing_revalidations`, `list_owed_document_listing_revalidations`, `settle_document_listing_revalidation`, `forget_unheld_document_listing_revalidations` | Entry 4, fixed by B15 |
-| Remembering that a folder's name must be read | `request_container_metadata_revalidation`, `list_container_metadata_revalidations`, `settle_container_metadata_revalidation` | Entry 4, fixed by B15 |
+| Remembering that a listed document must be read | `request_document_listing_revalidations`, `list_owed_document_listing_revalidations`, `settle_document_listing_revalidation`, `forget_unheld_document_listing_revalidations` | Entry 4. **In use** since #4129, keep them |
+| Remembering that a folder's name must be read | `request_container_metadata_revalidation`, `list_container_metadata_revalidations`, `settle_container_metadata_revalidation` | Entry 4. **In use** since #4129, keep them |
 | Refusing a folder whose grant was dropped | `is_principal_grant_retired` | Entry 3, Team A |
 | Leaving rejected updates out of attribution | `list_final_void_update_ids` | Entry 11, B13 |
 | Deleting attachment bytes nothing names | `queue_orphan_blob_reclaims`, `list_orphan_blob_reclaims`, `acknowledge_orphan_blob_reclaim`, `is_blob_storage_key_referenced` | Entry 12, B14 |
@@ -135,8 +137,9 @@ The old client kept a queue of documents it had heard of and not read yet
 `list_due_pending_discoveries`, `acknowledge_pending_discoveries`,
 `next_pending_discovery_retry_at`). The engine keeps no such queue. At start it
 asks for every document it has no content for (`enqueue_unhydrated_documents`,
-[`sync_durable_recovery.rs:366`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs)).
-It misses a newer version of a document it does hold. That is entry 4.
+[`sync_durable_recovery.rs:373`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_durable_recovery.rs)).
+It missed a newer version of a document it did hold. That was entry 4, and
+`enqueue_owed_document_reads` in the same file asks for those now.
 
 The heads the old client saved beside the queue
 (`save_document_discovery_head`, `get_document_discovery_head`) were its
@@ -160,7 +163,7 @@ The engine has no sweep and needs none. It still keeps the metadata
 A membership change lists all root folders again without a saved position
 ([`containers_membership.rs:171`](../../../packages/core/crates/tearleads-engine/src/sync/containers_membership.rs)),
 then lists below them, and a listed folder clears its mark
-([`containers_apply.rs:422`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs)).
+([`containers_apply.rs:395`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs)).
 A failed listing is tried again by its lane. The Recovery view shows what stays
 behind.
 
@@ -319,7 +322,6 @@ or when the function goes.
   `fetch_and_verify_projection_policy_history`.
 - The mapping tables of these models: `DiscoveryLaneResumption`, `VoidUpdateProgress`,
   `ContainerTombstoneRecovery`, `DocumentListingConvergence`,
-  `MetadataListingConvergence`, `SharedDatabaseListing`,
   `DocumentMovePlacement`, `DocumentCreateAdoption`, `ContainerCreateAdoption`,
   `PurgeRecovery`, `AttachmentReaddReconcile`, `AttachmentRemovedSlotDetach`,
   `PendingAttachmentDetach`, `SharedCopyReclaim`, `UnacknowledgedInput`,
