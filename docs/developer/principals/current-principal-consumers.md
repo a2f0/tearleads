@@ -199,9 +199,8 @@ no read
 ([`DualPaneProvider.activePeerRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.activePeerRequestVolume.test.tsx)).
 
 [`PaneRestartRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx)
-caps a persisted-database pane restart in three cases: the first restart
-after local creates, a settled restart (also when a root refresh arrives
-before the tree crawl answers), and the first restart after a local edit.
+caps a persisted-database pane restart twice: the first restart after local
+creates, and the settled restart after it.
 [`PaneReconnectMembershipsRevision.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneReconnectMembershipsRevision.test.tsx)
 caps an unchanged reconnect, and the simulator's
 [`app_scenario_tests.rs`](../../../packages/core/crates/tearleads-sim/src/app_scenario_tests.rs)

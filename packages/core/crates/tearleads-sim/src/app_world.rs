@@ -350,6 +350,24 @@ impl AppWorld {
         )))
     }
 
+    /// Delivers until `device` sends a request to `route`, and stops while its
+    /// answer is on its way.
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if a device fails or goes quiet without sending it.
+    pub fn deliver_until_sent(&mut self, device: &str, route: &str) -> Result<(), SimError> {
+        let mark = self.mark_requests()?;
+        let deadline = self.clock.cluster_ms().saturating_add(SETTLE_HORIZON_MS);
+        let is_sent = self.deliver_until(deadline, |world| {
+            let sent = world.server()?.requests.since(mark, device);
+            Ok(sent.iter().any(|request| request.route == route))
+        })?;
+        if is_sent {
+            return Ok(());
+        }
+        Err(SimError::Internal(format!("{device} never sent {route}")))
+    }
+
     /// Delivers at most one thing to each device, and reports whether there was
     /// any.
     fn deliver_round(&mut self) -> Result<bool, SimError> {

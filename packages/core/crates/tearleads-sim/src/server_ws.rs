@@ -56,6 +56,7 @@ impl SimWebSocketPort {
             sess.connected = false;
             sess.declared_containers.clear();
             sess.outbound_frames.clear();
+            sess.withheld_acks.clear();
             sess.observed_client_frames.clear();
         }
     }
@@ -268,6 +269,19 @@ impl SimServer {
                 json!(revision),
             );
         }
-        session.outbound_frames.push_back(ack.to_string());
+        if self.faults.withheld_ack_devices.contains(device_id) {
+            session.withheld_acks.push_back(ack.to_string());
+        } else {
+            session.outbound_frames.push_back(ack.to_string());
+        }
+    }
+
+    /// Sends a device the acknowledgements held back from it, and stops
+    /// holding them back.
+    pub fn release_acknowledgements(&mut self, device_id: &str) {
+        self.faults.withheld_ack_devices.remove(device_id);
+        if let Some(session) = self.ws_sessions.get_mut(device_id) {
+            session.outbound_frames.append(&mut session.withheld_acks);
+        }
     }
 }

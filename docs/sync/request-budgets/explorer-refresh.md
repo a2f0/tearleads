@@ -22,28 +22,32 @@ documents ([policy access
 propagation](../document-listing-coverage.md#which-lanes-a-catch-up-lists)),
 without adding extra HTTP requests on quiet refreshes.
 
-[`PaneRefreshRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneRefreshRequestVolume.test.tsx)
-uses the
-[restart and reconnect](../request-budgets.md#restart-and-reconnect)
-fixture of two folders with one note each and keeps Explorer mounted. Each
-measurement starts at the click and ends after the sweep the click started
-settles. The lost-hint case adds a second pane, a distinct session of the
-same identity restored from the observer's recovery key with a database of
-its own, and drops every server event at the MSW broker while that pane
-creates a note, with both sockets connected. The observer's folder does not
-show the note until the Refresh, and every measured request is the
-observer's.
+The simulator's
+[`app_refresh_tests.rs`](../../../packages/core/crates/tearleads-sim/src/app_refresh_tests.rs)
+pins what the engine sends for a Refresh, on an account of one folder with two
+notes: settled, pressed again, after an own edit, after a new note or folder,
+after an edit whose hint was lost on an open socket, and after a listing that
+failed.
+[`engineDeviceFirst.sweeps.test.ts`](../../../packages/app/src/stores/device-first/engineDeviceFirst.sweeps.test.ts)
+pins what the app asks the engine for.
+[`PaneRestartRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx)
+runs both together over the real API: it clicks Refresh and then Rebuild in a
+restarted pane with two folders of one note each.
 
-| Method and route | First refresh after local creates | Settled refresh | Refresh after a lost peer note | Rebuild, settled |
-| --- | ---: | ---: | ---: | ---: |
-| `POST /containers/parent-lanes/query` | 1 | 1 | 1 | 1 |
-| `POST /containers/documents/query` | 2 | 2 | 2 | 2 |
-| `POST /documents/writer-projections/query` | 0 | 0 | 1 | 0 |
-| `POST /documents/:documentId/sync` (read-only) | 0 | 0 | 1 | 0 |
-| `POST /documents/pulls/query` | 0 | 0 | 0 | 1 |
-| **Total** | **3** | **3** | **5** | **4** |
+| Method and route | Settled refresh | Refresh after a lost peer note | Rebuild, first after a launch |
+| --- | ---: | ---: | ---: |
+| `POST /containers/parent-lanes/query` | 1 | 1 | 1 |
+| `POST /containers/documents/query` | 2 | 2 | 2 |
+| `POST /documents/writer-projections/query` | 0 | 1 | 2 |
+| `GET /principals/group/:groupId/policy` | 0 | 0 | 1 |
+| `POST /documents/:documentId/sync` (read-only) | 0 | 1 | 1 |
+| `POST /documents/pulls/query` | 0 | 0 | 1 |
+| **Total** | **3** | **5** | **8** |
 
 A quiet Refresh therefore lists document lanes too, each from its watermark.
+A Rebuild first reads the write projections that the engine does not hold, and
+after a launch it holds none. In the session that created the notes, the same
+Rebuild cost 4 requests when measured: a Refresh and one pull.
 
 The retired legacy TypeScript refresh probe ran both actions through the
 pre-Rust SDK on accounts of 10, 100 and 1,000 notes, ten to a folder, with no
