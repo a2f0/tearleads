@@ -3,7 +3,6 @@ import {
   createEngineRuntimeShell,
   type DeviceFirstContainerContents,
   type EngineClient,
-  LEGAL_TERMS_VERSION,
   type SessionContext,
   type Tearleads,
 } from "@tearleads/client-sdk";
@@ -33,6 +32,7 @@ import {
 } from "./engineDeviceHost";
 import { assembleEngineSdk } from "./engineDeviceSdk";
 import type { LoggedError } from "./engineDeviceTypes";
+import { registerHeldIdentity } from "./registration";
 import {
   type QueuedDocumentUpdate,
   queueRelayedDocumentUpdate,
@@ -88,15 +88,7 @@ export class Device {
       signingKeyPair: generateSigningSeedAndKeyPair(),
     };
     const device = await Device.open(origin, label, keys);
-    await device.sdk.session.bootstrapLocalRootContainer();
-    const registered = await device.sdk.session.registerIdentity({
-      acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
-    });
-    if (
-      !registered ||
-      "status" in registered ||
-      !(await device.sdk.session.login(registered.challenge))
-    ) {
+    if (!(await registerHeldIdentity(device.sdk))) {
       throw device.failure("could not register");
     }
     return { device, keys };

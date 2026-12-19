@@ -25,12 +25,9 @@ import {
 } from "../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
-  createSharedMemoryLocalKeyringFactory,
-  createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   waitForPaneRuntimeToSettle,
 } from "../../test/helpers/paneTestUtils";
-import { createPersistedPaneStorage } from "../../test/helpers/persistedPaneStorage";
 import type { AppHostConfig } from "../host/AppHostConfig";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -85,15 +82,9 @@ test(
   "an install without root keys creates and shares with a group, and reads its name and history after a restart",
   async () => {
     useTestApiAppHandlers();
-    const namespace = `test-device-key-organization-${crypto.randomUUID()}`;
-    const storage = createPersistedPaneStorage();
-    const createLocalKeyring = createSharedMemoryLocalKeyringFactory();
-    const hostConfig = createTestHostConfig({
-      autoProvisionIdentity: true,
-      createLocalKeyring,
-      localIdentityNamespace: namespace,
-    }).withOverrides(storage.hostOverrides());
-    await createDeviceKeyOnlyInstall(hostConfig, namespace, createLocalKeyring);
+    const { hostConfig } = await createDeviceKeyOnlyInstall(
+      `test-device-key-organization-${crypto.randomUUID()}`,
+    );
 
     const app = await reloadWithoutPageSecrets(hostConfig);
     const requestStart = listProxiedApiRequests().length;

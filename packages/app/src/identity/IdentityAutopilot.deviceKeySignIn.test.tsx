@@ -13,13 +13,10 @@ import {
 } from "../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
-  createSharedMemoryLocalKeyringFactory,
-  createTestHostConfig,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   waitForPaneRuntimeToSettle,
 } from "../../test/helpers/paneTestUtils";
-import { createPersistedPaneStorage } from "../../test/helpers/persistedPaneStorage";
 import {
   AUTO_SIGN_IN_INCOMPLETE_MESSAGE,
   DEVICE_KEY_RECOVERY_HINT,
@@ -46,13 +43,6 @@ test(
   async () => {
     useTestApiAppHandlers();
     const namespace = `test-device-key-reload-${crypto.randomUUID()}`;
-    const storage = createPersistedPaneStorage();
-    const createLocalKeyring = createSharedMemoryLocalKeyringFactory();
-    const hostConfig = createTestHostConfig({
-      autoProvisionIdentity: true,
-      createLocalKeyring,
-      localIdentityNamespace: namespace,
-    }).withOverrides(storage.hostOverrides());
 
     const originalFetch = globalThis.fetch;
     let failChallenge = false;
@@ -75,11 +65,8 @@ test(
     );
 
     try {
-      const { signingFingerprint, userId } = await createDeviceKeyOnlyInstall(
-        hostConfig,
-        namespace,
-        createLocalKeyring,
-      );
+      const { hostConfig, signingFingerprint, userId } =
+        await createDeviceKeyOnlyInstall(namespace);
       expect(userId).not.toBeNull();
 
       // Reload with the stored session: restored without a sign-in, and able

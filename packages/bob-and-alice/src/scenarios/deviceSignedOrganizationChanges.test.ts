@@ -1,10 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { LEGAL_TERMS_VERSION } from "@tearleads/client-sdk";
-import {
-  createIdentitySeedPhraseFromEntropy,
-  parseArtifactSigner,
-} from "@tearleads/crypto";
+import { parseArtifactSigner } from "@tearleads/crypto";
 import type { Device } from "../harness/device";
+import { registerSeedIdentity } from "../harness/registration";
 import { World } from "../harness/world";
 
 let world: World | null = null;
@@ -20,23 +17,9 @@ afterEach(() => {
 
 /** Registers an account by seed phrase, and recovers it on a blank install. */
 async function recoverOnBlankInstall(activeWorld: World): Promise<Device> {
-  const seedPhrase = createIdentitySeedPhraseFromEntropy(
-    new Uint8Array(32).fill(0x56),
-  );
   const first = await activeWorld.openBlankDevice("lost-laptop");
   extraDevices.push(first);
-  await first.sdk.identity.importSeedPhrase(seedPhrase);
-  await first.sdk.session.bootstrapLocalRootContainer();
-  const registered = await first.sdk.session.registerIdentity({
-    acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
-  });
-  if (
-    !registered ||
-    "status" in registered ||
-    !(await first.sdk.session.login(registered.challenge))
-  ) {
-    throw new Error("Failed to register seed-backed account");
-  }
+  const seedPhrase = await registerSeedIdentity(first.sdk, 0x56);
   const recovered = await activeWorld.openBlankDevice("new-laptop");
   const outcome = await recovered.sdk.devices.recoverWithSeedPhrase(
     seedPhrase,
