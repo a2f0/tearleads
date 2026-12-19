@@ -5,17 +5,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use tearleads_core::canonical::StringMap;
 
 use super::super::SyncError;
-use super::super::projections_verify::verify_signed_document_content_key_bundle_with_opening;
+use super::super::cited_paths::collect_container_event_dependencies;
+use super::super::projections_verify::verify_content_key_bundle_signature;
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
-use super::projection_replay::VerificationMemo;
+use super::projection_replay::{VerificationMemo, path_entry_json};
 use super::projection_verify::{
     collect_history_by_hash, resolve_signer_pk, verify_container_manifest_path,
     verify_container_writer_projection_with_memo,
 };
-use super::projection_verify_doc_chain::verify_document_manifest_chain_with_core;
+use super::projection_verify_doc_chain::{
+    ensure_cited_containers_verified, verify_document_manifest_chain_with_core,
+};
+use super::projection_verify_doc_key::{
+    KeyBundleEvidence, cited_folder_hashes, verify_content_key_bundle_authority,
+};
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
 /// Cryptographically verifies a `DocumentWriterProjection` (`documentManifest`,
@@ -96,12 +103,39 @@ pub fn verify_document_writer_projection(
             ));
         }
     }
-    verify_document_content_key_bundle_in_projection(
-        doc_projection,
-        document_id,
-        &doc_org_id,
-        &verified_doc_hashes,
+    let documents = StringMap::from_pairs(
+        std::iter::once(doc_manifest)
+            .chain(doc_history)
+            .filter_map(|manifest| Some((manifest.get("manifestHash")?.as_str()?, manifest)))
+            .filter(|(hash, _)| verified_doc_hashes.contains(*hash))
+            .map(|(hash, manifest)| (hash.to_owned(), manifest)),
+    );
+    let bundle = doc_projection
+        .get("contentKeyBundle")
+        .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
+    ensure_cited_containers_verified(
+        "document content-key bundle",
+        cited_folder_hashes(bundle)?,
+        &history_by_hash,
         signer_public_keys,
+        group_policies,
+        &mut memo,
+    )?;
+    let evidence = KeyBundleEvidence {
+        documents,
+        folders: memo
+            .iter()
+            .map(|(hash, node)| (hash.clone(), path_entry_json(node)))
+            .collect(),
+        citations: collect_container_event_dependencies(&history_by_hash),
+        organization_id: &doc_org_id,
+    };
+    verify_document_content_key_bundle_in_projection(
+        bundle,
+        document_id,
+        &evidence,
+        signer_public_keys,
+        group_policies,
     )
 }
 
@@ -295,46 +329,58 @@ fn verify_dependency_container_paths<'a>(
 
 #[inline(never)]
 fn verify_document_content_key_bundle_in_projection(
-    doc_projection: &Value,
+    bundle: &Value,
     document_id: &str,
-    doc_org_id: &str,
-    verified_doc_manifest_hashes: &BTreeSet<String>,
+    evidence: &KeyBundleEvidence<'_>,
     signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
-    let ckb = doc_projection
-        .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
-    if req_str(ckb, "documentId", "contentKeyBundle")? != document_id {
-        return Err(SyncError::crypto(
-            "contentKeyBundle documentId disagrees with document projection",
-        ));
-    }
-    let ckb_mh = req_str(ckb, "linkSetManifestHash", "contentKeyBundle")?;
-    if !verified_doc_manifest_hashes.contains(ckb_mh) {
+    let manifest_hash = req_str(bundle, "linkSetManifestHash", "contentKeyBundle")?;
+    if !evidence.documents.contains_key(manifest_hash) {
         return Err(SyncError::Crypto(
             "contentKeyBundle linkSetManifestHash is not in verified document manifest chain"
                 .to_owned(),
         ));
     }
-    let signed_bundle = ckb
-        .get("signedBundle")
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing signedBundle"))?;
-    let opening_mh = req_str(signed_bundle, "linkSetManifestHash", "signedBundle")?;
-    if !verified_doc_manifest_hashes.contains(opening_mh) {
-        return Err(SyncError::Crypto(
-            "contentKeyBundle signedBundle.linkSetManifestHash is not in verified document manifest chain"
-                .to_owned(),
+    verify_content_key_bundle(
+        bundle,
+        document_id,
+        evidence,
+        signer_public_keys,
+        group_policies,
+    )
+}
+
+/// Verifies a served content-key bundle of any epoch: its signature, its
+/// signer's right to write to the document, and what its key is wrapped to.
+///
+/// # Errors
+/// Returns [`SyncError`] if the bundle is not one that a writer of the document
+/// made for the folders it cites.
+pub(in crate::sync) fn verify_content_key_bundle(
+    bundle: &Value,
+    document_id: &str,
+    evidence: &KeyBundleEvidence<'_>,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+) -> Result<(), SyncError> {
+    if req_str(bundle, "documentId", "contentKeyBundle")? != document_id {
+        return Err(SyncError::crypto(
+            "contentKeyBundle documentId disagrees with document projection",
         ));
     }
-    let ckb_signer_pk = resolve_signer_pk(signed_bundle, signer_public_keys)?;
-    let _ = verify_signed_document_content_key_bundle_with_opening(
-        ckb,
-        ckb_signer_pk,
-        doc_org_id,
-        Some(opening_mh),
+    let signed = bundle
+        .get("signedBundle")
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing signedBundle"))?;
+    let _ = evidence.opening_document(signed)?;
+    let _ = verify_content_key_bundle_signature(
+        bundle,
+        resolve_signer_pk(signed, signer_public_keys)?,
+        evidence.organization_id,
+        Some(req_str(signed, "linkSetManifestHash", "signedBundle")?),
         false,
     )?;
-    Ok(())
+    verify_content_key_bundle_authority(bundle, evidence, group_policies)
 }
 
 #[allow(clippy::too_many_arguments)]

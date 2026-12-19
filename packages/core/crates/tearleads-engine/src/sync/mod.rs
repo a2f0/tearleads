@@ -17,6 +17,7 @@ mod cited_paths_rollback_tests;
 mod cited_paths_tests;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
+mod container_path_access;
 mod containers_apply;
 mod containers_docs;
 mod containers_fence;
@@ -25,6 +26,16 @@ mod containers_root_crawl;
 mod containers_types;
 /// Wire types and batched HTTP queries for container/document discovery lanes.
 pub mod containers_wire;
+#[cfg(test)]
+mod content_key_authority_tests;
+#[cfg(test)]
+mod content_key_signer_device;
+#[cfg(test)]
+mod content_key_signer_fixture;
+#[cfg(test)]
+mod content_key_signer_folder;
+#[cfg(test)]
+mod content_key_signer_tests;
 /// Top-level imperative sync engine coordinator (`SyncEngine`).
 pub mod coordinator;
 mod coordinator_exec;
@@ -193,6 +204,7 @@ mod step_attach_upload_retry;
 /// Resumable step-phase state machine for `DocumentSync`.
 pub mod step_doc;
 mod step_doc_finalize;
+mod step_doc_key_trust;
 mod step_doc_pull;
 mod step_doc_pull_apply;
 mod step_doc_pull_dek;
