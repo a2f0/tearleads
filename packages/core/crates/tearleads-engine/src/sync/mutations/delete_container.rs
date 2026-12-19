@@ -111,13 +111,14 @@ where
             return Ok(DocPurgeDisposition::Kept);
         };
         let links = shown.expected.split_links(&current)?;
-        if unlinked
-            && links.inside.is_empty()
-            && let Some(surviving) = links.outside.first()
-        {
-            let folders = run.selection().expected.folders();
-            repoint_unlinked_doc_primary(storage, local_id, folders, surviving, now_iso)?;
-            return Ok(DocPurgeDisposition::Unlinked);
+        // Whatever comes next, it no longer holds back the folder it was taken out of.
+        if unlinked && let Some(next) = links.shown_first(storage)? {
+            let mut left = run.selection().expected.folders().clone();
+            left.retain(|folder| links.all().all(|linked| linked != folder));
+            repoint_unlinked_doc_primary(storage, local_id, &left, next, now_iso)?;
+            if links.inside.is_empty() {
+                return Ok(DocPurgeDisposition::Unlinked);
+            }
         }
         if shown.is_taken_out {
             return Ok(DocPurgeDisposition::Kept);

@@ -26,7 +26,11 @@ the document's folder. Once that folder is deleted too, the server has none left
 to serve. The client then accepts the path that came with the proof only if every
 head on it is the one it last verified for that folder itself
 ([`sync/step_doc_purge.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_doc_purge.rs)).
-Otherwise it keeps its copy: an unsigned not-found answer never removes one.
+It first loads the groups that this path names, as it does after a read of the
+folder: the signer's access can come from one of them. Otherwise it keeps its
+copy: an unsigned not-found answer never removes one. A proof that is refused
+during a deletion is recorded as a security incident under the same rule as in
+the document's own sync.
 
 ## Before a purge is signed
 
@@ -49,6 +53,10 @@ sent, counts the document as kept, and goes on with the rest. An unlink is check
 the same way against the exact head that it is signed for. The API refuses a purge
 or unlink signed for an older head, so a move that commits in between also keeps
 the document. Its local folders are then corrected by the next sync.
+
+A document in several selected folders is taken out of them one by one. After
+each unlink the client shows it in a folder that the verified head still names,
+so that it does not hold back the one it has left if a later step is refused.
 
 Two things have no signed links to compare:
 

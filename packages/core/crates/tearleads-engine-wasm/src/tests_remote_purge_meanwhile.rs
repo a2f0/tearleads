@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 
 use serde_json::{Value, json};
 use tearleads_client::repos::containers::delete_containers_cascade;
+use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
 use tearleads_engine::sync::mutations::purge_local_document_rows;
 
@@ -21,7 +22,8 @@ use crate::tests_remote_purge::{CHILD, KEEP, Meanwhile, ONLY, PARENT, PurgeMock,
 use crate::tests_remote_purge_continuation::{LargeTrash, doomed_id, kept_id, move_home, save_in};
 use crate::tests_remote_purge_fixtures::build_trash_purge_projections;
 use crate::tests_remote_purge_placement::{
-    HOME, engine_with_trash_tree, failing, run_purge, serving, shown_folder,
+    HOME, SIGNED_TRASH, engine_with_trash_tree, failing, not_found, run_purge, serving,
+    shown_folder, signed_with,
 };
 
 #[test]
@@ -243,4 +245,38 @@ fn a_new_folder_that_is_sent_during_a_run_does_not_end_it() {
     assert_eq!(data["purgedDocumentCount"], 2);
     let deleted = json!([new_folder, CHILD, PARENT]);
     assert_eq!(data["deletedContainerIds"], deleted, "{ops:?}");
+}
+
+#[test]
+fn a_forged_proof_keeps_the_document_and_is_recorded_as_in_its_own_sync() {
+    let (host, mut state, actor) = engine_with_trash_tree();
+    let projs = signed_with(&host, &actor, SIGNED_TRASH, &[]);
+    let proof = RefCell::new(None);
+    let mock = PurgeMock {
+        fail_delete_contains: Some(CHILD),
+        ..serving(&projs, &proof)
+    };
+    let input = json!({ "trashContainerId": TRASH });
+    // The purge commits; the failure after it undoes the local changes.
+    let (result, _) = run_purge(&host, &mut state, "emptyTrash", &input, &mock);
+    assert_eq!(result["ok"], false);
+    if let Some(proof) = proof.borrow_mut().as_mut() {
+        proof["purgeEvent"]["event"]["signedAt"] = json!("2026-04-07T00:05:09.000Z");
+    }
+    let gone = not_found(ONLY);
+    let after = PurgeMock {
+        only_proj: &gone,
+        fail_delete_contains: None,
+        ..mock
+    };
+    let (result, _) = run_purge(&host, &mut state, "emptyTrash", &input, &after);
+    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+    assert_eq!(result["data"]["keptDocumentCount"], 1);
+    assert_eq!(shown_folder(&host, "l-only").as_deref(), Some(CHILD));
+    let incidents = list_security_incidents(&mut HostStoragePort::new(&host), 10).unwrap();
+    let recorded: Vec<_> = incidents
+        .iter()
+        .map(|incident| (incident.operation.as_str(), incident.object_id.as_deref()))
+        .collect();
+    assert_eq!(recorded, [("document.sync", Some(ONLY))]);
 }

@@ -23,6 +23,7 @@ use super::projections_citations::HeldProjectionCitations;
 use super::purge::CommittedDocumentPurge;
 use super::step_doc_purge::RecoverDocumentPurgeStep;
 use super::step_http::run_step_machine_blocking;
+use super::step_projection_checkpoints::record_keying_security_incident;
 use crate::blobs::PureRustBulkCrypto;
 
 /// What became of a document that the user asked to delete permanently.
@@ -48,6 +49,27 @@ pub struct ExpectedPurgePlacement {
 pub(super) struct PlacementLinks {
     pub(super) inside: Vec<String>,
     pub(super) outside: Vec<String>,
+}
+
+impl PlacementLinks {
+    /// Every folder that the verified head names, those in the selection first.
+    pub(super) fn all(&self) -> impl Iterator<Item = &String> {
+        self.inside.iter().chain(&self.outside)
+    }
+
+    /// The folder to show the document in: one that this device can read, or
+    /// else the first of the head, which is what ordinary sync shows.
+    pub(super) fn shown_first<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+    ) -> Result<Option<&String>, RepoError> {
+        for folder in self.all() {
+            if get_container(storage, folder)?.is_some() {
+                return Ok(Some(folder));
+            }
+        }
+        Ok(self.all().next())
+    }
 }
 
 impl ExpectedPurgePlacement {
@@ -298,7 +320,8 @@ pub(super) fn enclosing_trash<S: StoragePort + ?Sized>(
 /// Settles a document that the server says is gone. That answer is unsigned, so
 /// only a verified purge proof counts: it removes the local copy, or moves one
 /// with unsent changes to Recovery. Returns whether there was such a proof.
-/// Without one, the copy stays and its own sync reports why.
+/// Without one, the copy stays, and a proof that was refused is recorded as the
+/// document's own sync records it.
 pub(super) fn settle_document_reported_gone<S, H, K>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
@@ -331,15 +354,27 @@ where
     ) {
         Ok(()) => Ok(true),
         Err(
-            SyncError::MissingPurgeProof
+            ref err @ (SyncError::MissingPurgeProof
             | SyncError::HttpStatus { status: 404, .. }
             | SyncError::Keying(_)
             | SyncError::Crypto(_)
             | SyncError::Protocol(_)
             | SyncError::Repo(
                 RepoError::RollbackDetected { .. } | RepoError::EquivocationDetected { .. },
-            ),
-        ) => Ok(false),
+            )),
+        ) => {
+            record_keying_security_incident(
+                storage,
+                Some(client.api_origin()),
+                "document.sync",
+                "document",
+                Some(document_id),
+                None,
+                err,
+                now_iso,
+            );
+            Ok(false)
+        }
         Err(err) => Err(err),
     }
 }

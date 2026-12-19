@@ -3,8 +3,11 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_sqlite::NativeSqliteConnection;
 
-use super::purge_placement::ExpectedPurgePlacement;
+use super::purge_placement::{ExpectedPurgePlacement, PlacementLinks};
+use crate::test_support::seed_container;
 
 /// A document's signed head with links to `folders`, all directly in `TRASH`.
 fn head(folders: &[&str]) -> Value {
@@ -48,4 +51,18 @@ fn a_folder_that_was_taken_out_keeps_a_document_that_is_also_in_the_selection() 
         .unwrap();
     assert_eq!(links.inside, ["doomed"]);
     assert_eq!(links.outside, ["restored"]);
+}
+
+#[test]
+fn a_document_is_shown_in_a_folder_that_this_device_can_read_if_there_is_one() {
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut db, 1_765_000_000_000).unwrap();
+    let links = PlacementLinks {
+        inside: Vec::new(),
+        outside: vec!["hidden".to_owned(), "home".to_owned()],
+    };
+    let shown = |db: &mut _| links.shown_first(db).unwrap().cloned();
+    assert_eq!(shown(&mut db).as_deref(), Some("hidden"));
+    seed_container(&mut db, "home", "org", None, true);
+    assert_eq!(shown(&mut db).as_deref(), Some("home"));
 }
