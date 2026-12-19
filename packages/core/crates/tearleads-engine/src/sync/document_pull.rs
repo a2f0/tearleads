@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::document_runtime::record_attachment_slots;
-use tearleads_client::repos::documents::{get_document, upsert_document};
+use tearleads_client::repos::documents::{get_document, touch_or_upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
     append_remote_history_updates_idempotent, list_queued_history_updates,
@@ -431,7 +431,7 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
             &end_vvs,
             judged.deferred_ids.is_empty(),
         )?;
-        let _ = upsert_document(tx, &doc_row)?;
+        let _ = touch_or_upsert_document(tx, &doc_row)?;
         let pulled_slots: Vec<String> = list_document_attachments(&judged.scratch)
             .into_iter()
             .map(|slot| slot.slot_id)

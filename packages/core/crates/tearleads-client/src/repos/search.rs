@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use crate::persistence::search::parse_hybrid_search_query;
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
+use super::{RepoError, exec_sql, opt_text_bind, req_i64, req_text, run_in_savepoint};
 
 /// Searchable container type text indexed in `container_search_fts_word`.
 pub const CONTAINER_SEARCH_TYPE_TEXT: &str = "folder folders";
@@ -37,109 +37,105 @@ pub struct DocumentSearchEntry {
     pub snapshot_end_version: String,
 }
 
-fn delete_document_fts_row<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    rowid: i64,
-    title: &str,
-    structured_text: &str,
-    attachment_text: &str,
-    body_text: &str,
-    type_text: &str,
-) -> Result<(), RepoError> {
-    let _ = exec_sql(
-        storage,
-        r#"INSERT INTO "document_search_fts_word" ("document_search_fts_word", rowid, title, structured_text, attachment_text, body_text, type_text)
-           VALUES ('delete', ?1, ?2, ?3, ?4, ?5, ?6)"#,
-        vec![
-            SqlValue::Integer(rowid),
-            SqlValue::Text(title.to_owned()),
-            SqlValue::Text(structured_text.to_owned()),
-            SqlValue::Text(attachment_text.to_owned()),
-            SqlValue::Text(body_text.to_owned()),
-            SqlValue::Text(type_text.to_owned()),
-        ],
-    )?;
-    let _ = exec_sql(
-        storage,
-        r#"INSERT INTO "document_search_fts_trigram" ("document_search_fts_trigram", rowid, title, structured_text, attachment_text, body_text)
-           VALUES ('delete', ?1, ?2, ?3, ?4, ?5)"#,
-        vec![
-            SqlValue::Integer(rowid),
-            SqlValue::Text(title.to_owned()),
-            SqlValue::Text(structured_text.to_owned()),
-            SqlValue::Text(attachment_text.to_owned()),
-            SqlValue::Text(body_text.to_owned()),
-        ],
-    )?;
-    Ok(())
+impl DocumentSearchEntry {
+    /// What the FTS5 tables are built from: the extraction version and the text.
+    fn indexed(&self) -> (i64, [&str; 5]) {
+        let Self {
+            local_id: _,
+            title,
+            structured_text,
+            attachment_text,
+            body_text,
+            type_text,
+            index_version,
+            snapshot_end_version: _,
+        } = self;
+        (
+            *index_version,
+            [
+                title,
+                structured_text,
+                attachment_text,
+                body_text,
+                type_text,
+            ],
+        )
+    }
 }
 
-fn insert_document_fts_row<S: StoragePort + ?Sized>(
+/// The command that has an external-content FTS5 table drop an entry. FTS5
+/// tokenizes the text again to find it, so the text must be what was indexed.
+const FTS_DELETE: &str = "delete";
+
+/// Adds `entry` to both FTS5 tables, or, with [`FTS_DELETE`], drops it from
+/// them. FTS5 reads a `NULL` command as a plain insert.
+fn write_document_fts_rows<S: StoragePort + ?Sized>(
     storage: &mut S,
+    command: Option<&str>,
     rowid: i64,
     entry: &DocumentSearchEntry,
 ) -> Result<(), RepoError> {
+    let mut bindings = vec![
+        opt_text_bind(command),
+        SqlValue::Integer(rowid),
+        SqlValue::Text(entry.title.clone()),
+        SqlValue::Text(entry.structured_text.clone()),
+        SqlValue::Text(entry.attachment_text.clone()),
+        SqlValue::Text(entry.body_text.clone()),
+    ];
     let _ = exec_sql(
         storage,
-        r#"INSERT INTO "document_search_fts_word" (rowid, title, structured_text, attachment_text, body_text, type_text)
+        r#"INSERT INTO "document_search_fts_trigram" ("document_search_fts_trigram", rowid, title, structured_text, attachment_text, body_text)
            VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
-        vec![
-            SqlValue::Integer(rowid),
-            SqlValue::Text(entry.title.clone()),
-            SqlValue::Text(entry.structured_text.clone()),
-            SqlValue::Text(entry.attachment_text.clone()),
-            SqlValue::Text(entry.body_text.clone()),
-            SqlValue::Text(entry.type_text.clone()),
-        ],
+        bindings.clone(),
     )?;
+    bindings.push(SqlValue::Text(entry.type_text.clone()));
     let _ = exec_sql(
         storage,
-        r#"INSERT INTO "document_search_fts_trigram" (rowid, title, structured_text, attachment_text, body_text)
-           VALUES (?1, ?2, ?3, ?4, ?5)"#,
-        vec![
-            SqlValue::Integer(rowid),
-            SqlValue::Text(entry.title.clone()),
-            SqlValue::Text(entry.structured_text.clone()),
-            SqlValue::Text(entry.attachment_text.clone()),
-            SqlValue::Text(entry.body_text.clone()),
-        ],
+        r#"INSERT INTO "document_search_fts_word" ("document_search_fts_word", rowid, title, structured_text, attachment_text, body_text, type_text)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+        bindings,
     )?;
     Ok(())
 }
 
-fn delete_existing_document_fts_row<S: StoragePort + ?Sized>(
+/// Reads the stored search row of `local_id` with its `search_rowid`.
+fn read_document_search_entry<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
-) -> Result<Option<i64>, RepoError> {
-    let existing = exec_sql(
+) -> Result<Option<(i64, DocumentSearchEntry)>, RepoError> {
+    const TABLE: &str = "document_search_content";
+    let stored = exec_sql(
         tx,
-        r#"SELECT search_rowid, title, structured_text, attachment_text, body_text, type_text
+        r#"SELECT search_rowid, title, structured_text, attachment_text, body_text, type_text,
+                  index_version, snapshot_end_version
            FROM "document_search_content" WHERE local_id = ?1"#,
         vec![SqlValue::Text(local_id.to_owned())],
     )?;
-    let Some(row) = existing.rows.first() else {
+    let Some(row) = stored.rows.first() else {
         return Ok(None);
     };
-    let rowid = req_i64(row, "document_search_content", "search_rowid")?;
-    let old_title = req_text(row, "document_search_content", "title")?;
-    let old_struct = req_text(row, "document_search_content", "structured_text")?;
-    let old_attach = req_text(row, "document_search_content", "attachment_text")?;
-    let old_body = req_text(row, "document_search_content", "body_text")?;
-    let old_type = req_text(row, "document_search_content", "type_text")?;
-    delete_document_fts_row(
-        tx,
-        rowid,
-        &old_title,
-        &old_struct,
-        &old_attach,
-        &old_body,
-        &old_type,
-    )?;
-    Ok(Some(rowid))
+    Ok(Some((
+        req_i64(row, TABLE, "search_rowid")?,
+        DocumentSearchEntry {
+            local_id: local_id.to_owned(),
+            title: req_text(row, TABLE, "title")?,
+            structured_text: req_text(row, TABLE, "structured_text")?,
+            attachment_text: req_text(row, TABLE, "attachment_text")?,
+            body_text: req_text(row, TABLE, "body_text")?,
+            type_text: req_text(row, TABLE, "type_text")?,
+            index_version: req_i64(row, TABLE, "index_version")?,
+            snapshot_end_version: req_text(row, TABLE, "snapshot_end_version")?,
+        },
+    )))
 }
 
 /// Atomically upserts one `document_search_content` row and keeps both
 /// external-content FTS5 virtual tables (`word` and `trigram`) synchronized.
+///
+/// The FTS5 tables hold nothing but the text, so a row stored with the same
+/// text under the same `index_version` keeps its entries there, and a row
+/// stored exactly as `entry` is not written at all.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
@@ -148,43 +144,40 @@ pub fn upsert_document_search_entry<S: StoragePort + ?Sized>(
     entry: &DocumentSearchEntry,
 ) -> Result<i64, RepoError> {
     run_in_savepoint(storage, "upsert_doc_search", |tx| {
-        let rowid = if let Some(rowid) = delete_existing_document_fts_row(tx, &entry.local_id)? {
-            let _ = exec_sql(
-                tx,
-                r#"UPDATE "document_search_content"
-                   SET title = ?2, structured_text = ?3, attachment_text = ?4,
-                       body_text = ?5, type_text = ?6, index_version = ?7,
-                       snapshot_end_version = ?8
-                   WHERE search_rowid = ?1"#,
-                vec![
-                    SqlValue::Integer(rowid),
-                    SqlValue::Text(entry.title.clone()),
-                    SqlValue::Text(entry.structured_text.clone()),
-                    SqlValue::Text(entry.attachment_text.clone()),
-                    SqlValue::Text(entry.body_text.clone()),
-                    SqlValue::Text(entry.type_text.clone()),
-                    SqlValue::Integer(entry.index_version),
-                    SqlValue::Text(entry.snapshot_end_version.clone()),
-                ],
-            )?;
+        let stored = read_document_search_entry(tx, &entry.local_id)?;
+        let mut reindex = true;
+        if let Some((rowid, old)) = &stored {
+            reindex = old.indexed() != entry.indexed();
+            if reindex {
+                write_document_fts_rows(tx, Some(FTS_DELETE), *rowid, old)?;
+            } else if old.snapshot_end_version == entry.snapshot_end_version {
+                return Ok(*rowid);
+            }
+        }
+        let _ = exec_sql(
+            tx,
+            r#"INSERT INTO "document_search_content"
+                 (local_id, title, structured_text, attachment_text, body_text, type_text, index_version, snapshot_end_version)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+               ON CONFLICT (local_id) DO UPDATE SET
+                 title = excluded.title, structured_text = excluded.structured_text,
+                 attachment_text = excluded.attachment_text, body_text = excluded.body_text,
+                 type_text = excluded.type_text, index_version = excluded.index_version,
+                 snapshot_end_version = excluded.snapshot_end_version"#,
+            vec![
+                SqlValue::Text(entry.local_id.clone()),
+                SqlValue::Text(entry.title.clone()),
+                SqlValue::Text(entry.structured_text.clone()),
+                SqlValue::Text(entry.attachment_text.clone()),
+                SqlValue::Text(entry.body_text.clone()),
+                SqlValue::Text(entry.type_text.clone()),
+                SqlValue::Integer(entry.index_version),
+                SqlValue::Text(entry.snapshot_end_version.clone()),
+            ],
+        )?;
+        let rowid = if let Some((rowid, _)) = stored {
             rowid
         } else {
-            let _ = exec_sql(
-                tx,
-                r#"INSERT INTO "document_search_content"
-                     (local_id, title, structured_text, attachment_text, body_text, type_text, index_version, snapshot_end_version)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
-                vec![
-                    SqlValue::Text(entry.local_id.clone()),
-                    SqlValue::Text(entry.title.clone()),
-                    SqlValue::Text(entry.structured_text.clone()),
-                    SqlValue::Text(entry.attachment_text.clone()),
-                    SqlValue::Text(entry.body_text.clone()),
-                    SqlValue::Text(entry.type_text.clone()),
-                    SqlValue::Integer(entry.index_version),
-                    SqlValue::Text(entry.snapshot_end_version.clone()),
-                ],
-            )?;
             let inserted = exec_sql(
                 tx,
                 r#"SELECT search_rowid FROM "document_search_content" WHERE local_id = ?1"#,
@@ -197,7 +190,9 @@ pub fn upsert_document_search_entry<S: StoragePort + ?Sized>(
             })?;
             req_i64(row, "document_search_content", "search_rowid")?
         };
-        insert_document_fts_row(tx, rowid, entry)?;
+        if reindex {
+            write_document_fts_rows(tx, None, rowid, entry)?;
+        }
         Ok(rowid)
     })
 }
@@ -212,9 +207,10 @@ pub fn delete_document_search_entry<S: StoragePort + ?Sized>(
     local_id: &str,
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "delete_doc_search", |tx| {
-        let Some(rowid) = delete_existing_document_fts_row(tx, local_id)? else {
+        let Some((rowid, stored)) = read_document_search_entry(tx, local_id)? else {
             return Ok(false);
         };
+        write_document_fts_rows(tx, Some(FTS_DELETE), rowid, &stored)?;
         let _ = exec_sql(
             tx,
             r#"DELETE FROM "document_search_content" WHERE search_rowid = ?1"#,
@@ -291,29 +287,56 @@ pub fn search_documents_hybrid<S: StoragePort + ?Sized>(
     Ok(results)
 }
 
-fn delete_container_fts_row<S: StoragePort + ?Sized>(
+/// Adds a container's text to both FTS5 tables, or, with [`FTS_DELETE`], drops
+/// it from them, as [`write_document_fts_rows`] does for a document.
+fn write_container_fts_rows<S: StoragePort + ?Sized>(
     storage: &mut S,
+    command: Option<&str>,
     rowid: i64,
     name: &str,
     type_text: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
-        storage,
-        r#"INSERT INTO "container_search_fts_word" ("container_search_fts_word", rowid, name, type_text)
-           VALUES ('delete', ?1, ?2, ?3)"#,
-        vec![
-            SqlValue::Integer(rowid),
-            SqlValue::Text(name.to_owned()),
-            SqlValue::Text(type_text.to_owned()),
-        ],
-    )?;
+    let mut bindings = vec![
+        opt_text_bind(command),
+        SqlValue::Integer(rowid),
+        SqlValue::Text(name.to_owned()),
+    ];
     let _ = exec_sql(
         storage,
         r#"INSERT INTO "container_search_fts_trigram" ("container_search_fts_trigram", rowid, name)
-           VALUES ('delete', ?1, ?2)"#,
-        vec![SqlValue::Integer(rowid), SqlValue::Text(name.to_owned())],
+           VALUES (?1, ?2, ?3)"#,
+        bindings.clone(),
+    )?;
+    bindings.push(SqlValue::Text(type_text.to_owned()));
+    let _ = exec_sql(
+        storage,
+        r#"INSERT INTO "container_search_fts_word" ("container_search_fts_word", rowid, name, type_text)
+           VALUES (?1, ?2, ?3, ?4)"#,
+        bindings,
     )?;
     Ok(())
+}
+
+/// Drops the stored text of a container from both FTS5 tables and returns its
+/// `search_rowid`, or `None` when no row is stored.
+fn unindex_container<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+) -> Result<Option<i64>, RepoError> {
+    const TABLE: &str = "container_search_content";
+    let stored = exec_sql(
+        tx,
+        r#"SELECT search_rowid, name, type_text FROM "container_search_content" WHERE container_id = ?1"#,
+        vec![SqlValue::Text(container_id.to_owned())],
+    )?;
+    let Some(row) = stored.rows.first() else {
+        return Ok(None);
+    };
+    let rowid = req_i64(row, TABLE, "search_rowid")?;
+    let name = req_text(row, TABLE, "name")?;
+    let type_text = req_text(row, TABLE, "type_text")?;
+    write_container_fts_rows(tx, Some(FTS_DELETE), rowid, &name, &type_text)?;
+    Ok(Some(rowid))
 }
 
 /// Atomically upserts one `container_search_content` row and keeps
@@ -328,16 +351,7 @@ pub fn upsert_container_search_entry<S: StoragePort + ?Sized>(
     normalized_name: &str,
 ) -> Result<i64, RepoError> {
     run_in_savepoint(storage, "upsert_ctr_search", |tx| {
-        let existing = exec_sql(
-            tx,
-            r#"SELECT search_rowid, name, type_text FROM "container_search_content" WHERE container_id = ?1"#,
-            vec![SqlValue::Text(container_id.to_owned())],
-        )?;
-        let rowid = if let Some(row) = existing.rows.first() {
-            let rowid = req_i64(row, "container_search_content", "search_rowid")?;
-            let old_name = req_text(row, "container_search_content", "name")?;
-            let old_type = req_text(row, "container_search_content", "type_text")?;
-            delete_container_fts_row(tx, rowid, &old_name, &old_type)?;
+        let rowid = if let Some(rowid) = unindex_container(tx, container_id)? {
             let _ = exec_sql(
                 tx,
                 r#"UPDATE "container_search_content"
@@ -375,23 +389,7 @@ pub fn upsert_container_search_entry<S: StoragePort + ?Sized>(
             })?;
             req_i64(row, "container_search_content", "search_rowid")?
         };
-        let _ = exec_sql(
-            tx,
-            r#"INSERT INTO "container_search_fts_word" (rowid, name, type_text) VALUES (?1, ?2, ?3)"#,
-            vec![
-                SqlValue::Integer(rowid),
-                SqlValue::Text(normalized_name.to_owned()),
-                SqlValue::Text(CONTAINER_SEARCH_TYPE_TEXT.to_owned()),
-            ],
-        )?;
-        let _ = exec_sql(
-            tx,
-            r#"INSERT INTO "container_search_fts_trigram" (rowid, name) VALUES (?1, ?2)"#,
-            vec![
-                SqlValue::Integer(rowid),
-                SqlValue::Text(normalized_name.to_owned()),
-            ],
-        )?;
+        write_container_fts_rows(tx, None, rowid, normalized_name, CONTAINER_SEARCH_TYPE_TEXT)?;
         Ok(rowid)
     })
 }
@@ -406,18 +404,9 @@ pub fn delete_container_search_entry<S: StoragePort + ?Sized>(
     container_id: &str,
 ) -> Result<bool, RepoError> {
     run_in_savepoint(storage, "delete_ctr_search", |tx| {
-        let existing = exec_sql(
-            tx,
-            r#"SELECT search_rowid, name, type_text FROM "container_search_content" WHERE container_id = ?1"#,
-            vec![SqlValue::Text(container_id.to_owned())],
-        )?;
-        let Some(row) = existing.rows.first() else {
+        let Some(rowid) = unindex_container(tx, container_id)? else {
             return Ok(false);
         };
-        let rowid = req_i64(row, "container_search_content", "search_rowid")?;
-        let old_name = req_text(row, "container_search_content", "name")?;
-        let old_type = req_text(row, "container_search_content", "type_text")?;
-        delete_container_fts_row(tx, rowid, &old_name, &old_type)?;
         let _ = exec_sql(
             tx,
             r#"DELETE FROM "container_search_content" WHERE search_rowid = ?1"#,

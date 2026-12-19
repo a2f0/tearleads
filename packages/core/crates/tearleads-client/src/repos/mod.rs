@@ -38,6 +38,7 @@ mod document_loro;
 mod document_projections;
 /// Document Loro windows/isolation, intent link targets, orphan blobs, and attachment sightings.
 pub mod document_runtime;
+mod document_writes;
 /// Documents, projections, and document-container link repositories.
 pub mod documents;
 mod dormant_metadata;

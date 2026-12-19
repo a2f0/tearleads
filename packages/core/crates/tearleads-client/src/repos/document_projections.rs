@@ -2,7 +2,7 @@
 //! (`document_projection`, `document_projection_text`, and
 //! `document_container_projection`).
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
 use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_text, run_in_savepoint};
 
@@ -112,6 +112,9 @@ pub fn list_document_container_links<S: StoragePort + ?Sized>(
 
 /// Upserts `document_projection` and `document_projection_text` atomically.
 ///
+/// Most writes move only `updated_at`, which one of the summary row's three
+/// indexes holds, so those leave the other two alone.
+///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
 pub fn upsert_document_projection<S: StoragePort + ?Sized>(
@@ -121,8 +124,24 @@ pub fn upsert_document_projection<S: StoragePort + ?Sized>(
     attachment_names_json: Option<&str>,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "upsert_doc_projection", |tx| {
-        let _ = exec_sql(
-            tx,
+        let mut write = SqlQuery {
+            sql: r#"UPDATE "document_projection" SET updated_at = ?8
+               WHERE local_id = ?1
+                 AND (document_id, container_id, organization_id, document_kind, icon, title)
+                   IS (?2, ?3, ?4, ?5, ?6, ?7)"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(summary.local_id.clone()),
+                opt_text_bind(summary.document_id.as_deref()),
+                opt_text_bind(summary.container_id.as_deref()),
+                opt_text_bind(summary.organization_id.as_deref()),
+                SqlValue::Text(summary.document_kind.clone()),
+                opt_text_bind(summary.icon.as_deref()),
+                SqlValue::Text(summary.title.clone()),
+                SqlValue::Text(summary.updated_at.clone()),
+            ],
+        };
+        if tx.exec(&write)?.rows_affected == 0 {
             r#"INSERT INTO "document_projection"
                  (local_id, document_id, container_id, organization_id, document_kind, icon, title, updated_at)
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -133,18 +152,10 @@ pub fn upsert_document_projection<S: StoragePort + ?Sized>(
                  document_kind = excluded.document_kind,
                  icon = excluded.icon,
                  title = excluded.title,
-                 updated_at = excluded.updated_at"#,
-            vec![
-                SqlValue::Text(summary.local_id.clone()),
-                opt_text_bind(summary.document_id.as_deref()),
-                opt_text_bind(summary.container_id.as_deref()),
-                opt_text_bind(summary.organization_id.as_deref()),
-                SqlValue::Text(summary.document_kind.clone()),
-                opt_text_bind(summary.icon.as_deref()),
-                SqlValue::Text(summary.title.clone()),
-                SqlValue::Text(summary.updated_at.clone()),
-            ],
-        )?;
+                 updated_at = excluded.updated_at"#
+                .clone_into(&mut write.sql);
+            let _ = tx.exec(&write)?;
+        }
         let _ = exec_sql(
             tx,
             r#"INSERT INTO "document_projection_text" (local_id, text, attachment_names)

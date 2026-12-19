@@ -185,6 +185,8 @@ mod sync_document_frontier_tests;
 #[cfg(test)]
 mod sync_document_guards_tests;
 #[cfg(test)]
+mod sync_document_idle_pull_tests;
+#[cfg(test)]
 mod sync_document_recovery_tests;
 #[cfg(test)]
 mod sync_document_stale_heal_keyring_helpers;
