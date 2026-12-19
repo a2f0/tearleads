@@ -149,9 +149,10 @@ let session = world.device("phone")?.slice(pb::DocumentSessionSliceParams {
 ```
 
 `AppWorld::recover_device` adds a device later: it enrolls from the user's root
-keys, which is what a recovery key restores, and finds what the others wrote.
-`AppDevice::attach_file` attaches a file as the app does, the bytes first and then
-the edit that names them, and `read_file` returns the bytes a device holds.
+keys, which is what a recovery key restores, and reads what the others wrote
+once `AppDevice::start_sync` runs. `AppDevice::attach_file` attaches a file as the
+app does, the bytes first and then the edit that names them, and `read_file`
+returns the bytes a device holds.
 `AppWorld::refresh` sends the commands of Explorer's Refresh button, each at the
 point where the app sends it, and settles.
 

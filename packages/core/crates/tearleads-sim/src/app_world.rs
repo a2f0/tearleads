@@ -110,7 +110,8 @@ impl AppWorld {
     ///
     /// # Errors
     /// Returns [`SimError`] if there is a device of that name, or if the database
-    /// or the enrollment fails.
+    /// or the enrollment fails. Its database then stays, so a second try needs
+    /// another name.
     pub fn recover_device(&mut self, name: &str) -> Result<(), SimError> {
         if self.device(name).is_ok() {
             return Err(SimError::Internal(format!("{name} exists already")));
