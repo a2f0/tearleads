@@ -104,6 +104,28 @@ fn a_rekey_reads_a_user_again_whose_devices_have_changed() {
     assert_eq!((withheld.reads.len(), withheld.writes.len()), (1, 0));
     assert_refused("devices", withheld.result, KeyingVerificationCode::Rollback);
 
+    // The server never drops a user's devices, whether the lane holds them or,
+    // after a restart, has them only as a checkpoint.
+    let empty = json!({ "head": null, "links": [] });
+    for (status, body) in [(404, json!({ "error": "User not found" })), (200, empty)] {
+        for restarted in [false, true] {
+            let mut lane = if restarted {
+                lane_of(&alice)
+            } else {
+                lane.clone()
+            };
+            lane.register_user_target(alice.target.clone());
+            let gone = |request: &HttpRequest| {
+                let asked = request.url.contains("/auth/device-states/");
+                asked.then(|| json_resp(status, &body))
+            };
+            let gone = repair(&mut lane, storage, &folder, gone, stop);
+            let case = format!("{status}, restarted: {restarted}");
+            assert_eq!((gone.reads.len(), gone.writes.len()), (1, 0), "{case}");
+            assert_refused(&case, gone.result, KeyingVerificationCode::Rollback);
+        }
+    }
+
     let after = |request: &HttpRequest| answer(&dana, true, request);
     let aware = repair(&mut lane, storage, &folder, after, stop);
     assert_eq!(

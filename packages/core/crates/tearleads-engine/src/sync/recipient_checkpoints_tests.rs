@@ -220,6 +220,8 @@ fn no_key_is_wrapped_for_an_older_state_than_the_one_verified() {
             matches!(&refused, Err(SyncError::RecipientBehind(who)) if *who == recipient),
             "{name}: {refused:?}"
         );
+        // The page tries again when an error says "stale".
+        assert!(refused.unwrap_err().to_string().contains("stale"), "{name}");
     }
 }
 
