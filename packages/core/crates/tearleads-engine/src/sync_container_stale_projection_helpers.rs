@@ -40,7 +40,7 @@ pub(crate) struct World {
     pub(crate) alice: UserActor,
     pub(crate) bob: UserActor,
     pub(crate) carol: UserActor,
-    root: ContainerCreatePlan,
+    pub(crate) root: ContainerCreatePlan,
     pub(crate) shared: Value,
     pub(crate) current: Value,
     /// Another root of Alice's, which never changed.

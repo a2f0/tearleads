@@ -394,9 +394,9 @@ where
     loop {
         attempt += 1;
         let (doc_proj_raw, fetched_fresh) = if attempt == 1
-            && let Some(cached) = exec.get_verified_doc_projection(document_id)
+            && let Some(cached) = exec.cached_document_projection(storage, document_id)?
         {
-            (cached.clone(), false)
+            (cached, false)
         } else {
             (
                 fetch_and_verify_document_projection(

@@ -285,27 +285,79 @@ pub(crate) fn container_projection_is_current<S: StoragePort + ?Sized>(
     projection: &Value,
 ) -> Result<bool, SyncError> {
     let path = projection.get("path").and_then(Value::as_array);
-    for state in path.into_iter().flatten().filter_map(|b| b.get("state")) {
-        let checkpoint = get_access_manifest_checkpoint(
-            storage,
-            "container",
-            req_field(state, "organizationId", "container path bundle.state")?,
-            req_field(state, "containerId", "container path bundle.state")?,
-        )?;
-        if checkpoint.map(|c| c.epoch) > state.get("epoch").and_then(Value::as_i64) {
+    for bundle in path.into_iter().flatten() {
+        if !manifest_is_current(storage, "container", "containerId", bundle)? {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
+/// [`container_projection_is_current`] for a document and every container that
+/// its keys are wrapped to.
+pub(super) fn document_projection_is_current<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+) -> Result<bool, SyncError> {
+    if let Some(manifest) = projection.get("documentManifest")
+        && !manifest_is_current(storage, "document", "documentId", manifest)?
+    {
+        return Ok(false);
+    }
+    let paths = projection.get("authorizingContainerPaths");
+    for container in paths.and_then(Value::as_array).into_iter().flatten() {
+        if !container_projection_is_current(storage, container)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn manifest_is_current<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    object_kind: &str,
+    id_field: &str,
+    bundle: &Value,
+) -> Result<bool, SyncError> {
+    let Some(state) = bundle.get("state") else {
+        return Ok(true);
+    };
+    let checkpoint = get_access_manifest_checkpoint(
+        storage,
+        object_kind,
+        req_field(state, "organizationId", "manifest state")?,
+        req_field(state, id_field, "manifest state")?,
+    )?;
+    Ok(checkpoint.map(|c| c.epoch) <= state.get("epoch").and_then(Value::as_i64))
+}
+
+/// Compares the projections that the server sent along with the one it was asked
+/// for, and leaves out those it refuses. Asking for one of them by itself then
+/// refuses it again and records why.
+pub(super) fn accept_extra_projections<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    extras: Vec<(String, Value)>,
+    now_iso: &str,
+) -> Result<Vec<(String, Value)>, SyncError> {
+    let mut accepted = Vec::with_capacity(extras.len());
+    for (id, projection) in extras {
+        let compared = if projection.get("documentManifest").is_some() {
+            advance_document_manifest_checkpoint(storage, &projection, now_iso)
+        } else {
+            enforce_container_projection_checkpoint(storage, &projection, now_iso)
+        };
+        match compared {
+            Ok(()) => accepted.push((id, projection)),
+            Err(SyncError::Keying(_)) => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(accepted)
+}
+
 /// Enforces monotonic `access_manifest_checkpoints` for a single cryptographically
-/// verified container writer projection. Prefer [`accept_container_projection`].
-///
-/// # Errors
-/// Returns [`SyncError::Keying`] on checkpoint rollback/equivocation or
-/// [`SyncError::Port`] on SQLite failure.
-pub fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
+/// verified container writer projection.
+fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
     now_iso: &str,

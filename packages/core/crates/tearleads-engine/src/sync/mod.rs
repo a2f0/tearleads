@@ -142,6 +142,8 @@ pub mod peer_rebase;
 pub mod principal_sync;
 mod principal_sync_fetch;
 #[cfg(test)]
+mod projection_cache_stale_tests;
+#[cfg(test)]
 mod projection_verify_doc_chain_tests;
 /// Writer-projection batch queries and KEK/DEK log pagination.
 pub mod projections;

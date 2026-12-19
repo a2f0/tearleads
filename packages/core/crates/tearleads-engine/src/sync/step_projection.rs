@@ -29,7 +29,8 @@ use super::step_policy_warmup::GroupPolicyWarmupStep;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::step_projection_checkpoints::{
-    enforce_and_advance_projection_checkpoints, record_projection_incident,
+    accept_extra_projections, enforce_and_advance_projection_checkpoints,
+    record_projection_incident,
 };
 use super::step_projection_codec::{
     build_projection_query_body, decode_projection_query_result, verify_and_filter_staged_batch,
@@ -460,6 +461,8 @@ impl FetchVerifiedProjectionStep {
             projection,
             deps.env.now_iso,
         )?;
+        let verified_extras =
+            accept_extra_projections(deps.storage, verified_extras, deps.env.now_iso)?;
         match &self.target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
                 cache_verified_document_projection(deps.held_citations, projection);

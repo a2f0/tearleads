@@ -27,7 +27,7 @@ use super::step_http::run_step_machine_blocking;
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_repair::RepairDocumentAncestorsStep;
 
-fn lane_of(user: &UserActor) -> DefaultSyncLaneExecutor {
+pub(super) fn lane_of(user: &UserActor) -> DefaultSyncLaneExecutor {
     DefaultSyncLaneExecutor::new(user.author.clone(), user.caller_keys(), "documents", 7)
 }
 

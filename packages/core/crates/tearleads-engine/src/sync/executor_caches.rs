@@ -23,10 +23,6 @@ impl DefaultSyncLaneExecutor {
         self.prefetched_doc_projections.get(document_id)
     }
 
-    pub(super) fn take_prefetched_doc_projection(&mut self, document_id: &str) -> Option<Value> {
-        self.prefetched_doc_projections.remove(document_id)
-    }
-
     pub(super) fn insert_prefetched_doc_projection(
         &mut self,
         document_id: String,
@@ -63,10 +59,6 @@ impl DefaultSyncLaneExecutor {
         let _ = self
             .prefetched_doc_pulls
             .insert(document_id, (sent_cursor, content_key_epoch, response));
-    }
-
-    pub(super) fn get_verified_doc_projection(&self, document_id: &str) -> Option<&Value> {
-        self.verified_doc_projections.get(document_id)
     }
 
     pub(super) fn get_verified_doc_projection_for_reconcile(
