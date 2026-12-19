@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::editing::MAX_BIRTH_HOLD_MS;
-use tearleads_proto::engine::v1::{SyncOnTimerRequest, SyncOnTimerResponse};
+use tearleads_proto::engine::v1::{
+    SyncOnTimerRequest, SyncOnTimerResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse,
+    SyncSetOnlineRequest, SyncSetOnlineResponse,
+};
 
 use crate::WasmEngineState;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
@@ -235,23 +238,45 @@ fn one_pass_releases_so_many_and_asks_for_the_next() {
     assert_eq!(next_pass_at(&mut state), Some(host.now_ms() + 1));
 }
 
-/// Nothing but the timer runs, and the importing tab still shows the document.
+/// Nothing but one event runs, and the importing tab still shows the document.
 #[test]
-fn an_open_document_knows_of_its_release_by_the_timer() {
-    let (host, mut state, _) = setup();
-    open_import(&host, &mut state, "doc-import");
-    let planned = call_ok(&host, &mut state, "syncStep", &json!({}));
-    let (timer_id, delay_ms) = timer(&planned);
-    host.advance_ms(delay_ms.max(MAX_BIRTH_HOLD_MS));
-    let mut engine = ProtoHarness { host, state };
+fn an_open_document_knows_of_its_release_whatever_started_it() {
+    for event in ["timer", "connected", "online"] {
+        let (host, mut state, _) = setup();
+        open_import(&host, &mut state, "doc-import");
+        let planned = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let (timer_id, delay_ms) = timer(&planned);
+        let mut engine = ProtoHarness { host, state };
+        let go_online = |engine: &mut ProtoHarness, online| {
+            let request = SyncSetOnlineRequest { online };
+            let _: SyncSetOnlineResponse =
+                engine.call(&sync_rpc("SyncSetOnline"), &request).unwrap();
+        };
+        if event == "online" {
+            go_online(&mut engine, false);
+        }
+        engine.host.advance_ms(delay_ms.max(MAX_BIRTH_HOLD_MS));
+        assert_eq!(queued(&engine.host, "doc-import"), 0, "{event}");
 
-    let request = SyncOnTimerRequest { timer_id };
-    let _: SyncOnTimerResponse = engine.call(&sync_rpc("SyncOnTimer"), &request).unwrap();
+        match event {
+            "timer" => {
+                let request = SyncOnTimerRequest { timer_id };
+                let _: SyncOnTimerResponse =
+                    engine.call(&sync_rpc("SyncOnTimer"), &request).unwrap();
+            }
+            "connected" => {
+                let _: SyncOnWsOpenResponse = engine
+                    .call(&sync_rpc("SyncOnWsOpen"), &SyncOnWsOpenRequest {})
+                    .unwrap();
+            }
+            _ => go_online(&mut engine, true),
+        }
 
-    assert_eq!(queued(&engine.host, "doc-import"), 1);
-    let session = engine.state.editing_sessions.get("doc-import").unwrap();
-    let (_, queued_up_to, current) = session.persistence_fingerprint();
-    assert_eq!(queued_up_to, current);
+        assert_eq!(queued(&engine.host, "doc-import"), 1, "{event}");
+        let session = engine.state.editing_sessions.get("doc-import").unwrap();
+        let (_, queued_up_to, current) = session.persistence_fingerprint();
+        assert_eq!(queued_up_to, current, "{event}");
+    }
 }
 
 #[test]
