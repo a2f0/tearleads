@@ -29,8 +29,8 @@ pub(super) struct CachedPolicy {
 /// Loads the policy of a principal that `loadPolicyHistory` verified earlier.
 ///
 /// The next policy copies this one's members, grants and envelopes and is then
-/// signed, so each of them is checked against the state hash the caller names
-/// before it is returned. The cache loader has checked the payload and the
+/// signed, so each of them is checked against the principal and the state hash
+/// the caller names before it is returned. The cache loader has checked the payload and the
 /// envelopes against the state already.
 pub(super) fn load_cached_policy<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -46,6 +46,12 @@ pub(super) fn load_cached_policy<S: StoragePort + ?Sized>(
                 ))
             })?;
     let snapshot = parse_snapshot_from_summary(&summary)?;
+    if snapshot.head.principal_type != principal_type || snapshot.head.principal_id != principal_id
+    {
+        return Err(SyncError::protocol(
+            "cached policy belongs to another principal",
+        ));
+    }
     let state = summary
         .current_bundle
         .as_ref()

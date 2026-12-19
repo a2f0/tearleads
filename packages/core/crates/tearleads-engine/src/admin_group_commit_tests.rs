@@ -40,6 +40,8 @@ fn grant(container_id: &str) -> GroupCommitChange {
     })
 }
 
+const OTHER_ORG: &str = "99999999-9999-4999-8999-999999999999";
+
 /// Bob is in Team and Members, and both groups open the container.
 fn granted_organization() -> Organization {
     let mut org = Organization::new();
@@ -149,9 +151,11 @@ fn refuses_to_build_on_a_policy_the_directory_does_not_name() {
     assert!(error.contains("no verified organization policy"), "{error}");
 }
 
-/// Replaces the first directory with a signed one whose descriptor `edit` changed.
+/// Replaces the first directory with a signed one whose descriptor `edit`
+/// changed: its successor, or the first policy of another `principal_id`.
 fn forge_directory(
     org: &mut Organization,
+    principal_id: &str,
     edit: impl FnOnce(&mut OrganizationAuthorityDescriptor),
 ) {
     let request = org.first_directory.clone();
@@ -170,14 +174,19 @@ fn forge_directory(
         vec![org.alice.member("admin")],
         Vec::new(),
     );
+    let succeeds = principal_id == ORG;
     let forged = sign_principal_policy_request(
         &mut LabelRng::new("forged"),
         &org.alice.signer(),
         &SignPrincipalPolicyInput {
             principal_type: "organization",
-            principal_id: ORG,
-            version: directory.head.version + 1,
-            prev_state_hash: Some(&directory.head.state_hash),
+            principal_id,
+            version: if succeeds {
+                directory.head.version + 1
+            } else {
+                1
+            },
+            prev_state_hash: succeeds.then_some(directory.head.state_hash.as_str()),
             key_epoch: directory.head.key_epoch,
             encapsulation_public_key: &directory.encapsulation_public_key,
             key_fingerprint: &directory.head.key_fingerprint,
@@ -197,10 +206,36 @@ fn forge_directory(
 }
 
 #[test]
+fn refuses_a_cached_policy_of_another_principal() {
+    let mut org = Organization::new();
+    // Another organization's own policy, describing this one, in its place.
+    forge_directory(&mut org, OTHER_ORG, |_| {});
+    for (sql, ids) in [
+        (
+            "DELETE FROM principal_policy_bundles WHERE principal_id = ?1",
+            vec![ORG],
+        ),
+        (
+            "UPDATE principal_policy_bundles SET principal_id = ?1 WHERE principal_id = ?2",
+            vec![ORG, OTHER_ORG],
+        ),
+    ] {
+        let bindings = ids
+            .iter()
+            .map(|id| SqlValue::Text((*id).to_owned()))
+            .collect();
+        let sql = sql.to_owned();
+        let _ = org.storage.exec(&SqlQuery { sql, bindings }).unwrap();
+    }
+    let error = refusal(&mut org, TEAM, &create());
+    assert!(error.contains("belongs to another principal"), "{error}");
+}
+
+#[test]
 fn refuses_a_directory_that_names_another_organization() {
     let mut org = Organization::new();
-    forge_directory(&mut org, |descriptor| {
-        descriptor.organization_id = "99999999-9999-4999-8999-999999999999".to_owned();
+    forge_directory(&mut org, ORG, |descriptor| {
+        descriptor.organization_id = OTHER_ORG.to_owned();
     });
     let error = refusal(&mut org, TEAM, &create());
     assert!(error.contains("names another organization"), "{error}");
@@ -209,7 +244,7 @@ fn refuses_a_directory_that_names_another_organization() {
 #[test]
 fn refuses_a_directory_that_describes_a_group_wrongly() {
     let mut org = Organization::new();
-    forge_directory(&mut org, |descriptor| {
+    forge_directory(&mut org, ORG, |descriptor| {
         for head in &mut descriptor.group_heads {
             head.version += u64::from(head.principal_id == ADMINS);
         }
@@ -352,14 +387,40 @@ fn an_added_user_changes_the_containers_of_both_groups() {
 }
 
 #[test]
-fn a_kept_group_key_is_filed_under_the_new_head_too() {
+fn a_kept_group_key_is_filed_under_every_state_that_has_it() {
     let mut org = granted_organization();
-    let containers = containers_of(&mut org, ADMINS, &grant(CONTAINER));
+    let first = org.author("first", ADMINS, &grant(CONTAINER)).unwrap();
+    org.apply(&first);
+    let containers = containers_of(&mut org, ADMINS, &grant(OTHER_CONTAINER));
     assert!(!containers.key_rotated);
     let admins = containers.group_policies.get(ADMINS).unwrap();
-    for hash in [&admins.state_hash, &admins.historical_heads[0].state_hash] {
+    let earlier = &admins.historical_heads;
+    assert_eq!(earlier.len(), 2);
+    for hash in [
+        &admins.state_hash,
+        &earlier[0].state_hash,
+        &earlier[1].state_hash,
+    ] {
         assert!(holds_key(&containers, ADMINS, admins.key_epoch, hash));
     }
+}
+
+#[test]
+fn an_enrolment_rewrites_the_members_containers_of_a_group_without_grants() {
+    let mut org = Organization::new();
+    for (step, group_id, change) in [
+        ("create", TEAM, create()),
+        ("grant-members", MEMBERS, grant(CONTAINER)),
+    ] {
+        let commit = org.author(step, group_id, &change).unwrap();
+        org.apply(&commit);
+    }
+    let bob = org.bob.addition();
+    let containers = containers_of(&mut org, TEAM, &bob);
+    assert_eq!(containers.grants.len(), 0);
+    let member = containers.member.as_ref().unwrap();
+    assert_eq!(member.group_id, MEMBERS);
+    assert_eq!(member.grants.len(), 1);
 }
 
 #[test]
