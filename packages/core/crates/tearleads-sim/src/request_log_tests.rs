@@ -110,6 +110,11 @@ fn route_keys_match_the_typescript_budget_names() {
             "POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload",
         ),
         (
+            HttpMethod::Post,
+            "/blobs/b-1/attachment-bindings/a-1/detach",
+            "POST /blobs/:blobId/attachment-bindings/:bindingId/detach",
+        ),
+        (
             HttpMethod::Put,
             "/object-store/stage/s-1/2?signature=x",
             "PUT /object-store/stage/:stageId/:partNumber",
@@ -174,6 +179,15 @@ fn budget_reports_each_kind_of_overrun() {
     assert!(
         typo.contains("POST /document: sent 0, budget 1..=0"),
         "a cap on an unknown route must fail, got {typo}"
+    );
+    let capped_first = RequestBudget::none()
+        .exactly(TICKET, 1)
+        .body_bytes_at_most(SYNC, 40)
+        .exactly(SYNC, 1);
+    let too_big = failure(&capped_first, &log);
+    assert!(
+        too_big.contains("took 41 bytes, budget 40"),
+        "a cap given before the count was lost in {too_big}"
     );
 }
 

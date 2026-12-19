@@ -120,13 +120,15 @@ impl RequestBudget {
     /// Caps the summed request body bytes of a route already in the budget.
     #[must_use]
     pub fn body_bytes_at_most(mut self, route: &str, bytes: usize) -> Self {
-        if let Some(limit) = self.routes.get_mut(route) {
-            limit.max_body_bytes = Some(bytes);
-        } else {
-            // A cap on a route nobody allowed is a budget typo. Requiring one
-            // request of a route that allows none makes the check report it.
-            return self.limit(route, 1, 0);
-        }
+        // A cap on a route nobody allowed is a budget typo. Requiring one
+        // request of a route that allows none makes the check report it.
+        let typo = RouteLimit {
+            min: 1,
+            max: 0,
+            max_body_bytes: None,
+        };
+        let limit = self.routes.entry(route.to_owned()).or_insert(typo);
+        limit.max_body_bytes = Some(bytes);
         self
     }
 
@@ -208,7 +210,7 @@ pub(crate) const OBJECT_STORE: &str = "/object-store";
 
 /// Paths that hold IDs. A segment that starts with a colon stands for any one
 /// segment, and every other path is its own route.
-const ROUTES: [&str; 25] = [
+const ROUTES: [&str; 28] = [
     "/auth/user-identity/:userId",
     "/auth/device-states/:userId",
     "/organizations/:organizationId/groups",
@@ -228,10 +230,13 @@ const ROUTES: [&str; 25] = [
     "/documents/:documentId/link",
     "/documents/:documentId/unlink",
     "/documents/:documentId/attachments",
+    "/documents/:documentId/purge",
     "/blobs/:blobId/attachment-bindings",
+    "/blobs/:blobId/attachment-bindings/:bindingId/detach",
     "/blobs/stages/multipart/:stageId/parts/:partNumber/upload",
     "/blobs/stages/multipart/:stageId",
     "/blobs/:blobId/bytes",
+    "/blobs/:blobId/download",
     "/object-store/stage/:stageId/:partNumber",
     "/object-store/blob/:blobId",
 ];

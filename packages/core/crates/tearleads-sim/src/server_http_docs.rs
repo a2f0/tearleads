@@ -242,16 +242,15 @@ fn build_sync_pull_response(
         .get("processedThroughUpdateId")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
+    let Some(doc) = srv.documents.get(doc_id) else {
+        return json_response(404, &json!({ "code": "document_not_found" }));
+    };
     let forge = srv.faults.forge_pulled_write_headers > 0;
     if forge {
         srv.faults.forge_pulled_write_headers -= 1;
         srv.audit.adversarial_attacks_injected =
             srv.audit.adversarial_attacks_injected.saturating_add(1);
     }
-
-    let Some(doc) = srv.documents.get(doc_id) else {
-        return json_response(404, &json!({ "code": "document_not_found" }));
-    };
     // A cursor resumes one pull, up to the update that was last when it began.
     let resumed = body
         .get("pullCursor")

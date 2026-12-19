@@ -5,6 +5,7 @@
 //! Like the real API, every change republishes its row at the next discovery
 //! order, and a lane lists the rows after the watermark it was given. A
 //! watermark that names another lane reads as none, which lists from the start.
+//! A lane without rows answers the watermark it was given, readable or not.
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};

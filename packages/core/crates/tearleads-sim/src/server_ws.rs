@@ -143,11 +143,14 @@ fn declared_ids(frame: &Value, field: &str) -> Vec<String> {
 
 impl SimServer {
     /// Whether a device that declared `interest` is hinted about `container_id`.
-    /// Like the real router, a declared folder covers everything below it.
+    /// Like the real router, a declared folder covers everything below it that
+    /// is not revoked.
     fn is_covered(&self, container_id: &str, interest: &BTreeSet<String>) -> bool {
         let mut folder = self.containers.get(container_id);
         let mut depth = 0;
-        while let Some(current) = folder.filter(|_| depth <= self.containers.len()) {
+        while let Some(current) =
+            folder.filter(|folder| !folder.revoked && depth <= self.containers.len())
+        {
             if interest.contains(&current.id) {
                 return true;
             }
@@ -213,10 +216,10 @@ impl SimServer {
         let mut container_ids = declared_ids(&frame, "containerIds");
         let mut ack = match kind {
             "known_containers" | "known_containers.add" => {
+                // A folder refused now is no longer covered by an earlier grant.
+                let known = &mut session.declared_containers;
+                known.retain(|id| kind == "known_containers.add" && !container_ids.contains(id));
                 container_ids.retain(|id| self.containers.get(id).is_some_and(|c| !c.revoked));
-                if kind == "known_containers" {
-                    session.declared_containers.clear();
-                }
                 session
                     .declared_containers
                     .extend(container_ids.iter().cloned());
@@ -238,10 +241,10 @@ impl SimServer {
         let Some(fields) = ack.as_object_mut() else {
             return;
         };
-        let Some(declaration_id) = frame.get("declarationId") else {
+        let Some(declaration_id) = frame.get("declarationId").and_then(Value::as_str) else {
             return;
         };
-        fields.insert("declarationId".to_owned(), declaration_id.clone());
+        fields.insert("declarationId".to_owned(), json!(declaration_id));
         session.outbound_frames.push_back(ack.to_string());
     }
 }

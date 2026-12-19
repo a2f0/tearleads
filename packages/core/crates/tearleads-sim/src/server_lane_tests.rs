@@ -244,6 +244,18 @@ fn a_long_pull_is_paged_to_the_end_it_started_with() {
     assert_eq!(batch["results"][1]["failure"]["status"], 404);
 }
 
+/// Sends a declaration and returns the folders its acknowledgement names.
+fn declare(socket: &mut SimWebSocketPort, kind: &str, folders: &[&str]) -> Value {
+    let frame = json!({ "type": kind, "containerIds": folders, "declarationId": kind });
+    socket
+        .send(WebSocketFrame::Text(frame.to_string()))
+        .unwrap();
+    let ack = received(socket).expect("an acknowledgement");
+    assert_eq!(ack["type"], "known_containers_ack");
+    assert_eq!(ack["declarationId"], kind);
+    ack["containerIds"].clone()
+}
+
 /// Connects `device` and declares its interest in `folders`.
 fn listen(api: &Api, device: &str, folders: &[&str]) -> SimWebSocketPort {
     let ticket = format!("{device}-ticket");
@@ -255,14 +267,7 @@ fn listen(api: &Api, device: &str, folders: &[&str]) -> SimWebSocketPort {
         .connect(&format!("wss://sim?ticket={ticket}"))
         .unwrap();
     assert!(socket.complete_handshake());
-    let declare =
-        json!({ "type": "known_containers", "containerIds": folders, "declarationId": 1 });
-    socket
-        .send(WebSocketFrame::Text(declare.to_string()))
-        .unwrap();
-    let ack = received(&socket).expect("an acknowledgement");
-    assert_eq!(ack["type"], "known_containers_ack");
-    assert_eq!(ack["declarationId"], 1);
+    declare(&mut socket, "known_containers", folders);
     socket
 }
 
@@ -299,4 +304,28 @@ fn a_hint_reaches_peers_that_cover_the_folder() {
     drop(server);
     api.push("note", "u2", "h2");
     assert!(received(&above).is_none());
+}
+
+#[test]
+fn a_revoked_folder_hints_nobody() {
+    let mut api = Api::new();
+    api.add_document("note", "trips");
+    let above = listen(&api, "phone", &["root"]);
+    let mut direct = listen(&api, "tablet", &["trips"]);
+    let mut server = api.server.lock().unwrap();
+    server.containers.get_mut("trips").unwrap().revoked = true;
+    drop(server);
+    let refused = declare(&mut direct, "known_containers.add", &["trips", "books"]);
+    assert_eq!(refused, json!(["books"]));
+    api.push("note", "u1", "h1");
+    assert!(received(&above).is_none());
+
+    // The refusal ended the earlier grant, so a restored folder stays silent
+    // for the device until it declares it again.
+    let mut server = api.server.lock().unwrap();
+    server.containers.get_mut("trips").unwrap().revoked = false;
+    drop(server);
+    api.push("note", "u2", "h2");
+    assert!(received(&above).is_some());
+    assert!(received(&direct).is_none());
 }
