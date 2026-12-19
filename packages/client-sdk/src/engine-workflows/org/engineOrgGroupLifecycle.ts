@@ -1,7 +1,4 @@
-import {
-  type PrincipalPolicyBundleResponse,
-  PrincipalPolicyMutationResponseSchema,
-} from "@tearleads/validators/response";
+import { PrincipalPolicyMutationResponseSchema } from "@tearleads/validators/response";
 import type {
   OrganizationDirectoryAndGroups,
   OrganizationGroupSummary,
@@ -29,31 +26,18 @@ import {
 } from "./engineOrgPolicyLoading";
 import {
   canonicalGroupNameKey,
-  decryptEngineSignedGroupName,
-  type EngineOrgMetadataKeyring,
-  encryptEngineGroupName,
-  loadEngineOrgMetadataKeyring,
+  type EngineOrgMetadataContainer,
+  loadEngineOrgMetadataContainer,
+  openEngineGroupName,
 } from "./enginePolicyResolution";
 
-async function tryDecryptSignedGroupName(
-  bundle: PrincipalPolicyBundleResponse,
-  organizationId: string,
-  keyring: EngineOrgMetadataKeyring,
-): Promise<string | null> {
-  try {
-    return await decryptEngineSignedGroupName(bundle, organizationId, keyring);
-  } catch {
-    return null;
-  }
-}
-
 async function assertSignedGroupNameAvailable(input: {
+  readonly container: EngineOrgMetadataContainer;
   readonly env: OrgMutationEnv;
-  readonly keyring: EngineOrgMetadataKeyring;
   readonly name: string;
   readonly orgContext: LoadedOrgAndAdminsBundles;
 }): Promise<void> {
-  const { env, keyring, name, orgContext } = input;
+  const { container, env, name, orgContext } = input;
   const targetNameKey = canonicalGroupNameKey(name);
   for (const head of orgContext.descriptor.groupHeads) {
     const bundle =
@@ -66,11 +50,13 @@ async function assertSignedGroupNameAvailable(input: {
             principalId: head.principalId,
             signers: orgContext.signers,
           });
-    const existingName = await tryDecryptSignedGroupName(
+    const existingName = await openEngineGroupName({
       bundle,
-      env.organizationId,
-      keyring,
-    );
+      callerKeys: env.callerKeys,
+      client: env.client,
+      container,
+      organizationId: env.organizationId,
+    }).catch(() => null);
     if (
       existingName !== null &&
       canonicalGroupNameKey(existingName) === targetNameKey
@@ -118,27 +104,27 @@ export async function createEngineOrganizationGroup(input: {
     input.apiBaseUrl,
   );
   const orgContext = await loadOrgAndAdminsBundles(env);
-  const keyring = await loadEngineOrgMetadataKeyring({
-    callerKeys: env.callerKeys,
-    client: env.client,
-    organizationId: env.organizationId,
-  });
+  const container = await loadEngineOrgMetadataContainer(
+    env.client,
+    env.organizationId,
+  );
   await assertSignedGroupNameAvailable({
+    container,
     env,
-    keyring,
     name: input.name,
     orgContext,
   });
+  // The engine verifies the metadata container against every group in the
+  // directory, which the check above has loaded.
   const groupId = crypto.randomUUID();
-  const payloadCiphertext = await encryptEngineGroupName(
-    groupId,
-    keyring.current,
-    input.name,
-  );
   await resolveAdminTargets(env, orgContext);
   const { groupHead, readModelApplied, response } =
     await commitEngineGroupChange({
-      change: { operation: "createGroup", payloadCiphertext },
+      change: {
+        metadataProjection: container.projection,
+        name: input.name,
+        operation: "createGroup",
+      },
       env,
       failureMessage: "Group could not be created",
       groupId,

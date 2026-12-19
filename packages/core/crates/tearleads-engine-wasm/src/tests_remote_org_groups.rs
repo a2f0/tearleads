@@ -7,23 +7,32 @@ use tearleads_client::repos::principal_policy::{
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::admin::policy_mutations::{
-    InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalSigner, build_initial_group_policy,
-    build_initial_organization_policy, compute_authored_policy_head,
+    InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalGrantEntry, PrincipalSigner,
+    build_initial_group_policy, build_initial_organization_policy, compute_authored_policy_head,
 };
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{ContainerMutationAuthor, UserEncryptionTarget};
-use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
+use tearleads_engine::sync::projections_wire::{
+    DecodedContainerProjectionItem, HeldProjectionCitations,
+    decode_container_writer_projections_batch,
+};
 use zeroize::Zeroizing;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
-use crate::tests_live_sync_fixtures::{ContainerFixture, LiveActor, build_container_fixture};
+use crate::tests_child_projection_fixtures::{build_container_fixture_impl, projection_batch};
+use crate::tests_live_sync_fixtures::{ContainerFixture, LiveActor};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_mutations_fixtures::build_share_ack;
 use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
+
+#[path = "tests_remote_org_group_names.rs"]
+mod names;
+use names::create;
 
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
@@ -53,7 +62,7 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
         signing_secret_key: &alice.sign_key,
     };
     let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
-    let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str| {
+    let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str, grants: &[_]| {
         build_initial_group_policy(
             rng,
             &signer,
@@ -62,15 +71,19 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
                 payload_ciphertext: "ct-sys",
                 initial_projection: std::slice::from_ref(&alice_proj),
                 initial_member_targets: std::slice::from_ref(&alice_tgt),
-                initial_grants: &[],
+                initial_grants: grants,
                 external_authority: None,
                 signed_at: NOW_ISO,
             },
         )
         .unwrap()
     };
-    let adm = make_grp(&mut rng, ADMIN_GRP);
-    let mem = make_grp(&mut rng, MEMBER_GRP);
+    let names = PrincipalGrantEntry {
+        container_id: CONTAINER_ID.to_owned(),
+        access_level: "admin".to_owned(),
+    };
+    let adm = make_grp(&mut rng, ADMIN_GRP, &[names]);
+    let mem = make_grp(&mut rng, MEMBER_GRP, &[]);
     let group_heads = [&adm, &mem].map(|group| group.head.clone());
     let org = build_initial_organization_policy(
         &mut rng,
@@ -96,7 +109,7 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
 }
 
 /// Makes `policy` current in the cache, as verifying its history does.
-fn cache_policy(host: &NativeCallbackHost, policy: &Value) {
+pub(crate) fn cache_policy(host: &NativeCallbackHost, policy: &Value) {
     let head = compute_authored_policy_head(policy).unwrap();
     let mut storage = HostStoragePort::new(host);
     let (kind, id) = (head.principal_type.as_str(), head.principal_id.as_str());
@@ -152,12 +165,62 @@ fn target_json(user_id: &str, keys: &TestKeys) -> Value {
     })
 }
 
+/// `keys`, signing as Alice for `organization_id` and reading with Alice's key.
+fn live_actor(keys: &TestKeys, organization_id: &str) -> LiveActor {
+    LiveActor {
+        author: ContainerMutationAuthor {
+            organization_id: organization_id.to_owned(),
+            signer_user_id: USER_ID.to_owned(),
+            signer_device_id: format!("signing-key:{}", keys.signing_fp),
+            signer_public_key: keys.verify_key.clone(),
+            signer_secret_key: Zeroizing::new(keys.sign_key.clone()),
+        },
+        target: UserEncryptionTarget {
+            user_id: USER_ID.to_owned(),
+            user_device_state_hash: keys.device_hash.clone(),
+            user_key_epoch: 1,
+            key_fingerprint: hex_lower(&sha256_bytes(&keys.encap_key)),
+            public_key: keys.encap_key.clone(),
+        },
+        kem_sk: Zeroizing::new(keys.decap_key.clone()),
+        signer_fp: keys.signing_fp.clone(),
+    }
+}
+
+fn metadata_slot(organization_id: &str) -> String {
+    derive_organization_metadata_container_system_slot(organization_id).unwrap()
+}
+
+/// A container of `actor`'s organization that only they hold a grant to.
+fn container(
+    host: &NativeCallbackHost,
+    container_id: &str,
+    parent: Option<(&str, &ContainerFixture)>,
+    slot: Option<&str>,
+    actor: &LiveActor,
+) -> ContainerFixture {
+    let organization_id = &actor.author.organization_id;
+    let mut rng = HostRng::new(host);
+    build_container_fixture_impl(
+        &mut rng,
+        organization_id,
+        container_id,
+        parent,
+        slot,
+        actor,
+        None,
+    )
+}
+
 /// Alice's organization, whose verified policies the engine has cached.
 struct Groups {
     host: NativeCallbackHost,
     state: WasmEngineState,
     fx: GroupFixture,
     directory_hash: String,
+    /// The metadata container, whose key seals group names. Only Alice holds a
+    /// grant to it.
+    container: ContainerFixture,
 }
 
 impl Groups {
@@ -170,11 +233,15 @@ impl Groups {
         let directory_hash = compute_authored_policy_head(&fx.directory)
             .unwrap()
             .state_hash;
+        let slot = metadata_slot(ORG_ID);
+        let actor = live_actor(&fx.alice, ORG_ID);
+        let container = container(&host, CONTAINER_ID, None, Some(&slot), &actor);
         Self {
             host,
             state,
             fx,
             directory_hash,
+            container,
         }
     }
 
@@ -213,6 +280,19 @@ impl Groups {
             params[field] = value.clone();
         }
         call_ok(&self.host, &mut self.state, "remoteOrgWorkflow", &params)
+    }
+
+    /// Asks for a change, and answers the engine when it reads the container.
+    fn ask_for_grant(&mut self) -> Value {
+        let asked = self.ask("setGrant", &write_grant());
+        let answer = projection_batch(ORG_ID, &[&self.container]);
+        let (id, ..) = first_http(&asked);
+        deliver_json(&self.host, &mut self.state, id, 200, &answer)
+    }
+
+    fn create(&mut self) -> Committed {
+        let change = create(&[&self.container]);
+        self.commit("createGroup", &change)
     }
 
     /// Commits a change that the server accepts.
@@ -258,10 +338,6 @@ struct Committed {
     data: Value,
 }
 
-fn create() -> Value {
-    json!({ "payloadCiphertext": "ct-eng" })
-}
-
 fn add_bob() -> Value {
     json!({
         "userId": BOB_ID,
@@ -273,22 +349,14 @@ fn add_bob() -> Value {
 fn group_changes_are_authored_from_the_cached_policies() {
     let mut groups = Groups::new();
 
-    let created = groups.commit("createGroup", &create());
+    let created = groups.create();
     assert_eq!(created.method, "POST");
     let collection = format!("/organizations/{ORG_ID}/groups");
     assert!(created.url.ends_with(&collection), "{}", created.url);
     let policy = &created.body["initialGroupPolicy"];
-    assert_eq!(policy["encryptedPayload"]["ciphertext"], "ct-eng");
     assert_eq!(created.data["groupHead"], head_json(policy));
     // Containers name a root signer by its key; policies do not.
     assert_eq!(policy["state"]["signerDeviceId"], "root");
-    // The server stores the group's name encrypted and must not see it.
-    let mut sent: Vec<&String> = created.body.as_object().unwrap().keys().collect();
-    sent.sort();
-    assert_eq!(
-        sent,
-        ["groupId", "initialGroupPolicy", "organizationPolicy"]
-    );
 
     let added = groups.commit("addUserToGroup", &add_bob());
     assert_eq!(added.method, "PUT");
@@ -331,7 +399,7 @@ fn a_refused_group_change_leaves_the_cached_policies_alone() {
     };
     for (status, outcome) in [(409, "initial_refusal"), (503, "outcome_unknown")] {
         let mut groups = Groups::new();
-        let _ = groups.commit("createGroup", &create());
+        let _ = groups.create();
         let before = cached(&groups);
         let (id, ..) = first_http(&groups.ask("addUserToGroup", &add_bob()));
         let refusal = json!({ "error": "no", "code": "principal_policy_conflict" });
@@ -343,52 +411,14 @@ fn a_refused_group_change_leaves_the_cached_policies_alone() {
     }
 }
 
-/// A container only Alice holds a grant to.
-fn alices_container(groups: &Groups) -> ContainerFixture {
-    let alice = &groups.fx.alice;
-    let actor = LiveActor {
-        author: ContainerMutationAuthor {
-            organization_id: ORG_ID.to_owned(),
-            signer_user_id: USER_ID.to_owned(),
-            signer_device_id: format!("signing-key:{}", alice.signing_fp),
-            signer_public_key: alice.verify_key.clone(),
-            signer_secret_key: Zeroizing::new(alice.sign_key.clone()),
-        },
-        target: UserEncryptionTarget {
-            user_id: USER_ID.to_owned(),
-            user_device_state_hash: alice.device_hash.clone(),
-            user_key_epoch: 1,
-            key_fingerprint: hex_lower(&sha256_bytes(&alice.encap_key)),
-            public_key: alice.encap_key.clone(),
-        },
-        kem_sk: Zeroizing::new(alice.decap_key.clone()),
-        signer_fp: alice.signing_fp.clone(),
-    };
-    let mut rng = HostRng::new(&groups.host);
-    build_container_fixture(&mut rng, ORG_ID, CONTAINER_ID, &actor)
-}
-
-/// Asks to let the new group write to Alice's container, up to the commit that
+/// Asks to let the new group write to the container, up to the commit that
 /// the engine sends: its request id, its body, and the container before it.
 fn ask_for_grant(groups: &mut Groups) -> (u64, Value, Value) {
-    let _ = groups.commit("createGroup", &create());
-    let container = alices_container(groups);
-    let mut bundles = serde_json::Map::new();
-    let _ = bundles.insert(
-        container.manifest_hash.clone(),
-        to_served_access_manifest_bundle(&container.bundle).unwrap(),
-    );
-    let projection = json!({
-        "bundles": bundles,
-        "omittedBundles": [],
-        "policyEvidenceByOrganization": { ORG_ID: { "organizationPayloads": [] } },
-        "results": [{ "containerId": CONTAINER_ID, "projection": container.proj_wire }],
-    });
-    let (id, ..) = first_http(&groups.ask("setGrant", &write_grant()));
-    let asked = deliver_json(&groups.host, &mut groups.state, id, 200, &projection);
+    let _ = groups.create();
+    let asked = groups.ask_for_grant();
     let (id, _, url, body) = first_http(&asked);
     assert!(url.ends_with("/policy-commit"), "{url}");
-    (id, body, container.bundle["state"].clone())
+    (id, body, groups.container.bundle["state"].clone())
 }
 
 fn write_grant() -> Value {
@@ -448,7 +478,7 @@ fn a_grant_needs_the_server_to_acknowledge_its_container() {
 fn a_group_change_needs_the_directory_it_was_asked_for() {
     let mut groups = Groups::new();
     groups.directory_hash = "a".repeat(64);
-    let refused = groups.ask("createGroup", &create());
+    let refused = groups.ask("createGroup", &create(&[&groups.container]));
     assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
     assert_eq!(refused["effects"], json!([]), "{refused}");
 }

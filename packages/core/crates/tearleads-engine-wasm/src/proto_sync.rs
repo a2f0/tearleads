@@ -6,20 +6,20 @@ use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 use tearleads_proto::engine::v1::{
     ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, EngineSyncServiceHandler,
-    GetSyncStatusRequest, GetSyncStatusResponse, SyncDeliverHttpErrorRequest,
-    SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse,
-    SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse, SyncInitRequest, SyncInitResponse,
-    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse,
-    SyncListDocumentAttachmentsRequest, SyncListDocumentAttachmentsResponse, SyncLogoutRequest,
-    SyncLogoutResponse, SyncOnTimerRequest, SyncOnTimerResponse, SyncOnWsCloseRequest,
-    SyncOnWsCloseResponse, SyncOnWsFrameRequest, SyncOnWsFrameResponse, SyncOnWsOpenRequest,
-    SyncOnWsOpenResponse, SyncPullDocumentPageRequest, SyncPullDocumentPageResponse,
-    SyncQueryContainerProjectionsRequest, SyncQueryContainerProjectionsResponse,
-    SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncRequest,
-    SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest, SyncRequestCrawlResponse,
-    SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse, SyncSetOnlineRequest,
-    SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse, SyncStepRequest,
-    SyncStepResponse, UnwrapContainerKeksRequest, UnwrapContainerKeksResponse,
+    GetSyncStatusRequest, GetSyncStatusResponse, OpenGroupNameRequest, OpenGroupNameResponse,
+    SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest,
+    SyncDeliverHttpResponseResponse, SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse,
+    SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
+    SyncInstallCredentialsResponse, SyncListDocumentAttachmentsRequest,
+    SyncListDocumentAttachmentsResponse, SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest,
+    SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest,
+    SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse, SyncPullDocumentPageRequest,
+    SyncPullDocumentPageResponse, SyncQueryContainerProjectionsRequest,
+    SyncQueryContainerProjectionsResponse, SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse,
+    SyncRequestAttachmentSyncRequest, SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest,
+    SyncRequestCrawlResponse, SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse,
+    SyncSetOnlineRequest, SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse,
+    SyncStepRequest, SyncStepResponse,
 };
 
 use crate::commands_sync_creds::install_credentials_core;
@@ -27,12 +27,13 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
+use crate::proto_group_names::handle_open_group_name;
 use crate::proto_sync_creds::decode_install_credentials_request;
 pub(crate) use crate::proto_sync_helpers::{
     SYNC_LIFECYCLE_SLICES, decode_http_response_proto, encode_current_status,
     finalize_sync_delta_slices, finalize_sync_workflow_slices, handle_clear_remote_sync_state,
-    handle_unwrap_container_keks, init_sync_runtime_core, request_crawl_core, require_sync,
-    require_sync_started, set_sync_session_core, split_sync,
+    init_sync_runtime_core, request_crawl_core, require_sync, require_sync_started,
+    set_sync_session_core, split_sync,
 };
 use crate::proto_sync_status::encode_sync_status_proto;
 use crate::sync_effects::{MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES};
@@ -418,10 +419,10 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         handle_clear_remote_sync_state(self, &request)
     }
 
-    fn unwrap_container_keks(
+    fn open_group_name(
         &mut self,
-        request: UnwrapContainerKeksRequest,
-    ) -> Result<UnwrapContainerKeksResponse, Self::Error> {
-        handle_unwrap_container_keks(self, &request)
+        request: OpenGroupNameRequest,
+    ) -> Result<OpenGroupNameResponse, Self::Error> {
+        handle_open_group_name(self, &request)
     }
 }

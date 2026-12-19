@@ -1,19 +1,12 @@
+import type { EngineOpenGroupNameInput } from "@tearleads/core/engine-wasm";
 import {
-  decryptGroupMetadata,
   deriveOrganizationMetadataContainerSystemSlot,
-  encryptGroupMetadata,
-  type GroupMetadataKey,
   type ReferencedPrincipalHead,
-  readGroupMetadata,
 } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import type { EngineClient } from "../../engine";
-import {
-  isPlainRecord,
-  readNonEmptyString,
-  readRecordField,
-} from "../engineRemoteWorkflow";
+import { isPlainRecord, readRecordField } from "../engineRemoteWorkflow";
 import { runEngineSyncQueryContainerProjections } from "./engineContainerRemoteWorkflow";
 
 export type EngineGroupHead = ReferencedPrincipalHead & {
@@ -28,13 +21,9 @@ export interface EngineOrgAuthorityDescriptor {
   readonly version: 2;
 }
 
-export interface EngineOrgMetadataKeyring {
-  readonly current: GroupMetadataKey;
-  readonly keys: ReadonlyMap<string, Uint8Array>;
-}
-
-function hasForbiddenGroupNameCharacter(name: string): boolean {
-  return /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/u.test(name);
+/** The container whose key seals the names of an organization's groups. */
+export interface EngineOrgMetadataContainer {
+  readonly projection: Readonly<Record<string, unknown>>;
 }
 
 export function canonicalGroupNameKey(name: string): string {
@@ -109,34 +98,28 @@ export function parseEngineOrgAuthorityDescriptor(
   };
 }
 
-export async function loadEngineOrgMetadataKeyring(input: {
-  readonly callerKeys?:
-    | {
-        readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;
-        readonly userSecretKeysByFingerprint?: Readonly<Record<string, string>>;
-      }
-    | undefined;
-  readonly client: EngineClient;
-  readonly organizationId: string;
-}): Promise<EngineOrgMetadataKeyring> {
+export async function loadEngineOrgMetadataContainer(
+  client: EngineClient,
+  organizationId: string,
+): Promise<EngineOrgMetadataContainer> {
   const slot = await deriveOrganizationMetadataContainerSystemSlot({
-    organizationId: input.organizationId,
+    organizationId,
   });
-  const containersRes = await input.client.dispatch({
+  const containersRes = await client.dispatch({
     method: "listContainers",
-    organizationId: input.organizationId,
+    organizationId,
   });
-  if (containersRes.kind !== "containers") {
-    throw new Error("Organization metadata container has not been discovered");
-  }
-  const metaContainer = containersRes.containers.find(
-    (c) => c.organizationId === input.organizationId && c.systemSlot === slot,
-  );
+  const metaContainer =
+    containersRes.kind === "containers"
+      ? containersRes.containers.find(
+          (c) => c.organizationId === organizationId && c.systemSlot === slot,
+        )
+      : undefined;
   if (!metaContainer) {
     throw new Error("Organization metadata container has not been discovered");
   }
   const projections = await runEngineSyncQueryContainerProjections(
-    input.client,
+    client,
     [metaContainer.id],
     false,
   );
@@ -147,81 +130,33 @@ export async function loadEngineOrgMetadataKeyring(input: {
   if (entry?.kind !== "projection") {
     throw new Error("Group metadata container is unavailable");
   }
-  const unwrapped = await input.client.dispatch({
-    method: "unwrapContainerKeks",
+  return { projection: entry.projection };
+}
+
+/**
+ * Reads the name in a group policy that the engine has verified. A built-in
+ * group's name needs no `container`.
+ */
+export async function openEngineGroupName(input: {
+  readonly bundle: Pick<PrincipalPolicyBundleResponse, "currentState">;
+  readonly callerKeys: EngineOpenGroupNameInput["callerKeys"];
+  readonly client: EngineClient;
+  readonly container: EngineOrgMetadataContainer | null;
+  readonly organizationId: string;
+}): Promise<string> {
+  const { bundle, callerKeys, client, container, organizationId } = input;
+  const opened = await client.dispatch({
+    method: "openGroupName",
     params: {
-      ...(input.callerKeys ? { callerKeys: input.callerKeys } : {}),
-      projection: entry.projection,
+      groupId: bundle.currentState.principalId,
+      organizationId,
+      stateHash: bundle.currentState.stateHash,
+      ...(callerKeys ? { callerKeys } : {}),
+      ...(container ? { projection: container.projection } : {}),
     },
   });
-  if (unwrapped.kind !== "containerKeksUnwrapped") {
-    throw new Error("Group metadata container key is unavailable");
+  if (opened.kind !== "groupNameOpened") {
+    throw new Error("Group name could not be read");
   }
-  const rawKeks = readRecordField(entry.projection, "containerKeks");
-  const leafKek = Array.isArray(rawKeks) ? rawKeks.at(-1) : null;
-  const currentEpochId = isPlainRecord(leafKek)
-    ? readNonEmptyString(readRecordField(leafKek, "containerKeyEpochId"))
-    : null;
-  const keys = new Map<string, Uint8Array>();
-  for (const [epochId, b64] of Object.entries(unwrapped.keysByEpochId)) {
-    keys.set(epochId, base64ToBytes(b64));
-  }
-  const currentKeyMaterial = currentEpochId ? keys.get(currentEpochId) : null;
-  if (!currentEpochId || !currentKeyMaterial) {
-    throw new Error("Group metadata container key is unavailable");
-  }
-  return {
-    current: {
-      containerId: metaContainer.id,
-      containerKeyEpochId: currentEpochId,
-      keyMaterial: currentKeyMaterial,
-      organizationId: input.organizationId,
-    },
-    keys,
-  };
-}
-
-/** Encrypts a new group's name for the organization's metadata readers. */
-export async function encryptEngineGroupName(
-  groupId: string,
-  key: GroupMetadataKey,
-  name: string,
-): Promise<string> {
-  const trimmed = name.trim();
-  if (trimmed.length === 0 || hasForbiddenGroupNameCharacter(trimmed)) {
-    throw new Error(
-      "Group names must be non-empty and contain no control, format, or surrogate characters",
-    );
-  }
-  return encryptGroupMetadata({ groupId, key, name: trimmed });
-}
-
-export async function decryptEngineSignedGroupName(
-  bundle: Pick<
-    PrincipalPolicyBundleResponse,
-    "currentPayload" | "currentState"
-  >,
-  organizationId: string,
-  keyring: EngineOrgMetadataKeyring | null,
-): Promise<string> {
-  const metadata = readGroupMetadata(bundle.currentPayload.ciphertext);
-  if ("role" in metadata) {
-    return metadata.role === "admins" ? "Admins" : "Members";
-  }
-  if (
-    metadata.organizationId !== organizationId ||
-    metadata.groupId !== bundle.currentState.principalId ||
-    bundle.currentState.principalType !== "group"
-  ) {
-    throw new Error("Group metadata scope does not match its signed group");
-  }
-  const keyMaterial = keyring?.keys.get(metadata.containerKeyEpochId);
-  if (!keyMaterial) {
-    throw new Error("Group metadata historical key is unavailable");
-  }
-  return decryptGroupMetadata({
-    groupId: bundle.currentState.principalId,
-    key: { ...metadata, keyMaterial },
-    payload: bundle.currentPayload.ciphertext,
-  });
+  return opened.name;
 }

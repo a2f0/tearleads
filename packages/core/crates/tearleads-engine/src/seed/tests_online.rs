@@ -8,6 +8,7 @@ use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 
+use crate::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_types::{
     MemberEncryptionTarget, OrganizationAuthorityDescriptor, PrincipalHeadRef,
@@ -25,7 +26,7 @@ use crate::sync_container_test_helpers::{
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
-use super::roster::{GroupMetadataKey, RosterProvisioningContext, decrypt_group_metadata};
+use super::roster::RosterProvisioningContext;
 use super::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online,
 };

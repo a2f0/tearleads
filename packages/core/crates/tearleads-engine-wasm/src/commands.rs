@@ -301,14 +301,6 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         }
         "syncListDocumentAttachments" => cmd_sync_list_document_attachments(host, state, params),
         "remoteContainerMutation" => cmd_remote_container_mutation(host, state, params),
-        "unwrapContainerKeks" => {
-            let fallback_keys = state
-                .sync
-                .as_ref()
-                .and_then(|s| s.executor.as_ref())
-                .map(tearleads_engine::sync::executor::DefaultSyncLaneExecutor::caller_keys);
-            crate::commands_remote_containers::cmd_unwrap_container_keks(params, fallback_keys)
-        }
         "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
         "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
         "takeRemoteWorkflowResult" => cmd_take_remote_workflow_result(state, params),

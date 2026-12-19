@@ -166,7 +166,7 @@ type AsyncPolicyOrKeyCommand = Extract<
       | "getPolicyJournalStatus"
       | "abandonPolicyJournal"
       | "discardUnreadablePolicyJournal"
-      | "unwrapContainerKeks";
+      | "openGroupName";
   }
 >;
 
@@ -195,11 +195,10 @@ async function dispatchAsyncPolicyOrKeyCommand(
           .discarded,
         kind: "policyJournalDiscarded",
       };
-    case "unwrapContainerKeks":
+    case "openGroupName":
       return {
-        keysByEpochId: (await engine.unwrapContainerKeks(command.params))
-          .keysByEpochId,
-        kind: "containerKeksUnwrapped",
+        ...(await engine.openGroupName(command.params)),
+        kind: "groupNameOpened",
       };
   }
 }
@@ -221,7 +220,7 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "getPolicyJournalStatus":
     case "abandonPolicyJournal":
     case "discardUnreadablePolicyJournal":
-    case "unwrapContainerKeks":
+    case "openGroupName":
       return dispatchAsyncPolicyOrKeyCommand(engine, command);
     case "setContainerPrimaryDocument": {
       const result = await engine.setContainerPrimaryDocument(

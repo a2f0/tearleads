@@ -14,18 +14,18 @@ use tearleads_core::hash::sha256_bytes;
 
 pub use super::group_commit_containers::{GrantedContainers, MemberEnrolment};
 use super::group_commit_containers::{GroupSuccessor, granted_containers};
+use super::group_commit_directory::{Directory, load_directory_group};
+pub use super::group_commit_directory::{DirectoryGroups, directory_group_policies};
 use super::policy_journal::AuthoredPrincipalMutation;
 use super::policy_mutations::{
     AddGroupMemberInput, CurrentPrincipalPolicySnapshot, GroupPolicyUpdateContext,
     InitialGroupPolicyInput, MemberEncryptionTarget, OrgDirectorySuccessorInput,
-    OrganizationAuthorityDescriptor, PrincipalGrantEntry, PrincipalHeadRef,
-    PrincipalProjectionEntry, PrincipalSigner, RemoveGroupMemberInput,
-    build_add_group_member_policy, build_initial_group_policy,
+    PrincipalGrantEntry, PrincipalHeadRef, PrincipalProjectionEntry, PrincipalSigner,
+    RemoveGroupMemberInput, build_add_group_member_policy, build_initial_group_policy,
     build_organization_directory_successor_policy, build_remove_group_member_policy,
     build_revoke_group_container_grant_policy, build_set_group_container_grant_policy,
-    parse_organization_authority_descriptor,
 };
-use super::policy_snapshot::{CachedPolicy, load_cached_policy};
+use super::policy_snapshot::CachedPolicy;
 use crate::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
 use crate::sync::{SyncError, hex_lower};
 
@@ -88,69 +88,6 @@ pub struct AuthoredGroupCommit {
     pub group_head: Option<PrincipalHeadRef>,
     /// Set when the commit has to rewrite containers as well.
     pub containers: Option<GrantedContainers>,
-}
-
-/// The policies a commit builds on.
-struct Directory {
-    organization: CachedPolicy,
-    descriptor: OrganizationAuthorityDescriptor,
-    admins: CachedPolicy,
-}
-
-impl Directory {
-    fn load<S: StoragePort + ?Sized>(
-        storage: &mut S,
-        input: &GroupCommitInput<'_>,
-    ) -> Result<Self, SyncError> {
-        let organization = load_cached_policy(
-            storage,
-            "organization",
-            input.organization_id,
-            input.organization_state_hash,
-        )?;
-        let descriptor =
-            parse_organization_authority_descriptor(&organization.snapshot.payload_ciphertext)?;
-        if descriptor.organization_id != input.organization_id {
-            return Err(SyncError::protocol(
-                "organization directory names another organization",
-            ));
-        }
-        let admins = load_directory_group(storage, &descriptor, &descriptor.admin_group_id)?;
-        Ok(Self {
-            organization,
-            descriptor,
-            admins,
-        })
-    }
-
-    /// The head that authorizes a signer who is no admin of the group itself.
-    /// Admins has none: only its own admins can change it.
-    fn external_authority(&self, group_id: &str) -> Option<&PrincipalHeadRef> {
-        (group_id != self.descriptor.admin_group_id).then_some(&self.admins.snapshot.head)
-    }
-}
-
-pub(super) fn load_directory_group<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    descriptor: &OrganizationAuthorityDescriptor,
-    group_id: &str,
-) -> Result<CachedPolicy, SyncError> {
-    let head = descriptor
-        .group_heads
-        .iter()
-        .find(|h| h.principal_id == group_id)
-        .ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "group {group_id} is not in the organization directory"
-            ))
-        })?;
-    let policy = load_cached_policy(storage, "group", group_id, &head.state_hash)?;
-    if policy.snapshot.head != *head {
-        return Err(SyncError::Protocol(format!(
-            "the organization directory's entry for group {group_id} does not match its policy"
-        )));
-    }
-    Ok(policy)
 }
 
 fn member_targets(

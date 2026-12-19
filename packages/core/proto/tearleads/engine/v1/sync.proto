@@ -30,7 +30,7 @@ service EngineSyncService {
   rpc SyncOnTimer(SyncOnTimerRequest) returns (SyncOnTimerResponse);
   rpc SyncLogout(SyncLogoutRequest) returns (SyncLogoutResponse);
   rpc ClearRemoteSyncState(ClearRemoteSyncStateRequest) returns (ClearRemoteSyncStateResponse);
-  rpc UnwrapContainerKeks(UnwrapContainerKeksRequest) returns (UnwrapContainerKeksResponse);
+  rpc OpenGroupName(OpenGroupNameRequest) returns (OpenGroupNameResponse);
 }
 
 message SyncInitRequest {
@@ -327,17 +327,23 @@ message ClearRemoteSyncStateResponse {
   uint64 reset_document_count = 10;
 }
 
-message UnwrapContainerKeksRequest {
-  // Opaque server-signed ContainerWriterProjectionResponse JSON object
-  // forwarded across the ABI for cryptographic verification (zeroized on drop).
-  string projection_json = 1 [
+message OpenGroupNameRequest {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string group_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  // The group's current policy, as `loadPolicyHistory` verified and cached it.
+  string state_hash = 3 [(tearleads.core.v1.require_well_formed) = true];
+  // Opaque server-signed ContainerWriterProjectionResponse JSON object of the
+  // organization's metadata container, whose key seals the names of custom
+  // groups. The key itself never leaves the engine. Absent when the name is
+  // expected to be a built-in group's (zeroized on drop).
+  optional string projection_json = 4 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
-  optional SyncCallerUnwrapKeys caller_keys = 2;
+  // Opens the container, besides the installed credentials.
+  optional SyncCallerUnwrapKeys caller_keys = 5;
 }
 
-message UnwrapContainerKeksResponse {
-  // Raw 32-byte container KEK bytes keyed by containerKeyEpochId.
-  map<string, bytes> keys_by_epoch_id = 1 [(tearleads.core.v1.zeroize) = true];
+message OpenGroupNameResponse {
+  string name = 1 [(tearleads.core.v1.zeroize) = true];
 }

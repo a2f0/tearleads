@@ -195,7 +195,7 @@ type PolicyOrKeyCommand = Extract<
       | "getPolicyJournalStatus"
       | "abandonPolicyJournal"
       | "discardUnreadablePolicyJournal"
-      | "unwrapContainerKeks";
+      | "openGroupName";
   }
 >;
 
@@ -223,10 +223,10 @@ function dispatchPolicyOrKeyCommand(
           .discarded,
         kind: "policyJournalDiscarded",
       };
-    case "unwrapContainerKeks":
+    case "openGroupName":
       return {
-        keysByEpochId: engine.unwrapContainerKeks(request.params).keysByEpochId,
-        kind: "containerKeksUnwrapped",
+        ...engine.openGroupName(request.params),
+        kind: "groupNameOpened",
       };
   }
 }
@@ -248,7 +248,7 @@ function dispatchProjectionAndRemoteCommand(
     case "getPolicyJournalStatus":
     case "abandonPolicyJournal":
     case "discardUnreadablePolicyJournal":
-    case "unwrapContainerKeks":
+    case "openGroupName":
       return dispatchPolicyOrKeyCommand(engine, request);
     case "setContainerPrimaryDocument": {
       const result = engine.setContainerPrimaryDocument(

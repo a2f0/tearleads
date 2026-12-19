@@ -8,12 +8,11 @@ import {
 import {
   canonicalGroupNameKey,
   collectEnginePolicySigners,
-  decryptEngineSignedGroupName,
   type EngineOrgAuthorityDescriptor,
-  type EngineOrgMetadataKeyring,
-  loadEngineOrgMetadataKeyring,
+  loadEngineOrgMetadataContainer,
   loadEnginePrincipalPolicyBundle,
   loadEnginePrincipalPolicyHistory,
+  openEngineGroupName,
   parseEngineOrgAuthorityDescriptor,
   resolveEngineUserEncryptionTarget,
 } from "./enginePolicyResolution";
@@ -212,19 +211,17 @@ export async function verifyExpectedGroupName(
   bundle: PrincipalPolicyBundleResponse,
   expectedGroupName: string,
 ): Promise<void> {
-  let keyring: EngineOrgMetadataKeyring | null = null;
-  if (expectedGroupName !== "Admins" && expectedGroupName !== "Members") {
-    keyring = await loadEngineOrgMetadataKeyring({
-      callerKeys: env.callerKeys,
-      client: env.client,
-      organizationId: env.organizationId,
-    });
-  }
-  const signedName = await decryptEngineSignedGroupName(
+  const isBuiltin =
+    expectedGroupName === "Admins" || expectedGroupName === "Members";
+  const signedName = await openEngineGroupName({
     bundle,
-    env.organizationId,
-    keyring,
-  );
+    callerKeys: env.callerKeys,
+    client: env.client,
+    container: isBuiltin
+      ? null
+      : await loadEngineOrgMetadataContainer(env.client, env.organizationId),
+    organizationId: env.organizationId,
+  });
   if (
     canonicalGroupNameKey(signedName) !==
     canonicalGroupNameKey(expectedGroupName)

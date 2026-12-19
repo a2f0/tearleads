@@ -59,7 +59,7 @@ Group membership add/remove inputs require `expectedGroupName`, captured from
 the label the user selected. The engine verifies the signed policy name before
 recipient resolution or key use
 ([`engineGroupNameHydration.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineGroupNameHydration.ts),
-[`group_metadata.rs`](../../../../packages/core/crates/tearleads-engine/src/seed/group_metadata.rs)).
+[`group_metadata.rs`](../../../../packages/core/crates/tearleads-engine/src/admin/group_metadata.rs)).
 A mismatch fails closed and is reported as a
 [security incident](../../../security-guarantees/identity-and-policy.md#local-security-incident-detection).
 

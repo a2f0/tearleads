@@ -6,8 +6,10 @@
 use serde_json::{Value, json};
 use tearleads_client::repos::org_anchors::record_principal_grant_retirement;
 use tearleads_engine::admin::group_commit::{
-    AuthoredGroupCommit, GrantedContainers, GroupCommitInput, author_group_commit,
+    AuthoredGroupCommit, GrantedContainers, GroupCommitChange, GroupCommitInput,
+    author_group_commit, directory_group_policies,
 };
+use tearleads_engine::admin::group_metadata::{assert_metadata_container, seal_group_name};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::apply_committed_read_model_delta;
 use tearleads_engine::admin::policy_journal::{
@@ -15,15 +17,19 @@ use tearleads_engine::admin::policy_journal::{
     submit_journaled_principal_mutation,
 };
 use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, PrincipalSigner};
+use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::mutations::{CallerUnwrapKeys, verify_container_writer_projection};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::step_projection_checkpoints::enforce_container_projection_checkpoint;
+use tearleads_engine::sync::warm_missing_projection_device_signers;
 
 use crate::commands_remote_containers::{
     merge_caller_keys, merge_group_policies, merge_signer_public_keys,
 };
 use crate::commands_remote_org_group_keys::adopt_committed_groups;
-use crate::commands_remote_org_groups_parse::GroupCommitSpec;
+use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::commands_remote_org_remat::{
     persist_container_rewrite, plan_container_rewrite, submit_with_carried_retries,
 };
@@ -129,6 +135,64 @@ fn finish_commit<H: EngineHostCallbacks>(
     ))
 }
 
+/// Seals the name of a new group with the current key of the organization's
+/// metadata container.
+///
+/// `projection` is the server's answer, which nothing has verified yet. Anyone can
+/// wrap a key to the caller, so a key that no signed manifest names could be the
+/// server's own.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn seal_new_group_name<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    rng: &mut HostRng<'_, H>,
+    executor: Option<&DefaultSyncLaneExecutor>,
+    spec: &GroupCommitSpec,
+    (name, projection): (&str, &Value),
+    caller_keys: &mut CallerUnwrapKeys,
+    now_iso: &str,
+) -> Result<String, SyncError> {
+    let organization_id = &spec.scope.organization_id;
+    let directory = directory_group_policies(
+        storage,
+        organization_id,
+        &spec.organization_state_hash,
+        caller_keys,
+    )?;
+    assert_metadata_container(projection, organization_id, &directory)?;
+    let group_policies = merge_group_policies(
+        &directory.policies,
+        executor.map(DefaultSyncLaneExecutor::group_policies),
+    );
+    let mut signers = merge_signer_public_keys(
+        &spec.signer_public_keys,
+        executor.map(DefaultSyncLaneExecutor::signer_public_keys),
+    );
+    warm_missing_projection_device_signers(
+        storage,
+        client.as_sync_client_mut(),
+        &[projection],
+        &mut signers,
+        &mut Vec::new(),
+        now_iso,
+    )?;
+    // Whoever signs for a container's key knows it. The server could pass off a
+    // container of anyone else the caller trusts as the organization's.
+    signers.retain(|signer, _| directory.administrators.contains(&signer.writer_user_id));
+    verify_container_writer_projection(projection, &[], &signers, &group_policies)?;
+    enforce_container_projection_checkpoint(storage, projection, now_iso)?;
+    seal_group_name(
+        &PureRustBulkCrypto,
+        rng,
+        organization_id,
+        &spec.group_id,
+        name,
+        projection,
+        caller_keys,
+    )
+}
+
 /// Authors, submits and stores one group commit.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
@@ -142,12 +206,34 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
     now_iso: &str,
 ) -> CommitResult {
     let author = &spec.author;
-    let caller_keys = merge_caller_keys(
+    let mut caller_keys = merge_caller_keys(
         &spec.caller_keys,
         executor
             .as_deref()
             .map(DefaultSyncLaneExecutor::caller_keys),
     );
+    let created;
+    let change = match &spec.change {
+        RequestedGroupChange::Edit(change) => change,
+        RequestedGroupChange::Create {
+            name,
+            metadata_projection,
+        } => {
+            created = GroupCommitChange::Create {
+                payload_ciphertext: seal_new_group_name(
+                    storage,
+                    client,
+                    rng,
+                    executor.as_deref(),
+                    spec,
+                    (name, metadata_projection),
+                    &mut caller_keys,
+                    now_iso,
+                )?,
+            };
+            &created
+        }
+    };
     let AuthoredGroupCommit {
         mut mutation,
         group_head,
@@ -169,7 +255,7 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             organization_id: &spec.scope.organization_id,
             organization_state_hash: &spec.organization_state_hash,
             group_id: &spec.group_id,
-            change: &spec.change,
+            change,
             user_targets: &spec.user_targets,
             caller_keys: &caller_keys,
             signed_at: now_iso,

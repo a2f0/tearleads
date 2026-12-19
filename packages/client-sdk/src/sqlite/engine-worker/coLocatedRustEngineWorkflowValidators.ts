@@ -31,7 +31,7 @@ export const WORKFLOW_ENGINE_METHODS = new Set<string>([
   "remoteBillingWorkflow",
   "remoteRootBillingAdmin",
   "takeRemoteWorkflowResult",
-  "unwrapContainerKeks",
+  "openGroupName",
 ]);
 
 function prop(obj: Record<string, unknown>, key: string): unknown {
@@ -359,10 +359,17 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
     },
   ],
   [
-    "unwrapContainerKeks",
+    "openGroupName",
     (obj) => {
       const params = prop(obj, "params");
-      return isPlainRecord(params) && isPlainRecord(prop(params, "projection"));
+      return (
+        isPlainRecord(params) &&
+        ["groupId", "organizationId", "stateHash"].every((field) =>
+          isNonEmptyString(prop(params, field)),
+        ) &&
+        (prop(params, "projection") === undefined ||
+          isPlainRecord(prop(params, "projection")))
+      );
     },
   ],
   [

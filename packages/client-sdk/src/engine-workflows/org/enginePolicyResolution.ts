@@ -24,13 +24,12 @@ export {
 
 export type {
   EngineOrgAuthorityDescriptor,
-  EngineOrgMetadataKeyring,
+  EngineOrgMetadataContainer,
 } from "./enginePolicyMetadata";
 export {
   canonicalGroupNameKey,
-  decryptEngineSignedGroupName,
-  encryptEngineGroupName,
-  loadEngineOrgMetadataKeyring,
+  loadEngineOrgMetadataContainer,
+  openEngineGroupName,
   parseEngineOrgAuthorityDescriptor,
 } from "./enginePolicyMetadata";
 

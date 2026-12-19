@@ -21,6 +21,7 @@ import type {
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,
   EngineInspectDocumentBlameResult,
+  EngineOpenGroupNameInput,
   EngineOrgDeviceDataUsageResult,
   EnginePendingDownloadItem,
   EnginePolicyJournalScope,
@@ -35,6 +36,12 @@ import type {
   EngineSetContainerPrimaryDocumentResult,
   EngineWasmBackupRestoreResult,
 } from "@tearleads/core/engine-wasm";
+
+interface ParamsRequest<Method extends string, Params> {
+  readonly id: number;
+  readonly method: Method;
+  readonly params: Params;
+}
 
 export type CoLocatedRustEngineWorkflowRequest =
   | {
@@ -104,37 +111,24 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly method: "listBlobInfo";
       readonly input?: EngineBlobInfoInput | undefined;
     }
-  | {
-      readonly id: number;
-      readonly method: "inspectDocumentBlame";
-      readonly params: EngineInspectDocumentBlameInput;
-    }
+  | ParamsRequest<"inspectDocumentBlame", EngineInspectDocumentBlameInput>
   | {
       readonly id: number;
       readonly method: "measureOrgDeviceDataUsage";
       readonly organizationId: string;
     }
-  | {
-      readonly id: number;
-      readonly method: "clearRemoteSyncState";
-      readonly params: EngineClearRemoteSyncStateInput;
-    }
+  | ParamsRequest<"clearRemoteSyncState", EngineClearRemoteSyncStateInput>
   | {
       readonly id: number;
       readonly method: "getPolicyJournalStatus";
       readonly scope: EnginePolicyJournalScope;
       readonly signingPublicKeyBase64: string;
     }
-  | {
-      readonly id: number;
-      readonly method: "abandonPolicyJournal";
-      readonly params: EngineAbandonPolicyJournalInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "discardUnreadablePolicyJournal";
-      readonly params: EngineDiscardUnreadablePolicyJournalInput;
-    }
+  | ParamsRequest<"abandonPolicyJournal", EngineAbandonPolicyJournalInput>
+  | ParamsRequest<
+      "discardUnreadablePolicyJournal",
+      EngineDiscardUnreadablePolicyJournalInput
+    >
   | {
       readonly id: number;
       readonly method: "remoteContainerMutation";
@@ -171,19 +165,7 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly workflowId: number;
       readonly claimToken: string;
     }
-  | {
-      readonly id: number;
-      readonly method: "unwrapContainerKeks";
-      readonly params: {
-        readonly projection: Readonly<Record<string, unknown>>;
-        readonly callerKeys?: {
-          readonly userSecretKeysByFingerprint?: Readonly<
-            Record<string, string>
-          >;
-          readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;
-        };
-      };
-    };
+  | ParamsRequest<"openGroupName", EngineOpenGroupNameInput>;
 
 type OmitWorkflowRequestId<T> = T extends { readonly id: number }
   ? Omit<T, "id">
@@ -278,6 +260,6 @@ export type CoLocatedRustEngineWorkflowResultPayload =
       readonly result: EngineRemoteWorkflowClaimResult;
     }
   | {
-      readonly kind: "containerKeksUnwrapped";
-      readonly keysByEpochId: Readonly<Record<string, string>>;
+      readonly kind: "groupNameOpened";
+      readonly name: string;
     };

@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { ClearRemoteSyncStateResponse, GetSyncStatusResponse, SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseResponse, SyncFetchPurgeProofResponse, SyncInitResponse, SyncInstallCredentialsResponse, SyncListDocumentAttachmentsResponse, SyncLogoutResponse, SyncOnTimerResponse, SyncOnWsCloseResponse, SyncOnWsFrameResponse, SyncOnWsOpenResponse, SyncPullDocumentPageResponse, SyncQueryContainerProjectionsResponse, SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncResponse, SyncRequestCrawlResponse, SyncRequestDocumentSyncResponse, SyncSetOnlineResponse, SyncSetSessionResponse, SyncStepResponse, UnwrapContainerKeksResponse } from "./sync_pb";
-import { ClearRemoteSyncStateRequestSchema, ClearRemoteSyncStateResponseSchema, GetSyncStatusRequestSchema, GetSyncStatusResponseSchema, SyncDeliverHttpErrorRequestSchema, SyncDeliverHttpErrorResponseSchema, SyncDeliverHttpResponseRequestSchema, SyncDeliverHttpResponseResponseSchema, SyncFetchPurgeProofRequestSchema, SyncFetchPurgeProofResponseSchema, SyncInitRequestSchema, SyncInitResponseSchema, SyncInstallCredentialsRequestSchema, SyncInstallCredentialsResponseSchema, SyncListDocumentAttachmentsRequestSchema, SyncListDocumentAttachmentsResponseSchema, SyncLogoutRequestSchema, SyncLogoutResponseSchema, SyncOnTimerRequestSchema, SyncOnTimerResponseSchema, SyncOnWsCloseRequestSchema, SyncOnWsCloseResponseSchema, SyncOnWsFrameRequestSchema, SyncOnWsFrameResponseSchema, SyncOnWsOpenRequestSchema, SyncOnWsOpenResponseSchema, SyncPullDocumentPageRequestSchema, SyncPullDocumentPageResponseSchema, SyncQueryContainerProjectionsRequestSchema, SyncQueryContainerProjectionsResponseSchema, SyncRefreshRootLaneRequestSchema, SyncRefreshRootLaneResponseSchema, SyncRequestAttachmentSyncRequestSchema, SyncRequestAttachmentSyncResponseSchema, SyncRequestCrawlRequestSchema, SyncRequestCrawlResponseSchema, SyncRequestDocumentSyncRequestSchema, SyncRequestDocumentSyncResponseSchema, SyncSetOnlineRequestSchema, SyncSetOnlineResponseSchema, SyncSetSessionRequestSchema, SyncSetSessionResponseSchema, SyncStepRequestSchema, SyncStepResponseSchema, UnwrapContainerKeksRequestSchema, UnwrapContainerKeksResponseSchema } from "./sync_pb";
+import type { ClearRemoteSyncStateResponse, GetSyncStatusResponse, OpenGroupNameResponse, SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseResponse, SyncFetchPurgeProofResponse, SyncInitResponse, SyncInstallCredentialsResponse, SyncListDocumentAttachmentsResponse, SyncLogoutResponse, SyncOnTimerResponse, SyncOnWsCloseResponse, SyncOnWsFrameResponse, SyncOnWsOpenResponse, SyncPullDocumentPageResponse, SyncQueryContainerProjectionsResponse, SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncResponse, SyncRequestCrawlResponse, SyncRequestDocumentSyncResponse, SyncSetOnlineResponse, SyncSetSessionResponse, SyncStepResponse } from "./sync_pb";
+import { ClearRemoteSyncStateRequestSchema, ClearRemoteSyncStateResponseSchema, GetSyncStatusRequestSchema, GetSyncStatusResponseSchema, OpenGroupNameRequestSchema, OpenGroupNameResponseSchema, SyncDeliverHttpErrorRequestSchema, SyncDeliverHttpErrorResponseSchema, SyncDeliverHttpResponseRequestSchema, SyncDeliverHttpResponseResponseSchema, SyncFetchPurgeProofRequestSchema, SyncFetchPurgeProofResponseSchema, SyncInitRequestSchema, SyncInitResponseSchema, SyncInstallCredentialsRequestSchema, SyncInstallCredentialsResponseSchema, SyncListDocumentAttachmentsRequestSchema, SyncListDocumentAttachmentsResponseSchema, SyncLogoutRequestSchema, SyncLogoutResponseSchema, SyncOnTimerRequestSchema, SyncOnTimerResponseSchema, SyncOnWsCloseRequestSchema, SyncOnWsCloseResponseSchema, SyncOnWsFrameRequestSchema, SyncOnWsFrameResponseSchema, SyncOnWsOpenRequestSchema, SyncOnWsOpenResponseSchema, SyncPullDocumentPageRequestSchema, SyncPullDocumentPageResponseSchema, SyncQueryContainerProjectionsRequestSchema, SyncQueryContainerProjectionsResponseSchema, SyncRefreshRootLaneRequestSchema, SyncRefreshRootLaneResponseSchema, SyncRequestAttachmentSyncRequestSchema, SyncRequestAttachmentSyncResponseSchema, SyncRequestCrawlRequestSchema, SyncRequestCrawlResponseSchema, SyncRequestDocumentSyncRequestSchema, SyncRequestDocumentSyncResponseSchema, SyncSetOnlineRequestSchema, SyncSetOnlineResponseSchema, SyncSetSessionRequestSchema, SyncSetSessionResponseSchema, SyncStepRequestSchema, SyncStepResponseSchema } from "./sync_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -37,7 +37,7 @@ export interface EngineSyncServiceClient {
   readonly syncOnTimer: (request?: MessageInitShape<typeof SyncOnTimerRequestSchema>) => SyncOnTimerResponse;
   readonly syncLogout: (request?: MessageInitShape<typeof SyncLogoutRequestSchema>) => SyncLogoutResponse;
   readonly clearRemoteSyncState: (request?: MessageInitShape<typeof ClearRemoteSyncStateRequestSchema>) => ClearRemoteSyncStateResponse;
-  readonly unwrapContainerKeks: (request?: MessageInitShape<typeof UnwrapContainerKeksRequestSchema>) => UnwrapContainerKeksResponse;
+  readonly openGroupName: (request?: MessageInitShape<typeof OpenGroupNameRequestSchema>) => OpenGroupNameResponse;
 }
 
 export function createEngineSyncServiceClient(transport: CoreWasmTransport): EngineSyncServiceClient {
@@ -196,9 +196,12 @@ export function createEngineSyncServiceClient(transport: CoreWasmTransport): Eng
       assertWellFormedString("replacement.identity trust domain", request?.replacement?.identityTrustDomain);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineSyncService/ClearRemoteSyncState", ClearRemoteSyncStateRequestSchema, ClearRemoteSyncStateResponseSchema, request);
     },
-    unwrapContainerKeks(request) {
+    openGroupName(request) {
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("group id", request?.groupId);
+      assertWellFormedString("state hash", request?.stateHash);
       assertWellFormedString("projection json", request?.projectionJson);
-      return callCoreRpc(transport, "tearleads.engine.v1.EngineSyncService/UnwrapContainerKeks", UnwrapContainerKeksRequestSchema, UnwrapContainerKeksResponseSchema, request);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineSyncService/OpenGroupName", OpenGroupNameRequestSchema, OpenGroupNameResponseSchema, request);
     },
   };
 }
@@ -232,7 +235,7 @@ export interface AsyncEngineSyncServiceClient {
   readonly syncOnTimer: (request?: MessageInitShape<typeof SyncOnTimerRequestSchema>) => Promise<SyncOnTimerResponse>;
   readonly syncLogout: (request?: MessageInitShape<typeof SyncLogoutRequestSchema>) => Promise<SyncLogoutResponse>;
   readonly clearRemoteSyncState: (request?: MessageInitShape<typeof ClearRemoteSyncStateRequestSchema>) => Promise<ClearRemoteSyncStateResponse>;
-  readonly unwrapContainerKeks: (request?: MessageInitShape<typeof UnwrapContainerKeksRequestSchema>) => Promise<UnwrapContainerKeksResponse>;
+  readonly openGroupName: (request?: MessageInitShape<typeof OpenGroupNameRequestSchema>) => Promise<OpenGroupNameResponse>;
 }
 
 export function createAsyncEngineSyncServiceClient(transport: CoreAsyncTransport): AsyncEngineSyncServiceClient {
@@ -391,9 +394,12 @@ export function createAsyncEngineSyncServiceClient(transport: CoreAsyncTransport
       assertWellFormedString("replacement.identity trust domain", request?.replacement?.identityTrustDomain);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSyncService/ClearRemoteSyncState", ClearRemoteSyncStateRequestSchema, ClearRemoteSyncStateResponseSchema, request);
     },
-    async unwrapContainerKeks(request) {
+    async openGroupName(request) {
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("group id", request?.groupId);
+      assertWellFormedString("state hash", request?.stateHash);
       assertWellFormedString("projection json", request?.projectionJson);
-      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSyncService/UnwrapContainerKeks", UnwrapContainerKeksRequestSchema, UnwrapContainerKeksResponseSchema, request);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSyncService/OpenGroupName", OpenGroupNameRequestSchema, OpenGroupNameResponseSchema, request);
     },
   };
 }

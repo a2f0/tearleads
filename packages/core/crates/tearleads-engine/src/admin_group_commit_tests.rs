@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 
-use crate::admin::group_commit::{GrantedContainers, GroupCommitChange};
+use crate::admin::group_commit::{GrantedContainers, GroupCommitChange, directory_group_policies};
 use crate::admin::policy_mutations::{
     OrganizationAuthorityDescriptor, PrincipalGrantEntry, SignPrincipalPolicyInput,
     SignedPrincipalPolicyOutput, compute_authored_policy_head,
@@ -20,6 +20,7 @@ use crate::admin_group_commit_fixtures::{
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::sync::SyncError;
 use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
+use crate::sync::mutations::CallerUnwrapKeys;
 
 fn create() -> GroupCommitChange {
     GroupCommitChange::Create {
@@ -348,13 +349,25 @@ fn containers_of(
         .expect("the group grants a container")
 }
 
-fn holds_key(containers: &GrantedContainers, group_id: &str, key_epoch: u64, hash: &str) -> bool {
-    containers
-        .caller_keys
-        .group_secret_keys_by_epoch_id
-        .contains_key(&derive_principal_recipient_key_epoch_id(
-            "group", group_id, key_epoch, hash,
-        ))
+fn holds_key(keys: &CallerUnwrapKeys, group_id: &str, key_epoch: u64, hash: &str) -> bool {
+    let epoch_id = derive_principal_recipient_key_epoch_id("group", group_id, key_epoch, hash);
+    keys.group_secret_keys_by_epoch_id.contains_key(&epoch_id)
+}
+
+#[test]
+fn the_directory_opens_every_group_key_the_caller_holds() {
+    let mut org = granted_organization();
+    let mut keys = org.alice.caller_keys();
+    let groups = directory_group_policies(&mut org.storage, ORG, &org.state_hash, &mut keys)
+        .unwrap()
+        .policies;
+    assert_eq!(groups.len(), 3);
+    // Alice is in Admins and in Members, but not in Team.
+    for (group_id, held) in [(ADMINS, true), (MEMBERS, true), (TEAM, false)] {
+        let group = groups.get(group_id).unwrap();
+        let found = holds_key(&keys, group_id, group.key_epoch, &group.state_hash);
+        assert_eq!(found, held, "{group_id}");
+    }
 }
 
 #[test]
@@ -400,18 +413,15 @@ fn an_added_user_changes_the_containers_of_both_groups() {
     );
     assert_eq!(member.group_before_commit.member_user_ids, [BOB]);
     // Alice opens the Admins and Members keys, but is not in Team.
+    let keys = &containers.caller_keys;
+    let old = &team.historical_heads[0];
     assert!(holds_key(
-        &containers,
+        keys,
         ADMINS,
         admins.key_epoch,
         &admins.state_hash
     ));
-    assert!(!holds_key(
-        &containers,
-        TEAM,
-        team.historical_heads[0].key_epoch,
-        &team.historical_heads[0].state_hash
-    ));
+    assert!(!holds_key(keys, TEAM, old.key_epoch, &old.state_hash));
 }
 
 #[test]
@@ -429,7 +439,8 @@ fn a_kept_group_key_is_filed_under_every_state_that_has_it() {
         &earlier[0].state_hash,
         &earlier[1].state_hash,
     ] {
-        assert!(holds_key(&containers, ADMINS, admins.key_epoch, hash));
+        let keys = &containers.caller_keys;
+        assert!(holds_key(keys, ADMINS, admins.key_epoch, hash));
     }
 }
 
@@ -457,18 +468,9 @@ fn a_rotated_group_key_is_not_claimed_under_the_new_head() {
     let containers = containers_of(&mut org, MEMBERS, &remove(BOB));
     let members = containers.group_policies.get(MEMBERS).unwrap();
     let old = &members.historical_heads[0];
-    assert!(holds_key(
-        &containers,
-        MEMBERS,
-        old.key_epoch,
-        &old.state_hash
-    ));
-    assert!(!holds_key(
-        &containers,
-        MEMBERS,
-        members.key_epoch,
-        &members.state_hash
-    ));
+    let (keys, new) = (&containers.caller_keys, members);
+    assert!(holds_key(keys, MEMBERS, old.key_epoch, &old.state_hash));
+    assert!(!holds_key(keys, MEMBERS, new.key_epoch, &new.state_hash));
 }
 
 #[test]

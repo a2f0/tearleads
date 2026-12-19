@@ -274,7 +274,7 @@ Rust. Step-driven RPCs on `EngineSyncService`, `EngineRemoteWorkflowService`,
 sync-coupled container/document mutations return a `SyncStatus` message
 containing an ordered list of `HostEffect` values
 ([`sync_types.proto`](../../packages/core/proto/tearleads/engine/v1/sync_types.proto));
-local/utility RPCs (`ClearRemoteSyncState`, `UnwrapContainerKeks`,
+local/utility RPCs (`ClearRemoteSyncState`, `OpenGroupName`,
 `TakeRemoteWorkflowResult`, `SeedLocal*`, `SeedVerifyLocal`,
 `ResolveBillingView`) return their own typed responses without `SyncStatus`.
 The host executes each effect asynchronously and delivers results back via
@@ -346,7 +346,7 @@ A narrow set of `*_json` fields intentionally carry **opaque HTTP wire JSON
 objects** that originate from or are signed for the REST API. Hosts treat these
 fields as opaque JSON without mutating key names or schema structure:
 
-- **Request fields** (`UnwrapContainerKeksRequest.projection_json`,
+- **Request fields** (`OpenGroupNameRequest.projection_json`, `metadata_projection_json`,
   `parent_projection_json`, `projection_json`, `source_projection_json`,
   `dest_projection_json`, `pairing_session_handoff_json`, `request_body_json`,
   `leave_request_json`, `known_current_state_json`,

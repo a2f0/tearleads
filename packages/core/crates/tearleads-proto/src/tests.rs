@@ -215,8 +215,8 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
     assert_zeroize_on_drop::<engine_v1::SyncInstallCredentialsRequest>();
     assert_zeroize_on_drop::<engine_v1::SyncDeliverHttpResponseRequest>();
     assert_zeroize_on_drop::<engine_v1::SyncOnWsFrameRequest>();
-    assert_zeroize_on_drop::<engine_v1::UnwrapContainerKeksRequest>();
-    assert_zeroize_on_drop::<engine_v1::UnwrapContainerKeksResponse>();
+    assert_zeroize_on_drop::<engine_v1::OpenGroupNameRequest>();
+    assert_zeroize_on_drop::<engine_v1::OpenGroupNameResponse>();
     assert_zeroize_on_drop::<engine_v1::RemoteKekKeyringEntry>();
     assert_zeroize_on_drop::<engine_v1::RemoteContainerMutationRequest>();
     assert_zeroize_on_drop::<engine_v1::RemoteRootKeys>();
@@ -224,6 +224,7 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
     assert_zeroize_on_drop::<engine_v1::RemoteTwoFactorInput>();
     assert_zeroize_on_drop::<engine_v1::RemoteAuthWorkflowRequest>();
     assert_zeroize_on_drop::<engine_v1::RemotePrincipalSigner>();
+    assert_zeroize_on_drop::<engine_v1::RemoteGroupCommit>();
     assert_zeroize_on_drop::<engine_v1::RemoteOrgWorkflowRequest>();
     assert_zeroize_on_drop::<engine_v1::RemoteRootAdminRequest>();
     assert_zeroize_on_drop::<engine_v1::TakeRemoteWorkflowResultRequest>();

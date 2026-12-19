@@ -15,6 +15,7 @@ use tearleads_client::ports::{
 use tearleads_client::repos::containers::get_container;
 use tearleads_core::canonical::StringMap;
 
+use crate::admin::group_metadata::GroupMetadataKey;
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -28,7 +29,6 @@ use super::deterministic::{
     CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v1,
     derive_contacts_system_slot_v2, seed_system_container_id,
 };
-use super::group_metadata::GroupMetadataKey;
 use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext};
 use super::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online,

@@ -13,6 +13,7 @@ use tearleads_client::repos::org_read_model::{OrgDirectoryUserRow, OrgDirectoryU
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
+use crate::admin::group_metadata::GroupMetadataKey;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_test_helpers::{
@@ -23,7 +24,7 @@ use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed
 
 use super::deterministic::derive_stable_document_id;
 use super::documents::continuity_groups;
-use super::roster::{GroupMetadataKey, MemberRegistrar, RegisteredSeedMember, RosterSeedReport};
+use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterSeedReport};
 use super::roster_profiles::seed_roster_profiles_online;
 use super::runner::SeedContinuityOnlineInput;
 use super::spec::{MemoryAssetSource, load_continuity_assets};

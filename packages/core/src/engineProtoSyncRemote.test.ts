@@ -210,7 +210,11 @@ function runSyncAndRemoteWorkflows(
       .resetDocumentCount,
   ).toBeGreaterThanOrEqual(0);
   expect(() =>
-    engine.unwrapContainerKeks({ projection: { invalid: true } }),
+    engine.openGroupName({
+      groupId: "group-sr",
+      organizationId: "org-sr",
+      stateHash: "a".repeat(64),
+    }),
   ).toThrow(TearleadsCoreError);
 
   // Local seeding is opt-in via allowLocalSeeding: true.

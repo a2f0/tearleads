@@ -35,7 +35,6 @@ mod document_create_plan;
 mod document_local_helpers;
 mod document_online_recovery;
 mod documents_prepare;
-mod group_metadata;
 mod refusals_blocked;
 mod refusals_local;
 mod refusals_recovery;

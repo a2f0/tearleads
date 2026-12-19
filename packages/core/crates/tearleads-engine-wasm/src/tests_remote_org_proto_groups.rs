@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use serde_json::json;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
@@ -13,9 +14,10 @@ use tearleads_proto::engine::v1::{
     SyncUserEncryptionTarget,
 };
 use tearleads_proto::v1::ErrorCode;
+use zeroize::Zeroizing;
 
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
-use crate::commands_remote_org_groups_parse::GroupCommitSpec;
+use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::proto_remote_org::decode_remote_org_workflow_request;
 use crate::tests_remote_auth_parse::{actor_with, sample_root_keys};
@@ -50,11 +52,12 @@ fn sample_commit() -> RemoteGroupCommit {
             key_fingerprint: HEX64_A.to_owned(),
             public_key: vec![4; 4],
         }],
-        payload_ciphertext: Some("cipher".to_owned()),
         user_id: Some("u-2".to_owned()),
         identity_bundle_fingerprint: Some(HEX64_B.to_owned()),
         container_id: Some("c-1".to_owned()),
         access_level: Some("write".to_owned()),
+        name: Some("Family".to_owned()),
+        metadata_projection_json: Some(r#"{"containerKeks":[]}"#.to_owned()),
     }
 }
 
@@ -79,7 +82,10 @@ fn decode_commit(operation: RemoteOrgWorkflowOperation) -> GroupCommitSpec {
 #[test]
 fn group_commit_decoder_preserves_every_field() {
     let commit = decode_commit(RemoteOrgWorkflowOperation::DeleteGroup);
-    assert_eq!(commit.change, GroupCommitChange::Delete);
+    assert_eq!(
+        commit.change,
+        RequestedGroupChange::Edit(GroupCommitChange::Delete)
+    );
     assert_eq!(commit.scope.organization_id, "org-1");
     assert_eq!(commit.scope.user_id, "u-1");
     assert_eq!(commit.group_id, "grp-1");
@@ -98,12 +104,6 @@ fn group_commit_decoder_preserves_every_field() {
     let user_id = || "u-2".to_owned();
     let container_id = || "c-1".to_owned();
     for (operation, change) in [
-        (
-            RemoteOrgWorkflowOperation::CreateGroup,
-            GroupCommitChange::Create {
-                payload_ciphertext: "cipher".to_owned(),
-            },
-        ),
         (
             RemoteOrgWorkflowOperation::AddUserToGroup,
             GroupCommitChange::AddUser {
@@ -129,14 +129,24 @@ fn group_commit_decoder_preserves_every_field() {
             },
         ),
     ] {
-        assert_eq!(decode_commit(operation).change, change);
+        assert_eq!(
+            decode_commit(operation).change,
+            RequestedGroupChange::Edit(change)
+        );
     }
+    assert_eq!(
+        decode_commit(RemoteOrgWorkflowOperation::CreateGroup).change,
+        RequestedGroupChange::Create {
+            name: Zeroizing::new("Family".to_owned()),
+            metadata_projection: json!({ "containerKeks": [] }),
+        }
+    );
 }
 
 #[test]
 fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
     type Edit = fn(&mut RemoteGroupCommit);
-    let edits: [(RemoteOrgWorkflowOperation, Edit); 15] = [
+    let edits: [(RemoteOrgWorkflowOperation, Edit); 17] = [
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| c.scope = None),
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| c.author = None),
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
@@ -153,7 +163,13 @@ fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
             c.author.as_mut().unwrap().signer_user_id = "u-9".to_owned();
         }),
         (RemoteOrgWorkflowOperation::CreateGroup, |c| {
-            c.payload_ciphertext = None;
+            c.name = None;
+        }),
+        (RemoteOrgWorkflowOperation::CreateGroup, |c| {
+            c.metadata_projection_json = None;
+        }),
+        (RemoteOrgWorkflowOperation::CreateGroup, |c| {
+            c.metadata_projection_json = Some("[]".to_owned());
         }),
         (RemoteOrgWorkflowOperation::AddUserToGroup, |c| {
             c.user_id = None;

@@ -175,7 +175,7 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
         "version": 1, "containerId": event["objectId"], "organizationId": event["organizationId"],
         "epoch": 2, "previousManifestHash": event["previousManifestHash"], "eventHash": ev_hash,
         "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
-        "metadataDocumentId": prev_state["metadataDocumentId"], "systemSlot": Value::Null,
+        "metadataDocumentId": prev_state["metadataDocumentId"], "systemSlot": prev_state["systemSlot"],
         "containerKeyEpochId": prev_state["containerKeyEpochId"],
         "containerKeyPublicKey": prev_state["containerKeyPublicKey"],
         "directGrants": grants, "referencedPrincipalHeads": ph,
@@ -201,7 +201,7 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
     json!({
         "bundleDigest": compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap()).unwrap(),
         "containerId": event["objectId"], "organizationId": event["organizationId"],
-        "parentId": Value::Null, "systemSlot": Value::Null,
+        "parentId": Value::Null, "systemSlot": prev_state["systemSlot"],
         "manifestHead": { "epoch": 2, "manifestHash": derived.manifest_hash },
         "eventHash": ev_hash, "createdAt": "2026-04-01T00:00:00.000Z", "updatedAt": "2026-04-01T00:00:00.000Z",
         "containerKek": {

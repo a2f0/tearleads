@@ -10,13 +10,13 @@ use serde_json::{Map, Value, json};
 use tearleads_core::hash::sha256_bytes;
 
 use crate::admin::group_commit::GroupCommitChange;
+use crate::admin::group_metadata::{GroupMetadataKey, encrypt_group_metadata};
 use crate::admin::policy_mutations::PrincipalGrantEntry;
 use crate::admin_group_commit_fixtures::{
     ADMINS, ALICE, Authoring, BOB, CAROL, CONTAINER, LabelRng, MEMBERS, ORG, OTHER_CONTAINER,
     Organization, TEAM, User, no_caller_keys, request_of, targets_of,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::seed::roster::{GroupMetadataKey, encrypt_group_metadata};
 use crate::sync::hex_lower;
 
 const VECTORS: &str = include_str!("admin/vectors/group_commits.jsonl");

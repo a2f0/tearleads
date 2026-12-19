@@ -12,7 +12,7 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef,
     HistoricalGroupPrincipalHead, create_container, recite_held_pinned_descendants,
-    share_container, unwrap_container_kek_path_for_mutation,
+    share_container,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::warm_missing_projection_device_signers;
@@ -421,56 +421,4 @@ fn execute_share<H: EngineHostCallbacks>(
             prime_projection: None,
         },
     ))
-}
-
-/// Core container KEK unwrapping shared by Protobuf and JSON handlers.
-#[inline(never)]
-pub(crate) fn unwrap_container_keks_core(
-    projection: &Value,
-    parsed_keys: &CallerUnwrapKeys,
-    fallback_keys: Option<&CallerUnwrapKeys>,
-) -> Result<
-    tearleads_core::canonical::StringMap<zeroize::Zeroizing<[u8; 32]>>,
-    (&'static str, String),
-> {
-    if !projection.is_object() {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "missing 'projection' object",
-        ));
-    }
-    let caller_keys = merge_caller_keys(parsed_keys, fallback_keys);
-    unwrap_container_kek_path_for_mutation(
-        &PureRustBulkCrypto,
-        projection,
-        &caller_keys,
-        &tearleads_core::canonical::StringMap::new(),
-    )
-    .map_err(|e| ("crypto_error", e.to_string()))
-}
-
-/// Pure-local command: unwraps all accessible current and historical container
-/// KEKs along a verified `ContainerWriterProjectionResponse`.
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_unwrap_container_keks(
-    params: &Value,
-    fallback_keys: Option<&CallerUnwrapKeys>,
-) -> Result<Value, (&'static str, String)> {
-    let projection = params
-        .get("projection")
-        .filter(|v| v.is_object())
-        .ok_or_else(|| {
-            crate::cmd_errors::err_msg("invalid_params", "missing 'projection' object")
-        })?;
-    let parsed_keys = crate::commands_remote_containers_parse::parse_caller_keys(params)?;
-    let unwrapped = unwrap_container_keks_core(projection, &parsed_keys, fallback_keys)?;
-    let mut keys_map = serde_json::Map::with_capacity(unwrapped.len());
-    for (epoch_id, kek) in &unwrapped {
-        keys_map.insert(
-            epoch_id.clone(),
-            Value::String(encode_canonical_base64(&**kek)),
-        );
-    }
-    Ok(json!({ "keysByEpochId": Value::Object(keys_map) }))
 }

@@ -7,6 +7,7 @@ use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_client::repos::org_read_model::{
     OrgContainerGrantRow, OrgDirectoryUserRow, OrgGroupMemberRow,
 };
+use tearleads_engine::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, reconcile_organization_read_model,
@@ -19,9 +20,7 @@ use tearleads_engine::admin::policy_types::{
 use tearleads_engine::auth::derive_organization_system_slot;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::derive_organization_roster_profile_system_slot;
-use tearleads_engine::seed::roster::{
-    GroupMetadataKey, RosterProvisioningContext, decrypt_group_metadata,
-};
+use tearleads_engine::seed::roster::RosterProvisioningContext;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_host::account_store::NativeAccountStore;
 use zeroize::Zeroizing;

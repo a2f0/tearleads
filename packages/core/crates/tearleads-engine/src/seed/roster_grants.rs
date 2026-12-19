@@ -7,6 +7,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
 use zeroize::Zeroizing;
 
+use crate::admin::group_metadata::encrypt_group_metadata;
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput,
@@ -27,7 +28,6 @@ use crate::sync::validate_path_segment;
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
-use super::group_metadata::encrypt_group_metadata;
 use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
 use super::roster_rematerialize::{

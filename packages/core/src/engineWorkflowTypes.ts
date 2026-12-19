@@ -229,6 +229,23 @@ export interface EngineAbandonPolicyJournalInput {
   readonly acknowledgeUnknownOutcome: boolean;
 }
 
+export interface EngineOpenGroupNameInput {
+  /** Opens the metadata container, besides the installed credentials. */
+  readonly callerKeys?: {
+    readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;
+    readonly userSecretKeysByFingerprint?: Readonly<Record<string, string>>;
+  };
+  readonly groupId: string;
+  readonly organizationId: string;
+  /**
+   * The organization's metadata container, whose key seals the names of custom
+   * groups. Not needed to read a built-in group's name.
+   */
+  readonly projection?: Readonly<Record<string, unknown>>;
+  /** The group's current policy, as `loadPolicyHistory` verified it. */
+  readonly stateHash: string;
+}
+
 export interface EngineDiscardUnreadablePolicyJournalInput {
   readonly scope: EnginePolicyJournalScope;
   readonly signingPublicKeyBase64: string;
@@ -395,11 +412,6 @@ export interface EngineWorkflowMethods {
     workflowId: number,
     claimToken: string,
   ): EngineRemoteWorkflowClaimResult;
-  unwrapContainerKeks(params: {
-    readonly projection: Readonly<Record<string, unknown>>;
-    readonly callerKeys?: {
-      readonly userSecretKeysByFingerprint?: Readonly<Record<string, string>>;
-      readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;
-    };
-  }): { readonly keysByEpochId: Readonly<Record<string, string>> };
+  /** Reads a group's name from the policy that the engine verified. */
+  openGroupName(input: EngineOpenGroupNameInput): { readonly name: string };
 }
