@@ -296,12 +296,18 @@ fn assert_open_document_knows(engine: &ProtoHarness, event: &str) {
     assert_eq!(queued_up_to, current, "{event}");
 }
 
+/// The listing goes first, so a refresh reaches the held document only while the
+/// listing pauses after a failure.
 #[test]
 fn an_open_document_knows_of_its_release_by_a_root_refresh() {
     let (host, mut state, _) = setup();
     open_import(&host, &mut state, "doc-import");
-    call_ok(&host, &mut state, "syncStep", &json!({}));
-    host.advance_ms(MAX_BIRTH_HOLD_MS);
+    let listing = call_ok(&host, &mut state, "syncRefreshRootLane", &json!({}));
+    let (request, ..) = find_http_effect(&listing).expect("the listing is asked for");
+    host.advance_ms(MAX_BIRTH_HOLD_MS - 1);
+    deliver_http_json(&host, &mut state, request, 503, &json!({}));
+    assert_eq!(queued(&host, "doc-import"), 0);
+    host.advance_ms(1);
     let mut engine = ProtoHarness { host, state };
 
     let request = SyncRefreshRootLaneRequest {
@@ -390,9 +396,10 @@ fn a_hold_that_a_killed_app_left_is_released_after_the_next_start() {
     replay(&host, &mut state);
     assert_eq!(queued(&host, "doc-import"), 0);
 
+    // The start itself looks for what is due; nobody asks for a pass.
     host.advance_ms(MAX_BIRTH_HOLD_MS);
     let mut state = start_after_a_kill(&host, state, &actor);
-    replay(&host, &mut state);
+    call_ok(&host, &mut state, "syncStep", &json!({}));
     assert_eq!(queued(&host, "doc-import"), 1);
 }
 
