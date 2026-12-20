@@ -34,7 +34,6 @@ impl WasmSyncRuntime {
         child_crawl_container_ids: &[String],
         metadata_sync_container_ids: &[(String, String)],
     ) {
-        self.note_claimed_roles(host);
         let mut storage = crate::host_bridge::HostStoragePort::new(host);
         for cid in child_crawl_container_ids {
             self.engine.request_container_crawl(Some(cid.clone()));
@@ -63,9 +62,8 @@ impl WasmSyncRuntime {
     }
 
     /// Remembers the folders with an unproven role, so that settling one of them
-    /// later continues what waited for it. Also after a page that came before a
-    /// failed one, for a folder that was shared by itself and is listed among the
-    /// roots, and for what the last session left open.
+    /// later continues what waited for it. Called after each stored page, and at
+    /// the start for what the last session left open.
     pub(crate) fn note_claimed_roles<H: crate::host_bridge::EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -82,7 +80,6 @@ impl WasmSyncRuntime {
         lane: &crate::sync_root_membership::ParentLaneAdmittedEntry,
         now_ms: u64,
     ) {
-        self.note_claimed_roles(host);
         if lane.entry.outcome.lane_failure.is_some() {
             self.on_parent_lane_failed(lane.entry.parent_id.as_deref(), lane.started_refresh_epoch);
             return;

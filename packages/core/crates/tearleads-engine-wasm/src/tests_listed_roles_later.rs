@@ -129,10 +129,13 @@ fn a_role_that_was_claimed_among_the_roots_holds_no_create_for_good() {
 
 /// The first page of a listing is stored even if a later one fails, so the role
 /// that it claims holds a create back. Settling that role has to release it, also
-/// when the signed head arrives between the two pages.
+/// when the signed head arrives between the two pages, and when no listing at all
+/// ended with the first one.
 #[test]
 fn a_role_from_a_page_before_a_failed_one_holds_no_create_for_good() {
-    for is_settled_between_pages in [false, true] {
+    for (is_settled_between_pages, has_more_roots) in
+        [(false, false), (false, true), (true, false), (true, true)]
+    {
         let (host, mut state, _actor) = setup_authed_engine(false);
         upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
         let asked = ask_for_listing(&host, &mut state);
@@ -140,6 +143,11 @@ fn a_role_from_a_page_before_a_failed_one_holds_no_create_for_good() {
         let mut page = listed_folders(&[(FOLDER_ID, Some(SLOT))]);
         page["results"][1]["page"]["hasMore"] = json!(true);
         page["results"][1]["page"]["nextWatermark"] = json!({ "id": FOLDER_ID, "updatedAt": NOW });
+        if has_more_roots {
+            page["results"][0]["page"]["hasMore"] = json!(true);
+            page["results"][0]["page"]["nextWatermark"] =
+                json!({ "id": ROOT_ID, "updatedAt": NOW });
+        }
         let more = deliver_http_json(&host, &mut state, request, 200, &page);
         let (request, _, url, _) = find_http_effect(&more).unwrap();
         assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
@@ -155,7 +163,10 @@ fn a_role_from_a_page_before_a_failed_one_holds_no_create_for_good() {
         let sync = state.sync.as_mut().unwrap();
         sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
         let is_held = is_create_held(&mut storage);
-        assert!(!is_held, "between pages: {is_settled_between_pages}");
+        assert!(
+            !is_held,
+            "between pages: {is_settled_between_pages}, more roots: {has_more_roots}"
+        );
     }
 }
 
