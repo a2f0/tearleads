@@ -241,6 +241,10 @@ pub(super) fn free_note_from_document<S: StoragePort + ?Sized>(
             local_id,
         ),
         (
+            r#"UPDATE "contact_projection" SET document_id = NULL WHERE local_id = ?1"#,
+            local_id,
+        ),
+        (
             r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
             document_id,
         ),
