@@ -448,13 +448,13 @@ impl ContainerRestorationStep {
         };
         let is_refused = groups.iter().any(|group| is_current(group) == Some(false));
         if let Some(group) = groups.into_iter().find(|group| is_current(group).is_none()) {
+            let group_id = group.head.principal_id.clone();
+            let mut outdated = OutdatedRecipients::default();
+            outdated.groups.push(group);
             self.phase = RestorationPhase::ReadGroup(Box::new(GroupRead {
-                group_id: group.head.principal_id.clone(),
+                group_id,
                 folder,
-                read: RecipientRefreshStep::new(OutdatedRecipients {
-                    users: Vec::new(),
-                    groups: vec![group],
-                }),
+                read: RecipientRefreshStep::new(outdated),
             }));
             return Ok(());
         }
