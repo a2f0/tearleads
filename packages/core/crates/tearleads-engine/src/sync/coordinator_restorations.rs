@@ -88,6 +88,7 @@ impl SyncEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync::SyncError;
     use crate::sync::coordinator::SyncEngineConfig;
 
     #[test]
@@ -110,15 +111,45 @@ mod tests {
         assert_eq!(after, RestorationPace::Free);
     }
 
-    /// Listings, a reconnect and a resumed organization all request the lane.
-    #[test]
-    fn no_request_starts_a_run_before_its_time() {
-        let mut engine = SyncEngine::new(SyncEngineConfig {
+    fn engine() -> SyncEngine {
+        SyncEngine::new(SyncEngineConfig {
             api_origin: "https://api.tearleads.test".to_owned(),
             app_kind: "documents".to_owned(),
             user_id: "user-1".to_owned(),
             device_id: "dev-1".to_owned(),
-        });
+        })
+    }
+
+    /// People who keep changing a folder can overtake every read of it. Such a run
+    /// says nothing about the folder and fails, and each change lists it again.
+    #[test]
+    fn the_pause_after_failed_runs_grows_however_often_the_folder_is_listed() {
+        let mut engine = engine();
+        engine.request_container_restorations();
+        let mut now_ms = 1_000;
+        let mut pauses = Vec::new();
+        for _ in 0..7 {
+            let admitted = engine.scheduler_mut().admit_next(now_ms).unwrap();
+            assert!(engine.may_restore_containers(now_ms));
+            engine.record_container_restorations(&ContainerRestorationOutcome::default(), now_ms);
+            let err = SyncError::RestorationDeferred("overtaken twice".to_owned());
+            engine.settle_failed_lane(&admitted.key, admitted.token, now_ms, &err);
+            engine.request_container_restorations();
+            let next_ms = engine.scheduler_mut().next_wakeup_ms().unwrap();
+            assert_eq!(engine.scheduler_mut().admit_next(next_ms - 1), None);
+            pauses.push(next_ms - now_ms);
+            now_ms = next_ms;
+        }
+        assert_eq!(
+            pauses,
+            [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]
+        );
+    }
+
+    /// Listings, a reconnect and a resumed organization all request the lane.
+    #[test]
+    fn no_request_starts_a_run_before_its_time() {
+        let mut engine = engine();
         assert!(engine.may_restore_containers(1_000));
         let refused = ContainerRestorationOutcome {
             result: RestorationResult::TurnedDown,

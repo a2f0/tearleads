@@ -371,6 +371,12 @@ impl ContainerRestorationStep {
         owed: &ContainerRestoration,
         err: &SyncError,
     ) -> Result<(), SyncError> {
+        let failure = self.remember(err);
+        self.leave_owed(deps, owed, failure)
+    }
+
+    /// What `err` means, also for the next folder that needs the same answer.
+    fn remember(&mut self, err: &SyncError) -> Failure {
         let failure = Failure::of(err);
         // Any other error is about this folder, and not about the last answer.
         let is_answer =
@@ -381,7 +387,7 @@ impl ContainerRestorationStep {
             // would look as if nobody had signed it.
             self.warmed_users.clear();
         }
-        self.leave_owed(deps, owed, failure)
+        failure
     }
 
     fn leave_owed<P: StepPorts>(
@@ -404,23 +410,24 @@ impl ContainerRestorationStep {
         mut reading: Box<GroupRead>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let is_current = match reading.read.step(deps, incoming) {
+        let failure = match reading.read.step(deps, incoming) {
             Ok(SyncStepProgress::NeedHttp(request)) => {
-                let Some(failure) = self.known_failure(&request) else {
+                let known = self.known_failure(&request);
+                if known.is_none() {
                     self.phase = RestorationPhase::ReadGroup(reading);
                     return Ok(Some(request));
-                };
-                if failure.kind != FailureKind::Refused {
-                    self.leave_owed(deps, &reading.folder.owed, failure)?;
-                    return Ok(None);
                 }
-                false
+                known
             }
-            Ok(SyncStepProgress::Done(())) => true,
+            Ok(SyncStepProgress::Done(())) => None,
+            Err(err) => Some(self.remember(&err)),
+        };
+        let is_current = match failure {
+            None => true,
             // Unsigned, so it takes away only what this group gives.
-            Err(err) if Failure::of(&err).kind == FailureKind::Refused => false,
-            Err(err) => {
-                self.fail(deps, &reading.folder.owed, &err)?;
+            Some(failure) if failure.kind == FailureKind::Refused => false,
+            Some(failure) => {
+                self.leave_owed(deps, &reading.folder.owed, failure)?;
                 return Ok(None);
             }
         };
@@ -454,7 +461,7 @@ impl ContainerRestorationStep {
         let VerifiedFolder { owed, projection } = folder;
         let listed = listed_container(&owed)?;
         let verdict = judge_listed_container(deps.exec, listed, &projection, &self.groups_read);
-        let why_not = match verdict {
+        let why = match verdict {
             Ok(RestorationVerdict::Reachable(verified)) => {
                 let is_shown = show_restored_container(
                     deps.storage,
@@ -483,10 +490,8 @@ impl ContainerRestorationStep {
             Err(err) => err.to_string(),
         };
         // The folder may have moved, and its next listing says so.
-        count_container_restoration_try(deps.storage, &owed)?;
-        self.note(RestorationResult::TurnedDown);
-        self.outcome.retry = Some(why_not);
-        Ok(())
+        let kind = FailureKind::Wrong;
+        self.leave_owed(deps, &owed, Failure { why, kind })
     }
 
     fn note(&mut self, result: RestorationResult) {

@@ -281,20 +281,22 @@ fn a_group_that_the_server_refuses_takes_nothing_from_another_grant() {
     }
 }
 
-/// The first folder cannot be verified without the group. The refusal that it ran
-/// into is known for the second one, which has Bob's name in it as well.
+/// One folder cannot be verified without the group, and the other one has Bob's
+/// name in it as well. The refusal that the first of them runs into holds for the
+/// second, and is the same for both.
 #[test]
 fn a_refusal_met_by_an_earlier_folder_takes_nothing_from_another_grant() {
-    for status in [403, 404] {
+    for (by_group, by_both) in [("ctr-a", "ctr-b"), ("ctr-b", "ctr-a")] {
         let mut it = Rejoined::new();
         let mut folders = it.listed(&["ctr-a", "ctr-b"], JOINED);
-        let by_name = it.folder_for_both("ctr-b", REMOVED);
-        let _ = folders.insert("ctr-b".to_owned(), Answer::Ok(by_name));
-        let run = it.run_folders(&folders, |_| json_resp(status, &json!({ "error": "no" })));
-        assert_eq!(group_reads(&run, TEAM), 1, "{status}");
-        assert_eq!(it.device.tries(), [("ctr-a".to_owned(), 1)], "{status}");
-        let shown = get_container(&mut it.device.db, "ctr-b").unwrap();
-        assert_eq!(shown.unwrap().effective_access_level, "read", "{status}");
+        let folder = it.folder_for_both(by_both, REMOVED);
+        let _ = folders.insert(by_both.to_owned(), Answer::Ok(folder));
+        let refusal = |_: &HttpRequest| json_resp(403, &json!({ "error": "no" }));
+        let run = it.run_folders(&folders, refusal);
+        assert_eq!(group_reads(&run, TEAM), 1, "{by_both}");
+        assert_eq!(it.device.tries(), [(by_group.to_owned(), 1)], "{by_both}");
+        let shown = get_container(&mut it.device.db, by_both).unwrap();
+        assert_eq!(shown.unwrap().effective_access_level, "read", "{by_both}");
     }
 }
 
