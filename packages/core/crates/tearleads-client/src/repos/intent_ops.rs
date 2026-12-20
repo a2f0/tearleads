@@ -4,6 +4,9 @@
 use crate::ports::{SqlValue, StoragePort};
 
 use super::container_hierarchy::validate_container_reparent;
+pub use super::intent_cancel_ops::{
+    ParkCancelledMoveForParentCas, park_cancelled_container_move_for_parent_cas,
+};
 pub use super::intent_create_ops::{
     AdoptionPlacementInput, SettleContainerCreateInput, new_container_move_intent,
     reset_local_intent_to_pending_cas, settle_container_create_intent_cas,

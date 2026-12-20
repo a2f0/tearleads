@@ -17,30 +17,86 @@ use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_intent_undo_after_send::{assert_next_is_a_read, lose_the_answer};
 use crate::tests_live_sync::{ORG_ID, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::tests_moved_note_place::nothing_listed;
 use crate::tests_mutations::ROOT_ID;
 
 const FOLDER_READ: &str = "/containers/writer-projections/query";
 const MOVED: &str = "20000000-0000-4000-8000-0000000000a1";
 const TEAM: &str = "20000000-0000-4000-8000-0000000000a2";
+const TS: &str = "2026-04-07T00:00:00.000Z";
+
+fn listed_under_root(id: &str, meta_doc_id: &str) -> Value {
+    json!({
+        "id": id, "organizationId": ORG_ID, "parentId": ROOT_ID,
+        "effectiveAccessLevel": "admin", "metadataDocumentId": meta_doc_id,
+        "systemSlot": null, "hasChildContainers": false, "metadataUpdateCount": 0,
+        "createdAt": TS, "updatedAt": TS,
+    })
+}
+
+fn move_to(host: &NativeCallbackHost, state: &mut WasmEngineState, target: &str) -> Value {
+    call_ok(
+        host,
+        state,
+        "moveContainer",
+        &json!({ "containerId": MOVED, "targetParentId": target }),
+    )
+}
+
+fn cancel_moved(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
+    call_ok(
+        host,
+        state,
+        "cancelContainerMove",
+        &json!({ "containerId": MOVED }),
+    )
+}
+
+fn seed_root_moved_team(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    upsert_synced_ctr(host, state, ROOT_ID, None, "Root", None);
+    upsert_synced_ctr(host, state, MOVED, Some(ROOT_ID), "Moved", None);
+    upsert_synced_ctr(host, state, TEAM, Some(ROOT_ID), "Team", None);
+}
+
+fn merge_batches(mut first: Value, second: &Value) -> Value {
+    for (hash, bundle) in second["bundles"].as_object().unwrap() {
+        first["bundles"][hash] = bundle.clone();
+    }
+    first["results"]
+        .as_array_mut()
+        .unwrap()
+        .push(second["results"][0].clone());
+    first
+}
+
+fn assert_settled_under(host: &NativeCallbackHost, parent_id: &str) {
+    use tearleads_client::repos::waiting_moves::container_waits_for_move;
+    assert_eq!(move_intent(host), None);
+    let mut storage = HostStoragePort::new(host);
+    assert_eq!(
+        get_container(&mut storage, MOVED)
+            .unwrap()
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some(parent_id)
+    );
+    assert!(!container_waits_for_move(&mut storage, MOVED).unwrap());
+}
 
 /// A folder that is moved from the root to `TEAM`, with the answer lost.
 fn folder_move_without_an_answer() -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state, actor) = setup_authed_engine(true);
-    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    upsert_synced_ctr(&host, &mut state, MOVED, Some(ROOT_ID), "Moved", None);
-    upsert_synced_ctr(&host, &mut state, TEAM, Some(ROOT_ID), "Team", None);
+    seed_root_moved_team(&host, &mut state);
     let mut rng = HostRng::new(&host);
     let root = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, &actor);
     let parent = Some((ROOT_ID, &root));
     let [moved, team] = [MOVED, TEAM]
         .map(|id| build_container_fixture_impl(&mut rng, ORG_ID, id, parent, None, &actor, None));
-    let mut both = projection_batch(ORG_ID, &[&root, &moved]);
-    let batch = projection_batch(ORG_ID, &[&root, &team]);
-    for (hash, bundle) in batch["bundles"].as_object().unwrap() {
-        both["bundles"][hash] = bundle.clone();
-    }
-    let results = both["results"].as_array_mut().unwrap();
-    results.push(batch["results"][0].clone());
+    let both = merge_batches(
+        projection_batch(ORG_ID, &[&root, &moved]),
+        &projection_batch(ORG_ID, &[&root, &team]),
+    );
     // Prime both pre-move folder projections as a prior create/move in the same session does.
     let primed = |leaf: &crate::tests_live_sync_fixtures::ContainerFixture,
                   path: &[&crate::tests_live_sync_fixtures::ContainerFixture]| {
@@ -56,8 +112,7 @@ fn folder_move_without_an_answer() -> (NativeCallbackHost, WasmEngineState) {
     let exec = state.sync.as_mut().unwrap().executor.as_mut().unwrap();
     exec.prime_verified_container_projection(ROOT_ID.to_owned(), primed(&root, &[&root]));
     exec.prime_verified_container_projection(MOVED.to_owned(), primed(&moved, &[&root, &moved]));
-    let there = json!({ "containerId": MOVED, "targetParentId": TEAM });
-    let _ = call_ok(&host, &mut state, "moveContainer", &there);
+    let _ = move_to(&host, &mut state, TEAM);
     let mut step = call_ok(&host, &mut state, "syncStep", &json!({}));
     for _ in 0..8 {
         let (request, _, url, _) =
@@ -79,8 +134,7 @@ fn move_intent(host: &NativeCallbackHost) -> Option<LocalIntentRecord> {
 #[test]
 fn a_folder_move_without_an_answer_is_taken_back_on_the_server() {
     let (host, mut state) = folder_move_without_an_answer();
-    let back = json!({ "containerId": MOVED, "targetParentId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "moveContainer", &back);
+    let _ = move_to(&host, &mut state, ROOT_ID);
     let intent = move_intent(&host).expect("a move back to the root");
     assert_eq!(intent.target_container_id, ROOT_ID);
     // The shown access goes by where the server is known to have had it.
@@ -91,8 +145,7 @@ fn a_folder_move_without_an_answer_is_taken_back_on_the_server() {
 #[test]
 fn a_folder_move_without_an_answer_that_is_cancelled_is_checked_on_the_server() {
     let (host, mut state) = folder_move_without_an_answer();
-    let cancel = json!({ "containerId": MOVED });
-    let cancelled = call_ok(&host, &mut state, "cancelContainerMove", &cancel);
+    let cancelled = cancel_moved(&host, &mut state);
     assert_eq!(cancelled["container"]["parentId"], ROOT_ID);
     let intent = move_intent(&host).expect("the check of where it is");
     assert_eq!(intent.target_container_id, ROOT_ID);
@@ -102,9 +155,7 @@ fn a_folder_move_without_an_answer_that_is_cancelled_is_checked_on_the_server() 
 /// A folder that this device moves to `TEAM`, where the server has it already.
 fn folder_that_the_server_has_in_team() -> (NativeCallbackHost, WasmEngineState, Value) {
     let (host, mut state, actor) = setup_authed_engine(true);
-    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    upsert_synced_ctr(&host, &mut state, MOVED, Some(ROOT_ID), "Moved", None);
-    upsert_synced_ctr(&host, &mut state, TEAM, Some(ROOT_ID), "Team", None);
+    seed_root_moved_team(&host, &mut state);
     let mut rng = HostRng::new(&host);
     let root = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, &actor);
     let mut below = |parent, id| {
@@ -112,13 +163,28 @@ fn folder_that_the_server_has_in_team() -> (NativeCallbackHost, WasmEngineState,
     };
     let team = below((ROOT_ID, &root), TEAM);
     let moved = below((TEAM, &team), MOVED);
-    let there = json!({ "containerId": MOVED, "targetParentId": TEAM });
-    let _ = call_ok(&host, &mut state, "moveContainer", &there);
+    let _ = move_to(&host, &mut state, TEAM);
     let mut batch = projection_batch(ORG_ID, &[&root, &team, &moved]);
     let of_root = projection_batch(ORG_ID, &[&root]);
-    let results = batch["results"].as_array_mut().unwrap();
-    results.push(of_root["results"][0].clone());
+    batch["results"]
+        .as_array_mut()
+        .unwrap()
+        .push(of_root["results"][0].clone());
     (host, state, batch)
+}
+
+/// Answers the read of the folder, and returns the step plus any next request.
+fn answer_the_read_step(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    batch: &Value,
+) -> (Value, Option<(u64, String)>) {
+    let step = call_ok(host, state, "syncStep", &json!({}));
+    let (read, _, url, _) = find_http_effect(&step).expect("the folder's head");
+    assert!(url.ends_with(FOLDER_READ), "{url}");
+    let step = deliver_http_json(host, state, read, 200, batch);
+    let next = find_http_effect(&step).map(|(request, _, url, _)| (request, url));
+    (step, next)
 }
 
 /// Answers the read of the folder, and returns the request after it.
@@ -127,18 +193,68 @@ fn answer_the_read(
     state: &mut WasmEngineState,
     batch: &Value,
 ) -> Option<(u64, String)> {
-    let step = call_ok(host, state, "syncStep", &json!({}));
-    let (read, _, url, _) = find_http_effect(&step).expect("the folder's head");
-    assert!(url.ends_with(FOLDER_READ), "{url}");
-    let step = deliver_http_json(host, state, read, 200, batch);
-    find_http_effect(&step).map(|(request, _, url, _)| (request, url))
+    answer_the_read_step(host, state, batch).1
+}
+
+/// Drives the scheduled parent-lane crawl returning `listed_item` under `ROOT_ID`,
+/// then answers the woken cancelled-move projection read with `batch`.
+fn settle_cancelled_after_parent_crawl(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    mut step: Value,
+    listed_item: &Value,
+    batch: &Value,
+) {
+    let root_lane = format!("parent:{ROOT_ID}");
+    let mut delivered_parent = false;
+    let mut delivered_recheck = false;
+    for _ in 0..16 {
+        let Some((req, _, url, body)) = find_http_effect(&step) else {
+            break;
+        };
+        if url.ends_with("/containers/parent-lanes/query") {
+            let lanes = body["lanes"].as_array().unwrap();
+            let results: Vec<Value> = lanes
+                .iter()
+                .map(|lane| {
+                    let lane_id = lane["laneId"].as_str().unwrap();
+                    let items = if !delivered_parent && lane_id == root_lane {
+                        json!([listed_item])
+                    } else {
+                        json!([])
+                    };
+                    json!({ "laneId": lane_id, "page": {
+                        "items": items, "tombstones": [], "hasMore": false, "nextWatermark": null,
+                    }})
+                })
+                .collect();
+            if lanes
+                .iter()
+                .any(|l| l["laneId"].as_str() == Some(&root_lane))
+            {
+                delivered_parent = true;
+            }
+            step = deliver_http_json(host, state, req, 200, &json!({ "results": results }));
+        } else if url.ends_with(FOLDER_READ) {
+            delivered_recheck = true;
+            step = deliver_http_json(host, state, req, 200, batch);
+        } else if url.ends_with("/containers/documents/query") {
+            step = deliver_http_json(host, state, req, 200, &nothing_listed(&body));
+        } else {
+            panic!("unexpected url during crawl settlement: {url}");
+        }
+    }
+    assert!(delivered_parent, "expected parent crawl for ROOT_ID");
+    assert!(
+        delivered_recheck,
+        "expected cancelled move to wake and re-check after parent crawl"
+    );
 }
 
 #[test]
 fn a_folder_move_that_the_server_made_is_made_back_there() {
     let (host, mut state, batch) = folder_that_the_server_has_in_team();
-    let back = json!({ "containerId": MOVED, "targetParentId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "moveContainer", &back);
+    let _ = move_to(&host, &mut state, ROOT_ID);
     let (request, next) = answer_the_read(&host, &mut state, &batch).expect("the move back");
     assert!(
         next.ends_with(&format!("/containers/{MOVED}/move")),
@@ -153,28 +269,22 @@ fn a_folder_move_that_the_server_made_is_made_back_there() {
 
 #[test]
 fn a_cancelled_folder_move_shows_the_folder_where_the_server_has_it() {
-    let (host, mut state, batch) = folder_that_the_server_has_in_team();
-    let cancel = json!({ "containerId": MOVED });
-    let _ = call_ok(&host, &mut state, "cancelContainerMove", &cancel);
-    let mut only = batch;
-    only["results"].as_array_mut().unwrap().truncate(1);
-    let next = answer_the_read(&host, &mut state, &only);
+    let (host, mut state, mut batch) = folder_that_the_server_has_in_team();
+    let _ = cancel_moved(&host, &mut state);
+    batch["results"].as_array_mut().unwrap().truncate(1);
+    let next = answer_the_read(&host, &mut state, &batch);
     assert!(
         !next.is_some_and(|(_, url)| url.ends_with("/move")),
         "a cancelled move was sent"
     );
-    assert_eq!(move_intent(&host), None);
-    let shown = get_container(&mut HostStoragePort::new(&host), MOVED).unwrap();
-    assert_eq!(shown.unwrap().parent_id.as_deref(), Some(TEAM));
+    assert_settled_under(&host, TEAM);
 }
 
 #[test]
 fn a_cancelled_folder_move_checks_the_server_even_if_its_target_is_missing() {
     use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
     let (host, mut state, mut batch) = folder_that_the_server_has_in_team();
-    let cancel = json!({ "containerId": MOVED });
-    let _ = call_ok(&host, &mut state, "cancelContainerMove", &cancel);
-    // Simulate a cancelled move whose local target was removed or never synced.
+    let _ = cancel_moved(&host, &mut state);
     let mut storage = HostStoragePort::new(&host);
     let _ = storage
         .exec(&SqlQuery {
@@ -192,17 +302,13 @@ fn a_cancelled_folder_move_checks_the_server_even_if_its_target_is_missing() {
         !next.is_some_and(|(_, url)| url.ends_with("/move")),
         "a cancelled move was sent"
     );
-    assert_eq!(move_intent(&host), None);
-    let shown = get_container(&mut HostStoragePort::new(&host), MOVED).unwrap();
-    assert_eq!(shown.unwrap().parent_id.as_deref(), Some(TEAM));
+    assert_settled_under(&host, TEAM);
 }
 
 #[test]
 fn a_cancelled_folder_move_that_cannot_be_checked_stays_and_is_checked_again() {
     let (host, mut state, _) = folder_that_the_server_has_in_team();
-    let cancel = json!({ "containerId": MOVED });
-    let first = call_ok(&host, &mut state, "cancelContainerMove", &cancel);
-    assert_eq!(first["cancelled"], true);
+    assert_eq!(cancel_moved(&host, &mut state)["cancelled"], true);
     let step = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (read, _, url, _) = find_http_effect(&step).expect("the folder's head");
     assert!(url.ends_with(FOLDER_READ), "{url}");
@@ -211,8 +317,7 @@ fn a_cancelled_folder_move_that_cannot_be_checked_stays_and_is_checked_again() {
     assert_eq!(refused.sync_status, LocalIntentSyncStatus::Denied);
     assert!(tearleads_engine::editing::is_cancelled(&refused));
 
-    let retried = call_ok(&host, &mut state, "cancelContainerMove", &cancel);
-    assert_eq!(retried["cancelled"], true);
+    assert_eq!(cancel_moved(&host, &mut state)["cancelled"], true);
     let again = move_intent(&host).expect("one more check");
     assert_eq!(again.sync_status, LocalIntentSyncStatus::Pending);
     assert_eq!(again.failure_code, None);
@@ -225,9 +330,7 @@ fn a_cancelled_folder_move_that_cannot_be_checked_stays_and_is_checked_again() {
 fn a_refused_onward_folder_move_does_not_revert_to_stale_source_after_lost_answer() {
     const DEEP: &str = "20000000-0000-4000-8000-0000000000a3";
     let (host, mut state, actor) = setup_authed_engine(true);
-    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    upsert_synced_ctr(&host, &mut state, MOVED, Some(ROOT_ID), "Moved", None);
-    upsert_synced_ctr(&host, &mut state, TEAM, Some(ROOT_ID), "Team", None);
+    seed_root_moved_team(&host, &mut state);
     upsert_synced_ctr(&host, &mut state, DEEP, Some(ROOT_ID), "Deep", None);
     let mut rng = HostRng::new(&host);
     let root = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, &actor);
@@ -237,28 +340,12 @@ fn a_refused_onward_folder_move_does_not_revert_to_stale_source_after_lost_answe
     let team = below((ROOT_ID, &root), TEAM);
     let moved = below((TEAM, &team), MOVED);
     let deep = below((ROOT_ID, &root), DEEP);
-    // Queue ROOT -> TEAM (answer lost after server moved it to TEAM), then move onward TEAM -> DEEP.
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "moveContainer",
-        &json!({ "containerId": MOVED, "targetParentId": TEAM }),
+    let _ = move_to(&host, &mut state, TEAM);
+    let _ = move_to(&host, &mut state, DEEP);
+    let batch = merge_batches(
+        projection_batch(ORG_ID, &[&root, &team, &moved]),
+        &projection_batch(ORG_ID, &[&root, &deep]),
     );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "moveContainer",
-        &json!({ "containerId": MOVED, "targetParentId": DEEP }),
-    );
-    let mut batch = projection_batch(ORG_ID, &[&root, &team, &moved]);
-    let of_deep = projection_batch(ORG_ID, &[&root, &deep]);
-    for (hash, bundle) in of_deep["bundles"].as_object().unwrap() {
-        batch["bundles"][hash] = bundle.clone();
-    }
-    batch["results"]
-        .as_array_mut()
-        .unwrap()
-        .push(of_deep["results"][0].clone());
     let (request, next) = answer_the_read(&host, &mut state, &batch).expect("the onward move");
     assert!(
         next.ends_with(&format!("/containers/{MOVED}/move")),
@@ -279,43 +366,17 @@ fn a_cancelled_folder_move_whose_server_parent_is_missing_locally_stays_parked_a
     use tearleads_client::repos::waiting_moves::container_waits_for_move;
     const UNKNOWN_PARENT: &str = "20000000-0000-4000-8000-0000000000a9";
     let (host, mut state, actor) = setup_authed_engine(true);
-    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    upsert_synced_ctr(&host, &mut state, MOVED, Some(ROOT_ID), "Moved", None);
-    upsert_synced_ctr(&host, &mut state, TEAM, Some(ROOT_ID), "Team", None);
+    seed_root_moved_team(&host, &mut state);
     let mut rng = HostRng::new(&host);
     let root = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, &actor);
-    let unknown = build_container_fixture_impl(
-        &mut rng,
-        ORG_ID,
-        UNKNOWN_PARENT,
-        Some((ROOT_ID, &root)),
-        None,
-        &actor,
-        None,
-    );
-    let moved = build_container_fixture_impl(
-        &mut rng,
-        ORG_ID,
-        MOVED,
-        Some((UNKNOWN_PARENT, &unknown)),
-        None,
-        &actor,
-        None,
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "moveContainer",
-        &json!({ "containerId": MOVED, "targetParentId": TEAM }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "cancelContainerMove",
-        &json!({ "containerId": MOVED }),
-    );
+    let mut below =
+        |p, id| build_container_fixture_impl(&mut rng, ORG_ID, id, Some(p), None, &actor, None);
+    let unknown = below((ROOT_ID, &root), UNKNOWN_PARENT);
+    let moved = below((UNKNOWN_PARENT, &unknown), MOVED);
+    let _ = move_to(&host, &mut state, TEAM);
+    let _ = cancel_moved(&host, &mut state);
     let batch = projection_batch(ORG_ID, &[&root, &unknown, &moved]);
-    let next = answer_the_read(&host, &mut state, &batch);
+    let (step, next) = answer_the_read_step(&host, &mut state, &batch);
     let parked = move_intent(&host).expect("cancelled move must stay parked when parent missing");
     assert_eq!(parked.sync_status, LocalIntentSyncStatus::Blocked);
     assert!(tearleads_engine::editing::is_cancelled(&parked));
@@ -323,10 +384,14 @@ fn a_cancelled_folder_move_whose_server_parent_is_missing_locally_stays_parked_a
         parked.failure_code.as_deref(),
         Some("missing_local_container")
     );
-    let mut storage = HostStoragePort::new(&host);
-    assert!(container_waits_for_move(&mut storage, MOVED).unwrap());
+    assert!(container_waits_for_move(&mut HostStoragePort::new(&host), MOVED).unwrap());
     let (_, url) = next.expect("must schedule parent crawl to discover missing parent");
     assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+
+    // Delivering UNKNOWN_PARENT from the crawl must wake and settle the cancelled move.
+    let listed = listed_under_root(UNKNOWN_PARENT, "30000000-0000-4000-8000-0000000000a9");
+    settle_cancelled_after_parent_crawl(&host, &mut state, step, &listed, &batch);
+    assert_settled_under(&host, UNKNOWN_PARENT);
 }
 
 #[test]
@@ -334,13 +399,7 @@ fn a_cancelled_folder_move_with_local_cycle_conflict_stays_parked() {
     use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
     use tearleads_client::repos::waiting_moves::container_waits_for_move;
     let (host, mut state, mut batch) = folder_that_the_server_has_in_team();
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "cancelContainerMove",
-        &json!({ "containerId": MOVED }),
-    );
-    // Simulate stale local tree where TEAM sits under MOVED so reparenting MOVED -> TEAM cycles.
+    let _ = cancel_moved(&host, &mut state);
     {
         let mut storage = HostStoragePort::new(&host);
         let _ = storage
@@ -354,12 +413,16 @@ fn a_cancelled_folder_move_with_local_cycle_conflict_stays_parked() {
             .unwrap();
     }
     batch["results"].as_array_mut().unwrap().truncate(1);
-    let next = answer_the_read(&host, &mut state, &batch);
+    let (step, next) = answer_the_read_step(&host, &mut state, &batch);
     let parked = move_intent(&host).expect("cancelled move must stay parked on local cycle");
     assert_eq!(parked.sync_status, LocalIntentSyncStatus::Blocked);
     assert!(tearleads_engine::editing::is_cancelled(&parked));
-    let mut storage = HostStoragePort::new(&host);
-    assert!(container_waits_for_move(&mut storage, MOVED).unwrap());
+    assert!(container_waits_for_move(&mut HostStoragePort::new(&host), MOVED).unwrap());
     let (_, url) = next.expect("must schedule parent crawl on local hierarchy conflict");
     assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+
+    // Delivering TEAM under ROOT_ID breaks the local cycle and wakes the cancelled move.
+    let listed = listed_under_root(TEAM, "30000000-0000-4000-8000-0000000000a2");
+    settle_cancelled_after_parent_crawl(&host, &mut state, step, &listed, &batch);
+    assert_settled_under(&host, TEAM);
 }

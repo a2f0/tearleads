@@ -8,10 +8,10 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_runtime::{DocumentIntentLinkTarget, IntentLinkOperation};
 use tearleads_client::repos::documents::{find_document_by_server_id, upsert_document};
 use tearleads_client::repos::intent_ops::{
-    AbandonContainerMoveInput, RecordIntentErrorCas, abandon_container_move_intent_cas,
-    delete_local_intent_cas, record_local_intent_error_cas,
+    AbandonContainerMoveInput, ParkCancelledMoveForParentCas, abandon_container_move_intent_cas,
+    delete_local_intent_cas, park_cancelled_container_move_for_parent_cas,
 };
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_client::repos::run_in_savepoint;
 
 use super::SyncError;
@@ -193,17 +193,15 @@ where
             Ok(_) => return Ok(ContainerMoveReplayOutcome::Settled),
             Err(RepoError::InvalidInput(why)) => {
                 let code = classify_reparent_block_code(ports.storage, parent_id, &why);
-                let _ = record_local_intent_error_cas(
+                let _ = park_cancelled_container_move_for_parent_cas(
                     ports.storage,
-                    &RecordIntentErrorCas {
-                        lane: LocalIntentLane::ContainerMove,
+                    &ParkCancelledMoveForParentCas {
                         subject_id: &intent.subject_id,
                         expected_id: &intent.id,
                         expected_updated_at: &intent.updated_at,
-                        sync_status: LocalIntentSyncStatus::Blocked,
-                        failure_code: Some(code),
+                        server_parent_id: parent_id,
+                        failure_code: code,
                         last_error: &why,
-                        hold: None,
                         now_iso,
                     },
                 )?;

@@ -257,3 +257,97 @@ fn a_legacy_targetless_move_that_is_moved_back_takes_back_on_the_server() {
     assert_f2_is_taken_back(&host);
     assert_next_is_a_read(&host, &mut state, HEAD_READ);
 }
+
+#[test]
+fn a_document_sync_while_a_cancelled_check_is_parked_keeps_local_links_intact() {
+    use crate::tests_intent_replay_extra::upsert_synced_ctr;
+    use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
+    use crate::tests_live_sync_fixtures::build_doc_projection_fixture;
+    use crate::tests_mutations::ROOT_ID;
+    use tearleads_client::repos::documents::get_document_projection;
+    let (host, mut state, actor) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    upsert_synced_ctr(&host, &mut state, MOVE_F1, Some(ROOT_ID), "F1", None);
+    upsert_synced_ctr(&host, &mut state, MOVE_F2, Some(ROOT_ID), "F2", None);
+    let saved_sync = state.sync.take();
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({
+            "localId": "doc-pl", "documentId": MOVE_DOC_ID, "containerId": MOVE_F1,
+            "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": "Note",
+        }),
+    );
+    state.sync = saved_sync;
+    let _ = relink_move(&host, &mut state, MOVE_F1, MOVE_F2);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "relinkDocument",
+        &json!({ "localId": "doc-pl" }),
+    );
+    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (read, _, url, _) = find_http_effect(&step).expect("cancelled head check");
+    assert!(url.ends_with(HEAD_READ), "{url}");
+    let _ = deliver_http_json(&host, &mut state, read, 403, &json!({ "error": "denied" }));
+
+    // Trigger a DocumentSync pull whose verified head places the doc in F2.
+    let f2_head = build_doc_projection_fixture(&host, ORG_ID, MOVE_F2, MOVE_DOC_ID, &actor);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncRequestDocumentSync",
+        &json!({ "localId": "doc-pl", "documentId": MOVE_DOC_ID }),
+    );
+    let mut step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let mut pulled_head = false;
+    for _ in 0..8 {
+        let Some((req, _, url, _)) = find_http_effect(&step) else {
+            break;
+        };
+        if url.ends_with(HEAD_READ) {
+            pulled_head = true;
+            step = deliver_http_json(&host, &mut state, req, 200, &f2_head.projection);
+        } else if url.ends_with("/sync") || url.ends_with("/documents/pulls/query") {
+            let synced = json!({
+                "documentId": MOVE_DOC_ID, "commitLsn": "0/0", "commitLsnMode": "untracked",
+                "acceptedOutgoingUpdateIds": [], "contentKeyBundles": [], "updates": [],
+                "pullPage": {
+                    "hasMore": false, "nextCursor": null, "throughUpdateCount": 0,
+                    "throughUpdateId": null,
+                },
+            });
+            let resp = if url.ends_with("/documents/pulls/query") {
+                json!({ "results": [{ "documentId": MOVE_DOC_ID, "sync": synced }] })
+            } else {
+                synced
+            };
+            step = deliver_http_json(&host, &mut state, req, 200, &resp);
+        } else {
+            panic!("unexpected url during doc sync: {url}");
+        }
+    }
+    assert!(pulled_head, "expected DocumentSync to read verified head");
+    let mut storage = HostStoragePort::new(&host);
+    let parked = get_local_intent(
+        &mut storage,
+        LocalIntentLane::DocumentPlacement,
+        MOVE_DOC_ID,
+    )
+    .unwrap()
+    .expect("cancelled intent must stay parked");
+    assert!(tearleads_engine::editing::is_cancelled(&parked));
+    assert_eq!(
+        list_document_container_links(&mut storage, MOVE_DOC_ID).unwrap(),
+        [MOVE_F1]
+    );
+    assert_eq!(
+        get_document_projection(&mut storage, "doc-pl")
+            .unwrap()
+            .unwrap()
+            .container_id
+            .as_deref(),
+        Some(MOVE_F1)
+    );
+}

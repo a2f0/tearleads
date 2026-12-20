@@ -292,7 +292,8 @@ pub(super) fn folder_shown_after_read<S: StoragePort + ?Sized>(
     let shown = get_document_projection(storage, local_id)?.and_then(|doc| doc.container_id);
     if let Some(folder) = shown
         && (signed.contains(&folder.as_str())
-            || has_replayable_placement_intent(storage, document_id)?)
+            || has_replayable_placement_intent(storage, document_id)?
+            || has_cancelled_placement_intent(storage, document_id)?)
     {
         return Ok(Some(folder));
     }
