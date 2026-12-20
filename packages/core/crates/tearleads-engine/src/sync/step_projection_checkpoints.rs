@@ -15,7 +15,9 @@ use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificatio
 
 use super::document_stale_heal_support::req_field;
 use super::mutations::{GroupPrincipalPolicyRef, verify_container_writer_projection};
-use super::served_organization::{accept_known_organization, incident_operation};
+use super::served_organization::{
+    hold_to_known_organization, incident_operation, settle_false_records,
+};
 use super::step_projection::ProjectionTarget;
 use super::{SyncError, WriterKeyMap};
 
@@ -231,6 +233,7 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
         }
     }
     run_checkpoint_savepoint(storage, "proj_doc_cp", |tx| {
+        let false_records = hold_to_known_organization(tx, doc_projection)?;
         advance_checked_checkpoint(
             tx,
             &AccessManifestCheckpoint {
@@ -253,7 +256,7 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
                 }
             }
         }
-        Ok(())
+        settle_false_records(tx, false_records, now_iso)
     })
 }
 
@@ -275,7 +278,6 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), SyncError> {
     verify_container_writer_projection(projection, &[], signer_public_keys, group_policies)?;
-    accept_known_organization(storage, projection, now_iso)?;
     enforce_container_projection_checkpoint(storage, projection, now_iso)
 }
 
@@ -368,7 +370,9 @@ fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
         let mut links = StringMap::new();
         collect_container_projection_links(projection, &mut links);
         run_checkpoint_savepoint(storage, "proj_ctr_cp", |tx| {
-            advance_container_path_checkpoints(tx, path, &links, now_iso)
+            let false_records = hold_to_known_organization(tx, projection)?;
+            advance_container_path_checkpoints(tx, path, &links, now_iso)?;
+            settle_false_records(tx, false_records, now_iso)
         })?;
     }
     Ok(())

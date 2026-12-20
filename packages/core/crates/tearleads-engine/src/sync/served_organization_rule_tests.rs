@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
@@ -12,18 +13,24 @@ use tearleads_client::repos::containers::{
     ContainerRecord, delete_containers_cascade, get_container, quarantine_containers_discovery,
     upsert_container,
 };
-use tearleads_client::repos::documents::replace_document_container_links;
+use tearleads_client::repos::documents::{
+    DocumentProjectionRecord, replace_document_container_links, upsert_document,
+    upsert_document_projection,
+};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::SyncError;
 use super::served_organization::{
-    FALSE_ORGANIZATION_ACCEPTED, ORGANIZATION_UNDECIDED, accept_known_organization,
-    hold_to_known_organization,
+    FALSE_ORGANIZATION_ACCEPTED, ORGANIZATION_UNDECIDED, hold_to_known_organization,
+    settle_false_records,
 };
+use super::served_organization_tests::document_record;
 use super::step_projection::ProjectionTarget;
-use super::step_projection_checkpoints::record_projection_incident;
+use super::step_projection_checkpoints::{
+    enforce_and_advance_projection_checkpoints, record_projection_incident,
+};
 use crate::test_support::{TempTestDir, open_chacha_db, seed_container};
 
 const HOME: &str = "org-home";
@@ -88,7 +95,12 @@ fn refused(db: &mut NativeSqliteConnection, projection: &Value) -> bool {
 
 /// Accepts `projection` the way a sync does, and returns the incidents so far.
 fn accept(db: &mut NativeSqliteConnection, projection: &Value) -> Vec<(String, i64)> {
-    accept_known_organization(db, projection, AFTER).unwrap();
+    let false_records = hold_to_known_organization(db, projection).unwrap();
+    settle_false_records(db, false_records, AFTER).unwrap();
+    incidents(db)
+}
+
+fn incidents(db: &mut NativeSqliteConnection) -> Vec<(String, i64)> {
     list_security_incidents(db, 10)
         .unwrap()
         .into_iter()
@@ -133,21 +145,53 @@ fn a_folder_without_an_organization_is_held_to_the_first_one_served() {
 /// A server can take a folder away and list it again as one of its own.
 #[test]
 fn a_folder_that_was_removed_is_not_listed_again_in_another_organization() {
-    let (mut db, _dir) = device();
-    seed_container(&mut db, FOLDER, HOME, None, true);
-    let listed: ContainerRecord = get_container(&mut db, FOLDER).unwrap().unwrap();
-    pin(&mut db, "container", FOLDER, HOME, AFTER);
-    delete_containers_cascade(&mut db, &[FOLDER]).unwrap();
-    let elsewhere = ContainerRecord {
-        organization_id: FOREIGN.to_owned(),
-        ..listed.clone()
-    };
-    assert!(matches!(
-        upsert_container(&mut db, &elsewhere),
-        Err(RepoError::OwnershipMismatch { .. })
-    ));
-    assert!(refused(&mut db, &folder_in(FOREIGN)));
-    upsert_container(&mut db, &listed).unwrap();
+    for (verified, deleted) in [(true, true), (false, true), (false, false)] {
+        let (mut db, _dir) = device();
+        let listed = folder_row(&mut db);
+        if verified {
+            pin(&mut db, "container", FOLDER, HOME, AFTER);
+            // A device that removed the folder before it kept more than this.
+            assert_eq!(remove(&mut db, deleted), 1);
+            forget_removed_folders(&mut db);
+        }
+        // The second time there is no row to take the organization from.
+        for _ in 0..2 {
+            let _ = remove(&mut db, deleted);
+        }
+        let elsewhere = ContainerRecord {
+            organization_id: FOREIGN.to_owned(),
+            ..listed.clone()
+        };
+        assert!(matches!(
+            upsert_container(&mut db, &elsewhere),
+            Err(RepoError::OwnershipMismatch { .. })
+        ));
+        assert!(refused(&mut db, &folder_in(FOREIGN)));
+        assert!(!refused(&mut db, &folder_in(HOME)));
+        upsert_container(&mut db, &listed).unwrap();
+    }
+}
+
+/// The user deletes the folder, or the server says that it is gone.
+fn remove(db: &mut NativeSqliteConnection, deleted: bool) -> usize {
+    if deleted {
+        delete_containers_cascade(db, &[FOLDER]).unwrap();
+        return 1;
+    }
+    quarantine_containers_discovery(db, &[(FOLDER, AFTER)])
+        .unwrap()
+        .len()
+}
+
+pub(super) fn forget_removed_folders(db: &mut NativeSqliteConnection) {
+    let _ = db
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "container_sync_watermarks"
+                    WHERE lane_kind = 'container_organization'"#
+                .to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
 }
 
 /// The listing names the folders of a document, so a server can put any document
@@ -178,6 +222,57 @@ fn a_document_seen_for_the_first_time_is_in_the_organization_of_its_folder() {
         assert!(refused(&mut db, &document_in(FOREIGN)));
         assert!(!refused(&mut db, &document_in(HOME)));
     }
+}
+
+/// Removing its folder also removes the links of a document that this device has
+/// not verified yet.
+#[test]
+fn a_document_stays_where_it_is_when_the_server_removes_its_folder() {
+    for metadata in [false, true] {
+        let (mut db, _dir) = device();
+        let mut folder = folder_row(&mut db);
+        if metadata {
+            folder.metadata_document_id = Some(DOCUMENT.to_owned());
+            upsert_container(&mut db, &folder).unwrap();
+            // This device keeps the name of a folder under the folder's id.
+            let name = document_record("container-metadata", FOLDER, Some(DOCUMENT));
+            let _ = upsert_document(&mut db, &name).unwrap();
+        } else {
+            note_of(&mut db, HOME);
+            replace_document_container_links(&mut db, DOCUMENT, &[FOLDER], AFTER).unwrap();
+        }
+        assert_eq!(remove(&mut db, false), 1);
+        assert!(refused(&mut db, &document_in(FOREIGN)));
+        assert!(!refused(&mut db, &document_in(HOME)));
+    }
+}
+
+fn note_of(db: &mut NativeSqliteConnection, organization_id: &str) {
+    let note = DocumentProjectionRecord {
+        local_id: "note-1".to_owned(),
+        document_id: Some(DOCUMENT.to_owned()),
+        container_id: Some(FOLDER.to_owned()),
+        organization_id: Some(organization_id.to_owned()),
+        document_kind: "note".to_owned(),
+        icon: None,
+        title: "Note".to_owned(),
+        updated_at: AFTER.to_owned(),
+    };
+    upsert_document_projection(db, &note, "", None).unwrap();
+}
+
+/// A folder that only a link of the document names says as much about it.
+#[test]
+fn a_document_linked_to_a_folder_served_in_another_organization_is_refused() {
+    let (mut db, _dir) = device();
+    let _ = folder_row(&mut db);
+    let linked = |organization_id| {
+        let mut document = document_in(organization_id);
+        document["linkedContainerPublicPaths"] = json!([folder_in(organization_id)]);
+        document
+    };
+    assert!(refused(&mut db, &linked(FOREIGN)));
+    assert!(!refused(&mut db, &linked(HOME)));
 }
 
 fn folder_row(db: &mut NativeSqliteConnection) -> ContainerRecord {
@@ -275,6 +370,23 @@ fn a_true_folder_stays_true_when_it_goes_on() {
     assert_eq!(pinned(&mut db, "container", FOLDER), [HOME]);
 }
 
+/// The false listing is gone, but this device noted its organization. That note is
+/// put right too, or the true folder could never be listed again.
+#[test]
+fn a_true_folder_is_listed_again_after_a_false_listing_was_removed() {
+    let (mut db, _dir) = device_with_a_false_listing();
+    let false_row = get_container(&mut db, FOLDER).unwrap().unwrap();
+    delete_containers_cascade(&mut db, &[FOLDER]).unwrap();
+    let true_row = ContainerRecord {
+        organization_id: HOME.to_owned(),
+        ..false_row.clone()
+    };
+    assert!(upsert_container(&mut db, &true_row).is_err());
+    assert_eq!(accept(&mut db, &folder_in(HOME)), [(FOREIGN.to_owned(), 1)]);
+    assert!(upsert_container(&mut db, &false_row).is_err());
+    upsert_container(&mut db, &true_row).unwrap();
+}
+
 /// The true folder went on before this device knew better, or its clock was set
 /// back: then nothing tells which of the two came first, and neither is used. The
 /// incident is one of its own, because no repair of the server ends this.
@@ -293,4 +405,51 @@ fn a_folder_that_nothing_tells_the_organization_of_is_refused() {
     let incidents = list_security_incidents(&mut db, 10).unwrap();
     assert_eq!(incidents.len(), 1);
     assert_eq!(incidents[0].operation, ORGANIZATION_UNDECIDED);
+}
+
+/// What a device knew first wins only for an answer that it takes. Another history
+/// of the true object is refused, so it puts nothing right, and the true one does.
+#[test]
+fn an_answer_that_is_refused_sets_nothing_right() {
+    let (mut db, _dir) = device_with_a_false_listing();
+    pin(&mut db, "document", DOCUMENT, HOME, BEFORE);
+    pin(&mut db, "document", DOCUMENT, FOREIGN, BEFORE);
+    let served = |db: &mut NativeSqliteConnection, document: bool, manifest_hash: &str| {
+        let mut state = json!({ "organizationId": HOME, "epoch": 1 });
+        let id = if document {
+            "documentId"
+        } else {
+            "containerId"
+        };
+        state[id] = json!(if document { DOCUMENT } else { FOLDER });
+        let bundle = json!({ "manifestHash": manifest_hash, "state": state });
+        let (target, projection) = if document {
+            let target = ProjectionTarget::Document(DOCUMENT.to_owned());
+            (target, json!({ "documentManifest": bundle }))
+        } else {
+            let target = ProjectionTarget::Container(FOLDER.to_owned());
+            (target, json!({ "path": [bundle] }))
+        };
+        enforce_and_advance_projection_checkpoints(db, &target, &projection, AFTER)
+    };
+    for document in [false, true] {
+        let before = (
+            get_container(&mut db, FOLDER).unwrap(),
+            pinned(&mut db, "document", DOCUMENT),
+            incidents(&mut db),
+        );
+        let refusal = served(&mut db, document, "hash-other").unwrap_err();
+        assert!(matches!(refusal, SyncError::Keying(_)), "{refusal}");
+        let after = (
+            get_container(&mut db, FOLDER).unwrap(),
+            pinned(&mut db, "document", DOCUMENT),
+            incidents(&mut db),
+        );
+        assert_eq!(after, before);
+        served(&mut db, document, "hash-org-home").unwrap();
+        assert_eq!(incidents(&mut db).len(), if document { 2 } else { 1 });
+    }
+    let row = get_container(&mut db, FOLDER).unwrap().unwrap();
+    assert_eq!(row.organization_id, HOME);
+    assert_eq!(pinned(&mut db, "document", DOCUMENT), [HOME]);
 }

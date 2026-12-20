@@ -1,8 +1,6 @@
 //! Writer-projection query construction, batch response decoding, and staged
 //! policy batch filtering for [`super::step_projection::FetchVerifiedProjectionStep`].
 
-use std::collections::BTreeSet;
-
 use serde_json::{Map, Value};
 use tearleads_client::ports::StoragePort;
 
@@ -21,7 +19,7 @@ use super::projections_wire::{
     HeldProjectionCitations, decode_container_writer_projections_batch,
     decode_document_writer_projections_batch,
 };
-use super::served_organization::{FalseRecord, hold_to_known_organization};
+use super::served_organization::hold_to_known_organization;
 use super::step_projection::ProjectionTarget;
 
 #[inline(never)]
@@ -359,16 +357,12 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
     groups: &tearleads_core::canonical::StringMap<
         super::mutations::author::GroupPrincipalPolicyRef,
     >,
-) -> Result<(Vec<(String, Value)>, BTreeSet<FalseRecord>), SyncError> {
+) -> Result<Vec<(String, Value)>, SyncError> {
     let mut merged_groups = groups.clone();
     merged_groups.extend(staged.policies.clone());
     let mut verified_extras = Vec::new();
     let mut any_extra_rejected = false;
-    let mut false_records = BTreeSet::new();
-    let mut hold = |projection: &Value| -> Result<(), SyncError> {
-        false_records.extend(hold_to_known_organization(storage, projection)?);
-        Ok(())
-    };
+    let mut hold = |projection: &Value| hold_to_known_organization(storage, projection).map(drop);
     match target {
         ProjectionTarget::Document(_) => {
             verify_document_writer_projection(projection, signers, &merged_groups)?;
@@ -377,7 +371,7 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
             verify_document_writer_projection(projection, signers, &merged_groups)?;
             for (eid, eproj) in extras {
                 if verify_document_writer_projection(&eproj, signers, &merged_groups)
-                    .and_then(|_| hold(&eproj))
+                    .and_then(|()| hold(&eproj))
                     .is_ok()
                 {
                     verified_extras.push((eid, eproj));
@@ -393,7 +387,7 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
             verify_container_writer_projection(projection, &[], signers, &merged_groups)?;
             for (eid, eproj) in extras {
                 if verify_container_writer_projection(&eproj, &[], signers, &merged_groups)
-                    .and_then(|_| hold(&eproj))
+                    .and_then(|()| hold(&eproj))
                     .is_ok()
                 {
                     verified_extras.push((eid, eproj));
@@ -444,5 +438,5 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
         }
         staged.policies = kept_policies;
     }
-    Ok((verified_extras, false_records))
+    Ok(verified_extras)
 }

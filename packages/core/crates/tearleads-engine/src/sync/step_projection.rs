@@ -21,7 +21,6 @@ use super::executor_trust::{
 };
 use super::projections::evict_cited_or_clear;
 use super::projections_citations::UsedHeldCitations;
-use super::served_organization::settle_false_records;
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
@@ -446,7 +445,7 @@ impl FetchVerifiedProjectionStep {
         mut staged: StagedGroupPolicyWarmup,
     ) -> Result<(), SyncError> {
         let (_, signers, _, groups, caller_keys) = deps.exec.split_trust_mut();
-        let (verified_extras, false_records) = verify_and_filter_staged_batch(
+        let verified_extras = verify_and_filter_staged_batch(
             deps.storage,
             &self.target,
             projection,
@@ -455,8 +454,6 @@ impl FetchVerifiedProjectionStep {
             signers,
             groups,
         )?;
-        let origin = Some(deps.env.api_origin);
-        settle_false_records(deps.storage, false_records, origin, deps.env.now_iso)?;
         commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, deps.env.now_iso)?;
         deps.exec.note_trust_commit();
         enforce_and_advance_projection_checkpoints(

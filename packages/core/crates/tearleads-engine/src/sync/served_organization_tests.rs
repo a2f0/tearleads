@@ -154,25 +154,7 @@ impl World {
         let note = create_document_with_peer_id(101).unwrap();
         initialize_document_kind(&note, "note").unwrap();
         set_document_text(&note, SECRET).unwrap();
-        let record = DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: NOTE.to_owned(),
-            document_id: document_id.map(str::to_owned),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: NOW.to_owned(),
-        };
+        let record = document_record("documents", NOTE, document_id);
         let _ = upsert_document(&mut self.db, &record).unwrap();
         upsert_document_projection(
             &mut self.db,
@@ -261,6 +243,32 @@ impl World {
         let read = create_document_with_peer_id(9).unwrap();
         import_update_slice(&read, &opened).unwrap();
         Some(read_document_text(&read))
+    }
+}
+
+pub(super) fn document_record(
+    app_kind: &str,
+    local_id: &str,
+    document_id: Option<&str>,
+) -> DocumentRecord {
+    DocumentRecord {
+        app_kind: app_kind.to_owned(),
+        local_id: local_id.to_owned(),
+        document_id: document_id.map(str::to_owned),
+        access_epoch: 1,
+        access_state_hash: None,
+        effective_access_level: "write".to_owned(),
+        last_commit_lsn: None,
+        pending_base_version: None,
+        pull_continuation: None,
+        peer_salt: None,
+        committed_version: None,
+        recovery_generation: 0,
+        recovery_document_id: None,
+        snapshot_end_version: String::new(),
+        restored_from_backup: false,
+        sync_failure: DocumentSyncFailure::None,
+        updated_at: NOW.to_owned(),
     }
 }
 
@@ -462,7 +470,7 @@ fn a_folder_served_in_another_organization_takes_its_groups_with_it() {
             &signers,
             &StringMap::new(),
         )
-        .map(|(extras, _)| (extras.len(), staged.policies.len()))
+        .map(|extras| (extras.len(), staged.policies.len()))
     };
     let (theirs, mine) = (&other.writer_projection, &world.foreign_folder);
     assert_eq!(answer(theirs, mine).unwrap(), (0, 0));

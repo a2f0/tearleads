@@ -23,6 +23,7 @@ use super::document_link_set::{
 };
 use super::executor::DefaultSyncLaneExecutor;
 use super::projections_wire::HeldProjectionCitations;
+use super::served_organization_rule_tests::forget_removed_folders;
 use super::served_organization_tests::{DOCUMENT, FOLDER, FOREIGN, HOME, NOW, World, document_in};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::ContainerCreatePlan;
@@ -190,16 +191,24 @@ fn a_refused_link_is_not_tried_again_with_a_folder_of_another_organization() {
     assert!(is_organization_refusal(&result), "{result:?}");
 }
 
-/// Nothing is known of the folder, but the document has an organization.
+/// The server took the folder away before it served a false one. The document has
+/// an organization even if nothing is known of the folder.
 #[test]
 fn a_document_is_not_linked_into_an_unknown_folder_of_another_organization() {
-    let (theirs, served) = false_target();
-    let mut case = Link::new(served);
-    delete_containers_cascade(&mut case.world.db, &[TARGET]).unwrap();
-    let result = case.link();
-    assert_eq!(case.given_to(&theirs), 0, "the server has the key");
-    assert_eq!(case.sent.len(), 0);
-    assert!(is_organization_refusal(&result), "{result:?}");
+    for never_seen in [false, true] {
+        let (theirs, served) = false_target();
+        let mut case = Link::new(served);
+        delete_containers_cascade(&mut case.world.db, &[TARGET]).unwrap();
+        if never_seen {
+            forget_removed_folders(&mut case.world.db);
+        }
+        let result = case.link();
+        assert_eq!(case.given_to(&theirs), 0, "the server has the key");
+        assert_eq!(case.sent.len(), 0);
+        assert!(is_organization_refusal(&result), "{result:?}");
+        let pinned = case.world.checkpoints("container", TARGET);
+        assert_eq!(pinned.is_empty(), !never_seen, "{pinned:?}");
+    }
 }
 
 /// Bob made the folder and lets Alice do `access` there.
