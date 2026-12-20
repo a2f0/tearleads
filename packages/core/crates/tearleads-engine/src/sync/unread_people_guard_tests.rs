@@ -122,8 +122,8 @@ fn a_move_reads_a_newer_same_epoch_device_state() {
     );
 }
 
-/// A tampered descendant signature is not masked as `SignersUnread` even when its history
-/// carries an unreferenced stray entry naming an unread signer.
+/// An unrelated `SyncError::Crypto` error on a descendant (such as a tampered `eventHash`)
+/// is not masked as `SignersUnread` even when its history carries a stray unread signer.
 #[test]
 fn a_bad_signature_with_a_stray_signer_reads_nobody() {
     let dana = build_device_chain_fixture();
@@ -141,8 +141,8 @@ fn a_bad_signature_with_a_stray_signer_reads_nobody() {
         .as_array_mut()
         .unwrap()
         .push(stray);
-    broken["path"].as_array_mut().unwrap().last_mut().unwrap()["event"]["event"]["signature"] =
-        json!("AAAA");
+    broken["path"].as_array_mut().unwrap().last_mut().unwrap()["event"]["eventHash"] =
+        json!("f".repeat(64));
 
     let refused = here.send_move(
         &[&moved, &broken],
@@ -151,10 +151,9 @@ fn a_bad_signature_with_a_stray_signer_reads_nobody() {
     );
     assert_eq!((refused.writes.len(), refused.reads.len()), (1, 0));
     assert!(
-        !matches!(refused.result, Err(SyncError::SignersUnread(_))),
+        matches!(&refused.result, Err(SyncError::Crypto(msg)) if msg.contains("eventHash")),
         "{:?}",
         refused.result
     );
-    assert!(refused.result.is_err());
     here.assert_knows_nothing_of(dana.user_id, "stray");
 }
