@@ -11,6 +11,7 @@ import type { Tearleads } from "../../Tearleads";
 import { renewSessionViaEngine } from "./engineAuthLoginHelpers";
 import {
   bindEngineSessionRenewal,
+  buildRenewedSessionContext,
   settleEngineRenewal,
 } from "./engineSessionRenewal";
 
@@ -320,6 +321,25 @@ describe("bindEngineSessionRenewal", () => {
     expect(shell.session.isAuthenticated).toBe(false);
     shell.dispose();
   });
+});
+
+test("a renewal leaves the user in the organization and folder they work in", () => {
+  const { tab, unsubscribe } = followEngine("stale-token");
+  tab.session.setContext({ containerId: "root-2", organizationId: "org-2" });
+  const renewed = buildRenewedSessionContext(tab.session.snapshot, {
+    organizationId: "org-1",
+    rootContainerId: "personal-root",
+    token: "renewed-token",
+    userId: "user-1",
+  });
+  if (!renewed) throw new Error("expected a renewed session");
+  tab.session.setContext(renewed);
+  expect(tab.session.snapshot).toMatchObject({
+    authToken: "renewed-token",
+    containerId: "root-2",
+    organizationId: "org-2",
+  });
+  unsubscribe();
 });
 
 describe("a request refused while the engine is renewing", () => {
