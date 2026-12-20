@@ -16,11 +16,11 @@ mod cited_paths_rollback_tests;
 #[cfg(test)]
 mod cited_paths_tests;
 mod container_path_access;
+pub mod container_restorations;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
 mod containers_apply;
 mod containers_docs;
-mod containers_fence;
 mod containers_membership;
 mod containers_root_crawl;
 mod containers_types;

@@ -306,6 +306,23 @@ pub(crate) fn encode_projection_query_body(proj: &Value) -> Value {
     })
 }
 
+/// The container that `projection` describes, as the server answers a request for it.
+pub(crate) fn served(projection: &Value) -> Value {
+    let mut answer = encode_projection_query_body(projection);
+    let org_id = projection["organizationId"].as_str().unwrap();
+    answer["policyEvidenceByOrganization"] = json!({ org_id: { "organizationPayloads": [] } });
+    let level = &projection["containerKeks"][0];
+    let history = level["containerManifestHistory"].as_array().unwrap();
+    let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
+    answer["results"][0]["projection"]["containerKeks"][0]["containerManifestHistory"] =
+        hashes.collect();
+    for bundle in history {
+        let hash = bundle["manifestHash"].as_str().unwrap();
+        answer["bundles"][hash] = to_served_access_manifest_bundle(bundle).unwrap();
+    }
+    answer
+}
+
 pub(crate) fn build_share_command_params(
     alice: &ActorFixture,
     bob: &ActorFixture,

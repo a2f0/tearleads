@@ -13,8 +13,6 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "version",
   "listContainers",
   "getContainer",
-  "listChildContainers",
-  "searchContainers",
   "readDocument",
   "listDocuments",
   "searchDocuments",

@@ -9,7 +9,6 @@ import {
   GROUP_COMMIT,
   GROUP_ID,
   HEX64_A,
-  ORG_ID,
   openAuthedRemoteHost,
   USER_ID,
 } from "./engineProtoRemoteContainerOrg.testUtils";
@@ -23,30 +22,6 @@ import { openNativeMemoryEngine } from "./native";
 
 describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => {
   test("preserves security-bearing fields, zeroizes secrets, and async host rejects on mapper errors", async () => {
-    const moveBuilt = buildRemoteContainerMutationRequest({
-      ...BASE_CREDS,
-      adoptAppliedMove: true,
-      claimToken: CLAIM,
-      containerId: CONTAINER_ID,
-      destinationParentId: ORG_ID,
-      operation: "move",
-    });
-    expect(moveBuilt.request.operation).toBe(
-      RemoteContainerMutationOperation.MOVE,
-    );
-    expect(moveBuilt.request.adoptAppliedMove).toBe(true);
-    expect(moveBuilt.secrets).toHaveLength(2);
-
-    const rekeyBuilt = buildRemoteContainerMutationRequest({
-      ...BASE_CREDS,
-      claimToken: CLAIM,
-      keyringEntriesOverride: [],
-      operation: "rekey",
-      projection: { containerId: CONTAINER_ID },
-    });
-    expect(rekeyBuilt.request.hasKeyringEntriesOverride).toBe(true);
-    expect(rekeyBuilt.request.keyringEntriesOverride).toEqual([]);
-
     const shareBuilt = buildRemoteContainerMutationRequest({
       ...BASE_CREDS,
       containerId: CONTAINER_ID,
@@ -64,15 +39,21 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
       kind: RemoteShareRecipientKind.GROUP,
       subjectId: GROUP_ID,
     });
+    expect(shareBuilt.request.operation).toBe(
+      RemoteContainerMutationOperation.SHARE,
+    );
     expect(shareBuilt.request.readModelCursor).toBe("cur-2");
+    expect(shareBuilt.secrets).toHaveLength(2);
 
     expect(() =>
       buildRemoteContainerMutationRequest({
         ...BASE_CREDS,
         claimToken: CLAIM,
         knownKeks: { "ep-bad": "!!!not-base64!!!" },
-        operation: "create",
-        parentProjection: {},
+        operation: "revoke",
+        projection: {},
+        subjectId: USER_ID,
+        subjectType: "user",
       }),
     ).toThrow(/canonical base64/i);
 
@@ -95,8 +76,10 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
         ...BASE_CREDS,
         claimToken: CLAIM,
         knownKeks: { "ep-bad": "!!!invalid!!!" },
-        operation: "create",
-        parentProjection: {},
+        operation: "revoke",
+        projection: {},
+        subjectId: USER_ID,
+        subjectType: "user",
       });
       expect(badCmPromise).toBeInstanceOf(Promise);
       await expect(badCmPromise).rejects.toThrow(/canonical base64/i);
@@ -105,26 +88,12 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
     }
   });
 
-  test("all 7 RemoteContainerMutation operations emit expected HTTP requests or decoded outcomes", () => {
+  test("all 4 RemoteContainerMutation operations emit expected HTTP requests or decoded outcomes", () => {
     const host = openAuthedRemoteHost();
     try {
       const cases: ReadonlyArray<
         readonly [EngineRemoteContainerMutationInput, ExpectedRemoteOutcome]
       > = [
-        [
-          {
-            ...BASE_CREDS,
-            claimToken: CLAIM,
-            containerId: CONTAINER_ID,
-            operation: "create",
-            parentProjection: {},
-          },
-          {
-            errorIncludes: "parent projection missing containerId",
-            kind: "local",
-            ok: false,
-          },
-        ],
         [
           {
             ...BASE_CREDS,
@@ -135,34 +104,6 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
           },
           {
             errorIncludes: `missing userTarget for '${USER_ID}'`,
-            kind: "local",
-            ok: false,
-          },
-        ],
-        [
-          {
-            ...BASE_CREDS,
-            claimToken: CLAIM,
-            containerId: CONTAINER_ID,
-            destinationParentId: ORG_ID,
-            operation: "move",
-          },
-          {
-            bodyMatch: { containerIds: [CONTAINER_ID] },
-            kind: "http",
-            method: "POST",
-            path: "/containers/writer-projections/query",
-          },
-        ],
-        [
-          {
-            ...BASE_CREDS,
-            claimToken: CLAIM,
-            operation: "rekey",
-            projection: {},
-          },
-          {
-            errorIncludes: "projection missing valid path",
             kind: "local",
             ok: false,
           },

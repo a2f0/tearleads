@@ -44,6 +44,7 @@ impl GroupPolicyWarmupStep {
         let mut targets = outdated;
         targets.extend(referenced);
         let mut step = Self::for_targets(deps, targets);
+        step.skips_stored = true;
         for id in force_ids {
             let _ = step.working_policies.remove(&id);
         }

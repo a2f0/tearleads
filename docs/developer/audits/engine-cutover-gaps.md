@@ -21,8 +21,7 @@ afterwards. **Read** means it comes from the code alone.
   Trash ([14](#14-the-listing-says-which-folder-is-trash)). With the same
   listings a dishonest server can put a folder back into an organization it left
   ([17](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again)),
-  or bring back a folder the user lost
-  ([18](engine-uncalled-functions.md#a-folder-comes-back-without-proof)).
+  or bring back a folder the user lost (18, fixed since).
   Removed devices keep their keys
   ([2](#2-nothing-rotates-keys-after-a-device-removal)). Nobody checks who
   signed a leave request ([16](#16-leave-requests-are-not-checked)).
@@ -53,12 +52,12 @@ afterwards. **Read** means it comes from the code alone.
 | 10 | Telling the app that billing blocks sync | Read | B11 |
 | 11 | Leaving rejected updates out of attribution | Run | B13 |
 | 12 | Deleting attachment bytes nothing names | Read | B14 |
-| 13 | Smaller ones | Read | see the entry |
+| 13 | Smaller ones | Read | see the entry, and [three more](engine-uncalled-functions.md#found-while-commands-were-removed) |
 | 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
 | 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
 | 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Read | Team B, after B17 |
-| 18 | [Checking a folder that comes back](engine-uncalled-functions.md#a-folder-comes-back-without-proof) | Read | Team B, after B17 |
+| 18 | Checking a folder that comes back | Read | Fixed: [its signed state decides](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences) |
 | 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | none, listed only |
 | 20 | Restoring a store subscription | Read | B19 |
 

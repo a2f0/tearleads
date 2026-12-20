@@ -5,7 +5,6 @@ use std::fmt;
 use serde_json::Value;
 #[cfg(test)]
 use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_engine::sync::crypto_kek_seal::ContainerKekKeyringEntryInput;
 #[cfg(test)]
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::mutations::{
@@ -16,7 +15,7 @@ use tearleads_engine::sync::mutations::{ContainerMutationAuthor, HistoricalGroup
 use zeroize::Zeroizing;
 
 #[cfg(test)]
-use crate::commands::{opt_bool, opt_str, req_str};
+use crate::commands::{opt_str, req_str};
 use crate::commands_sync_creds::SyncAuthorInputCore;
 #[cfg(test)]
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};
@@ -36,29 +35,11 @@ pub(crate) enum OwnedShareRecipient {
 
 /// Specific container mutation operation parameters.
 pub(crate) enum ContainerMutationOp {
-    Create {
-        parent_projection: Value,
-        container_id: Option<String>,
-        metadata_document_id: Option<String>,
-        system_slot: Option<String>,
-        initial_group_grants: Vec<(String, String)>,
-    },
     Share {
         container_id: String,
         initial_projection: Value,
         recipient: OwnedShareRecipient,
         read_model_cursor: Option<String>,
-    },
-    Move {
-        source_projection: Option<Value>,
-        dest_projection: Option<Value>,
-        container_id: Option<String>,
-        destination_parent_id: Option<String>,
-        adopt_applied_move: bool,
-    },
-    Rekey {
-        projection: Value,
-        keyring_entries_override: Option<Vec<ContainerKekKeyringEntryInput>>,
     },
     Revoke {
         projection: Value,
@@ -97,21 +78,6 @@ impl fmt::Debug for ContainerMutationSpec {
 type SecretBytesMap = tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>;
 #[cfg(test)]
 type KekMap = tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>;
-
-#[cfg(test)]
-fn parse_32_byte_secret(
-    params: &Value,
-    field: &str,
-) -> Result<Zeroizing<[u8; 32]>, (&'static str, String)> {
-    let bytes = req_b64_secret(params, field)?;
-    let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
-        (
-            "invalid_params",
-            format!("'{field}' must decode to exactly 32 bytes"),
-        )
-    })?;
-    Ok(Zeroizing::new(arr))
-}
 
 #[cfg(test)]
 #[inline(never)]
@@ -352,75 +318,12 @@ fn req_obj_clone(params: &Value, field: &str) -> Result<Value, (&'static str, St
         .ok_or_else(|| ("invalid_params", format!("'{field}' must be a JSON object")))
 }
 
-#[cfg(test)]
-#[inline(never)]
-fn parse_rekey_or_revoke_op(
-    operation: &str,
-    params: &Value,
-) -> Result<ContainerMutationOp, (&'static str, String)> {
-    match operation {
-        "rekey" => {
-            let keyring_entries_override = match params.get("keyringEntriesOverride") {
-                None | Some(Value::Null) => None,
-                Some(raw) => {
-                    let arr = raw.as_array().ok_or_else(|| {
-                        (
-                            "invalid_params",
-                            "'keyringEntriesOverride' must be an array".to_owned(),
-                        )
-                    })?;
-                    let mut entries = Vec::with_capacity(arr.len());
-                    for entry in arr {
-                        entries.push(ContainerKekKeyringEntryInput {
-                            container_key_epoch_id: req_str(entry, "containerKeyEpochId")?
-                                .to_owned(),
-                            key_material: parse_32_byte_secret(entry, "keyMaterialBase64")?,
-                        });
-                    }
-                    Some(entries)
-                }
-            };
-            Ok(ContainerMutationOp::Rekey {
-                projection: req_obj_clone(params, "projection")?,
-                keyring_entries_override,
-            })
-        }
-        "revoke" => Ok(ContainerMutationOp::Revoke {
-            projection: req_obj_clone(params, "projection")?,
-            subject_type: req_str(params, "subjectType")?.to_owned(),
-            subject_id: req_str(params, "subjectId")?.to_owned(),
-        }),
-        other => Err((
-            "invalid_params",
-            format!("unknown remoteContainerMutation operation '{other}'"),
-        )),
-    }
-}
-
 /// Parses and validates `remoteContainerMutation` command parameters.
 #[cfg(test)]
 pub(crate) fn parse_container_mutation_spec(
     params: &Value,
 ) -> Result<ContainerMutationSpec, (&'static str, String)> {
     let op = match req_str(params, "operation")? {
-        "create" => {
-            let mut grants = Vec::new();
-            if let Some(arr) = params.get("initialGroupGrants").and_then(Value::as_array) {
-                for g in arr {
-                    grants.push((
-                        req_str(g, "principalId")?.to_owned(),
-                        req_str(g, "accessLevel")?.to_owned(),
-                    ));
-                }
-            }
-            ContainerMutationOp::Create {
-                parent_projection: req_obj_clone(params, "parentProjection")?,
-                container_id: opt_str(params, "containerId")?.map(str::to_owned),
-                metadata_document_id: opt_str(params, "metadataDocumentId")?.map(str::to_owned),
-                system_slot: opt_str(params, "systemSlot")?.map(str::to_owned),
-                initial_group_grants: grants,
-            }
-        }
         "share" => {
             let rec = params.get("recipient").ok_or_else(|| {
                 crate::cmd_errors::err_msg("invalid_params", "missing 'recipient' object")
@@ -448,34 +351,17 @@ pub(crate) fn parse_container_mutation_spec(
                 read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
             }
         }
-        "move" => {
-            let source_projection = params
-                .get("sourceProjection")
-                .filter(|v| v.is_object())
-                .cloned();
-            let dest_projection = params
-                .get("destProjection")
-                .filter(|v| v.is_object())
-                .cloned();
-            let container_id = opt_str(params, "containerId")?.map(str::to_owned);
-            let destination_parent_id = opt_str(params, "destinationParentId")?.map(str::to_owned);
-            let has_projs = source_projection.is_some() && dest_projection.is_some();
-            let has_ids = container_id.is_some() && destination_parent_id.is_some();
-            if !has_projs && !has_ids {
-                return Err(crate::cmd_errors::err_msg(
-                    "invalid_params",
-                    "move requires (sourceProjection, destProjection) or (containerId, destinationParentId)",
-                ));
-            }
-            ContainerMutationOp::Move {
-                source_projection,
-                dest_projection,
-                container_id,
-                destination_parent_id,
-                adopt_applied_move: opt_bool(params, "adoptAppliedMove", false)?,
-            }
+        "revoke" => ContainerMutationOp::Revoke {
+            projection: req_obj_clone(params, "projection")?,
+            subject_type: req_str(params, "subjectType")?.to_owned(),
+            subject_id: req_str(params, "subjectId")?.to_owned(),
+        },
+        other => {
+            return Err((
+                "invalid_params",
+                format!("unknown remoteContainerMutation operation '{other}'"),
+            ));
         }
-        other => parse_rekey_or_revoke_op(other, params)?,
     };
     Ok(ContainerMutationSpec {
         author: crate::commands_sync_creds::parse_author_input_json(params)?,

@@ -1,7 +1,7 @@
 //! Co-located browser Dedicated Worker WASM runtime over `tearleads-engine`,
 //! `tearleads-client`, and `tearleads-core`.
 //!
-//! Runs full 78-table SQLite migrations, Loro CRDT document editing, all 26
+//! Runs full 79-table SQLite migrations, Loro CRDT document editing, all 26
 //! document projectors, single-savepoint SQLite materialization, FTS5 hybrid
 //! search, calendar queries, and verified `.tbu` v19 backup/restore
 //! synchronously in-thread over the Dedicated Worker's co-located
@@ -129,6 +129,7 @@ mod proto_sync_creds;
 mod proto_sync_helpers;
 mod proto_sync_status;
 mod proto_system;
+#[cfg(feature = "dev-services")]
 mod proto_vfs;
 mod read_transaction;
 mod remote_operations;
@@ -145,6 +146,7 @@ mod sql_codec_host;
 mod step_http_port;
 mod sync_background;
 mod sync_cancelled_workflows;
+mod sync_container_restore;
 mod sync_doc_lane;
 mod sync_download_history;
 mod sync_durable_recovery;
@@ -203,6 +205,8 @@ mod tests_group_names_root;
 #[cfg(test)]
 mod tests_held_births;
 #[cfg(test)]
+mod tests_hidden_folder_repair;
+#[cfg(test)]
 mod tests_http_slot_races;
 #[cfg(test)]
 mod tests_http_slots;
@@ -233,7 +237,11 @@ mod tests_mutations_container;
 #[cfg(test)]
 mod tests_mutations_doc;
 #[cfg(test)]
+mod tests_overtaken_listing;
+#[cfg(test)]
 mod tests_owed_reads;
+#[cfg(test)]
+mod tests_paused_relink;
 #[cfg(test)]
 mod tests_placement_cache_reconcile;
 #[cfg(test)]
@@ -274,9 +282,9 @@ mod tests_proto_slices;
 mod tests_proto_sync_remote;
 #[cfg(test)]
 mod tests_proto_sync_unwrap;
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-services"))]
 mod tests_proto_vfs;
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-services"))]
 mod tests_proto_vfs_extra;
 #[cfg(test)]
 mod tests_query_edge_cases;

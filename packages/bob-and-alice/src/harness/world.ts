@@ -28,7 +28,7 @@ export async function heldSummary(device: Device, document: SharedDocument) {
   return note;
 }
 
-function primary(user: User): Device {
+export function primary(user: User): Device {
   const device = user.devices[0];
   if (!device) throw new Error(`${user.name} has no device`);
   return device;

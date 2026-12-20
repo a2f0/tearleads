@@ -1,4 +1,4 @@
-//! Document lifecycle (delete, container link replacement, history listing)
+//! Document lifecycle (delete, container link and history listing)
 //! commands for `tearleads-engine-wasm`.
 
 use std::collections::BTreeSet;
@@ -8,17 +8,15 @@ use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
-use tearleads_client::repos::containers::get_container;
+#[cfg(test)]
+use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, delete_document_local_records, get_document,
-    is_storage_key_referenced_by_any_attachment, list_document_container_links,
-    replace_document_container_links, update_document_projection_container,
+    delete_document_local_records, get_document, is_storage_key_referenced_by_any_attachment,
 };
 #[cfg(test)]
 use tearleads_client::repos::history::list_history_tail_updates_bounded;
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 use tearleads_client::repos::intents::count_document_local_intents;
-use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
@@ -26,7 +24,7 @@ use tearleads_engine::materializer::delete_document_projections;
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_limit, req_str};
 use crate::commands_backup::HostEncryptedBlobStore;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
 pub(crate) struct DeleteDocumentCoreOutput {
@@ -196,104 +194,6 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
         "deleted": out.deleted,
         "purgedBlobCount": out.purged_blob_count,
         "failedBlobKeys": out.failed_blob_keys,
-    }))
-}
-
-pub(crate) fn set_document_container_links_core<H: EngineHostCallbacks>(
-    host: &H,
-    local_id: &str,
-    raw_container_ids: &[String],
-) -> Result<Vec<String>, (&'static str, String)> {
-    let mut container_ids = Vec::with_capacity(raw_container_ids.len());
-    for cid in raw_container_ids {
-        if cid.is_empty() {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "every containerId must be a non-empty string",
-            ));
-        }
-        if !container_ids.iter().any(|existing| existing == cid) {
-            container_ids.push(cid.clone());
-        }
-    }
-    let now_iso = format_epoch_ms_iso(host.now_ms());
-    let mut storage = HostStoragePort::new(host);
-    let Some(existing) =
-        get_document(&mut storage, "documents", local_id).map_err(crate::cmd_errors::repo_err)?
-    else {
-        return Err(("not_found", format!("document '{local_id}' not found")));
-    };
-    if matches!(
-        existing.sync_failure,
-        DocumentSyncFailure::RemotelyPurged { .. }
-    ) {
-        return Err((
-            "document_remotely_purged",
-            format!("cannot relink terminally purged document '{local_id}'"),
-        ));
-    }
-    let pauses = read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
-    if !pauses.paused.is_empty() {
-        let existing_links = list_document_container_links(&mut storage, local_id)
-            .map_err(crate::cmd_errors::repo_err)?;
-        for cid in existing_links.iter().chain(container_ids.iter()) {
-            let blocked =
-                match get_container(&mut storage, cid).map_err(crate::cmd_errors::repo_err)? {
-                    Some(c) => pauses.paused.contains(&c.organization_id),
-                    None => true,
-                };
-            if blocked {
-                return Err((
-                    "org_sync_paused",
-                    format!(
-                        "cannot relink document '{local_id}' while container '{cid}' org is paused"
-                    ),
-                ));
-            }
-        }
-    }
-    let refs: Vec<&str> = container_ids.iter().map(String::as_str).collect();
-    let primary = refs.first().copied();
-    run_in_savepoint(&mut storage, "engine_relink_doc", |tx| {
-        replace_document_container_links(tx, local_id, &refs, &now_iso)?;
-        update_document_projection_container(tx, local_id, primary, &now_iso)?;
-        Ok(())
-    })
-    .map_err(crate::cmd_errors::repo_err)?;
-    Ok(container_ids)
-}
-
-/// Local-only projection container-link update: the first element of
-/// `containerIds` becomes the primary `document_projection.container_id` (or
-/// `null` when `containerIds` is empty, unassigning the document from all
-/// containers), while `listDocumentContainerLinks` returns linked IDs in
-/// canonical sorted order. Does not queue a server link-set mutation intent.
-#[cfg(test)]
-pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "missing required 'containerIds' array",
-        ));
-    };
-    let mut raw_ids = Vec::with_capacity(arr.len());
-    for raw in arr {
-        let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "every containerId must be a non-empty string",
-            ));
-        };
-        raw_ids.push(cid.to_owned());
-    }
-    let container_ids = set_document_container_links_core(host, local_id, &raw_ids)?;
-    Ok(json!({
-        "localId": local_id,
-        "containerIds": container_ids,
     }))
 }
 

@@ -16,6 +16,10 @@ default = ["billing"]
 # Commercial hosted billing commands, root RevenueCat operations, and
 # `tearleads.engine.billing.v1` Protobuf RPCs. Disabled in open-source builds.
 billing = ["tearleads-client/billing", "tearleads-engine/billing", "tearleads-proto/billing"]
+# What only tests, development, and native hosts use: `EngineVfsService`. Not in the
+# engine file that the app downloads. `tearleads-native` always turns it on, so the
+# workspace's tests cover it.
+dev-services = []
 
 [dependencies]
 loro.workspace = true
