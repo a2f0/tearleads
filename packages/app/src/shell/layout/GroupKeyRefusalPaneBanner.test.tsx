@@ -20,20 +20,24 @@ const nobody: GroupKeyRefusalNotice = {
 
 function show(notices: ReadonlyArray<GroupKeyRefusalNotice>) {
   let opened = 0;
-  const banner = (shown: ReadonlyArray<GroupKeyRefusalNotice>) => (
+  const banner = (
+    shown: ReadonlyArray<GroupKeyRefusalNotice>,
+    userId = "alice",
+  ) => (
     <GroupKeyRefusalPaneBannerView
       notices={shown}
       onOpenSecurity={() => {
         opened += 1;
       }}
+      userId={userId}
     />
   );
   const view = render(banner(notices));
   return {
     opened: () => opened,
     text: () => view.container.textContent ?? "",
-    update: (shown: ReadonlyArray<GroupKeyRefusalNotice>) =>
-      view.rerender(banner(shown)),
+    update: (shown: ReadonlyArray<GroupKeyRefusalNotice>, userId?: string) =>
+      view.rerender(banner(shown, userId)),
     view,
   };
 }
@@ -68,6 +72,15 @@ test("a dismissed message stays away, and the next one is shown", () => {
   update([carol, nobody]);
   expect(text()).toContain("The key of the group “Members” was not renewed");
   expect(text()).not.toContain("Carol");
+});
+
+test("a message that one user dismissed is shown to the next one", () => {
+  const { text, update, view } = show([carol]);
+  fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+  update([carol], "bob");
+  expect(text()).toContain("Carol");
+  fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
+  expect(text()).toBe("");
 });
 
 test("the button leads to the Security tab", () => {

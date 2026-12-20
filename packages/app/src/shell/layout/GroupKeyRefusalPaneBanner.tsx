@@ -2,27 +2,37 @@ import { useState } from "react";
 import { MiniAppButton } from "../../components/mini-app/MiniAppLayout";
 import { GroupKeyRefusalBanner } from "../../components/security-incidents/GroupKeyRefusalBanner";
 import { useAppNavigationActions } from "../../navigation/AppNavigationProvider";
+import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import type { GroupKeyRefusalNotice } from "../../stores/security-incidents/groupKeyRefusalNotices";
 import { useGroupKeyRefusalNotices } from "../../stores/security-incidents/useGroupKeyRefusalNotices";
 import "./SecurityIncidentPaneBanner.css";
 
 const NOTHING_DISMISSED: ReadonlySet<string> = new Set();
 
-/** The notices that the user has not dismissed since the app started. */
+/**
+ * The notices that this user has not dismissed since they signed in. What one
+ * user dismissed says nothing about the next one on this device.
+ */
 export function GroupKeyRefusalPaneBannerView({
   hidden = false,
   notices,
   onOpenSecurity,
+  userId,
 }: {
   readonly hidden?: boolean;
   readonly notices: ReadonlyArray<GroupKeyRefusalNotice>;
   readonly onOpenSecurity: () => void;
+  readonly userId: string | null;
 }) {
-  const [dismissed, setDismissed] = useState(NOTHING_DISMISSED);
+  const [last, setLast] = useState({ ids: NOTHING_DISMISSED, userId });
+  const dismissed = last.userId === userId ? last.ids : NOTHING_DISMISSED;
   const shown = notices.filter(({ id }) => !dismissed.has(id));
   if (shown.length === 0) return null;
   const dismiss = () =>
-    setDismissed(new Set([...dismissed, ...shown.map(({ id }) => id)]));
+    setLast({
+      ids: new Set([...dismissed, ...shown.map(({ id }) => id)]),
+      userId,
+    });
   return (
     <div className="security-incident-pane-banner" hidden={hidden}>
       <GroupKeyRefusalBanner
@@ -55,6 +65,7 @@ export function GroupKeyRefusalPaneBanner({
 }) {
   const notices = useGroupKeyRefusalNotices();
   const { openMiniApp } = useAppNavigationActions();
+  const userId = useTearleadsRuntime().auth.userId ?? null;
   return (
     <GroupKeyRefusalPaneBannerView
       hidden={hidden}
@@ -62,6 +73,7 @@ export function GroupKeyRefusalPaneBanner({
       onOpenSecurity={() =>
         openMiniApp({ appId: "system-monitor", pathSegments: ["security"] })
       }
+      userId={userId}
     />
   );
 }
