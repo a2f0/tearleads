@@ -165,6 +165,9 @@ where
 }
 
 enum BlobUndoEntry {
+    /// A key that had no file when this restore wrote it. Rollback deletes it
+    /// without asking for references: a row that names it had no file before
+    /// either, and must not be given one from a refused archive.
     DeleteKey(String),
     RestoreFromStaged {
         storage_key: String,

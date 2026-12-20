@@ -49,6 +49,7 @@ mod register_types;
 pub mod sessions;
 /// Two-factor authentication status, setup, enable, disable, and recovery codes.
 pub mod two_factor;
+pub mod unanswered_rotation;
 
 use std::borrow::Cow;
 

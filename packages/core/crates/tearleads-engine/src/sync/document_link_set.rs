@@ -6,6 +6,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
+use super::document_link_set_authority::{Evidence, assert_link_set_author_access};
 use super::document_link_set_bundle::{
     DocumentLinkSetChange, LinkSetBundleSpec, ParsedDocLinkState,
     build_link_set_content_key_bundle, build_updated_doc_projection, collect_keks_for_link_set,
@@ -371,9 +372,11 @@ where
     let change = change.into();
     let op = change.op;
     let path = format!("/documents/{document_id}/{}", op.route());
-    let mut attempt = 0_usize;
+    let mut conflicts = 0_usize;
+    let mut evidence = Evidence::Cached;
     loop {
-        attempt += 1;
+        let may_use_cache = evidence == Evidence::Cached;
+        let checked = evidence.held(exec, document_id, target_container_id);
         let doc_proj = load_current_document(
             exec,
             storage,
@@ -382,7 +385,7 @@ where
             rng,
             held,
             document_id,
-            attempt == 1,
+            may_use_cache,
             now_iso,
         )?;
         let parsed = parse_doc_link_state(&doc_proj)?;
@@ -405,9 +408,30 @@ where
             client,
             held,
             target_container_id,
-            attempt == 1,
+            may_use_cache,
             now_iso,
         )?;
+        match assert_link_set_author_access(exec, op, &doc_proj, &target_proj, &parsed) {
+            Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
+                let mut ports = MutationPorts {
+                    exec: &mut *exec,
+                    storage: &mut *storage,
+                    client: &mut *client,
+                    crypto,
+                    rng: &mut *rng,
+                    held: &mut *held,
+                };
+                let folders = [&doc_proj, &target_proj];
+                match checked.next(&mut ports, folders, &parsed.org_id, now_iso)? {
+                    Some(next) => evidence = next,
+                    None => return Err(denied),
+                }
+                exec.remove_verified_doc_projection(document_id);
+                exec.remove_verified_container_projection(target_container_id);
+                continue;
+            }
+            access => access?,
+        }
         let target_proj = match op {
             // Nothing is encrypted for the folder that the document leaves.
             DocumentLinkSetOp::Unlink => target_proj,
@@ -433,14 +457,18 @@ where
             &doc_proj,
             &target_proj,
             &parsed,
-            attempt > 1,
+            !may_use_cache,
             now_iso,
         )?;
         match client.post_json(&path, Some(&sub.req_body), true) {
             Ok(_) => {
                 return commit_link_set_success(exec, storage, document_id, sub, now_iso);
             }
-            Err(SyncError::HttpStatus { status: 409, .. }) if attempt < MAX_LINK_SET_ATTEMPTS => {
+            Err(SyncError::HttpStatus { status: 409, .. })
+                if conflicts + 1 < MAX_LINK_SET_ATTEMPTS =>
+            {
+                conflicts += 1;
+                evidence = evidence.max(Evidence::Served);
                 exec.remove_verified_doc_projection(document_id);
                 exec.remove_verified_container_projection(target_container_id);
             }

@@ -146,17 +146,24 @@ fn load_signing_enrollment(
     {
         return Ok(row);
     }
+    let roots = (root_signing.as_slice(), root_recovery.as_slice());
+    read_newest_enrollment(storage, client, crypto, user_id, roots, &row, now_iso)
+}
+
+/// Reads the user's device chain, and brings the enrolled `row` to its newest
+/// state with the keys of that state, or scrubs it if the device was removed.
+pub(super) fn read_newest_enrollment(
+    storage: &mut (impl StoragePort + ?Sized),
+    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
+    crypto: &(impl BulkCryptoPort + ?Sized),
+    user_id: &str,
+    roots: (&[u8], &[u8]),
+    row: &UserDeviceEnrollment,
+    now_iso: &str,
+) -> Result<UserDeviceEnrollment, SyncError> {
     let mut asked_again = false;
     loop {
-        match sync_existing_enrolled_device(
-            storage,
-            client,
-            crypto,
-            user_id,
-            (&root_signing, &root_recovery),
-            &row,
-            now_iso,
-        ) {
+        match sync_existing_enrolled_device(storage, client, crypto, user_id, roots, row, now_iso) {
             Ok(
                 DeviceEnrollmentOutcome::Enrolled { enrollment, .. }
                 | DeviceEnrollmentOutcome::Removed { enrollment },

@@ -17,8 +17,15 @@ export async function pairNewDevice(
   const inspected = await approver.sdk.devices.inspectPairing(token);
   if (inspected.status !== "ready")
     throw new Error(`${label} could not be inspected: ${inspected.status}`);
-  await approver.sdk.devices.approvePairing(inspected.candidate, { label });
-  await device.sdk.devices.pollPairing(pairingId);
+  const approval = await approver.sdk.devices.approvePairing(
+    inspected.candidate,
+    { label },
+  );
+  if (approval.status !== "approved")
+    throw new Error(`${label} was not approved: ${approval.status}`);
+  const polled = await device.sdk.devices.pollPairing(pairingId);
+  if (polled.status !== "approved")
+    throw new Error(`${label} did not hear the approval: ${polled.status}`);
   const finished = await device.sdk.devices.finishPairing(pairingId);
   if (finished.status !== "paired")
     throw new Error(`${label} could not finish pairing: ${finished.status}`);

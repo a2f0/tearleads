@@ -13,10 +13,9 @@ use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::group_commit::GroupCommitChange;
-use crate::admin::policy_mutations::{
-    PrincipalGrantEntry, PrincipalMemberEnvelope, unwrap_principal_secret_with_key,
-};
+use crate::admin::policy_mutations::PrincipalGrantEntry;
 use crate::admin_group_commit_fixtures::{CAROL, CONTAINER, ORG, SIGNED_AT, TEAM, request_of};
+use crate::admin_invented_identity_fixtures::opens_policy_key;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
 use crate::sync_container_stale_projection_helpers::{
@@ -45,25 +44,7 @@ use super::verified_read::{VerifiedReadProgress, VerifiedReadStep};
 
 /// Whether Bob can open the group key that `commit` signs.
 fn bob_gets_the_key_of(commit: &Value, bob: &UserActor) -> bool {
-    let policy = &commit["groupPolicy"];
-    let envelopes: Vec<_> = policy["memberEnvelopes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|envelope| {
-            let text = |name: &str| envelope[name].as_str().unwrap().to_owned();
-            PrincipalMemberEnvelope {
-                user_id: text("userId"),
-                user_device_state_hash: text("userDeviceStateHash"),
-                user_key_epoch: envelope["userKeyEpoch"].as_u64().unwrap(),
-                member_key_fingerprint: text("memberKeyFingerprint"),
-                kem_cipher_text: text("kemCipherText"),
-                wrapped_key: text("wrappedKey"),
-            }
-        })
-        .collect();
-    let key = policy["state"]["encapsulationPublicKey"].as_str().unwrap();
-    unwrap_principal_secret_with_key(&envelopes, &bob.kem_sk, key).is_ok()
+    opens_policy_key(&bob.kem_sk, &commit["groupPolicy"])
 }
 
 #[test]

@@ -27,6 +27,7 @@ use super::policy_mutations::{
 };
 use super::policy_snapshot::CachedPolicy;
 use crate::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
+use crate::sync::recipient_checkpoints::another_identity;
 use crate::sync::{SyncError, hex_lower};
 
 /// What a commit changes about its group.
@@ -43,7 +44,8 @@ pub enum GroupCommitChange {
     AddUser {
         /// The added user's ID.
         user_id: String,
-        /// The added user's 64-hex identity-link commitment.
+        /// The added user's 64-hex identity-link commitment. For a user who is in
+        /// Members already it must be the one that their entry there names.
         identity_bundle_fingerprint: String,
     },
     /// Removes a user and rotates the group key.
@@ -331,9 +333,16 @@ where
         && input.group_id != descriptor.member_group_id
     {
         let members = load_directory_group(storage, descriptor, &descriptor.member_group_id)?;
-        if !members.summary.member_user_ids.contains(user_id) {
-            let user = (user_id.as_str(), identity_bundle_fingerprint.as_str());
-            enrolled = Some(add_user(rng, signer, input, directory, members, user)?);
+        let mut entries = members.snapshot.projection.iter();
+        match entries.find(|member| member.user_id == *user_id) {
+            Some(member) if member.identity_bundle_fingerprint != *identity_bundle_fingerprint => {
+                return Err(another_identity(user_id));
+            }
+            Some(_) => {}
+            None => {
+                let user = (user_id.as_str(), identity_bundle_fingerprint.as_str());
+                enrolled = Some(add_user(rng, signer, input, directory, members, user)?);
+            }
         }
     }
     let group = author_successor(rng, signer, input, directory, current, change)?;
