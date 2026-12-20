@@ -199,7 +199,9 @@ fn note_in_a_deleted_folder(
 ) -> (NativeCallbackHost, WasmEngineState, Server) {
     let (host, mut state, actor, _) = setup_foreign_collision_engine();
     show_trash(&host, &mut state);
-    upsert_synced_ctr(&host, &mut state, DELETED, Some(TRASH), "Project", None);
+    if places.contains(&DELETED) {
+        upsert_synced_ctr(&host, &mut state, DELETED, Some(TRASH), "Project", None);
+    }
     let sync = state.sync.take();
     let note = json!({
         "localId": local_id, "documentId": doc_id, "containerId": places.last(),
