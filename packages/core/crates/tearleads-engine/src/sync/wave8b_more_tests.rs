@@ -123,6 +123,7 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
     };
     let folder = json!({
         "containerId": "ctr-1", "containerKeyEpochId": "key-1", "containerKeyPublicKey": "pk",
+        "referencedPrincipalHeads": [],
     });
     let document = json!({
         "documentManifest": { "state": { "linkedContainerIds": ["ctr-1"] } },
