@@ -290,7 +290,7 @@ pub enum DeletionCheckOutcome {
 /// proves the deletion false.
 pub(super) struct CheckDeletionsStep {
     remaining: VecDeque<String>,
-    active: Option<(String, GroupPolicyWarmupStep)>,
+    active: Option<(String, GroupPolicyWarmupStep, BTreeSet<String>)>,
     settled_any: bool,
     unsettled_orgs: Vec<String>,
     deferred_err: Option<SyncError>,
@@ -321,7 +321,9 @@ impl CheckDeletionsStep {
     ) -> Result<SyncStepProgress<DeletionCheckOutcome>, SyncError> {
         let own_id = deps.exec.author().signer_user_id.clone();
         loop {
-            let (organization_id, mut policy) = if let Some(active) = self.active.take() {
+            let (organization_id, mut policy, mut org_warmed) = if let Some(active) =
+                self.active.take()
+            {
                 active
             } else {
                 let Some(organization_id) = self.remaining.pop_front() else {
@@ -343,15 +345,16 @@ impl CheckDeletionsStep {
                     return Ok(SyncStepProgress::Done(DeletionCheckOutcome::Unsettled));
                 }
                 let policy = GroupPolicyWarmupStep::for_founder_of(deps, organization_id.clone());
-                (organization_id, policy)
+                (organization_id, policy, warmed_users.clone())
             };
-            match policy.advance(deps, incoming.take(), warmed_users) {
+            match policy.advance(deps, incoming.take(), &mut org_warmed) {
                 Ok(SyncStepProgress::NeedHttp(request)) => {
-                    self.active = Some((organization_id, policy));
+                    self.active = Some((organization_id, policy, org_warmed));
                     return Ok(SyncStepProgress::NeedHttp(request));
                 }
                 // Nothing of what was read is stored: the organization may be made up.
                 Ok(SyncStepProgress::Done(read)) => {
+                    warmed_users.extend(org_warmed);
                     if let Some(Founder::Known(founder)) = read.founders.asked.get(&organization_id)
                     {
                         let is_own = *founder == own_id;

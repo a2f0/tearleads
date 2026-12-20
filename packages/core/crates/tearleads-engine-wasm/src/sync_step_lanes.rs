@@ -283,7 +283,7 @@ impl WasmSyncRuntime {
                     .settle_lane(op.admitted_key(), op.admitted_token());
                 match op {
                     LiveSyncOp::Document(ref mut doc_op) => {
-                        self.finish_completed_document_sync(host, doc_op);
+                        self.finish_completed_document_sync(host, doc_op, effects);
                     }
                     LiveSyncOp::Attachment(ref mut att_op) => {
                         self.note_held_writes(HeldWrites::of_attachments(att_op));
@@ -325,12 +325,16 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         doc_op: &mut DocumentSyncOpState,
+        effects: &mut Vec<HostEffect>,
     ) {
         self.note_held_writes(HeldWrites::of_document(doc_op));
         let mut storage = HostStoragePort::new(host);
         match doc_op.machine.pass_outcome() {
             DocumentSyncPassOutcome::TerminallyPurged => {}
             DocumentSyncPassOutcome::DeletionChecked(outcome) => {
+                effects.push(HostEffect::InvalidateSlices {
+                    slice_keys: vec!["system-monitor".to_owned()],
+                });
                 self.finish_deletion_check(&mut storage, doc_op, outcome);
             }
             DocumentSyncPassOutcome::Synced => {

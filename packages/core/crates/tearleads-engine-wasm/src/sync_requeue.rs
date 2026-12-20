@@ -165,7 +165,9 @@ impl WasmSyncRuntime {
                     .settle_interrupted(&op.admitted_key, op.admitted_token);
                 self.engine.request_local_intents_replay();
             }
-            PendingHttpOp::DocumentSync(op) => {
+            PendingHttpOp::DocumentSync(mut op) => {
+                self.unsettled_deletion_orgs
+                    .extend(op.machine.take_unsettled_deletion_orgs());
                 self.engine
                     .scheduler_mut()
                     .settle_interrupted(&op.admitted_key, op.admitted_token);

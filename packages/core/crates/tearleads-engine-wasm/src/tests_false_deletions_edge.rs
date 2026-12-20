@@ -289,4 +289,36 @@ fn an_unsettled_earlier_org_is_not_requeried_when_a_later_org_retries() {
     assert_eq!(device.checks(), 3, "{:?}", device.paths());
     assert_eq!(device.deleted_in(), None, "{:?}", device.paths());
     assert_eq!(device.shown_in().as_deref(), Some(CTR_ID));
+    assert!(
+        device
+            .invalidated_slices
+            .iter()
+            .any(|s| s == "system-monitor"),
+        "deletion check incident must invalidate system-monitor: {:?}",
+        device.invalidated_slices
+    );
+}
+
+/// A 503 during signer-device warmup on an earlier candidate org must not poison
+/// `warmed_users` and break verification of a subsequent candidate org signed by
+/// the same user.
+#[test]
+fn a_failed_signer_warmup_on_an_earlier_org_does_not_poison_a_later_org() {
+    let mut device = Device::with_synced_note();
+    device.record_deletion(FOREIGN_ORG, false);
+    plant_earlier_org_head(&device);
+    let _ = device.extra_policies.insert(
+        EARLIER_ORG.to_owned(),
+        (200, policy_of(EARLIER_ORG, &device.stranger)),
+    );
+    device.policy = (200, policy_of(ORG_ID, &device.stranger));
+    // First GET /auth/user-identity/{STRANGER} fails with 503 (during EARLIER_ORG);
+    // second succeeds during ORG_ID.
+    device.fail_stranger_identity_remaining.set(1);
+
+    device.start_and_serve();
+    // ORG_ID must still verify cleanly and settle as organization.undecided without
+    // recording a spurious principal.policy.recover refusal.
+    let expected = ("organization.undecided".to_owned(), Some(foreign()), 1);
+    assert_eq!(device.incidents(), [expected], "{:?}", device.paths());
 }

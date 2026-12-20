@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Value, json};
@@ -67,9 +68,11 @@ struct Device {
     advertised_update_count: i64,
     fail_doc_lane: bool,
     tamper_stranger_devices: bool,
+    fail_stranger_identity_remaining: Cell<usize>,
     policy: (u16, Value),
     extra_policies: BTreeMap<String, (u16, Value)>,
     asked: Vec<(String, Value)>,
+    invalidated_slices: Vec<String>,
 }
 
 impl Device {
@@ -98,9 +101,11 @@ impl Device {
             advertised_update_count: 1,
             fail_doc_lane: false,
             tamper_stranger_devices: false,
+            fail_stranger_identity_remaining: Cell::new(0),
             policy: (200, policy),
             extra_policies: BTreeMap::new(),
             asked: Vec::new(),
+            invalidated_slices: Vec::new(),
         };
         pin_identity(&device.host, &device.actor, IdentityPinProvenance::SelfPin);
         device.save("Mine");
@@ -201,6 +206,13 @@ impl Device {
             return self.policy.clone();
         }
         if let Some(asked) = path.strip_prefix("/auth/user-identity/") {
+            if asked == STRANGER {
+                let rem = self.fail_stranger_identity_remaining.get();
+                if rem > 0 {
+                    self.fail_stranger_identity_remaining.set(rem - 1);
+                    return (503, json!({ "error": "busy" }));
+                }
+            }
             let of = if asked == USER_ID {
                 &self.actor
             } else {
@@ -291,6 +303,14 @@ impl Device {
         let mut step = self.call("syncStep", &json!({}));
         for _ in 0..60 {
             let effects = step["effects"].as_array().cloned().unwrap_or_default();
+            for eff in &effects {
+                if eff["type"] == "invalidateSlices"
+                    && let Some(keys) = eff["sliceKeys"].as_array()
+                {
+                    self.invalidated_slices
+                        .extend(keys.iter().filter_map(Value::as_str).map(str::to_owned));
+                }
+            }
             waiting.extend(effects.into_iter().filter(|it| it["type"] == "sendHttp"));
             let Some(next) = waiting.pop_front() else {
                 return;
