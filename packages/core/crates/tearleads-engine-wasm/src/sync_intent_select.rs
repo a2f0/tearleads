@@ -38,6 +38,19 @@ pub(crate) enum ReplayFollowup {
 pub(crate) const MAX_INTENT_SCAN: usize = 4_096;
 
 /// Replay result for a folder whose history proves that it is not the target.
+/// Whether an answer leaves a root unverified without proving it wrong. In the
+/// background, for an organization the page is not in, any answer but an expired
+/// session does: a failure would delay the uploads that share this lane.
+fn is_root_unavailable(err: &SyncError, in_background: bool) -> bool {
+    match err {
+        SyncError::HttpStatus { status, .. } => {
+            matches!(status, 403 | 404 | 410) || (in_background && *status != 401)
+        }
+        SyncError::Protocol(_) | SyncError::MetadataDocumentMissing { .. } => in_background,
+        _ => false,
+    }
+}
+
 fn refused_target(err: &SyncError, target_id: &str) -> Value {
     json!({
         "outcome": "rejected_reconcile_target",
@@ -124,15 +137,16 @@ where
         })
     }
 
-    /// Verifies the root a sign-in or the folder list named. A folder that the
-    /// server does not hand out is left alone until the next sign-in, so that it
-    /// cannot hold up the other work on this lane.
+    /// Verifies the root a sign-in or the folder list named. A folder that is
+    /// unavailable is left alone until the next sign-in or a switch to its
+    /// organization, so that it cannot hold up the other work on this lane.
     fn verify_root(
         &mut self,
         root_id: &str,
         organization_id: &str,
         own: bool,
     ) -> Result<Value, SyncError> {
+        let in_background = !own && self.exec.author().organization_id != organization_id;
         let user_id = self.exec.author().signer_user_id.clone();
         let authority = if own {
             RootAuthority::Owner(&user_id)
@@ -151,10 +165,7 @@ where
         ) {
             Ok(()) => Ok(json!({ "outcome": "verified_root" })),
             Err(err) if root_refusal_code(&err).is_some() => Ok(refused_target(&err, root_id)),
-            Err(SyncError::HttpStatus {
-                status: 403 | 404 | 410,
-                ..
-            }) => Ok(json!({
+            Err(err) if is_root_unavailable(&err, in_background) => Ok(json!({
                 "outcome": "root_unavailable",
                 "rejectedTargetId": root_id,
             })),

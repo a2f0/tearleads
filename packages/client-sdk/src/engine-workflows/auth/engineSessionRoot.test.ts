@@ -363,7 +363,25 @@ describe("bindEngineSessionRoot", () => {
     tab.session.setContext({ rootAcknowledgments: [stored] });
     await settle();
     expect(tab.session.documentContainerId).toBeNull();
+    tab.session.setSyncEnabled(false);
+    tab.session.setContext({ authToken: "token-2" });
+    await settle();
     expect(engine.asked.length - asked).toBe(1);
+  });
+
+  test("a reset during a read is answered again", async () => {
+    const engine = createRootEngine();
+    engine.setLocalRoot("before-the-reset");
+    const tab = createTab();
+    follow(engine, tab);
+    await settle();
+    engine.whileAnswering(() => {
+      engine.setLocalRoot("after-the-reset");
+      tab.session.setContext({ localRoot: null });
+    });
+    engine.foldersChanged();
+    await settle();
+    expect(tab.session.documentContainerId).toBe("after-the-reset");
   });
 
   test("a session without stored roots raises no alarm", async () => {

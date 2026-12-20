@@ -60,6 +60,29 @@ test("a read ends idle, and an answer to another question changes nothing", () =
   ).toBe(READING);
 });
 
+test("an answer is committed before the next read starts", () => {
+  const committing = transitionSessionRootReader(READING, {
+    question: FIRST,
+    type: "answered",
+  });
+  expect(committing).toEqual({ ...READING, status: "committing" });
+  const stale = transitionSessionRootReader(committing, {
+    question: NEXT,
+    type: "changed",
+  });
+  expect(stale).toEqual({ ...READING, stale: true, status: "committing" });
+  expect(
+    transitionSessionRootReader(stale, {
+      next: NEXT,
+      question: FIRST,
+      type: "read",
+    }),
+  ).toEqual({ question: NEXT, stale: false, status: "reading" });
+  expect(
+    transitionSessionRootReader(IDLE, { question: FIRST, type: "answered" }),
+  ).toBe(IDLE);
+});
+
 test("without an identity nothing is read, and stopping is final", () => {
   expect(
     transitionSessionRootReader(IDLE, { question: null, type: "changed" }),

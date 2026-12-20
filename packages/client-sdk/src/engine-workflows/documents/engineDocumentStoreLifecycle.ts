@@ -18,6 +18,7 @@ import {
   type EngineDocumentStoreOptions,
   type EngineDocumentStoreState,
 } from "./engineDocumentStoreState";
+import { fileDocumentWhenFolderIsKnown } from "./engineUnfiledDocuments";
 
 export {
   createInitialStoreState,
@@ -196,6 +197,7 @@ async function runEngineOpenSessionEffect(input: {
   const { applySessionSnapshot, client, dispatchEvent, localId, requestId } =
     input;
   const { state } = input;
+  const { organizationId } = state.runtime.auth;
   try {
     const response = await client.dispatch({
       method: "openDocumentSession",
@@ -204,6 +206,13 @@ async function runEngineOpenSessionEffect(input: {
     if (response.kind !== "documentSessionSnapshot") {
       dispatchEvent({ requestId, type: "open-failed" });
       return;
+    }
+    if (response.snapshot.created === true && !response.snapshot.containerId) {
+      fileDocumentWhenFolderIsKnown(
+        client,
+        { localId, organizationId },
+        (message, error) => state.runtime.util.logError?.(message, error),
+      );
     }
     const stillWantsOpen =
       state.sessionState.status === "opening" &&

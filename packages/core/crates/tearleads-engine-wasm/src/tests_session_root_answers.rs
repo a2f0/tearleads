@@ -17,9 +17,17 @@ use crate::WasmEngineState;
 use crate::commands_session_root::get_organization_root_core;
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::NativeCallbackHost;
+use crate::tests_foreign_doc_create::install_credentials_with_extra_signer;
+use crate::tests_live_sync::{
+    DEV_ID, ORG_ID as LIVE_ORG, USER_ID, setup_authed_engine, start_authed_engine,
+};
+use crate::tests_live_sync_fixtures::{LiveActor, find_http_effect};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_reset::enroll_test_device;
-use crate::tests_session_root::{remote_root_row, verified_root};
+use crate::tests_session_root::{
+    answer_projection, ask_root as ask_root_for, name_root, pin_identity, remote_root_row,
+    replay_answer, replay_step, root_batch, selected_root, verified_root,
+};
 
 const ORIGIN: &str = "https://api.example";
 const USER: &str = "u-1";
@@ -28,6 +36,7 @@ const NEW_ORG: &str = "22222222-2222-4222-8222-222222222222";
 const ROOT: &str = "33333333-3333-4333-8333-333333333333";
 const NEW_ROOT: &str = "55555555-5555-4555-8555-555555555555";
 const SHARED: &str = "77777777-7777-4777-8777-777777777777";
+const BOBS_ORG: &str = "org-founded-by-bob";
 const NOW: &str = "2026-04-02T12:00:00.000Z";
 const CLAIM_TOKEN: &str = "claim-session-root-0123456789abcdef";
 
@@ -193,4 +202,113 @@ fn a_replaced_organization_takes_its_root_with_it() {
         ask_root(&host, NEW_ORG).root_container_id.as_deref(),
         Some(NEW_ROOT)
     );
+}
+
+/// Bob founded `BOBS_ORG`; the user is signed in to an organization of their own.
+fn engine_that_lists_bobs_root(declared: &str) -> (NativeCallbackHost, WasmEngineState, LiveActor) {
+    let (host, mut state, _) = setup_authed_engine(false);
+    let member = LiveActor::new(7, declared, USER_ID, DEV_ID);
+    let founder = LiveActor::new(91, BOBS_ORG, "user-bob", "device-bob");
+    install_credentials_with_extra_signer(&host, &mut state, &member, &founder);
+    pin_identity(&host, &member, IdentityPinProvenance::SelfPin);
+    upsert_container(
+        &mut HostStoragePort::new(&host),
+        &remote_root_row(SHARED, BOBS_ORG),
+    )
+    .unwrap();
+    (host, state, founder)
+}
+
+fn root_of_bobs_org(host: &NativeCallbackHost, owner: Option<&str>) -> Option<String> {
+    ask_root_for(host, BOBS_ORG, owner).root_container_id
+}
+
+#[test]
+fn the_root_of_an_organization_founded_by_somebody_else_is_verified_and_kept() {
+    let (host, mut state, founder) = engine_that_lists_bobs_root(BOBS_ORG);
+    let batch = root_batch(&host, BOBS_ORG, SHARED, &founder);
+    // A sign-in that names it as the user's own root does not spoil it.
+    name_root(&mut state, SHARED);
+    let next = replay_answer(&host, &mut state, 200, &batch);
+    assert_eq!(
+        root_of_bobs_org(&host, None),
+        None,
+        "refused as the user's own"
+    );
+    let _ = answer_projection(&host, &mut state, &next, 200, &batch);
+
+    assert_eq!(root_of_bobs_org(&host, None).as_deref(), Some(SHARED));
+    let own = root_of_bobs_org(&host, Some(USER_ID));
+    assert_eq!(own, None, "it is not the user's own");
+
+    let later = verified_root(BOBS_ORG, "later", "user-bob");
+    upsert_verified_session_root(&mut HostStoragePort::new(&host), &later).unwrap();
+    let kept = root_of_bobs_org(&host, None);
+    assert_eq!(kept.as_deref(), Some(SHARED), "the first is kept");
+}
+
+#[test]
+fn a_listed_root_is_verified_before_the_user_switches_to_it() {
+    let (host, mut state, founder) = engine_that_lists_bobs_root(LIVE_ORG);
+    let batch = root_batch(&host, BOBS_ORG, SHARED, &founder);
+    let _ = replay_answer(&host, &mut state, 200, &batch);
+    assert_eq!(root_of_bobs_org(&host, None).as_deref(), Some(SHARED));
+}
+
+/// A check in the background shares its lane with the uploads.
+#[test]
+fn a_failing_check_in_the_background_waits_for_a_switch() {
+    for (status, body) in [(500, json!({ "error": "fault" })), (200, json!({}))] {
+        let (host, mut state, founder) = engine_that_lists_bobs_root(LIVE_ORG);
+        let next = replay_answer(&host, &mut state, status, &body);
+        assert_eq!(next["lastLaneErrors"], json!({}), "{status}");
+        assert_eq!(selected_root(&host, &state), None, "{status}");
+
+        let member = LiveActor::new(7, BOBS_ORG, USER_ID, DEV_ID);
+        install_credentials_with_extra_signer(&host, &mut state, &member, &founder);
+        let again = Some((SHARED.to_owned(), false));
+        assert_eq!(selected_root(&host, &state), again, "{status}");
+    }
+}
+
+#[test]
+fn each_listed_root_costs_one_request_and_is_known_after_a_restart() {
+    for count in [1, 5, 20] {
+        let (host, mut state, _) = setup_authed_engine(false);
+        let member = LiveActor::new(7, LIVE_ORG, USER_ID, DEV_ID);
+        let founder = LiveActor::new(91, BOBS_ORG, "user-bob", "device-bob");
+        install_credentials_with_extra_signer(&host, &mut state, &member, &founder);
+        pin_identity(&host, &member, IdentityPinProvenance::SelfPin);
+        let roots: Vec<(String, String, Value)> = (0..count)
+            .map(|index| {
+                let organization = format!("org-{index:02}");
+                let root = format!("40000000-0000-4000-8000-0000000001{index:02}");
+                let row = remote_root_row(&root, &organization);
+                upsert_container(&mut HostStoragePort::new(&host), &row).unwrap();
+                let batch = root_batch(&host, &organization, &root, &founder);
+                (organization, root, batch)
+            })
+            .collect();
+
+        let mut requests = 0;
+        let mut step = replay_step(&host, &mut state);
+        while let Some((_, _, _, asked)) = find_http_effect(&step) {
+            let asked = asked.to_string();
+            let known = roots.iter().find(|(_, root, _)| asked.contains(root));
+            step = answer_projection(&host, &mut state, &step, 200, &known.unwrap().2);
+            requests += 1;
+            assert!(requests <= count, "a root was asked for again");
+        }
+        assert_eq!(requests, count);
+        assert_eq!(find_http_effect(&replay_step(&host, &mut state)), None);
+
+        // The next start asks for nothing, and needs no connection to know them.
+        let mut restarted = start_authed_engine(&host);
+        install_credentials_with_extra_signer(&host, &mut restarted, &member, &founder);
+        assert_eq!(selected_root(&host, &restarted), None);
+        for (organization, root, _) in &roots {
+            let known = ask_root_for(&host, organization, None).root_container_id;
+            assert_eq!(known.as_ref(), Some(root));
+        }
+    }
 }

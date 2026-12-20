@@ -15,6 +15,12 @@ export type SessionRootReaderState =
       readonly question: SessionRootQuestion;
       readonly stale: boolean;
     }
+  /** The answer goes into the session, which reports that change itself. */
+  | {
+      readonly status: "committing";
+      readonly question: SessionRootQuestion;
+      readonly stale: boolean;
+    }
   | { readonly status: "stopped" };
 
 export type SessionRootReaderEvent =
@@ -23,6 +29,8 @@ export type SessionRootReaderEvent =
       readonly type: "changed";
       readonly question: SessionRootQuestion | null;
     }
+  /** An answer that still counts arrived. */
+  | { readonly type: "answered"; readonly question: SessionRootQuestion }
   /** The read ended, with or without an answer. */
   | {
       readonly type: "read";
@@ -54,8 +62,12 @@ export function transitionSessionRootReader(
     case "changed":
       if (state.status === "idle") return startReading(event.question);
       return state.stale ? state : { ...state, stale: true };
+    case "answered":
+      return state.status === "reading" && state.question === event.question
+        ? { ...state, status: "committing" }
+        : state;
     case "read":
-      if (state.status !== "reading" || state.question !== event.question)
+      if (state.status === "idle" || state.question !== event.question)
         return state;
       return state.stale ? startReading(event.next) : IDLE;
   }

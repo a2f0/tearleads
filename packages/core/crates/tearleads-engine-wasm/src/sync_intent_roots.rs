@@ -1,6 +1,8 @@
 //! Replay work that concerns root folders: verifying the root a sign-in named,
 //! and folding what was made before that sign-in into it.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
@@ -98,28 +100,36 @@ fn select_own_root<S: StoragePort + ?Sized>(
     select_unverified_root(runtime, storage, root_id, organization_id, Some(user_id))
 }
 
-/// The root of the organization the page works in, as the folder list shows it.
-/// Waiting uploads go first: they do not depend on it.
-pub(crate) fn select_declared_root<S: StoragePort + ?Sized>(
+/// The root of an organization the user can work in, as the folder list shows
+/// it: first the one the page is in, then the others, so that a switch finds its
+/// root verified. Waiting uploads go first: they do not depend on it.
+pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
     runtime: &WasmSyncRuntime,
     storage: &mut S,
 ) -> Result<Option<ReplayWorkItem>, SyncError> {
     let Some(exec) = runtime.executor.as_ref() else {
         return Ok(None);
     };
-    let organization_id = exec.author().organization_id.as_str();
-    let is_own = runtime
+    let declared = exec.author().organization_id.as_str();
+    let own = runtime
         .session_root_binding
         .as_ref()
-        .is_some_and(|(_, own, _)| own == organization_id);
-    if organization_id.is_empty() || is_own {
-        return Ok(None);
-    }
+        .map(|(_, organization_id, _)| organization_id.as_str());
     let all = list_all_containers(storage)?;
-    let Some(root) = only_remote_root(&all, organization_id) else {
-        return Ok(None);
-    };
-    select_unverified_root(runtime, storage, &root.id, organization_id, None)
+    let organizations: BTreeSet<(bool, &str)> = all
+        .iter()
+        .filter(|c| is_remote_root(c) && Some(c.organization_id.as_str()) != own)
+        .map(|c| (c.organization_id != declared, c.organization_id.as_str()))
+        .collect();
+    for (_, organization_id) in organizations {
+        if let Some(root) = only_remote_root(&all, organization_id)
+            && let Some(work) =
+                select_unverified_root(runtime, storage, &root.id, organization_id, None)?
+        {
+            return Ok(Some(work));
+        }
+    }
+    Ok(None)
 }
 
 fn only_remote_root<'a>(
@@ -266,7 +276,9 @@ impl WasmSyncRuntime {
             } => (organization_id, true),
             ReplayWorkItem::ReconcileLocalRoot { remote_org_id, .. } => {
                 let bound = self.session_root_binding.as_ref();
-                let is_bound = bound.is_some_and(|(_, _, root_id)| root_id == refused_id);
+                let is_bound = bound.is_some_and(|(_, organization_id, root_id)| {
+                    organization_id == remote_org_id && root_id == refused_id
+                });
                 (remote_org_id, is_bound)
             }
             ReplayWorkItem::ReconcileLocalSystemContainer { remote_org_id, .. } => {

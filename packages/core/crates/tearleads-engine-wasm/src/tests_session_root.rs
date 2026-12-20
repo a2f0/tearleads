@@ -33,13 +33,12 @@ use crate::tests_child_projection_fixtures::{
     build_container_fixture, build_container_fixture_impl, projection_batch,
 };
 use crate::tests_foreign_doc_create::install_credentials_with_extra_signer;
-use crate::tests_live_sync::{DEV_ID, ORG_ID, USER_ID, setup_authed_engine};
+use crate::tests_live_sync::{ORG_ID, USER_ID, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{LiveActor, call_ok, deliver_http_json, find_http_effect};
 use crate::tests_mutations::ROOT_ID;
 
 const ORIGIN: &str = "https://api.example";
 const NOW: &str = "2026-04-07T00:01:00.000Z";
-const OTHER_ORG_ID: &str = "org-founded-by-bob";
 const SHARED_ID: &str = "40000000-0000-4000-8000-0000000000d1";
 
 /// Pins `actor`'s identity, as sign-in material of this install or as the
@@ -69,7 +68,7 @@ pub(crate) fn pin_identity(
 }
 
 /// What the last sign-in named as the user's own root.
-fn name_root(state: &mut WasmEngineState, root_id: &str) {
+pub(crate) fn name_root(state: &mut WasmEngineState, root_id: &str) {
     state.sync.as_mut().unwrap().session_root_binding =
         Some((USER_ID.to_owned(), ORG_ID.to_owned(), root_id.to_owned()));
 }
@@ -92,7 +91,7 @@ pub(crate) fn remote_root_row(id: &str, organization_id: &str) -> ContainerRecor
     }
 }
 
-fn root_batch(
+pub(crate) fn root_batch(
     host: &NativeCallbackHost,
     organization_id: &str,
     root_id: &str,
@@ -102,7 +101,10 @@ fn root_batch(
     projection_batch(organization_id, &[&root])
 }
 
-fn selected_root(host: &NativeCallbackHost, state: &WasmEngineState) -> Option<(String, bool)> {
+pub(crate) fn selected_root(
+    host: &NativeCallbackHost,
+    state: &WasmEngineState,
+) -> Option<(String, bool)> {
     match select_next_eligible_intent(state.sync.as_ref().unwrap(), host).unwrap() {
         SelectedIntent::Run(work) => match *work {
             ReplayWorkItem::VerifyOrganizationRoot { root_id, own, .. } => Some((root_id, own)),
@@ -112,25 +114,40 @@ fn selected_root(host: &NativeCallbackHost, state: &WasmEngineState) -> Option<(
     }
 }
 
-fn replay_answer(
+pub(crate) fn replay_answer(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     status: u16,
     body: &Value,
-) {
+) -> Value {
+    let step = replay_step(host, state);
+    answer_projection(host, state, &step, status, body)
+}
+
+pub(crate) fn replay_step(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
     let sync = state.sync.as_mut().unwrap();
     sync.engine.request_local_intents_replay();
-    let step = call_ok(host, state, "syncStep", &json!({}));
-    let (request_id, _, url, _) = find_http_effect(&step)
+    call_ok(host, state, "syncStep", &json!({}))
+}
+
+/// Answers the projection that `step` asks for; returns the next step.
+pub(crate) fn answer_projection(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    step: &Value,
+    status: u16,
+    body: &Value,
+) -> Value {
+    let (request_id, _, url, _) = find_http_effect(step)
         .unwrap_or_else(|| panic!("expected the root's projection to be fetched, got {step}"));
     assert!(
         url.contains("/containers/writer-projections/query"),
         "{url}"
     );
-    let _ = deliver_http_json(host, state, request_id, status, body);
+    deliver_http_json(host, state, request_id, status, body)
 }
 
-fn ask_root(
+pub(crate) fn ask_root(
     host: &NativeCallbackHost,
     organization_id: &str,
     owner: Option<&str>,
@@ -170,7 +187,7 @@ fn a_first_sign_in_learns_the_root_from_the_users_own_signature() {
     );
 
     let batch = root_batch(&host, ORG_ID, ROOT_ID, &actor);
-    replay_answer(&host, &mut state, 200, &batch);
+    let _ = replay_answer(&host, &mut state, 200, &batch);
 
     assert_eq!(own_root(&host).as_deref(), Some(ROOT_ID));
     assert_eq!(selected_root(&host, &state), None, "it is verified once");
@@ -186,7 +203,7 @@ fn a_root_signed_by_a_device_removed_since_is_still_the_users_root() {
     name_root(&mut state, ROOT_ID);
 
     let batch = root_batch(&host, ORG_ID, ROOT_ID, &former);
-    replay_answer(&host, &mut state, 200, &batch);
+    let _ = replay_answer(&host, &mut state, 200, &batch);
 
     assert_eq!(own_root(&host).as_deref(), Some(ROOT_ID));
     assert_eq!(root_incidents(&host).len(), 0);
@@ -201,7 +218,7 @@ fn a_stranger_cannot_sign_a_root_with_the_users_own_ids() {
     name_root(&mut state, ROOT_ID);
 
     let batch = root_batch(&host, ORG_ID, ROOT_ID, &stranger);
-    replay_answer(&host, &mut state, 200, &batch);
+    let _ = replay_answer(&host, &mut state, 200, &batch);
 
     assert_eq!(own_root(&host), None);
     assert_eq!(
@@ -221,7 +238,7 @@ fn a_stranger_cannot_sign_a_root_with_the_users_own_ids() {
         .unwrap()
         .rejected_reconcile_targets
         .clear();
-    replay_answer(&host, &mut state, 200, &batch);
+    let _ = replay_answer(&host, &mut state, 200, &batch);
     assert_eq!(own_root(&host), None);
     let incidents = root_incidents(&host);
     assert_eq!(incidents.len(), 1);
@@ -241,7 +258,7 @@ fn an_honest_shared_folder_is_not_a_root() {
     let shared =
         build_container_fixture_impl(&mut rng, ORG_ID, SHARED_ID, parent, None, &actor, None);
     let batch = projection_batch(ORG_ID, &[&root, &shared]);
-    replay_answer(&host, &mut state, 200, &batch);
+    let _ = replay_answer(&host, &mut state, 200, &batch);
 
     assert_eq!(own_root(&host), None);
     assert_eq!(root_incidents(&host).len(), 1);
@@ -430,53 +447,18 @@ fn an_unreachable_root_neither_blocks_the_lane_nor_raises_an_alarm() {
     let (host, mut state, actor) = setup_authed_engine(true);
     pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
     name_root(&mut state, SHARED_ID);
-    replay_answer(&host, &mut state, 404, &json!({ "error": "not found" }));
+    let _ = replay_answer(&host, &mut state, 404, &json!({ "error": "not found" }));
     assert_eq!(selected_root(&host, &state), None);
     assert_eq!(root_incidents(&host).len(), 0);
 
     // A server fault is no verdict: the root stays to be verified.
     name_root(&mut state, ROOT_ID);
-    replay_answer(&host, &mut state, 500, &json!({ "error": "fault" }));
+    let _ = replay_answer(&host, &mut state, 500, &json!({ "error": "fault" }));
     assert_eq!(
         selected_root(&host, &state),
         Some((ROOT_ID.to_owned(), true))
     );
     assert_eq!(root_incidents(&host).len(), 0);
-}
-
-#[test]
-fn the_root_of_an_organization_founded_by_somebody_else_is_verified_and_kept() {
-    let (host, mut state, _actor) = setup_authed_engine(false);
-    let member = LiveActor::new(7, OTHER_ORG_ID, USER_ID, DEV_ID);
-    let founder = LiveActor::new(91, OTHER_ORG_ID, "user-bob", "device-bob");
-    install_credentials_with_extra_signer(&host, &mut state, &member, &founder);
-    pin_identity(&host, &member, IdentityPinProvenance::SelfPin);
-    upsert_container(
-        &mut HostStoragePort::new(&host),
-        &remote_root_row(SHARED_ID, OTHER_ORG_ID),
-    )
-    .unwrap();
-    let batch = root_batch(&host, OTHER_ORG_ID, SHARED_ID, &founder);
-    // A sign-in that names it as the user's own root does not spoil it.
-    name_root(&mut state, SHARED_ID);
-    replay_answer(&host, &mut state, 200, &batch);
-    assert_eq!(
-        selected_root(&host, &state),
-        Some((SHARED_ID.to_owned(), false))
-    );
-    replay_answer(&host, &mut state, 200, &batch);
-
-    let root = |owner| ask_root(&host, OTHER_ORG_ID, owner).root_container_id;
-    assert_eq!(root(None).as_deref(), Some(SHARED_ID));
-    assert_eq!(root(Some(USER_ID)), None, "it is not the user's own");
-
-    let mut storage = HostStoragePort::new(&host);
-    upsert_verified_session_root(
-        &mut storage,
-        &verified_root(OTHER_ORG_ID, "later", "user-bob"),
-    )
-    .unwrap();
-    assert_eq!(root(None).as_deref(), Some(SHARED_ID), "the first is kept");
 }
 
 #[test]

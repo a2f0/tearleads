@@ -35,34 +35,8 @@ pub(crate) fn setup_authed_engine(
     install_creds: bool,
 ) -> (NativeCallbackHost, WasmEngineState, LiveActor) {
     let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
     let actor = LiveActor::new(7, ORG_ID, USER_ID, DEV_ID);
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.example",
-            "appKind": "documents",
-            "userId": USER_ID,
-            "deviceId": DEV_ID,
-        }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": USER_ID,
-            "token": "bearer-live-1",
-            "issuedAtMs": host.now_ms(),
-            "loginWsTicket": { "ticket": "ws-live-1", "issuedAtMs": host.now_ms() },
-        }),
-    );
-    // Advance once to open WS so structural/doc lanes are unblocked.
-    let _ = call_ok(&host, &mut state, "syncStep", &json!({}));
-    let _ = call_ok(&host, &mut state, "syncOnWsOpen", &json!({}));
+    let mut state = start_authed_engine(&host);
     if install_creds {
         let st = call_ok(
             &host,
@@ -73,6 +47,38 @@ pub(crate) fn setup_authed_engine(
         assert_eq!(st["credentialsInstalled"], true);
     }
     (host, state, actor)
+}
+
+/// Starts an engine over what `host` holds, as an app start does.
+pub(crate) fn start_authed_engine(host: &NativeCallbackHost) -> WasmEngineState {
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(host, &mut state, "migrateSchema", &json!({}));
+    let _ = call_ok(
+        host,
+        &mut state,
+        "syncInit",
+        &json!({
+            "apiOrigin": "https://api.example",
+            "appKind": "documents",
+            "userId": USER_ID,
+            "deviceId": DEV_ID,
+        }),
+    );
+    let _ = call_ok(
+        host,
+        &mut state,
+        "syncSetSession",
+        &json!({
+            "userId": USER_ID,
+            "token": "bearer-live-1",
+            "issuedAtMs": host.now_ms(),
+            "loginWsTicket": { "ticket": "ws-live-1", "issuedAtMs": host.now_ms() },
+        }),
+    );
+    // Advance once to open WS so structural/doc lanes are unblocked.
+    let _ = call_ok(host, &mut state, "syncStep", &json!({}));
+    let _ = call_ok(host, &mut state, "syncOnWsOpen", &json!({}));
+    state
 }
 
 fn build_remote_signed_update(

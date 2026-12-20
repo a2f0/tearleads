@@ -20,10 +20,13 @@ afterEach(() => {
 });
 
 interface Setup {
+  readonly alice: User;
+  readonly bob: User;
   readonly bobs: Device;
   readonly laptop: Device;
   readonly ownRoot: string;
   readonly shared: Folder;
+  readonly world: World;
 }
 
 function firstDevice(user: User): Device {
@@ -36,27 +39,25 @@ function firstDevice(user: User): Device {
 async function shareFolderWithAlice(
   access: "admin" | "write" = "write",
 ): Promise<Setup> {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
+  const created = await World.create();
+  world = created;
+  const alice = await created.register("alice");
+  const bob = await created.register("bob");
   const laptop = firstDevice(alice);
+  const bobs = firstDevice(bob);
   const ownRoot = laptop.rootContainerId;
   const ownOrganization = laptop.organizationId;
-  await world.addToOrganization(bob, alice);
-  const shared = await world.createFolder(bob, world.root(bob), "Shared");
-  await world.shareWithUser(bob, shared, alice);
-  if (access === "admin") {
-    const tree = await firstDevice(bob).tree();
-    expect(await tree.shareWithUser(shared.id, alice.userId, access)).toBe(
-      true,
-    );
-    await firstDevice(bob).idle();
-  }
+  await created.addToOrganization(bob, alice);
+  const shared = await created.createFolder(bob, created.root(bob), "Shared");
+  const tree = await bobs.tree();
+  expect(await tree.shareWithUser(shared.id, alice.userId, access)).toBe(true);
+  await bobs.idle();
+  created.model.grant(shared.id, { id: alice.userId, kind: "user" }, access);
   laptop.enterOrganization(ownOrganization);
   await laptop.holdFolder(shared.id);
   await laptop.idle();
   expect(documentContainerId(laptop)).toBe(ownRoot);
-  return { bobs: firstDevice(bob), laptop, ownRoot, shared };
+  return { alice, bob, bobs, laptop, ownRoot, shared, world: created };
 }
 
 function nameAsRoot({ laptop, shared }: Setup): void {
@@ -72,20 +73,38 @@ function documentContainerId(device: Device): string | null {
   return state.documentContainerId ?? null;
 }
 
-async function expectPrivateNote(setup: Setup, text: string): Promise<void> {
-  const { bobs, laptop, ownRoot, shared } = setup;
-  expect(documentContainerId(laptop)).toBe(ownRoot);
-  const note = laptop.sdk.documents.open({
-    containerId: documentContainerId(laptop),
+/** Writes a note into `containerId` and uploads it. */
+async function writeNote(
+  device: Device,
+  containerId: string | null,
+  text: string,
+): Promise<string> {
+  const note = device.sdk.documents.open({
+    containerId,
     localId: crypto.randomUUID(),
   });
   await note.setText(text);
-  await laptop.idle();
+  await until(
+    () => Boolean(note.getSnapshot().documentId),
+    "the note to be uploaded",
+    30_000,
+  );
+  await device.idle();
   const { documentId } = note.getSnapshot();
   if (!documentId) throw new Error("expected the note to be uploaded");
-  await expect(
-    readText(bobs, { containerIds: [shared.id], documentId }),
-  ).rejects.toThrow();
+  return documentId;
+}
+
+async function expectPrivateNote(setup: Setup, text: string): Promise<void> {
+  const { bobs, laptop, ownRoot, shared } = setup;
+  expect(documentContainerId(laptop)).toBe(ownRoot);
+  const documentId = await writeNote(laptop, documentContainerId(laptop), text);
+  expect(await readText(laptop, { containerIds: [ownRoot], documentId })).toBe(
+    text,
+  );
+  expect(
+    await readText(bobs, { containerIds: [shared.id], documentId }),
+  ).toBeNull();
 }
 
 async function rootIncidents(device: Device) {
@@ -114,6 +133,13 @@ describe("a server that names a shared folder as the root", () => {
       expect(incidents).toHaveLength(1);
       expect(incidents[0]?.objectId).toBe(setup.shared.id);
       expect(incidents[0]?.occurrenceCount).toBe(1);
+
+      // Bob does read what Alice means to share, so "null" above says something.
+      const { bobs, laptop, shared } = setup;
+      const documentId = await writeNote(laptop, shared.id, "for Bob");
+      expect(
+        await readText(bobs, { containerIds: [shared.id], documentId }),
+      ).toBe("for Bob");
     },
     TIMEOUT_MS,
   );
@@ -176,18 +202,29 @@ describe("a server that names a shared folder as the root", () => {
 test(
   "an honest renewal leaves the user in the organization they work in",
   async () => {
-    const { bobs, laptop } = await shareFolderWithAlice();
+    const { alice, bob, bobs, laptop, world } = await shareFolderWithAlice();
+    const bobsRoot = world.root(bob);
+    await world.shareWithUser(bob, bobsRoot, alice);
+    await laptop.holdFolder(bobsRoot.id);
+    await laptop.idle();
     laptop.enterOrganization(bobs.organizationId);
+    // Written at once: no folder is known for it yet.
+    const early = await writeNote(laptop, null, "at the switch");
     await until(
-      () => documentContainerId(laptop) === bobs.rootContainerId,
+      () => documentContainerId(laptop) === bobsRoot.id,
       "the root of Bob's organization to be verified",
       30_000,
     );
-    expect(await laptop.sdk.session.renewExpired()).toBe(true);
     const { session } = laptop.sdk;
+    expect(await session.renewExpired()).toBe(true);
     expect(session.organizationId).toBe(bobs.organizationId);
-    expect(session.containerId).toBe(bobs.rootContainerId);
-    expect(documentContainerId(laptop)).toBe(bobs.rootContainerId);
+    expect(session.containerId).toBe(bobsRoot.id);
+    expect(documentContainerId(laptop)).toBe(bobsRoot.id);
+    const later = await writeNote(laptop, bobsRoot.id, "for the team");
+    const read = (documentId: string) =>
+      readText(bobs, { containerIds: [bobsRoot.id], documentId });
+    expect(await read(early)).toBe("at the switch");
+    expect(await read(later)).toBe("for the team");
   },
   TIMEOUT_MS,
 );

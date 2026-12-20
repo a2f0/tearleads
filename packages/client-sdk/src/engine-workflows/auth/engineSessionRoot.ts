@@ -7,6 +7,7 @@ import {
 } from "../../client/session/sessionRootAuthority";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { setUnfiledDocumentFolder } from "../documents/engineUnfiledDocuments";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   type SessionRootQuestion,
@@ -181,10 +182,11 @@ export function bindEngineSessionRoot(
       // was found stays one, and a long sync must not hold it back.
       !(state.stale && answer !== null && namesNoRoot(answer));
     try {
-      if (answer && isCurrent)
+      if (answer && isCurrent) {
+        dispatch({ question, type: "answered" });
         commitAnswer(client, tearleads, trustDomain, question, answer);
+      }
     } finally {
-      // Last, so that the commit itself does not count as a new question.
       dispatch({ next: currentQuestion(tearleads), question, type: "read" });
     }
   };
@@ -198,17 +200,32 @@ export function bindEngineSessionRoot(
       void read(state.question);
   };
   let asked = currentQuestion(tearleads);
+  let seen = tearleads.session.snapshot;
+  const publishFolder = () =>
+    setUnfiledDocumentFolder(
+      client,
+      {
+        containerId: tearleads.session.documentContainerId,
+        organizationId: tearleads.session.organizationId,
+      },
+      tearleads.logError,
+    );
   const onSession = () => {
+    publishFolder();
     const question = currentQuestion(tearleads);
-    const unanswered =
+    const { snapshot } = tearleads.session;
+    // A restore or a reset by somebody else, not the commit of an answer.
+    const rootsReplaced =
+      state.status !== "committing" &&
+      (snapshot.localRoot !== seen.localRoot ||
+        snapshot.rootAcknowledgments !== seen.rootAcknowledgments);
+    seen = snapshot;
+    const isUnanswered =
+      rootsReplaced &&
       question !== null &&
-      state.status === "idle" &&
-      sessionRootsAreUnanswered(
-        tearleads.session.snapshot,
-        question.signingFingerprint,
-      );
+      sessionRootsAreUnanswered(snapshot, question.signingFingerprint);
     if (
-      !unanswered &&
+      !isUnanswered &&
       (asked ? sameQuestion(asked, question) : question === null)
     )
       return;
@@ -222,9 +239,11 @@ export function bindEngineSessionRoot(
       dispatch({ question: currentQuestion(tearleads), type: "changed" }),
     ),
   ];
+  publishFolder();
   dispatch({ question: asked, type: "changed" });
   return () => {
     dispatch({ type: "stopped" });
+    setUnfiledDocumentFolder(client, null, tearleads.logError);
     for (const unsubscribe of unsubscribers) unsubscribe();
   };
 }

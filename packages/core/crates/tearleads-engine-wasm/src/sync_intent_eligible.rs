@@ -19,7 +19,7 @@ use tearleads_engine::sync::coordinator::SyncEngine;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::sync_intent_roots::{ReplayWorkItem, select_declared_root, select_root_work};
+use crate::sync_intent_roots::{ReplayWorkItem, select_listed_root, select_root_work};
 use crate::sync_intent_select::MAX_INTENT_SCAN;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -230,7 +230,7 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     if let Some(retry_intent) = expired_create_retry {
         return Ok(run_intent(retry_intent));
     }
-    if let Some(root_work) = select_declared_root(runtime, &mut storage)? {
+    if let Some(root_work) = select_listed_root(runtime, &mut storage)? {
         return Ok(run(root_work));
     }
     if let Some(parent_id) = waiting_parent {
