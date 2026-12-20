@@ -22,6 +22,7 @@ const FTS5_SHADOW_SUFFIXES: &[&str] = &["_data", "_idx", "_content", "_docsize",
 /// is emptied by a restore, which repairs the restored rows again.
 pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "blob_thumbnails",
+    "folders_left_out",
     "local_repairs",
     "local_sync_notices",
     "pending_personal_org_rotations",

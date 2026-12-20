@@ -193,13 +193,7 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
                 let _ = served_by_id.insert(container_id, projection);
             }
             DecodedContainerProjectionItem::Failure { failure, .. } => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
+                return Err(failure.into());
             }
         }
     }

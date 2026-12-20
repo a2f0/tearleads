@@ -183,6 +183,25 @@ the principal and granted containers, leaving old keys no forward bridge:
   re-granted). Organizations cannot receive container grants, reserved groups
   provide broad access, and all grants stay in-organization.
 
+### A Deleted Folder Is The Server's Word
+
+Deleting a folder is not a signed event, and a group's signed policy keeps the
+grant of a deleted folder. A key change leaves out a granted folder that the
+server reports as `container_not_found`, or nobody could leave the group any
+more. Any other failure stops the change, and so does a folder that the server
+still serves inside the deleted one. The user sees which folders were left out.
+An honest API refuses a commit that leaves out a folder it still has.
+
+- **What a dishonest server can do:** hide a live folder during a removal, so
+  that it keeps the key the removed member has, and show it again later. The
+  removed member can then read what is written there by a device that has not
+  heard of the group's new key. The server can also cause that by withholding the
+  group's new state.
+- **What it cannot do:** have a device write there that knows the group's new
+  key. That device first gives the folder a new key, which needs access to it, and
+  records a security incident. A folder that an honest server lost and restored
+  from a backup becomes usable again the same way.
+
 ### Transparency Requires A Pinned View Or Witnessing
 
 The shared verifier has signed tree-head, inclusion-proof, and consistency

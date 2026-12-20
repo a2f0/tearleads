@@ -18,7 +18,7 @@ use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_pull::apply_peer_refusal_recovery;
 use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
 use super::folder_key_currency::assert_linked_folder_keys_current;
-use super::mutations::stale_document_folders::first_stale_document_container;
+use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
     PullFinishAction,
@@ -32,6 +32,7 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
+use super::step_repair_targets::needs_repair;
 
 const MAX_DOCUMENT_SYNC_PASSES: u32 = 16;
 const MAX_PEER_REBASE_RETRIES: u32 = 3;
@@ -95,7 +96,7 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let proj = self.current_projection()?.clone();
-        if matches!(entry, PassEntry::Fresh) && first_stale_document_container(&proj).is_some() {
+        if matches!(entry, PassEntry::Fresh) && needs_repair(deps, &proj)? {
             self.doc_projection = None;
             self.phase = DocSyncPhase::RepairAncestors {
                 after_409_repair: false,
@@ -107,7 +108,9 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         // Before anything is asked for, as an edit could not be sent afterwards.
-        assert_linked_folder_keys_current(&proj)?;
+        let groups = deps.exec.group_policies();
+        let stale = StaleDocumentFolders::of(deps.storage, &proj, groups)?;
+        assert_linked_folder_keys_current(&proj, stale)?;
         let doc_peer_id =
             deps.exec
                 .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;

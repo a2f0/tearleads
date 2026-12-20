@@ -70,8 +70,9 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
               ...pbStr(1, "0.1.0"),
               0x10,
               1,
+              // table_count: the tag of field 3, then the number itself.
               0x18,
-              76,
+              78,
               ...pbStr(4, "note"),
             ])
           : wrapRpcPayload([]);
@@ -109,7 +110,7 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
       version: {
         registeredKinds: ["note"],
         schemaVersion: 1,
-        tableCount: 76,
+        tableCount: 78,
         version: "0.1.0",
       },
     });

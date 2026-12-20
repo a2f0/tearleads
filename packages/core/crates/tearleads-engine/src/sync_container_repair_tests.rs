@@ -9,12 +9,13 @@ use tearleads_core::verification::KeyingVerificationCode;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
+use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerRotationPlanInput, ContainerShareRecipient,
     build_child_container_create_plan, build_container_rekey_plan,
     build_metadata_document_create_plan, derive_container_manifest_from_state,
-    first_stale_kek_level_id, projection_with_current_ancestors,
-    rebase_container_writer_projection, share_container, verify_document_writer_projection,
+    projection_with_current_ancestors, rebase_container_writer_projection, share_container,
+    verify_document_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -217,14 +218,10 @@ fn build_stale_three_level_tree(
     let leaf_stale =
         rebase_container_writer_projection(&leaf.writer_projection, &root_v2.writer_projection)
             .unwrap();
-    assert_eq!(
-        first_stale_kek_level_id(&mid_stale).as_deref(),
-        Some("ctr-mid")
-    );
-    assert_eq!(
-        first_stale_kek_level_id(&leaf_stale).as_deref(),
-        Some("ctr-mid")
-    );
+    for folder in [&mid_stale, &leaf_stale] {
+        let stale = StaleLevels::compared_with(folder, ctx.group_policies).unwrap();
+        assert_eq!(stale.container_ids, ["ctr-mid"]);
+    }
     let leaf_with_direct =
         rebase_container_writer_projection(&leaf_with_direct, &root_v2.writer_projection).unwrap();
     (mid_stale, leaf_stale, leaf_with_direct)

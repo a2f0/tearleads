@@ -20,8 +20,8 @@ so they are not elapsed time.
 | `speed up` | 5 | 291.6 |
 | `needs sim feature` | 1 | 7.6 |
 | `retire` | 1 | 0.2 |
-| `after Phase 4` | 30 | 848.0 |
-| Total | 67 | 1,704.2 |
+| `after Phase 4` | 36 | 848.0 |
+| Total | 73 | 1,704.2 |
 
 - Almost nothing can be retired today. The one `retire` row saves 0.2 seconds.
 - Half of the time waits for Phase 4 of
@@ -32,9 +32,9 @@ so they are not elapsed time.
   for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 67 test files: 61 scenarios, 5 harness tests, and
+There are 73 test files: 67 scenarios, 5 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
-The timings table has 61. The six missing ones were added after #4092 last
+The timings table has 61. The twelve missing ones were added after #4092 last
 refreshed it. Their rows say `not timed`, and the seconds above leave them out.
 
 ## How the verdicts were given
@@ -223,6 +223,12 @@ No single test matches the whole file. Each assertion has its own:
 | [`falseTrashListing`](../../../packages/bob-and-alice/src/scenarios/falseTrashListing.test.ts) | not timed | A server that lists a document or a folder in Trash, or an ordinary folder as the Trash, cannot have it purged. A head older than the verified one is refused before anything is signed. | Little. The lies are rewritten answers. | None. |
 | [`organizationProfileDevices`](../../../packages/bob-and-alice/src/scenarios/organizationProfileDevices.test.ts) | not timed | Every device of an organization opens the one profile and creates no second one. | The directory's document ID and the listing. | None. |
 | [`trashPurgePlacement`](../../../packages/bob-and-alice/src/scenarios/trashPurgePlacement.test.ts) | not timed | Emptying Trash purges what is still in it and keeps what another device took out meanwhile, with folders, unsent edits, and a purge done elsewhere first. | The purge, its proof, and the refused unlink. | Live 05 purges one document. Left out: every race. |
+| [`deletedFolderRemoval`](../../../packages/bob-and-alice/src/scenarios/deletedFolderRemoval.test.ts) | not timed | A group with a deleted folder takes a member, gets another folder, and loses a member. The folder is named once, also after a restart. | Accepting a commit without the deleted folder. | None. |
+| [`deletedFolderRotation`](../../../packages/bob-and-alice/src/scenarios/deletedFolderRotation.test.ts) | not timed | After a lost phone is removed, the groups of its user get new keys although one of their folders was deleted. | Accepting a commit without the deleted folder. | None. |
+| [`hiddenFolderKey`](../../../packages/bob-and-alice/src/scenarios/hiddenFolderKey.test.ts) | not timed | A folder that the server hid while a member was removed gets a new key before anything is written to it or it is shared. The test hides its row. | Accepting the late key. | None. |
+| [`hiddenFolderSharing`](../../../packages/bob-and-alice/src/scenarios/hiddenFolderSharing.test.ts) | not timed | A folder that the server hid while a member was removed gets one new key before it is given to another group, also after a refusal, a restart, and from two devices at once. A moved one gets one more with its next write. The test hides its row. | Accepting the late key, the shares, and the moves. | None. |
+| [`listingAfterKeyRenewal`](../../../packages/bob-and-alice/src/scenarios/listingAfterKeyRenewal.test.ts) | not timed | After a removal renewed a note's key, a restart still reads what a peer wrote meanwhile, once, and follows a move after three renewals. | The listing under an unchanged manifest. | None. |
+| [`adminWritesAfterFounderLeft`](../../../packages/bob-and-alice/src/scenarios/adminWritesAfterFounderLeft.test.ts) | not timed | An admin who removed the founder from Admins goes on making notes. The founder reads those that Members can open, and not the others. | Accepting the renewed root key. | None. |
 
 ## Simulator features that would help
 

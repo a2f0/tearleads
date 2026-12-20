@@ -28,7 +28,7 @@ use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::http::SyncHttpClient;
 use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::mutations::projection_verify::verify_document_writer_projection;
-use super::mutations::stale_document_folders::first_stale_document_container;
+use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::projections_wire::HeldProjectionCitations;
@@ -112,6 +112,8 @@ where
     R: RngPort + ?Sized,
 {
     verify_document_writer_projection(doc_projection, signer_public_keys, group_policies)?;
+    let stale = StaleDocumentFolders::compared_with(doc_projection, group_policies)?;
+    assert_linked_folder_keys_current(doc_projection, stale)?;
     plan_stale_document_content_key_heal_verified(
         client,
         crypto,
@@ -124,6 +126,8 @@ where
     )
 }
 
+/// [`plan_stale_document_content_key_heal`] once the projection and the keys of its
+/// folders have been checked.
 #[allow(clippy::too_many_arguments)]
 fn plan_stale_document_content_key_heal_verified<
     H: HttpPort + ?Sized,
@@ -140,7 +144,6 @@ fn plan_stale_document_content_key_heal_verified<
     known_container_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     signed_at: &str,
 ) -> Result<ResolvedStaleHealMaterial, SyncError> {
-    assert_linked_folder_keys_current(doc_projection)?;
     let document_id = req_field(doc_projection, "documentId", "document projection")?.to_owned();
     let doc_state = doc_projection
         .get("documentManifest")
@@ -322,7 +325,8 @@ where
     let mut pass = PushHealPass::Initial;
 
     loop {
-        if first_stale_document_container(&doc_projection).is_some() {
+        let stale = StaleDocumentFolders::of(storage, &doc_projection, ctx.group_policies)?;
+        if !stale.linked.is_empty() {
             doc_projection = repair_and_refresh_document_projection(
                 storage,
                 client,
@@ -337,6 +341,8 @@ where
             )?;
         }
 
+        let stale = StaleDocumentFolders::of(storage, &doc_projection, ctx.group_policies)?;
+        assert_linked_folder_keys_current(&doc_projection, stale)?;
         let active = resolve_active_push_material(
             client,
             crypto,
@@ -428,7 +434,6 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    assert_linked_folder_keys_current(doc_projection)?;
     if is_content_key_bundle_stale(doc_projection)? {
         // `doc_projection` was already verified by `push_queued_document_updates_with_heal`
         // (and on every refetch via `fetch_single_document_projection`); skip redundant replay.

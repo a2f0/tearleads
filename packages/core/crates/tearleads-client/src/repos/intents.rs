@@ -1,13 +1,13 @@
-//! Repositories for `local_intents` and `local_sync_notices`.
+//! Repository for `local_intents`.
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{
-    RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,
+pub use super::local_sync_notices::{
+    LocalSyncNoticeRecord, MAX_LOCAL_SYNC_NOTICES, delete_local_sync_notice,
+    list_local_sync_notices, record_local_sync_notice,
 };
+use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text};
 
-/// Maximum `local_sync_notices` rows retained locally.
-pub const MAX_LOCAL_SYNC_NOTICES: usize = 200;
 /// `local_intents.hold_kind` marker for a parked placement reconciled to a server head.
 pub const PLACEMENT_RECONCILED_HOLD_KIND: &str = "placement_reconciled";
 
@@ -395,106 +395,4 @@ pub fn count_document_local_intents<S: StoragePort + ?Sized>(
         .first()
         .map_or(Ok(0_i64), |row| req_i64(row, "local_intents", "cnt"))?;
     Ok(u64::try_from(count).unwrap_or(0))
-}
-
-/// Device-local sync notice row in `local_sync_notices`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalSyncNoticeRecord {
-    /// Notice id.
-    pub id: String,
-    /// Notice kind (`container_move_reverted`, etc.).
-    pub kind: String,
-    /// Optional organization id attribution.
-    pub organization_id: Option<String>,
-    /// Affected object id.
-    pub object_id: String,
-    /// Closed `SyncRefusalCode`.
-    pub refusal_code: String,
-    /// User-facing diagnostic message.
-    pub message: String,
-    /// ISO-8601 creation timestamp.
-    pub created_at: String,
-}
-
-/// Inserts a `local_sync_notices` row and prunes all overflow beyond
-/// [`MAX_LOCAL_SYNC_NOTICES`] (`200`) in one `LIMIT -1 OFFSET` pass atomically
-/// inside a savepoint.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
-pub fn record_local_sync_notice<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    notice: &LocalSyncNoticeRecord,
-) -> Result<(), RepoError> {
-    run_in_savepoint(storage, "record_sync_notice", |tx| {
-        let _ = exec_sql(
-            tx,
-            r#"INSERT INTO "local_sync_notices"
-                 (id, kind, organization_id, object_id, refusal_code, message, created_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
-            vec![
-                SqlValue::Text(notice.id.clone()),
-                SqlValue::Text(notice.kind.clone()),
-                opt_text_bind(notice.organization_id.as_deref()),
-                SqlValue::Text(notice.object_id.clone()),
-                SqlValue::Text(notice.refusal_code.clone()),
-                SqlValue::Text(notice.message.clone()),
-                SqlValue::Text(notice.created_at.clone()),
-            ],
-        )?;
-        let _ = exec_sql(
-            tx,
-            r#"DELETE FROM "local_sync_notices"
-               WHERE id IN (
-                 SELECT id FROM "local_sync_notices"
-                 ORDER BY created_at DESC, id DESC
-                 LIMIT -1 OFFSET ?1
-               )"#,
-            vec![SqlValue::Integer(
-                i64::try_from(MAX_LOCAL_SYNC_NOTICES).unwrap_or(200),
-            )],
-        )?;
-        Ok(())
-    })
-}
-
-/// Lists all raw `local_sync_notices` rows newest-first verbatim.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_local_sync_notices<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<Vec<LocalSyncNoticeRecord>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT id, kind, organization_id, object_id, refusal_code, message, created_at
-           FROM "local_sync_notices"
-           ORDER BY created_at DESC, id DESC"#,
-        Vec::new(),
-    )?;
-    res.rows
-        .iter()
-        .map(|row| {
-            Ok(LocalSyncNoticeRecord {
-                id: req_text(row, "local_sync_notices", "id")?,
-                kind: req_text(row, "local_sync_notices", "kind")?,
-                organization_id: opt_text(row, "local_sync_notices", "organization_id")?,
-                object_id: req_text(row, "local_sync_notices", "object_id")?,
-                refusal_code: req_text(row, "local_sync_notices", "refusal_code")?,
-                message: req_text(row, "local_sync_notices", "message")?,
-                created_at: req_text(row, "local_sync_notices", "created_at")?,
-            })
-        })
-        .collect()
-}
-
-/// Deletes a `local_sync_notices` row by id; returns `true` if removed.
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn delete_local_sync_notice<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    id: &str,
-) -> Result<bool, RepoError> {
-    let sql = r#"DELETE FROM "local_sync_notices" WHERE id = ?1"#;
-    Ok(exec_sql(storage, sql, vec![SqlValue::Text(id.to_owned())])?.rows_affected > 0)
 }

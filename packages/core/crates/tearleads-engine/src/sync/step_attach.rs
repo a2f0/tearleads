@@ -13,7 +13,6 @@ use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 
 use super::SyncError;
 use super::executor_keys::build_attachment_access_material;
-use super::mutations::stale_document_folders::first_stale_document_container;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
@@ -23,6 +22,7 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
+use super::step_repair_targets::needs_repair;
 
 enum AttachPhase {
     Init,
@@ -195,10 +195,7 @@ impl AttachmentSyncStepMachine {
             return Ok(());
         }
         let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
-        if uploads
-            && folders == FolderKeys::AsServed
-            && first_stale_document_container(&doc_projection).is_some()
-        {
+        if uploads && folders == FolderKeys::AsServed && needs_repair(deps, &doc_projection)? {
             self.phase = AttachPhase::RepairAncestors(Box::new(RepairDocumentAncestorsStep::new(
                 self.document_id.clone(),
                 doc_projection,

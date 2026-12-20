@@ -94,10 +94,12 @@ impl Server {
             }
         }
         let mut document = self.document.borrow_mut();
-        if let Some(inside) = document.as_mut()
-            && inside["authorizingContainerPaths"][0]["containerId"] == *id
-        {
-            *inside = served_in(inside, &next);
+        if let Some(inside) = document.as_mut() {
+            let home = &inside["authorizingContainerPaths"][0];
+            let mut above = home["path"].as_array().unwrap().iter();
+            if above.any(|folder| folder["state"]["containerId"] == *id) {
+                *inside = served_in(inside, &self.folder(&home["containerId"]));
+            }
         }
         json_resp(200, &ack)
     }

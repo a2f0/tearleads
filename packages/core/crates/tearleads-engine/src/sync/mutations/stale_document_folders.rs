@@ -1,76 +1,77 @@
-//! Which folders on a document's authorizing paths need a new key.
-
-use std::collections::BTreeSet;
+//! Which of the folders that a document is in need new keys on their paths.
 
 use serde_json::Value;
+use tearleads_client::ports::StoragePort;
+use tearleads_core::canonical::StringMap;
 
-use super::ancestor_repair::{collect_stale_kek_level_ids, first_stale_kek_level_id};
+use super::super::SyncError;
+use super::GroupPrincipalPolicyRef;
+use super::stale_levels::{StaleLevels, container_id, path_states};
 
-/// One stale container level detected inside a document writer projection's
-/// `authorizingContainerPaths`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StaleDocumentContainer {
-    /// Stale container ID (shallowest first).
-    pub container_id: String,
-    /// Target linked container ID at the leaf of the authorizing path.
-    pub target_container_id: String,
+/// The folders of a document that a repair starts from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct StaleDocumentFolders {
+    /// The folders that the document is in, if a key on their path is outdated. They are
+    /// repaired from the root down: a new key above leaves every folder below outdated.
+    pub(crate) linked: Vec<String>,
+    /// The topmost folder with an outdated key on the first of those paths.
+    pub(crate) first_outdated: Option<String>,
+    /// [`StaleLevels::newer_group_keys`] of all paths.
+    pub(crate) newer_group_keys: StringMap<u64>,
 }
 
-/// Finds the shallowest stale KEK level across all `authorizingContainerPaths`
-/// in a `DocumentWriterProjection` (`firstStaleKekLevelId` across auth paths).
-#[must_use]
-pub fn first_stale_document_container(doc_projection: &Value) -> Option<StaleDocumentContainer> {
-    let paths = doc_projection
-        .get("authorizingContainerPaths")?
-        .as_array()?;
-    for auth_path in paths {
-        if let Some(stale_id) = first_stale_kek_level_id(auth_path) {
-            let target_id = auth_path
-                .get("containerId")
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    auth_path
-                        .get("containerKeks")
-                        .and_then(Value::as_array)
-                        .and_then(|a| a.last())
-                        .and_then(|l| l.get("containerId"))
-                        .and_then(Value::as_str)
-                })
-                .unwrap_or(&stale_id)
-                .to_owned();
-            return Some(StaleDocumentContainer {
-                container_id: stale_id,
-                target_container_id: target_id,
-            });
-        }
+impl StaleDocumentFolders {
+    /// [`StaleLevels::of`] for every path of a verified document projection: also one that
+    /// this user cannot open.
+    ///
+    /// # Errors
+    /// Returns the errors of [`StaleLevels::of`].
+    pub(crate) fn of<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        doc_projection: &Value,
+        groups: &StringMap<GroupPrincipalPolicyRef>,
+    ) -> Result<Self, SyncError> {
+        Self::on_paths(doc_projection, &mut |path| {
+            StaleLevels::of(storage, path, groups)
+        })
     }
-    None
+
+    /// [`Self::of`] with `groups` that were just compared with what this device has
+    /// verified.
+    pub(crate) fn compared_with(
+        doc_projection: &Value,
+        groups: &StringMap<GroupPrincipalPolicyRef>,
+    ) -> Result<Self, SyncError> {
+        Self::on_paths(doc_projection, &mut |path| {
+            StaleLevels::compared_with(path, groups)
+        })
+    }
+
+    fn on_paths(
+        doc_projection: &Value,
+        levels_of: &mut dyn FnMut(&Value) -> Result<StaleLevels, SyncError>,
+    ) -> Result<Self, SyncError> {
+        let mut all = Self::default();
+        for path in linked_paths(doc_projection) {
+            let stale = levels_of(path)?;
+            let Some(outdated) = stale.container_ids.into_iter().next() else {
+                continue;
+            };
+            let folder = path_states(path).last().and_then(container_id);
+            let folder = folder.unwrap_or(&outdated).to_owned();
+            if !all.linked.contains(&folder) {
+                all.linked.push(folder);
+            }
+            all.first_outdated.get_or_insert(outdated);
+            all.newer_group_keys.extend(stale.newer_group_keys);
+        }
+        Ok(all)
+    }
 }
 
-pub(crate) fn collect_stale_levels_for_document(
-    doc_projection: &Value,
-    explicit_container_ids: Option<&[String]>,
-) -> Vec<String> {
-    let mut ordered = Vec::new();
-    let mut seen = BTreeSet::new();
-    if let Some(paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for auth_path in paths {
-            for cid in collect_stale_kek_level_ids(auth_path) {
-                if seen.insert(cid.clone()) {
-                    ordered.push(cid);
-                }
-            }
-        }
-    }
-    if let Some(ids) = explicit_container_ids {
-        for id in ids {
-            if !id.is_empty() && seen.insert(id.clone()) {
-                ordered.push(id.clone());
-            }
-        }
-    }
-    ordered
+/// The paths that a document's keys are wrapped for.
+pub(crate) fn linked_paths(doc_projection: &Value) -> impl Iterator<Item = &Value> {
+    let paths = ["authorizingContainerPaths", "linkedContainerPublicPaths"].into_iter();
+    let paths = paths.filter_map(|field| doc_projection.get(field)?.as_array());
+    paths.flatten()
 }

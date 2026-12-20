@@ -1,13 +1,14 @@
 //! Container writer-projection verification and depth-ordered KEK rekey
 //! planning for [`super::personal_org_rotation`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
+use super::granted_folders::query_folders_to_rewrite;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_remat::{
@@ -26,8 +27,7 @@ use crate::sync::mutations::{
     ContainerMutationContext, ContainerMutationPlanHead, ContainerRotationPlanInput,
     build_container_rekey_plan, outdated_folder_above, rebase_on_deepest_ancestor,
 };
-use crate::sync::projections::query_container_writer_projections;
-use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
+use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 pub(super) struct RekeyPlanState {
@@ -38,11 +38,14 @@ pub(super) struct RekeyPlanState {
     pub(super) requests: Vec<Value>,
 }
 
+/// Reads the folders `ids` and verifies them, except one of `may_be_deleted` that the
+/// server says was deleted. See [`query_folders_to_rewrite`].
 pub(super) fn fetch_verified_projections<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
+    may_be_deleted: &BTreeSet<String>,
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<BTreeMap<String, Value>, SyncError>
 where
@@ -50,33 +53,17 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if ids.is_empty() {
-        return Ok(BTreeMap::new());
+    let served = query_folders_to_rewrite(
+        storage,
+        client.as_sync_client_mut(),
+        held,
+        ids,
+        may_be_deleted,
+    )?;
+    for (_, projection) in &served {
+        ctx.accept(storage, projection)?;
     }
-    let batch = query_container_writer_projections(client.as_sync_client_mut(), ids, false, held)?;
-    let mut out = BTreeMap::new();
-    for item in batch.results {
-        match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id,
-                projection,
-                ..
-            } => {
-                ctx.accept(storage, &projection)?;
-                let _ = out.insert(container_id, projection);
-            }
-            DecodedContainerProjectionItem::Failure { failure, .. } => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
-            }
-        }
-    }
-    Ok(out)
+    Ok(served.into_iter().collect())
 }
 
 pub(super) fn plan_rekeys_for_ids<S, R, C>(

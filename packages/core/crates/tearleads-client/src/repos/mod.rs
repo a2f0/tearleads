@@ -55,8 +55,10 @@ pub mod incidents;
 mod intent_create_ops;
 /// CAS settlement, error/hold updates, move abandonment, and blocked-create discard for `local_intents`.
 pub mod intent_ops;
-/// Local outbox intents and local sync notices repositories.
+/// Local outbox intents repository, with the local sync notices.
 pub mod intents;
+/// Local sync notices, and the folders that a key change left out.
+pub mod local_sync_notices;
 /// Immutable organization founders and terminal principal grant retirements.
 pub mod org_anchors;
 mod org_data_usage;

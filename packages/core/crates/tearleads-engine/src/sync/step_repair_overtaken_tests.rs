@@ -21,7 +21,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::{
-    AFTER, BEFORE, Repaired, Team, cites_an_older_group, policy_answer, repair_while,
+    AFTER, BEFORE, Repaired, Team, cites_an_older_group, policy_answer, repair_document_while,
 };
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 
@@ -50,6 +50,7 @@ fn repair(
     team.lane.register_user_target(carol.target.clone());
     let folder = team.folder_shared_with(BEFORE, "ctr-team");
     let above = folder.needs_key;
+    let document = team.document_in(&above);
     let rng = &mut SplitMixRng(9);
     let mut states = vec![folder_in(rng, &folder.current, "ctr-below", &team.alice)];
     for access_level in ["read", "write"] {
@@ -117,7 +118,8 @@ fn repair(
         needs_a_key_below(body)
     };
     let storage = &mut team.here.storage;
-    let done = repair_while(&mut team.lane, storage, &above, reads, writes, meanwhile);
+    let lane = &mut team.lane;
+    let done = repair_document_while(lane, storage, document, &above, reads, writes, meanwhile);
     (asked.get(), done)
 }
 

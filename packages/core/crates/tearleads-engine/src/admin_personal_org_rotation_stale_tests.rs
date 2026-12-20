@@ -6,6 +6,7 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
     advance_principal_policy_checkpoint,
 };
+use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -16,16 +17,30 @@ use crate::admin_personal_org_rotation_fixtures::{
     ADMIN_GRP, ALICE, NOW_ISO, NOW_MS, ORG_ID, StatefulPersonalOrgHttp,
 };
 use crate::admin_personal_org_rotation_tests::{
-    admin_client, build_user_keys_map, remove_device, run_flush, setup_with_admin_grants,
+    DeviceActorMaterial, admin_client, build_user_keys_map, remove_device, run_flush,
+    setup_with_admin_grants,
 };
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{SyncError, hex_lower};
+use crate::sync_container_query_helpers::share_container_to;
 use crate::sync_container_stale_projection_helpers::assert_refused;
-use crate::sync_container_test_helpers::{UserActor, make_root_plan};
+use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
 use crate::test_support::{FixedClock, TestRng};
 
 const CONTAINER_ID: &str = "55555555-5555-4555-8555-555555555555";
+
+/// Alice, whose device `mat` makes containers that she holds a grant to.
+fn container_owner(rng: &mut TestRng, mat: &mut DeviceActorMaterial) -> UserActor {
+    let mut alice = UserActor::new(rng, ORG_ID, ALICE, &mat.signer_device_id);
+    let author = &mut alice.author;
+    author.signer_public_key.clone_from(&mat.signing_public_key);
+    author.signer_secret_key.clone_from(&mat.signing_secret_key);
+    let key = (alice.target.key_fingerprint.clone(), alice.kem_sk.clone());
+    let _ = mat.user_keys.insert(key.0, key.1);
+    alice
+}
 
 #[test]
 fn a_rotation_gives_no_key_to_a_container_older_than_the_one_verified() {
@@ -39,19 +54,7 @@ fn a_rotation_gives_no_key_to_a_container_older_than_the_one_verified() {
             setup_with_admin_grants(&mut rng, &[grant]);
         let mut mat = build_user_keys_map(&mut db);
 
-        // Alice's device made the container, and she holds a grant to it.
-        let mut alice = UserActor::new(&mut rng, ORG_ID, ALICE, &mat.signer_device_id);
-        alice
-            .author
-            .signer_public_key
-            .clone_from(&mat.signing_public_key);
-        alice
-            .author
-            .signer_secret_key
-            .clone_from(&mat.signing_secret_key);
-        let _ = mat
-            .user_keys
-            .insert(alice.target.key_fingerprint.clone(), alice.kem_sk.clone());
+        let alice = container_owner(&mut rng, &mut mat);
         http.container = make_root_plan(&mut rng, ORG_ID, CONTAINER_ID, &alice).writer_projection;
         if let Some(epoch) = newest_verified {
             let _ = advance_access_manifest_checkpoint(
@@ -194,4 +197,64 @@ fn a_rotation_does_not_start_from_an_older_group_than_the_one_verified() {
             );
         }
     }
+}
+
+/// The first state of Admins, as a container names it that was shared with them.
+fn first_admins(http: &StatefulPersonalOrgHttp) -> GroupPrincipalPolicyRef {
+    let state = &http.admins_entries[0].0;
+    let text = |field: &str| state[field].as_str().unwrap().to_owned();
+    GroupPrincipalPolicyRef {
+        principal_id: ADMIN_GRP.to_owned(),
+        version: 1,
+        key_epoch: 1,
+        state_hash: text("stateHash"),
+        key_fingerprint: text("keyFingerprint"),
+        encapsulation_public_key_b64: text("encapsulationPublicKey"),
+        member_user_ids: vec![ALICE.to_owned()],
+        historical_heads: Vec::new(),
+    }
+}
+
+/// Alice removes a device after she deleted a container. The server has the container
+/// again when she removes another.
+#[test]
+fn a_rotation_leaves_out_a_deleted_container_and_reports_one_that_is_back() {
+    let mut rng = TestRng(61);
+    let grant = PrincipalGrantEntry {
+        container_id: CONTAINER_ID.to_owned(),
+        access_level: "admin".to_owned(),
+    };
+    let (root, _dir1, mut db, _dir3, mut db3, mut http) =
+        setup_with_admin_grants(&mut rng, &[grant]);
+    let mut mat = build_user_keys_map(&mut db);
+    let alice = container_owner(&mut rng, &mut mat);
+    let made = make_root_plan(&mut rng, ORG_ID, CONTAINER_ID, &alice).writer_projection;
+    let admins = ContainerShareRecipient::Group {
+        policy: &first_admins(&http),
+        access_level: "admin",
+    };
+    let (shared, _) = share_container_to(&mut SplitMixRng(9), &made, &alice, &admins, NOW_ISO);
+
+    let mut held = HeldProjectionCitations::default();
+    let rotated = run_flush(&mut db, &mut http, &mut rng, &mut held, &mat.actor(&root));
+    assert_eq!(http.commit_count, 2, "{rotated:?}");
+    rotated.unwrap();
+    let admins = http.admins_entries.last().unwrap();
+    assert_eq!(admins.0["keyEpoch"], 2);
+    assert_eq!(admins.2[0]["containerId"], CONTAINER_ID);
+    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 0);
+
+    http.container = shared;
+    let other = build_user_keys_map(&mut db3).device_id;
+    let _ = remove_device(&mut db, &mut http.chain, &mut rng, &root, &other);
+    let user_keys = mat.user_keys;
+    let mut mat = build_user_keys_map(&mut db);
+    for (fingerprint, key) in user_keys.into_sorted_vec() {
+        let _ = mat.user_keys.insert(fingerprint, key);
+    }
+    // The server here does not say which containers it rewrote, so the engine stops
+    // once it has committed the first group.
+    let rotated = run_flush(&mut db, &mut http, &mut rng, &mut held, &mat.actor(&root));
+    assert_eq!(http.commit_count, 3, "{rotated:?}");
+    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 1);
 }

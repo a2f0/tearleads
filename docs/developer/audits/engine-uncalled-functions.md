@@ -34,7 +34,6 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Holding back a removal the server cannot prove | `hold_container_document_tombstones`, `refute_container_document_tombstone_holds`, `list_hidden_tombstone_holds_for_documents`, `delete_tombstone_holds_by_pairs`, `prune_orphaned_holds_and_list_live` | Entry 1, B12 |
 | Remembering that a listed document must be read | `request_document_listing_revalidations`, `list_owed_document_listing_revalidations`, `settle_document_listing_revalidation`, `forget_unheld_document_listing_revalidations` | Entry 4. **In use** since #4129, keep them |
 | Remembering that a folder's name must be read | `request_container_metadata_revalidation`, `list_container_metadata_revalidations`, `settle_container_metadata_revalidation` | Entry 4. **In use** since #4129, keep them |
-| Refusing a folder whose grant was dropped | `is_principal_grant_retired` | Entry 3, Team A |
 | Leaving rejected updates out of attribution | `list_final_void_update_ids` | Entry 11, B13 |
 | Deleting attachment bytes nothing names | `queue_orphan_blob_reclaims`, `list_orphan_blob_reclaims`, `acknowledge_orphan_blob_reclaim`, `is_blob_storage_key_referenced` | Entry 12, B14 |
 | Checking a leave request | `verify_organization_leave_request` | Entry 16, B18 |
@@ -225,6 +224,9 @@ app has its own in `engineDocumentIndexes.ts`.
 ([`realtime.rs:83`](../../../packages/core/crates/tearleads-engine/src/sync/realtime.rs))
 only let tests look at the states. The states themselves are used. The loss
 around them, no catch-up while the connection is down, is entry 5.
+
+**Dropped grants.** `is_principal_grant_retired`. The engine compares the keys of
+a folder and its groups instead, see entry 3.
 
 **Void verdicts.** `is_import_judge_stage`. The other one is entry 11.
 

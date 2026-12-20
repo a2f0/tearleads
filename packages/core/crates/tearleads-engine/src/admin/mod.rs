@@ -2,6 +2,7 @@
 //! over `tearleads-client` I/O ports (`StoragePort`, `HttpPort`, `ClockPort`,
 //! `RngPort`) and `tearleads-core` keying/PQC primitives.
 
+pub mod granted_folders;
 /// Authoring of one group change as the complete set of policies it commits.
 pub mod group_commit;
 mod group_commit_containers;

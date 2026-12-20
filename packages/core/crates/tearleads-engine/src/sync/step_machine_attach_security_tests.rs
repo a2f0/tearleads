@@ -38,8 +38,7 @@ use crate::test_support::{
 };
 
 use super::attachments::{
-    MultipartStageStatusWire, VerifiedDocumentBindVersion, build_signed_bind_envelope,
-    prepare_blob_encryption, rejected_binding_key,
+    build_signed_bind_envelope, prepare_blob_encryption, rejected_binding_key,
 };
 use super::crypto_blobs::md5_base64;
 use super::crypto_kek::compute_container_kek_material_id;
@@ -55,8 +54,8 @@ use super::step_attach_bind::{
 };
 use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::{HydrateDownloadLimits, MAX_HYDRATE_BLOB_BYTES};
-use super::step_attach_stage::ActiveAttachmentUpload;
 use super::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
+use super::step_left_out_folder_attach_tests::upload_in_progress;
 
 pub(super) const SEC_ENV: StepHttpEnv<'static> = StepHttpEnv {
     api_origin: "https://api.example",
@@ -123,7 +122,18 @@ pub(super) fn seed_loro_doc(
     doc_id: &str,
     attachments: &[DocumentAttachment],
 ) {
-    seed_document_stub(db, "note", local_id, doc_id);
+    seed_settled_doc(db, "note", local_id, doc_id, attachments);
+}
+
+/// A note with `attachments` that the server has seen.
+pub(super) fn seed_settled_doc(
+    db: &mut NativeSqliteConnection,
+    app_kind: &str,
+    local_id: &str,
+    doc_id: &str,
+    attachments: &[DocumentAttachment],
+) {
+    seed_document_stub(db, app_kind, local_id, doc_id);
     let doc = create_document_with_peer_id(77).unwrap();
     initialize_document_kind(&doc, "note").unwrap();
     add_document_attachments(&doc, attachments).unwrap();
@@ -132,7 +142,7 @@ pub(super) fn seed_loro_doc(
         db,
         &[DocumentHistoryUpdate {
             id: format!("settled:{local_id}:1"),
-            app_kind: "note".to_owned(),
+            app_kind: app_kind.to_owned(),
             local_id: local_id.to_owned(),
             update_data: encode_base64(&bytes),
             created_at: "2026-04-07T00:00:00.000Z".to_owned(),
@@ -209,37 +219,8 @@ fn step_attach_bind_rejects_grant_etag_ack_and_forged_adoption() {
         &content_key,
         &plan,
     );
-    let mut active = ActiveAttachmentUpload {
-        pending,
-        expected_binding_id: None,
-        raw_plain: Zeroizing::new(payload.to_vec()),
-        plaintext_sha256: plan.plaintext_sha256.clone(),
-        content_key: Zeroizing::new(content_key),
-        stage: Some(MultipartStageStatusWire {
-            stage_id: "stg-1".to_owned(),
-            upload_id: "upl-1".to_owned(),
-            organization_id: "org-1".to_owned(),
-            byte_length: plan.encrypted_byte_length,
-            sha256: plan.encrypted_sha256.clone(),
-            completed: false,
-            expires_at: "2026-04-08T00:00:00.000Z".to_owned(),
-            uploaded_parts: Vec::new(),
-            initial_part_grants: Vec::new(),
-        }),
-        plan,
-        initial_ver: VerifiedDocumentBindVersion {
-            document_version_vector: String::new(),
-            processed_through_update_id: None,
-        },
-        prepared_first_parts: Vec::new(),
-        last_encrypted_chunk: None,
-        uploaded_by_num: Vec::new(),
-        next_part_idx: 0,
-        binding_id: Some(bind_id.to_owned()),
-        access,
-        staged_org_id: "org-1".to_owned(),
-        access_refreshes: 0,
-    };
+    let mut active = upload_in_progress(pending, payload, plan, access);
+    active.binding_id = Some(bind_id.to_owned());
 
     let mut deps = sec_deps(&mut exec, &mut db, Some(&mut blobs), &mut rng, &mut held);
 

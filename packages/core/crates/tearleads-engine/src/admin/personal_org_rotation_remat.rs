@@ -1,7 +1,7 @@
 //! Container KEK rematerialization, journaled compound policy submission, and
 //! ack persistence for [`super::personal_org_rotation`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -9,6 +9,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
+use super::granted_folders::report_returned_folders;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_rekey::{
@@ -237,8 +238,19 @@ where
         now_iso,
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
+    let granted = ids.iter().cloned().collect();
+    let served = fetch_verified_projections(storage, client, held, &ids, &granted, &ctx)?;
+    report_returned_folders(
+        storage,
+        served.values(),
+        group_policies,
+        &[group_id],
+        client.as_sync_client().api_origin(),
+        now_iso,
+    );
+    let ids: Vec<String> = served.keys().cloned().collect();
     let mut plan_state = RekeyPlanState {
-        projections_by_id: fetch_verified_projections(storage, client, held, &ids, &ctx)?,
+        projections_by_id: served,
         authored_paths: Vec::new(),
         temp_keks: StringMap::new(),
         heads: Vec::new(),
@@ -351,7 +363,9 @@ where
                 {
                     return Err(error);
                 }
-                let fetched = fetch_verified_projections(storage, client, held, &missing, ctx)?;
+                let none = BTreeSet::new();
+                let fetched =
+                    fetch_verified_projections(storage, client, held, &missing, &none, ctx)?;
                 plan_state.projections_by_id.extend(fetched);
                 plan_rekeys_for_ids(storage, crypto, rng, ctx, &missing, plan_state)?;
                 round += 1;

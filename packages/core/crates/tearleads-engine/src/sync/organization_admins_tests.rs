@@ -53,7 +53,7 @@ use super::organization_admins_folder_fixtures::keys_in;
 use super::principal_sync::PrincipalPolicySignerKey;
 use super::projections_wire::HeldProjectionCitations;
 use super::step_recipient_refresh_fixtures::{
-    CLOCK, Folder, Repaired, cited_version, cites_an_older_group, repair,
+    CLOCK, Folder, Repaired, cited_version, cites_an_older_group, repair_document_while,
 };
 use super::step_repair_stale_tests::lane_of;
 use super::{SyncError, hex_lower};
@@ -216,10 +216,12 @@ impl Install {
         let server = RefCell::new(&mut self.server);
         let before = self.folder.needs_key["path"].as_array().unwrap();
         let before = before.last().unwrap()["state"].clone();
-        repair(
+        let folder = &self.folder.needs_key;
+        repair_document_while(
             &mut self.lane,
             &mut self.db,
-            &self.folder.needs_key,
+            self.folder.document_in(&self.alice, folder),
+            folder,
             |request| {
                 (request.method == HttpMethod::Get)
                     .then(|| server.borrow_mut().send(request).unwrap())
@@ -232,6 +234,7 @@ impl Install {
                     cites_an_older_group(&forged)
                 }
             },
+            |_, _| (),
         )
     }
 

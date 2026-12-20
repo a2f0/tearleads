@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{WebSocketFrame, WebSocketState};
+use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
 use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::auth::logout_session;
@@ -20,6 +21,11 @@ use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::{DriverEvent, IntentReplayWaitState, RootListingRefreshEvent};
+
+/// Both ways to log out call this. Neither fails because of it.
+pub(crate) fn forget_names_on_logout<H: EngineHostCallbacks>(host: &H) {
+    let _ = forget_kept_folder_names(&mut HostStoragePort::new(host));
+}
 
 impl WasmSyncRuntime {
     pub(crate) fn on_ws_open<H: EngineHostCallbacks>(
@@ -338,6 +344,7 @@ impl WasmSyncRuntime {
                 });
             }
         }
+        forget_names_on_logout(host);
         self.clear_ephemeral_state();
         self.engine.enter_logged_out();
         (effects, self.cancelled_workflow_results.first().cloned())

@@ -10,10 +10,8 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
 use super::mutations::ContainerRotationPlan;
-use super::mutations::ancestor_repair::{first_stale_kek_level_id, is_fetch_inaccessible_error};
-use super::mutations::stale_document_folders::{
-    collect_stale_levels_for_document, first_stale_document_container,
-};
+use super::mutations::ancestor_repair::is_fetch_inaccessible_error;
+use super::mutations::stale_levels::StaleLevels;
 use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
@@ -39,6 +37,18 @@ pub(super) struct RekeyContext {
 }
 
 pub(super) enum RepairPhase {
+    FindTargets {
+        refetched: bool,
+    },
+    RefetchDocument {
+        known: tearleads_core::canonical::StringMap<u64>,
+        sub: Box<FetchVerifiedProjectionStep>,
+    },
+    /// This device has verified a newer state of a group than the executor holds.
+    RefreshGroups {
+        refresh: RecipientRefreshStep,
+        then: Box<RepairPhase>,
+    },
     NextTarget,
     FetchTargetContainer {
         container_id: String,
@@ -86,10 +96,10 @@ pub(super) enum RepairPhase {
 /// Resumable step sub-machine repairing stale container KEK paths named by a
 /// document projection and returning the refreshed verified document projection.
 pub(super) struct RepairDocumentAncestorsStep {
-    document_id: String,
-    initial_projection: Option<Value>,
-    was_stale: bool,
-    targets: VecDeque<String>,
+    pub(super) document_id: String,
+    pub(super) initial_projection: Option<Value>,
+    pub(super) was_stale: bool,
+    pub(super) targets: VecDeque<String>,
     visited_targets: BTreeSet<String>,
     repaired_containers: Vec<String>,
     /// Policies read again because the server refused a request over them.
@@ -112,20 +122,16 @@ impl fmt::Debug for RepairDocumentAncestorsStep {
 impl RepairDocumentAncestorsStep {
     #[must_use]
     pub(super) fn new(document_id: String, doc_projection: Value) -> Self {
-        let was_stale = first_stale_document_container(&doc_projection).is_some();
-        let targets = collect_stale_levels_for_document(&doc_projection, None)
-            .into_iter()
-            .collect();
         Self {
             document_id,
             initial_projection: Some(doc_projection),
-            was_stale,
-            targets,
+            was_stale: false,
+            targets: VecDeque::new(),
             visited_targets: BTreeSet::new(),
             repaired_containers: Vec::new(),
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
-            phase: RepairPhase::NextTarget,
+            phase: RepairPhase::FindTargets { refetched: false },
         }
     }
 
@@ -156,6 +162,21 @@ impl RepairDocumentAncestorsStep {
     ) -> Result<SyncStepProgress<Value>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, RepairPhase::NextTarget) {
+                RepairPhase::FindTargets { refetched } => self.find_targets(deps, refetched)?,
+                RepairPhase::RefetchDocument { known, sub } => {
+                    if let Some(req) =
+                        self.step_refetch_document(deps, known, sub, incoming.take(), warmed_users)?
+                    {
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
+                }
+                RepairPhase::RefreshGroups { refresh, then } => {
+                    if let Some(req) =
+                        self.step_refresh_groups(deps, refresh, then, incoming.take())?
+                    {
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
+                }
                 RepairPhase::NextTarget => {
                     if let Some(done) = self.enter_next_target()? {
                         return Ok(done);
@@ -235,6 +256,7 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(refreshed) => {
+                self.rollback.settle();
                 target.projection = refreshed;
                 self.phase = RepairPhase::InspectTarget(target);
                 Ok(None)
@@ -279,14 +301,13 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(proj)) => {
-                if first_stale_kek_level_id(&proj).is_some() {
-                    self.phase = RepairPhase::InspectTarget(Box::new(TargetRepairState {
-                        container_id,
-                        projection: proj,
-                        repaired_set: BTreeSet::new(),
-                        iterations: 0,
-                    }));
-                }
+                self.rollback.settle();
+                self.phase = RepairPhase::InspectTarget(Box::new(TargetRepairState {
+                    container_id,
+                    projection: proj,
+                    repaired_set: BTreeSet::new(),
+                    iterations: 0,
+                }));
                 Ok(None)
             }
             Err(err) if is_fetch_inaccessible_error(&err) => {
@@ -333,10 +354,17 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut target: Box<TargetRepairState>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let Some(stale_level_id) = first_stale_kek_level_id(&target.projection) else {
+        let groups = deps.exec.group_policies();
+        let stale = match StaleLevels::of(deps.storage, &target.projection, groups) {
+            Ok(stale) => stale,
+            Err(err) => {
+                self.read_groups_again(deps, err, RepairPhase::InspectTarget(target))?;
+                return Ok(None);
+            }
+        };
+        let Some(stale_level_id) = stale.container_ids.into_iter().next() else {
             return Ok(None);
         };
-        self.rollback.settle();
         if target.iterations >= MAX_CONTAINER_PATH_LENGTH {
             return Err(SyncError::Protocol(format!(
                 "ancestor KEK repair exceeded MAX_CONTAINER_PATH_LENGTH ({MAX_CONTAINER_PATH_LENGTH})"

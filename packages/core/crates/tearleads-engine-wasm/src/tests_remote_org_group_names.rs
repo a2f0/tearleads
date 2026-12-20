@@ -5,12 +5,17 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
 use tearleads_engine::admin::policy_snapshot::{group_policy_ref, load_cached_group_policy};
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::mutations::GroupPrincipalPolicyRef;
+use tearleads_engine::sync::mutations::{
+    CallerUnwrapKeys, ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
+    build_container_rekey_plan, build_container_share_plan,
+};
 
 use super::*;
+use crate::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::tests_child_projection_fixtures::{
     ROOT_CONTAINER_KEK, Reader, build_shared_container_fixture,
 };
@@ -28,6 +33,63 @@ pub(super) fn cached_group(host: &NativeCallbackHost, group_id: &str) -> GroupPr
         .unwrap();
     let policy = load_cached_group_policy(&mut storage, group_id, &held.state_hash);
     group_policy_ref(&policy.unwrap())
+}
+
+impl Groups {
+    /// Alice's container, shared with `group`.
+    pub(super) fn shared_with(&self, group: &GroupPrincipalPolicyRef, actor: &LiveActor) -> Value {
+        let projection = create(&[&self.container])["metadataProjection"].clone();
+        let recipient = ContainerShareRecipient::Group {
+            policy: group,
+            access_level: "write",
+        };
+        let plan = build_container_share_plan(
+            &PureRustBulkCrypto,
+            &mut HostRng::new(&self.host),
+            &projection,
+            &recipient,
+            &actor.author,
+            &keys_of(actor),
+            &StringMap::new(),
+            &RecipientCheckpoints::load(&mut HostStoragePort::new(&self.host)).unwrap(),
+            &StringMap::new(),
+            NOW_ISO,
+        )
+        .unwrap();
+        speculative_share_projection(&projection, &plan.head).unwrap()
+    }
+
+    /// The container of `projection` with a new key, given to `group` as it is now.
+    pub(super) fn rekeyed(
+        &self,
+        projection: &Value,
+        group: GroupPrincipalPolicyRef,
+        actor: &LiveActor,
+    ) -> Value {
+        let input = ContainerRotationPlanInput {
+            projection,
+            keyring_entries_override: None,
+            author: &actor.author,
+            caller_keys: &keys_of(actor),
+            user_targets: &StringMap::from([(USER_ID.to_owned(), actor.target.clone())]),
+            group_policies: &StringMap::from([(GROUP_ID.to_owned(), group)]),
+            checkpoints: &RecipientCheckpoints::load(&mut HostStoragePort::new(&self.host))
+                .unwrap(),
+            known_keks: &StringMap::new(),
+            signed_at: NOW_ISO,
+        };
+        build_container_rekey_plan(&PureRustBulkCrypto, &mut HostRng::new(&self.host), &input)
+            .unwrap()
+            .writer_projection
+    }
+}
+
+pub(super) fn keys_of(actor: &LiveActor) -> CallerUnwrapKeys {
+    let key = (actor.target.key_fingerprint.clone(), actor.kem_sk.clone());
+    CallerUnwrapKeys {
+        user_secret_keys_by_fingerprint: StringMap::from([key]),
+        group_secret_keys_by_epoch_id: StringMap::new(),
+    }
 }
 
 /// The first state of the metadata container, as registration signs it, shared

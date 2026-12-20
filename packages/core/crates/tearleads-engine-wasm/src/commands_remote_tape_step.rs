@@ -230,6 +230,20 @@ impl WasmSyncRuntime {
             executor_scratch,
             held_scratch,
         );
+        let is_undone = matches!(
+            step_result,
+            RemoteStepOutcome::Finished { ok: false, .. } | RemoteStepOutcome::Diverged { .. }
+        );
+        let wrote = || {
+            completed
+                .iter()
+                .any(RecordedHttpStep::server_may_have_committed)
+        };
+        if let Some(exec) = self.executor.as_mut().filter(|_| is_undone && wrote()) {
+            // The server has newer folders than before. This device verified them and forgot
+            // them again, so an older copy would pass for the newest.
+            exec.clear_prefetched_doc_caches();
+        }
         step_result
     }
 
@@ -246,6 +260,9 @@ impl WasmSyncRuntime {
             input.spec,
             RemoteTapeSpec::AuthWorkflow(s) if matches!(**s, crate::commands_remote_auth_parse::AuthWorkflowSpec::Logout)
         );
+        if is_logout && matches!(step_result, RemoteStepOutcome::Finished { .. }) {
+            crate::sync_runtime_events::forget_names_on_logout(host);
+        }
         match step_result {
             RemoteStepOutcome::Finished {
                 ok: true, payload, ..

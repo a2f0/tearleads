@@ -10,6 +10,7 @@ use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
     save_current_principal_policy_bundle,
 };
+use tearleads_engine::admin::granted_folders::record_folders_without_new_key;
 
 struct CommittedGroupPolicyFields<'a> {
     pid: &'a str,
@@ -216,5 +217,7 @@ pub(crate) fn persist_committed_group_policy_bundles<S: StoragePort + ?Sized>(
             ));
         }
     }
+    // The commit stands, whether or not its notice can be stored.
+    let _ = record_folders_without_new_key(storage, organization_id, request, now_iso);
     stored
 }
