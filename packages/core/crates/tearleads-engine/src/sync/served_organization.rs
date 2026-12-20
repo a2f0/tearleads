@@ -227,9 +227,9 @@ fn hold_container<S: StoragePort + ?Sized>(
 /// A checkpoint's time moves with every epoch, so it only shows the latest moment
 /// at which the checkpoint can have been made:
 /// - A row made after it is a later listing, and false.
-/// - Otherwise the row came first, if the checkpoint is still at its first epoch and
-///   the folder was not removed in between. Else nothing here tells, and this
-///   refuses both.
+/// - A row made before it came first, if the checkpoint is still at its first epoch
+///   and the folder was not removed in between.
+/// - Else nothing here tells, and this refuses both.
 ///
 /// # Errors
 /// Returns [`SyncError::Keying`] if nothing tells, or [`SyncError`] if storage fails.
@@ -249,7 +249,10 @@ fn organization_of_folder<S: StoragePort + ?Sized>(
     if iso_timestamp_is_strictly_newer(&row.listed_at, &first.updated_at) {
         return Ok((pinned, listed));
     }
-    if first.epoch > 1 || get_container_tombstone(storage, id)?.is_some() {
+    let row_came_first = first.epoch == 1
+        && iso_timestamp_is_strictly_newer(&first.updated_at, &row.listed_at)
+        && get_container_tombstone(storage, id)?.is_none();
+    if !row_came_first {
         return Err(refusal(UNDECIDED));
     }
     Ok((listed.clone(), listed))

@@ -137,7 +137,7 @@ fn groups_without_author(
         for grant in list(state, "directGrants") {
             let field = |name| grant.get(name).and_then(Value::as_str);
             if field("subjectType") == Some("group")
-                && field("accessLevel") != Some("read")
+                && matches!(field("accessLevel"), Some("write" | "admin"))
                 && let Some(held) = field("subjectId").and_then(|id| exec.group_policies().get(id))
                 && !held.member_user_ids.contains(author)
                 && !outdated

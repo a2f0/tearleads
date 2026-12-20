@@ -406,9 +406,8 @@ fn a_true_folder_is_listed_again_after_a_false_listing_was_removed() {
     upsert_container(&mut db, &true_row).unwrap();
 }
 
-/// The server removed the folder before its false listing, or the true folder went on
-/// before this device knew better: then nothing tells which of the two came first, and
-/// neither is used. The incident is one of its own: no repair of the server ends this.
+/// The folder was removed before its false listing, the true one went on since, or both
+/// came at once: nothing tells which was first. No repair of the server ends this.
 #[test]
 fn a_folder_that_nothing_tells_the_organization_of_is_refused() {
     let (mut db, _dir) = device();
@@ -419,7 +418,17 @@ fn a_folder_that_nothing_tells_the_organization_of_is_refused() {
         pin(db, "container", FOLDER, HOME, AFTER);
     }
     pin_next_epoch(&mut db, "container", FOLDER);
-    for db in [&mut db, &mut removed] {
+    let (mut at_once, _at_once_dir) = device();
+    seed_container(&mut at_once, FOLDER, FOREIGN, None, true);
+    let row = get_container(&mut at_once, FOLDER).unwrap().unwrap();
+    pin(
+        &mut at_once,
+        "container",
+        FOLDER,
+        HOME,
+        &row.local_created_at,
+    );
+    for db in [&mut db, &mut removed, &mut at_once] {
         for organization_id in [FOREIGN, HOME] {
             assert!(refused(db, &folder_in(organization_id)));
         }
