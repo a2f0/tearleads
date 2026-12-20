@@ -42,7 +42,6 @@ interface GroupsViewProps {
   removeMember: (userId: string) => void | Promise<void>;
   selectedGroup: OrganizationGroupSummary | null;
   selectedGroupId: string | null;
-  selectedGroupIsAdminsGroup: boolean;
   selectGroup: (groupId: string | null) => void;
   setAddUserId: (userId: string) => void;
   setGroupNameDraft: (groupName: string) => void;
@@ -77,7 +76,6 @@ export function GroupsView({
   removeMember,
   selectedGroup,
   selectedGroupId,
-  selectedGroupIsAdminsGroup,
   selectGroup,
   setAddUserId,
   setGroupNameDraft,
@@ -147,7 +145,6 @@ export function GroupsView({
           profileDisplayNamesByUserId={profileDisplayNamesByUserId}
           removeMember={removeMember}
           selectedGroup={selectedGroup}
-          selectedGroupIsAdminsGroup={selectedGroupIsAdminsGroup}
           setAddUserId={setAddUserId}
           userId={userId}
         />

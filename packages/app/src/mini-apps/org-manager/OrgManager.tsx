@@ -202,7 +202,6 @@ function OrgManagerGroupsContent({ model }: { model: OrgManagerModel }) {
       removeMember={model.removeMember}
       selectedGroup={model.selectedGroup}
       selectedGroupId={model.selectedGroupId}
-      selectedGroupIsAdminsGroup={model.selectedGroupIsAdminsGroup}
       selectGroup={model.selectGroup}
       setAddUserId={model.setAddUserId}
       setGroupNameDraft={model.setGroupNameDraft}

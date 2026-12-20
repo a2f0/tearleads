@@ -87,7 +87,6 @@ export function GroupDetailSection({
   profileDisplayNamesByUserId = EMPTY_PROFILE_DISPLAY_NAMES,
   removeMember,
   selectedGroup,
-  selectedGroupIsAdminsGroup,
   setAddUserId,
   userId,
 }: {
@@ -111,7 +110,6 @@ export function GroupDetailSection({
   profileDisplayNamesByUserId?: ReadonlyMap<string, string> | undefined;
   removeMember: (userId: string) => void | Promise<void>;
   selectedGroup: OrganizationGroupSummary;
-  selectedGroupIsAdminsGroup: boolean;
   setAddUserId: (userId: string) => void;
   userId: string | null;
 }) {
@@ -158,7 +156,6 @@ export function GroupDetailSection({
               </MiniAppSectionHeading>
               <GroupMembers
                 canMutateGroup={canMutateSelectedGroup}
-                isAdminsGroup={selectedGroupIsAdminsGroup}
                 // Per group, so an open member menu never carries over to
                 // another group that holds the same user.
                 key={selectedGroup.groupId}

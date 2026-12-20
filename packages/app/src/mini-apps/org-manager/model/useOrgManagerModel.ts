@@ -475,7 +475,6 @@ export function useOrgManagerModel() {
     selectedGrantRef,
     selectedGroup,
     selectedGroupId,
-    selectedGroupIsAdminsGroup,
     selectedUserId,
     selectGrantRef,
     selectGroup,

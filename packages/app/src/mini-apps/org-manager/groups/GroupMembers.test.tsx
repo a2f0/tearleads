@@ -41,7 +41,6 @@ test("group members use roster display names before user ids", () => {
   const view = render(
     <GroupMembers
       canMutateGroup={false}
-      isAdminsGroup={false}
       members={[
         { role: "member", userId: namedUserId },
         { role: "admin", userId: unnamedUserId },
@@ -69,7 +68,6 @@ test("group members use roster display names before user ids", () => {
 
 const menuProps: ComponentProps<typeof GroupMembers> = {
   canMutateGroup: true,
-  isAdminsGroup: false,
   members: [
     { role: "admin", userId: "owner" },
     { role: "member", userId: "peer" },
@@ -96,27 +94,28 @@ function memberRow(userId: string): HTMLElement {
   return row;
 }
 
-test("only Admins keeps its last admin", () => {
-  const canRemove = (userId: string) => {
-    fireEvent.contextMenu(memberRow(userId));
+test("the founder can be removed from Members, and the last admin not from Admins", () => {
+  const canRemoveOwner = () => {
+    fireEvent.contextMenu(memberRow("owner"));
     const item = screen.getByRole("button", {
       name: ORG_MANAGER_LABELS.remove,
     });
     return !item.hasAttribute("disabled");
   };
-  const props = { ...menuProps, userId: "peer" };
-  const view = render(<GroupMembers {...props} isAdminsGroup />);
-  expect(canRemove("owner")).toBe(false);
-  // Members, where the founder is the only admin.
-  view.rerender(<GroupMembers {...props} />);
-  expect(canRemove("owner")).toBe(true);
-  // A second admin, and the last one may go after all.
-  const members = menuProps.members.map(({ userId }) => ({
+  // Members: everybody but the founder is a plain member.
+  const view = render(<GroupMembers {...menuProps} userId="peer" />);
+  expect(canRemoveOwner()).toBe(true);
+  // Admins: everybody is an admin.
+  const admins = menuProps.members.map((member) => ({
+    ...member,
     role: "admin" as const,
-    userId,
   }));
-  view.rerender(<GroupMembers {...props} isAdminsGroup members={members} />);
-  expect(canRemove("owner")).toBe(true);
+  view.rerender(<GroupMembers {...menuProps} members={admins} userId="peer" />);
+  expect(canRemoveOwner()).toBe(true);
+  view.rerender(
+    <GroupMembers {...menuProps} members={admins.slice(0, 1)} userId="peer" />,
+  );
+  expect(canRemoveOwner()).toBe(false);
 });
 
 test("a right-click anywhere on a member row opens its menu", () => {

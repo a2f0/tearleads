@@ -105,14 +105,14 @@ impl std::fmt::Debug for AddGroupMemberInput<'_> {
 /// Inputs for [`build_remove_group_member_policy`].
 #[derive(Debug, Clone)]
 pub struct RemoveGroupMemberInput<'a> {
+    /// The organization's Admins group, which has to keep an admin.
+    pub admin_group_id: &'a str,
     /// Existing group context.
     pub context: GroupPolicyUpdateContext<'a>,
     /// User ID being removed from the group.
     pub removed_user_id: &'a str,
     /// Remaining members' encryption targets (for mandatory ML-KEM key rotation).
     pub remaining_member_targets: &'a [MemberEncryptionTarget],
-    /// The organization's Admins group, which has to keep an admin.
-    pub admin_group_id: &'a str,
 }
 
 /// Builds and signs a version-1 initial group policy with a fresh ML-KEM-1024 keypair.
