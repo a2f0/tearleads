@@ -229,13 +229,19 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
             .as_deref()
             .map(DefaultSyncLaneExecutor::caller_keys),
     );
-    let merged_policies = merge_group_policies(
+    let mut merged_policies = merge_group_policies(
         &spec.group_policies,
         executor
             .as_deref()
             .map(DefaultSyncLaneExecutor::group_policies),
     );
-    open_missing_group_keys(storage, &spec.group_policies, &mut merged_keys);
+    let input_projs = input_projections_for_op(&spec.op);
+    let organization_id = &spec.author.loaded()?.organization_id;
+    for projection in &input_projs {
+        let stored =
+            open_missing_group_keys(storage, organization_id, projection, &mut merged_keys);
+        merged_policies = merge_group_policies(&merged_policies, Some(&stored));
+    }
     let mut merged_signers = merge_signer_public_keys(
         &spec.signer_public_keys,
         executor
@@ -243,11 +249,11 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
             .map(DefaultSyncLaneExecutor::signer_public_keys),
     );
     let mut warmed_chains = Vec::new();
-    let input_projs = input_projections_for_op(&spec.op);
     warm_missing_projection_device_signers(
         storage,
         client,
         &input_projs,
+        None,
         &mut merged_signers,
         &mut warmed_chains,
         now_iso,

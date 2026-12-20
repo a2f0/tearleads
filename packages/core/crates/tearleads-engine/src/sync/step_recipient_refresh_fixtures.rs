@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -31,13 +31,16 @@ use crate::test_support::{FixedClock, TestRng};
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_principals::build_external_authority_json;
-use super::executor_trust::fetch_and_verify_container_projection;
+use super::executor_trust::{NoopRng, fetch_and_verify_container_projection};
 use super::mutations::{
     ContainerShareRecipient, GroupPrincipalPolicyRef, rebase_container_writer_projection,
+    share_container,
 };
 use super::principal_sync::PrincipalPolicySignerKey;
 use super::projections_wire::HeldProjectionCitations;
 use super::step_http::run_step_machine_blocking;
+use super::step_projection::FetchVerifiedProjectionStep;
+use super::step_recipient_refresh::MutationPorts;
 use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_stale_tests::lane_of;
 use super::verified_read::run_verified_read;
@@ -48,19 +51,24 @@ pub(super) const BEFORE: usize = 0;
 pub(super) const AFTER: usize = 1;
 
 pub(super) fn team_of(org: &mut Organization) -> GroupPrincipalPolicyRef {
-    let hash = org.served_group(TEAM)["currentState"]["stateHash"].clone();
-    let summary = load_cached_group_policy(&mut org.storage, TEAM, hash.as_str().unwrap()).unwrap();
+    group_of(org, TEAM)
+}
+
+pub(super) fn group_of(org: &mut Organization, id: &str) -> GroupPrincipalPolicyRef {
+    let hash = org.served_group(id)["currentState"]["stateHash"].clone();
+    let summary = load_cached_group_policy(&mut org.storage, id, hash.as_str().unwrap()).unwrap();
     group_policy_ref(&summary)
 }
 
-/// The server's answer if `request` asks for a group.
+/// The server's answer if `request` asks for a group or the organization.
 pub(super) fn policy_answer(
-    groups: &StringMap<Value>,
+    policies: &StringMap<Value>,
     request: &HttpRequest,
 ) -> Option<HttpResponse> {
-    let (_, path) = request.url.split_once("/principals/group/")?;
-    let (id, _) = path.split_once("/policy")?;
-    Some(json_resp(200, groups.get(id).unwrap()))
+    let (_, path) = request.url.split_once("/principals/")?;
+    let (principal, _) = path.split_once("/policy")?;
+    let (_, id) = principal.split_once('/')?;
+    Some(json_resp(200, policies.get(id).unwrap()))
 }
 
 /// Alice's organization with a group that Bob was in. Another device of hers has
@@ -101,7 +109,11 @@ impl Team {
 
         let states = [team_of(&mut here), team_of(&mut elsewhere)];
         let served = [&mut here, &mut elsewhere].map(|org| {
-            StringMap::from([ADMINS, TEAM].map(|id| (id.to_owned(), org.served_group(id))))
+            StringMap::from([
+                (ORG.to_owned(), org.served("organization", ORG)),
+                (ADMINS.to_owned(), org.served_group(ADMINS)),
+                (TEAM.to_owned(), org.served_group(TEAM)),
+            ])
         });
         let directories = [&mut here, &mut elsewhere].map(|org| org.served("organization", ORG));
         let summary =
@@ -265,7 +277,7 @@ pub(super) fn repair(
     reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
     answer: impl FnMut(&Value) -> HttpResponse,
 ) -> Repaired {
-    repair_while(lane, storage, folder, reads, answer, |_| ())
+    repair_while(lane, storage, folder, reads, answer, |_, _| ())
 }
 
 /// [`repair`], with `meanwhile` running before each of its steps.
@@ -275,7 +287,7 @@ pub(super) fn repair_while(
     folder: &Value,
     reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
     mut answer: impl FnMut(&Value) -> HttpResponse,
-    mut meanwhile: impl FnMut(&mut NativeSqliteConnection),
+    mut meanwhile: impl FnMut(&mut NativeSqliteConnection, &mut DefaultSyncLaneExecutor),
 ) -> Repaired {
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
         if let Some(found) = reads(request) {
@@ -301,7 +313,7 @@ pub(super) fn repair_while(
         &mut HeldProjectionCitations::default(),
         SIGNED_AT,
         |deps, incoming| {
-            meanwhile(deps.storage);
+            meanwhile(deps.storage, deps.exec);
             step.step(deps, incoming, &mut warmed)
         },
     );
@@ -341,6 +353,65 @@ pub(super) fn remove(user_id: &str) -> GroupCommitChange {
 
 pub(super) fn stop(_: &Value) -> HttpResponse {
     json_resp(403, &json!({ "error": "kept what it was sent" }))
+}
+
+/// The lane reads `folders` in one request, the first as its target.
+pub(super) fn read_folders(
+    lane: &mut DefaultSyncLaneExecutor,
+    db: &mut NativeSqliteConnection,
+    http: &mut impl HttpPort,
+    folders: &[&Value],
+) -> Result<(), SyncError> {
+    let mut ids = folders
+        .iter()
+        .map(|it| it["containerId"].as_str().unwrap().to_owned());
+    let mut step = FetchVerifiedProjectionStep::container_batch(ids.next().unwrap(), ids.collect());
+    let mut warmed = BTreeSet::new();
+    run_step_machine_blocking(
+        lane,
+        db,
+        &mut authed_mock_client(http, &CLOCK),
+        &PureRustBulkCrypto,
+        &mut NoopRng,
+        &mut HeldProjectionCitations::default(),
+        SIGNED_AT,
+        |deps, incoming| step.step(deps, incoming, &mut warmed),
+    )
+    .map(drop)
+}
+
+/// The page holds `folder` and shares it with `recipient`.
+pub(super) fn share_from_the_page(
+    lane: &mut DefaultSyncLaneExecutor,
+    db: &mut NativeSqliteConnection,
+    http: &mut impl HttpPort,
+    folder: &Value,
+    recipient: &ContainerShareRecipient<'_>,
+) -> Result<(), SyncError> {
+    let mut ports = MutationPorts {
+        exec: lane,
+        storage: db,
+        client: &mut authed_mock_client(http, &CLOCK),
+        crypto: &PureRustBulkCrypto,
+        rng: &mut SplitMixRng(9),
+        held: &mut HeldProjectionCitations::default(),
+    };
+    ports.retry_with_current(SIGNED_AT, |ports| {
+        share_container(
+            ports.storage,
+            ports.client,
+            ports.crypto,
+            ports.rng,
+            ports.held,
+            folder["containerId"].as_str().unwrap(),
+            folder.clone(),
+            recipient,
+            None,
+            &ports.exec.mutation_context(SIGNED_AT),
+            &mut StringMap::new(),
+        )
+        .map(drop)
+    })
 }
 
 /// What became of a request for a new key or a share.

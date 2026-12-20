@@ -89,8 +89,8 @@ fn catalog_matches_generated_database_sqlite_json_without_drift() {
 #[test]
 fn every_table_ddl_is_unique_valid_and_covers_its_required_columns() {
     let tables = all_tables();
-    assert_eq!(tables.len(), 77);
-    assert_eq!(client_sdk_tables().len(), 69);
+    assert_eq!(tables.len(), 79);
+    assert_eq!(client_sdk_tables().len(), 71);
     assert_eq!(fts5_tables().len(), 6);
     assert_eq!(host_projection_tables().len(), 1);
 

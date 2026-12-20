@@ -18,6 +18,21 @@ use crate::sync::{
     SyncError, artifact_from_json, artifact_undefined, hex_lower, is_sha256_hex, verify_obligations,
 };
 
+/// How often a read started over, by what another operation did meanwhile. Each
+/// has its own bound, as only the second one may end in a refusal of the server.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Restarts {
+    pub(super) checkpoint_moved: u8,
+    pub(super) group_read: u8,
+}
+
+impl Restarts {
+    pub(super) const ZERO: Self = Self {
+        checkpoint_moved: 0,
+        group_read: 0,
+    };
+}
+
 pub(super) struct HistoryWalkState {
     pub(super) previous_entry: Option<Value>,
     pub(super) latest_authority: Option<Value>,

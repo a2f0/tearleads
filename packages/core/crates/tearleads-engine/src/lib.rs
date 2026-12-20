@@ -39,15 +39,23 @@ mod admin_grants_billing_tests;
 #[cfg(test)]
 mod admin_group_commit_fixtures;
 #[cfg(test)]
+mod admin_group_commit_founder_tests;
+#[cfg(test)]
+mod admin_group_commit_member_key_tests;
+#[cfg(test)]
 mod admin_group_commit_tests;
 #[cfg(test)]
 mod admin_group_commit_vector_tests;
 #[cfg(test)]
 mod admin_group_metadata_tests;
 #[cfg(test)]
+mod admin_invented_identity_fixtures;
+#[cfg(test)]
 mod admin_key_look_facts_tests;
 #[cfg(test)]
 mod admin_key_look_schedule_tests;
+#[cfg(test)]
+mod admin_member_identity_tests;
 #[cfg(test)]
 mod admin_org_create_tests;
 #[cfg(test)]
@@ -60,6 +68,8 @@ mod admin_personal_org_rotation_fixtures;
 mod admin_personal_org_rotation_stale_tests;
 #[cfg(test)]
 mod admin_personal_org_rotation_tests;
+#[cfg(test)]
+mod admin_policy_history_page_admins_tests;
 #[cfg(test)]
 mod admin_policy_history_page_fixtures;
 #[cfg(test)]
@@ -76,6 +86,8 @@ mod admin_policy_tests;
 mod admin_root_ops_tests;
 #[cfg(test)]
 mod admin_root_tests;
+#[cfg(test)]
+mod admin_roster_vouching_checkpoint_tests;
 #[cfg(test)]
 mod admin_roster_vouching_fixtures;
 #[cfg(test)]
@@ -125,6 +137,8 @@ mod backup_e2e_tests;
 #[cfg(test)]
 mod backup_refusal_tests;
 #[cfg(test)]
+mod backup_repair_tests;
+#[cfg(test)]
 mod backup_stream_large_tests;
 #[cfg(test)]
 mod backup_stream_tests;
@@ -136,6 +150,8 @@ mod blobs_tests;
 mod crdt_interop_tests;
 #[cfg(test)]
 mod editing_backfill_projection_tests;
+#[cfg(test)]
+mod editing_held_births_tests;
 #[cfg(test)]
 mod editing_history_blame_tests;
 #[cfg(test)]

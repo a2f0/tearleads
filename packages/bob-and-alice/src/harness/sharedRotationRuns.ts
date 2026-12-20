@@ -2,6 +2,17 @@ import type { Device } from "./device";
 import type { World } from "./world";
 import type { Group, User } from "./worldTypes";
 
+/**
+ * Makes the last look at the members' keys of every organization a day older,
+ * so that the next one is due. Nothing else on this install notices.
+ */
+export function letADayPassSinceKeyLooks(device: Device): void {
+  device.storage.sql.run(
+    'UPDATE "organization_key_looks" SET looked_at_ms = looked_at_ms - ?',
+    [24 * 60 * 60_000],
+  );
+}
+
 /** One run of the engine's look at a shared organization's keys. */
 export interface SharedRotationRun {
   /** Signed requests: commits of a group, and folders that cite a new parent. */

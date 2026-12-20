@@ -20,20 +20,25 @@ use super::document_stale_heal_seal::{
     repair_and_refresh_document_projection, seal_and_sign_healed_bundle, wrap_dek_for_targets,
 };
 use super::document_stale_heal_support::{
-    collect_document_container_keks, recover_prior_document_deks, req_field,
-    resolve_verified_wrap_targets, verified_link_set_manifest_hash,
+    collect_document_container_keks, is_wrapped_to_verified_heads, recover_prior_document_deks,
+    req_field, resolve_verified_wrap_targets, verified_link_set_manifest_hash,
 };
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
+use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::http::SyncHttpClient;
-use super::mutations::ancestor_repair::first_stale_document_container;
 use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::mutations::projection_verify::verify_document_writer_projection;
+use super::mutations::stale_document_folders::first_stale_document_container;
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::projections_wire::HeldProjectionCitations;
 
-/// Returns `true` when `doc_projection`'s `contentKeyBundle` is stale relative
-/// to `documentKekTargets` (link-set manifest hash or target hash diverged).
+/// Whether the document needs a new key before its next edit: its link set
+/// changed, or a linked folder is not at the state that the key is wrapped for.
+///
+/// Decided from the verified manifests. `documentKekTargets` and the bundle's
+/// `targetHash` are only what the server says, and a server that calls an old
+/// key current would have this device go on writing with it.
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if required fields are missing.
@@ -41,14 +46,14 @@ pub fn is_content_key_bundle_stale(doc_projection: &Value) -> Result<bool, SyncE
     let bundle = doc_projection
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
-    let targets = doc_projection
-        .get("documentKekTargets")
-        .ok_or_else(|| SyncError::protocol("document projection missing documentKekTargets"))?;
-    let bundle_ls = req_field(bundle, "linkSetManifestHash", "contentKeyBundle")?;
-    let bundle_th = req_field(bundle, "targetHash", "contentKeyBundle")?;
-    let expected_ls = req_field(targets, "linkSetManifestHash", "documentKekTargets")?;
-    let expected_th = req_field(targets, "documentKeyTargetHash", "documentKekTargets")?;
-    Ok(bundle_ls != expected_ls || bundle_th != expected_th)
+    let manifest = doc_projection
+        .get("documentManifest")
+        .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
+    let wrapped_at = req_field(bundle, "linkSetManifestHash", "contentKeyBundle")?;
+    if wrapped_at != req_field(manifest, "manifestHash", "documentManifest")? {
+        return Ok(true);
+    }
+    Ok(!is_wrapped_to_verified_heads(bundle, doc_projection)?)
 }
 
 /// Resolved stale-heal content-key rotation payload ready for
@@ -135,12 +140,7 @@ fn plan_stale_document_content_key_heal_verified<
     known_container_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     signed_at: &str,
 ) -> Result<ResolvedStaleHealMaterial, SyncError> {
-    if let Some(stale) = first_stale_document_container(doc_projection) {
-        return Err(SyncError::Protocol(format!(
-            "cannot heal document content-key bundle while container {} has a stale KEK path",
-            stale.container_id
-        )));
-    }
+    assert_linked_folder_keys_current(doc_projection)?;
     let document_id = req_field(doc_projection, "documentId", "document projection")?.to_owned();
     let doc_state = doc_projection
         .get("documentManifest")
@@ -428,6 +428,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    assert_linked_folder_keys_current(doc_projection)?;
     if is_content_key_bundle_stale(doc_projection)? {
         // `doc_projection` was already verified by `push_queued_document_updates_with_heal`
         // (and on every refetch via `fetch_single_document_projection`); skip redundant replay.

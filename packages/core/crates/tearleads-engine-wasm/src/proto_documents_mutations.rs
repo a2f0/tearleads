@@ -17,10 +17,10 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands_container_delete_purge::{PurgeDocumentOutcome, purge_document_core};
 use crate::commands_doc_relink_restore::{
     RelinkDocumentCoreInput, relink_document_core, restore_document_content_core,
 };
+use crate::commands_document_purge::{PurgeDocumentOutcome, purge_document_core};
 use crate::commands_documents::{SaveDocumentCoreInput, save_document_core};
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
 use crate::proto_containers_mutations::{DELETE_PURGE_SLICES, bump_delete_purge_slices};
@@ -113,11 +113,9 @@ pub(crate) fn handle_save_document<H: EngineHostCallbacks>(
     let mut rows = Vec::with_capacity(request.rows.len());
     for row in &request.rows {
         let row_id = require_non_empty(&row.id, "id")?.to_owned();
-        let cells: BTreeMap<String, String> = row
-            .fields
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let cells: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
+            row.fields.iter().map(|(k, v)| (k.clone(), v.clone())),
+        );
         rows.push((row_id, cells));
     }
     let (attachments, attachments_meta) =
@@ -261,19 +259,18 @@ pub(crate) fn handle_relink_document<H: EngineHostCallbacks>(
 fn decode_restore_payload(
     payload: &ProtoRestoreDocumentPayload,
 ) -> Result<RestoreDocumentPayload, EngineProtoError> {
-    let structured_fields: BTreeMap<String, String> = payload
-        .structured_fields
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let structured_fields: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
+        payload
+            .structured_fields
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone())),
+    );
     let mut rows = Vec::with_capacity(payload.rows.len());
     for row in &payload.rows {
         let id = require_non_empty(&row.id, "id")?.to_owned();
-        let fields = row
-            .fields
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let fields = tearleads_core::canonical::collect_btree_map(
+            row.fields.iter().map(|(k, v)| (k.clone(), v.clone())),
+        );
         rows.push(RestoreDocumentRow { id, fields });
     }
     let icon = payload.icon_update.as_ref().map(|upd| {

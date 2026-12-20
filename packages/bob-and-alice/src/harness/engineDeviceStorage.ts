@@ -36,11 +36,12 @@ export function createDeviceStorage(
   origin: string,
   label: string,
   createTransport: (upstream: string) => DeviceTransport,
+  runtimePeerSeed: string = crypto.randomUUID(),
 ): EngineDeviceStorage {
   const identity = {
     blobKey: crypto.getRandomValues(new Uint8Array(32)),
     databaseId: `${label}-${crypto.randomUUID()}`,
-    runtimePeerSeed: crypto.randomUUID(),
+    runtimePeerSeed,
   };
   const backing =
     engineHostForNewDevices() === "native"

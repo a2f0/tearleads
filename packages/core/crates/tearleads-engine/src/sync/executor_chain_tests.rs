@@ -126,21 +126,21 @@ fn build_signed_note_wire_update(
     }
 }
 
-struct ChainFixture {
-    root_pub: Vec<u8>,
-    first_pub: Vec<u8>,
-    first_secret: Vec<u8>,
+pub(super) struct ChainFixture {
+    pub(super) root_pub: Vec<u8>,
+    pub(super) first_pub: Vec<u8>,
+    pub(super) first_secret: Vec<u8>,
     second_pub: Vec<u8>,
     second_secret: Vec<u8>,
-    d1_id: &'static str,
+    pub(super) d1_id: &'static str,
     d2_id: &'static str,
     d1_fp: String,
     d2_fp: String,
-    h1: String,
+    pub(super) h1: String,
     h2: String,
     h3: String,
-    synced_v1: SyncedUserDeviceChain,
-    synced_v2_to_v3: SyncedUserDeviceChain,
+    pub(super) synced_v1: SyncedUserDeviceChain,
+    pub(super) synced_v2_to_v3: SyncedUserDeviceChain,
 }
 
 fn make_chain_dev(device_id: &str, fp: &str, pub_k: &[u8], active: bool) -> ChainDevice {
@@ -201,7 +201,7 @@ fn make_synced(
     }
 }
 
-fn build_chain_fixture() -> ChainFixture {
+pub(super) fn build_chain_fixture() -> ChainFixture {
     let (root_pub, _) = ml_dsa87_keygen(&[20; 32]).unwrap();
     let (first_pub, first_secret) = ml_dsa87_keygen(&[21; 32]).unwrap();
     let (second_pub, second_secret) = ml_dsa87_keygen(&[22; 32]).unwrap();
@@ -326,6 +326,7 @@ fn run_single_update_pull(
         is_first_page: true,
         sent_processed_cursor: None,
         rebuild_budget_bytes: None,
+        new_row_salt: None,
         projection_metadata: Some(&mat_input),
         now_iso: "2026-04-07T00:03:00.000Z",
     };

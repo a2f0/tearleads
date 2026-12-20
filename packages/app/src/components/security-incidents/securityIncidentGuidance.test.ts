@@ -1,30 +1,116 @@
 import { expect, test } from "bun:test";
 import { KEYING_VERIFICATION_CODES } from "@tearleads/crypto";
 import {
+  getMostUrgentSecurityIncident,
   getSecurityIncidentGuidance,
   listSecurityIncidentRecoveries,
+  securityIncidentsStartOver,
 } from "./securityIncidentGuidance";
+
+const operation = "sync";
 
 test("restore symptoms point at purging the device; other failures at a server repair", () => {
   const restoreCodes = KEYING_VERIFICATION_CODES.filter(
-    (code) => getSecurityIncidentGuidance(code).recovery === "restore",
+    (code) =>
+      getSecurityIncidentGuidance({ code, operation }).recovery === "restore",
   );
   // The disaster recovery doc names exactly these as what an honest restore
   // looks like to a device that verified the later state.
   expect(restoreCodes).toEqual(["equivocation", "rollback"]);
   expect(
-    getSecurityIncidentGuidance("unrecognized_verification_code").recovery,
+    getSecurityIncidentGuidance({
+      code: "unrecognized_verification_code",
+      operation,
+    }).recovery,
   ).toBe("update");
+});
+
+test("a false organization that was accepted is not called refused", () => {
+  const accepted = {
+    code: "object_mismatch",
+    operation: "organization.accepted",
+  } as const;
+  const refused = { code: "object_mismatch", operation } as const;
+  expect(getSecurityIncidentGuidance(refused).recovery).toBe("report");
+  expect(getSecurityIncidentGuidance(accepted).recovery).toBe("disclosed");
+  // No repair of the server ends this one, so it says how to start over.
+  const undecided = { ...accepted, operation: "organization.undecided" };
+  const guidance = getSecurityIncidentGuidance(undecided);
+  expect(guidance.recovery).toBe("disclosed");
+  expect(guidance.explanation).toContain("recovery key");
+  expect(securityIncidentsStartOver("disclosed", [accepted])).toBe(false);
+  expect(securityIncidentsStartOver("disclosed", [accepted, undecided])).toBe(
+    true,
+  );
+  expect(securityIncidentsStartOver("report", [refused, undecided])).toBe(
+    false,
+  );
+  expect(
+    getMostUrgentSecurityIncident([
+      { code: "rollback", operation },
+      refused,
+      accepted,
+    ]),
+  ).toBe(accepted);
+});
+
+test("a folder that the founder did not make is named as that", () => {
+  const guidance = getSecurityIncidentGuidance({
+    code: "signer_mismatch",
+    operation: "organization.founder",
+  });
+  expect(guidance.recovery).toBe("report");
+  expect(guidance.title).toBe("Folder not from this organization");
+});
+
+test("a note tied to somebody else's document asks to be saved as a copy", () => {
+  const wrongly = {
+    code: "signer_mismatch",
+    operation: "document.adoption.verify",
+  } as const;
+  const { explanation, recovery } = getSecurityIncidentGuidance(wrongly);
+  expect(recovery).toBe("copy");
+  expect(explanation).toContain("somebody else created");
+  expect(explanation).toContain("your text is still here");
+  expect(
+    getSecurityIncidentGuidance({ ...wrongly, operation: "document.sync" })
+      .recovery,
+  ).toBe("report");
+  expect(
+    getSecurityIncidentGuidance({ ...wrongly, code: "hash_mismatch" }).recovery,
+  ).toBe("report");
+  expect(
+    listSecurityIncidentRecoveries([
+      { code: "rollback", operation },
+      wrongly,
+      { code: "object_mismatch", operation: "organization.accepted" },
+    ]),
+  ).toEqual(["disclosed", "copy", "restore"]);
+});
+
+test("a false group says how to start over, and what would bring it back", () => {
+  const code = "unauthorized";
+  expect(getSecurityIncidentGuidance({ code, operation }).recovery).toBe(
+    "report",
+  );
+  const guidance = getSecurityIncidentGuidance({
+    code,
+    operation: "group.accepted",
+  });
+  expect(guidance.recovery).toBe("disclosed");
+  for (const step of ["copy", "Identity Manager", "recovery key", "backup"]) {
+    expect(guidance.explanation).toContain(step);
+  }
 });
 
 test("recoveries are listed once each, most urgent first", () => {
   expect(
     listSecurityIncidentRecoveries([
-      { code: "unrecognized_verification_code" },
-      { code: "hash_mismatch" },
-      { code: "rollback" },
-      { code: "invalid_shape" },
-      { code: "equivocation" },
+      { code: "unrecognized_verification_code", operation },
+      { code: "hash_mismatch", operation },
+      { code: "rollback", operation },
+      { code: "invalid_shape", operation },
+      { code: "equivocation", operation },
     ]),
   ).toEqual(["restore", "report", "update"]);
   expect(listSecurityIncidentRecoveries([])).toEqual([]);

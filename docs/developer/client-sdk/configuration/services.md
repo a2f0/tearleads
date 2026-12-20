@@ -95,7 +95,11 @@ queries accept a null container plus the active organization; use the indexed
 `hasOrphanedDocuments(...)` probe.
 
 Attachment methods persist required `contentSha256` digests in encrypted
-document content and pending-upload rows. Recovery restores
+document content and pending-upload rows. `attachFiles(...)` and
+`replaceAttachment(...)` store the file first and the edit that names it second.
+If a shared file is deleted in between, they store it again and repeat the edit
+once; when that fails too they reject, and the host must tell the user. Recovery
+restores
 [slots](../../../glossary/content.md#attachment-slot) without reading bytes. Hydration
 replaces a held copy only with bytes matching the document intent; a valid
 served [binding](../../../glossary/content.md#attachment-binding) the document has
@@ -114,7 +118,12 @@ commits without its own pending update and scheduled sync waits, so the first
 `attachFiles` delta carries it and the import costs one
 [Loro update](../../../glossary/content.md#loro-update); if that attach does not
 land, the store enqueues the birth on its own. A caller that gives up before
-attaching must call `attachFiles([])` to release the wait. The engine document
+attaching must call `attachFiles([])` to release the wait. If nobody does, for
+example because the app closed, the engine releases it two minutes after the
+first edit
+([`held_births.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/held_births.rs)):
+the document is sent with everything written since, and a file attached later
+follows in an update of its own. The engine document
 store
 ([`engineDocumentStore.ts`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStore.ts))
 takes the option, with `remoteSyncMode`, in a trailing

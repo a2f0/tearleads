@@ -29,6 +29,7 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 use crate::sync::SyncError;
 use crate::sync::document_stale_heal::fetch_single_document_projection;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::manifest_epoch::ManifestEpoch;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -100,6 +101,7 @@ where
     )?;
     let (manifest_hash, linked_container_ids) =
         extract_verified_doc_manifest_meta(&doc_projection, organization_id)?;
+    let manifest_epoch = ManifestEpoch::of_projection(&doc_projection)?;
     let effective_access = derive_doc_effective_access(
         &doc_projection,
         &mutation_ctx.author.signer_user_id,
@@ -149,7 +151,7 @@ where
             tx,
             local_id,
             document_id,
-            i64::from(pulled.content_key_epoch),
+            manifest_epoch,
             &manifest_hash,
             &effective_access,
             pulled.commit_lsn.as_deref(),
@@ -316,7 +318,7 @@ fn persist_recovered_document_rows<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
     document_id: &str,
-    access_epoch: i64,
+    manifest_epoch: ManifestEpoch,
     manifest_hash: &str,
     effective_access_level: &str,
     pulled_commit_lsn: Option<&str>,
@@ -340,13 +342,13 @@ fn persist_recovered_document_rows<S: StoragePort + ?Sized>(
             app_kind: "documents".to_owned(),
             local_id: local_id.to_owned(),
             document_id: Some(document_id.to_owned()),
-            access_epoch,
+            access_epoch: manifest_epoch.get(),
             access_state_hash: Some(manifest_hash.to_owned()),
             effective_access_level: effective_access_level.to_owned(),
             last_commit_lsn,
             pending_base_version: Some(version_vector.to_owned()),
             pull_continuation: None,
-            peer_salt: None,
+            peer_salt: existing_doc.and_then(|doc| doc.peer_salt),
             committed_version: Some(version_vector.to_owned()),
             recovery_generation: 0,
             recovery_document_id: None,

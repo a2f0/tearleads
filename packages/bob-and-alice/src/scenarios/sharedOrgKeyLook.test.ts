@@ -6,6 +6,7 @@ import {
   readMemberKeyEpoch,
   renewMemberKey,
 } from "../harness/groupKeyEpochs";
+import { letADayPassSinceKeyLooks } from "../harness/sharedRotationRuns";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 import type { User } from "../harness/worldTypes";
@@ -58,7 +59,7 @@ test("an administrator who did not found the organization rotates it, after an o
   // Only Bob can do it from here on. The server fails the first read of
   // Carol's keys, which must not count as a look that found nothing.
   const offline = primary(bob);
-  offline.letADayPassSinceKeyLooks();
+  letADayPassSinceKeyLooks(offline);
   let failures = 0;
   offline.transport.overrideResponses(
     ({ path }) =>

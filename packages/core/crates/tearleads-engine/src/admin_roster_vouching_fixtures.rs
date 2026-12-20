@@ -57,6 +57,7 @@ pub(crate) struct RosterUser {
     pub(crate) device_sig_pk: Vec<u8>,
     pub(crate) device_sig_sk: Vec<u8>,
     pub(crate) chain_state_hash: String,
+    pub(crate) key_epoch: u32,
     pub(crate) enc_pk: Vec<u8>,
     pub(crate) enc_sk: Vec<u8>,
     pub(crate) bundle_fp: String,
@@ -71,6 +72,27 @@ pub(crate) struct RosterDevice {
     chain: StatefulDeviceChainHttp,
 }
 
+fn authed_session(user_id: &str, token: &str, issued_at_ms: i64) -> SessionContext {
+    SessionContext {
+        user_id: user_id.to_owned(),
+        token: token.to_owned(),
+        issued_at_ms,
+        login_ws_ticket: None,
+    }
+}
+
+fn authed_chain_client<'a>(
+    http: &'a mut StatefulDeviceChainHttp,
+    clock: &'a FixedClock,
+    user_id: &str,
+) -> SyncHttpClient<'a, StatefulDeviceChainHttp, FixedClock> {
+    let mut client = SyncHttpClient::new(ORIGIN, http, clock).unwrap();
+    client
+        .set_session(authed_session(user_id, "tok", clock.0))
+        .unwrap();
+    client
+}
+
 impl RosterUser {
     pub(crate) fn create(rng: &mut TestRng, user_id: &'static str) -> Self {
         Self::create_with_device(rng, user_id).0
@@ -80,37 +102,39 @@ impl RosterUser {
         rng: &mut R,
         user_id: &'static str,
     ) -> (Self, RosterDevice) {
-        let root = gen_root_keys(rng);
-        Self::enroll(rng, user_id, root)
+        Self::enroll(rng, user_id, gen_root_keys(rng), 1)
     }
 
-    /// The same user and root key, with a device list that starts differently.
+    /// A user whose devices have changed their encryption key since the first one.
+    pub(crate) fn create_at_key_epoch(
+        rng: &mut TestRng,
+        user_id: &'static str,
+        key_epoch: u32,
+    ) -> Self {
+        Self::enroll(rng, user_id, gen_root_keys(rng), key_epoch).0
+    }
+
     pub(crate) fn with_another_list(&self, rng: &mut TestRng) -> Self {
-        Self::enroll(rng, self.user_id, self.root.clone()).0
+        Self::enroll(rng, self.user_id, self.root.clone(), 1).0
     }
 
     fn enroll<R: RngPort>(
         rng: &mut R,
         user_id: &'static str,
         root: RootKeyMaterial,
+        key_epoch: u32,
     ) -> (Self, RosterDevice) {
         let dir = TempTestDir::new("roster-user");
-        let mut db = open_chacha_db(&dir, "roster.db", 0x11);
-        let mut chain_http = StatefulDeviceChainHttp::new();
+        let (mut db, mut chain_http) = (
+            open_chacha_db(&dir, "roster.db", 0x11),
+            StatefulDeviceChainHttp::new(),
+        );
         let clock = FixedClock(1_775_000_000_000);
-        let mut client = SyncHttpClient::new(ORIGIN, &mut chain_http, &clock).unwrap();
-        client
-            .set_session(SessionContext {
-                user_id: user_id.to_owned(),
-                token: "tok".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
-            .unwrap();
+        let mut client = authed_chain_client(&mut chain_http, &clock, user_id);
         let DeviceEnrollmentOutcome::Enrolled {
             enrollment,
-            chain_state_hash,
-            key_epoch_secrets,
+            mut chain_state_hash,
+            mut key_epoch_secrets,
             ..
         } = enroll_user_device(
             &mut db,
@@ -128,51 +152,58 @@ impl RosterUser {
             panic!("expected enrolled outcome");
         };
         let keys = decode_enrollment_keys(&enrollment).unwrap();
-        let pair = derive_user_encryption_key_pair(&key_epoch_secrets[0]).unwrap();
+        for _ in 1..key_epoch {
+            let rotated = rotate_user_device_key_epoch(
+                &mut db,
+                &mut client,
+                &PureRustBulkCrypto,
+                rng,
+                user_id,
+                &root.signing_public_key,
+                &root.recovery_public_key,
+                DeviceMutationActor::Root(&root),
+                NOW_ISO,
+            )
+            .unwrap();
+            chain_state_hash = rotated.state_hash;
+            key_epoch_secrets = rotated.key_epoch_secrets;
+        }
+        let pair = derive_user_encryption_key_pair(key_epoch_secrets.last().unwrap()).unwrap();
         let bundle_fp = user_identity_bundle_fingerprint(
             ORIGIN,
             user_id,
             &root.signing_public_key,
             &root.recovery_public_key,
         );
-        let user = Self {
-            user_id,
-            root,
-            device_id: keys.device_id,
-            device_sig_pk: keys.signing_public_key,
-            device_sig_sk: keys.signing_secret_key.to_vec(),
-            chain_state_hash,
-            enc_pk: pair.public_key,
-            enc_sk: pair.secret_key.to_vec(),
-            bundle_fp,
-            device_links: chain_http.links.clone(),
-            device_head: chain_http.head.clone().unwrap(),
-        };
-        let device = RosterDevice {
-            _dir: dir,
-            db,
-            chain: chain_http,
-        };
-        (user, device)
+        (
+            Self {
+                user_id,
+                root,
+                device_id: keys.device_id,
+                device_sig_pk: keys.signing_public_key,
+                device_sig_sk: keys.signing_secret_key.to_vec(),
+                chain_state_hash,
+                key_epoch,
+                enc_pk: pair.public_key,
+                enc_sk: pair.secret_key.to_vec(),
+                bundle_fp,
+                device_links: chain_http.links.clone(),
+                device_head: chain_http.head.clone().unwrap(),
+            },
+            RosterDevice {
+                _dir: dir,
+                db,
+                chain: chain_http,
+            },
+        )
     }
 
-    /// Gives the user a new key, as a removed device does. What was wrapped for
-    /// the user before, and [`Self::target`], keep the old one.
+    /// Gives the user a new key, as a removed device does.
     pub(crate) fn renew_key<R: RngPort>(&mut self, rng: &mut R, device: &mut RosterDevice) {
         let clock = FixedClock(1_775_000_000_000);
-        let row = get_user_device_enrollment(&mut device.db, ORIGIN, self.user_id)
-            .unwrap()
-            .unwrap();
-        let keys = decode_enrollment_keys(&row).unwrap();
-        let mut client = SyncHttpClient::new(ORIGIN, &mut device.chain, &clock).unwrap();
-        client
-            .set_session(SessionContext {
-                user_id: self.user_id.to_owned(),
-                token: "tok".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
-            .unwrap();
+        let row = get_user_device_enrollment(&mut device.db, ORIGIN, self.user_id).unwrap();
+        let keys = decode_enrollment_keys(&row.unwrap()).unwrap();
+        let mut client = authed_chain_client(&mut device.chain, &clock, self.user_id);
         let _ = rotate_user_device_key_epoch(
             &mut device.db,
             &mut client,
@@ -219,7 +250,7 @@ impl RosterUser {
         MemberEncryptionTarget {
             user_id: self.user_id.to_owned(),
             user_device_state_hash: self.chain_state_hash.clone(),
-            user_key_epoch: 1,
+            user_key_epoch: u64::from(self.key_epoch),
             public_key: self.enc_pk.clone(),
         }
     }
@@ -251,26 +282,25 @@ impl RosterUser {
     }
 }
 
+/// As many previous states as the API puts into one answer.
+const HISTORY_PAGE: usize = 32;
+
+#[derive(Default)]
 pub(crate) struct MockRosterHttp {
     pub(crate) identities: BTreeMap<String, Value>,
     pub(crate) device_states: BTreeMap<String, Value>,
     /// Device lists that are shown once, before the ones in `device_states`.
     pub(crate) shown_first: BTreeMap<String, Value>,
     pub(crate) policies: BTreeMap<String, Value>,
+    /// Every state that was current once, by its path and hash.
+    pub(crate) pinned_policies: BTreeMap<(String, String), Value>,
     pub(crate) member_envelopes: BTreeMap<String, Value>,
     pub(crate) requests: Vec<String>,
 }
 
 impl MockRosterHttp {
     pub(crate) fn new() -> Self {
-        Self {
-            identities: BTreeMap::new(),
-            device_states: BTreeMap::new(),
-            shown_first: BTreeMap::new(),
-            policies: BTreeMap::new(),
-            member_envelopes: BTreeMap::new(),
-            requests: Vec::new(),
-        }
+        Self::default()
     }
 
     pub(crate) fn register_user(&mut self, user: &RosterUser) {
@@ -311,10 +341,10 @@ impl MockRosterHttp {
             "currentMemberEnvelopes": current_envelopes,
             "previousStates": prev_entries,
         });
-        let _ = self.policies.insert(
-            format!("/principals/{principal_type}/{principal_id}/policy"),
-            page,
-        );
+        let path = format!("/principals/{principal_type}/{principal_id}/policy");
+        let pin = (path.clone(), latest.head.state_hash.clone());
+        let _ = self.pinned_policies.insert(pin, page.clone());
+        let _ = self.policies.insert(path, page);
         for st in states {
             let env_resp = json!({
                 "principalType": principal_type,
@@ -331,6 +361,27 @@ impl MockRosterHttp {
                 env_resp,
             );
         }
+    }
+}
+
+impl MockRosterHttp {
+    /// Cuts a policy's history as the API does.
+    fn policy_page(&self, path: &str, query: &str, current: &Value) -> HttpResponse {
+        let asked = |name: &str| {
+            let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+            pairs.find(|(key, _)| *key == name).map(|(_, value)| value)
+        };
+        let pin = asked("stateHash").map(|hash| (path.to_owned(), hash.to_owned()));
+        let after = asked("afterVersion").map_or(0, |raw| raw.parse().unwrap());
+        assert!(after == 0 || pin.is_some(), "a cursor needs a pinned head");
+        let pinned = pin.and_then(|pin| self.pinned_policies.get(&pin));
+        let mut page = pinned.unwrap_or(current).clone();
+        let states = page["previousStates"].as_array().unwrap();
+        let end = states.len().min(after + HISTORY_PAGE);
+        let next = (end < states.len()).then_some(end);
+        page["previousStates"] = Value::Array(states[after..end].to_vec());
+        page["historyPage"] = json!({ "afterVersion": after, "nextAfterVersion": next });
+        json_resp(200, &page)
     }
 }
 
@@ -358,9 +409,9 @@ impl HttpPort for MockRosterHttp {
         if let Some(val) = self.member_envelopes.get(path) {
             return Ok(json_resp(200, val));
         }
-        let base_path = path.split('?').next().unwrap_or(path);
-        if let Some(val) = self.policies.get(base_path) {
-            return Ok(json_resp(200, val));
+        let (base_path, query) = path.split_once('?').unwrap_or((path, ""));
+        if let Some(current) = self.policies.get(base_path) {
+            return Ok(self.policy_page(base_path, query, current));
         }
         Ok(json_resp(
             404,
@@ -431,12 +482,7 @@ pub(crate) fn run_verify(
     let clock = FixedClock(1_775_100_000_000);
     let mut client = AdminHttpClient::new(ORIGIN, http, &clock).unwrap();
     client
-        .set_session(SessionContext {
-            user_id: ALICE.to_owned(),
-            token: "tok-roster".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
+        .set_session(authed_session(ALICE, "tok-roster", clock.0))
         .unwrap();
     verify_roster_vouched_recipient(
         db,

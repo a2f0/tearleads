@@ -8,7 +8,7 @@ use tearleads_client::backup::table::{
     merge_security_anchor_indexes,
 };
 use tearleads_client::ports::{SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
-use tearleads_client::schema::migrate_local_schema;
+use tearleads_client::schema::{ensure_all_client_tables, run_local_repairs};
 
 use super::EngineBackupError;
 pub use super::anchors_reconcile::{merge_all_security_anchors, preflight_security_anchors};
@@ -18,9 +18,11 @@ pub use super::validation::validate_backup_schema;
 const FTS5_SHADOW_SUFFIXES: &[&str] = &["_data", "_idx", "_content", "_docsize", "_config"];
 
 /// Tables belonging strictly to this install (never exported, never dropped or
-/// overwritten on restore), matching `DEVICE_LOCAL_TABLE_NAMES`.
+/// overwritten on restore), matching `DEVICE_LOCAL_TABLE_NAMES`. Only `local_repairs`
+/// is emptied by a restore, which repairs the restored rows again.
 pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "blob_thumbnails",
+    "local_repairs",
     "local_sync_notices",
     "organization_key_looks",
     "pending_personal_org_rotations",
@@ -349,7 +351,8 @@ fn insert_backup_table<S: StoragePort + ?Sized>(
 
 /// Atomically replaces all non-device-local SQLite tables with `tables`/`indexes`
 /// while preserving monotonic security anchors, migrating the schema up to the
-/// current build version, reconciling purged documents, and rebuilding FTS5.
+/// current build version, reconciling purged documents, giving every document a
+/// new writer number through `peer_salt`, and rebuilding FTS5.
 ///
 /// Returns the number of external-content FTS5 virtual tables rebuilt.
 ///
@@ -360,6 +363,7 @@ pub fn restore_backup_database<S: StoragePort + ?Sized>(
     storage: &mut S,
     tables: &[BackupTable],
     indexes: &[BackupIndex],
+    peer_salt: &str,
     now_ms: u64,
     now_iso: &str,
 ) -> Result<usize, EngineBackupError> {
@@ -376,7 +380,7 @@ pub fn restore_backup_database<S: StoragePort + ?Sized>(
         let _ = exec_plain(storage, "PRAGMA foreign_keys = OFF")?;
     }
 
-    let result = replace_database_in_tx(storage, tables, indexes, now_ms, now_iso);
+    let result = replace_database_in_tx(storage, tables, indexes, peer_salt, now_ms, now_iso);
     if fk_was_on {
         let _ = exec_plain(storage, "PRAGMA foreign_keys = ON");
     }
@@ -388,6 +392,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
     storage: &mut S,
     tables: &[BackupTable],
     indexes: &[BackupIndex],
+    peer_salt: &str,
     now_ms: u64,
     now_iso: &str,
 ) -> Result<usize, EngineBackupError> {
@@ -451,8 +456,11 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
         for idx in &merged_indexes {
             let _ = exec_plain(storage, &idx.sql)?;
         }
-        let _ = migrate_local_schema(storage, i64::try_from(now_ms).unwrap_or(i64::MAX))?;
-        reconcile_restored_backup_documents(storage, now_iso)?;
+        // The restored rows are not the ones this device has corrected.
+        let _ = exec_plain(storage, "DROP TABLE IF EXISTS \"local_repairs\"")?;
+        // The backup can be older than a table, and the engine keeps running.
+        ensure_all_client_tables(storage, i64::try_from(now_ms).unwrap_or(i64::MAX))?;
+        reconcile_restored_backup_documents(storage, peer_salt, now_iso)?;
         rebuild_all_fts5_tables(storage)
     })();
 
@@ -462,6 +470,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
                 let _ = exec_plain(storage, "ROLLBACK");
                 return Err(err);
             }
+            run_local_repairs(storage, i64::try_from(now_ms).unwrap_or(i64::MAX));
             Ok(rebuilt)
         }
         Err(err) => {

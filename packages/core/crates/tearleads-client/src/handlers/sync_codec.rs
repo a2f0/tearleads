@@ -142,7 +142,9 @@ fn decode_catch_up_state(proto: Option<CatchUpStateProto>) -> Result<CatchUpStat
     let listings = CatchUpListings {
         wait_id: raw.wait_id,
         acknowledgements: raw.acknowledgements,
-        listed_since_container_ids: raw.listed_since_container_ids.into_iter().collect(),
+        listed_since_container_ids: tearleads_core::canonical::collect_btree_set(
+            raw.listed_since_container_ids,
+        ),
         pending_generations: tearleads_core::canonical::StringMap::from_pairs(
             raw.pending_generations
                 .into_iter()
@@ -153,11 +155,15 @@ fn decode_catch_up_state(proto: Option<CatchUpStateProto>) -> Result<CatchUpStat
         CatchUpStatus::Idle => Ok(CatchUpState::Idle),
         CatchUpStatus::AwaitingCrawl => Ok(CatchUpState::AwaitingCrawl(CatchUpPending {
             listings,
-            listed_now_container_ids: raw.listed_now_container_ids.into_iter().collect(),
+            listed_now_container_ids: tearleads_core::canonical::collect_btree_set(
+                raw.listed_now_container_ids,
+            ),
         })),
         CatchUpStatus::AwaitingTurn => Ok(CatchUpState::AwaitingTurn(CatchUpPending {
             listings,
-            listed_now_container_ids: raw.listed_now_container_ids.into_iter().collect(),
+            listed_now_container_ids: tearleads_core::canonical::collect_btree_set(
+                raw.listed_now_container_ids,
+            ),
         })),
         CatchUpStatus::Overdue => Ok(CatchUpState::Overdue(listings)),
         CatchUpStatus::Unspecified => Err(invalid("catch-up status must be specified")),

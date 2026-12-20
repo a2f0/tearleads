@@ -5,6 +5,7 @@
 
 use serde_json::{Value, json};
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
 };
@@ -12,7 +13,8 @@ use tearleads_engine::sync::crypto_kek_wrap::{
     compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
 };
 use tearleads_engine::sync::mutations::{
-    AccessEventSignInput, build_container_key_epoch_json, build_container_parent_wrap,
+    AccessEventSignInput, ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
+    build_container_group_wrap, build_container_key_epoch_json, build_container_parent_wrap,
     build_container_user_wrap, derive_container_manifest_from_state, sign_access_event,
 };
 use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
@@ -20,7 +22,7 @@ use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 use crate::host_bridge::HostRng;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, build_doc_projection_for_container,
+    ContainerFixture, LiveActor, build_doc_projection_for_container, trust_author,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -32,8 +34,7 @@ fn build_fixture_kek_entry(
     event_hash: &str,
     parent: Option<(&str, &ContainerFixture)>,
     kek: &[u8; 32],
-    actor: &LiveActor,
-    extra_reader: Option<&LiveActor>,
+    readers: &[Reader<'_>],
 ) -> Value {
     let parent_keid = parent.map(|(_, p)| p.key_epoch_id.as_str());
     let key_epoch = build_container_key_epoch_json(
@@ -63,18 +64,19 @@ fn build_fixture_kek_entry(
         targets_vec.push(pt);
         wraps_vec.push(pw);
     }
-    let (uw, _, ut) =
-        build_container_user_wrap(rng, key_epoch_id, manifest_hash, &actor.target, kek).unwrap();
-    targets_vec.push(ut);
-    wraps_vec.push(uw);
-    if let Some(reader) = extra_reader
-        && reader.author.signer_user_id != actor.author.signer_user_id
-    {
-        let (rw, _, rt) =
-            build_container_user_wrap(rng, key_epoch_id, manifest_hash, &reader.target, kek)
-                .unwrap();
-        targets_vec.push(rt);
-        wraps_vec.push(rw);
+    for reader in readers {
+        let (wrap, target) = match reader {
+            Reader::Admin(user) => {
+                let (wrap, _, target) =
+                    build_container_user_wrap(rng, key_epoch_id, manifest_hash, user, kek).unwrap();
+                (wrap, target)
+            }
+            Reader::Group(group, _) => {
+                build_container_group_wrap(rng, key_epoch_id, manifest_hash, group, kek).unwrap()
+            }
+        };
+        targets_vec.push(target);
+        wraps_vec.push(wrap);
     }
     let targets = Value::Array(targets_vec);
     json!({
@@ -89,33 +91,38 @@ fn build_fixture_kek_entry(
     })
 }
 
-fn build_fixture_grants_and_heads(
-    actor: &LiveActor,
-    extra_reader: Option<&LiveActor>,
-) -> (Value, Vec<Value>) {
-    let mut user_heads = vec![actor.target.referenced_user_device_head_json()];
-    let mut direct_grants = vec![json!({
-        "subjectType": "user",
-        "subjectId": actor.author.signer_user_id,
-        "accessLevel": "admin",
-    })];
-    if let Some(reader) = extra_reader
-        && reader.author.signer_user_id != actor.author.signer_user_id
-    {
-        user_heads.push(reader.target.referenced_user_device_head_json());
-        direct_grants.push(json!({
-            "subjectType": "user",
-            "subjectId": reader.author.signer_user_id,
-            "accessLevel": "admin",
-        }));
-    }
-    (Value::Array(direct_grants), user_heads)
+/// Whom a container fixture is shared with.
+#[derive(Clone, Copy)]
+pub(crate) enum Reader<'a> {
+    /// A user with a direct admin grant.
+    Admin(&'a UserEncryptionTarget),
+    /// A group and its access level.
+    Group(&'a GroupPrincipalPolicyRef, &'a str),
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The `directGrants`, `referencedPrincipalHeads` and `referencedUserDeviceHeads`.
+fn build_fixture_grants_and_heads(readers: &[Reader<'_>]) -> [Vec<Value>; 3] {
+    let [mut grants, mut groups, mut users] = [const { Vec::new() }; 3];
+    for reader in readers {
+        let (kind, id, level) = match reader {
+            Reader::Admin(user) => {
+                users.push(user.referenced_user_device_head_json());
+                ("user", &user.user_id, "admin")
+            }
+            Reader::Group(group, level) => {
+                groups.push(group.referenced_principal_head_json());
+                ("group", &group.principal_id, *level)
+            }
+        };
+        grants.push(json!({ "subjectType": kind, "subjectId": id, "accessLevel": level }));
+    }
+    [grants, groups, users]
+}
+
 /// The key of a container fixture without a parent.
 pub(crate) const ROOT_CONTAINER_KEK: [u8; 32] = [0x4D; 32];
 
+/// A container that `actor` and `extra_reader` administer.
 pub(crate) fn build_container_fixture_impl(
     rng: &mut HostRng<'_, NativeCallbackHost>,
     org_id: &str,
@@ -125,6 +132,32 @@ pub(crate) fn build_container_fixture_impl(
     actor: &LiveActor,
     extra_reader: Option<&LiveActor>,
 ) -> ContainerFixture {
+    let other =
+        extra_reader.filter(|reader| reader.author.signer_user_id != actor.author.signer_user_id);
+    let readers = [Some(actor), other].into_iter().flatten();
+    let readers: Vec<Reader<'_>> = readers.map(|r| Reader::Admin(&r.target)).collect();
+    let author = &actor.author;
+    build_shared_container_fixture(
+        rng,
+        org_id,
+        container_id,
+        parent,
+        system_slot,
+        author,
+        &readers,
+    )
+}
+
+/// The first state of a container that `author` shares with `readers`.
+pub(crate) fn build_shared_container_fixture(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    org_id: &str,
+    container_id: &str,
+    parent: Option<(&str, &ContainerFixture)>,
+    system_slot: Option<&str>,
+    author: &ContainerMutationAuthor,
+    readers: &[Reader<'_>],
+) -> ContainerFixture {
     let kek = if parent.is_some() {
         [0x6E_u8; 32]
     } else {
@@ -133,7 +166,7 @@ pub(crate) fn build_container_fixture_impl(
     let pair = derive_container_kek_wrapping_key_pair(container_id, &kek).unwrap();
     let key_pk_b64 = encode_canonical_base64(&pair.public_key);
     let key_epoch_id = compute_container_kek_material_id(container_id, 1, &kek).unwrap();
-    let (direct_grants, user_heads) = build_fixture_grants_and_heads(actor, extra_reader);
+    let [direct_grants, group_heads, user_heads] = build_fixture_grants_and_heads(readers);
     let parent_cid = parent.map(|(pid, _)| pid);
     let parent_mh = parent.map(|(_, p)| p.manifest_hash.as_str());
     let meta_doc_id = format!("meta-{container_id}");
@@ -143,7 +176,7 @@ pub(crate) fn build_container_fixture_impl(
         "metadataDocumentId": meta_doc_id, "systemSlot": system_slot,
         "containerKeyEpochId": key_epoch_id, "containerKeyPublicKey": key_pk_b64,
         "directGrants": direct_grants,
-        "referencedPrincipalHeads": [], "referencedUserDeviceHeads": user_heads,
+        "referencedPrincipalHeads": group_heads, "referencedUserDeviceHeads": user_heads,
     });
     let deps = parent.map_or_else(Vec::new, |(_, p)| p.path_hashes());
     let ctr_signed = sign_access_event(
@@ -163,7 +196,7 @@ pub(crate) fn build_container_fixture_impl(
             },
             signed_at: "2026-04-07T00:00:00.000Z",
         },
-        &actor.author,
+        author,
     )
     .unwrap();
     let ctr_derived = derive_container_manifest_from_state(&json!({
@@ -173,7 +206,7 @@ pub(crate) fn build_container_fixture_impl(
         "metadataDocumentId": meta_doc_id, "systemSlot": system_slot,
         "containerKeyEpochId": key_epoch_id, "containerKeyPublicKey": key_pk_b64,
         "directGrants": direct_grants,
-        "referencedPrincipalHeads": [], "referencedUserDeviceHeads": user_heads,
+        "referencedPrincipalHeads": group_heads, "referencedUserDeviceHeads": user_heads,
     }))
     .unwrap();
     let ctr_kek = build_fixture_kek_entry(
@@ -184,8 +217,7 @@ pub(crate) fn build_container_fixture_impl(
         &ctr_signed.event_hash,
         parent,
         &kek,
-        actor,
-        extra_reader,
+        readers,
     );
     let bundle = json!({
         "event": { "body": ctr_body, "event": ctr_signed.event, "eventHash": ctr_signed.event_hash },
@@ -203,12 +235,15 @@ pub(crate) fn build_container_fixture_impl(
         "parentContainerId": parent_cid, "metadataDocumentId": meta_doc_id,
         "path": path_hashes, "containerKeks": keks,
     });
+    let mut signers = parent.map_or_else(WriterKeyMap::default, |(_, p)| p.signers.clone());
+    trust_author(&mut signers, author);
     ContainerFixture {
         manifest_hash: ctr_derived.manifest_hash,
         key_epoch_id,
         key_pk_b64,
         bundle,
         proj_wire,
+        signers,
     }
 }
 

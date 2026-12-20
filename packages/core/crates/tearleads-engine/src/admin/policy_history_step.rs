@@ -13,16 +13,17 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
+use super::policy_history_directory::false_group_held;
 use super::policy_history_persist::{
-    FinalizeHistoryContext, finalize_verified_history, names_outdated_group,
+    FinalizeHistoryContext, finalize_verified_history, outdated_directory,
 };
 use super::policy_history_signers::{
     add_device_signers, add_pinned_root_signers, lacks_only_unpinned_signers,
     missing_device_signers, pinned_chain_target,
 };
 use super::policy_history_walk::{
-    HistoryWalkState, VerifiedPageSlice, WalkPageContext, checkpoint_to_json, extract_state_hash,
-    parse_policy_page, validate_principal_kind, walk_and_verify_page,
+    HistoryWalkState, Restarts, VerifiedPageSlice, WalkPageContext, checkpoint_to_json,
+    extract_state_hash, parse_policy_page, validate_principal_kind, walk_and_verify_page,
 };
 use super::policy_types::PrincipalHeadRef;
 use super::shared_org_rotation_refusals::is_temporary;
@@ -110,14 +111,6 @@ pub struct PolicyHistoryReadStep {
     pub(super) unpinned_signers_only: bool,
 }
 
-/// How often a read started over, by what another operation did meanwhile. Each
-/// has its own bound, as only the second one may end in a refusal of the server.
-#[derive(Debug, Clone, Copy, Default)]
-struct Restarts {
-    checkpoint_moved: u8,
-    group_read: u8,
-}
-
 impl std::fmt::Debug for PolicyHistoryReadStep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PolicyHistoryReadStep")
@@ -136,10 +129,7 @@ impl PolicyHistoryReadStep {
         Self {
             read,
             phase: Phase::Start,
-            restarts: Restarts {
-                checkpoint_moved: 0,
-                group_read: 0,
-            },
+            restarts: Restarts::ZERO,
             unpinned_signers_only: false,
         }
     }
@@ -424,15 +414,18 @@ impl PolicyHistoryReadStep {
         )?;
         if self.read.principal_type == "organization"
             && walk.requested_head.is_none()
-            && names_outdated_group(storage, &verified)?
+            && let Some(directory) = outdated_directory(storage, &verified)?
         {
             // Another operation may have read the group while this one waited.
             let again = self.restart(storage, |count| &mut count.group_read);
             return again.unwrap_or_else(|| {
-                Err(SyncError::Keying(KeyingRefusal::verification(
-                    KeyingVerificationCode::Rollback,
-                    "Requested principal history predates the local checkpoint: the organization directory names an older group",
-                )))
+                let false_group = false_group_held(storage, &directory)?;
+                Err(false_group.unwrap_or_else(|| {
+                    SyncError::Keying(KeyingRefusal::verification(
+                        KeyingVerificationCode::Rollback,
+                        "Requested principal history predates the local checkpoint: the organization directory names an older group",
+                    ))
+                }))
             });
         }
         Ok(VerifiedReadProgress::Done(verified))

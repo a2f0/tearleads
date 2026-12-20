@@ -199,14 +199,14 @@ impl DocumentSyncStepMachine {
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let still_queued =
             list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-        let queued_ids: std::collections::BTreeSet<&str> = still_queued
-            .iter()
-            .filter_map(|row| match &row.state {
-                HistoryUpdateState::QueuedLocal { update_id, .. }
-                | HistoryUpdateState::Outbox { update_id, .. } => Some(update_id.as_str()),
-                HistoryUpdateState::SettledTail { .. } => None,
-            })
-            .collect();
+        let queued_ids: std::collections::BTreeSet<&str> =
+            tearleads_core::canonical::collect_btree_set(still_queued.iter().filter_map(|row| {
+                match &row.state {
+                    HistoryUpdateState::QueuedLocal { update_id, .. }
+                    | HistoryUpdateState::Outbox { update_id, .. } => Some(update_id.as_str()),
+                    HistoryUpdateState::SettledTail { .. } => None,
+                }
+            }));
         let remaining_sent: Vec<SentUpdateMeta> = sent_meta
             .iter()
             .filter(|(id, _, _)| queued_ids.contains(id.as_str()))
@@ -409,6 +409,7 @@ mod tests {
             "documentId": "doc-1",
             "organizationId": "org-1",
             "contentKeyBundle": { "contentKeyEpoch": 1 },
+            "documentManifest": { "state": { "epoch": 1 } },
         }));
         let mut deps = StepRuntimeDeps::<
             ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,

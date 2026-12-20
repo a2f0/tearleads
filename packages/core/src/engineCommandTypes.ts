@@ -44,6 +44,7 @@ export interface EngineContactSummary {
   readonly localId: string;
   readonly documentId: string | null;
   readonly containerId: string | null;
+  readonly effectiveAccessLevel: string | null;
   readonly firstName: string;
   readonly lastName: string;
   readonly nickname: string;
@@ -215,6 +216,8 @@ export interface EngineDeviceEnrollmentSummary {
   readonly chainStateHash: string;
   readonly keyEpochCount?: number;
   readonly contactsSystemSlotV2?: string | null;
+  /** Whether a key rotation of this install still has to be followed up. */
+  readonly keyRotationMarked?: boolean;
   readonly updatedAt: string;
 }
 

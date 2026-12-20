@@ -48,6 +48,7 @@ fn proto_containers_local_delete_purge_and_empty_trash() -> TestRes {
         &ctr_rpc("EmptyTrash"),
         &EmptyTrashRequest {
             trash_container_id: trash_id.clone(),
+            continuation: None,
         },
     )?;
     assert!(matches!(
@@ -60,6 +61,7 @@ fn proto_containers_local_delete_purge_and_empty_trash() -> TestRes {
         &ctr_rpc("PurgeContainer"),
         &PurgeContainerRequest {
             container_id: trash_id.clone(),
+            continuation: None,
         },
     )?;
     assert!(matches!(
@@ -203,6 +205,7 @@ fn proto_containers_remote_purge_and_empty_trash_return_typed_sync_status() -> T
         &ctr_rpc("PurgeContainer"),
         &PurgeContainerRequest {
             container_id: "ctr-item-remote".to_owned(),
+            continuation: None,
         },
     )?;
     let Some(purge_container_response::Outcome::RemoteSyncStatus(purge_status)) = purged.outcome
@@ -223,6 +226,7 @@ fn proto_containers_remote_purge_and_empty_trash_return_typed_sync_status() -> T
         &ctr_rpc("EmptyTrash"),
         &EmptyTrashRequest {
             trash_container_id: trash_id,
+            continuation: None,
         },
     )?;
     let Some(empty_trash_response::Outcome::RemoteSyncStatus(empty_status)) = emptied.outcome

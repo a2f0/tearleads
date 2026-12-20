@@ -1,0 +1,55 @@
+#![allow(clippy::unwrap_used)]
+
+use serde_json::{Value, json};
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
+    advance_user_device_chain_checkpoint, upsert_trusted_user_identity_pin,
+};
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_engine::sync::hex_lower;
+
+use crate::host_bridge::HostStoragePort;
+use crate::test_host::NativeCallbackHost;
+use crate::tests_remote_org_mutations::{API, NOW_ISO, TestKeys};
+
+impl TestKeys {
+    /// The change that adds the holder of these keys to a group.
+    pub(crate) fn as_new_member(&self, user_id: &str) -> Value {
+        let (entry, _) = self.group_member(user_id, "member");
+        json!({
+            "userId": user_id,
+            "identityBundleFingerprint": entry.identity_bundle_fingerprint,
+        })
+    }
+
+    /// The install has pinned `user_id` by these keys, and followed their devices.
+    pub(crate) fn verify_as(&self, host: &NativeCallbackHost, user_id: &str) {
+        let recovery_fp = hex_lower(&sha256_bytes(&self.encap_key));
+        let pin = TrustedUserIdentityPin {
+            identity_trust_domain: API.to_owned(),
+            user_id: user_id.to_owned(),
+            format_version: 1,
+            signing_suite: "ML-DSA-87".to_owned(),
+            signing_public_key: encode_canonical_base64(&self.verify_key),
+            signing_key_fingerprint: self.signing_fp.clone(),
+            encapsulation_suite: "ML-KEM-1024".to_owned(),
+            encapsulation_public_key: encode_canonical_base64(&self.encap_key),
+            encapsulation_key_fingerprint: recovery_fp.clone(),
+            first_seen_at: NOW_ISO.to_owned(),
+            provenance: IdentityPinProvenance::Observed,
+        };
+        let checkpoint = UserDeviceChainCheckpoint {
+            identity_trust_domain: API.to_owned(),
+            user_id: user_id.to_owned(),
+            root_signing_key_fingerprint: self.signing_fp.clone(),
+            root_recovery_key_fingerprint: recovery_fp,
+            version: 1,
+            state_hash: self.device_hash.clone(),
+            updated_at: NOW_ISO.to_owned(),
+        };
+        let mut storage = HostStoragePort::new(host);
+        let _ = upsert_trusted_user_identity_pin(&mut storage, &pin).unwrap();
+        let _ = advance_user_device_chain_checkpoint(&mut storage, &checkpoint).unwrap();
+    }
+}

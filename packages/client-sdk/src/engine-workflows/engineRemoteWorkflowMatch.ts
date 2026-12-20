@@ -5,6 +5,7 @@ import type {
   EngineWasmSyncStatus,
   EngineWorkflowPolicy,
 } from "../engine";
+import { WorkflowTimeoutError } from "./engineWorkflowTimeout";
 
 const BUSY_RETRY_FALLBACK_MS = 25;
 /** A renewal can back off for a minute, and a status announces its end. */
@@ -19,38 +20,6 @@ const MAX_TRACKED_CONSUMED_IDS = 128;
 export interface EngineRemoteWorkflowOptions {
   readonly signal?: AbortSignal | undefined;
   readonly timeoutMs?: number | undefined;
-}
-
-export class EngineRemoteWorkflowError extends Error {
-  readonly errorCode: string | null;
-  readonly operation: string;
-  readonly serverMayHaveCommitted: boolean;
-  readonly status: number | null;
-
-  constructor(
-    message: string,
-    details: {
-      readonly errorCode?: string | null | undefined;
-      readonly operation: string;
-      readonly serverMayHaveCommitted?: boolean | undefined;
-      readonly status?: number | null | undefined;
-    },
-  ) {
-    super(message);
-    this.name = "EngineRemoteWorkflowError";
-    this.errorCode = details.errorCode ?? null;
-    this.operation = details.operation;
-    this.serverMayHaveCommitted = details.serverMayHaveCommitted ?? false;
-    this.status = details.status ?? null;
-  }
-}
-
-export function isEngineSyncHttpBusyError(error: unknown): boolean {
-  const message = unknownErrorMessage(error);
-  return (
-    message.includes("sync_http_busy") ||
-    message.includes("another sync HTTP operation is already in flight")
-  );
 }
 
 /**
@@ -311,19 +280,6 @@ export function wasDroppedWhileStarting(
   );
 }
 
-export function workflowDroppedError(
-  operation: string,
-): EngineRemoteWorkflowError {
-  return new EngineRemoteWorkflowError(
-    "sync logged out while request was in flight",
-    {
-      errorCode: "logout_cancelled_outcome_unknown",
-      operation,
-      serverMayHaveCommitted: true,
-    },
-  );
-}
-
 /** Finds the result of the awaited workflow in `status`, if it carries one. */
 export function findMatchingResult<
   TResult extends EngineWasmSyncWorkflowResult,
@@ -457,11 +413,7 @@ export function awaitWorkflowCompletion<
     timer = setTimeout(() => {
       cleanup();
       onAbandoned?.();
-      reject(
-        new Error(
-          `Remote workflow '${operationLabel}' timed out after ${timeoutMs}ms.`,
-        ),
-      );
+      reject(new WorkflowTimeoutError(operationLabel, timeoutMs));
     }, timeoutMs);
     onReady({
       reject: (error) => {

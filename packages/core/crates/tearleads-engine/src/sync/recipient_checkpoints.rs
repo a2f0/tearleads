@@ -5,11 +5,17 @@ use std::fmt;
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, list_principal_policy_checkpoints};
-use tearleads_client::repos::identity_pins::list_user_device_chain_heads;
+use tearleads_client::repos::identity_pins::{
+    VerifiedUserIdentity, list_user_device_chain_heads, list_verified_user_identities,
+};
 use tearleads_core::canonical::StringMap;
+use tearleads_core::identity::user_identity_bundle_fingerprint;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
 use super::mutations::{GroupPrincipalPolicyRef, UserEncryptionTarget};
+use crate::admin::policy_types::PrincipalProjectionEntry;
 
 /// Someone a key is wrapped for, or whose policy the next one follows.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -20,6 +26,8 @@ pub enum Recipient {
     Group(String),
     /// An organization, by `principalId`.
     Organization(String),
+    /// A folder, by `containerId`, that this device has not verified yet.
+    Folder(String),
 }
 
 impl fmt::Display for Recipient {
@@ -28,6 +36,7 @@ impl fmt::Display for Recipient {
             Self::User(id) => ("user", id),
             Self::Group(id) => ("group", id),
             Self::Organization(id) => ("organization", id),
+            Self::Folder(id) => ("folder", id),
         };
         write!(f, "{kind} {id}")
     }
@@ -46,6 +55,19 @@ impl fmt::Display for Recipient {
 pub struct RecipientCheckpoints {
     users: StringMap<Vec<String>>,
     principals: StringMap<(u64, String)>,
+    identities: Identities,
+}
+
+/// What is known of the identities behind the users' devices.
+#[derive(Debug, Clone)]
+enum Identities {
+    /// They were not read, so no member can be checked.
+    NotLoaded,
+    /// The identities this device has pinned, with the devices each has signed.
+    Verified(Vec<VerifiedUserIdentity>),
+    /// Tests whose policies commit to made-up identities.
+    #[cfg(test)]
+    Unchecked,
 }
 
 impl RecipientCheckpoints {
@@ -55,7 +77,7 @@ impl RecipientCheckpoints {
     /// Returns [`SyncError::Repo`] if the database cannot be read.
     #[inline(never)]
     pub fn load<S: StoragePort + ?Sized>(storage: &mut S) -> Result<Self, SyncError> {
-        let mut loaded = Self::empty();
+        let mut loaded = Self::empty(Identities::NotLoaded);
         for (user_id, state_hash) in list_user_device_chain_heads(storage)? {
             if let Some(heads) = loaded.users.get_or_insert_default(&user_id) {
                 heads.push(state_hash);
@@ -76,18 +98,32 @@ impl RecipientCheckpoints {
         Ok(loaded)
     }
 
-    const fn empty() -> Self {
+    /// [`Self::load`], with the identities that [`Self::check_member`] needs. Whoever
+    /// signs a policy needs them, as it carries a key wrapped for its members.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Repo`] if the database cannot be read.
+    pub fn load_with_identities<S: StoragePort + ?Sized>(
+        storage: &mut S,
+    ) -> Result<Self, SyncError> {
+        let mut loaded = Self::load(storage)?;
+        loaded.identities = Identities::Verified(list_verified_user_identities(storage)?);
+        Ok(loaded)
+    }
+
+    const fn empty(identities: Identities) -> Self {
         Self {
             users: StringMap::new(),
             principals: StringMap::new(),
+            identities,
         }
     }
 
-    /// A device that has verified nothing yet.
+    /// A device that has verified nothing yet, and checks no member's identity.
     #[cfg(test)]
     #[must_use]
     pub const fn none() -> Self {
-        Self::empty()
+        Self::empty(Identities::Unchecked)
     }
 
     /// Refuses a user whose device chain has moved past `device_state_hash`.
@@ -104,6 +140,78 @@ impl RecipientCheckpoints {
             ),
             _ => Ok(()),
         }
+    }
+
+    /// [`Self::check_user`] for a member of a policy, whose devices must also belong to
+    /// the identity that the member's signed entry commits to.
+    ///
+    /// The server answers for a user's keys until this device has pinned them, and
+    /// can sign a chain of devices with keys it made up. Only the entry, which an
+    /// admin signed, tells such an identity from the member's own.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::RecipientBehind`] if there is a newer state,
+    /// [`SyncError::Protocol`] if this device has not verified the user's devices, and
+    /// [`SyncError::Keying`] if they belong to another identity.
+    pub(crate) fn check_member(
+        &self,
+        member: &PrincipalProjectionEntry,
+        device_state_hash: &str,
+    ) -> Result<(), SyncError> {
+        self.check_user(&member.user_id, device_state_hash)?;
+        let identities = match &self.identities {
+            Identities::Verified(identities) => identities,
+            Identities::NotLoaded => {
+                return Err(SyncError::protocol(
+                    "the members' identities were not loaded before wrapping a key",
+                ));
+            }
+            #[cfg(test)]
+            Identities::Unchecked => return Ok(()),
+        };
+        let mut verified = identities
+            .iter()
+            .filter(|identity| {
+                identity.user_id == member.user_id
+                    && identity.device_state_hash == device_state_hash
+            })
+            .peekable();
+        if verified.peek().is_none() {
+            return Err(SyncError::Protocol(format!(
+                "this device has not verified the devices of user {}",
+                member.user_id
+            )));
+        }
+        if verified.any(|identity| {
+            bundle_fingerprint(identity)
+                .is_some_and(|bundle| bundle == member.identity_bundle_fingerprint)
+        }) {
+            return Ok(());
+        }
+        Err(another_identity(&member.user_id))
+    }
+
+    /// Adds an identity that this process registered or signed in with itself, so
+    /// that its devices need no other proof.
+    pub(crate) fn remember_identity(&mut self, identity: VerifiedUserIdentity) {
+        if let Identities::Verified(identities) = &mut self.identities {
+            identities.push(identity);
+        }
+    }
+
+    /// A device that has verified these identities, and nothing else.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn knowing(identities: Vec<VerifiedUserIdentity>) -> Self {
+        Self::empty(Identities::Verified(identities))
+    }
+
+    /// These checkpoints, without a check of the members' identities.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn trusting_any_identity(mut self) -> Self {
+        self.identities = Identities::Unchecked;
+        self
     }
 
     /// [`Self::check_user`] for the state that `target` was read from.
@@ -148,6 +256,30 @@ impl RecipientCheckpoints {
     }
 }
 
+/// The refusal of a user whose keys differ from the ones their signed entry names.
+pub(crate) fn another_identity(user_id: &str) -> SyncError {
+    SyncError::Keying(KeyingRefusal::verification(
+        KeyingVerificationCode::HashMismatch,
+        format!(
+            "the keys held for user {user_id} are not the ones that the signed policy names, \
+             so nothing was changed and no key was renewed"
+        ),
+    ))
+}
+
+fn bundle_fingerprint(identity: &VerifiedUserIdentity) -> Option<String> {
+    Some(user_identity_bundle_fingerprint(
+        &identity.identity_trust_domain,
+        &identity.user_id,
+        &decode_canonical_base64(&identity.signing_public_key)?,
+        &decode_canonical_base64(&identity.encapsulation_public_key)?,
+    ))
+}
+
 fn principal_key(principal_type: &str, principal_id: &str) -> String {
     format!("{principal_type}:{principal_id}")
 }
+
+#[cfg(test)]
+#[path = "recipient_checkpoints_tests.rs"]
+mod recipient_checkpoints_tests;

@@ -35,7 +35,12 @@ export type RemoveUserDeviceOutcome =
       readonly personalOrgRotated?: boolean | undefined;
     }
   | { readonly status: "not_active" }
-  | { readonly status: "unavailable"; readonly reason: string };
+  | {
+      readonly status: "unavailable";
+      readonly reason: string;
+      /** The server may have removed the device, and its answer was lost. */
+      readonly mayBeRemoved?: boolean | undefined;
+    };
 
 export type RenameUserDeviceOutcome =
   | { readonly status: "renamed"; readonly label: string | null }

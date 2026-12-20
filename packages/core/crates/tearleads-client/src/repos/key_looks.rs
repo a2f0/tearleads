@@ -19,6 +19,15 @@ pub struct OrganizationKeyLook {
     pub refused_times: i64,
 }
 
+const TABLE: &str = "organization_key_looks";
+
+fn key_bindings(organization_id: &str, user_id: &str) -> Vec<SqlValue> {
+    vec![
+        SqlValue::Text(organization_id.to_owned()),
+        SqlValue::Text(user_id.to_owned()),
+    ]
+}
+
 /// Reads the last finished look of `user_id` at `organization_id`.
 ///
 /// # Errors
@@ -28,27 +37,25 @@ pub fn get_organization_key_look<S: StoragePort + ?Sized>(
     organization_id: &str,
     user_id: &str,
 ) -> Result<Option<OrganizationKeyLook>, RepoError> {
-    let table = "organization_key_looks";
     let res = exec_sql(
         storage,
         r#"SELECT looked_at_ms, feed_cursor, reasons_json, refusals_json, refused_times
            FROM "organization_key_looks"
            WHERE organization_id = ?1 AND user_id = ?2"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-        ],
+        key_bindings(organization_id, user_id),
     )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(OrganizationKeyLook {
-        looked_at_ms: req_i64(row, table, "looked_at_ms")?,
-        feed_cursor: req_text(row, table, "feed_cursor")?,
-        reasons_json: req_text(row, table, "reasons_json")?,
-        refusals_json: req_text(row, table, "refusals_json")?,
-        refused_times: req_i64(row, table, "refused_times")?,
-    }))
+    res.rows
+        .first()
+        .map(|row| {
+            Ok(OrganizationKeyLook {
+                looked_at_ms: req_i64(row, TABLE, "looked_at_ms")?,
+                feed_cursor: req_text(row, TABLE, "feed_cursor")?,
+                reasons_json: req_text(row, TABLE, "reasons_json")?,
+                refusals_json: req_text(row, TABLE, "refusals_json")?,
+                refused_times: req_i64(row, TABLE, "refused_times")?,
+            })
+        })
+        .transpose()
 }
 
 /// Records a finished look in place of the one before.
@@ -61,6 +68,14 @@ pub fn save_organization_key_look<S: StoragePort + ?Sized>(
     user_id: &str,
     look: &OrganizationKeyLook,
 ) -> Result<(), RepoError> {
+    let mut bindings = key_bindings(organization_id, user_id);
+    bindings.extend([
+        SqlValue::Integer(look.looked_at_ms),
+        SqlValue::Text(look.feed_cursor.clone()),
+        SqlValue::Text(look.reasons_json.clone()),
+        SqlValue::Text(look.refusals_json.clone()),
+        SqlValue::Integer(look.refused_times),
+    ]);
     let _ = exec_sql(
         storage,
         r#"INSERT INTO "organization_key_looks"
@@ -73,15 +88,7 @@ pub fn save_organization_key_look<S: StoragePort + ?Sized>(
              reasons_json = excluded.reasons_json,
              refusals_json = excluded.refusals_json,
              refused_times = excluded.refused_times"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-            SqlValue::Integer(look.looked_at_ms),
-            SqlValue::Text(look.feed_cursor.clone()),
-            SqlValue::Text(look.reasons_json.clone()),
-            SqlValue::Text(look.refusals_json.clone()),
-            SqlValue::Integer(look.refused_times),
-        ],
+        bindings,
     )?;
     Ok(())
 }

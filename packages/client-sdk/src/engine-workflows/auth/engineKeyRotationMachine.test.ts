@@ -66,6 +66,26 @@ describe("engine key rotation", () => {
     expect(p.nextAt()).toBeNull();
   });
 
+  test("a status that repeats changes nothing while a check waits", () => {
+    const p = play();
+    p.connect(0, { ...CONNECTED, quiet: false });
+    const waiting = p.state();
+    p.connect(4, { ...CONNECTED, quiet: false });
+    expect(p.state()).toBe(waiting);
+    expect(p.nextAt()).toBe(10);
+  });
+
+  test("an interrupted check stays due and is no failure", () => {
+    const p = play();
+    p.connect(0, CONNECTED);
+    p.finish(5, "interrupted");
+    expect(p.nextAt()).toBe(35);
+    p.at(35, { type: "time-passed" });
+    p.finish(40, "failed");
+    expect(p.nextAt()).toBe(70);
+    expect(p.started).toEqual(["0 alice", "35 alice"]);
+  });
+
   test("a status that was read counts only if none has been pushed since", () => {
     const read = play();
     read.at(0, { connection: CONNECTED, type: "status-read" });

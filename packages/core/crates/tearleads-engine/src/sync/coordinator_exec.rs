@@ -249,6 +249,7 @@ impl SyncEngine {
                     document_id,
                     now_iso,
                 )?;
+                self.request_corrected_name(deps.storage, container_id, document_id)?;
                 Ok(true)
             }
             SyncLaneKind::DocumentSync {
@@ -295,6 +296,23 @@ impl SyncEngine {
                 Ok(true)
             }
         }
+    }
+
+    /// Asks for a folder's name again if its signed head names another document
+    /// than `document_id`, which a listing gave.
+    fn request_corrected_name<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        container_id: &str,
+        document_id: &str,
+    ) -> Result<(), SyncError> {
+        let signed_id = get_container(storage, container_id)?
+            .and_then(|folder| folder.metadata_document_id)
+            .filter(|signed_id| signed_id != document_id);
+        if let Some(signed_id) = signed_id {
+            self.request_metadata_document_sync(container_id.to_owned(), signed_id);
+        }
+        Ok(())
     }
 
     fn execute_parent_lane<S, H, W, B, C, K, R>(
@@ -434,6 +452,7 @@ impl SyncEngine {
         let mut client = self.http_client(deps.http, deps.clock)?;
         let outcome = crawl_container_document_lane(
             deps.storage,
+            deps.rng,
             &mut client,
             container_id,
             &app_kind,

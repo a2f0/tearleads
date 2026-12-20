@@ -33,94 +33,134 @@ interface SentInput {
 }
 
 type Answer = Readonly<Record<string, unknown>>;
+/** What becomes of a removal's answer. */
+type Removal = "answered" | "hanging" | "lost" | "refused";
 
 /** How a workflow ends, or null while the engine says nothing. */
 function endOfWorkflow(
-  input: object,
+  input: SentInput,
   isRefused: boolean,
   looks: Array<Answer | null>,
+  local: { readonly removal: Removal; readonly rotationStatus: string },
 ) {
   if (isRefused) return { error: "conflict", ok: false, status: 409 };
-  if (!("includeAllMembers" in input))
-    return { data: { status: "rotated" }, ok: true };
+  if (input.operation === "removeDevice") {
+    if (local.removal === "answered") {
+      return { data: { status: local.rotationStatus }, ok: true };
+    }
+    if (local.removal === "hanging") return null;
+    return {
+      error: "unavailable",
+      ok: false,
+      serverMayHaveCommitted: local.removal === "lost",
+      status: 503,
+    };
+  }
+  if (!("includeAllMembers" in input)) {
+    return { data: { status: local.rotationStatus }, ok: true };
+  }
   const data = looks.length > 0 ? looks.shift() : { status: "idle" };
   return data ? { data, ok: true } : null;
+}
+
+function subscribeTo<T>(listeners: Set<T>, listener: T): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function answerEngineCommand(
+  command: EngineClientCommand,
+  state: {
+    readonly local: {
+      readonly keyEpochCount: number;
+      readonly keyRotationMarked: boolean;
+      readonly removal: Removal;
+      readonly rotationStatus: string;
+    };
+    readonly looks: Array<Answer | null>;
+    nextId: number;
+    refusals: number;
+    readonly sent: SentInput[];
+    readonly status: EngineWasmSyncStatus;
+  },
+) {
+  if (command.method === "getDeviceEnrollment") {
+    return {
+      enrollment: {
+        keyEpochCount: state.local.keyEpochCount,
+        keyRotationMarked: state.local.keyRotationMarked,
+        status: "enrolled",
+      },
+      kind: "deviceEnrollment",
+    };
+  }
+  if (command.method === "syncStatus") {
+    return { kind: "syncStatus", status: state.status };
+  }
+  if (
+    command.method !== "remoteAuthWorkflow" &&
+    command.method !== "remoteOrgWorkflow"
+  ) {
+    throw new Error(`unexpected command: ${command.method}`);
+  }
+  const { input } = command;
+  state.sent.push({ ...input });
+  const refused =
+    input.operation === "flushPersonalOrgRotation" && state.refusals > 0;
+  if (refused) state.refusals -= 1;
+  const end = endOfWorkflow(input, refused, state.looks, state.local);
+  const lastWorkflowResult = end && {
+    kind: command.method,
+    operation: input.operation,
+    requestId: state.nextId++,
+    ...end,
+  };
+  return {
+    kind: "syncStatus",
+    status: { ...state.status, effects: [], lastWorkflowResult },
+  };
 }
 
 /** An engine that answers from `local` and records what it is asked to send. */
 export function createEngine() {
   const statusListeners = new Set<(status: EngineWasmSyncStatus) => void>();
-  const sent: SentInput[] = [];
   const feedListeners = new Set<() => void>();
-  /** What the next looks at shared organizations end with, null for nothing. */
-  const looks: Array<Answer | null> = [];
-  const local = {
-    keyEpochCount: 1,
-    /** Holds the answers of org workflows back. */
-    orgAnswer: Promise.resolve(),
-    read: Promise.resolve(),
-  };
-  let reads = 0;
-  let refusals = 0;
-  let status = CONNECTED;
-  let nextId = 1;
-  const answer = (command: EngineClientCommand) => {
-    switch (command.method) {
-      case "getDeviceEnrollment":
-        return {
-          enrollment: {
-            keyEpochCount: local.keyEpochCount,
-            status: "enrolled",
-          },
-          kind: "deviceEnrollment",
-        };
-      case "syncStatus":
-        return { kind: "syncStatus", status };
-      case "remoteAuthWorkflow":
-      case "remoteOrgWorkflow": {
-        const { input } = command;
-        sent.push({ ...input });
-        const refused =
-          input.operation === "flushPersonalOrgRotation" && refusals > 0;
-        if (refused) refusals -= 1;
-        const end = endOfWorkflow(input, refused, looks);
-        const lastWorkflowResult = end && {
-          kind: command.method,
-          operation: input.operation,
-          requestId: nextId++,
-          ...end,
-        };
-        return {
-          kind: "syncStatus",
-          status: { ...status, effects: [], lastWorkflowResult },
-        };
-      }
-      default:
-        throw new Error(`unexpected command: ${command.method}`);
-    }
+  const state = {
+    local: {
+      keyEpochCount: 1,
+      keyRotationMarked: false,
+      /** Holds the answers of org workflows back. */
+      orgAnswer: Promise.resolve(),
+      read: Promise.resolve(),
+      removal: "answered" as Removal,
+      rotationStatus: "rotated",
+    },
+    /** What the next looks at shared organizations end with, null for nothing. */
+    looks: [] as Array<Answer | null>,
+    nextId: 1,
+    reads: 0,
+    refusals: 0,
+    sent: [] as SentInput[],
+    status: CONNECTED,
   };
   const client = {
     dispatch: async (command: EngineClientCommand) => {
       if (command.method === "getDeviceEnrollment") {
-        reads += 1;
-        await local.read;
+        state.reads += 1;
+        await state.local.read;
       }
-      const answered = answer(command);
+      const answered = answerEngineCommand(command, state);
       if (command.method === "remoteOrgWorkflow") {
-        await local.orgAnswer;
+        await state.local.orgAnswer;
         // The worker's answer never comes in the same turn.
         await Bun.sleep(0);
       }
       return answered;
     },
-    onSyncStatus(listener: (next: EngineWasmSyncStatus) => void) {
-      statusListeners.add(listener);
-      return () => statusListeners.delete(listener);
-    },
-    subscribe(_slice: string, listener: () => void) {
-      feedListeners.add(listener);
-      return () => feedListeners.delete(listener);
-    },
+    onSyncStatus: (listener: (next: EngineWasmSyncStatus) => void) =>
+      subscribeTo(statusListeners, listener),
+    subscribe: (_slice: string, listener: () => void) =>
+      subscribeTo(feedListeners, listener),
   } as unknown as EngineClient;
   return {
     /** An organization has changed. */
@@ -129,23 +169,23 @@ export function createEngine() {
     },
     client,
     emit(next: EngineWasmSyncStatus) {
-      status = next;
+      state.status = next;
       for (const listener of statusListeners) listener(next);
     },
     listeners: () => statusListeners.size + feedListeners.size,
-    local,
-    looks,
+    local: state.local,
+    looks: state.looks,
     /** How often a check has asked for this install's own keys. */
-    reads: () => reads,
+    reads: () => state.reads,
     refuseNext(count: number) {
-      refusals = count;
+      state.refusals = count;
     },
     /** The organizations that a rotation was asked for, in order. */
     rotations: () =>
-      sent
+      state.sent
         .filter((input) => input.operation === "flushPersonalOrgRotation")
         .map((input) => input.organizationId),
-    sent,
+    sent: state.sent,
   };
 }
 

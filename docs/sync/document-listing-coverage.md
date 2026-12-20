@@ -33,6 +33,16 @@ adding an update. The mechanism is the one
   store keeps the access context of the head it last read, so this is what
   refreshes it after a peer's link change or rotation whose hint was lost. A
   record with no key bundle has completed no pull and is not covered.
+- Access epoch. The record stores the epoch of its access manifest, which is the
+  number a listing names. The content key has an epoch of its own that a key
+  renewal raises under an unchanged manifest, so the two never mix. A listing
+  whose access epoch is below the stored one moves no link and no right, but
+  it still owes the read: the lane's watermark passes the row all the same.
+  Earlier builds stored the key epoch here. On its first start, and after a
+  backup is restored, a device lowers such an epoch to the one of its verified
+  checkpoint. If any document was wrong, it lists every folder once more from
+  the beginning, because a move may have been passed over in any of them
+  ([`run_local_repairs`](../../packages/core/crates/tearleads-client/src/schema/repairs.rs)).
 - Durability. The debt is written to `document_listing_revalidations`, at the
   listed count and the listed head's access epoch, before the listed row is
   applied and before the lane's watermark advances past it. Applying a row

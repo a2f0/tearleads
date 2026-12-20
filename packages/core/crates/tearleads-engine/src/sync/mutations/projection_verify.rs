@@ -22,6 +22,7 @@ use super::projection_citations::assert_served_ancestors_descend_from_citations;
 use super::projection_replay::{
     VerificationMemo, VerifiedContainerNode, verify_container_bundle_memoized,
 };
+use super::projection_signers::container_signers;
 pub use super::projection_verify_doc::verify_document_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
@@ -51,6 +52,24 @@ pub(crate) fn verify_container_writer_projection(
         group_policies,
         &mut memo,
     )
+}
+
+/// Verifies `projection` as [`verify_container_writer_projection`] does. Returns the IDs of
+/// the users whose signatures that took: the server can send changes that nothing refers to.
+pub(in crate::sync) fn signers_of_container_projection(
+    projection: &Value,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+) -> Result<BTreeSet<String>, SyncError> {
+    let mut memo = VerificationMemo::new();
+    verify_container_writer_projection_with_memo(
+        projection,
+        &[],
+        signer_public_keys,
+        group_policies,
+        &mut memo,
+    )?;
+    Ok(container_signers(&memo))
 }
 
 pub(super) fn verify_container_writer_projection_with_memo(
@@ -98,6 +117,7 @@ pub(super) fn verify_container_writer_projection_with_memo(
     )?;
     for (verified, level) in verified_path.iter().zip(keks.iter()) {
         verify_kek_level_against_bundle(verified, level)?;
+        verify_kek_level_parent_as_signed(verified, level, memo)?;
     }
     let leaf = verified_path
         .last()
@@ -161,6 +181,15 @@ pub(super) fn verify_container_manifest_path(
     let mut prev_cid: Option<String> = None;
     for (idx, bundle) in path.iter().enumerate() {
         let mh = req_str(bundle, "manifestHash", "path bundle")?;
+        // Everything after this reads the copy on the path, so that one is verified.
+        if bundles_by_hash
+            .get(mh)
+            .is_some_and(|other| *other != bundle)
+        {
+            return Err(SyncError::Crypto(format!(
+                "conflicting container manifest bundle bytes for {mh}"
+            )));
+        }
         let verified = verify_container_bundle_memoized(
             mh,
             bundles_by_hash,
@@ -195,6 +224,38 @@ pub(super) fn verify_container_manifest_path(
         verified_nodes.push(verified);
     }
     Ok(verified_nodes)
+}
+
+/// Compares the parent key that `level` was made under with the signed one.
+///
+/// Nobody signs a key level, and whoever was removed above can wrap the old key
+/// for the new parent key. The signed state pins the parent state that the key
+/// was made under: only an event that makes a new key changes the pin.
+fn verify_kek_level_parent_as_signed(
+    verified: &VerifiedContainerNode,
+    level: &Value,
+    memo: &VerificationMemo,
+) -> Result<(), SyncError> {
+    let cid = verified.container_id.as_str();
+    let signed = match verified.parent_manifest_hash.as_deref() {
+        None => None,
+        Some(pin) => {
+            let parent = memo.get(pin).ok_or_else(|| {
+                SyncError::Crypto(format!("missing pinned parent manifest for {cid}"))
+            })?;
+            let epoch_id = req_str(&parent.state, "containerKeyEpochId", "pinned parent state")?;
+            Some(epoch_id)
+        }
+    };
+    let served = level
+        .get("parentContainerKeyEpochId")
+        .and_then(Value::as_str);
+    if served != signed {
+        return Err(SyncError::Crypto(format!(
+            "containerKek parentContainerKeyEpochId for {cid} disagrees with its signed parent"
+        )));
+    }
+    Ok(())
 }
 
 fn verify_kek_level_against_bundle(

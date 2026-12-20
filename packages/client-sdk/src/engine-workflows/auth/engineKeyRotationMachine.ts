@@ -116,7 +116,9 @@ function onStatus(
   const dueSince = own.connection
     ? own.dueSince
     : due(own, now + afterConnectMs);
-  return { ...own, connection, dueSince };
+  const isKnown =
+    dueSince === own.dueSince && own.connection?.quiet === connection.quiet;
+  return isKnown ? own : { ...own, connection, dueSince };
 }
 
 function onCheckFinished(
@@ -130,10 +132,14 @@ function onCheckFinished(
   const { connection, dueSince, last, owner } = state;
   const failed = outcome === "failed";
   const isOpen = failed || outcome === "interrupted";
-  const nextDue = isOpen ? 0 : repeatMs;
+  const nextDue = isOpen
+    ? (dueSince ?? now)
+    : repeatMs === null
+      ? dueSince
+      : due(state, now + repeatMs);
   return {
     connection,
-    dueSince: nextDue === null ? dueSince : due(state, now + nextDue),
+    dueSince: nextDue,
     last: {
       at: now,
       failures: failed ? (last?.failures ?? 0) + 1 : 0,

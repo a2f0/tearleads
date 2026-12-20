@@ -8,26 +8,24 @@ import {
 } from "@tearleads/crypto";
 import type { createTestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
-import { routeApp } from "../../src/routeApp";
-import { fetchUserDeviceChain } from "./api";
+import { commitUserDeviceState, fetchUserDeviceChain } from "./api";
 
 type TestActor = ReturnType<typeof createTestUser>;
 
+interface DeviceChange {
+  readonly add?: ReturnType<typeof generateUserDeviceKeys>;
+  readonly removeDeviceId?: string;
+  readonly signedAt: string;
+}
+
 /**
- * Commits a root-signed device add or removal onto `user`'s device chain and
- * returns the new head `stateHash` (and new `userKeyEpochSecret` on removal).
+ * A root-signed device add or removal that extends `user`'s stored chain. A
+ * removal opens a new key epoch.
  */
-export async function commitDeviceChange(
+export async function authorDeviceChange(
   user: TestActor,
-  change: {
-    readonly add?: ReturnType<typeof generateUserDeviceKeys>;
-    readonly removeDeviceId?: string;
-    readonly signedAt: string;
-  },
-): Promise<{
-  readonly stateHash: string;
-  readonly version: number;
-}> {
+  change: DeviceChange,
+) {
   const chainRes = await fetchUserDeviceChain(user.userId, user.token);
   expect(chainRes.status).toBe(200);
   const served = (await chainRes.json()) as { links: UserDeviceStateLink[] };
@@ -41,7 +39,7 @@ export async function commitDeviceChange(
     links: served.links,
   });
   invariant(verified.ok, "expected valid device chain");
-  const authored = await authorUserDeviceState({
+  return authorUserDeviceState({
     identity,
     progress: verified.value,
     addDevices: change.add
@@ -62,16 +60,18 @@ export async function commitDeviceChange(
     signer: { kind: "root", signingPrivateKey: user.signing.signingPrivateKey },
     signedAt: change.signedAt,
   });
-  const res = await routeApp.fetch(
-    new Request("http://localhost/auth/device-state", {
-      method: "PUT",
-      headers: {
-        authorization: `Bearer ${user.token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(authored.bundle),
-    }),
-  );
+}
+
+/** Commits a device change and returns the new head. */
+export async function commitDeviceChange(
+  user: TestActor,
+  change: DeviceChange,
+): Promise<{
+  readonly stateHash: string;
+  readonly version: number;
+}> {
+  const authored = await authorDeviceChange(user, change);
+  const res = await commitUserDeviceState(authored.bundle, user.token);
   expect(res.status).toBe(200);
   const stateHash = authored.progress.stateHashes.at(-1);
   invariant(stateHash, "expected stateHash");

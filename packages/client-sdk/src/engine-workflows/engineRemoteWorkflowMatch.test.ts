@@ -6,9 +6,14 @@ import type {
 import type { EngineClient, EngineWorkflowPolicy } from "../engine";
 import { dispatchAndAwaitWorkflowResult } from "./engineRemoteWorkflow";
 import {
+  EngineRemoteWorkflowError,
+  isOutdatedOrganizationError,
+} from "./engineRemoteWorkflowError";
+import {
   waitForHttpSlotFree,
   wasDroppedWhileStarting,
 } from "./engineRemoteWorkflowMatch";
+import { WorkflowTimeoutError } from "./engineWorkflowTimeout";
 
 const RENEWING = new Error("[sync_http_busy] the session is being renewed");
 
@@ -245,6 +250,11 @@ describe("dispatchAndAwaitWorkflowResult", () => {
     expect(await Promise.all(waiting)).toEqual(cancelled);
   });
 
+  test("a workflow that ends too late is told apart from one that failed", async () => {
+    const { client } = scriptedClient([{ pendingHttpRequestId: 5 }]);
+    await expect(awaitQuery(client)).rejects.toThrow(WorkflowTimeoutError);
+  });
+
   test("a caller that gave up takes no result", async () => {
     const unnamed = { pendingHttpRequestId: null };
     const { client, emit } = scriptedClient([unnamed, unnamed]);
@@ -276,4 +286,18 @@ describe("dispatchAndAwaitWorkflowResult", () => {
     await Promise.all(callers);
     expect(taken).toEqual([queryResult(5, true), queryResult(6, true)]);
   });
+});
+
+test("a change is sent again only if it was certainly not made", () => {
+  const refused = (message: string, serverMayHaveCommitted: boolean) =>
+    isOutdatedOrganizationError(
+      new EngineRemoteWorkflowError(message, {
+        operation: "createGroup",
+        serverMayHaveCommitted,
+      }),
+    );
+  const behind = "the state held for organization org-1 is stale";
+  expect(refused(behind, false)).toBe(true);
+  expect(refused(behind, true)).toBe(false);
+  expect(refused("the server refused the session", false)).toBe(false);
 });

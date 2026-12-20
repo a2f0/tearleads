@@ -242,6 +242,28 @@ pub(super) fn index_verified_projection_manifests(
     tearleads_core::canonical::StringMap<&Value>,
     tearleads_core::canonical::StringMap<&Value>,
 ) {
+    index_projection_manifests(doc_projection, false)
+}
+
+/// [`index_verified_projection_manifests`] with the paths of folders that this
+/// member cannot open, and with the states that each folder event cites. The
+/// verification of a projection covers both.
+pub(super) fn index_all_verified_projection_manifests(
+    doc_projection: &Value,
+) -> (
+    tearleads_core::canonical::StringMap<&Value>,
+    tearleads_core::canonical::StringMap<&Value>,
+) {
+    index_projection_manifests(doc_projection, true)
+}
+
+fn index_projection_manifests(
+    doc_projection: &Value,
+    everything: bool,
+) -> (
+    tearleads_core::canonical::StringMap<&Value>,
+    tearleads_core::canonical::StringMap<&Value>,
+) {
     let mut docs = tearleads_core::canonical::StringMap::new();
     insert_bundle_by_hash(doc_projection.get("documentManifest"), &mut docs);
     insert_bundle_array(doc_projection.get("documentManifestHistory"), &mut docs);
@@ -249,27 +271,20 @@ pub(super) fn index_verified_projection_manifests(
     let mut pool: tearleads_core::canonical::StringMap<&Value> =
         tearleads_core::canonical::StringMap::new();
     let mut roots: Vec<String> = Vec::new();
-    if let Some(paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for p in paths {
-            for_each_bundle_with_hash(p.get("path"), |mh, b| {
-                let _ = pool.insert(mh.to_owned(), b);
-                roots.push(mh.to_owned());
-            });
-        }
-    }
-    if let Some(dep_paths) = doc_projection
-        .get("documentManifestContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for p in dep_paths {
-            for_each_bundle_with_hash(Some(p), |mh, b| {
-                let _ = pool.insert(mh.to_owned(), b);
-                roots.push(mh.to_owned());
-            });
-        }
+    let entries = |field: &str| {
+        let entries = doc_projection.get(field).and_then(Value::as_array);
+        entries.into_iter().flatten()
+    };
+    let public_paths = everything.then(|| entries("linkedContainerPublicPaths"));
+    let paths = entries("authorizingContainerPaths")
+        .chain(public_paths.into_iter().flatten())
+        .filter_map(|entry| entry.get("path"))
+        .chain(entries("documentManifestContainerPaths"));
+    for path in paths {
+        for_each_bundle_with_hash(Some(path), |mh, b| {
+            let _ = pool.insert(mh.to_owned(), b);
+            roots.push(mh.to_owned());
+        });
     }
     if let Some(paths) = doc_projection
         .get("authorizingContainerPaths")
@@ -307,7 +322,10 @@ pub(super) fn index_verified_projection_manifests(
             continue;
         };
         let _ = ctrs.insert(mh, bundle);
-        for dep in container_bundle_commitment_edges(bundle) {
+        let cited = bundle.pointer("/event/event/dependencyManifestHashes");
+        let cited = cited.filter(|_| everything).and_then(Value::as_array);
+        let cited = cited.into_iter().flatten().filter_map(Value::as_str);
+        for dep in container_bundle_commitment_edges(bundle).chain(cited) {
             if !ctrs.contains_key(dep) {
                 stack.push(dep.to_owned());
             }

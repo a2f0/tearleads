@@ -16,7 +16,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
+    make_root_plan, make_system_folder_plan, signer_keys_for, status_resp,
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
@@ -426,7 +426,8 @@ fn remote_sync_refusals_owner_and_collaborator_are_idempotent_on_rerun() {
     let collab = UserActor::new(&mut rng, "org-collab", "user-collab", "dev-collab");
 
     let root = make_root_plan(&mut rng, "org-owner", "ctr-root", &owner);
-    let trash = make_root_plan(&mut rng, "org-owner", "ctr-trash", &owner);
+    let slot = super::deterministic::derive_organization_trash_system_slot("org-owner");
+    let trash = make_system_folder_plan(&mut rng, &root, "ctr-trash", &slot, &owner);
     let collab_root = make_root_plan(&mut rng, "org-collab", "ctr-collab-root", &collab);
     seed_owner_trash_container(&mut db);
     seed_container(&mut collab_db, "ctr-collab-root", "org-collab", None, true);

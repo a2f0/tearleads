@@ -5,6 +5,7 @@ use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pendi
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
+use tearleads_client::repos::container_roles::find_container_role_claim;
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
 use tearleads_client::repos::search::search_documents_hybrid;
 use tearleads_core::canonical::StringMap;
@@ -281,6 +282,7 @@ fn end_to_end_chacha20_sqlite_export_restore_preserves_anchors_device_tables_and
         &mut dst_conn,
         &mut dst_blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &exported.bytes,
         &RestoreLocalBackupOptions {
@@ -325,12 +327,12 @@ fn end_to_end_chacha20_sqlite_export_restore_preserves_anchors_device_tables_and
     );
 }
 
-#[test]
-fn restore_upgrades_behind_v24_ledger() {
-    let dir = TempTestDir::new("backup-behind-v24");
+/// Makes a database older with `sql`, and restores its backup on another device.
+fn restore_older_backup(name: &str, sql: &str) -> (TempTestDir, NativeSqliteConnection) {
+    let dir = TempTestDir::new(name);
     let mut src = open_chacha_db(&dir, "src.db", 0x61);
     src.exec(&SqlQuery {
-        sql: r#"DELETE FROM "local_schema_migrations" WHERE version >= 25"#.to_owned(),
+        sql: sql.to_owned(),
         bindings: Vec::new(),
     })
     .unwrap();
@@ -359,6 +361,7 @@ fn restore_upgrades_behind_v24_ledger() {
         &mut dst,
         &mut src_blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &exported.bytes,
         &RestoreLocalBackupOptions {
@@ -368,6 +371,21 @@ fn restore_upgrades_behind_v24_ledger() {
         },
     )
     .unwrap();
+    (dir, dst)
+}
+
+/// Nothing opens the database again before the restored folders are listed.
+#[test]
+fn restore_adds_the_tables_that_the_backup_is_older_than() {
+    let older = r#"DROP TABLE "container_role_claims""#;
+    let (_dir, mut dst) = restore_older_backup("backup-without-claims", older);
+    assert_eq!(find_container_role_claim(&mut dst, "folder").unwrap(), None);
+}
+
+#[test]
+fn restore_upgrades_behind_v24_ledger() {
+    let older = r#"DELETE FROM "local_schema_migrations" WHERE version >= 25"#;
+    let (_dir, mut dst) = restore_older_backup("backup-behind-v24", older);
     let max_ver = dst
         .exec(&SqlQuery {
             sql: r#"SELECT max(version) AS v FROM "local_schema_migrations""#.to_owned(),
@@ -417,6 +435,7 @@ fn restore_applies_not_null_column_default_for_omitted_fields() {
         &mut dst,
         &mut blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &archive_with_default,
         &RestoreLocalBackupOptions {

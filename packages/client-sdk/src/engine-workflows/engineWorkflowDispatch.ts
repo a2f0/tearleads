@@ -8,11 +8,16 @@ import type {
 import { workflowPolicyOf } from "../engine";
 import { trackForegroundWork } from "./engineForegroundWork";
 import {
+  isEngineSyncHttpBusyError,
+  WorkflowNotStartedError,
+  workflowDroppedError,
+  workflowLostError,
+} from "./engineRemoteWorkflowError";
+import {
   awaitWorkflowCompletion,
   extractStartedWorkflowId,
   findMatchingBufferedResult,
   findMatchingResult,
-  isEngineSyncHttpBusyError,
   type MatchingWorkflowPredicate,
   recordConsumedWorkflowRequestId,
   scheduleAbandonedSecretCleanup,
@@ -20,7 +25,6 @@ import {
   wasCutShortByRenewal,
   wasDroppedByLogout,
   wasDroppedWhileStarting,
-  workflowDroppedError,
 } from "./engineRemoteWorkflowMatch";
 import { readSettledStatus } from "./engineSettledRenewal";
 
@@ -59,6 +63,11 @@ export interface WorkflowDispatch<
     response: EngineResponse,
   ) => WorkflowStart<TLocal> | null;
   readonly signal?: AbortSignal | undefined;
+  /**
+   * Keeps a workflow from starting once it aborts. Unlike `signal`, it leaves
+   * one that has started alone, and its caller still gets the result.
+   */
+  readonly stopBeforeStart?: AbortSignal | undefined;
   readonly timeoutMs?: number | undefined;
 }
 
@@ -66,8 +75,11 @@ export interface WorkflowDispatch<
 function consumedRequestIdsOf(client: EngineClient): Set<number> {
   let consumed = consumedRequestIdsByClient.get(client);
   if (!consumed) {
-    consumed = new Set();
-    consumedRequestIdsByClient.set(client, consumed);
+    const ids = new Set<number>();
+    consumed = ids;
+    consumedRequestIdsByClient.set(client, ids);
+    // A new engine numbers its requests from 1 again.
+    client.onEngineRestart?.(() => ids.clear());
   }
   return consumed;
 }
@@ -95,6 +107,10 @@ async function runWorkflowAttempt<
   timeoutMs: number,
 ): Promise<WorkflowOutcome<TResult, TLocal>> {
   const { claimToken, client, command, match, operationLabel, signal } = input;
+  // Asked again for each attempt, since the workflow may have waited for its turn.
+  if (input.stopBeforeStart?.aborted) {
+    throw new WorkflowNotStartedError(operationLabel);
+  }
   const consumed = consumedRequestIdsOf(client);
   const bufferedStatuses: EngineWasmSyncStatus[] = [];
   let workflowId: number | null = null;
@@ -131,12 +147,23 @@ async function runWorkflowAttempt<
       waiting.reject(workflowDroppedError(operationLabel));
     }
   });
+  // A new engine gives the same number to another request, whose result must
+  // not pass for this one's. Before the wait there is nothing to refuse: the
+  // command either fails with its engine, or was still queued and goes to the
+  // new one. Its answer is taken before another engine can be announced.
+  const unsubscribeRestart = client.onEngineRestart?.(() => {
+    bufferedStatuses.length = 0;
+    waiting?.reject(workflowLostError(operationLabel));
+  });
   // Runs at once when the wait ends, so that a caller which gave up takes no
   // result that arrives right after.
   let listening = true;
   const stopListening = () => {
     waiting = null;
-    if (listening) unsubscribe();
+    if (listening) {
+      unsubscribe();
+      unsubscribeRestart?.();
+    }
     listening = false;
   };
 

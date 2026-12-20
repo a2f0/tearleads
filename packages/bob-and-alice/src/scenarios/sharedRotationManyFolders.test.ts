@@ -6,6 +6,7 @@ import {
   renewMemberKey,
 } from "../harness/groupKeyEpochs";
 import {
+  letADayPassSinceKeyLooks,
   openGroupsWithFolders,
   recordSharedRotationRuns,
 } from "../harness/sharedRotationRuns";
@@ -38,7 +39,7 @@ test("each run rotates one group, however many are outdated", async () => {
 
   await renewMemberKey(world, bob, [alice]);
   const runs = recordSharedRotationRuns(admin);
-  admin.letADayPassSinceKeyLooks();
+  letADayPassSinceKeyLooks(admin);
   admin.setOnline(true);
   const outdated = [...teams.map(({ id }) => id), membersId];
   await until(

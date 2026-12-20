@@ -131,9 +131,11 @@ test(
     const requests = await measureWorkflowRequests({
       label: "explorer refresh after edits whose hints were lost",
       budget: {
-        total: 5,
-        bodyBytes: { request: 5_850, response: 76_400 },
+        total: 6,
+        bodyBytes: { request: 5_700, response: 110_500 },
         byRequest: {
+          // To check who signed the first edit of the recovered device.
+          "GET /auth/device-states/:userId": 1,
           "POST /containers/parent-lanes/query": 1,
           "POST /containers/documents/query": 2,
           "POST /documents/writer-projections/query": 1,

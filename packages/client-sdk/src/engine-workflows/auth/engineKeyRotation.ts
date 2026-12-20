@@ -154,11 +154,6 @@ export function bindEngineKeyRotation(
   };
   const logError = (message: string, error: unknown) =>
     tearleads.logError(message, error);
-  const personal = createKeyRotationFollower({
-    logError,
-    runCheck: createKeyRotationChecker(context),
-    timing: options.timing ?? DEFAULT_TIMING,
-  });
   const checkShared = createSharedKeyRotationChecker(context);
   const shared = followSharedOrganizations(
     (left) =>
@@ -169,6 +164,16 @@ export function bindEngineKeyRotation(
       }),
     (organizationId) => reportGroupKeyRefusals(client, organizationId, []),
   );
+  const checkPersonal = createKeyRotationChecker(context);
+  const personal = createKeyRotationFollower({
+    logError,
+    runCheck: async (check) => {
+      const outcome = await checkPersonal(check);
+      if (outcome === "checked") shared.dispatchToAll({ type: "check-wanted" });
+      return outcome;
+    },
+    timing: options.timing ?? DEFAULT_TIMING,
+  });
   let heardPush = false;
   const onStatus = (
     type: "status-pushed" | "status-read",

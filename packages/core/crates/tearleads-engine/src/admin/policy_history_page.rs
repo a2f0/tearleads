@@ -37,7 +37,8 @@ pub(super) struct PageWindow {
 
 /// Signed group directories of a page's organization versions.
 pub(super) struct PageDirectories {
-    pub(super) admin_group_id: String,
+    /// The Admins group's state in the newest of them.
+    pub(super) admins: PrincipalHeadRef,
     /// What each version shown changed in the directory, oldest first.
     pub(super) changes: Vec<OrganizationGroupHeadDiff>,
 }
@@ -126,8 +127,12 @@ impl PageWindow {
             previous = Some(directory.group_heads);
             admin_group_id = directory.admin_group_id;
         }
+        let mut heads = previous.into_iter().flatten();
+        let admins = heads.find(|head| head.principal_id == admin_group_id);
         Ok(PageDirectories {
-            admin_group_id,
+            admins: admins.ok_or_else(|| {
+                SyncError::protocol("organization policy history names no Admins head")
+            })?,
             changes,
         })
     }

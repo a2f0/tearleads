@@ -134,8 +134,13 @@ impl SharedOrgHttp {
     fn policy(&self, kind: &str, id: &str, query: &str) -> Option<Value> {
         let states = self.policies.get(id)?;
         let organization = format!("/principals/organization/{ORG_ID}/policy");
+        let members = format!("/principals/group/{MEMBER_GRP}/policy");
         let is_organization = |request: &&String| request.starts_with(&organization);
-        if self.shows_old_lists && self.requests.iter().filter(is_organization).count() > 1 {
+        let is_members = |request: &&String| request.starts_with(&members);
+        if self.shows_old_lists
+            && (self.requests.iter().filter(is_organization).count() > 1
+                || self.requests.iter().filter(is_members).count() > 1)
+        {
             let shown = &states[..states.len() - 1];
             let page = StatefulPersonalOrgHttp::policy_page(kind, id, shown);
             return Some(one_page(page, query));

@@ -108,21 +108,28 @@ fn a_folder_that_names_an_unread_group_is_no_incident() {
 }
 
 /// This install knows that `Editors` belongs to another organization, so the
-/// directory and the folder contradict what it verified before. The other groups
-/// go on.
+/// directory and the folder contradict what it verified before — both when
+/// Carol signed the folder (access check) and when Alice signed it
+/// (`check_stored_group_owners`). The other groups go on.
 #[test]
 fn a_group_of_another_organization_excuses_no_folder() {
-    for editors in BOTH_PLACES {
-        let incidents = incidents_without_editors(135, Some(ANOTHER_ORG), |folders, rng| {
-            folders.add_folder_that_carol_changed(rng, FOLDER, editors);
-        });
-        let mut named: Vec<_> = incidents
-            .iter()
-            .map(|incident| (incident.object_id.as_deref(), incident.code.as_str()))
-            .collect();
-        named.sort_unstable();
-        let expected = [MEMBER_GRP, EDITORS_GRP].map(|id| (Some(id), "unauthorized"));
-        assert_eq!(named, expected, "{editors:?}");
+    for carol_changed in [false, true] {
+        for editors in BOTH_PLACES {
+            let incidents = incidents_without_editors(135, Some(ANOTHER_ORG), |folders, rng| {
+                if carol_changed {
+                    folders.add_folder_that_carol_changed(rng, FOLDER, editors);
+                } else {
+                    folders.add_folder(rng, FOLDER, editors);
+                }
+            });
+            let mut named: Vec<_> = incidents
+                .iter()
+                .map(|incident| (incident.object_id.as_deref(), incident.code.as_str()))
+                .collect();
+            named.sort_unstable();
+            let expected = [MEMBER_GRP, EDITORS_GRP].map(|id| (Some(id), "unauthorized"));
+            assert_eq!(named, expected, "carol_changed={carol_changed} {editors:?}");
+        }
     }
 }
 

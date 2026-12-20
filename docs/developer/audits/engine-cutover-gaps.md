@@ -54,7 +54,7 @@ afterwards. **Read** means it comes from the code alone.
 | 11 | Leaving rejected updates out of attribution | Run | B13 |
 | 12 | Deleting attachment bytes nothing names | Read | B14 |
 | 13 | Smaller ones | Read | see the entry |
-| 14 | Checking a listed folder's role and name | Run | B17 |
+| 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
 | 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
 | 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Read | Team B, after B17 |
@@ -137,22 +137,16 @@ caller back in place, the engine's own rotation
 ([`shared_org_rotation.rs`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation.rs))
 showed five faults:
 
-- **Only a sole signer could rotate.** Run: a second administrator, with all
-  identities pinned, failed with `missing_dependency`, and the engine recorded a
-  security incident although the server was honest. Fixed.
+- **Only a sole signer could rotate.** Fixed: a second administrator with pinned
+  identities no longer fails with `missing_dependency`.
 - **A deleted folder stops its group.** Run, see entry 3.
-- **A failed read counted as nothing to do.** Run: after one `503` for a member's
-  key, nothing was tried again in 61 seconds. Fixed.
-- **About 62 members were the limit.** Read: each member costs one request, and
-  a workflow may send 64 (`MAX_REMOTE_WORKFLOW_STEPS`). Fixed: a look goes on
-  over several workflows.
-- **A member this install never verified stops it.** Run, in a personal
-  organization as well: the rotation ends with "missing trusted identity pin for
-  member"
-  ([`personal_org_rotation_trust.rs`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_trust.rs)),
-  the group stays at epoch 1, and no incident is recorded. Sharing a folder asks
-  the signed member list in that case (`verifyRosterRecipient`). Fixed for
-  shared organizations, which ask it now too. Personal ones still stop.
+- **A failed read counted as nothing to do.** Fixed: a `503` on a member's key
+  is now retried.
+- **About 62 members were the limit.** Fixed: a look spans several workflows
+  rather than hitting the 64-step cap (`MAX_REMOTE_WORKFLOW_STEPS`).
+- **A member this install never verified stops it.** Fixed for shared
+  organizations, which ask the signed member list (`verifyRosterRecipient`);
+  personal ones still stop (`personal_org_rotation_trust.rs`).
 
 **Fix:** done, apart from the deleted folder; see
 [when it runs](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device).
@@ -340,11 +334,16 @@ name it are deleted.
 | The API version and network failures of sync. The engine keeps the version and nothing reads it ([`http.rs:138`](../../../packages/core/crates/tearleads-engine/src/sync/http.rs)) | The System Monitor can show the API version as unknown | Put it in the engine's status |
 | Dropping the cached key projection behind Document Info. It hung on the events feed (`engineRuntimeShell.ts:292`) | Document Info can show old access details until the app restarts | Read it from the engine |
 | The names of custom groups while offline. They are kept in memory only ([`engineGroupNameHydration.ts:22`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNameHydration.ts)), and `save_org_group_display_names` ([`org_read_model.rs:241`](../../../packages/core/crates/tearleads-client/src/repos/org_read_model.rs)) has no caller | After a restart without a network, the group is called "Group name unavailable" | Save the names. Team B, late |
-| Sending an imported picture, PDF, audio, video or other binary file. Its first edit is held back until the file is attached, and nothing looks for such documents at start (`list_deferred_tail_document_scopes`, [`documents.rs:243`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs)) | If the app closes while such a file is being imported, the document stays on the device, unsent and not listed as unsynced. Attaching a file or changing a field sends it; by reading, changing its text does not | Team B, early. List them in `select_local_document_create` ([`sync_intent_eligible.rs:364`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_intent_eligible.rs)) |
+| Linking a stored file to its imported document. The app writes the bytes first and attaches them in a second step ([`engineDocumentStoreOps.ts:68`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreOps.ts)), and nothing records in between which document they belong to. The document itself, which used to stay unsent, now goes out after two minutes ([`held_births.rs`](../../../packages/core/crates/tearleads-engine/src/editing/held_births.rs)) | If the app closes between the two steps, the document arrives without its file, and nothing says so. The user's own file is untouched and can be imported again. The stored bytes stay on the device for good | Record the document and the key before the bytes are written, and say in the document that it has no file |
 | Signing the folders below a moved, rekeyed or unshared folder again, so that they cite its new head. [The list](engine-uncalled-functions.md#folders-below-a-changed-folder-are-not-signed-again) has each place | Nothing. A dishonest server can show the older evidence beside those folders for longer | Team A. Call `recite_held_pinned_descendants` there too |
 | Wiping a database that cannot be decrypted. #3970 removed this on purpose | The open fails and shows an error | Correct [the Sentry runbook](../operations/sentry.md), which still describes the wipe |
 
 ### 14. The listing says which folder is Trash
+
+**Fixed.** A listed role or name counts only if the folder's signed head has it
+([`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/container_roles.rs)).
+A false role stored before the fix stays until the folder is next verified; B17's
+second part covers that. The rest describes `3bc45ccf7`.
 
 A folder's signed head names its parent, its role (Trash, Contacts and so on)
 and the document that holds its name. Before, the client checked a listed folder
@@ -372,9 +371,6 @@ What a dishonest server gains, without any security incident on the device:
 
 Whether the server can show the name of *another* folder is not answered yet. In
 the run, the swapped document never reached the client.
-
-**Fix:** count a listed role or name document only when the signed head of the
-folder confirms it. B17.
 
 ### 15. The listing sets a folder's access level
 

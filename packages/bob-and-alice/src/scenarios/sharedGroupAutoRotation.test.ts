@@ -3,6 +3,7 @@ import { unwrapDek } from "@tearleads/crypto";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
+import { letADayPassSinceKeyLooks } from "../harness/sharedRotationRuns";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 
@@ -242,7 +243,7 @@ test("member continues reading/writing after device removal before admin rotatio
   //    members' keys, sees that Bob has a newer one (epoch 1 < 2), and rotates
   //    Members and Editors without any user prompt.
   aliceDevice.enterOrganization(alicePersonalOrgId);
-  aliceDevice.letADayPassSinceKeyLooks();
+  letADayPassSinceKeyLooks(aliceDevice);
   aliceDevice.setOnline(true);
 
   await until(

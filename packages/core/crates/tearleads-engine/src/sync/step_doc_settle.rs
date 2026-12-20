@@ -15,14 +15,17 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::DocumentSyncConflictKind;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
+use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use super::executor_doc_pull::apply_peer_refusal_recovery;
 use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
-use super::mutations::ancestor_repair::first_stale_document_container;
+use super::folder_key_currency::assert_linked_folder_keys_current;
+use super::mutations::stale_document_folders::first_stale_document_container;
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
     PullFinishAction,
 };
 use super::step_doc_pull::DrainPullPagesStep;
+use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use super::step_doc_push::{
     PendingPushMeta, build_current_dek_push_request, build_stale_heal_push_request,
     init_stale_heal_state, settle_push_http_response,
@@ -83,6 +86,29 @@ impl DocumentSyncStepMachine {
                 )));
             }
             self.pass_count = self.pass_count.saturating_add(1);
+            let proj = self
+                .doc_projection
+                .as_ref()
+                .ok_or_else(|| SyncError::protocol("missing verified doc projection"))?;
+            let held = HeldNote {
+                app_kind: &self.app_kind,
+                local_id: &self.local_id,
+                document_id: &self.document_id,
+            };
+            // First, so that a note shows nothing of a stranger's document.
+            if leave_foreign_document_in_pass(deps, held, proj)? {
+                return Ok(None);
+            }
+            if !ensure_verified_document_placeholder_projection(
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                proj,
+                deps.env.now_iso,
+            )? {
+                return Ok(None);
+            }
         }
         if self.pull_only {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
@@ -105,6 +131,8 @@ impl DocumentSyncStepMachine {
             };
             return Ok(None);
         }
+        // Before anything is asked for, as an edit could not be sent afterwards.
+        assert_linked_folder_keys_current(&proj)?;
         let doc_peer_id =
             deps.exec
                 .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
@@ -216,12 +244,6 @@ impl DocumentSyncStepMachine {
         queued: Vec<tearleads_client::repos::history::DocumentHistoryUpdate>,
         after_409_repair: bool,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        if let Some(stale) = first_stale_document_container(&proj) {
-            return Err(SyncError::Protocol(format!(
-                "cannot heal document content-key bundle while container {} has a stale KEK path",
-                stale.container_id
-            )));
-        }
         let state = init_stale_heal_state(
             deps,
             &self.document_id,

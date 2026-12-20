@@ -90,6 +90,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     ids: &[String],
     signers: &mut WriterKeyMap,
     warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
+    author: &ContainerMutationAuthor,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
@@ -121,13 +122,15 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
         storage,
         client.as_sync_client_mut(),
         &proj_refs,
+        None,
         signers,
         warmed_chains,
         now_iso,
     )?;
     let mut out = BTreeMap::new();
     for (container_id, projection) in raw_projs {
-        accept_container_projection(storage, &projection, signers, group_policies, now_iso)?;
+        let known = (signers as &WriterKeyMap, group_policies);
+        accept_container_projection(storage, &projection, author, known.0, known.1, now_iso)?;
         let _ = out.insert(container_id, projection);
     }
     for id in ids {
@@ -335,6 +338,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
         &to_fetch,
         ports.signers,
         ports.warmed_chains,
+        inputs.author,
         inputs.group_policies,
         inputs.now_iso,
     )?;

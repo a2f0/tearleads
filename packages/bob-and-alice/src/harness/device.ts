@@ -62,7 +62,7 @@ export class Device {
     readonly label: string,
     readonly sdk: Tearleads,
     readonly engine: EngineClient,
-    private readonly storage: EngineDeviceStorage,
+    readonly storage: EngineDeviceStorage,
     private readonly origin: string,
     private readonly keys: DeviceKeys | null,
   ) {
@@ -120,7 +120,7 @@ export class Device {
       createDeviceStorage(
         origin,
         label,
-        (upstream) => new DeviceTransport(upstream),
+        (upstream) => new DeviceTransport(upstream, label),
       );
     let engine!: EngineClient;
     let shell!: Tearleads;
@@ -190,17 +190,6 @@ export class Device {
     );
   }
 
-  /**
-   * Makes the last look at the members' keys of every organization a day older,
-   * so that the next one is due. Nothing else on this install notices.
-   */
-  letADayPassSinceKeyLooks(): void {
-    this.storage.sql.run(
-      'UPDATE "organization_key_looks" SET looked_at_ms = looked_at_ms - ?',
-      [24 * 60 * 60_000],
-    );
-  }
-
   get retiredGroupGrants(): readonly string[] {
     return readRetiredGroupGrantsFromDb(this.storage.sql);
   }
@@ -235,7 +224,7 @@ export class Device {
    * and wait for held syncs to stop. A failed restart destroys storage and is
    * fatal to the scenario.
    */
-  async restart(online = true): Promise<Device> {
+  async restart(online = true, use = () => this.storage): Promise<Device> {
     if (this.retired) throw new Error(`${this.label} is already retired`);
     const organizationId = this.organizationId;
     const twoFactorDeviceToken = this.sdk.session.snapshot.twoFactorDeviceToken;
@@ -247,13 +236,15 @@ export class Device {
     this.unsubscribeRuntime();
     this.sdk.dispose();
     await this.engine.close().catch(() => undefined);
+    const storage = use();
+    if (storage !== this.storage) this.storage.destroy();
     let next: Device | undefined;
     try {
       next = await Device.open(
         this.origin,
         this.label,
         this.keys,
-        this.storage,
+        storage,
         online,
       );
       if (savedKeyPackage) {
@@ -271,10 +262,21 @@ export class Device {
     } catch (error) {
       next?.sdk.dispose();
       await next?.engine.close().catch(() => undefined);
-      this.storage.transport.dispose();
-      this.storage.destroy();
+      storage.transport.dispose();
+      storage.destroy();
       throw error;
     }
+  }
+
+  /**
+   * Signs in again on an empty database, as after a reset of the app. It keeps the
+   * seed behind its writer numbers, as a second open tab does.
+   */
+  reset(): Promise<Device> {
+    const { runtimePeerSeed: seed, transport } = this.storage;
+    return this.restart(true, () =>
+      createDeviceStorage(this.origin, this.label, () => transport, seed),
+    );
   }
 
   /**

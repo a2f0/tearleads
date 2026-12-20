@@ -75,11 +75,13 @@ export type CoLocatedRustEngineMutationRequest =
       readonly id: number;
       readonly method: "purgeContainer";
       readonly containerId: string;
+      readonly continuation?: string;
     }
   | {
       readonly id: number;
       readonly method: "emptyTrash";
       readonly trashContainerId: string;
+      readonly continuation?: string;
     }
   | {
       readonly id: number;

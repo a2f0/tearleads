@@ -55,8 +55,8 @@ pub(super) fn verify_document_manifest_chain_with_core(
         let dep_hashes = read_dependency_hashes(raw_event)?;
 
         ensure_cited_containers_verified(
-            &dep_hashes,
-            target_mh,
+            "document event",
+            dep_hashes.iter().map(String::as_str).chain([target_mh]),
             ctr_bundles_by_hash,
             signer_public_keys,
             group_policies,
@@ -118,26 +118,23 @@ fn read_dependency_hashes(raw_event: &Value) -> Result<Vec<String>, SyncError> {
     Ok(out)
 }
 
-fn ensure_cited_containers_verified(
-    dep_hashes: &[String],
-    target_mh: &str,
+/// Verifies every container manifest that `citer` cites and that no path before it did.
+pub(super) fn ensure_cited_containers_verified<'h>(
+    citer: &str,
+    cited_hashes: impl IntoIterator<Item = &'h str>,
     ctr_bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
-    for hash in dep_hashes
-        .iter()
-        .map(String::as_str)
-        .chain(std::iter::once(target_mh))
-    {
+    for hash in cited_hashes {
         if memo.contains_key(hash) {
             continue;
         }
         if !ctr_bundles_by_hash.contains_key(hash) {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::MissingDependency,
-                format!("document event cites unavailable container manifest {hash}"),
+                format!("{citer} cites unavailable container manifest {hash}"),
             )));
         }
         let _ = verify_container_bundle_memoized(
