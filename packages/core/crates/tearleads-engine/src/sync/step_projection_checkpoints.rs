@@ -163,6 +163,15 @@ where
     }
 }
 
+/// The paths of every folder that a document's keys are wrapped to: those that
+/// this user can open, and those that only their public states are served of.
+pub(super) fn linked_folder_paths(document: &Value) -> impl Iterator<Item = &Value> {
+    ["authorizingContainerPaths", "linkedContainerPublicPaths"]
+        .into_iter()
+        .filter_map(|list| document.get(list)?.as_array())
+        .flatten()
+}
+
 fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: &[Value],
@@ -229,13 +238,8 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
     {
         collect_manifest_links(hist, &mut ctr_links);
     }
-    if let Some(auth_paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for entry in auth_paths {
-            collect_container_projection_links(entry, &mut ctr_links);
-        }
+    for folder in linked_folder_paths(doc_projection) {
+        collect_container_projection_links(folder, &mut ctr_links);
     }
     run_checkpoint_savepoint(storage, "proj_doc_cp", |tx| {
         let false_records = hold_to_known_organization(tx, doc_projection)?;
@@ -251,14 +255,9 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
             },
             &doc_links,
         )?;
-        if let Some(auth_paths) = doc_projection
-            .get("authorizingContainerPaths")
-            .and_then(Value::as_array)
-        {
-            for entry in auth_paths {
-                if let Some(path) = entry.get("path").and_then(Value::as_array) {
-                    advance_container_path_checkpoints(tx, path, &ctr_links, now_iso)?;
-                }
+        for folder in linked_folder_paths(doc_projection) {
+            if let Some(path) = folder.get("path").and_then(Value::as_array) {
+                advance_container_path_checkpoints(tx, path, &ctr_links, now_iso)?;
             }
         }
         settle_false_records(tx, false_records, now_iso)
@@ -320,9 +319,8 @@ pub(super) fn document_projection_is_current<S: StoragePort + ?Sized>(
     {
         return Ok(false);
     }
-    let paths = projection.get("authorizingContainerPaths");
-    for container in paths.and_then(Value::as_array).into_iter().flatten() {
-        if !container_projection_is_current(storage, container)? {
+    for folder in linked_folder_paths(projection) {
+        if !container_projection_is_current(storage, folder)? {
             return Ok(false);
         }
     }

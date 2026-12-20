@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::container::access::Cited;
 use tearleads_core::keying::document::access::{
     DocumentLinkSetManifestInput, ReceivedManifest, verify_document_link_set_manifest,
@@ -18,6 +19,7 @@ use super::super::cited_paths::{
     collect_document_chain_genesis_first, reconstruct_cited_container_paths,
     record_document_chain_floors, select_target_container_path,
 };
+use super::super::cited_paths_floors::assert_container_heads_descend_from_floors;
 use super::super::{SyncError, artifact_from_json, artifact_undefined, hex_lower};
 use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
@@ -30,6 +32,9 @@ use super::projection_verify::verify_signed_access_bundle_event;
 /// from genesis to head via `tearleads-core`'s [`verify_document_link_set_manifest`],
 /// resolving every cited container manifest from `memo` / `ctr_bundles_by_hash`
 /// and enforcing container lineage floors across the chain.
+///
+/// Returns the verified hashes, and for each container the newest state that the
+/// chain cites.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_document_manifest_chain_with_core(
     head_bundle: &Value,
@@ -40,7 +45,7 @@ pub(super) fn verify_document_manifest_chain_with_core(
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
-) -> Result<BTreeSet<String>, SyncError> {
+) -> Result<(BTreeSet<String>, BTreeMap<String, Value>), SyncError> {
     let chain = collect_document_chain_genesis_first(head_bundle, doc_history)?;
     let policies_json = build_referenced_principal_policies_json(group_policies);
     let container_event_deps = collect_container_event_dependencies(ctr_bundles_by_hash);
@@ -100,7 +105,34 @@ pub(super) fn verify_document_manifest_chain_with_core(
             "state": derived_state,
         }));
     }
-    Ok(verified_hashes)
+    Ok((verified_hashes, floor_by_container_id))
+}
+
+/// Refuses a folder that is served at an older state than one the document's own
+/// history cites. Such a state is validly signed, and may still name someone who
+/// has lost access since.
+pub(super) fn assert_folders_follow_document_history(
+    served_hash_by_container_id: &BTreeMap<String, String>,
+    cited_by_container_id: &BTreeMap<String, Value>,
+    folders_by_hash: &StringMap<Value>,
+) -> Result<(), SyncError> {
+    let entries =
+        StringMap::from_pairs(folders_by_hash.iter().map(|(hash, it)| (hash.clone(), it)));
+    let mut served = StringMap::new();
+    for (container_id, hash) in served_hash_by_container_id {
+        let folder = entries.get(hash).copied().ok_or_else(|| {
+            SyncError::Protocol(format!("served container {container_id} was not verified"))
+        })?;
+        let _ = served.insert(container_id.clone(), folder);
+    }
+    assert_container_heads_descend_from_floors(
+        &served,
+        &entries,
+        &CitedPathFloors {
+            floor_by_container_id: Some(cited_by_container_id),
+            ..CitedPathFloors::default()
+        },
+    )
 }
 
 fn read_dependency_hashes(raw_event: &Value) -> Result<Vec<String>, SyncError> {

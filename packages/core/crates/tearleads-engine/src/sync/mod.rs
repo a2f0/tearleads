@@ -160,6 +160,8 @@ pub mod http;
 pub mod http_preparation;
 mod http_session;
 #[cfg(test)]
+mod linked_folder_state_tests;
+#[cfg(test)]
 mod listed_epoch_tests;
 mod listing_reads;
 #[cfg(test)]
