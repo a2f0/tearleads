@@ -68,14 +68,21 @@ test("a non-abort rejection settles as failed and is logged", async () => {
   expect(params.logError).toHaveBeenCalledTimes(1);
 });
 
-for (const isStopped of [false, true]) {
-  test(`a purge that nobody waits for any longer is neither failed nor ${isStopped ? "stopped" : "done"}`, async () => {
+// The SDK's purge turns the error into `false`.
+for (const [name, isStopped, isRejected] of [
+  ["that resolves", false, false],
+  ["that rejects", false, true],
+  ["that was stopped and resolves", true, false],
+  ["that was stopped and rejects", true, true],
+] as const) {
+  test(`a purge ${name} after nobody waited for it any longer stays unanswered`, async () => {
     let giveUp: () => void = () => {};
     const purgeContainer = (_id: string, options?: PurgeOptions) =>
-      new Promise<boolean>((_, reject) => {
+      new Promise<boolean>((resolve, reject) => {
         giveUp = () => {
           options?.onUnanswered?.();
-          reject(new Error("timed out"));
+          if (isRejected) reject(new Error("timed out"));
+          else resolve(false);
         };
       });
     const onSettled = mock(() => {});
