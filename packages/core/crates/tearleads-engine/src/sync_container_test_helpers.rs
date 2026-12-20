@@ -177,10 +177,27 @@ pub(crate) fn make_root_plan(
     container_id: &str,
     alice: &UserActor,
 ) -> ContainerCreatePlan {
+    make_named_root_plan(
+        rng,
+        org_id,
+        container_id,
+        &format!("meta-{container_id}"),
+        alice,
+    )
+}
+
+/// A root folder whose signed head names `name_document_id` as its name.
+pub(crate) fn make_named_root_plan(
+    rng: &mut TestRng,
+    org_id: &str,
+    container_id: &str,
+    name_document_id: &str,
+    alice: &UserActor,
+) -> ContainerCreatePlan {
     build_root_container_create_plan(
         rng,
         container_id,
-        &format!("meta-{container_id}"),
+        name_document_id,
         org_id,
         &alice.author,
         &alice.target,

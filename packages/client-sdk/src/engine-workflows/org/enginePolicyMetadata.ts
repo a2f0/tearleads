@@ -145,6 +145,7 @@ export async function loadEngineOrgMetadataContainer(
     ...containers.filter((c) => c.systemSlot === slot),
     ...containers.filter((c) => c.claimedSystemSlot === slot),
   ];
+  let isUnavailable = false;
   for (const candidate of candidates) {
     const projections = await runEngineSyncQueryContainerProjections(
       client,
@@ -153,14 +154,18 @@ export async function loadEngineOrgMetadataContainer(
     );
     const entry = projections.find((item) => item.containerId === candidate.id);
     if (entry?.kind !== "projection") {
-      if (candidates.length > 1) continue;
-      throw new Error("Group metadata container is unavailable");
+      isUnavailable = true;
+      continue;
     }
     if (isRootWithSystemSlot(entry.projection, organizationId, slot)) {
       return { projection: entry.projection };
     }
   }
-  throw new Error("Organization metadata container has not been discovered");
+  throw new Error(
+    isUnavailable
+      ? "Group metadata container is unavailable"
+      : "Organization metadata container has not been discovered",
+  );
 }
 
 /**

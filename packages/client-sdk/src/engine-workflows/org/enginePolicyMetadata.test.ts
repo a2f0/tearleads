@@ -16,6 +16,7 @@ type Folder = Pick<
   EngineWasmContainerSummary,
   "claimedSystemSlot" | "id" | "systemSlot"
 > & {
+  readonly isUnreadable?: boolean;
   readonly organizationId?: string;
   /** Where the folder's signed head puts it, if not at the organization's top. */
   readonly signedPlace?: "another organization" | "another folder";
@@ -40,6 +41,7 @@ function engineWith(folders: readonly Folder[]) {
     }) as unknown as EngineWasmSyncStatus;
   const answer = (id: string) => {
     const folder = folders.find((item) => item.id === id);
+    if (folder?.isUnreadable) return [];
     const place = folder?.signedPlace;
     const state = {
       containerId: id,
@@ -157,4 +159,22 @@ test("a confirmed role comes before a claimed one, and other organizations do no
     loadEngineOrgMetadataContainer(other.client, ORGANIZATION_ID),
   ).rejects.toThrow("has not been discovered");
   expect(other.asked).toEqual([]);
+});
+
+test("a folder that cannot be read now is not called undiscovered", async () => {
+  const unreadable = { ...claimed, id: "unreadable", isUnreadable: true };
+  const decoy = { ...claimed, id: "decoy", signedSlot: null };
+  for (const folders of [[unreadable], [unreadable, decoy]]) {
+    await expect(
+      loadEngineOrgMetadataContainer(
+        engineWith(folders).client,
+        ORGANIZATION_ID,
+      ),
+    ).rejects.toThrow("is unavailable");
+  }
+  const { client } = engineWith([unreadable, claimed]);
+  const found = await loadEngineOrgMetadataContainer(client, ORGANIZATION_ID);
+  expect(found.projection).toMatchObject({
+    path: [{ state: { containerId: "listed" } }],
+  });
 });
