@@ -242,12 +242,11 @@ fn one_pass_releases_so_many_and_asks_for_the_next() {
 /// Nothing but one event runs, and the importing tab still shows the document.
 #[test]
 fn an_open_document_knows_of_its_release_whatever_started_it() {
-    for event in ["timer", "connected", "online", "refreshed", "failed"] {
+    for event in ["timer", "connected", "online"] {
         let (host, mut state, _) = setup();
         open_import(&host, &mut state, "doc-import");
         let planned = call_ok(&host, &mut state, "syncStep", &json!({}));
         let (timer_id, delay_ms) = timer(&planned);
-        let sent = find_http_effect(&planned).map(|(request_id, ..)| request_id);
         let mut engine = ProtoHarness { host, state };
         let go_online = |engine: &mut ProtoHarness, online| {
             let request = SyncSetOnlineRequest { online };
@@ -282,34 +281,60 @@ fn an_open_document_knows_of_its_release_whatever_started_it() {
                     .call(&sync_rpc("SyncOnWsOpen"), &SyncOnWsOpenRequest {})
                     .unwrap();
             }
-            "refreshed" => {
-                let request = SyncRefreshRootLaneRequest {
-                    confirm_root_child_listing: false,
-                    include_active_root_child_lane: false,
-                    organization_id: None,
-                };
-                let _: SyncRefreshRootLaneResponse = engine
-                    .call(&sync_rpc("SyncRefreshRootLane"), &request)
-                    .unwrap();
-            }
-            "failed" => {
-                let request = SyncDeliverHttpErrorRequest {
-                    request_id: sent.expect("a request on its way"),
-                    message: "net down".to_owned(),
-                    response_rejected: false,
-                };
-                let _: SyncDeliverHttpErrorResponse = engine
-                    .call(&sync_rpc("SyncDeliverHttpError"), &request)
-                    .unwrap();
-            }
             _ => go_online(&mut engine, true),
         }
 
-        assert_eq!(queued(&engine.host, "doc-import"), 1, "{event}");
-        let session = engine.state.editing_sessions.get("doc-import").unwrap();
-        let (_, queued_up_to, current) = session.persistence_fingerprint();
-        assert_eq!(queued_up_to, current, "{event}");
+        assert_open_document_knows(&engine, event);
     }
+}
+
+fn assert_open_document_knows(engine: &ProtoHarness, event: &str) {
+    assert_eq!(queued(&engine.host, "doc-import"), 1, "{event}");
+    let session = engine.state.editing_sessions.get("doc-import").unwrap();
+    let (_, queued_up_to, current) = session.persistence_fingerprint();
+    assert_eq!(queued_up_to, current, "{event}");
+}
+
+#[test]
+fn an_open_document_knows_of_its_release_by_a_root_refresh() {
+    let (host, mut state, _) = setup();
+    open_import(&host, &mut state, "doc-import");
+    call_ok(&host, &mut state, "syncStep", &json!({}));
+    host.advance_ms(MAX_BIRTH_HOLD_MS);
+    let mut engine = ProtoHarness { host, state };
+
+    let request = SyncRefreshRootLaneRequest {
+        confirm_root_child_listing: false,
+        include_active_root_child_lane: false,
+        organization_id: None,
+    };
+    let _: SyncRefreshRootLaneResponse = engine
+        .call(&sync_rpc("SyncRefreshRootLane"), &request)
+        .unwrap();
+
+    assert_open_document_knows(&engine, "refreshed");
+}
+
+#[test]
+fn an_open_document_knows_of_its_release_after_a_failed_request() {
+    let (host, mut state, _) = setup();
+    open_import(&host, &mut state, "doc-import");
+    let query = json!({ "containerIds": [ROOT_ID] });
+    let sent = call_ok(&host, &mut state, "syncQueryContainerProjections", &query);
+    let (request_id, ..) = find_http_effect(&sent).expect("a request on its way");
+    host.advance_ms(MAX_BIRTH_HOLD_MS);
+    let mut engine = ProtoHarness { host, state };
+
+    let request = SyncDeliverHttpErrorRequest {
+        request_id,
+        message: "net down".to_owned(),
+        response_rejected: false,
+    };
+    let _: SyncDeliverHttpErrorResponse = engine
+        .call(&sync_rpc("SyncDeliverHttpError"), &request)
+        .unwrap();
+
+    assert_open_document_knows(&engine, "failed");
 }
 
 #[test]
