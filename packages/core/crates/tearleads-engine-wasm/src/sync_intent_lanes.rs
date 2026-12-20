@@ -224,7 +224,7 @@ impl WasmSyncRuntime {
                         .unwrap_or("local intent replay failed");
                     let err = replay_err.unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));
                     let now_ms = host.now_ms();
-                    if self.put_off_background_root(&op.work, &err, now_ms) {
+                    if self.put_off_listed_root(&op.work, &err, now_ms) {
                         self.finish_intent_replay_lane(host, &op, ReplayFollowup::Normal);
                     } else {
                         self.fail_live_lane(&op.admitted_key, op.admitted_token, now_ms, &err);

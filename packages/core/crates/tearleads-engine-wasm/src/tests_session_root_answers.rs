@@ -207,21 +207,28 @@ fn a_replaced_organization_takes_its_root_with_it() {
     );
 }
 
-/// Bob founded `BOBS_ORG`; the user is signed in to an organization of their own.
+/// Bob founded `BOBS_ORG`; the user is signed in to `declared`.
 pub(crate) fn engine_that_lists_bobs_root(
     declared: &str,
 ) -> (NativeCallbackHost, WasmEngineState, LiveActor) {
+    let (host, state, member, founder) = engine_without_own_pin(declared);
+    pin_identity(&host, &member, IdentityPinProvenance::SelfPin);
+    (host, state, founder)
+}
+
+pub(crate) fn engine_without_own_pin(
+    declared: &str,
+) -> (NativeCallbackHost, WasmEngineState, LiveActor, LiveActor) {
     let (host, mut state, _) = setup_authed_engine(false);
     let member = LiveActor::new(7, declared, USER_ID, DEV_ID);
     let founder = LiveActor::new(91, BOBS_ORG, "user-bob", "device-bob");
     install_credentials_with_extra_signer(&host, &mut state, &member, &founder);
-    pin_identity(&host, &member, IdentityPinProvenance::SelfPin);
     upsert_container(
         &mut HostStoragePort::new(&host),
         &remote_root_row(SHARED, BOBS_ORG),
     )
     .unwrap();
-    (host, state, founder)
+    (host, state, member, founder)
 }
 
 fn root_of_bobs_org(host: &NativeCallbackHost, owner: Option<&str>) -> Option<String> {

@@ -99,8 +99,7 @@ fn select_own_root<S: StoragePort + ?Sized>(
 /// The root of an organization the user can work in, as the folder list shows
 /// it: first the one the page is in, then the others, so that a switch finds its
 /// root verified. Waiting uploads go first: they do not depend on it. A check
-/// that got no verdict in the background waits for its own time, which lowers
-/// `retry_at_ms`.
+/// that got no verdict waits for its own time, which lowers `retry_at_ms`.
 pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
     runtime: &WasmSyncRuntime,
     storage: &mut S,
@@ -110,9 +109,15 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
     let Some(exec) = runtime.executor.as_ref() else {
         return Ok(None);
     };
+    let user_id = exec.author().signer_user_id.as_str();
+    // Reading the folder pins whoever signed it, which may be the user. Their
+    // identity comes from this install and never from the server.
+    if !own_identity_is_pinned(storage, &runtime.engine.config().api_origin, user_id)? {
+        return Ok(None);
+    }
     let declared = exec.author().organization_id.as_str();
     let own = runtime
-        .bound_root(&exec.author().signer_user_id)
+        .bound_root(user_id)
         .map(|(organization_id, _)| organization_id);
     let all = list_all_containers(storage)?;
     let organizations: BTreeSet<(bool, &str)> = all
@@ -120,7 +125,7 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
         .filter(|c| is_remote_root(c) && Some(c.organization_id.as_str()) != own)
         .map(|c| (c.organization_id != declared, c.organization_id.as_str()))
         .collect();
-    for (in_background, organization_id) in organizations {
+    for (_, organization_id) in organizations {
         let Some(root) = only_remote_root(&all, organization_id) else {
             continue;
         };
@@ -130,7 +135,7 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
         };
         let waits_until = runtime
             .adoption_retry_until_ms(&root.id)
-            .filter(|until| in_background && now_ms < *until);
+            .filter(|until| now_ms < *until);
         let Some(until) = waits_until else {
             return Ok(Some(work));
         };
@@ -262,8 +267,8 @@ impl WasmSyncRuntime {
             .map(|(_, organization_id, root_id)| (organization_id.as_str(), root_id.as_str()))
     }
 
-    /// Lets a root that was out of reach in the background be asked for again when
-    /// the page switches to its organization.
+    /// Lets a root that was out of reach, or whose check waits for its time, be
+    /// asked for at once when the page switches to its organization.
     pub(crate) fn forget_refusals_on_switch(&mut self, organization_id: &str) {
         let Some(previous) = self.executor.as_ref() else {
             return;
@@ -271,6 +276,7 @@ impl WasmSyncRuntime {
         if previous.author().organization_id != organization_id {
             self.rejected_reconcile_targets
                 .retain(|(refused_in, _)| refused_in != organization_id);
+            let _ = self.clear_adoption_retry_backoff();
         }
     }
 
@@ -280,11 +286,12 @@ impl WasmSyncRuntime {
             .any(|(organization, target)| organization == organization_id && target == container_id)
     }
 
-    /// Puts off the check of a root in the background that got no verdict, such as
-    /// after a lost connection or a server fault, and returns `true`. It is
-    /// repeated by itself. A failure of the lane would delay the uploads that share
-    /// it. An expired session stays a failure, which renews it.
-    pub(crate) fn put_off_background_root(
+    /// Puts off the check of a listed root that got no verdict, such as after a
+    /// lost connection or a server fault, and returns `true`. It is repeated by
+    /// itself, at most once a minute after the first two. A failure of the lane
+    /// would delay the uploads that share it, and they may go to other folders. An
+    /// expired session stays a failure, which renews it.
+    pub(crate) fn put_off_listed_root(
         &mut self,
         work: &ReplayWorkItem,
         err: &SyncError,
@@ -292,16 +299,12 @@ impl WasmSyncRuntime {
     ) -> bool {
         let ReplayWorkItem::VerifyOrganizationRoot {
             root_id,
-            organization_id,
             own: false,
+            ..
         } = work
         else {
             return false;
         };
-        let in_background = self
-            .executor
-            .as_ref()
-            .is_some_and(|exec| exec.author().organization_id != *organization_id);
         let without_verdict = match err {
             SyncError::HttpStatus { status, .. } => *status != 401,
             SyncError::Port(_)
@@ -309,7 +312,7 @@ impl WasmSyncRuntime {
             | SyncError::MetadataDocumentMissing { .. } => true,
             _ => err.is_transient_failure(),
         };
-        if !without_verdict || !in_background {
+        if !without_verdict {
             return false;
         }
         let _ = self.record_adoption_retry_backoff(root_id, now_ms);

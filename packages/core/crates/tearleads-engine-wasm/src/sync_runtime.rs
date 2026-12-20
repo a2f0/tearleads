@@ -63,7 +63,7 @@ pub(crate) struct WasmSyncRuntime {
     /// parent widening; removed once widened.
     pub(crate) pending_deleted_create_widening: BTreeSet<String>,
     /// Explicit completion-time backoff by folder id, for recoverable adoption
-    /// read refusals and for root checks in the background that got no verdict.
+    /// read refusals and for checks of listed roots that got no verdict.
     pub(crate) adoption_retry_state: StringMap<AdoptionRetry>,
     /// Unused login WebSocket ticket carried across pre-auth -> authenticated `syncInit`.
     pub(crate) pending_login_ws_ticket: Option<(String, String, LoginWsTicket)>,
