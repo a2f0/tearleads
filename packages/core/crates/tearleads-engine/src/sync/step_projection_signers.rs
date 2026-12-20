@@ -15,7 +15,7 @@ use super::step_projection::ProjectionTarget;
 use super::step_projection_checkpoints::{
     accept_extra_projections, enforce_and_advance_projection_checkpoints,
 };
-use super::vouched_users::{VouchedUsers, accept_served};
+use super::vouched_users::accept_served;
 use super::{SyncError, WriterKeyMap};
 
 /// Reads the signers of `projection` and `extras` whose keys the executor lacks. Those
@@ -61,12 +61,9 @@ pub(super) fn accept_and_store_signers<P: StepPorts>(
         enforce_and_advance_projection_checkpoints(deps.storage, target, projection, now_iso)?;
         return accept_extra_projections(deps.storage, extras, now_iso);
     }
-    let (_, known, _, groups, _) = deps.exec.split_trust_mut();
-    let signers = held.signers(known);
+    let (exec, env) = (&*deps.exec, &deps.env);
     let (accepted, stored) = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
-        let (accepted, signatures) =
-            accept_served(tx, target, projection, extras, &signers, groups, now_iso)?;
-        let vouched = VouchedUsers::compared(&signatures, &held, groups)?;
+        let (accepted, vouched) = accept_served(tx, exec, env, target, projection, extras, &held)?;
         Ok((accepted, held.store_in(tx, &vouched)?))
     })?;
     deps.exec.note_trust_commit();

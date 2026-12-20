@@ -352,18 +352,29 @@ pub(super) fn accept_extra_projections<S: StoragePort + ?Sized>(
 ) -> Result<Vec<(String, Value)>, SyncError> {
     let mut accepted = Vec::with_capacity(extras.len());
     for (id, projection) in extras {
-        let compared = if projection.get("documentManifest").is_some() {
-            advance_document_manifest_checkpoint(storage, &projection, now_iso)
-        } else {
-            enforce_container_projection_checkpoint(storage, &projection, now_iso)
-        };
-        match compared {
+        match accept_extra_projection(storage, &projection, now_iso) {
             Ok(()) => accepted.push((id, projection)),
             Err(SyncError::Keying(_)) => {}
             Err(err) => return Err(err),
         }
     }
     Ok(accepted)
+}
+
+/// Accepts one of them.
+///
+/// # Errors
+/// Returns [`SyncError`] if this device has verified a newer state or another history.
+pub(super) fn accept_extra_projection<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    if projection.get("documentManifest").is_some() {
+        advance_document_manifest_checkpoint(storage, projection, now_iso)
+    } else {
+        enforce_container_projection_checkpoint(storage, projection, now_iso)
+    }
 }
 
 /// Enforces monotonic `access_manifest_checkpoints` for a single cryptographically

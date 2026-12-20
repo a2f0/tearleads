@@ -20,10 +20,12 @@ use crate::test_support::TestRng;
 use super::SyncError;
 use super::device_chain::FetchedDeviceChainPages;
 use super::held_people::HeldPeople;
-use super::held_people_fixtures::{FOLDER, introduce_signer, rekeyed_by, shared_by, two_danas};
+use super::held_people_fixtures::{
+    FOLDER, introduce_signer, public_folder, rekeyed_by, shared_by, two_danas,
+};
 use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
 use super::named_identity::UnstoredIdentity;
-use super::served_organization_tests::document_in;
+use super::served_organization_tests::{DOCUMENT, document_in};
 use super::step_recipient_refresh_fixtures::{Folder, stop};
 use super::step_recipient_refresh_identity_tests::{
     Here, above_and_below_before, above_and_below_of, identity, introduce, root_key_of,
@@ -31,12 +33,6 @@ use super::step_recipient_refresh_identity_tests::{
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
 use super::vouched_users::check_named_devices;
-
-/// What the server sends of `folder` to somebody who cannot open it.
-fn public_folder(id: &str, folder: &Value) -> Value {
-    let key_epoch = &folder["containerKeks"][0]["containerKeyEpoch"];
-    json!({ "containerId": id, "containerKeyEpoch": key_epoch, "path": folder["path"] })
-}
 
 /// The signature is valid, but this device has verified another state of the folder.
 #[test]
@@ -267,15 +263,8 @@ fn a_public_folder_that_conflicts_with_the_verified_one_is_refused() {
     let mut here = Here::new();
     let [dana, invented] = two_danas(ORG);
     let folder = here.folder_shared_with(&dana.actor);
-    let open = make_root_plan(&mut TestRng(7), ORG, "ctr-open", &here.alice).writer_projection;
-    let document_with = |newest: &Value| {
-        let mut document = document_in(&here.alice, &folder);
-        document["authorizingContainerPaths"] = json!([open]);
-        document["documentContainerManifestHistory"] =
-            newest["containerKeks"][0]["containerManifestHistory"].clone();
-        document["linkedContainerPublicPaths"] = json!([public_folder(FOLDER, newest)]);
-        document
-    };
+    let document_with =
+        |newest: &Value| here.document_beside(DOCUMENT, &here.alice, &folder, newest);
     let newest = rekeyed_by(&here.alice, &folder, [&here.alice, &dana.actor]);
     let readers = [&here.alice, &invented.actor];
     let fork = document_with(&rekeyed_by(&invented.actor, &folder, readers));

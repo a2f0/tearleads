@@ -91,7 +91,7 @@ impl fmt::Debug for FetchVerifiedProjectionStep {
     }
 }
 
-fn is_checkpoint_conflict(err: &SyncError) -> bool {
+pub(super) fn is_checkpoint_conflict(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::Keying(KeyingRefusal {

@@ -43,30 +43,30 @@ const ORIGIN: &str = "https://api.tearleads.test";
 const MISMATCH: KeyingVerificationCode = KeyingVerificationCode::HashMismatch;
 
 /// Bob, and somebody whom the server made up with his ID.
-fn two_bobs() -> [UserActor; 2] {
+pub(super) fn two_bobs() -> [UserActor; 2] {
     let rng = &mut TestRng(51);
     [0, 1].map(|_| UserActor::new(rng, ORG, BOB, "root"))
 }
 
 /// The group as it is now, and what the server answers if it is asked for it.
-struct Group {
+pub(super) struct Group {
     policy: GroupPrincipalPolicyRef,
     served: StringMap<Value>,
 }
 
 impl Group {
-    fn policies(&self) -> Policies {
+    pub(super) fn policies(&self) -> Policies {
         StringMap::from([(TEAM.to_owned(), self.policy.clone())])
     }
 
     /// The answer of a server that says that Bob is `person`.
-    fn answer(&self, person: &UserActor, request: &HttpRequest) -> Option<HttpResponse> {
+    pub(super) fn answer(&self, person: &UserActor, request: &HttpRequest) -> Option<HttpResponse> {
         policy_answer(&self.served, request).or_else(|| introduce_signer(person, request))
     }
 
-    /// Alice's folder, which she has shared with the group.
-    fn folder(&self, alice: &UserActor) -> Value {
-        let root = make_root_plan(&mut TestRng(5), ORG, FOLDER, alice).writer_projection;
+    /// The folder `id` of Alice, which she has shared with the group.
+    pub(super) fn folder(&self, id: &str, alice: &UserActor) -> Value {
+        let root = make_root_plan(&mut TestRng(5), ORG, id, alice).writer_projection;
         let recipient = ContainerShareRecipient::Group {
             policy: &self.policy,
             access_level: "write",
@@ -86,7 +86,7 @@ impl Here {
     }
 
     /// Alice makes a group and puts `bob` in it.
-    fn group_with(&mut self, bob: &UserActor) -> Group {
+    pub(super) fn group_with(&mut self, bob: &UserActor) -> Group {
         let payload_ciphertext = "sealed-name".to_owned();
         let _ = self.change_group("create", &GroupCommitChange::Create { payload_ciphertext });
         let (signing, recovery) = (&bob.author.signer_public_key, &bob.target.public_key);
@@ -132,7 +132,7 @@ fn nobody_signs_for_somebody_in_a_group_that_a_folder_is_shared_with() {
     let mut here = Here::new();
     let [bob, invented] = two_bobs();
     let group = here.group_with(&bob);
-    let folder = group.folder(&here.alice);
+    let folder = group.folder(FOLDER, &here.alice);
     let [honest, forged] =
         [&bob, &invented].map(|it| rekeyed_in(&group.policies(), it, &folder, &[&here.alice]));
 
@@ -270,7 +270,7 @@ fn somebody_who_has_left_since_is_accepted() {
     let mut here = Here::new();
     let [bob, _] = two_bobs();
     let before = here.group_with(&bob);
-    let folder = before.folder(&here.alice);
+    let folder = before.folder(FOLDER, &here.alice);
     let folder = rekeyed_in(&before.policies(), &bob, &folder, &[&here.alice]);
     let after = here.change_group("remove-bob", &remove(BOB));
     assert!(after.policy.member_user_ids.iter().all(|id| id != BOB));
@@ -341,7 +341,7 @@ fn somebody_whom_nothing_names_is_refused() {
     let mut here = Here::new();
     let [bob, _] = two_bobs();
     let group = here.group_with(&bob);
-    let folder = group.folder(&here.alice);
+    let folder = group.folder(FOLDER, &here.alice);
     let folder = rekeyed_in(&group.policies(), &bob, &folder, &[&here.alice]);
     let signers = signer_keys_for(&[&here.alice, &bob]);
     let signed = [Signatures::of_container(&folder, &signers, &group.policies()).unwrap()];
@@ -358,4 +358,12 @@ fn somebody_whom_nothing_names_is_refused() {
     let silent = StringMap::from([(TEAM.to_owned(), silent)]);
     let refused = VouchedUsers::compared(&signed, &held, &silent).map(drop);
     assert_refused("silent", refused, MISMATCH);
+
+    // Nobody can have named whoever made a root folder, but that says nothing for another one.
+    let own = make_root_plan(&mut TestRng(6), ORG, "ctr-own", &bob).writer_projection;
+    let own = [Signatures::of_container(&own, &signers, &silent).unwrap()];
+    assert!(VouchedUsers::compared(&own, &held, &silent).is_ok());
+    let both = own.into_iter().chain(signed).collect::<Vec<_>>();
+    let refused = VouchedUsers::compared(&both, &held, &silent).map(drop);
+    assert_refused("beside his own", refused, MISMATCH);
 }

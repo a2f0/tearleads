@@ -7,7 +7,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
-use crate::admin_group_commit_fixtures::SIGNED_AT;
+use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
@@ -32,7 +32,7 @@ use super::mutations::{
 };
 use super::projections_wire::HeldProjectionCitations;
 use super::recipient_checkpoints::RecipientCheckpoints;
-use super::served_organization_tests::DOCUMENT;
+use super::served_organization_tests::{DOCUMENT, document_named};
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::CLOCK;
 use super::step_recipient_refresh_identity_tests::{Here, identity, introduce};
@@ -151,7 +151,31 @@ pub(super) fn rekeyed_in(
     .writer_projection
 }
 
+/// What the server sends of `folder` to somebody who cannot open it.
+pub(super) fn public_folder(id: &str, folder: &Value) -> Value {
+    let key_epoch = &folder["containerKeks"][0]["containerKeyEpoch"];
+    json!({ "containerId": id, "containerKeyEpoch": key_epoch, "path": folder["path"] })
+}
+
 impl Here {
+    /// The document `id`, which `author` made in `folder`. This device cannot open that
+    /// folder, so it gets only the states up to `present`, and the keys of another one.
+    pub(super) fn document_beside(
+        &self,
+        id: &str,
+        author: &UserActor,
+        folder: &Value,
+        present: &Value,
+    ) -> Value {
+        let open = make_root_plan(&mut TestRng(7), ORG, "ctr-open", &self.alice).writer_projection;
+        let mut document = document_named(id, author, folder);
+        document["authorizingContainerPaths"] = json!([open]);
+        document["documentContainerManifestHistory"] =
+            present["containerKeks"][0]["containerManifestHistory"].clone();
+        document["linkedContainerPublicPaths"] = json!([public_folder(FOLDER, present)]);
+        document
+    }
+
     /// Alice's folder, which she has shared with `person`.
     pub(super) fn folder_shared_with(&self, person: &UserActor) -> Value {
         shared_by(&self.alice, FOLDER, person)

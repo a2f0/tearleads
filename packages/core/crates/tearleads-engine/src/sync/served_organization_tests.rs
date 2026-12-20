@@ -280,10 +280,15 @@ pub(super) fn document_record(
 
 /// `DOCUMENT` as `author` made it in `folder`.
 pub(super) fn document_in(author: &UserActor, folder: &Value) -> Value {
+    document_named(DOCUMENT, author, folder)
+}
+
+/// The document `name` as `author` made it in `folder`.
+pub(super) fn document_named(name: &str, author: &UserActor, folder: &Value) -> Value {
     let id = folder["containerId"].as_str().unwrap();
     let folder = FolderForNewDocument::of(folder.clone(), "write").unwrap();
     let rng = &mut SplitMixRng(0xD0C5);
-    let made = Some(DOCUMENT.to_owned());
+    let made = Some(name.to_owned());
     let plan =
         build_document_create_plan_with_id(rng, &author.author, id, &folder.target, made, NOW)
             .unwrap();
