@@ -380,8 +380,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    /// Runs `attempt`. If it fails because a recipient is out of date, reads that
-    /// recipient and runs it again.
+    /// Runs `attempt`. If it fails because a recipient is out of date, or a folder is
+    /// not verified yet, reads that one and runs it again.
     ///
     /// # Errors
     /// Returns the error of the last attempt, or of the read. A server that still
@@ -403,7 +403,7 @@ where
         }
     }
 
-    /// Reads the recipients that `err` says are out of date, as far as `reads`
+    /// Reads whoever `err` says is out of date or not verified yet, as far as `reads`
     /// allows. Returns whether there were any.
     ///
     /// # Errors
@@ -415,9 +415,26 @@ where
         reads: &mut RecipientReads,
         now_iso: &str,
     ) -> Result<bool, SyncError> {
+        if let SyncError::RecipientBehind(folder @ Recipient::Folder(id)) = err {
+            return Ok(reads.allow(folder.clone()) && self.verify_folder(id, now_iso)?);
+        }
         let held = self.exec.group_policies();
         let outdated = OutdatedRecipients::named_by(self.storage, err, held, reads)?;
         self.read_again(outdated, now_iso)
+    }
+
+    /// Reads a folder with everything that a sync pass reads for one, so that this
+    /// device has a checkpoint of it.
+    fn verify_folder(&mut self, id: &str, now_iso: &str) -> Result<bool, SyncError> {
+        fetch_and_verify_container_projection(
+            self.exec,
+            self.storage,
+            self.client,
+            self.held,
+            id,
+            now_iso,
+        )
+        .map(|_| true)
     }
 
     /// Reads `outdated` again. Returns whether there were any.

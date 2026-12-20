@@ -13,7 +13,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use super::group_commit::DirectoryGroups;
 use crate::sync::folder_group_keys::groups_with_a_newer_key;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::query_single_container_projection;
+use crate::sync::mutations::{ContainerMutationAuthor, query_single_container_projection};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 use crate::sync::step_projection_checkpoints::{
@@ -146,12 +146,14 @@ fn assert_key_is_from_admins(
 /// Returns [`SyncError::RecipientBehind`] if `directory` is older than what this
 /// device or the container knows of it, and another [`SyncError`] if the container
 /// cannot be read or is refused.
+#[allow(clippy::too_many_arguments)]
 pub fn current_metadata_container<'p, S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     projection: &'p Value,
     directory: &DirectoryGroups,
+    author: &ContainerMutationAuthor,
     signers: &mut WriterKeyMap,
     now_iso: &str,
 ) -> Result<Cow<'p, Value>, SyncError>
@@ -192,6 +194,7 @@ where
         &mut Vec::new(),
         now_iso,
     )?;
-    accept_container_projection(storage, &container, signers, &directory.policies, now_iso)?;
+    let policies = &directory.policies;
+    accept_container_projection(storage, &container, author, signers, policies, now_iso)?;
     Ok(container)
 }

@@ -218,4 +218,32 @@ mod tests {
         sort_stable_by_compact(&mut stable_pairs, |x, y| x.0.cmp(&y.0));
         assert_eq!(stable_pairs, vec![(1, "b"), (1, "d"), (2, "a"), (2, "c")]);
     }
+
+    #[test]
+    fn compact_helpers_match_the_standard_ones_on_equal_keys() {
+        for len in [0, 1, 2, 3, 20, 33, 400_usize] {
+            for kinds in [1, 3, 20, 400_usize] {
+                let edges: Vec<(String, usize)> = (0..len)
+                    .map(|i| (format!("folder-{}", (i * 37 + 13) % kinds), i))
+                    .collect();
+                let mut compact = edges.clone();
+                sort_stable_by_compact(&mut compact, |a, b| a.0.cmp(&b.0));
+                let mut standard = edges.clone();
+                standard.sort_by(|a, b| a.0.cmp(&b.0));
+                assert_eq!(compact, standard);
+
+                let ids: Vec<&str> = edges.iter().map(|(id, _)| id.as_str()).collect();
+                let mut compact = ids.clone();
+                sort_stable_by_compact(&mut compact, Ord::cmp);
+                let mut standard = ids.clone();
+                standard.sort_unstable();
+                assert_eq!(compact, standard);
+
+                let standard: BTreeSet<&str> = ids.iter().copied().collect();
+                assert_eq!(collect_btree_set(ids), standard);
+                let standard: BTreeMap<String, usize> = edges.iter().cloned().collect();
+                assert_eq!(collect_btree_map(edges), standard);
+            }
+        }
+    }
 }

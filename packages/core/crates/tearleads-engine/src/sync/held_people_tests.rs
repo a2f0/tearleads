@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::ports::HttpRequest;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
@@ -40,7 +40,8 @@ use super::served_organization_tests::{DOCUMENT, document_in};
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::{CLOCK, Folder, stop};
 use super::step_recipient_refresh_identity_tests::{
-    Here, above_and_below_before, above_and_below_of, identity, introduce, root_key_of,
+    Here, above_and_below_before, above_and_below_of, identity, introduce, introduce_signer,
+    root_key_of,
 };
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
@@ -53,7 +54,7 @@ const FOLDER: &str = "ctr-folder";
 /// the key from before, which a made-up person does not have. A server seals anything in
 /// its place: the signature covers only the hash of the sealed key.
 /// `readers` are the people who can open the folder, and the first one opens it here.
-fn rekeyed_by(signer: &UserActor, folder: &Value, readers: [&UserActor; 2]) -> Value {
+pub(super) fn rekeyed_by(signer: &UserActor, folder: &Value, readers: [&UserActor; 2]) -> Value {
     let keys = readers[0].caller_keys();
     let none = StringMap::new();
     let before =
@@ -80,17 +81,6 @@ fn rekeyed_by(signer: &UserActor, folder: &Value, readers: [&UserActor; 2]) -> V
     .writer_projection
 }
 
-/// Says who `person` is, and that they have no devices.
-fn introduce_signer(person: &UserActor, request: &HttpRequest) -> Option<HttpResponse> {
-    let id = &person.author.signer_user_id;
-    if request.url.ends_with(&format!("/auth/user-identity/{id}")) {
-        let (signing, recovery) = (&person.author.signer_public_key, &person.target.public_key);
-        return Some(json_resp(200, &identity(id, signing, recovery)));
-    }
-    let devices = request.url.contains(&format!("/auth/device-states/{id}"));
-    devices.then(|| json_resp(404, &json!({ "error": "User not found" })))
-}
-
 /// Erin, and somebody whom the server made up with her ID.
 fn two_erins() -> [UserActor; 2] {
     let rng = &mut TestRng(51);
@@ -109,8 +99,12 @@ fn public_folder(id: &str, folder: &Value) -> Value {
 
 impl Here {
     /// Alice's folder, which she has shared with `person`.
-    fn folder_shared_with(&self, person: &UserActor) -> Value {
-        let root = make_root_plan(&mut TestRng(5), ORG, FOLDER, &self.alice).writer_projection;
+    pub(super) fn folder_shared_with(&self, person: &UserActor) -> Value {
+        self.shared_as(FOLDER, person)
+    }
+
+    fn shared_as(&self, id: &str, person: &UserActor) -> Value {
+        let root = make_root_plan(&mut TestRng(5), ORG, id, &self.alice).writer_projection;
         let recipient = ContainerShareRecipient::User {
             target: &person.target,
             access_level: "write",
@@ -156,8 +150,8 @@ impl Here {
     /// This device accepts `folder`, which Alice has signed.
     fn has_verified(&mut self, folder: &Value) {
         let (signers, none) = (signer_keys_for(&[&self.alice]), StringMap::new());
-        accept_container_projection(&mut self.org.storage, folder, &signers, &none, SIGNED_AT)
-            .unwrap();
+        let (storage, author) = (&mut self.org.storage, &self.alice.author);
+        accept_container_projection(storage, folder, author, &signers, &none, SIGNED_AT).unwrap();
     }
 }
 
@@ -326,9 +320,6 @@ fn a_real_folder_that_is_not_below_introduces_nobody() {
 #[test]
 fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
     let [erin, invented] = two_erins();
-    let unrelated = make_root_plan(&mut TestRng(6), ORG, "ctr-unrelated", &invented);
-    let unrelated = unrelated.writer_projection;
-    let public = public_folder("ctr-unrelated", &unrelated);
     // The document's own folder with a higher number, which does not come after the real one.
     let first = make_root_plan(&mut TestRng(6), ORG, FOLDER, &invented).writer_projection;
     let second = rekeyed_by(&invented, &first, [&invented, &invented]);
@@ -346,17 +337,30 @@ fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
         let mut here = Here::new();
         let folder = here.folder_shared_with(&erin);
         assert_eq!(folder["path"][0]["state"]["epoch"], 2);
+        // Alice made this one too.
+        let shared = here.shared_as("ctr-unrelated", &invented);
+        let mut before = shared["containerKeks"][0]["containerManifestHistory"].clone();
+        before
+            .as_array_mut()
+            .unwrap()
+            .push(shared["path"][0].clone());
+        let unrelated = rekeyed_by(&invented, &shared, [&here.alice, &invented]);
+        let public = public_folder("ctr-unrelated", &unrelated);
         // It does come after the real one, but it is not the folder's present state.
         let fork = rekeyed_by(&invented, &folder, [&here.alice, &invented]);
         let (field, sent, earlier) = match case {
-            "unrelated" => ("documentManifestContainerPaths", &unrelated["path"], &none),
+            "unrelated" => (
+                "documentManifestContainerPaths",
+                &unrelated["path"],
+                &before,
+            ),
             "higher number" => (
                 "documentManifestContainerPaths",
                 &third["path"],
                 &before_third,
             ),
             "fork" => ("documentManifestContainerPaths", &fork["path"], &none),
-            "public" => ("linkedContainerPublicPaths", &public, &none),
+            "public" => ("linkedContainerPublicPaths", &public, &before),
             _ => ("authorizingContainerPaths", &unrelated, &none),
         };
         let mut document = document_in(&here.alice, &folder);

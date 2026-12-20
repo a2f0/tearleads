@@ -25,14 +25,14 @@ use crate::sync_container_test_helpers::{
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::SyncError;
-use super::hex_lower;
-use super::mutations::{
+use crate::sync::SyncError;
+use crate::sync::hex_lower;
+use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerRotationPlanInput, ContainerShareRecipient,
     GroupPrincipalPolicyRef, build_child_container_create_plan, build_container_rekey_plan,
     build_container_share_plan,
 };
-use super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
+use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 
 const NOW: &str = "2026-04-01T00:00:00.000Z";
 const API: &str = "https://api.tearleads.test";

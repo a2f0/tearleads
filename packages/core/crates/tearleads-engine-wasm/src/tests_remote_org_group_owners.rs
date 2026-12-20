@@ -50,6 +50,16 @@ fn a_new_device_shares_a_folder_of_a_group_that_it_has_not_read() {
     assert!(url.ends_with("/share"), "{url}");
 }
 
+/// The page leaves out whoever only a folder below is shared with.
+#[test]
+fn people_whom_the_page_left_out_come_from_the_lane() {
+    let mut shared = Shared::new();
+    let projection = shared.projection.clone();
+    let change = json!({ "claimToken": "0123456789abcdef", "userTargets": [] });
+    let asked = shared.groups.ask_container("rekey", &projection, &change);
+    assert!(first_http(&asked).2.ends_with("/rekey"));
+}
+
 /// The device may have verified the group for another organization first. Then the
 /// container that names it is not taken, and the change is not sent.
 #[test]

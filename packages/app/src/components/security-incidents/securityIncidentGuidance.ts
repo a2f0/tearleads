@@ -30,6 +30,8 @@ type SecurityIncidentKind = Pick<SecurityIncident, "code" | "operation">;
 export interface SecurityIncidentGuidance {
   readonly explanation: string;
   readonly recovery: SecurityIncidentRecovery;
+  /** Whether the explanation asks to export and to restore the identity. */
+  readonly startsOver?: true;
   readonly title: string;
 }
 
@@ -129,11 +131,21 @@ const FALSE_ORGANIZATION_GUIDANCE: ReadonlyMap<
     },
   ],
   [
+    "organization.founder",
+    {
+      explanation:
+        "The server offered a folder as part of an organization, but the organization's founder did not make it. This device does not use or show the folder.",
+      recovery: "report",
+      title: "Folder not from this organization",
+    },
+  ],
+  [
     "organization.undecided",
     {
       explanation:
         "The server placed this in two organizations, and this device cannot tell which is the true one. It uses neither and keeps your edits here. To use it again once the server has been looked into, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key.",
       recovery: "disclosed",
+      startsOver: true,
       title: "Two organizations",
     },
   ],
@@ -238,6 +250,17 @@ export function listSecurityIncidentRecoveries(
     incidents.map((incident) => getSecurityIncidentGuidance(incident).recovery),
   );
   return RECOVERY_ORDER.filter((recovery) => needed.has(recovery));
+}
+
+/** Whether the way out of these incidents is to export and restore the identity. */
+export function securityIncidentsStartOver(
+  recovery: SecurityIncidentRecovery,
+  incidents: ReadonlyArray<SecurityIncidentKind>,
+): boolean {
+  if (recovery === "restore") return true;
+  return incidents
+    .map(getSecurityIncidentGuidance)
+    .some((guidance) => guidance.recovery === recovery && guidance.startsOver);
 }
 
 /**

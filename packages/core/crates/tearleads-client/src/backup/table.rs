@@ -138,10 +138,11 @@ pub fn merge_security_anchor_indexes(
     current_table_names: &[String],
     restored: &[BackupIndex],
 ) -> Vec<BackupIndex> {
-    let current_lower: BTreeSet<String> = current_table_names
-        .iter()
-        .map(|name| name.to_ascii_lowercase())
-        .collect();
+    let current_lower: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+        current_table_names
+            .iter()
+            .map(|name| name.to_ascii_lowercase()),
+    );
     let is_live_anchor = |index: &BackupIndex| -> bool {
         is_security_anchor_table_name(&index.table_name)
             && current_lower.contains(&index.table_name.to_ascii_lowercase())
@@ -383,12 +384,14 @@ pub(crate) fn validate_backup_table_columns(
             "{label} backup table name is invalid"
         )));
     }
-    let exact: BTreeSet<&str> = table.columns.iter().map(String::as_str).collect();
-    let folded: BTreeSet<String> = table
-        .columns
-        .iter()
-        .map(|column| column.to_ascii_lowercase())
-        .collect();
+    let exact: BTreeSet<&str> =
+        tearleads_core::canonical::collect_btree_set(table.columns.iter().map(String::as_str));
+    let folded: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
+        table
+            .columns
+            .iter()
+            .map(|column| column.to_ascii_lowercase()),
+    );
     if exact.len() != table.columns.len() || folded.len() != table.columns.len() {
         return Err(BackupError::invalid(format!(
             "{label} backup columns are invalid"

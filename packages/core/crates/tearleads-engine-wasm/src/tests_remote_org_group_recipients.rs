@@ -22,6 +22,8 @@ use crate::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
 use crate::tests_remote_org_mutations::API;
 
+#[path = "tests_remote_org_founders.rs"]
+mod founders;
 #[path = "tests_remote_org_group_owners.rs"]
 mod owners;
 
@@ -79,7 +81,8 @@ pub(super) fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &Test
 /// The container that `projection` describes, as the server answers a request for it.
 pub(super) fn served(projection: &Value) -> Value {
     let mut answer = encode_projection_query_body(projection);
-    answer["policyEvidenceByOrganization"] = json!({ ORG_ID: { "organizationPayloads": [] } });
+    let org_id = projection["organizationId"].as_str().unwrap();
+    answer["policyEvidenceByOrganization"] = json!({ org_id: { "organizationPayloads": [] } });
     let level = &projection["containerKeks"][0];
     let history = level["containerManifestHistory"].as_array().unwrap();
     let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
@@ -166,29 +169,38 @@ impl Groups {
     /// The organization, with the live executor that a signed-in app has.
     fn live() -> Self {
         let mut groups = Self::new();
-        let mut credentials = live_actor(&groups.fx.alice, ORG_ID).credentials_json("seed");
+        groups.go_live();
+        groups
+    }
+
+    fn go_live(&mut self) {
+        let mut credentials = live_actor(&self.fx.alice, ORG_ID).credentials_json("seed");
         credentials["author"]["signerDeviceId"] = json!("dev-1");
         let _ = call_ok(
-            &groups.host,
-            &mut groups.state,
+            &self.host,
+            &mut self.state,
             "syncInstallCredentials",
             &credentials,
         );
-        groups
     }
 
     /// Alice's container, shared with `group`.
     fn shared_with(&self, group: &GroupPrincipalPolicyRef, actor: &LiveActor) -> Value {
-        let projection = create(&[&self.container])["metadataProjection"].clone();
         let recipient = ContainerShareRecipient::Group {
             policy: group,
             access_level: "write",
         };
+        self.shared_to(&recipient, actor)
+    }
+
+    /// The container of `actor`, shared with `recipient`.
+    fn shared_to(&self, recipient: &ContainerShareRecipient<'_>, actor: &LiveActor) -> Value {
+        let projection = create(&[&self.container])["metadataProjection"].clone();
         let plan = build_container_share_plan(
             &PureRustBulkCrypto,
             &mut HostRng::new(&self.host),
             &projection,
-            &recipient,
+            recipient,
             &actor.author,
             &CallerUnwrapKeys {
                 user_secret_keys_by_fingerprint: StringMap::from([(
@@ -322,16 +334,6 @@ fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
         let (_, _, again, second) = first_http(&shared.refuse(id));
         assert_eq!((again, cited(&second)), (url, &json!(2)));
     }
-}
-
-/// The page leaves out whoever only a folder below is shared with.
-#[test]
-fn people_whom_the_page_left_out_come_from_the_lane() {
-    let mut shared = Shared::new();
-    let projection = shared.projection.clone();
-    let change = json!({ "claimToken": "0123456789abcdef", "userTargets": [] });
-    let asked = shared.groups.ask_container("rekey", &projection, &change);
-    assert!(first_http(&asked).2.ends_with("/rekey"));
 }
 
 /// A group is given a container that another group may open already.

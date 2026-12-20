@@ -39,6 +39,9 @@ pub(super) mod new_document;
 #[cfg(test)]
 #[path = "folder_key_public_path_tests.rs"]
 mod public_path_tests;
+#[cfg(test)]
+#[path = "folder_key_purge_tests.rs"]
+mod purge_tests;
 #[path = "folder_key_repair.rs"]
 mod repair;
 #[cfg(test)]

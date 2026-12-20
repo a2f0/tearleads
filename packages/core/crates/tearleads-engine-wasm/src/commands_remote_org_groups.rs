@@ -178,6 +178,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         held,
         projection,
         &directory,
+        spec.author.loaded()?,
         &mut signers,
         now_iso,
     )?;
