@@ -107,8 +107,8 @@ pub(super) fn founder_of<S: StoragePort + ?Sized>(
     };
     let hash = held.state_hash;
     let held = try_load_cached_principal_history(storage, "organization", organization_id, &hash)?;
-    let founded = held.as_ref().and_then(first_state);
-    let founder = founded.and_then(|state| state["signerUserId"].as_str());
+    let first = held.as_ref().and_then(first_state);
+    let founder = first.and_then(|state| state["signerUserId"].as_str());
     Ok(founder.map(str::to_owned))
 }
 
@@ -117,7 +117,7 @@ fn first_state(summary: &VerifiedPrincipalHistorySummary) -> Option<&Value> {
 }
 
 /// Whether `held`, which this device has stored, cannot be the group that the
-/// organization's signed policy names by `head`.
+/// organization's signed policy names. `named` is the state that it names.
 ///
 /// It is false if it has come as far and lacks that state, if it cites another group
 /// than Admins, which itself cites none, or if it starts with no citation and
@@ -125,13 +125,13 @@ fn first_state(summary: &VerifiedPrincipalHistorySummary) -> Option<&Value> {
 /// further than the organization's is not false.
 pub(super) fn is_false_policy(
     held: &VerifiedPrincipalHistorySummary,
-    head: &PrincipalHeadRef,
+    named: &PrincipalHeadRef,
     admins_id: &str,
     founder: Option<&str>,
 ) -> bool {
-    let forks = held.head.version >= head.version && !contains_head(held, &head.state_hash);
+    let forks = held.head.version >= named.version && !contains_head(held, &named.state_hash);
     let cites_another = citations(held)
-        .any(|it| head.principal_id == admins_id || it["principalId"].as_str() != Some(admins_id));
+        .any(|it| named.principal_id == admins_id || it["principalId"].as_str() != Some(admins_id));
     let founded_by_another = first_state(held).is_some_and(|state| {
         let cites_none = state.get("externalAuthority").is_none_or(Value::is_null);
         cites_none && founder.is_some() && state["signerUserId"].as_str() != founder
