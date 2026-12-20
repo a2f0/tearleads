@@ -83,10 +83,7 @@ export const ENGINE_WORKFLOW_POLICIES: {
     startTrial: "exclusive",
   },
   remoteContainerMutation: {
-    create: "exclusive",
-    move: "exclusive",
     recoverDetachedAttachments: "exclusive",
-    rekey: "exclusive",
     revoke: "exclusive",
     share: "exclusive",
     verifyDocumentHistory: "concurrent",

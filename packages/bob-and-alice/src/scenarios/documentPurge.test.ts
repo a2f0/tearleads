@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
-import { readDocument, readText } from "../harness/documentReads";
+import {
+  hasUnsentEdit,
+  readDocument,
+  readText,
+} from "../harness/documentReads";
 import {
   expectAccess,
   expectNoSecurityIncidents,
@@ -23,16 +27,6 @@ async function heldSummary(device: Device, document: SharedDocument) {
   );
   if (!note) throw device.failure("does not hold the document");
   return note;
-}
-
-async function hasPendingWrite(
-  device: Device,
-  documentId: string,
-): Promise<boolean> {
-  const pending = await device.sdk.containerContents
-    .documentQueries()
-    .listPendingWrites();
-  return pending.some((item) => item.remoteId === documentId);
 }
 
 // Remote deletion requires a verified signed purge proof: when Alice purges
@@ -76,9 +70,9 @@ test("a signed document purge wipes clean copies and detaches dirty offline edit
   bobKept.updateRuntime(bobDevice.sdk.documents.workflowRuntime(folder.id));
   await bobDoomed.setText("bob offline on doomed");
   await bobKept.setText("bob offline on kept");
-  expect(await hasPendingWrite(bobDevice, cleanDoomed.documentId)).toBe(false);
-  expect(await hasPendingWrite(bobDevice, doomed.documentId)).toBe(true);
-  expect(await hasPendingWrite(bobDevice, kept.documentId)).toBe(true);
+  expect(await hasUnsentEdit(bobDevice, cleanDoomed.documentId)).toBe(false);
+  expect(await hasUnsentEdit(bobDevice, doomed.documentId)).toBe(true);
+  expect(await hasUnsentEdit(bobDevice, kept.documentId)).toBe(true);
 
   const cleanNote = await heldSummary(aliceDevice, cleanDoomed);
   const doomedNote = await heldSummary(aliceDevice, doomed);
@@ -213,13 +207,13 @@ test("a signed document purge wipes clean copies and detaches dirty offline edit
     await bobDevice.sdk.documents.findLocalIdByDocumentId(kept.documentId),
   ).not.toBeNull();
   expect(bobKept.getSnapshot().text).toBe("bob offline on kept");
-  expect(await hasPendingWrite(bobDevice, kept.documentId)).toBe(true);
+  expect(await hasUnsentEdit(bobDevice, kept.documentId)).toBe(true);
 
   // Once the server answers honestly again, Bob's queued edit on `kept` lands.
   injectBare404 = false;
   await bobKept.requestRemoteSyncAndWait(new AbortController().signal);
   await bobDevice.idle();
-  expect(await hasPendingWrite(bobDevice, kept.documentId)).toBe(false);
+  expect(await hasUnsentEdit(bobDevice, kept.documentId)).toBe(false);
   expect(
     world.model.edit(kept.documentId, bob.userId, "bob offline on kept"),
   ).toBe(true);

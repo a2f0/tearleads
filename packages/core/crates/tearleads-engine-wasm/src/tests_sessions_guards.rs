@@ -5,7 +5,7 @@ use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::{decode_base64, encode_base64, import_updates};
-use tearleads_engine::editing::list_pending_downloads;
+use tearleads_engine::editing::{DocumentSession, list_pending_downloads};
 use tearleads_engine::sync::hex_lower;
 
 use crate::WasmEngineState;
@@ -45,18 +45,16 @@ fn call_ok(
 }
 
 #[test]
-fn wasm_close_refuses_unsaved_edits_and_delete_containers_preserves_unrelated_sessions()
+fn wasm_unsaved_edits_refuse_a_close_and_outlive_the_deletion_of_another_folder()
 -> Result<(), Box<dyn std::error::Error>> {
     let host = NativeCallbackHost::open_memory()?;
     let mut state = WasmEngineState::new();
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}))?;
-    for (id, name) in [("ctr-keep", "Keep"), ("ctr-del", "Delete Me")] {
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "upsertContainer",
-            &json!({ "id": id, "organizationId": "org-1", "displayName": name }),
-        )?;
+    for input in [
+        json!({ "id": "ctr-keep", "organizationId": "org-1", "displayName": "Keep" }),
+        json!({ "id": "ctr-del", "organizationId": "org-1", "displayName": "Delete Me", "parentId": "ctr-keep" }),
+    ] {
+        let _ = call_ok(&host, &mut state, "upsertContainer", &input)?;
     }
 
     for (lid, cid, text) in [
@@ -98,23 +96,30 @@ fn wasm_close_refuses_unsaved_edits_and_delete_containers_preserves_unrelated_se
     assert_eq!(refused_close["code"], "unsaved_session_edits");
     assert!(state.editing_sessions.is_open("doc-keep"));
 
-    // 2. deleteContainers(["ctr-del"]) closes (after flushing!) ONLY doc-del;
-    // doc-keep remains open with its stageOnly edits completely intact!
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "deleteContainers",
-        &json!({ "ids": ["ctr-del"] }),
-    )?;
+    let has_unsaved = |state: &WasmEngineState, local_id: &str| {
+        let session = state.editing_sessions.get(local_id);
+        session.is_some_and(DocumentSession::unsaved_local_edits)
+    };
+
+    // 2. A folder with a note in it is not deleted, and both notes keep their edits.
+    let input = json!({ "containerId": "ctr-del" });
+    let refused = call_raw(&host, &mut state, "deleteContainer", &input);
+    assert_eq!(refused["ok"], false);
+    let message = refused["message"].as_str().unwrap_or_default();
+    assert!(message.contains("is not empty"), "{message}");
+    assert!(has_unsaved(&state, "doc-del") && has_unsaved(&state, "doc-keep"));
+
+    // 3. Purged with what is in it, only the note inside goes; the other keeps its edits.
+    let _ = call_ok(&host, &mut state, "purgeContainer", &input)?;
     assert!(!state.editing_sessions.is_open("doc-del"));
-    assert!(state.editing_sessions.is_open("doc-keep"));
-    let read_del = call_ok(
+    let gone = call_raw(
         &host,
         &mut state,
         "readDocument",
         &json!({ "localId": "doc-del" }),
-    )?;
-    assert_eq!(read_del["text"], "Del base + staged");
+    );
+    assert_eq!(gone["code"], "not_found");
+    assert!(has_unsaved(&state, "doc-keep"));
 
     // doc-keep can continue editing and explicitly discard on close with discardUnsaved: true.
     let discarded = call_ok(

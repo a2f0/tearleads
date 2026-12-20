@@ -79,7 +79,7 @@ pub(super) struct FetchVerifiedProjectionStep {
     target: ProjectionTarget,
     attempt: u8,
     phase: ProjectionStepPhase,
-    rollback: RollbackCheck,
+    pub(super) rollback: RollbackCheck,
 }
 
 impl fmt::Debug for FetchVerifiedProjectionStep {

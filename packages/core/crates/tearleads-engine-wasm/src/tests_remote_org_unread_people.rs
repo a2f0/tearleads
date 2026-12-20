@@ -23,10 +23,15 @@ use super::*;
 #[test]
 fn people_whom_the_page_left_out_come_from_the_lane() {
     let mut shared = Shared::new();
-    let projection = shared.projection.clone();
-    let change = json!({ "claimToken": "0123456789abcdef", "userTargets": [] });
-    let asked = shared.groups.ask_container("rekey", &projection, &change);
-    assert!(first_http(&asked).2.ends_with("/rekey"));
+    let projection = shared.shared_with_bob();
+    let change = json!({
+        "subjectType": "user",
+        "subjectId": BOB_ID,
+        "claimToken": "0123456789abcdef",
+        "userTargets": [],
+    });
+    let asked = shared.groups.ask_container("revoke", &projection, &change);
+    assert!(first_http(&asked).2.ends_with("/revoke"));
 }
 
 /// More than `MAX_ROUNDS_OF_UNREAD` (4) omitted direct-share recipients across separate
@@ -45,7 +50,8 @@ fn five_omitted_people_across_subfolders_are_collected_at_once() {
                 target: &target,
                 access_level: "read",
             };
-            groups.shared_to(&recipient, &actor)
+            let base = create(&[&groups.container])["metadataProjection"].clone();
+            groups.share(&base, &recipient, &StringMap::new(), &actor)
         })
         .collect();
     let checkpoints = RecipientCheckpoints::load(&mut HostStoragePort::new(&groups.host)).unwrap();

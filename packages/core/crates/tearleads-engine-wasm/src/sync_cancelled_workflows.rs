@@ -98,6 +98,7 @@ pub(crate) fn encode_cancelled_workflow(op: PendingHttpOp, reason: CancelReason)
         | PendingHttpOp::IntentReplay(_)
         | PendingHttpOp::DocumentSync(_)
         | PendingHttpOp::AttachmentSync(_)
+        | PendingHttpOp::ContainerRestorations(_)
         | PendingHttpOp::RefreshOrganizationMemberships { .. }
         | PendingHttpOp::Logout { .. } => None,
     }

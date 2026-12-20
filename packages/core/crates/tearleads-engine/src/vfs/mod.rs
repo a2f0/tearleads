@@ -1,9 +1,9 @@
 //! Target-neutral mountable Virtual Filesystem (VFS) projection and sync-ready
 //! in-place note editing over `StoragePort` + `BlobStorePort` + `RngPort`.
 //!
-//! Shared across `tearleads-engine-wasm` / `tearleads-native` (`EngineVfsService`),
-//! `tearleads-host`, `tearleads-cli fs`, and future FUSE / macOS `FileProvider`
-//! / `FSKit` mount daemons.
+//! Shared across `tearleads-native` (`EngineVfsService`), `tearleads-host`,
+//! `tearleads-cli fs`, and future FUSE / macOS `FileProvider` / `FSKit` mount
+//! daemons. The engine file that the app downloads has no `EngineVfsService`.
 
 mod error;
 mod render;

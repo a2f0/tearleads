@@ -1,10 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpResponse, StoragePort};
+use tearleads_client::ports::{HttpResponse, SqlQuery, StoragePort};
 use tearleads_client::repos::checkpoints::{
     DocumentPurgeCheckpoint, record_document_purge_checkpoint,
 };
+use tearleads_client::repos::container_restorations::list_owed_container_restorations;
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, delete_containers_cascade, get_container,
     get_container_tombstone, quarantine_containers_discovery, record_container_tombstone,
@@ -12,8 +13,8 @@ use tearleads_client::repos::containers::{
 };
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::watermarks::{
-    ContainerSyncLane, DocumentLaneRevalidation, get_container_sync_watermark,
-    list_owed_document_lane_containers, request_document_lane_revalidations,
+    DocumentLaneRevalidation, list_owed_document_lane_containers,
+    request_document_lane_revalidations,
 };
 
 use crate::sync::SyncError;
@@ -118,14 +119,16 @@ fn quarantine_terminates_on_cyclic_parent_graph_and_fences_cycle() {
     );
 }
 
+/// A removed folder's own listing is not asked for, and one that comes anyway is
+/// not taken in.
 #[test]
-fn parent_quarantine_restoration_unblocks_only_its_quarantined_descendants() {
-    let dir = TempTestDir::new("quarantine-child-restore");
-    let mut db = open_chacha_db(&dir, "child-r.db", 0x62);
+fn listings_show_no_removed_folder_whatever_mark_they_carry() {
+    let dir = TempTestDir::new("quarantine-marks");
+    let mut db = open_chacha_db(&dir, "marks.db", 0x62);
     let clock = FixedClock(1_765_000_000_000);
     seed_ctr(&mut db, "ctr-root", None);
     seed_ctr(&mut db, "ctr-child", Some("ctr-root"));
-    seed_ctr(&mut db, "ctr-grand", Some("ctr-child"));
+    seed_ctr(&mut db, "ctr-live", None);
     let _ = record_container_tombstone(
         &mut db,
         "ctr-del",
@@ -139,23 +142,20 @@ fn parent_quarantine_restoration_unblocks_only_its_quarantined_descendants() {
     let mut http = ScriptedHttp::new(vec![
         tombs_page("root", &[tomb("ctr-root", None, "deleted", t)]),
         items_page("root", &[ctr("ctr-root", None, Some(&r1), t)]),
-        items_page(
-            "parent:ctr-root",
-            &[
-                ctr("ctr-child", Some("ctr-root"), None, t),
-                ctr("ctr-del", Some("ctr-root"), None, t),
-            ],
+        // Seen for the first time as a removal, and then listed.
+        tombs_page(
+            "parent:ctr-live",
+            &[tomb("ctr-first", Some("ctr-live"), "access_revoked", t)],
         ),
         items_page(
-            "parent:ctr-child",
-            &[ctr("ctr-grand", Some("ctr-child"), None, t)],
+            "parent:ctr-live",
+            &[
+                ctr("ctr-first", Some("ctr-live"), Some(&r1), t),
+                ctr("ctr-del", Some("ctr-live"), Some(&r1), t),
+            ],
         ),
         tombs_page("root", &[tomb("ctr-root", None, "access_revoked", t)]),
         items_page("root", &[ctr("ctr-root", None, Some(&r2), t)]),
-        items_page(
-            "parent:ctr-root",
-            &[ctr("ctr-child", Some("ctr-root"), None, t)],
-        ),
     ]);
     let mut client = authed_client(&mut http, &clock);
     let mut crawl = |parent: Option<&str>, rev: &str| {
@@ -164,100 +164,34 @@ fn parent_quarantine_restoration_unblocks_only_its_quarantined_descendants() {
 
     let _ = crawl(None, "rev-1");
     assert_eq!(crawl(Some("ctr-root"), "rev-1").pages_fetched, 0);
-
-    let _ = crawl(None, "rev-2");
-    let out_child = crawl(Some("ctr-root"), "rev-3");
-    assert_eq!(out_child.hydrated_container_ids, vec!["ctr-child"]);
-    assert_eq!(out_child.fenced_container_ids, vec!["ctr-del"]);
-    assert_eq!(
-        crawl(Some("ctr-child"), "rev-4").hydrated_container_ids,
-        vec!["ctr-grand"]
-    );
-
+    let root_again = crawl(None, "rev-2");
+    let _ = crawl(Some("ctr-live"), "rev-3");
+    let first_again = crawl(Some("ctr-live"), "rev-4");
     let _ = crawl(None, "rev-5");
-    let _ = crawl(None, "rev-6");
-    assert_eq!(
-        crawl(Some("ctr-root"), "rev-7").hydrated_container_ids,
-        vec!["ctr-child"]
-    );
+    let root_third = crawl(None, "rev-6");
     drop(crawl);
-    assert!(get_container(&mut db, "ctr-del").unwrap().is_none());
-}
-
-#[test]
-fn stale_parent_receipt_never_clears_first_seen_tombstone_or_individually_revoked_child() {
-    let dir = TempTestDir::new("quarantine-stale-parent-neg");
-    let mut db = open_chacha_db(&dir, "stale-p.db", 0x65);
-    let clock = FixedClock(1_765_000_000_000);
-    seed_ctr(&mut db, "ctr-root", None);
-    let (r0, r1) = ("0".repeat(64), "1".repeat(64));
-    let t = "2026-04-01T00:00:01Z";
-    let mut http = ScriptedHttp::new(vec![
-        items_page(
-            "parent:ctr-root",
-            &[ctr("ctr-own", Some("ctr-root"), Some(&r0), t)],
-        ),
-        tombs_page("root", &[tomb("ctr-root", None, "access_revoked", t)]),
-        items_page("root", &[ctr("ctr-root", None, Some(&r1), t)]),
-        // Parent restored via R1: API still returns child's persistent old R0!
-        // Child MUST fall through to parent quarantine marker and unblock!
-        items_page(
-            "parent:ctr-root",
-            &[ctr("ctr-own", Some("ctr-root"), Some(&r0), t)],
-        ),
-        // Case 1: ctr-first-tomb first seen as tombstone; Case 2: ctr-own (own R0) revoked individually.
-        tombs_page(
-            "parent:ctr-root",
-            &[
-                tomb("ctr-first-tomb", Some("ctr-root"), "access_revoked", t),
-                tomb("ctr-own", Some("ctr-root"), "access_revoked", t),
-            ],
-        ),
-        items_page(
-            "parent:ctr-root",
-            &[
-                ctr("ctr-first-tomb", Some("ctr-root"), None, t),
-                ctr("ctr-own", Some("ctr-root"), None, t),
-            ],
-        ),
-        items_page(
-            "parent:ctr-root",
-            &[ctr("ctr-own", Some("ctr-root"), Some(&r0), t)],
-        ),
-    ]);
-    let mut client = authed_client(&mut http, &clock);
-    let mut crawl = |parent: Option<&str>, rev: &str| {
-        crawl_container_parent_lane(&mut db, &mut client, parent, rev, t).unwrap()
-    };
-
+    for (listed, fenced) in [
+        (&root_again, vec!["ctr-root"]),
+        (&first_again, vec!["ctr-first", "ctr-del"]),
+        (&root_third, vec!["ctr-root"]),
+    ] {
+        assert_eq!(listed.hydrated_container_ids, Vec::<String>::new());
+        assert_eq!(listed.fenced_container_ids, fenced);
+        assert!(listed.owes_restoration);
+    }
+    for id in ["ctr-root", "ctr-child", "ctr-first", "ctr-del"] {
+        assert!(get_container(&mut db, id).unwrap().is_none(), "{id}");
+    }
+    // The deleted folder is not asked for. Each question is about the last removal.
+    let asked: Vec<(String, i64)> = list_owed_container_restorations(&mut db)
+        .unwrap()
+        .into_iter()
+        .map(|owed| (owed.container_id, owed.generation))
+        .collect();
     assert_eq!(
-        crawl(Some("ctr-root"), "rev-1").hydrated_container_ids,
-        vec!["ctr-own"]
+        asked,
+        [("ctr-first".to_owned(), 1), ("ctr-root".to_owned(), 2)]
     );
-    let _ = crawl(None, "rev-2");
-    let _ = crawl(None, "rev-3");
-    assert_eq!(
-        crawl(Some("ctr-root"), "rev-4").hydrated_container_ids,
-        vec!["ctr-own"]
-    );
-    let _ = crawl(Some("ctr-root"), "rev-5");
-
-    // Both Case 1 (first-seen tombstone) and Case 2 (individually revoked child with R0) stay fenced!
-    let out_null = crawl(Some("ctr-root"), "rev-6");
-    assert_eq!(
-        out_null.fenced_container_ids,
-        vec!["ctr-first-tomb", "ctr-own"]
-    );
-    assert_eq!(out_null.hydrated_container_ids, Vec::<String>::new());
-
-    // Replaying ctr-own's own R0 stays fenced because R0 was preserved intact!
-    assert_eq!(
-        crawl(Some("ctr-root"), "rev-7").fenced_container_ids,
-        vec!["ctr-own"]
-    );
-    drop(crawl);
-    assert!(get_container(&mut db, "ctr-first-tomb").unwrap().is_none());
-    assert!(get_container(&mut db, "ctr-own").unwrap().is_none());
 }
 
 #[test]
@@ -405,66 +339,6 @@ fn document_lane_never_resurrects_terminally_purged_document() {
 }
 
 #[test]
-fn explicit_delete_cascade_removes_quarantine_parent_markers() {
-    let dir = TempTestDir::new("delete-cascade-marker");
-    let mut db = open_chacha_db(&dir, "del-m.db", 0x68);
-    seed_ctr(&mut db, "ctr-root", None);
-    seed_ctr(&mut db, "ctr-desc", Some("ctr-root"));
-
-    let _ =
-        quarantine_containers_discovery(&mut db, &[("ctr-root", "2026-04-01T00:00:01Z")]).unwrap();
-    let lane = ContainerSyncLane::QuarantineParent("ctr-desc".to_owned());
-    assert!(
-        get_container_sync_watermark(&mut db, &lane)
-            .unwrap()
-            .is_some()
-    );
-
-    delete_containers_cascade(&mut db, &["ctr-desc"]).unwrap();
-    assert!(
-        get_container_sync_watermark(&mut db, &lane)
-            .unwrap()
-            .is_none()
-    );
-}
-
-#[test]
-fn repeated_tombstone_and_restore_rerevoke_restore_between_child_crawls_unblock_descendant() {
-    let dir = TempTestDir::new("repeat-parent-tomb");
-    let mut db = open_chacha_db(&dir, "rep-p.db", 0x69);
-    let clock = FixedClock(1_765_000_000_000);
-    seed_ctr(&mut db, "ctr-root", None);
-    seed_ctr(&mut db, "ctr-child", Some("ctr-root"));
-
-    let (r1, r2) = ("c".repeat(64), "d".repeat(64));
-    let t = "2026-04-01T00:00:01Z";
-    let mut http = ScriptedHttp::new(vec![
-        tombs_page("root", &[tomb("ctr-root", None, "access_revoked", t)]),
-        tombs_page("root", &[tomb("ctr-root", None, "deleted", t)]),
-        items_page("root", &[ctr("ctr-root", None, Some(&r1), t)]),
-        tombs_page("root", &[tomb("ctr-root", None, "access_revoked", t)]),
-        items_page("root", &[ctr("ctr-root", None, Some(&r2), t)]),
-        items_page(
-            "parent:ctr-root",
-            &[ctr("ctr-child", Some("ctr-root"), None, t)],
-        ),
-    ]);
-    let mut client = authed_client(&mut http, &clock);
-    for rev in ["rev-1", "rev-2", "rev-3", "rev-4", "rev-5"] {
-        let _ = crawl_container_parent_lane(&mut db, &mut client, None, rev, t).unwrap();
-    }
-    let tomb_gen = get_container_tombstone(&mut db, "ctr-root")
-        .unwrap()
-        .unwrap()
-        .generation;
-    assert_eq!(tomb_gen, 3);
-    let out =
-        crawl_container_parent_lane(&mut db, &mut client, Some("ctr-root"), "rev-6", t).unwrap();
-    assert_eq!(out.hydrated_container_ids, vec!["ctr-child"]);
-    assert!(get_container(&mut db, "ctr-child").unwrap().is_some());
-}
-
-#[test]
 fn root_lane_live_parent_with_same_page_child_tombstone_fences_descendants() {
     let dir = TempTestDir::new("same-page-child-tomb");
     let mut db = open_chacha_db(&dir, "tomb.db", 0x6a);
@@ -496,4 +370,34 @@ fn root_lane_live_parent_with_same_page_child_tombstone_fences_descendants() {
         crawl_container_parent_lane(&mut db, &mut client, Some("ctr-child"), "rev-2", t).unwrap();
     assert_eq!(stale.hydrated_container_ids, Vec::<String>::new());
     assert!(get_container(&mut db, "ctr-grand").unwrap().is_none());
+}
+
+/// Nothing writes such a marker any more, but earlier builds left some.
+#[test]
+fn explicit_delete_cascade_removes_markers_of_earlier_builds() {
+    let dir = TempTestDir::new("delete-cascade-marker");
+    let mut db = open_chacha_db(&dir, "del-m.db", 0x68);
+    seed_ctr(&mut db, "ctr-root", None);
+    seed_ctr(&mut db, "ctr-desc", Some("ctr-root"));
+    let mut markers = |sql: &str| {
+        let query = SqlQuery {
+            sql: sql.to_owned(),
+            bindings: Vec::new(),
+        };
+        db.exec(&query).unwrap().rows.len()
+    };
+    let _ = markers(
+        r#"INSERT INTO "container_sync_watermarks" (lane_kind, lane_id,
+             watermark_updated_at, watermark_id, cursor_format, updated_at)
+           VALUES ('container_quarantine_parent', 'ctr-desc', '1:1', 'ctr-root', 2, 'then')"#,
+    );
+    let left = r#"SELECT 1 AS found FROM "container_sync_watermarks"
+                  WHERE lane_kind = 'container_quarantine_parent'"#;
+    assert_eq!(markers(left), 1);
+    delete_containers_cascade(&mut db, &["ctr-desc"]).unwrap();
+    let query = SqlQuery {
+        sql: left.to_owned(),
+        bindings: Vec::new(),
+    };
+    assert_eq!(db.exec(&query).unwrap().rows.len(), 0);
 }

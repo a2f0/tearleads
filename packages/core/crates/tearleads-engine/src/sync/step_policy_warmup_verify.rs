@@ -36,6 +36,7 @@ impl GroupPolicyWarmupStep {
         held: Vec<ReferencedGroupTarget>,
     ) -> Self {
         let mut step = Self::for_targets(deps, held);
+        step.skips_stored = true;
         for target in &step.targets {
             let _ = step.working_policies.remove(&target.head.principal_id);
         }

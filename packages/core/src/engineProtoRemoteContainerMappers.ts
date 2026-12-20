@@ -1,8 +1,6 @@
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
-import { decodeSecretBytes } from "./engineProtoRemoteAuthShared";
 import {
   assertNeverOperation,
-  copyOptStringFields,
   type ProtoInit,
   runRemoteWorkflowBuilder,
 } from "./engineProtoRemoteMappers";
@@ -69,48 +67,6 @@ function applyContainerCredOps(
 ): void {
   Object.assign(req, encodeCredentialBundleFields(input, secrets));
   switch (input.operation) {
-    case "create":
-      req.operation = RemoteContainerMutationOperation.CREATE;
-      req.parentProjectionJson = JSON.stringify(input.parentProjection);
-      copyOptStringFields(req, input, [
-        "containerId",
-        "metadataDocumentId",
-        "systemSlot",
-      ]);
-      if (input.initialGroupGrants != null) {
-        req.initialGroupGrants = input.initialGroupGrants.map((g) => ({
-          accessLevel: g.accessLevel,
-          principalId: g.principalId,
-        }));
-      }
-      return;
-    case "move":
-      req.operation = RemoteContainerMutationOperation.MOVE;
-      req.adoptAppliedMove = input.adoptAppliedMove ?? false;
-      if (input.sourceProjection != null) {
-        req.sourceProjectionJson = JSON.stringify(input.sourceProjection);
-      }
-      if (input.destProjection != null) {
-        req.destProjectionJson = JSON.stringify(input.destProjection);
-      }
-      copyOptStringFields(req, input, ["containerId", "destinationParentId"]);
-      return;
-    case "rekey":
-      req.operation = RemoteContainerMutationOperation.REKEY;
-      req.projectionJson = JSON.stringify(input.projection);
-      if (input.keyringEntriesOverride == null) return;
-      req.hasKeyringEntriesOverride = true;
-      req.keyringEntriesOverride = input.keyringEntriesOverride.map(
-        (entry) => ({
-          containerKeyEpochId: entry.containerKeyEpochId,
-          keyMaterial: decodeSecretBytes(
-            entry.keyMaterialBase64,
-            "keyringEntriesOverride.keyMaterialBase64",
-            secrets,
-          ),
-        }),
-      );
-      return;
     case "revoke":
       req.operation = RemoteContainerMutationOperation.REVOKE;
       req.projectionJson = JSON.stringify(input.projection);

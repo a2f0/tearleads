@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { DeleteDocumentResponse, InspectDocumentBlameResponse, ListDocumentContainerLinksResponse, ListDocumentHistoryResponse, ListDocumentsResponse, PurgeDocumentResponse, ReadDocumentResponse, RelinkDocumentResponse, RestoreDocumentContentResponse, RunIndexBackfillBatchResponse, SaveDocumentResponse, SetDocumentContainerLinksResponse } from "./documents_pb";
-import { DeleteDocumentRequestSchema, DeleteDocumentResponseSchema, InspectDocumentBlameRequestSchema, InspectDocumentBlameResponseSchema, ListDocumentContainerLinksRequestSchema, ListDocumentContainerLinksResponseSchema, ListDocumentHistoryRequestSchema, ListDocumentHistoryResponseSchema, ListDocumentsRequestSchema, ListDocumentsResponseSchema, PurgeDocumentRequestSchema, PurgeDocumentResponseSchema, ReadDocumentRequestSchema, ReadDocumentResponseSchema, RelinkDocumentRequestSchema, RelinkDocumentResponseSchema, RestoreDocumentContentRequestSchema, RestoreDocumentContentResponseSchema, RunIndexBackfillBatchRequestSchema, RunIndexBackfillBatchResponseSchema, SaveDocumentRequestSchema, SaveDocumentResponseSchema, SetDocumentContainerLinksRequestSchema, SetDocumentContainerLinksResponseSchema } from "./documents_pb";
+import type { DeleteDocumentResponse, InspectDocumentBlameResponse, ListDocumentContainerLinksResponse, ListDocumentHistoryResponse, ListDocumentsResponse, PurgeDocumentResponse, ReadDocumentResponse, RelinkDocumentResponse, RestoreDocumentContentResponse, RunIndexBackfillBatchResponse, SaveDocumentResponse } from "./documents_pb";
+import { DeleteDocumentRequestSchema, DeleteDocumentResponseSchema, InspectDocumentBlameRequestSchema, InspectDocumentBlameResponseSchema, ListDocumentContainerLinksRequestSchema, ListDocumentContainerLinksResponseSchema, ListDocumentHistoryRequestSchema, ListDocumentHistoryResponseSchema, ListDocumentsRequestSchema, ListDocumentsResponseSchema, PurgeDocumentRequestSchema, PurgeDocumentResponseSchema, ReadDocumentRequestSchema, ReadDocumentResponseSchema, RelinkDocumentRequestSchema, RelinkDocumentResponseSchema, RestoreDocumentContentRequestSchema, RestoreDocumentContentResponseSchema, RunIndexBackfillBatchRequestSchema, RunIndexBackfillBatchResponseSchema, SaveDocumentRequestSchema, SaveDocumentResponseSchema } from "./documents_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -19,7 +19,6 @@ export interface EngineDocumentServiceClient {
   readonly readDocument: (request?: MessageInitShape<typeof ReadDocumentRequestSchema>) => ReadDocumentResponse;
   readonly deleteDocument: (request?: MessageInitShape<typeof DeleteDocumentRequestSchema>) => DeleteDocumentResponse;
   readonly listDocuments: (request?: MessageInitShape<typeof ListDocumentsRequestSchema>) => ListDocumentsResponse;
-  readonly setDocumentContainerLinks: (request?: MessageInitShape<typeof SetDocumentContainerLinksRequestSchema>) => SetDocumentContainerLinksResponse;
   readonly listDocumentContainerLinks: (request?: MessageInitShape<typeof ListDocumentContainerLinksRequestSchema>) => ListDocumentContainerLinksResponse;
   readonly listDocumentHistory: (request?: MessageInitShape<typeof ListDocumentHistoryRequestSchema>) => ListDocumentHistoryResponse;
   readonly purgeDocument: (request?: MessageInitShape<typeof PurgeDocumentRequestSchema>) => PurgeDocumentResponse;
@@ -78,13 +77,6 @@ export function createEngineDocumentServiceClient(transport: CoreWasmTransport):
     listDocuments(request) {
       assertWellFormedString("container id", request?.containerId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/ListDocuments", ListDocumentsRequestSchema, ListDocumentsResponseSchema, request);
-    },
-    setDocumentContainerLinks(request) {
-      assertWellFormedString("local id", request?.localId);
-      for (const item of request?.containerIds ?? []) {
-        assertWellFormedString("container ids", item);
-      }
-      return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/SetDocumentContainerLinks", SetDocumentContainerLinksRequestSchema, SetDocumentContainerLinksResponseSchema, request);
     },
     listDocumentContainerLinks(request) {
       assertWellFormedString("local id", request?.localId);
@@ -154,7 +146,6 @@ export interface AsyncEngineDocumentServiceClient {
   readonly readDocument: (request?: MessageInitShape<typeof ReadDocumentRequestSchema>) => Promise<ReadDocumentResponse>;
   readonly deleteDocument: (request?: MessageInitShape<typeof DeleteDocumentRequestSchema>) => Promise<DeleteDocumentResponse>;
   readonly listDocuments: (request?: MessageInitShape<typeof ListDocumentsRequestSchema>) => Promise<ListDocumentsResponse>;
-  readonly setDocumentContainerLinks: (request?: MessageInitShape<typeof SetDocumentContainerLinksRequestSchema>) => Promise<SetDocumentContainerLinksResponse>;
   readonly listDocumentContainerLinks: (request?: MessageInitShape<typeof ListDocumentContainerLinksRequestSchema>) => Promise<ListDocumentContainerLinksResponse>;
   readonly listDocumentHistory: (request?: MessageInitShape<typeof ListDocumentHistoryRequestSchema>) => Promise<ListDocumentHistoryResponse>;
   readonly purgeDocument: (request?: MessageInitShape<typeof PurgeDocumentRequestSchema>) => Promise<PurgeDocumentResponse>;
@@ -213,13 +204,6 @@ export function createAsyncEngineDocumentServiceClient(transport: CoreAsyncTrans
     async listDocuments(request) {
       assertWellFormedString("container id", request?.containerId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/ListDocuments", ListDocumentsRequestSchema, ListDocumentsResponseSchema, request);
-    },
-    async setDocumentContainerLinks(request) {
-      assertWellFormedString("local id", request?.localId);
-      for (const item of request?.containerIds ?? []) {
-        assertWellFormedString("container ids", item);
-      }
-      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/SetDocumentContainerLinks", SetDocumentContainerLinksRequestSchema, SetDocumentContainerLinksResponseSchema, request);
     },
     async listDocumentContainerLinks(request) {
       assertWellFormedString("local id", request?.localId);
