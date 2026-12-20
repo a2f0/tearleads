@@ -1,4 +1,5 @@
 import type { PurgeOptions } from "../../stores/container-contents/types";
+import { WorkflowTimeoutError } from "../engineRemoteWorkflowMatch";
 import {
   type ContainerPurgeCommand,
   type LocalDeletePurgeResult,
@@ -78,7 +79,10 @@ export async function runEngineContainerPurge(
       ctx.client,
       left ? { ...command, continuation: left.continuation } : command,
       command.method,
-    );
+    ).catch((error: unknown) => {
+      if (error instanceof WorkflowTimeoutError) options?.onUnanswered?.();
+      throw error;
+    });
     await ctx.refreshLocalContainers();
     if (outcome.mode === "local") {
       return wasPurgedLocally(command, outcome.result);

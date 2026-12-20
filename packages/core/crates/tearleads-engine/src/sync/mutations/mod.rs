@@ -79,7 +79,7 @@ pub use self::delete_container::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
     delete_container_on_server, delete_local_only_container, ensure_container_locally_empty,
     is_trash_container, purge_container_tree_local, purge_container_tree_remote,
-    purge_local_document_rows, selection_for_remote_purge,
+    purge_local_document_rows, purge_request_limit, selection_for_remote_purge,
 };
 pub(super) use self::delete_container_local::is_trash_slot;
 pub(in crate::sync) use self::delete_container_local::local_container_content;

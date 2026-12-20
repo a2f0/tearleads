@@ -101,6 +101,16 @@ export function generateEngineClaimToken(): string {
   return token;
 }
 
+/** Its caller stopped waiting for a workflow. The engine goes on with it. */
+export class WorkflowTimeoutError extends Error {
+  constructor(operationLabel: string, timeoutMs: number) {
+    super(
+      `Remote workflow '${operationLabel}' timed out after ${timeoutMs}ms.`,
+    );
+    this.name = "WorkflowTimeoutError";
+  }
+}
+
 /** Whether a workflow that found the engine busy could start now. */
 function couldStart(
   status: EngineWasmSyncStatus,
@@ -457,11 +467,7 @@ export function awaitWorkflowCompletion<
     timer = setTimeout(() => {
       cleanup();
       onAbandoned?.();
-      reject(
-        new Error(
-          `Remote workflow '${operationLabel}' timed out after ${timeoutMs}ms.`,
-        ),
-      );
+      reject(new WorkflowTimeoutError(operationLabel, timeoutMs));
     }, timeoutMs);
     onReady({
       reject: (error) => {

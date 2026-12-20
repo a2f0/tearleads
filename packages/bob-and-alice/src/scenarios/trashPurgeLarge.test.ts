@@ -12,7 +12,7 @@ import {
 } from "./trashPurgePlacement.testUtils";
 
 /** What one run of the engine can purge, and two more. */
-const ONE_RUN = 29;
+const ONE_RUN = 9;
 const COUNT = ONE_RUN + 2;
 
 let world: World | null = null;
@@ -22,13 +22,13 @@ afterEach(() => {
 });
 
 /** A Trash with more documents than one run of the engine can purge. */
-async function fillTrash(): Promise<
-  TrashWorld & { readonly documents: readonly SharedDocument[] }
-> {
+async function fillTrash(
+  count = COUNT,
+): Promise<TrashWorld & { readonly documents: readonly SharedDocument[] }> {
   world = await World.create();
   const setup = await createTrashWorld(world);
   const documents: SharedDocument[] = [];
-  for (let n = 0; n < COUNT; n += 1) {
+  for (let n = 0; n < count; n += 1) {
     documents.push(
       await world.createDocument(setup.alice, setup.trash, `doomed ${n}`),
     );
@@ -55,6 +55,43 @@ test("emptying a Trash that takes two runs needs one confirmation", async () => 
   expect(emptied.result).toBe(true);
   expect(done).toEqual([ONE_RUN, COUNT]);
   expect(emptied.requests.sort()).toEqual(purgesOf(documents));
+  for (const document of documents) await expectGone(laptop, document);
+  expectNoSecurityIncidents(world);
+}, 300_000);
+
+test("what the user does during a deletion gets its turn between two runs", async () => {
+  const { documents, home, laptop, trash, world } = await fillTrash(
+    3 * ONE_RUN + 2,
+  );
+  const tree = await laptop.tree();
+  const ended: string[] = [];
+  const note = (name: string) => () => ended.push(name);
+  let others: Promise<unknown> | null = null;
+  laptop.transport.rewriteRequests(
+    ({ path }) => path.endsWith("/purge"),
+    (body) => {
+      others ??= Promise.all([
+        tree.renameContainer(home.id, "Renamed").then(note("rename")),
+        laptop.sdk.organizations.createGroup("Meanwhile").then(note("group")),
+      ]);
+      return body;
+    },
+  );
+  const emptied = await tree.emptyTrash(trash.id, { onProgress: note("run") });
+  ended.push("deletion");
+  await others;
+  expect(emptied).toBe(true);
+  // The name is stored here at once. The group takes two reads and a change,
+  // and each of them comes after the run that is under way.
+  expect(ended).toEqual([
+    "rename",
+    "run",
+    "run",
+    "run",
+    "group",
+    "run",
+    "deletion",
+  ]);
   for (const document of documents) await expectGone(laptop, document);
   expectNoSecurityIncidents(world);
 }, 300_000);

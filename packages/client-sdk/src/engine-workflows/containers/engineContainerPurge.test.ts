@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { EngineClient, EngineClientCommand } from "../../engine";
 import type { PurgeProgress } from "../../stores/container-contents/types";
+import { WorkflowTimeoutError } from "../engineRemoteWorkflowMatch";
 import { fakeWorkflowEngine } from "../engineWorkflowFake.testFixtures";
 import { runEngineContainerPurge } from "./engineContainerPurge";
 
@@ -155,4 +156,29 @@ test("a run that fails ends the deletion after what was done is shown", async ()
   ]);
   await expect(engine.empty()).rejects.toThrow();
   expect(engine.steps).toEqual(["run", "refresh", "run"]);
+});
+
+test("a run that nobody waits for any longer is not reported as a failure", async () => {
+  const purgeThat = async (error: Error) => {
+    let unanswered = 0;
+    const purge = runEngineContainerPurge(
+      {
+        client: {
+          ...fakeWorkflowEngine({ describe: () => ({}) }).client,
+          dispatch: () => Promise.reject(error),
+        },
+        refreshLocalContainers: async () => {},
+      },
+      { method: "emptyTrash", trashContainerId: "trash" },
+      {
+        onUnanswered: () => {
+          unanswered += 1;
+        },
+      },
+    );
+    await expect(purge).rejects.toThrow(error);
+    return unanswered;
+  };
+  expect(await purgeThat(new WorkflowTimeoutError("emptyTrash", 1))).toBe(1);
+  expect(await purgeThat(new Error("lost"))).toBe(0);
 });

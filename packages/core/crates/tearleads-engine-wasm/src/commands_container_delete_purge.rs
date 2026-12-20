@@ -24,7 +24,7 @@ use crate::commands_remote::RemoteTapeRawOutput;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
-use crate::remote_tape::{MAX_REMOTE_WORKFLOW_STEPS, RemoteTapeSpec, RemoteWorkflowStart};
+use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowStart};
 use crate::session_state::WasmEngineState;
 use crate::sync_effects::StepHttpPort;
 
@@ -75,6 +75,7 @@ fn require_executor<'a>(
 }
 
 /// Executes a tape-driven remote `deleteContainer`, `purgeContainer`, or `emptyTrash`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
@@ -82,6 +83,7 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
     held: &mut HeldProjectionCitations,
     executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &ContainerDeletePurgeSpec,
+    max_requests: usize,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let payload = match spec {
@@ -113,7 +115,7 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 rng,
                 held,
                 run,
-                MAX_REMOTE_WORKFLOW_STEPS,
+                max_requests,
                 now_iso,
             )?;
             let left = out.not_reached.as_deref();

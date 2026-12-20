@@ -62,6 +62,8 @@ export const EXPLORER_LABELS = {
   purgeProgressPartialFailure: "Some items could not be permanently deleted.",
   purgeProgressPreparingStatus: "Preparing…",
   purgeProgressStopAction: "Stop",
+  purgeProgressUnansweredError:
+    "This is taking too long. Some items may still be deleted in the background. Look again in a minute.",
   recoveryDetachedOrganizationsDescription:
     "Items kept on this device from organizations you no longer have access to.",
   recoveryDetachedOrganizationsHeading: "Detached organizations",

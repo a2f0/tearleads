@@ -91,7 +91,7 @@ function settledPurgeRun(
     error:
       current.moveSettlement === "unsettled"
         ? EXPLORER_LABELS.purgeProgressMoveUnsettledError
-        : EXPLORER_LABELS.purgeProgressPartialFailure,
+        : (current.error ?? EXPLORER_LABELS.purgeProgressPartialFailure),
     status: "failed",
   };
 }
@@ -99,7 +99,7 @@ function settledPurgeRun(
 // Route the purge's callbacks into the run, keeping the other field as is.
 function purgeRunCallbacks(
   setRun: Dispatch<SetStateAction<ExplorerPurgeRunState | null>>,
-): Pick<PurgeOptions, "onMoveSettlement" | "onProgress"> {
+): Pick<PurgeOptions, "onMoveSettlement" | "onProgress" | "onUnanswered"> {
   return {
     onMoveSettlement: (moveSettlement) => {
       setRun((current) =>
@@ -116,6 +116,11 @@ function purgeRunCallbacks(
           progress,
         }),
       );
+    },
+    // Shown once the run has ended.
+    onUnanswered: () => {
+      const error = EXPLORER_LABELS.purgeProgressUnansweredError;
+      setRun((current) => current && { ...current, error });
     },
   };
 }

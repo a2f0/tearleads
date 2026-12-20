@@ -78,8 +78,11 @@ others remain, but each of them was verified to be in the selection.
 
 ### A deletion in several runs
 
-One run of the engine sends at most 64 requests, which is enough for about 29
-documents. What the user selected is read once, when the deletion starts
+One run of the engine sends at most 24 requests, which is enough for nine
+documents. It is that short because the engine starts a run over after each
+answer and prepares every earlier step again. A run also begins nothing new after
+15 seconds, since its caller waits only 30 seconds for it. What the user selected
+is read once, when the deletion starts
 ([`sync/purge_selection.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_selection.rs)):
 the documents, the folders, and where they were. A run that has no requests left
 hands back what it has not reached, and the caller starts the next run with that
@@ -88,6 +91,9 @@ hands back what it has not reached, and the caller starts the next run with that
 - Nothing about the deletion is stored. If the app closes between two runs, what
   was purged is gone, the rest is still in the Trash, and emptying the Trash again
   starts a new deletion.
+- If one request alone takes so long that the caller stops waiting, the engine
+  still finishes that run and stores what it did. No other run follows, and the
+  caller learns of it through `onUnanswered`.
 - What is moved into a selected folder after the start is not deleted. The folder
   is then kept, because it is not empty.
 - What is moved out of the selection on this device after the start is kept too,

@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import type { Device } from "../harness/device";
 import { readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import type { ObservedRequest } from "../harness/transport";
-import { type Folder, World } from "../harness/world";
+import { until } from "../harness/until";
+import { type Folder, type SharedDocument, World } from "../harness/world";
+import { committedLinks } from "./createRetryAfterPeerChange.testUtils";
 import {
   createTrashWorld,
   expectGone,
@@ -57,13 +60,36 @@ async function setUpLinked(count: number, survives: boolean) {
   if (!first) throw new Error("Expected a first folder");
   const document = await world.createDocument(alice, first, "in folders");
   const phone = await openPhone(setup, [document]);
-  withholdMoves(phone);
+  const release = withholdMoves(phone);
   const others = folders.filter((folder) => folder !== first);
-  for (const folder of survives ? [...others, home] : others) {
+  const added = survives ? [...others, home] : others;
+  for (const folder of added) {
     await world.linkDocument(alice, document, folder);
   }
+  // The API takes at most 64, and linking alone does not tell.
+  expect(await committedLinks(setup.laptop, document)).toEqual(
+    [first, ...added].map(({ id }) => id).sort(),
+  );
   expect(await shownFolder(phone, document)).toBe(first.id);
-  return { alice, document, first, home, others, phone, trash, world };
+  return {
+    alice,
+    document,
+    first,
+    home,
+    laptop: setup.laptop,
+    others,
+    phone,
+    release,
+    trash,
+    world,
+  };
+}
+
+async function shownLinks(device: Device, document: SharedDocument) {
+  const links = await device.sdk.containerContents
+    .documentQueries()
+    .listLinkedContainerIdsByDocumentIds([document.documentId]);
+  return [...(links.get(document.documentId) ?? [])].sort();
 }
 
 const REFUSALS = {
@@ -163,22 +189,67 @@ test("a folder goes that another device has just taken the document out of", asy
 }, 240_000);
 
 test("a document in more folders than two runs can take it out of goes in one deletion", async () => {
+  // A run takes it out of 17 at most, and a document can be in 64.
   const { document, others, phone, trash, world } = await setUpLinked(
-    70,
+    60,
     false,
   );
   const tree = await phone.tree();
-  const { requests, result } = await requestsOf(phone, () =>
-    tree.emptyTrash(trash.id),
-  );
-  expect(result).toBe(true);
-  // Each takes two requests, and a run has 64.
+  // A second deletion that the user begins meanwhile waits for one run of the
+  // first, and not for all of them. Nothing is asked for twice.
+  let second: Promise<boolean> | null = null;
+  phone.transport.rewriteRequests(isUnlink, (body) => {
+    second ??= tree.emptyTrash(trash.id);
+    return body;
+  });
+  const { requests, result } = await requestsOf(phone, async () => [
+    await tree.emptyTrash(trash.id),
+    await second,
+  ]);
+  expect(result).toEqual([true, true]);
   expect(
     requests.filter((request) => request.includes("/unlink ")),
   ).toHaveLength(others.length);
   expect(
     requests.filter((request) => request.startsWith("DELETE")),
   ).toHaveLength(others.length + 1);
+  await expectGone(phone, document);
+  expectNoSecurityIncidents(world);
+}, 240_000);
+
+test("a deletion that breaks off among the folders of a document goes on from there", async () => {
+  const { document, first, laptop, others, phone, release, trash, world } =
+    await setUpLinked(6, false);
+  const taken = new Set<string>();
+  phone.transport.rewriteRequests(isUnlink, (body) => {
+    taken.add(unlinkedFolder(body));
+    return body;
+  });
+  let breaksOff = true;
+  phone.transport.overrideResponses(
+    () => breaksOff && taken.size === 3,
+    () => new Response("Unavailable", { status: 503 }),
+  );
+  const tree = await phone.tree();
+  expect(await tree.emptyTrash(trash.id)).toBe(false);
+
+  // The server has taken it out of three. Here that is undone until a sync.
+  const rest = [first, ...others]
+    .map(({ id }) => id)
+    .filter((id) => !taken.has(id))
+    .sort();
+  expect(rest).toHaveLength(3);
+  expect(await committedLinks(laptop, document)).toEqual(rest);
+  expect(await shownFolder(phone, document)).toBe(first.id);
+  breaksOff = false;
+  release();
+  await until(async () => {
+    await tree.refresh();
+    return Bun.deepEquals(await shownLinks(phone, document), rest);
+  }, "the phone to show the folders that are left");
+  expect(rest).toContain((await shownFolder(phone, document)) ?? "");
+
+  expect(await tree.emptyTrash(trash.id)).toBe(true);
   await expectGone(phone, document);
   expectNoSecurityIncidents(world);
 }, 240_000);

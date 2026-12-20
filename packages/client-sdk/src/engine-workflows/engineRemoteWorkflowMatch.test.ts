@@ -6,6 +6,7 @@ import type {
 import type { EngineClient, EngineWorkflowPolicy } from "../engine";
 import { dispatchAndAwaitWorkflowResult } from "./engineRemoteWorkflow";
 import {
+  WorkflowTimeoutError,
   waitForHttpSlotFree,
   wasDroppedWhileStarting,
 } from "./engineRemoteWorkflowMatch";
@@ -243,6 +244,11 @@ describe("dispatchAndAwaitWorkflowResult", () => {
       lastWorkflowResult: queryResult(5, false),
     });
     expect(await Promise.all(waiting)).toEqual(cancelled);
+  });
+
+  test("a workflow that ends too late is told apart from one that failed", async () => {
+    const { client } = scriptedClient([{ pendingHttpRequestId: 5 }]);
+    await expect(awaitQuery(client)).rejects.toThrow(WorkflowTimeoutError);
   });
 
   test("a caller that gave up takes no result", async () => {

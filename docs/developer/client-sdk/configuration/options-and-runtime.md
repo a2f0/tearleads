@@ -101,7 +101,8 @@ other two to `false`. One call deletes everything that was selected when it was
 made, [in as many runs as that
 takes](../../../sync/document-purge-verification.md#a-deletion-in-several-runs).
 `onProgress` reports each run, and `signal` stops the call before the next one,
-which then resolves to `false`.
+which then resolves to `false`. `onUnanswered` says that a run took too long to
+wait for: it may still delete what it has begun, and no other run follows.
 See [device-first.md](../device-first.md).
 
 ## Constructor Options

@@ -53,6 +53,21 @@ test("a non-abort rejection settles as failed and is logged", async () => {
   expect(params.logError).toHaveBeenCalledTimes(1);
 });
 
+test("a purge that nobody waits for any longer is not called a failure", async () => {
+  const purgeContainer = async (_id: string, options?: PurgeOptions) => {
+    options?.onUnanswered?.();
+    return false;
+  };
+  const { result } = renderPurgeRun({ purgeContainer });
+
+  act(() => result.current.startContainerPurge("c1", "Folder"));
+
+  await waitFor(() => expect(result.current.run?.status).toBe("failed"));
+  expect(result.current.run?.error).toBe(
+    "This is taking too long. Some items may still be deleted in the background. Look again in a minute.",
+  );
+});
+
 test("unmounting mid-run aborts the in-flight purge", () => {
   let capturedSignal: AbortSignal | undefined;
   const purgeContainer = (_id: string, options?: PurgeOptions) => {
