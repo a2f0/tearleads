@@ -41,6 +41,7 @@ impl ContainerSyncStateKind {
 /// Enriched container summary computed once from SQLite + primary-doc Loro cache.
 pub(crate) struct EnrichedContainerSummary<'a> {
     pub(crate) record: &'a ContainerRecord,
+    pub(crate) claimed_system_slot: Option<String>,
     pub(crate) primary_document_id: Option<String>,
     pub(crate) sync_state: ContainerSyncStateKind,
 }
@@ -110,6 +111,51 @@ struct ContainerBatchMeta {
     pending_meta_ids: BTreeSet<String>,
     tail_stats: StringMap<(u64, String)>,
     meta_rows: StringMap<ContainerMetaRow>,
+    role_claims: StringMap<String>,
+}
+
+/// Reads the stored metadata document of each folder, and the role that a listing
+/// claims for it, in one statement.
+fn load_container_meta_rows<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    ph: &str,
+    bindings: Vec<SqlValue>,
+    meta_rows: &mut StringMap<ContainerMetaRow>,
+    role_claims: &mut StringMap<String>,
+) -> Result<(), (&'static str, String)> {
+    let docs_res = storage
+        .exec(&SqlQuery {
+            sql: format!(
+                r#"SELECT c.id, r.system_slot AS claimed_slot, d.local_id,
+                          d.sync_failure_code, d.snapshot_end_version,
+                          cp.revision AS cp_rev
+                   FROM "containers" c
+                   LEFT JOIN "container_role_claims" r ON r.container_id = c.id
+                   LEFT JOIN "documents" d
+                     ON d.app_kind = 'container-metadata' AND d.local_id = c.id
+                   LEFT JOIN "document_history_checkpoints" cp
+                     ON cp.app_kind = d.app_kind AND cp.local_id = d.local_id
+                   WHERE c.id IN ({ph})"#
+            ),
+            bindings,
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    for row in &docs_res.rows {
+        if let (Some(id), Some(slot)) = (sql_str(row, "id"), sql_str(row, "claimed_slot")) {
+            role_claims.insert(id, slot);
+        }
+        if let Some(lid) = sql_str(row, "local_id") {
+            meta_rows.insert(
+                lid,
+                ContainerMetaRow {
+                    sync_failure: sql_str(row, "sync_failure_code").is_some(),
+                    snapshot_end_version: sql_str(row, "snapshot_end_version").unwrap_or_default(),
+                    checkpoint_revision: sql_str(row, "cp_rev"),
+                },
+            );
+        }
+    }
+    Ok(())
 }
 
 #[inline(never)]
@@ -122,6 +168,7 @@ fn load_container_batch_meta<S: StoragePort + ?Sized>(
     let mut pending_meta_ids = BTreeSet::new();
     let mut tail_stats: StringMap<(u64, String)> = StringMap::new();
     let mut meta_rows: StringMap<ContainerMetaRow> = StringMap::new();
+    let mut role_claims: StringMap<String> = StringMap::new();
 
     for chunk in ids.chunks(200) {
         let ph = sql_placeholders(chunk.len());
@@ -178,33 +225,7 @@ fn load_container_batch_meta<S: StoragePort + ?Sized>(
             }
         }
 
-        let docs_res = storage
-            .exec(&SqlQuery {
-                sql: format!(
-                    r#"SELECT d.local_id, d.sync_failure_code, d.snapshot_end_version,
-                              cp.revision AS cp_rev
-                       FROM "documents" d
-                       LEFT JOIN "document_history_checkpoints" cp
-                         ON cp.app_kind = d.app_kind AND cp.local_id = d.local_id
-                       WHERE d.app_kind = 'container-metadata'
-                         AND d.local_id IN ({ph})"#
-                ),
-                bindings,
-            })
-            .map_err(crate::cmd_errors::repo_err)?;
-        for row in &docs_res.rows {
-            if let Some(lid) = sql_str(row, "local_id") {
-                meta_rows.insert(
-                    lid,
-                    ContainerMetaRow {
-                        sync_failure: sql_str(row, "sync_failure_code").is_some(),
-                        snapshot_end_version: sql_str(row, "snapshot_end_version")
-                            .unwrap_or_default(),
-                        checkpoint_revision: sql_str(row, "cp_rev"),
-                    },
-                );
-            }
-        }
+        load_container_meta_rows(storage, &ph, bindings, &mut meta_rows, &mut role_claims)?;
     }
 
     Ok(ContainerBatchMeta {
@@ -213,6 +234,7 @@ fn load_container_batch_meta<S: StoragePort + ?Sized>(
         pending_meta_ids,
         tail_stats,
         meta_rows,
+        role_claims,
     })
 }
 
@@ -279,6 +301,7 @@ pub(crate) fn build_container_summaries<'a, S: StoragePort + ?Sized>(
         };
         out.push(EnrichedContainerSummary {
             record: c,
+            claimed_system_slot: batch.role_claims.get(&c.id).cloned(),
             primary_document_id,
             sync_state,
         });

@@ -279,6 +279,7 @@ fn dave_leaves(
         },
         removed_user_id: DAVE,
         remaining_member_targets: &[alice.target(), carol.target()],
+        admin_group_id: ADMIN_GRP,
     };
     // `TestRng` repeats itself soon, and the group needs a key it never had.
     let rng = &mut SplitMixRng(53);

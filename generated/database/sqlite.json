@@ -599,6 +599,42 @@
       ]
     },
     {
+      "name": "container_role_claims",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
+      "description": "Roles that a listing gives to folders whose signed head this device has not\nverified. A role decides where the app puts deleted notes and contacts, so\n`containers.system_slot` takes it only from a signed head. Until then the\nclaim says that the account may already have the folder, and no second one\nmay be created.",
+      "columns": [
+        {
+          "name": "container_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Folder the listing named."
+        },
+        {
+          "name": "system_slot",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Slot the listing gives it."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"container_role_claims\" (\n  \"container_id\" TEXT NOT NULL PRIMARY KEY,\n  \"system_slot\" TEXT NOT NULL\n)"
+      ]
+    },
+    {
       "name": "container_search_content",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/container_search.rs",
@@ -875,7 +911,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Opaque app-owned slot naming a system folder, such as an organization's\nTrash: `sys_v1_` and a base64url SHA-256 digest. Null for ordinary\nfolders."
+          "description": "Opaque app-owned slot naming a system folder, such as an organization's\nTrash: `sys_v1_` and a base64url SHA-256 digest. Comes from this device's\nown create or a verified signed head, never from a listing. Null for\nordinary folders."
         },
         {
           "name": "display_name",

@@ -88,27 +88,32 @@ names the [containers](../glossary/access.md#container) linked to the document.
   proved in
   [`DocumentLinkDelta.lean`](../../formal/lean/Tearleads/Sync/DocumentLinkDelta.lean));
   if that placement move is later refused while the document remains readable,
-  parking **MUST** reconcile local links from the verified head. As an explicit
-  exception for unambiguous single-target creates, discovery **MAY** adopt a
-  local-only record (not parked as `foreign_document_create`) whose
-  `derive_stable_document_id(local_id)` (or `recovery_document_id`) matches a
-  listed document in its current container or sole recorded prior target
-  without running `classify_birth_manifest_match`: this path binds
-  `document_id`, stores the unsigned listing's advisory `access_epoch`,
-  `access_state_hash`, and `effective_access_level`, clears
-  `create_target_container_ids`, and (when the sole prior target differs from
-  `desired` and appears in the listing) queues a `document.placement` move.
-  Birth-signer ownership is not established on this discovery path (and
-  `DocumentCreateAdoption.tla` omits it, modeling only deferred listings and
-  the verified `409` path), though it imports no content and advances no
-  cryptographic checkpoint because every subsequent pull, write, or placement
-  replay verifies the signed `DocumentWriterProjection` end to end. Ambiguous
-  multi-target creates (or a sole recorded target absent from the listing)
-  **MUST** defer to the verified `409` retry path; any listing naming a
-  document whose create stays pending **MUST NOT** bind the record to it and
-  **MUST** remain staged/owed (and lane watermarks **MUST** hold when a
-  replayable placement intent skips items or tombstones), because a create whose
-  seed already committed publishes nothing that would list it again. A read of
+  parking **MUST** reconcile local links from the verified head. A listing is
+  unsigned, so one that names a document whose create is pending **MUST NOT**
+  bind the record to it: a server that withholds the create could let somebody
+  else take the id, list that document in the record's folder, and receive the
+  queued text sealed to that person's key. The listing **MUST** remain
+  staged/owed (and lane watermarks **MUST** hold when it or a replayable
+  placement intent skips items or tombstones), because a create whose seed
+  already committed publishes nothing that would list it again, and the adopted
+  record **MUST** be read once, because others may have edited the document
+  since. For the same reason a client **MUST NOT** send text or attachments of
+  a document made on its device to a document whose birth manifest another user
+  signed, and **MUST NOT** change that document's folders for it. Except for the
+  metadata documents of containers, a client **MUST** keep every document that
+  another user created under the server's id as its local id, also in a temporary
+  store: a local id from which the server's id follows says that the document was
+  made on the device. Earlier
+  clients bound records from listings, so before each push and each queued move
+  the client frees such a record from that document, queues its whole text and
+  its attachments again, as a part may already have gone to that document,
+  parks them as `foreign_document_create`, and records a security incident
+  ([`leave_foreign_document`](../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_cleanup.rs)).
+  If the user moves such a record, its create is refused and parked again while
+  the server holds the other document under that id. A copy of the record gets an
+  id of its own and syncs.
+  Profiles of an organization, which any of its admins may create, are exempt.
+  A read of
   the committed document that the server refuses (`403`) **MUST** be recorded on
   the queued create as lost access (`write_access_denied`), not retried unseen;
   any other transient read failure leaves the create queued for a later retry.

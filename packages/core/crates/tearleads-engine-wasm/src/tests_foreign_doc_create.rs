@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, list_document_create_targets, set_document_sync_failure,
 };
@@ -18,10 +18,11 @@ use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
     LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    know_founder,
 };
 use crate::tests_mutations::{ROOT_ID, upsert_root};
 
-fn seed_local_doc(
+pub(crate) fn seed_local_doc(
     host: &NativeCallbackHost,
     state: &mut crate::session_state::WasmEngineState,
     local_id: &str,
@@ -69,6 +70,8 @@ fn setup_foreign_collision_engine() -> (
     let (host, mut state, actor) = setup_authed_engine(false);
     let foreign = LiveActor::new(77, ORG_ID, "foreign-doc-user", "foreign-doc-dev");
     install_credentials_with_extra_signer(&host, &mut state, &actor, &foreign);
+    // So that only who made the note is wrong about it.
+    know_founder(&host, ORG_ID, &foreign.author.signer_user_id);
     upsert_root(&host, &mut state);
     (host, state, actor, foreign)
 }
@@ -354,6 +357,15 @@ fn moving_parked_foreign_create_into_real_birth_folder_unparks_and_adopts() {
     assert_eq!(state.sync.as_ref().unwrap().trust_epoch(), before + 3);
     assert_adopted(&host, local_id, &doc_id);
 }
+
+#[path = "tests_foreign_doc_bound.rs"]
+mod bound;
+#[path = "tests_foreign_doc_listing.rs"]
+mod listing;
+#[path = "tests_foreign_doc_trash.rs"]
+mod trash;
+#[path = "tests_foreign_doc_waiting.rs"]
+mod waiting;
 
 #[test]
 fn inflight_relink_during_foreign_409_projection_check_skips_parking_and_retries_live_folder() {

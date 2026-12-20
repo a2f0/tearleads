@@ -94,6 +94,9 @@ impl WasmSyncRuntime {
         // Without credentials, the lane was parked.
         self.engine.request_container_restorations();
         self.sync_declared_organization((!org_id.is_empty()).then_some(org_id.as_str()), effects);
+        // Before any request: a name that waits to be sent is synced before the
+        // connection is confirmed, and settles a role as well.
+        self.note_claimed_roles(host);
         for (local_id, document_id) in
             std::mem::take(&mut self.pending_document_syncs).into_values_vec()
         {
@@ -156,6 +159,7 @@ impl WasmSyncRuntime {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
             self.engine.settle_lane(&admitted.key, admitted.token);
+            self.on_container_name_synced(host, container_id, document_id, now_ms);
             return Ok(LaneStartOutcome::Settled);
         }
         if crate::sync_intent_eligible::has_unsynced_container_create_intent(
@@ -165,6 +169,17 @@ impl WasmSyncRuntime {
         .map_err(crate::cmd_errors::sync_err)?
         {
             self.engine.settle_lane(&admitted.key, admitted.token);
+            self.on_container_name_synced(host, container_id, document_id, now_ms);
+            return Ok(LaneStartOutcome::Settled);
+        }
+        // A listing may have named a document that the signed head then refuted.
+        let held = get_container(&mut storage, container_id)
+            .ok()
+            .flatten()
+            .and_then(|folder| folder.metadata_document_id);
+        if held.is_some_and(|held| held != document_id) {
+            self.engine.settle_lane(&admitted.key, admitted.token);
+            self.on_container_name_synced(host, container_id, document_id, now_ms);
             return Ok(LaneStartOutcome::Settled);
         }
         if self.executor.is_some() {
@@ -273,6 +288,20 @@ impl WasmSyncRuntime {
         out
     }
 
+    /// Whether the folder's record names `document_id`. A folder whose name document
+    /// changed can wait for two of them, and one request may name it only once.
+    fn is_name_held<H: EngineHostCallbacks>(
+        storage: &mut HostStoragePort<'_, H>,
+        container_id: &str,
+        document_id: &str,
+    ) -> bool {
+        get_container(storage, container_id)
+            .ok()
+            .flatten()
+            .and_then(|folder| folder.metadata_document_id)
+            .is_some_and(|held| held == document_id)
+    }
+
     pub(crate) fn select_meta_prefetch_targets<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -307,6 +336,7 @@ impl WasmSyncRuntime {
                         .as_ref()
                         .is_some_and(|exec| exec.has_prefetched_doc_projection(did))
                     && Self::has_warm_ancestor(&mut storage, &warm_cids, Some(lid.as_str()))
+                    && Self::is_name_held(&mut storage, lid, did)
             })
             .map(|(_, lid, did)| (lid.clone(), did.clone()))
             .collect()

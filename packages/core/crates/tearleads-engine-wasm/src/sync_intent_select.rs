@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -79,8 +80,11 @@ where
                 local_id,
                 document_id,
             } => {
-                let needs_sync =
-                    has_queued_history_updates(self.tx, app_kind, &local_id).unwrap_or(true);
+                let owes_read =
+                    find_document_listing_revalidation(self.tx, &local_id, &document_id)
+                        .map_or(true, |owed| owed.is_some());
+                let needs_sync = owes_read
+                    || has_queued_history_updates(self.tx, app_kind, &local_id).unwrap_or(true);
                 json!({
                     "outcome": "settled",
                     "createdDocumentLocalId": local_id,

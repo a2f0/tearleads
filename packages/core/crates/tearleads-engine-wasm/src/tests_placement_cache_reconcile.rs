@@ -323,11 +323,10 @@ fn page_one_deferred_create_retry_still_wakes_replay_when_page_two_fails() {
 }
 
 #[test]
-fn seedless_discovery_adoption_move_wakes_local_intents_replay() {
-    // Seedless document (updateCount = 0) is adopted on discovery and queues a move F1 -> F2;
-    // even with updateCount == 0, wake_local_intents must wake LocalIntents immediately.
+fn a_listing_of_a_seedless_create_wakes_its_retry() {
+    // No updates are listed, and the create moved F1 -> F2: its retry still starts at once.
     let (_, _, _, s2) = start_pending_doc_crawl_page(
-        "local-seedless-adopt",
+        "local-seedless",
         MOVE_F2,
         "",
         &[MOVE_F1],
@@ -335,12 +334,11 @@ fn seedless_discovery_adoption_move_wakes_local_intents_replay() {
         0,
         false,
     );
-    let (_, _, url2, _) = find_http_effect(&s2).unwrap_or_else(|| {
-        panic!("expected LocalIntents move replay after seedless adoption: {s2}")
-    });
+    let (_, _, url2, _) = find_http_effect(&s2)
+        .unwrap_or_else(|| panic!("expected the create to be sent again after the listing: {s2}"));
     assert!(
-        url2.contains("/documents/writer-projections/query"),
-        "expected placement move replay doc projection fetch, got {url2}"
+        url2.contains("/containers/writer-projections/query"),
+        "expected the projection of the create's folder, got {url2}"
     );
 }
 

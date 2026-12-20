@@ -304,6 +304,7 @@ fn assert_recovered_file_persisted(db: &mut impl StoragePort, file_local: &str, 
     assert_eq!(recovered_row.document_id.as_deref(), Some(file_doc_id));
     assert!(recovered_row.access_state_hash.is_some());
     assert!(recovered_row.last_commit_lsn.is_some());
+    assert!(recovered_row.peer_salt.is_some());
     assert!(
         get_history_checkpoint(db, "documents", file_local)
             .unwrap()

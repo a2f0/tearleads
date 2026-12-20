@@ -348,7 +348,7 @@ fn persist_recovered_document_rows<S: StoragePort + ?Sized>(
             last_commit_lsn,
             pending_base_version: Some(version_vector.to_owned()),
             pull_continuation: None,
-            peer_salt: None,
+            peer_salt: existing_doc.and_then(|doc| doc.peer_salt),
             committed_version: Some(version_vector.to_owned()),
             recovery_generation: 0,
             recovery_document_id: None,

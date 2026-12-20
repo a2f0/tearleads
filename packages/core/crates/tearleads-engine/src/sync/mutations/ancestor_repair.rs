@@ -15,7 +15,7 @@ use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 use super::plan_helpers::read_projection_leaf;
 use super::stale_document_folders::collect_document_folders_to_renew;
-use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
+use super::wire_types::{MAX_CONTAINER_PATH_LENGTH, is_forbidden_error};
 use super::workflows::{ContainerMutationContext, rekey_container};
 
 /// Walks `projection["containerKeks"]` root-to-leaf and returns the shallowest
@@ -413,24 +413,16 @@ where
 }
 
 pub(crate) fn is_fetch_inaccessible_error(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::ContainerAuthorAccess(_)
-            | SyncError::ContainerKekTargetUnreachable { .. }
-            | SyncError::HttpStatus {
-                status: 403 | 404,
-                ..
-            }
-    )
+    is_rekey_inaccessible_error(err) || matches!(err, SyncError::HttpStatus { status: 404, .. })
 }
 
 /// Only access/key-reachability or HTTP 403 refusals on `POST /containers/{id}/rekey`
 /// classify as inaccessible; HTTP 404 on the rekey POST propagates as a routing/state error.
+/// A missing second factor is no such refusal: the user can do something about it.
 pub(crate) fn is_rekey_inaccessible_error(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::ContainerAuthorAccess(_)
-            | SyncError::ContainerKekTargetUnreachable { .. }
-            | SyncError::HttpStatus { status: 403, .. }
-    )
+    is_forbidden_error(err)
+        || matches!(
+            err,
+            SyncError::ContainerAuthorAccess(_) | SyncError::ContainerKekTargetUnreachable { .. }
+        )
 }

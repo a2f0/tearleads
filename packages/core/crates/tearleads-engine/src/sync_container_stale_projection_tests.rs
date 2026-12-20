@@ -41,8 +41,8 @@ fn a_device_that_never_saw_the_container_cannot_tell_an_older_state() {
         NOW,
     );
     let signers = signer_keys_for(&[&world.alice]);
-    let accept =
-        |db: &mut _| accept_container_projection(db, &fork, &signers, &StringMap::new(), NOW);
+    let (author, none) = (world.alice.author, StringMap::new());
+    let accept = |db: &mut _| accept_container_projection(db, &fork, &author, &signers, &none, NOW);
     accept(&mut World::new().db).unwrap();
     assert_refused(
         "fork",
@@ -207,7 +207,8 @@ fn a_held_copy_behind_the_verified_state_is_not_revoked_from() {
     let (with_bob, _) = share_container_at(rng, &held, alice, &world.bob, "read", NOW);
     let (current, _) = share_container_at(rng, &with_bob, alice, &world.carol, "read", NOW);
     let signers = signer_keys_for(&[&world.alice]);
-    accept_container_projection(&mut world.db, &current, &signers, &StringMap::new(), NOW).unwrap();
+    let (author, none) = (&world.alice.author, StringMap::new());
+    accept_container_projection(&mut world.db, &current, author, &signers, &none, NOW).unwrap();
     let sent = run(&mut world, Op::Revoke(&with_bob), &[&current], None);
     assert_eq!((sent.queries, sent.writes.len()), (1, 0));
     let refusal = sent.result.unwrap_err().to_string();
@@ -221,7 +222,8 @@ fn a_held_copy_below_an_older_parent_is_fetched_again() {
     let held = world.child_current.clone();
     let current = world.behind_its_parent(&held);
     let signers = signer_keys_for(&[&world.alice]);
-    accept_container_projection(&mut world.db, &current, &signers, &StringMap::new(), NOW).unwrap();
+    let (author, none) = (&world.alice.author, StringMap::new());
+    accept_container_projection(&mut world.db, &current, author, &signers, &none, NOW).unwrap();
     let sent = run(&mut world, Op::Share(&held), &[&current], None);
     assert_eq!((sent.queries, sent.writes.len()), (1, 1));
     assert!(

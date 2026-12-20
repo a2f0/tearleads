@@ -28,6 +28,7 @@ use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use super::executor::DefaultSyncLaneExecutor;
+use super::held_people_tests::rekeyed_by;
 use super::mutations::{
     ContainerShareRecipient, UserEncryptionTarget, rebase_container_writer_projection,
 };
@@ -60,6 +61,17 @@ pub(super) fn identity(user_id: &str, signing: &[u8], recovery: &[u8]) -> Value 
         "encapsulationPublicKey": encode_canonical_base64(recovery),
         "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(recovery)),
     })
+}
+
+/// Says who `person` is, and that they have no devices.
+pub(super) fn introduce_signer(person: &UserActor, request: &HttpRequest) -> Option<HttpResponse> {
+    let id = &person.author.signer_user_id;
+    if request.url.ends_with(&format!("/auth/user-identity/{id}")) {
+        let (signing, recovery) = (&person.author.signer_public_key, &person.target.public_key);
+        return Some(json_resp(200, &identity(id, signing, recovery)));
+    }
+    let devices = request.url.contains(&format!("/auth/device-states/{id}"));
+    devices.then(|| json_resp(404, &json!({ "error": "User not found" })))
 }
 
 fn asks_who(request: &HttpRequest) -> bool {
@@ -242,18 +254,13 @@ fn an_identity_whose_devices_cannot_be_stored_is_not_stored() {
     assert_eq!(here.stored_key(dana.user_id), Some(root_key_of(&dana)));
 }
 
-/// Erin made the folder and shared it with Alice, whose device does not know her.
+/// Erin gave Alice's folder a new key, and Alice's device does not know her.
 #[test]
 fn a_folder_whose_signer_cannot_be_stored_is_not_accepted() {
     let erin = UserActor::new(&mut TestRng(51), ORG, "erin", "root");
     let mut here = Here::new();
-    let root = make_root_plan(&mut TestRng(5), ORG, "ctr-folder", &erin).writer_projection;
-    let recipient = ContainerShareRecipient::User {
-        target: &here.alice.target,
-        access_level: "write",
-    };
-    let rng = &mut SplitMixRng(9);
-    let (folder, _) = share_container_to(rng, &root, &erin, &recipient, SIGNED_AT);
+    let folder = here.folder_shared_with(&erin);
+    let folder = rekeyed_by(&erin, &folder, [&here.alice, &erin]);
     let accepted = |here: &mut Here| {
         get_access_manifest_checkpoint(&mut here.org.storage, "container", ORG, "ctr-folder")
             .unwrap()

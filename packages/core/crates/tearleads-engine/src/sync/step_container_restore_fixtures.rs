@@ -23,7 +23,7 @@ use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
 };
 use crate::sync_transport_tests::json_resp;
-use crate::test_support::{FixedClock, seed_container, seed_document_stub};
+use crate::test_support::{FixedClock, seed_container, seed_document_stub, seed_founder};
 
 use super::containers_batch_entry::LatePages;
 use super::step_container_restore::{
@@ -314,7 +314,12 @@ impl Shared {
     /// With what Bob's device has recorded in the database of `world`.
     pub(super) fn with(mut world: World) -> Self {
         let empty = NativeSqliteConnection::open_memory().unwrap();
-        let db = std::mem::replace(&mut world.db, empty);
+        let mut db = std::mem::replace(&mut world.db, empty);
+        seed_founder(
+            &mut db,
+            &world.alice.author.organization_id,
+            &world.alice.author.signer_user_id,
+        );
         Self {
             device: Device::new(db, &world.bob, &world.alice),
             world,

@@ -1,4 +1,4 @@
-import { afterEach, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { World } from "../harness/world";
 import {
   createTrash,
@@ -75,6 +75,19 @@ test.each([
   },
   240_000,
 );
+
+// The listing that names the document also says that somebody edited it. It
+// cannot bind the pending create, so the adoption itself has to read the
+// document: the retry has nothing of its own to send here.
+test("a seeded create retried after a peer edited the document shows that edit", async () => {
+  world = await World.create();
+  const { alice, drafts, lost, peer } = await lostCreateWithPeer(world, true);
+  await world.editDocument(alice, lost.document, "edited meanwhile", peer);
+
+  const { device, store } = await retryLostCreate(world, alice, lost, [drafts]);
+  expect(store.getSnapshot().text).toBe("edited meanwhile");
+  await expectRetryConverged(world, alice, lost, device, [drafts]);
+}, 240_000);
 
 // A device-first host lists folders in the background. The record taking
 // its id wakes the reconciler for the lanes whose listings it released, so

@@ -179,7 +179,7 @@ impl GroupPolicyWarmupStep {
             &mut self.working_caller,
         )?;
         let admins = admins.map(|it| it.directory().admins_head().principal_id.clone());
-        self.keep_if_long(&bundle, deps.env.now_iso);
+        self.keep_if_needed_again(&bundle, deps.env.now_iso);
         if let Some(admins) = admins {
             let _ = self
                 .staged

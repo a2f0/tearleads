@@ -199,6 +199,8 @@ mod tests_download_history;
 #[cfg(test)]
 mod tests_foreign_doc_create;
 #[cfg(test)]
+mod tests_group_names_root;
+#[cfg(test)]
 mod tests_hidden_folder_repair;
 #[cfg(test)]
 mod tests_http_slot_races;
@@ -210,6 +212,12 @@ mod tests_intent_replay_and_seed;
 mod tests_intent_replay_extra;
 #[cfg(test)]
 mod tests_intent_replay_holds;
+#[cfg(test)]
+mod tests_listed_name_twice;
+#[cfg(test)]
+mod tests_listed_roles;
+#[cfg(test)]
+mod tests_listed_roles_later;
 #[cfg(test)]
 mod tests_live_sync;
 #[cfg(test)]
@@ -280,6 +288,8 @@ mod tests_query_ops;
 mod tests_query_ops_extra;
 #[cfg(test)]
 mod tests_read_transaction;
+#[cfg(test)]
+mod tests_refused_roots;
 #[cfg(test)]
 mod tests_remote;
 #[cfg(test)]
@@ -352,6 +362,8 @@ mod tests_replay_guards;
 mod tests_root_membership;
 #[cfg(test)]
 mod tests_root_membership_sweep;
+#[cfg(test)]
+mod tests_root_refresh_roles;
 #[cfg(test)]
 mod tests_security;
 #[cfg(test)]

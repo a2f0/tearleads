@@ -18,7 +18,6 @@ use super::SyncError;
 use super::auth::{
     AuthenticateOptions, AuthenticatedSession, authenticate_with_signing_key, logout_session,
 };
-use super::container_restorations::ContainerRestorationStep;
 use super::containers::{
     crawl_container_document_lane, crawl_container_parent_lane,
     crawl_root_parent_lane_with_membership_with_fenced_cache,
@@ -187,6 +186,7 @@ impl SyncEngine {
                     document_id,
                     now_iso,
                 )?;
+                self.request_corrected_name(deps.storage, container_id, document_id)?;
                 Ok(true)
             }
             SyncLaneKind::DocumentSync {
@@ -233,6 +233,23 @@ impl SyncEngine {
                 Ok(true)
             }
         }
+    }
+
+    /// Asks for a folder's name again if its signed head names another document
+    /// than `document_id`, which a listing gave.
+    fn request_corrected_name<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        container_id: &str,
+        document_id: &str,
+    ) -> Result<(), SyncError> {
+        let signed_id = get_container(storage, container_id)?
+            .and_then(|folder| folder.metadata_document_id)
+            .filter(|signed_id| signed_id != document_id);
+        if let Some(signed_id) = signed_id {
+            self.request_metadata_document_sync(container_id.to_owned(), signed_id);
+        }
+        Ok(())
     }
 
     fn execute_parent_lane<S, H, W, B, C, K, R>(
@@ -335,7 +352,7 @@ impl SyncEngine {
         Ok(true)
     }
 
-    fn request_listed_followups(&mut self, outcome: &ParentLaneCrawlOutcome) {
+    pub(super) fn request_listed_followups(&mut self, outcome: &ParentLaneCrawlOutcome) {
         if !outcome.hydrated_container_ids.is_empty() {
             self.replay_parked_lanes();
         }
@@ -350,7 +367,7 @@ impl SyncEngine {
         }
     }
 
-    fn declare_interest<S, H, W, B, C, K, R>(
+    pub(super) fn declare_interest<S, H, W, B, C, K, R>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
     ) where
@@ -368,60 +385,6 @@ impl SyncEngine {
         {
             Ok(()) => self.clear_lane_failure("realtime:interest"),
             Err(err) => self.record_interest_sync_error(&err),
-        }
-    }
-
-    fn execute_container_restorations<S, H, W, B, C, K, R, E>(
-        &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
-        executor: &mut E,
-        now_iso: &str,
-    ) -> Result<bool, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        W: WebSocketPort + ?Sized,
-        B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
-    {
-        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
-            return Ok(false);
-        }
-        if !self.may_restore_containers(deps.clock.now_ms()) {
-            return Ok(true);
-        }
-        let mut step = ContainerRestorationStep::new(
-            self.paused_organization_ids(),
-            Self::next_revalidation_revision(deps.rng)?,
-        );
-        let mut client = self.http_client(deps.http, deps.clock)?;
-        let read = executor.restore_containers(
-            deps.storage,
-            &mut client,
-            deps.crypto,
-            deps.rng,
-            self.held_citations_mut(),
-            &mut step,
-            now_iso,
-        );
-        // A folder shown before the run was cut short still owes its listings.
-        let (outcome, cut_short) = match read {
-            Ok(outcome) => (outcome, None),
-            Err(err) => (step.take_outcome(), Some(err)),
-        };
-        self.request_listed_followups(&outcome.listed);
-        for cid in &outcome.listed.hydrated_container_ids {
-            self.request_container_crawl(Some(cid.clone()));
-        }
-        self.declare_interest(deps);
-        self.record_container_restorations(&outcome, deps.clock.now_ms());
-        match (cut_short, outcome.retry) {
-            (Some(err), _) => Err(err),
-            (None, Some(why)) => Err(SyncError::RestorationDeferred(why)),
-            (None, None) => Ok(!outcome.paused),
         }
     }
 

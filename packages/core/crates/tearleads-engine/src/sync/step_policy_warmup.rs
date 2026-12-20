@@ -30,6 +30,7 @@ use super::organization_admins::{OrganizationAdmins, OrganizationDirectory};
 use super::principal_sync::{ExpectedPrincipalHead, verify_principal_policy_bundle_json};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
 use super::step_policy_warmup_authority::OrganizationAuthority;
+use super::step_policy_warmup_founders::FounderReads;
 use super::step_policy_warmup_pages::PolicyRead;
 use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, validate_path_segment};
@@ -99,6 +100,7 @@ pub(super) struct GroupPolicyWarmupStep {
     /// By organization.
     pub(super) authorities: BTreeMap<String, OrganizationAuthority>,
     pub(super) authority_restarts: u8,
+    pub(super) founder_reads: FounderReads,
     /// The organization and the ID of the policy that is being verified.
     pub(super) checking: Option<(String, String)>,
     pub(super) pending_child: Option<Box<PendingChildPolicy>>,
@@ -178,6 +180,7 @@ impl GroupPolicyWarmupStep {
             working_caller: deps.exec.caller_keys().clone(),
             authorities: BTreeMap::new(),
             authority_restarts: 0,
+            founder_reads: FounderReads::default(),
             checking: None,
             pending_child: None,
             held: HeldPeople::default(),
@@ -190,7 +193,7 @@ impl GroupPolicyWarmupStep {
     }
 
     #[inline(never)]
-    pub(super) fn step<P: StepPorts>(
+    pub(super) fn advance<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
@@ -201,7 +204,7 @@ impl GroupPolicyWarmupStep {
             match std::mem::replace(&mut self.sub, PolicyWarmupSubPhase::NextTarget) {
                 PolicyWarmupSubPhase::NextTarget => {
                     let Some(target) = self.targets.pop_front() else {
-                        return Ok(SyncStepProgress::Done(self.finalize_staged(deps)));
+                        return self.ask_next_founder(deps);
                     };
                     if let Some(req) = self.start_next_target(deps, &author_uid, target)? {
                         return Ok(SyncStepProgress::NeedHttp(req));
@@ -349,7 +352,7 @@ impl GroupPolicyWarmupStep {
         }
     }
 
-    fn finalize_staged<P: StepPorts>(
+    pub(super) fn finalize_staged<P: StepPorts>(
         &mut self,
         deps: &StepRuntimeDeps<'_, P>,
     ) -> StagedGroupPolicyWarmup {

@@ -37,7 +37,8 @@ fn since_the_removal(case: &Removed, folder: &Value) -> Value {
 fn seen(case: &mut Removed, folder: &Value) {
     let signers = signer_keys_for(&[&case.world.alice, &case.world.bob]);
     let db = &mut case.world.db;
-    accept_container_projection(db, folder, &signers, &StringMap::new(), NOW).unwrap();
+    let author = &case.world.alice.author;
+    accept_container_projection(db, folder, author, &signers, &StringMap::new(), NOW).unwrap();
 }
 
 /// Replays the move of `held`, the copy in hand, into `target`. Also returns

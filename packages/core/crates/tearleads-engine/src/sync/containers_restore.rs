@@ -8,6 +8,9 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::container_restorations::{
     ContainerRestoration, settle_container_restoration,
 };
+use tearleads_client::repos::container_roles::{
+    SignedContainerIdentity, confirm_container_identity,
+};
 use tearleads_client::repos::containers::clear_container_tombstone_if_generation;
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
@@ -85,6 +88,9 @@ pub(in crate::sync) fn judge_listed_container(
     match access {
         Ok(level) => Ok(RestorationVerdict::Reachable(ContainerSummaryWire {
             effective_access_level: access_level_name(level).to_owned(),
+            metadata_document_id: signed("metadataDocumentId")
+                .map_or(listed.metadata_document_id, str::to_owned),
+            system_slot: signed("systemSlot").map(str::to_owned),
             // The listing can be older than a folder created in this one since.
             has_child_containers: true,
             ..listed
@@ -180,6 +186,18 @@ pub(in crate::sync) fn show_restored_container<S: StoragePort + ?Sized>(
             std::slice::from_ref(verified),
             &mut buf,
         )?;
+        if !verified.metadata_document_id.is_empty() {
+            confirm_container_identity(
+                tx,
+                &SignedContainerIdentity {
+                    container_id: &verified.id,
+                    organization_id: &verified.organization_id,
+                    parent_id: verified.parent_id.as_deref(),
+                    metadata_document_id: &verified.metadata_document_id,
+                    system_slot: verified.system_slot.as_deref(),
+                },
+            )?;
+        }
         show_stored_name(tx, &owed.container_id, now_iso)?;
         Ok(true)
     })?;

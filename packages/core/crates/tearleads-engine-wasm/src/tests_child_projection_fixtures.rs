@@ -5,6 +5,7 @@
 
 use serde_json::{Value, json};
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
 };
@@ -21,7 +22,7 @@ use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 use crate::host_bridge::HostRng;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, build_doc_projection_for_container,
+    ContainerFixture, LiveActor, build_doc_projection_for_container, trust_author,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -234,12 +235,15 @@ pub(crate) fn build_shared_container_fixture(
         "parentContainerId": parent_cid, "metadataDocumentId": meta_doc_id,
         "path": path_hashes, "containerKeks": keks,
     });
+    let mut signers = parent.map_or_else(WriterKeyMap::default, |(_, p)| p.signers.clone());
+    trust_author(&mut signers, author);
     ContainerFixture {
         manifest_hash: ctr_derived.manifest_hash,
         key_epoch_id,
         key_pk_b64,
         bundle,
         proj_wire,
+        signers,
     }
 }
 

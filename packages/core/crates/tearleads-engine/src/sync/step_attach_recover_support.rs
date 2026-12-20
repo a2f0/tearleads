@@ -15,14 +15,16 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::KeyingRefusalKind;
 
 use crate::blobs::envelope::MAX_BLOB_HEADER_BYTES;
+use crate::crdt::document_shape::list_document_attachments;
 
 use super::attachments::{
     BlobAttachmentSummaryWire, compute_blob_chunk_count, compute_blob_content_metadata_hash,
-    compute_blob_encrypted_byte_length, delete_unnamed_local_file,
+    compute_blob_encrypted_byte_length, delete_unnamed_local_file, intact_file_length,
 };
 use super::crypto_blobs::{BLOB_CHUNK_SIZE_BYTES, BLOB_ENVELOPE_V2_MAGIC};
 use super::step_attach_recover::RecoverDetachedTargetSlot;
 use super::step_http::{StepPorts, StepRuntimeDeps};
+use super::tail_settlement::reconstruct_document_from_storage;
 use super::{SyncError, hex_lower, validate_path_segment};
 
 /// Maximum recoverable detached bindings requested per page (`MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE`).
@@ -159,7 +161,8 @@ pub(super) fn try_read_verified_local_blob<P: StepPorts>(
 /// `document_attachment_blob_projection` (`blob_id: None`, `detached_at: None`),
 /// and enqueues `document_pending_attachments` so the next `AttachmentSync`
 /// re-encrypts with current post-revocation container KEKs and binds under a
-/// fresh server `blobId`.
+/// fresh server `blobId`. If the document names another file in the slot, only
+/// the file is stored: the restore that follows changes the entry and the rows.
 pub(super) fn persist_recovered_attachment_slot<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     local_id: &str,
@@ -167,15 +170,21 @@ pub(super) fn persist_recovered_attachment_slot<P: StepPorts>(
     plaintext: &[u8],
 ) -> Result<String, SyncError> {
     let storage_key = format!("blob-local-{}", target.content_sha256);
+    let is_replaced = names_another_file(deps, local_id, target)?;
     let blob_store = deps
         .blob_store
         .as_deref_mut()
         .ok_or_else(|| SyncError::protocol("detached attachment recovery missing blob store"))?;
-    let already_exists = matches!(blob_store.open_byte_source(&storage_key), Ok(Some(_)));
+    // A damaged file under the key is written again.
+    let already_exists =
+        intact_file_length(blob_store, &storage_key, &target.content_sha256).is_some();
     if !already_exists {
         blob_store
             .write_blob(&storage_key, plaintext)
             .map_err(|e| SyncError::Crypto(format!("failed to persist recovered blob: {e}")))?;
+    }
+    if is_replaced {
+        return Ok(storage_key);
     }
     let byte_length = i64::try_from(plaintext.len()).unwrap_or(i64::MAX);
     let now_iso = deps.env.now_iso.to_owned();
@@ -218,6 +227,21 @@ pub(super) fn persist_recovered_attachment_slot<P: StepPorts>(
         return Err(err.into());
     }
     Ok(storage_key)
+}
+
+fn names_another_file<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    local_id: &str,
+    target: &RecoverDetachedTargetSlot,
+) -> Result<bool, SyncError> {
+    let app_kind = deps.exec.default_app_kind().to_owned();
+    let peer_id = deps
+        .exec
+        .peer_id_for_document(deps.storage, &app_kind, local_id)?;
+    let recon = reconstruct_document_from_storage(deps.storage, &app_kind, local_id, peer_id)?;
+    Ok(list_document_attachments(&recon.doc).iter().any(|entry| {
+        entry.slot_id == target.slot_id && entry.content_sha256 != target.content_sha256
+    }))
 }
 
 /// Returns `true` when `err` is a local SQLite storage failure that must

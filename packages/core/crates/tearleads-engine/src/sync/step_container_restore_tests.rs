@@ -165,8 +165,15 @@ fn a_state_from_before_the_removal_is_refused_and_a_newer_one_is_not() {
     let mut world = World::new();
     let signers = signer_keys_for(&[&world.alice]);
     let groups = StringMap::new();
-    accept_container_projection(&mut world.db, &world.child_current, &signers, &groups, NOW)
-        .unwrap();
+    accept_container_projection(
+        &mut world.db,
+        &world.child_current,
+        &world.alice.author,
+        &signers,
+        &groups,
+        NOW,
+    )
+    .unwrap();
     let before = world.child_shared.clone();
     let removed = world.child_current.clone();
     let mut shared = Shared::with(world);
@@ -189,8 +196,15 @@ fn a_rollback_behind_a_folder_that_comes_back_is_recorded() {
         let mut world = World::new();
         let signers = signer_keys_for(&[&world.alice]);
         let groups = StringMap::new();
-        accept_container_projection(&mut world.db, &world.child_current, &signers, &groups, NOW)
-            .unwrap();
+        accept_container_projection(
+            &mut world.db,
+            &world.child_current,
+            &world.alice.author,
+            &signers,
+            &groups,
+            NOW,
+        )
+        .unwrap();
         let before = world.child_shared.clone();
         let mut shared = Shared::with(world);
         let folder = shared.share(&shared.private(good), "read");
@@ -235,7 +249,15 @@ fn overtaken(times: usize, served: [usize; 2]) -> (Shared, BTreeMap<String, Answ
         |db, lane| {
             // The first step sends the query, and each later one takes an answer.
             if (1..=times).contains(&step) {
-                accept_container_projection(db, &states[step], &signers, &groups, NOW).unwrap();
+                accept_container_projection(
+                    db,
+                    &states[step],
+                    lane.author(),
+                    &signers,
+                    &groups,
+                    NOW,
+                )
+                .unwrap();
                 lane.note_trust_commit();
             }
             step += 1;

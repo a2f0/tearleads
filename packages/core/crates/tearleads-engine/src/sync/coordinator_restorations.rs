@@ -3,9 +3,20 @@
 //! A listing is unsigned, so a server could start a read with each one it sends.
 //! Every run that shows no folder therefore doubles the time to the next.
 
-use super::step_container_restore::{ContainerRestorationOutcome, RestorationResult};
+use tearleads_client::ports::{
+    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
+};
+use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
+
+use crate::blobs::BlobStorePort;
+
+use super::step_container_restore::{
+    ContainerRestorationOutcome, ContainerRestorationStep, RestorationResult,
+};
+use crate::sync::SyncError;
 use crate::sync::coordinator::SyncEngine;
 use crate::sync::coordinator_lanes::{DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS, SyncLaneKind};
+use crate::sync::coordinator_types::{SyncEngineDeps, SyncLaneExecutor};
 
 /// When the next run may start.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -81,6 +92,60 @@ impl SyncEngine {
         self.restoration_pace = self.restoration_pace.after_run(outcome.result, now_ms);
         if outcome.more_owed {
             self.request_container_restorations();
+        }
+    }
+
+    pub(in crate::sync) fn execute_container_restorations<S, H, W, B, C, K, R, E>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        executor: &mut E,
+        now_iso: &str,
+    ) -> Result<bool, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
+    {
+        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
+            return Ok(false);
+        }
+        if !self.may_restore_containers(deps.clock.now_ms()) {
+            return Ok(true);
+        }
+        let mut step = ContainerRestorationStep::new(
+            self.paused_organization_ids(),
+            Self::next_revalidation_revision(deps.rng)?,
+        );
+        let mut client = self.http_client(deps.http, deps.clock)?;
+        let read = executor.restore_containers(
+            deps.storage,
+            &mut client,
+            deps.crypto,
+            deps.rng,
+            self.held_citations_mut(),
+            &mut step,
+            now_iso,
+        );
+        // A folder shown before the run was cut short still owes its listings.
+        let (outcome, cut_short) = match read {
+            Ok(outcome) => (outcome, None),
+            Err(err) => (step.take_outcome(), Some(err)),
+        };
+        self.request_listed_followups(&outcome.listed);
+        for cid in &outcome.listed.hydrated_container_ids {
+            self.request_container_crawl(Some(cid.clone()));
+        }
+        self.declare_interest(deps);
+        self.record_container_restorations(&outcome, deps.clock.now_ms());
+        match (cut_short, outcome.retry) {
+            (Some(err), _) => Err(err),
+            (None, Some(why)) => Err(SyncError::RestorationDeferred(why)),
+            (None, None) => Ok(!outcome.paused),
         }
     }
 }

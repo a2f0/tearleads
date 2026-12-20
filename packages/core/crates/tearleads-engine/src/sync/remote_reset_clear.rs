@@ -3,12 +3,14 @@
 
 use std::collections::BTreeSet;
 
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 
-use super::remote_reset_plans::{ResetAttachmentUpload, ResetPlans};
+use super::remote_reset_plans::{
+    ResetAttachmentUpload, ResetPlans, build_reset_plans, queue_document_content,
+};
 use super::remote_reset_scope::{
     CONTAINER_ID_LANES, CONTAINER_PARENT_LANE, PARENT_LANE_PREFIX, ROOT_LANE_ID,
-    RemoteSyncStateSnapshot, col_text,
+    RemoteSyncStateSnapshot, ResetDocumentRow, col_text,
 };
 use crate::sync::SyncError;
 
@@ -116,7 +118,11 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
                 .to_owned(),
             bindings: vec![SqlValue::Text(cid.clone())],
         })?;
-        for table in ["container_hydration_tombstones", "container_restorations"] {
+        for table in [
+            "container_hydration_tombstones",
+            "container_restorations",
+            "container_role_claims",
+        ] {
             tx.exec(&SqlQuery {
                 sql: format!(r#"DELETE FROM "{table}" WHERE "container_id" = ?1"#),
                 bindings: vec![SqlValue::Text(cid.clone())],
@@ -155,10 +161,11 @@ fn clear_document_sync_rows<S: StoragePort + ?Sized>(
     attachment_uploads: &[ResetAttachmentUpload],
     snapshot: &RemoteSyncStateSnapshot,
 ) -> Result<(), SyncError> {
-    let requeued: BTreeSet<(&str, &str)> = attachment_uploads
-        .iter()
-        .map(|a| (a.local_id.as_str(), a.slot_id.as_str()))
-        .collect();
+    let requeued: BTreeSet<(&str, &str)> = tearleads_core::canonical::collect_btree_set(
+        attachment_uploads
+            .iter()
+            .map(|a| (a.local_id.as_str(), a.slot_id.as_str())),
+    );
     for lid in &snapshot.document_local_ids {
         let rows = tx.exec(&SqlQuery {
             sql: r#"SELECT "slot_id", "storage_key" FROM "document_pending_attachments" WHERE "local_id" = ?1"#
@@ -187,41 +194,82 @@ fn clear_document_sync_rows<S: StoragePort + ?Sized>(
         })?;
     }
     for row in &snapshot.document_rows {
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_history_updates"
-                    WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "origin" = 'outbox'"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(row.app_kind.clone()),
-                SqlValue::Text(row.local_id.clone()),
-            ],
-        })?;
-        tx.exec(&SqlQuery {
-            sql: r#"UPDATE "document_history_updates"
-                    SET "update_id" = NULL, "partial_start_version_vector" = NULL,
-                        "partial_end_version_vector" = NULL, "rekey_count" = 0
-                    WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "update_id" IS NOT NULL"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(row.app_kind.clone()),
-                SqlValue::Text(row.local_id.clone()),
-            ],
-        })?;
-        for table in [
-            "document_sync_progress",
-            "document_void_updates",
-            "document_peer_preemptions",
-        ] {
-            tx.exec(&SqlQuery {
-                sql: format!(r#"DELETE FROM "{table}" WHERE "app_kind" = ?1 AND "local_id" = ?2"#),
-                bindings: vec![
-                    SqlValue::Text(row.app_kind.clone()),
-                    SqlValue::Text(row.local_id.clone()),
-                ],
-            })?;
-        }
+        forget_sent_updates(tx, &row.app_kind, &row.local_id)?;
     }
     Ok(())
+}
+
+/// Leaves no update of a document in the queue, and forgets how far its server copy had got.
+fn forget_sent_updates<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<(), SyncError> {
+    let document = || {
+        vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+        ]
+    };
+    tx.exec(&SqlQuery {
+        sql: r#"DELETE FROM "document_history_updates"
+                WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "origin" = 'outbox'"#
+            .to_owned(),
+        bindings: document(),
+    })?;
+    tx.exec(&SqlQuery {
+        sql: r#"UPDATE "document_history_updates"
+                SET "update_id" = NULL, "partial_start_version_vector" = NULL,
+                    "partial_end_version_vector" = NULL, "rekey_count" = 0
+                WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "update_id" IS NOT NULL"#
+            .to_owned(),
+        bindings: document(),
+    })?;
+    for table in [
+        "document_sync_progress",
+        "document_void_updates",
+        "document_peer_preemptions",
+    ] {
+        tx.exec(&SqlQuery {
+            sql: format!(r#"DELETE FROM "{table}" WHERE "app_kind" = ?1 AND "local_id" = ?2"#),
+            bindings: document(),
+        })?;
+    }
+    Ok(())
+}
+
+/// Queues all that a document holds, as a reset does: its whole text as one update, and the
+/// attachments that its former server copy already had. An attachment that was half sent
+/// starts again. Doing it again changes nothing.
+pub(super) fn queue_whole_document<S, R>(
+    tx: &mut S,
+    rng: &mut R,
+    app_kind: &str,
+    local_id: &str,
+    now_iso: &str,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let document = ResetDocumentRow {
+        app_kind: app_kind.to_owned(),
+        local_id: local_id.to_owned(),
+        document_id: None,
+        recovery_document_id: None,
+    };
+    let plans = build_reset_plans(tx, &[document])?;
+    forget_sent_updates(tx, app_kind, local_id)?;
+    tx.exec(&SqlQuery {
+        sql: r#"UPDATE "document_pending_attachments"
+                SET "upload_blob_id" = NULL, "upload_content_key" = NULL, "upload_iv" = NULL,
+                    "upload_content_key_epoch" = NULL, "upload_part_size" = NULL,
+                    "upload_plaintext_sha256" = NULL, "upload_stage_id" = NULL
+                WHERE "local_id" = ?1"#
+            .to_owned(),
+        bindings: vec![SqlValue::Text(local_id.to_owned())],
+    })?;
+    queue_document_content(tx, rng, &plans, None, None, now_iso)
 }
 
 fn clear_sync_cursors<S: StoragePort + ?Sized>(

@@ -63,7 +63,7 @@ fn collect_quarantine_subtree<S: StoragePort + ?Sized>(
         .enumerate()
         .filter_map(|(i, (_, fenced_by))| fenced_by.as_deref().map(|p| (p, i)))
         .collect();
-    children_edges.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    tearleads_core::canonical::sort_stable_by(&mut children_edges, |a, b| a.0.cmp(b.0));
 
     let mut visited = vec![false; rows.len()];
     let mut kept: Vec<String> = Vec::with_capacity(rows.len());
@@ -177,6 +177,10 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
         remember_container_organizations(tx, &id_rows)?;
         let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
         let _ = tx.exec_many(
+            r#"DELETE FROM "container_role_claims" WHERE container_id = ?1"#,
+            &id_rows,
+        )?;
+        let _ = tx.exec_many(
             r#"DELETE FROM "container_sync_watermarks"
                WHERE lane_kind = 'container_parent' AND lane_id = ?1"#,
             &parent_rows,
@@ -237,6 +241,10 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
         )?;
         remember_container_organizations(tx, &id_rows)?;
         let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
+        let _ = tx.exec_many(
+            r#"DELETE FROM "container_role_claims" WHERE container_id = ?1"#,
+            &id_rows,
+        )?;
         let _ = tx.exec_many(
             r#"DELETE FROM "container_sync_watermarks"
                WHERE lane_kind = 'container_parent' AND lane_id = ?1"#,

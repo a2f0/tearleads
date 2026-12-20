@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame,
 };
+use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::history::{HistoryUpdateState, list_history_tail_updates};
 use tearleads_client::repos::watermarks::{
@@ -83,6 +84,68 @@ where
     }
 }
 
+fn test_engine() -> SyncEngine {
+    SyncEngine::new(SyncEngineConfig {
+        api_origin: "https://api.tearleads.test".to_owned(),
+        app_kind: "notes".to_owned(),
+        user_id: "user-test".to_owned(),
+        device_id: "dev-test".to_owned(),
+    })
+}
+
+fn sign_in(engine: &mut SyncEngine, clock: &FixedClock) {
+    engine
+        .set_session(SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-secret".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: Some(LoginWsTicket {
+                ticket: "ws-tkt-coord".to_owned(),
+                issued_at_ms: clock.0,
+            }),
+        })
+        .unwrap();
+}
+
+/// A listing named the wrong document for a folder's name, and reading it brought
+/// the signed head, which names another one.
+#[test]
+fn a_folder_whose_name_document_was_corrected_is_asked_for_again() {
+    let dir = TempTestDir::new("sync-coordinator-name");
+    let mut db = open_chacha_db(&dir, "coord.db", 0x62);
+    let clock = FixedClock(100_000);
+    seed_container(&mut db, "ctr", "org-active", None, true);
+    let mut folder = get_container(&mut db, "ctr").unwrap().unwrap();
+    folder.metadata_document_id = Some("meta-signed".to_owned());
+    upsert_container(&mut db, &folder).unwrap();
+
+    let mut engine = test_engine();
+    sign_in(&mut engine, &clock);
+    engine.load_organization_pauses(BTreeSet::new(), BTreeMap::new());
+    engine.request_metadata_document_sync("ctr".to_owned(), "meta-listed".to_owned());
+
+    let mut exec = RecordingExecutor {
+        synced_docs: Vec::new(),
+        synced_attachments: Vec::new(),
+        fail_doc_id: None,
+    };
+    let mut deps = SyncEngineDeps {
+        storage: &mut db,
+        http: &mut ScriptedHttp::new(Vec::new()),
+        ws: &mut MockWs::new(),
+        blob_store: &mut MemoryBlobStore::new(),
+        crypto: &PureRustBulkCrypto,
+        clock: &clock,
+        rng: &mut TestRng(0x34),
+    };
+    for _ in 0..3 {
+        let _ = engine
+            .step(&mut deps, &mut exec, "2026-04-01T00:00:02Z")
+            .unwrap();
+    }
+    assert_eq!(exec.synced_docs, ["meta-listed", "meta-signed"]);
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_eviction() {
@@ -113,12 +176,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
         .unwrap();
     seed_document_stub(&mut db, "notes", "loc-a", "doc-a");
 
-    let mut engine = SyncEngine::new(SyncEngineConfig {
-        api_origin: "https://api.tearleads.test".to_owned(),
-        app_kind: "notes".to_owned(),
-        user_id: "user-test".to_owned(),
-        device_id: "dev-test".to_owned(),
-    });
+    let mut engine = test_engine();
     // Reject mismatched initial session actor against config.user_id.
     let wrong_actor = engine
         .set_session(SessionContext {
@@ -130,17 +188,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
         .unwrap_err();
     assert!(matches!(wrong_actor, SyncError::SessionActorChanged { .. }));
 
-    engine
-        .set_session(SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-secret".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: Some(LoginWsTicket {
-                ticket: "ws-tkt-coord".to_owned(),
-                issued_at_ms: clock.0,
-            }),
-        })
-        .unwrap();
+    sign_in(&mut engine, &clock);
 
     // 1. Pauses are fail-closed BEFORE the first read (Unread) AND after a failed read!
     assert!(engine.is_organization_sync_blocked("org-active"));

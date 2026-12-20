@@ -14,7 +14,7 @@ use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
 
 use super::SyncError;
 use super::coordinator::{SyncEngine, SyncEngineDeps};
-use super::coordinator_lanes::SyncLaneKind;
+use super::coordinator_lanes::{SyncLaneKind, lane_key_of_failure};
 use super::coordinator_types::{
     LaneFailure, SyncEngineLifecycle, classify_sync_error, load_interest_nodes,
 };
@@ -155,8 +155,9 @@ impl SyncEngine {
     /// again, so no success would clear them.
     fn forget_cancelled_lane_failures(&mut self) {
         let lanes = &self.scheduler.lanes;
-        self.lane_failures
-            .retain(|key, _| key.starts_with("realtime:") || lanes.contains_key(key));
+        self.lane_failures.retain(|key, _| {
+            key.starts_with("realtime:") || lanes.contains_key(&lane_key_of_failure(key))
+        });
     }
 
     /// Returns `true` when sync for a document identified by `(local_id, document_id)`
