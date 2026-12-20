@@ -123,6 +123,7 @@ function mountSignedInInstall(input: {
     infra: { dbId: "db-1", dbStatus: "ready" },
     state: {
       containerId: "root-1",
+      documentContainerId: "root-1",
       domainScope: createDomainScope(),
       online: true,
     },

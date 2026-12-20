@@ -255,6 +255,8 @@ export function ExplorerProvider({
   const { activeNodes, deviceFirst, engineSlice, fallbackNodes, store } =
     useExplorerStoreAndSlice();
   const { reconciler, runtime, view } = deviceFirst;
+  // System folders are made under this root, so they are looked up there too.
+  const rootContainerId = runtime.state.documentContainerId ?? null;
   const isPersonalOrganization = runtime.auth.isAuthenticated
     ? runtime.auth.organizationId !== null &&
       runtime.auth.organizationId === runtime.auth.defaultOrganizationId
@@ -263,7 +265,7 @@ export function ExplorerProvider({
     isPersonalOrganization,
     nodes: activeNodes,
     organizationId: runtime.auth.organizationId,
-    rootContainerId: runtime.state.containerId,
+    rootContainerId,
     showBuiltInSystemContainers,
     logError: tearleads.logError,
   });
@@ -271,7 +273,7 @@ export function ExplorerProvider({
     () => ({
       ...provisioning,
       currentOrganizationId: runtime.auth.organizationId,
-      currentRootContainerId: runtime.state.containerId,
+      currentRootContainerId: rootContainerId,
       engineSlice,
       fallbackNodes,
       logError: tearleads.logError,
@@ -284,8 +286,8 @@ export function ExplorerProvider({
       fallbackNodes,
       provisioning,
       reconciler,
+      rootContainerId,
       runtime.auth.organizationId,
-      runtime.state.containerId,
       store,
       tearleads.logError,
       view,

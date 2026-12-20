@@ -240,59 +240,18 @@ export async function ensureAuthenticatedEngineSyncSession(
   );
 }
 
-async function findExistingLocalRootContainer(client: EngineClient): Promise<{
-  readonly containerId: string;
-  readonly organizationId: string | null;
-} | null> {
-  const listed = await client.dispatch({ method: "listContainers" });
-  if (listed.kind !== "containers") {
-    return null;
-  }
-  const existingRoot =
-    listed.containers.find(
-      (container) =>
-        container.parentId === null &&
-        !container.systemSlot &&
-        container.organizationId.length > 0,
-    ) ??
-    listed.containers.find(
-      (container) => container.parentId === null && !container.systemSlot,
-    );
-  if (!existingRoot) {
-    return null;
-  }
-  return {
-    containerId: existingRoot.id,
-    organizationId:
-      existingRoot.organizationId.length > 0
-        ? existingRoot.organizationId
-        : null,
-  };
-}
-
+/**
+ * Finds or makes the root of this device that belongs to no organization yet.
+ * The engine folds it into the account's root once that one is verified.
+ */
 export async function bootstrapEngineLocalRootContainer(
   client: EngineClient,
   tearleads: Tearleads,
   isCurrent: () => boolean = () => true,
 ): Promise<string | null> {
-  let existingContainerId = tearleads.session.containerId;
-  let organizationId = tearleads.session.organizationId;
-  if (!existingContainerId && !organizationId) {
-    const existingRoot = await findExistingLocalRootContainer(client);
-    if (!isCurrent()) {
-      return null;
-    }
-    if (existingRoot) {
-      existingContainerId = existingRoot.containerId;
-      if (existingRoot.organizationId) {
-        organizationId = existingRoot.organizationId;
-      }
-    }
-  }
+  const { signingFingerprint } = tearleads.identity;
   const result = await client.dispatch({
-    ...(existingContainerId ? { containerId: existingContainerId } : {}),
     method: "bootstrapLocalRootContainer",
-    ...(organizationId ? { organizationId } : {}),
   });
   if (result.kind !== "localRootBootstrapped") {
     throw new Error(
@@ -306,8 +265,14 @@ export async function bootstrapEngineLocalRootContainer(
   if (created) {
     tearleads.log("Root container created");
   }
-  if (tearleads.session.containerId !== containerId) {
-    tearleads.session.setContext({ containerId });
+  if (signingFingerprint) {
+    tearleads.session.setContext({
+      localRoot: { containerId, signingFingerprint },
+    });
+  }
+  const selected = tearleads.session.documentContainerId;
+  if (selected && selected !== tearleads.session.containerId) {
+    tearleads.session.setContext({ containerId: selected });
   }
   return containerId;
 }
@@ -385,9 +350,6 @@ export function applyAuthenticatedEngineSession(
   const organizationId = readNonEmptyString(
     readRecordField(data, "organizationId"),
   );
-  const rootContainerId = readNonEmptyString(
-    readRecordField(data, "rootContainerId"),
-  );
   const isRoot = readRecordField(data, "isRoot") === true;
   const twoFactorDeviceToken = readNonEmptyString(
     readRecordField(data, "twoFactorDeviceToken"),
@@ -395,7 +357,6 @@ export function applyAuthenticatedEngineSession(
   const previous = tearleads.session.snapshot;
   tearleads.session.setContext({
     authToken: token,
-    containerId: rootContainerId ?? previous.containerId,
     defaultOrganizationId: organizationId ?? previous.defaultOrganizationId,
     isAuthenticated: true,
     isRoot,

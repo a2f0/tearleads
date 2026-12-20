@@ -39,7 +39,11 @@ function controllerFixture(options: { readonly strict?: boolean } = {}) {
       auth: { userId: "user", organizationId: "org", isAuthenticated: true },
       crypto: { signingFingerprint: "fingerprint" },
       infra: { dbId: "db" },
-      state: { domainScope: createDomainScope(), containerId: "root" },
+      state: {
+        containerId: "root",
+        documentContainerId: "root",
+        domainScope: createDomainScope(),
+      },
     },
     bootstrapContacts: true,
     containerContentsStore: {},

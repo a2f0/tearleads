@@ -89,7 +89,6 @@ async function loginSeedAccountWithEngine(
     typeof generateIdentityKeyPairsFromSeedPhrase
   >["encapsulationKeyPair"];
   readonly organizationId: string | null;
-  readonly rootContainerId: string | null;
   readonly signingKeyPair: ReturnType<
     typeof generateIdentityKeyPairsFromSeedPhrase
   >["signingKeyPair"];
@@ -128,9 +127,6 @@ async function loginSeedAccountWithEngine(
       encapsulationKeyPair: opened.encapsulationKeyPair,
       organizationId: readNonEmptyString(
         readRecordField(loginData, "defaultOrganizationId"),
-      ),
-      rootContainerId: readNonEmptyString(
-        readRecordField(loginData, "rootContainerId"),
       ),
       signingKeyPair: opened.signingKeyPair,
       userId,

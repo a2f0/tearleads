@@ -172,8 +172,11 @@ function updateEngineDocumentStoreRuntime(
   const prevOrgId = state.runtime.auth.organizationId;
   const prevUserId = state.runtime.auth.userId;
   state.runtime = nextRuntime;
-  if (state.config.containerId === null && nextRuntime.state.containerId) {
-    state.config.containerId = nextRuntime.state.containerId;
+  if (
+    state.config.containerId === null &&
+    nextRuntime.state.documentContainerId
+  ) {
+    state.config.containerId = nextRuntime.state.documentContainerId;
   }
   if (state.snapshot.currentAuthorId !== nextRuntime.auth.userId) {
     state.snapshot = {

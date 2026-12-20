@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 use crate::remote_tape::{RecordedHttpStep, RemoteWorkflowOpState};
 pub(crate) use crate::step_http_port::{StepHttpPort, TapePhase};
-use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::sync_intent_roots::ReplayWorkItem;
 use crate::sync_root_membership::ParentLanePageState;
 
 /// One admitted container document lane inside a batched document-lane page request.

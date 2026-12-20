@@ -175,6 +175,8 @@ mod remote_reset_clear;
 mod remote_reset_plans;
 mod remote_reset_remap;
 mod remote_reset_scope;
+/// The root of an organization, as this install has verified it.
+pub mod session_root;
 /// Resumable step-phase state machine for `AttachmentSync`.
 pub mod step_attach;
 mod step_attach_bind;

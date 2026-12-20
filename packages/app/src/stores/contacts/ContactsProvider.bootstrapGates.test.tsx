@@ -88,7 +88,11 @@ function mountContactsProvider(input: {
       userEncryptionSecretKeys: input.userEncryptionSecretKeys,
     },
     infra: { dbStatus: "ready" },
-    state: { containerId: "root-1", domainScope: {} },
+    state: {
+      containerId: "root-1",
+      documentContainerId: "root-1",
+      domainScope: {},
+    },
   };
   const tearleads = {
     containerContents: { workflowRuntime: () => runtime },

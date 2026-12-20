@@ -144,9 +144,10 @@ function useDocumentWriteScope(
   runtime: DocumentsRuntime,
   engineClient: EngineClient | null,
 ) {
+  const containerId = runtime.state.documentContainerId ?? null;
   return useMemo(
     () => ({
-      containerId: runtime.state.containerId,
+      containerId,
       dbStatus: runtime.infra.dbStatus,
       domainScope: runtime.state.domainScope,
       engineClient,
@@ -156,13 +157,13 @@ function useDocumentWriteScope(
       userId: runtime.auth.userId,
     }),
     [
+      containerId,
       engineClient,
       runtime.auth.isAuthenticated,
       runtime.auth.userId,
       runtime.crypto.signingFingerprint,
       runtime.infra.dbStatus,
       runtime.infra.execSql,
-      runtime.state.containerId,
       runtime.state.domainScope,
     ],
   );
@@ -198,7 +199,7 @@ function useResolvedDocumentStore(input: {
         localId,
         runtime,
         {
-          containerId: containerId ?? runtime.state.containerId,
+          containerId: containerId ?? runtime.state.documentContainerId ?? null,
           documentId,
           initialDocumentKind,
           initialText,
@@ -263,7 +264,7 @@ function DocumentsProviderSession({
 
   useLayoutEffect(() => {
     engineStore?.joinOpen({
-      containerId: containerId ?? runtime.state.containerId,
+      containerId: containerId ?? runtime.state.documentContainerId ?? null,
       documentId,
       initialDocumentKind,
       initialText,

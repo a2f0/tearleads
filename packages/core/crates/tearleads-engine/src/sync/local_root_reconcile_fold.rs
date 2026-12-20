@@ -26,6 +26,7 @@ use super::local_root_reconcile::{
     verify_root_reconciliation_target, verify_system_reconciliation_target,
 };
 use super::projections_wire::HeldProjectionCitations;
+use super::session_root::require_own_identity_pin;
 
 fn collect_local_descendant_ids(
     all: &[ContainerRecord],
@@ -365,6 +366,8 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let user_id = exec.author().signer_user_id.clone();
+    require_own_identity_pin(storage, client.api_origin(), &user_id)?;
     let proj = fetch_and_verify_container_projection(
         exec,
         storage,
@@ -373,12 +376,8 @@ where
         remote_root_id,
         now_iso,
     )?;
-    let verified = verify_root_reconciliation_target(
-        &proj,
-        remote_root_id,
-        remote_org_id,
-        &exec.author().signer_user_id,
-    )?;
+    let verified =
+        verify_root_reconciliation_target(&proj, remote_root_id, remote_org_id, &user_id)?;
     commit_verified_reconciliation(
         storage,
         &verified,
@@ -416,6 +415,8 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let user_id = exec.author().signer_user_id.clone();
+    require_own_identity_pin(storage, client.api_origin(), &user_id)?;
     let proj = fetch_and_verify_container_projection(
         exec,
         storage,
@@ -430,7 +431,7 @@ where
         remote_root_id,
         remote_org_id,
         system_slot,
-        &exec.author().signer_user_id,
+        &user_id,
     )?;
     commit_verified_reconciliation(
         storage,

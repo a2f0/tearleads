@@ -1,0 +1,337 @@
+import { describe, expect, test } from "bun:test";
+import { generateSigningKeyPair } from "@tearleads/crypto";
+import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
+import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
+import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
+import type { EngineClient } from "../../engine";
+import type { Tearleads } from "../../Tearleads";
+import { applyAuthenticatedEngineSession } from "./engineAuthSessionHelpers";
+import { buildRenewedSessionContext } from "./engineSessionRenewal";
+import { bindEngineSessionRoot } from "./engineSessionRoot";
+
+const API_BASE_URL = "https://api.example.test";
+const OWN_ROOT = "own-root";
+const SHARED_FOLDER = "folder-shared-with-others";
+
+type Command = Parameters<EngineClient["dispatch"]>[0];
+type RootInput = Extract<Command, { method: "getOrganizationRoot" }>["input"];
+
+/** An engine whose verified roots the test sets. */
+function createRootEngine() {
+  const verified = new Map<string, string>();
+  const asked: RootInput[] = [];
+  const incidents: Array<
+    Extract<Command, { method: "recordSecurityIncident" }>["input"]
+  > = [];
+  const listeners = new Set<() => void>();
+  let localRoot: string | null = null;
+  let whileAnswering: (() => void) | null = null;
+  const client = {
+    async dispatch(command: Command) {
+      if (command.method === "recordSecurityIncident") {
+        incidents.push(command.input);
+        return { incident: {}, kind: "securityIncident" };
+      }
+      if (command.method !== "getOrganizationRoot")
+        throw new Error(`unexpected command: ${command.method}`);
+      const { input } = command;
+      asked.push(input);
+      const root = {
+        localRootContainerId: localRoot,
+        rootContainerId: verified.get(input.organizationId ?? "") ?? null,
+      };
+      const interrupt = whileAnswering;
+      whileAnswering = null;
+      interrupt?.();
+      return { kind: "organizationRoot", root };
+    },
+    subscribe(_slice: string, listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  } as unknown as EngineClient;
+  return {
+    asked,
+    client,
+    incidents,
+    listeners,
+    foldersChanged() {
+      for (const listener of listeners) listener();
+    },
+    setLocalRoot(id: string | null) {
+      localRoot = id;
+    },
+    verified,
+    whileAnswering(listener: () => void) {
+      whileAnswering = listener;
+    },
+  };
+}
+
+function createTab(): Tearleads {
+  return createEngineRuntimeShell({
+    apiBaseUrl: API_BASE_URL,
+    blobStore: createMemoryBlobStore(),
+    identity: {
+      signingFingerprint: "alice-fingerprint",
+      signingKeyPair: generateSigningKeyPair(new Uint8Array(32).fill(7)),
+    },
+    logger: quietLogger,
+  });
+}
+
+function signInAnswer(rootContainerId: string, organizationId = "org-1") {
+  return { organizationId, rootContainerId, token: "token-2", userId: "alice" };
+}
+
+function signedInTab(): Tearleads {
+  const tab = createTab();
+  tab.session.setContext({
+    authToken: "token-1",
+    defaultOrganizationId: "org-1",
+    isAuthenticated: true,
+    organizationId: "org-1",
+    userId: "alice",
+  });
+  return tab;
+}
+
+function follow(engine: ReturnType<typeof createRootEngine>, tab: Tearleads) {
+  return bindEngineSessionRoot(engine.client, tab, {
+    apiBaseUrl: API_BASE_URL,
+  });
+}
+
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+}
+
+describe("bindEngineSessionRoot", () => {
+  test("a served folder is never where new documents go", async () => {
+    const engine = createRootEngine();
+    engine.verified.set("org-1", OWN_ROOT);
+    const tab = signedInTab();
+    follow(engine, tab);
+    await settle();
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+
+    applyAuthenticatedEngineSession(tab, signInAnswer(SHARED_FOLDER));
+    await settle();
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+    expect(tab.session.containerId).toBe(OWN_ROOT);
+
+    const renewed = buildRenewedSessionContext(
+      tab.session.snapshot,
+      signInAnswer(SHARED_FOLDER),
+    );
+    if (!renewed) throw new Error("expected a renewed session");
+    tab.session.setContext(renewed);
+    await settle();
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+    expect(tab.runtime.input().state.documentContainerId).toBe(OWN_ROOT);
+    expect(tab.runtime.input().auth.rootContainerId).toBe(OWN_ROOT);
+  });
+
+  test("before a root is verified only the local root takes documents", async () => {
+    const engine = createRootEngine();
+    const tab = signedInTab();
+    follow(engine, tab);
+    expect(tab.session.needsLocalRoot).toBe(false);
+    await settle();
+    expect(tab.session.documentContainerId).toBeNull();
+    expect(tab.session.needsLocalRoot).toBe(true);
+
+    engine.setLocalRoot("local-root");
+    engine.foldersChanged();
+    await settle();
+    expect(tab.session.documentContainerId).toBe("local-root");
+    expect(tab.session.needsLocalRoot).toBe(false);
+
+    engine.verified.set("org-1", OWN_ROOT);
+    engine.foldersChanged();
+    await settle();
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+    expect(tab.session.containerId).toBe(OWN_ROOT);
+  });
+
+  test("the selected folder alone does not become the root", async () => {
+    const engine = createRootEngine();
+    const tab = signedInTab();
+    tab.session.setContext({ containerId: SHARED_FOLDER });
+    follow(engine, tab);
+    await settle();
+    expect(tab.session.documentContainerId).toBeNull();
+  });
+
+  test("only the user's own organization must be signed by the user", async () => {
+    const engine = createRootEngine();
+    engine.setLocalRoot("local-root");
+    const tab = signedInTab();
+    follow(engine, tab);
+    await settle();
+    expect(engine.asked.at(-1)).toEqual({
+      identityTrustDomain: API_BASE_URL,
+      organizationId: "org-1",
+      ownerUserId: "alice",
+    });
+    tab.session.setContext({ organizationId: "org-bob" });
+    expect(tab.session.documentContainerId).toBeNull();
+    await settle();
+    expect(engine.asked.at(-1)?.ownerUserId).toBeNull();
+    // What belongs to the account is not put under another organization.
+    expect(tab.session.documentContainerId).toBeNull();
+    expect(tab.session.needsLocalRoot).toBe(false);
+
+    engine.verified.set("org-bob", "bob-root");
+    engine.foldersChanged();
+    await settle();
+    expect(tab.session.documentContainerId).toBe("bob-root");
+  });
+
+  test("a switch between known organizations needs no new answer", async () => {
+    const engine = createRootEngine();
+    engine.verified.set("org-1", OWN_ROOT).set("org-2", "root-2");
+    const tab = signedInTab();
+    follow(engine, tab);
+    await settle();
+    tab.session.setContext({ containerId: "root-2", organizationId: "org-2" });
+    await settle();
+    tab.session.setContext({ containerId: OWN_ROOT, organizationId: "org-1" });
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+  });
+
+  test("an answer about the organization left meanwhile is dropped", async () => {
+    const engine = createRootEngine();
+    engine.verified.set("org-1", OWN_ROOT).set("org-2", "root-2");
+    const tab = signedInTab();
+    engine.whileAnswering(() =>
+      tab.session.setContext({ containerId: null, organizationId: "org-2" }),
+    );
+    follow(engine, tab);
+    await settle();
+    expect(engine.asked.map((input) => input.organizationId)).toEqual([
+      "org-1",
+      "org-2",
+    ]);
+    expect(tab.session.documentContainerId).toBe("root-2");
+    expect(tab.session.containerId).toBe("root-2");
+  });
+
+  test("a stored root counts only once the engine confirms it", async () => {
+    const stored = (tab: Tearleads, rootContainerId: string) => {
+      const { signingFingerprint } = tab.identity;
+      if (!signingFingerprint) throw new Error("expected an identity");
+      tab.session.setContext({
+        containerId: rootContainerId,
+        rootAcknowledgments: [
+          {
+            organizationId: "org-1",
+            rootContainerId,
+            signingFingerprint,
+            userId: "alice",
+          },
+        ],
+      });
+    };
+    const engine = createRootEngine();
+    const tab = signedInTab();
+    stored(tab, SHARED_FOLDER);
+    follow(engine, tab);
+    await settle();
+    expect(tab.session.documentContainerId).toBeNull();
+    expect(tab.session.needsLocalRoot).toBe(true);
+    expect(engine.incidents).toEqual([]);
+
+    engine.verified.set("org-1", OWN_ROOT);
+    engine.foldersChanged();
+    await settle();
+    engine.foldersChanged();
+    await settle();
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+    expect(engine.incidents).toHaveLength(1);
+    expect(engine.incidents[0]).toMatchObject({
+      code: "object_mismatch",
+      objectId: SHARED_FOLDER,
+      operation: "session.root.acknowledge",
+      organizationId: "org-1",
+    });
+
+    const honest = signedInTab();
+    stored(honest, OWN_ROOT);
+    follow(engine, honest);
+    await settle();
+    expect(honest.session.documentContainerId).toBe(OWN_ROOT);
+    expect(engine.incidents).toHaveLength(1);
+  });
+
+  test("a session without stored roots raises no alarm", async () => {
+    const engine = createRootEngine();
+    engine.verified.set("org-1", OWN_ROOT);
+    const tab = signedInTab();
+    tab.session.setContext({ containerId: SHARED_FOLDER });
+    follow(engine, tab);
+    await settle();
+    expect(tab.session.containerId).toBe(OWN_ROOT);
+    expect(engine.incidents).toEqual([]);
+  });
+
+  test("a root the engine no longer holds stops taking documents", async () => {
+    const engine = createRootEngine();
+    engine.verified.set("org-1", OWN_ROOT);
+    const tab = signedInTab();
+    follow(engine, tab);
+    await settle();
+    engine.verified.clear();
+    engine.foldersChanged();
+    await settle();
+    expect(tab.session.documentContainerId).toBeNull();
+  });
+
+  test("a new engine answers for the same session", async () => {
+    const first = createRootEngine();
+    first.verified.set("org-1", OWN_ROOT);
+    const tab = signedInTab();
+    const stop = follow(first, tab);
+    await settle();
+    stop();
+    expect(first.listeners.size).toBe(0);
+    first.foldersChanged();
+
+    const second = createRootEngine();
+    second.verified.set("org-1", OWN_ROOT);
+    follow(second, tab);
+    applyAuthenticatedEngineSession(tab, signInAnswer(SHARED_FOLDER));
+    await settle();
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+  });
+});
+
+describe("a session renewal", () => {
+  test("leaves the user in the organization they work in", async () => {
+    const engine = createRootEngine();
+    engine.verified.set("org-1", OWN_ROOT).set("org-2", "root-2");
+    const tab = signedInTab();
+    follow(engine, tab);
+    tab.session.setContext({ containerId: "root-2", organizationId: "org-2" });
+    await settle();
+    const renewed = buildRenewedSessionContext(
+      tab.session.snapshot,
+      signInAnswer(OWN_ROOT),
+    );
+    if (!renewed) throw new Error("expected a renewed session");
+    expect("containerId" in renewed).toBe(false);
+    tab.session.setContext(renewed);
+    expect(tab.session.organizationId).toBe("org-2");
+    expect(tab.session.containerId).toBe("root-2");
+    expect(tab.session.documentContainerId).toBe("root-2");
+  });
+
+  test("cannot move the user to an organization the answer names", () => {
+    const tab = signedInTab();
+    const renewed = buildRenewedSessionContext(
+      tab.session.snapshot,
+      signInAnswer(SHARED_FOLDER, "org-bob"),
+    );
+    expect(renewed?.organizationId).toBe("org-1");
+  });
+});

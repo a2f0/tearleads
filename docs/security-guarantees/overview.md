@@ -74,18 +74,21 @@ the user). That creator check holds at the reconciliation boundary itself, from
 the role remote hydration verified and cached (a local refresh never fetches; an
 uncached role leaves the merge pending), so a root this device hydrated earlier
 as another user's shared container is refused as a `signer_mismatch` incident and
-never merged, whichever path reaches it. A later login may repeat an
-acknowledged root or report it purged; a different root id is refused as an
-incident. The default organization is not bound, since a purged personal one is
-legitimately replaced. Only a root administrator may create a signed system
-slot. Additional grantees are allowed: sharing a legitimate Trash must not
-disable deletion. A create acknowledgement persists the client-signed slot and
-refuses a differing echo. Every member derives the Trash slot from the
-organization ID. For a shared organization, deletion requires a direct child
-of its data root with that signed slot. The SDK verifies the parent in the
-signed path even when a direct grant leaves it out of Explorer. Folder names
-cannot redirect deletion.
-The server can also identify each organization's Trash from its slot.
+never merged, whichever path reaches it. The same check decides where new
+documents go: the signer must also be the identity this device pinned from its
+own keys, and until it holds they stay in a local root. A later login or renewal
+that names a different root id is recorded as an incident and changes nothing.
+The root of an organization founded by somebody else is taken from the first
+projection that verifies, and then kept. The default organization is not bound,
+since a purged personal one is legitimately replaced. Only a root administrator
+may create a signed system slot. Additional grantees are allowed: sharing a
+legitimate Trash must not disable deletion. A create acknowledgement persists
+the client-signed slot and refuses a differing echo. Every member derives the
+Trash slot from the organization ID. For a shared organization, deletion
+requires a direct child of its data root with that signed slot. The SDK verifies
+the parent in the signed path even when a direct grant leaves it out of
+Explorer. Folder names cannot redirect deletion. The server can also identify
+each organization's Trash from its slot.
 
 Every folder's metadata document id comes from its signed manifest, never from
 the listing. A held folder keeps its organization and metadata document unless

@@ -128,10 +128,16 @@ Built-in keyrings implement optional `close()` for resource release; caller-held
 sessions stay valid until `session.dispose()`.
 
 Session snapshots retain `rootAcknowledgments` separately from `containerId`,
-which is the selected local view. Login, registration, and organization creation
-record the server root for the signing fingerprint, user, and organization. A host
-restoring an encrypted session must persist and restore these acknowledgements;
-passing a view container to `setContext` never establishes root authority.
+which is the selected local view. Only
+[`bindEngineSessionRoot`](../../../packages/client-sdk/src/engine-workflows/auth/engineSessionRoot.ts)
+confirms them, from roots that the engine verified; the answer to a login or a
+renewal names no folder to the session. A host restoring an encrypted session
+must persist and restore these acknowledgements; a restored one counts only
+after the engine confirmed it, and one that differs is replaced and recorded as
+an incident. New documents and system folders go to
+`session.documentContainerId`: the confirmed root of the selected organization
+or, in the user's own organization, the root made on this device until then.
+Passing a view container to `setContext` never changes it.
 
 Session state is explicit. `session.registerIdentity(options)` persists the
 current identity and canonical IDs and marks `pendingInitialSignIn` until the

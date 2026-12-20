@@ -137,6 +137,8 @@ fn pair_new_device(
             .unwrap()
             .starts_with("secret-tok-")
     );
+    // The served root waits for its verification.
+    assert!(claimed_fin["data"]["rootContainerId"].is_null());
     let mut storage = HostStoragePort::new(&init_host);
     let row = get_user_device_enrollment(&mut storage, "https://api.tearleads.test", TEST_USER_ID)
         .unwrap()

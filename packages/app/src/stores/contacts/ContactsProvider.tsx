@@ -129,7 +129,7 @@ function useContactsSystemContainerResolution(input: {
     appData.auth.isAuthenticated
       ? (appData.auth.defaultOrganizationId ?? null)
       : appData.auth.organizationId,
-    appData.state.containerId,
+    appData.state.documentContainerId,
     { allowLegacyPersonalContacts: true },
   );
   // Hold the displayed slot while the derived slot transitions; folder creation
@@ -158,11 +158,11 @@ function useContactsSystemContainerResolution(input: {
     const rootContainerId = appData.auth.isAuthenticated
       ? resolveContactsProjectionRootContainerId({
           activeOrganizationId: appData.auth.organizationId,
-          activeRootContainerId: appData.state.containerId,
+          activeRootContainerId: appData.state.documentContainerId,
           nodes,
           projectionOrganizationId: organizationId,
         })
-      : appData.state.containerId;
+      : appData.state.documentContainerId;
 
     return resolveContactsContainer({
       nodes,
@@ -174,7 +174,7 @@ function useContactsSystemContainerResolution(input: {
     appData.auth.isAuthenticated,
     appData.auth.defaultOrganizationId,
     appData.auth.organizationId,
-    appData.state.containerId,
+    appData.state.documentContainerId,
     shownContactsSystemSlot,
     nodes,
   ]);
@@ -265,7 +265,8 @@ export function ContactsProvider({ children }: PropsWithChildren) {
     containerContentsReady: containerContentsSnapshot.ready,
   });
   const resolveTrashContainerForDocument = useContactsTrashResolver({
-    activeRootContainerId: containerContentsRuntime.state.containerId,
+    activeRootContainerId:
+      containerContentsRuntime.state.documentContainerId ?? null,
     containerContentsStore,
     contactsOrganizationId: contactsContainer.organizationId,
     contactsRootContainerId: contactsContainer.rootContainerId,

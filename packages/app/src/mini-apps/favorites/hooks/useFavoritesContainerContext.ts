@@ -27,7 +27,7 @@ export function useFavoritesContainerContext(appData: RuntimeSnapshot) {
       logError: appData.util.logError,
       nodes: containerSnapshot.nodes,
       organizationId: appData.auth.organizationId,
-      rootContainerId: appData.state.containerId,
+      rootContainerId: appData.state.documentContainerId,
       showBuiltInSystemContainers: isEnabled("built-in-system-containers"),
     });
 
@@ -61,7 +61,7 @@ export function useFavoritesContainerContext(appData: RuntimeSnapshot) {
     visibleNodes,
     contactsSystemSlot,
     appData.auth.organizationId,
-    appData.state.containerId,
+    appData.state.documentContainerId,
   );
   const contactsStore = useContactsStoreForContainer(contactsContainerId);
   const contactsSnapshot = useTearleadsExternalStoreSnapshot(contactsStore);

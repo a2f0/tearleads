@@ -53,6 +53,25 @@ function mergedSignInRefusal(
   return previous.signInRefusal;
 }
 
+function mergedLocalRoot(
+  previous: SessionSnapshot,
+  context: SessionContext,
+): SessionSnapshot["localRoot"] {
+  return "localRoot" in context
+    ? (context.localRoot ?? null)
+    : previous.localRoot;
+}
+
+function localRootsEqual(
+  previous: SessionSnapshot["localRoot"],
+  next: SessionSnapshot["localRoot"],
+): boolean {
+  return (
+    previous?.containerId === next?.containerId &&
+    previous?.signingFingerprint === next?.signingFingerprint
+  );
+}
+
 export function mergeSessionContext(
   previous: SessionSnapshot,
   context: SessionContext,
@@ -82,6 +101,7 @@ export function mergeSessionContext(
         ? (context.defaultOrganizationId ?? null)
         : previous.defaultOrganizationId,
     isAuthenticated,
+    localRoot: mergedLocalRoot(previous, context),
     isRoot: "isRoot" in context ? (context.isRoot ?? false) : previous.isRoot,
     organizationId:
       "organizationId" in context
@@ -110,6 +130,7 @@ export function sessionSnapshotsEqual(
     previous.rootAcknowledgments === next.rootAcknowledgments &&
     previous.authToken === next.authToken &&
     previous.containerId === next.containerId &&
+    localRootsEqual(previous.localRoot, next.localRoot) &&
     previous.defaultOrganizationId === next.defaultOrganizationId &&
     previous.isAuthenticated === next.isAuthenticated &&
     previous.isRoot === next.isRoot &&
@@ -128,6 +149,7 @@ export function emptySessionSnapshot(): SessionSnapshot {
     containerId: null,
     defaultOrganizationId: null,
     isAuthenticated: false,
+    localRoot: null,
     isRoot: false,
     organizationId: null,
     pendingInitialSignIn: false,

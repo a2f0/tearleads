@@ -18,11 +18,14 @@ use tearleads_engine::sync::mutations::{
     replay_container_move_intent,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::session_root::{
+    RootAuthority, root_refusal_code, verify_organization_root,
+};
 
 use crate::host_bridge::EngineHostCallbacks;
 use crate::sync_effects::IntentReplayOpState;
 pub(crate) use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
-use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::sync_intent_roots::ReplayWorkItem;
 use crate::sync_runtime::WasmSyncRuntime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +36,15 @@ pub(crate) enum ReplayFollowup {
 }
 
 pub(crate) const MAX_INTENT_SCAN: usize = 4_096;
+
+/// Replay result for a folder whose history proves that it is not the target.
+fn refused_target(err: &SyncError, target_id: &str) -> Value {
+    json!({
+        "outcome": "rejected_reconcile_target",
+        "rejectedTargetId": target_id,
+        "refusalCode": root_refusal_code(err),
+    })
+}
 
 struct IntentReplayCtx<'a, 'c, S, H, K, R>
 where
@@ -110,6 +122,44 @@ where
                 json!({ "outcome": "create_conflict" })
             }
         })
+    }
+
+    /// Verifies the root a sign-in or the folder list named. A folder that the
+    /// server does not hand out is left alone until the next sign-in, so that it
+    /// cannot hold up the other work on this lane.
+    fn verify_root(
+        &mut self,
+        root_id: &str,
+        organization_id: &str,
+        own: bool,
+    ) -> Result<Value, SyncError> {
+        let user_id = self.exec.author().signer_user_id.clone();
+        let authority = if own {
+            RootAuthority::Owner(&user_id)
+        } else {
+            RootAuthority::FirstVerified
+        };
+        match verify_organization_root(
+            self.exec,
+            self.tx,
+            self.client,
+            self.held,
+            root_id,
+            organization_id,
+            authority,
+            self.now_iso,
+        ) {
+            Ok(()) => Ok(json!({ "outcome": "verified_root" })),
+            Err(err) if root_refusal_code(&err).is_some() => Ok(refused_target(&err, root_id)),
+            Err(SyncError::HttpStatus {
+                status: 403 | 404 | 410,
+                ..
+            }) => Ok(json!({
+                "outcome": "root_unavailable",
+                "rejectedTargetId": root_id,
+            })),
+            Err(err) => Err(err),
+        }
     }
 
     fn replay_local_intent(
@@ -235,6 +285,11 @@ where
         now_iso,
     };
     match work {
+        ReplayWorkItem::VerifyOrganizationRoot {
+            root_id,
+            organization_id,
+            own,
+        } => ctx.verify_root(root_id, organization_id, *own),
         ReplayWorkItem::ReconcileLocalRoot {
             local_root_id,
             remote_root_id,
@@ -250,10 +305,9 @@ where
             ctx.now_iso,
         ) {
             Ok(()) => Ok(json!({ "outcome": "reconciled_local_root" })),
-            Err(SyncError::Crypto(_) | SyncError::Keying(_)) => Ok(json!({
-                "outcome": "rejected_reconcile_target",
-                "rejectedTargetId": remote_root_id,
-            })),
+            Err(err) if root_refusal_code(&err).is_some() => {
+                Ok(refused_target(&err, remote_root_id))
+            }
             Err(err) => Err(err),
         },
         ReplayWorkItem::ReconcileLocalSystemContainer {
@@ -275,10 +329,9 @@ where
             ctx.now_iso,
         ) {
             Ok(()) => Ok(json!({ "outcome": "reconciled_local_system" })),
-            Err(SyncError::Crypto(_) | SyncError::Keying(_)) => Ok(json!({
-                "outcome": "rejected_reconcile_target",
-                "rejectedTargetId": remote_container_id,
-            })),
+            Err(err) if root_refusal_code(&err).is_some() => {
+                Ok(refused_target(&err, remote_container_id))
+            }
             Err(err) => Err(err),
         },
         ReplayWorkItem::Intent(intent) => ctx.replay_local_intent(intent, adopt_hydrated),

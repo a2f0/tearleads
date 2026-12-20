@@ -1,7 +1,8 @@
 import { KeyingVerificationError } from "@tearleads/crypto";
-import type { Session, SessionSnapshot } from "./sessionTypes";
+import type { SessionSnapshot } from "./sessionTypes";
 
 type RootAcknowledgments = SessionSnapshot["rootAcknowledgments"];
+type RootAcknowledgment = RootAcknowledgments[number];
 
 /** Only the encrypted host restore may supply previously acknowledged roots. */
 export function restoreSessionRoots(
@@ -10,7 +11,7 @@ export function restoreSessionRoots(
   signingFingerprint: string | null,
   userId: string | null,
 ): RootAcknowledgments {
-  const matches = (entry: RootAcknowledgments[number]) =>
+  const matches = (entry: RootAcknowledgment) =>
     entry.signingFingerprint === signingFingerprint && entry.userId === userId;
   if (restored) {
     if (
@@ -28,16 +29,109 @@ export function restoreSessionRoots(
   return known.every(matches) ? known : known.filter(matches);
 }
 
+/**
+ * Records the root the engine verified for an organization. The engine's
+ * answer always wins; `contradicted` names a stored root that differs from it.
+ * Without a verified root the stored one stays, unconfirmed, so that nothing is
+ * created in it.
+ */
+export function acknowledgeSessionRoot(
+  known: RootAcknowledgments,
+  verified: Omit<RootAcknowledgment, "confirmed">,
+): {
+  readonly contradicted: string | null;
+  readonly rootAcknowledgments: RootAcknowledgments;
+} {
+  const previous = known.find(
+    (entry) => entry.organizationId === verified.organizationId,
+  );
+  const unchanged = { contradicted: null, rootAcknowledgments: known };
+  if (verified.rootContainerId === null) {
+    if (!previous?.confirmed) return unchanged;
+    const { confirmed: _, ...unconfirmed } = previous;
+    return {
+      contradicted: null,
+      rootAcknowledgments: known.map((entry) =>
+        entry === previous ? unconfirmed : entry,
+      ),
+    };
+  }
+  const same = previous?.rootContainerId === verified.rootContainerId;
+  if (same && previous.confirmed) return unchanged;
+  return {
+    contradicted: same ? null : (previous?.rootContainerId ?? null),
+    rootAcknowledgments: [
+      ...known.filter((entry) => entry !== previous),
+      { ...verified, confirmed: true },
+    ],
+  };
+}
+
+/** The selected organization's root, once the engine has confirmed it. */
 export function acknowledgedSessionRoot(
-  session: Session,
+  snapshot: SessionSnapshot,
   signingFingerprint: string | null,
 ): string | null {
   return (
-    session.snapshot.rootAcknowledgments.find(
+    snapshot.rootAcknowledgments.find(
       (entry) =>
+        entry.confirmed === true &&
         entry.signingFingerprint === signingFingerprint &&
-        entry.userId === session.userId &&
-        entry.organizationId === session.organizationId,
+        entry.userId === snapshot.userId &&
+        entry.organizationId === snapshot.organizationId,
     )?.rootContainerId ?? null
+  );
+}
+
+/** Whether what is made on this device before a sign-in belongs here. */
+function ownsSelectedOrganization(snapshot: SessionSnapshot): boolean {
+  return (
+    snapshot.organizationId === null ||
+    snapshot.organizationId === snapshot.defaultOrganizationId
+  );
+}
+
+/** The root made on this device before it belonged to an organization. */
+export function localSessionRoot(
+  snapshot: SessionSnapshot,
+  signingFingerprint: string | null,
+): string | null {
+  return signingFingerprint !== null &&
+    snapshot.localRoot?.signingFingerprint === signingFingerprint
+    ? snapshot.localRoot.containerId
+    : null;
+}
+
+/**
+ * Where new documents and system folders go: the acknowledged root of the
+ * selected organization or, in the user's own organization, the root made on
+ * this device, which is folded into the acknowledged one later. Null until
+ * either is known. The selected folder never takes part.
+ */
+export function sessionDocumentContainerId(
+  snapshot: SessionSnapshot,
+  signingFingerprint: string | null,
+): string | null {
+  return (
+    acknowledgedSessionRoot(snapshot, signingFingerprint) ??
+    (ownsSelectedOrganization(snapshot)
+      ? localSessionRoot(snapshot, signingFingerprint)
+      : null)
+  );
+}
+
+/**
+ * Whether the engine answered that this device has no root to write to, so
+ * that a local one has to be made.
+ */
+export function sessionNeedsLocalRoot(
+  snapshot: SessionSnapshot,
+  signingFingerprint: string | null,
+): boolean {
+  return (
+    signingFingerprint !== null &&
+    snapshot.localRoot?.signingFingerprint === signingFingerprint &&
+    ownsSelectedOrganization(snapshot) &&
+    sessionDocumentContainerId(snapshot, signingFingerprint) === null
   );
 }

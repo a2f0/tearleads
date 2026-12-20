@@ -78,6 +78,7 @@ mod commands_remote_test_json;
 mod commands_remote_verify_history;
 mod commands_search;
 mod commands_seed;
+mod commands_session_root;
 mod commands_sessions;
 #[cfg(test)]
 mod commands_sessions_encode;
@@ -151,6 +152,7 @@ mod sync_http_slots;
 mod sync_intent_eligible;
 mod sync_intent_lanes;
 mod sync_intent_reconcile;
+mod sync_intent_roots;
 mod sync_intent_select;
 mod sync_lanes;
 mod sync_memberships;
@@ -334,6 +336,10 @@ mod tests_seed_contacts_slot;
 mod tests_session_renewal;
 #[cfg(test)]
 mod tests_session_renewal_machine;
+#[cfg(test)]
+mod tests_session_root;
+#[cfg(test)]
+mod tests_session_root_answers;
 #[cfg(test)]
 mod tests_sessions;
 #[cfg(test)]

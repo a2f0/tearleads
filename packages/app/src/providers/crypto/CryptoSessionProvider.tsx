@@ -38,6 +38,7 @@ import {
 } from "./useCryptoAuthActions";
 import { useEngineKeyRotation } from "./useEngineKeyRotation";
 import { useEngineSessionRenewal } from "./useEngineSessionRenewal";
+import { useEngineSessionRoot } from "./useEngineSessionRoot";
 import { useEnsureDatabaseForIdentity } from "./useEnsureDatabaseForIdentity";
 import { usePersistCryptoSession } from "./usePersistCryptoSession";
 import {
@@ -239,6 +240,10 @@ function useSdkBackedCryptoSessionState(
     tearleads.session.subscribe,
     () => tearleads.session.userIdAcknowledged,
   );
+  const needsLocalRoot = useTearleadsExternalValue(
+    tearleads.session.subscribe,
+    () => tearleads.session.needsLocalRoot,
+  );
   const resetSession = useCallback(() => {
     tearleads.session.setContext({
       authToken: null,
@@ -266,6 +271,7 @@ function useSdkBackedCryptoSessionState(
     twoFactorDeviceToken: snapshot.twoFactorDeviceToken,
     userId: snapshot.userId,
     userIdAcknowledged,
+    needsLocalRoot,
   };
 }
 
@@ -342,7 +348,9 @@ function useCryptoSessionPersistenceAndBootstrap(input: {
   useBootstrapCryptoSessionContainer(
     input.rootBootstrap,
     input.tearleads,
-    input.sessionState.containerId,
+    input.engineClient
+      ? input.sessionState.needsLocalRoot
+      : input.sessionState.containerId === null,
     input.signingFingerprint,
     input.dbStatus,
     input.dbClient,
@@ -402,6 +410,7 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
     signingFingerprint,
   );
   useEngineSessionRenewal(activeEngineClient, hostConfig.apiBaseUrl);
+  useEngineSessionRoot(activeEngineClient, hostConfig.apiBaseUrl);
   useEngineKeyRotation(activeEngineClient, hostConfig.apiBaseUrl);
 
   const sessionRestoreSettled = useCryptoSessionPersistenceAndBootstrap({

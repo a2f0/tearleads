@@ -203,9 +203,11 @@ export function useNotesDirectory({
   selectNoteRoute,
 }: NotesDirectoryInput) {
   const appData = useTearleadsRuntime();
+  // The root the engine verified, never the folder a sign-in answer selected.
+  const containerId = appData.state.documentContainerId ?? null;
   const explicitNoteId = explicitSelection?.noteId ?? null;
   const { draft: emptyNote, resetDraft } = useDocumentDraft({
-    containerId: appData.state.containerId,
+    containerId,
     scope: appData.state.domainScope,
   });
   const {
@@ -236,19 +238,14 @@ export function useNotesDirectory({
 
   const createNote = useCallback(() => {
     const nextNote = createDocumentDraft({
-      containerId: appData.state.containerId,
+      containerId,
     });
     const noteId = nextNote.id;
 
     mergeNoteSummary(nextNote);
     setSelectedNoteId(noteId);
     selectNoteRoute({ noteId });
-  }, [
-    appData.state.containerId,
-    mergeNoteSummary,
-    selectNoteRoute,
-    setSelectedNoteId,
-  ]);
+  }, [containerId, mergeNoteSummary, selectNoteRoute, setSelectedNoteId]);
 
   const selectNote = useCallback(
     (noteId: string) => {

@@ -41,6 +41,7 @@ type IdentityOrQueryCommand = Extract<
     readonly method:
       | "bootstrapLocalRootContainer"
       | "getBoundUserId"
+      | "getOrganizationRoot"
       | "setIdentityAccountBinding"
       | "getDatabaseCharacteristics"
       | "listLocalOrganizations"
@@ -112,6 +113,11 @@ function dispatchIdentityOrQuery<M extends DispatchMode>(
         ),
         (userId) => ({ kind: "boundUserId", userId }),
       );
+    case "getOrganizationRoot":
+      return finish(engine.getOrganizationRoot(request.input), (root) => ({
+        kind: "organizationRoot",
+        root,
+      }));
     case "setIdentityAccountBinding":
       return finish(
         engine.setIdentityAccountBinding(request.input),

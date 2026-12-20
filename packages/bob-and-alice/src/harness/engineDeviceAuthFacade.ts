@@ -139,45 +139,34 @@ function createSessionAuthActions(
   };
 }
 
-function createSessionGetters(shell: Tearleads) {
-  return {
-    get authToken() {
-      return shell.session.authToken;
-    },
-    get containerId() {
-      return shell.session.containerId;
-    },
-    get defaultOrganizationId() {
-      return shell.session.defaultOrganizationId;
-    },
-    get deviceSignInRemoved() {
-      return shell.session.deviceSignInRemoved;
-    },
-    get isAuthenticated() {
-      return shell.session.isAuthenticated;
-    },
-    get isRoot() {
-      return shell.session.isRoot;
-    },
-    get organizationId() {
-      return shell.session.organizationId;
-    },
-    get pendingInitialSignIn() {
-      return shell.session.pendingInitialSignIn;
-    },
-    get snapshot() {
-      return shell.session.snapshot;
-    },
-    get syncEnabled() {
-      return shell.session.syncEnabled;
-    },
-    get userId() {
-      return shell.session.userId;
-    },
-    get userIdAcknowledged() {
-      return shell.session.userIdAcknowledged;
-    },
-  };
+const SESSION_FIELDS = [
+  "authToken",
+  "containerId",
+  "defaultOrganizationId",
+  "deviceSignInRemoved",
+  "documentContainerId",
+  "isAuthenticated",
+  "isRoot",
+  "needsLocalRoot",
+  "organizationId",
+  "pendingInitialSignIn",
+  "snapshot",
+  "syncEnabled",
+  "userId",
+  "userIdAcknowledged",
+] as const satisfies ReadonlyArray<keyof Session>;
+
+/** Reads each field from the shell's session at the time of the call. */
+function createSessionGetters(
+  shell: Tearleads,
+): Pick<Session, (typeof SESSION_FIELDS)[number]> {
+  const getters = {} as Pick<Session, (typeof SESSION_FIELDS)[number]>;
+  for (const field of SESSION_FIELDS)
+    Object.defineProperty(getters, field, {
+      enumerable: true,
+      get: () => shell.session[field],
+    });
+  return getters;
 }
 
 export function createEngineSessionFacade(deps: EngineAuthFacadeDeps): Session {

@@ -113,6 +113,8 @@ export type {
   EngineListCalendarSourcesResult,
   EngineListContactIdentityCandidatesOptions,
   EngineLocalOrganizationSummary,
+  EngineOrganizationRootInput,
+  EngineOrganizationRootResult,
   EnginePendingAttachmentUploadItem,
   EnginePendingQueuedUpdateItem,
   EnginePendingWritesResult,

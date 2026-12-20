@@ -2,6 +2,7 @@ import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import {
   bindEngineKeyRotation,
   bindEngineSessionRenewal,
+  bindEngineSessionRoot,
 } from "@tearleads/client-sdk/engine-workflows";
 import {
   createEngineDevicesFacade,
@@ -109,6 +110,9 @@ export function assembleEngineSdk(input: {
   });
 
   const unbindRenewal = bindEngineSessionRenewal(engine, shell);
+  const unbindRoot = bindEngineSessionRoot(engine, shell, {
+    apiBaseUrl: origin,
+  });
   const unbindKeyRotation = bindEngineKeyRotation(engine, shell, {
     apiBaseUrl: origin,
   });
@@ -116,6 +120,7 @@ export function assembleEngineSdk(input: {
   const dispose = () => {
     unbindKeyRotation();
     unbindRenewal();
+    unbindRoot();
     unsubNetwork();
     unsubEvents();
     data.disposeOpenHandles();

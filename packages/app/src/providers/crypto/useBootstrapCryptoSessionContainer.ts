@@ -131,7 +131,7 @@ export function useResetCryptoSession(
 export function useBootstrapCryptoSessionContainer(
   rootBootstrap: RootBootstrapDriver,
   tearleads: ReturnType<typeof useTearleads>,
-  containerId: string | null,
+  needsLocalRoot: boolean,
   signingFingerprint: string | null,
   dbStatus: ReturnType<typeof useDatabase>["status"],
   dbClient: ReturnType<typeof useDatabase>["client"],
@@ -156,7 +156,7 @@ export function useBootstrapCryptoSessionContainer(
         engineClient,
       );
     if (
-      containerId !== null ||
+      !needsLocalRoot ||
       !signingFingerprint ||
       dbStatus !== "ready" ||
       !vaultClient
@@ -181,7 +181,7 @@ export function useBootstrapCryptoSessionContainer(
   }, [
     dbStatus,
     vaultClient,
-    containerId,
+    needsLocalRoot,
     engineClient,
     logError,
     rootBootstrap,

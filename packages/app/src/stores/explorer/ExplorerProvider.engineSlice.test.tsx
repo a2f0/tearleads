@@ -141,7 +141,7 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
         isAuthenticated: true,
         organizationId: "org-1",
       },
-      state: { containerId: "legacy-root" },
+      state: { containerId: "legacy-root", documentContainerId: "legacy-root" },
     } as never,
     view: {} as never,
   });
@@ -376,7 +376,7 @@ test("ExplorerProvider enables writes and Trash provisioning through EngineClien
         organizationId: "org-1",
         userId: "user-1",
       },
-      state: { containerId: "root" },
+      state: { containerId: "root", documentContainerId: "root" },
       util: { logError: () => undefined },
     } as never,
     view: {} as never,

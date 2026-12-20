@@ -19,11 +19,14 @@ import {
 import type {
   EngineIdentityAccountBindingResult,
   EngineLocalOrganizationSummary,
+  EngineOrganizationRootInput,
+  EngineOrganizationRootResult,
   EngineSetIdentityAccountBindingInput,
 } from "./engineQueryTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import {
   type DeviceEnrollmentSummary,
+  type GetOrganizationRootResponse,
   type GetOrgReadModelResponse,
   IdentityPinProvenance,
   type ListLocalOrganizationsResponse,
@@ -359,4 +362,23 @@ export function buildListLocalIntentsRequest(options?: {
 
 export function buildLimitOnlyRequest(limit?: number) {
   return limit !== undefined ? { limit: toOptionalUint32(limit, "limit") } : {};
+}
+
+export function buildGetOrganizationRootRequest(
+  input: EngineOrganizationRootInput,
+) {
+  return {
+    identityTrustDomain: input.identityTrustDomain,
+    organizationId: input.organizationId ?? "",
+    ...(input.ownerUserId !== null ? { ownerUserId: input.ownerUserId } : {}),
+  };
+}
+
+export function mapOrganizationRootResponse(
+  res: GetOrganizationRootResponse,
+): EngineOrganizationRootResult {
+  return {
+    localRootContainerId: res.localRootContainerId ?? null,
+    rootContainerId: res.rootContainerId ?? null,
+  };
 }

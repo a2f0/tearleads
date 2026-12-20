@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
+use tearleads_client::repos::containers::get_verified_organization_root;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
@@ -401,6 +402,10 @@ fn an_organization_created_after_a_refusal_is_kept_and_its_request_dropped() {
     let held =
         get_principal_policy_checkpoint(&mut devices.db, "organization", &first.organization_id);
     assert!(held.unwrap().is_some());
+    // Its root takes new documents at once: this device has just signed it.
+    let root = get_verified_organization_root(&mut devices.db, &first.organization_id, Some(USER));
+    let signed = &devices.server.created[1].body.as_ref().unwrap()["rootContainerId"];
+    assert_eq!(signed, root.unwrap().unwrap().container_id.as_str());
 
     let second = devices.create_organization().unwrap();
     assert_eq!(devices.server.created.len(), 3);

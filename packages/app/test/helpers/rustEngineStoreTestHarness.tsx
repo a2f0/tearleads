@@ -24,6 +24,33 @@ export interface BootedRustEngineApp {
 }
 
 /**
+ * The harness writes its root folder without a signed history, which the engine
+ * would rightly never report as verified. The client answers for it instead;
+ * the check itself is tested in Rust and in `bob-and-alice`.
+ */
+function withVerifiedRoot(
+  client: EngineClient,
+  organizationId: string,
+  rootContainerId: string,
+): EngineClient {
+  const dispatch = ((command: Parameters<EngineClient["dispatch"]>[0]) =>
+    command.method === "getOrganizationRoot" &&
+    command.input.organizationId === organizationId
+      ? Promise.resolve({
+          kind: "organizationRoot",
+          root: { localRootContainerId: null, rootContainerId },
+        })
+      : client.dispatch(command)) as EngineClient["dispatch"];
+  return new Proxy(client, {
+    get(target, property) {
+      if (property === "dispatch") return dispatch;
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+/**
  * Renders `<AppRuntimeProvider>` backed by a real native Rust engine,
  * generates an identity, waits for `dbStatus === "ready"`, bootstraps a local
  * root container in Rust SQLite, and returns the live handles + cleanup
@@ -58,12 +85,16 @@ export async function bootRealEngineAppRuntime(options: {
       migrate: false,
       runtimePeerSeed: options.runtimePeerSeed ?? "wave8a-wasm-peer",
     };
-    openedClient = options.wasmDatabase
-      ? await createWasmTestEngineClient({
-          ...openOptions,
-          database: options.wasmDatabase,
-        })
-      : await openEngineClientForTest(openOptions);
+    openedClient = withVerifiedRoot(
+      options.wasmDatabase
+        ? await createWasmTestEngineClient({
+            ...openOptions,
+            database: options.wasmDatabase,
+          })
+        : await openEngineClientForTest(openOptions),
+      organizationId,
+      rootContainerId,
+    );
     return openedClient;
   });
   const hostConfig = baseConfig.withOverrides({
@@ -150,6 +181,11 @@ export async function bootRealEngineAppRuntime(options: {
       organizationId,
       userId: options.authenticated ? userId : null,
     });
+  });
+  await waitFor(() => {
+    if (tearleads.session.documentContainerId !== rootContainerId) {
+      throw new Error("Waiting for the session to take the root folder");
+    }
   });
 
   if (options.autoProvisionEnabled) {

@@ -3,12 +3,15 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
+use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::auth::PrimedBootstrapProjections;
 use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
+use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::AuthenticatedSession;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::http::SessionContext;
+use tearleads_engine::sync::session_root::accept_served_root;
 use zeroize::Zeroizing;
 
 use crate::sync_runtime::WasmSyncRuntime;
@@ -150,6 +153,38 @@ impl AuthRuntimeScratch {
             authenticated_root: None,
             primed_bootstrap: None,
         }
+    }
+
+    /// Decides which root the answer to a sign-in names to the page: the one
+    /// this install has verified, or none yet. The served root is kept for
+    /// verification, unless a verified one is known already.
+    pub(crate) fn accept_root<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        api_origin: &str,
+        authed: &AuthenticatedSession,
+        now_iso: &str,
+    ) -> Result<Option<String>, SyncError> {
+        let (Some(organization_id), Some(served_root_id)) =
+            (&authed.organization_id, &authed.root_container_id)
+        else {
+            return Ok(None);
+        };
+        let user_id = &authed.session.user_id;
+        let known = accept_served_root(
+            storage,
+            api_origin,
+            user_id,
+            organization_id,
+            served_root_id,
+            now_iso,
+        )?;
+        self.authenticated_root = Some((
+            user_id.clone(),
+            organization_id.clone(),
+            known.clone().unwrap_or_else(|| served_root_id.clone()),
+        ));
+        Ok(known)
     }
 
     pub(crate) fn commit_to_runtime(self, rt: &mut WasmSyncRuntime) -> SessionInstallOutcome {

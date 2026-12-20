@@ -19,8 +19,9 @@ const NEW_ROOT: &str = "55555555-5555-4555-8555-555555555555";
 const USER_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const NOW_ISO: &str = "2026-04-02T12:00:00.000Z";
 
-fn enroll_test_device<H: crate::host_bridge::EngineHostCallbacks>(
+pub(crate) fn enroll_test_device<H: crate::host_bridge::EngineHostCallbacks>(
     host: &H,
+    user_id: &str,
     epoch_secret: &[u8; 32],
 ) {
     let mut storage = HostStoragePort::new(host);
@@ -28,7 +29,7 @@ fn enroll_test_device<H: crate::host_bridge::EngineHostCallbacks>(
         &mut storage,
         &UserDeviceEnrollment {
             identity_trust_domain: ORIGIN.to_owned(),
-            user_id: USER_ID.to_owned(),
+            user_id: user_id.to_owned(),
             status: DeviceEnrollmentStatus::Enrolled,
             device_id: "dev-1".to_owned(),
             signing_public_key: encode_canonical_base64(&[1_u8; 32]),
@@ -93,7 +94,7 @@ fn clear_remote_sync_state_fails_closed_without_enrollment_and_rebinds_when_enro
 
     // 2) Enroll device with a 32-byte key_epoch_secrets[0] and retry replacement reset.
     let epoch_secret = [0x42_u8; 32];
-    enroll_test_device(&host, &epoch_secret);
+    enroll_test_device(&host, USER_ID, &epoch_secret);
 
     let before_revs = call_ok(&host, &mut state, "listSliceRevisions", &json!({}));
     let res = call_ok(

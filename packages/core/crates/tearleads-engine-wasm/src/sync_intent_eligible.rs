@@ -5,7 +5,7 @@ use serde_json::Value;
 use tearleads_client::backup::table::parse_iso_timestamp_ms;
 use tearleads_client::ports::{HttpMethod, HttpRequest, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
-    TombstoneReason, get_container, get_container_tombstone, list_all_containers,
+    TombstoneReason, get_container, get_container_tombstone,
 };
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::record_document_create_target;
@@ -19,7 +19,7 @@ use tearleads_engine::sync::coordinator::SyncEngine;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::sync_intent_roots::{ReplayWorkItem, select_declared_root, select_root_work};
 use crate::sync_intent_select::MAX_INTENT_SCAN;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -135,123 +135,12 @@ fn select_create_intent<S: StoragePort + ?Sized>(
     Ok(None)
 }
 
-fn is_local_only_root(ctr: &tearleads_client::repos::containers::ContainerRecord) -> bool {
-    ctr.parent_id.is_none()
-        && ctr.system_slot.as_deref().is_none_or(str::is_empty)
-        && ctr.server_created_at.is_none()
-        && ctr.metadata_document_id.is_none()
-        && ctr.organization_id.is_empty()
+fn run(work: ReplayWorkItem) -> SelectedIntent {
+    SelectedIntent::Run(Box::new(work))
 }
 
-fn is_remote_root(ctr: &tearleads_client::repos::containers::ContainerRecord) -> bool {
-    ctr.parent_id.is_none()
-        && ctr.system_slot.as_deref().is_none_or(str::is_empty)
-        && ctr.server_created_at.is_some()
-        && ctr.metadata_document_id.is_some()
-        && !ctr.organization_id.is_empty()
-}
-
-fn select_local_container_reconciliation<S: StoragePort + ?Sized>(
-    runtime: &WasmSyncRuntime,
-    storage: &mut S,
-) -> Result<Option<ReplayWorkItem>, SyncError> {
-    let Some(exec) = runtime.executor.as_ref() else {
-        return Ok(None);
-    };
-    let all = list_all_containers(storage)?;
-    let has_local_root = all.iter().any(is_local_only_root);
-    let has_local_system = all.iter().any(|c| {
-        c.server_created_at.is_none()
-            && c.metadata_document_id.is_none()
-            && c.system_slot.as_deref().is_some_and(|s| !s.is_empty())
-    });
-    if !has_local_root && !has_local_system {
-        return Ok(None);
-    }
-
-    let user_id = &exec.author().signer_user_id;
-    let bound_hint = runtime
-        .session_root_binding
-        .as_ref()
-        .filter(|(uid, _, _)| uid == user_id);
-    let candidate_remote_root = if let Some((_, org_id, root_id)) = bound_hint {
-        all.iter().find(|c| {
-            c.id == *root_id
-                && c.organization_id == *org_id
-                && is_remote_root(c)
-                && !runtime
-                    .engine
-                    .is_organization_sync_blocked(&c.organization_id)
-        })
-    } else {
-        let org_id = &exec.author().organization_id;
-        let matching: Vec<_> = all
-            .iter()
-            .filter(|c| {
-                !org_id.is_empty()
-                    && c.organization_id == *org_id
-                    && is_remote_root(c)
-                    && !runtime
-                        .engine
-                        .is_organization_sync_blocked(&c.organization_id)
-            })
-            .collect();
-        if matching.len() == 1 {
-            matching.first().copied()
-        } else {
-            None
-        }
-    };
-    let Some(remote_root) = candidate_remote_root else {
-        return Ok(None);
-    };
-
-    if has_local_root
-        && !runtime.rejected_reconcile_targets.contains(&remote_root.id)
-        && let Some(local_root) = all
-            .iter()
-            .find(|c| c.id != remote_root.id && is_local_only_root(c))
-    {
-        return Ok(Some(ReplayWorkItem::ReconcileLocalRoot {
-            local_root_id: local_root.id.clone(),
-            remote_root_id: remote_root.id.clone(),
-            remote_org_id: remote_root.organization_id.clone(),
-        }));
-    }
-
-    if has_local_system {
-        for remote_sys in &all {
-            let Some(slot) = remote_sys.system_slot.as_deref().filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            if remote_sys.server_created_at.is_none()
-                || remote_sys.metadata_document_id.is_none()
-                || remote_sys.parent_id.as_deref() != Some(remote_root.id.as_str())
-                || remote_sys.organization_id != remote_root.organization_id
-                || runtime.rejected_reconcile_targets.contains(&remote_sys.id)
-            {
-                continue;
-            }
-            if let Some(local_sys) = all.iter().find(|c| {
-                tearleads_engine::sync::adopt_decisions::is_foldable_local_system_copy(
-                    c,
-                    &remote_sys.id,
-                    &remote_root.id,
-                    &remote_root.organization_id,
-                    slot,
-                )
-            }) {
-                return Ok(Some(ReplayWorkItem::ReconcileLocalSystemContainer {
-                    local_container_id: local_sys.id.clone(),
-                    remote_container_id: remote_sys.id.clone(),
-                    remote_root_id: remote_root.id.clone(),
-                    remote_org_id: remote_root.organization_id.clone(),
-                    system_slot: slot.to_owned(),
-                }));
-            }
-        }
-    }
-    Ok(None)
+fn run_intent(intent: LocalIntentRecord) -> SelectedIntent {
+    run(ReplayWorkItem::Intent(Box::new(intent)))
 }
 
 pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
@@ -262,8 +151,8 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let (mut waiting_parent, mut cooldown_retry_at, mut expired_create_retry) = (None, None, None);
 
-    if let Some(reconcile) = select_local_container_reconciliation(runtime, &mut storage)? {
-        return Ok(SelectedIntent::Run(Box::new(reconcile)));
+    if let Some(root_work) = select_root_work(runtime, &mut storage)? {
+        return Ok(run(root_work));
     }
 
     if let Some(intent) = select_create_intent(
@@ -274,9 +163,7 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         &mut cooldown_retry_at,
         &mut expired_create_retry,
     )? {
-        return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
-            Box::new(intent),
-        ))));
+        return Ok(run_intent(intent));
     }
     for intent in list_local_intents_by_lane_status_bounded(
         &mut storage,
@@ -300,9 +187,7 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         {
             continue;
         }
-        return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
-            Box::new(intent),
-        ))));
+        return Ok(run_intent(intent));
     }
     for intent in list_local_intents_by_lane_status_bounded(
         &mut storage,
@@ -336,18 +221,17 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
             }
         }
         if !blocked_local {
-            return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
-                Box::new(intent),
-            ))));
+            return Ok(run_intent(intent));
         }
     }
     if let Some(work) = select_local_document_create(engine, &mut storage)? {
-        return Ok(SelectedIntent::Run(Box::new(work)));
+        return Ok(run(work));
     }
     if let Some(retry_intent) = expired_create_retry {
-        return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
-            Box::new(retry_intent),
-        ))));
+        return Ok(run_intent(retry_intent));
+    }
+    if let Some(root_work) = select_declared_root(runtime, &mut storage)? {
+        return Ok(run(root_work));
     }
     if let Some(parent_id) = waiting_parent {
         return Ok(SelectedIntent::WaitParentListing {

@@ -337,16 +337,12 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
         ctx.now_iso,
     )?;
     scratch.initiator_pairings.remove(pairing_id);
-    if let (Some(org_id), Some(root_id)) = (
-        finished.authenticated.organization_id.as_ref(),
-        finished.authenticated.root_container_id.as_ref(),
-    ) {
-        scratch.authenticated_root = Some((
-            finished.authenticated.session.user_id.clone(),
-            org_id.clone(),
-            root_id.clone(),
-        ));
-    }
+    let root_container_id = scratch.accept_root(
+        ctx.storage,
+        ctx.client.api_origin(),
+        &finished.authenticated,
+        ctx.now_iso,
+    )?;
     if install_session.unwrap_or(true) {
         scratch.session_transition =
             AuthSessionTransition::install(&finished.authenticated, two_factor_device_token);
@@ -365,7 +361,7 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
             "token": finished.authenticated.session.token,
             "wsTicket": ws_ticket,
             "organizationId": finished.authenticated.organization_id,
-            "rootContainerId": finished.authenticated.root_container_id,
+            "rootContainerId": root_container_id,
             "rootSigningPublicKeyBase64": root_signing_pk_b64,
             "rootEncapsulationPublicKeyBase64": root_encap_pk_b64,
             "isRoot": finished.authenticated.is_root,

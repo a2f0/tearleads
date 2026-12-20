@@ -241,6 +241,31 @@ pub fn list_security_incidents<S: StoragePort + ?Sized>(
         .collect()
 }
 
+/// Whether an incident of `operation` about `object_id` is on record already,
+/// whatever its code.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn has_security_incident<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: &str,
+    operation: &str,
+    object_id: &str,
+    organization_id: &str,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT 1 AS found FROM "security_incidents"
+           WHERE trust_domain = ?1 AND operation = ?2 AND object_id = ?3
+             AND organization_id = ?4
+           LIMIT 1"#,
+        [trust_domain, operation, object_id, organization_id]
+            .map(|value| SqlValue::Text(value.to_owned()))
+            .to_vec(),
+    )?;
+    Ok(!res.rows.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
