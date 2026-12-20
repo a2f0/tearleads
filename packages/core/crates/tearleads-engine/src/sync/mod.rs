@@ -148,6 +148,8 @@ pub mod folder_key_currency;
 mod group_owners;
 #[cfg(test)]
 mod group_owners_tests;
+#[cfg(test)]
+mod half_read_name_tests;
 mod hex_digest;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
@@ -327,7 +329,9 @@ pub(crate) use self::executor_authz::{
     build_optional_policies, extract_verified_container_path_json,
 };
 pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
-pub use self::executor_doc_pull::{RecordWriter, derive_record_peer_id, resolve_record_writer};
+pub use self::executor_doc_pull::{
+    RecordWriter, derive_record_peer_id, new_record_writer, resolve_record_writer,
+};
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;

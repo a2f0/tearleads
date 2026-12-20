@@ -188,6 +188,7 @@ pub(crate) fn make_apply_input<'a>(
         is_first_page: true,
         sent_processed_cursor: None,
         rebuild_budget_bytes,
+        new_row_salt: None,
         projection_metadata: None,
         now_iso,
     }

@@ -136,6 +136,7 @@ where
                 is_first_page: page_idx == 0,
                 sent_processed_cursor: None,
                 rebuild_budget_bytes: None,
+                new_row_salt: None,
                 projection_metadata: None,
                 now_iso: mutation_ctx.now_iso,
             },

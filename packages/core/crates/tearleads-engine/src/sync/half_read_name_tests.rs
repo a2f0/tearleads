@@ -1,0 +1,141 @@
+//! A folder's name that is read in several pages gets its row with the first one, and
+//! the person can rename the folder before the second one is there. The number of that
+//! change must be one that no earlier copy of the name has used.
+
+#![allow(clippy::unwrap_used)]
+
+use serde_json::Value;
+use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_sqlite::NativeSqliteConnection;
+
+use super::document_sync_types::{DocumentSyncPullPageWire, DocumentSyncResponseWire};
+use super::projections_logs::RecoveredDocumentDeks;
+use super::projections_wire::HeldProjectionCitations;
+use super::served_organization_tests::{DOCUMENT, FOLDER, HOME, NOW, document_in};
+use super::step_doc_pull_dek::{PullPageContext, apply_pulled_page_and_next_frontier};
+use super::step_doc_verify::build_raw_pull_frontier;
+use super::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
+use super::step_repair_stale_tests::lane_of;
+use super::{RecordWriter, resolve_record_writer};
+use crate::blobs::PureRustBulkCrypto;
+use crate::crdt::{create_document_with_peer_id, decode_base64, import_update_slice};
+use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container};
+use crate::sync_container_test_helpers::{UserActor, make_root_plan};
+use crate::test_support::{TestRng, seed_container};
+
+const SEED: &str = "the seed that the browser kept";
+
+/// The name of a folder, as the server serves it to its owner.
+struct Name {
+    owner: UserActor,
+    projection: Value,
+}
+
+impl Name {
+    fn new() -> Self {
+        let mut rng = TestRng(41);
+        let owner = UserActor::new(&mut rng, HOME, "alice", "dev-a");
+        let folder = make_root_plan(&mut rng, HOME, FOLDER, &owner);
+        let projection = document_in(&owner, &folder.writer_projection);
+        Self { owner, projection }
+    }
+
+    /// Stores one page. `next` is where the page after it starts.
+    fn read_page(&self, db: &mut NativeSqliteConnection, random: u8, next: Option<&str>) {
+        let page = PullPageContext {
+            base_frontier: build_raw_pull_frontier(DOCUMENT, &self.projection).unwrap(),
+            sent_cursor: None,
+            response: DocumentSyncResponseWire {
+                document_id: DOCUMENT.to_owned(),
+                accepted_outgoing_update_ids: Vec::new(),
+                commit_lsn: Some("0/1".to_owned()),
+                commit_lsn_tracked: true,
+                content_key_bundles: Vec::new(),
+                pull_page: DocumentSyncPullPageWire {
+                    has_more: next.is_some(),
+                    next_cursor: next.map(str::to_owned),
+                    through_update_count: 0,
+                    through_update_id: None,
+                },
+                updates: Vec::new(),
+            },
+            is_first_page: next.is_some(),
+            page_count: 0,
+        };
+        let mut deps = StepRuntimeDeps::<
+            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
+        > {
+            exec: &mut lane_of(&self.owner).with_runtime_peer_seed(SEED),
+            storage: db,
+            blob_store: None,
+            crypto: &PureRustBulkCrypto,
+            rng: &mut TestRng(random),
+            held_citations: &mut HeldProjectionCitations::default(),
+            env: StepHttpEnv {
+                api_origin: "https://api.tearleads.test",
+                bearer_token: None,
+                now_ms: 1_000,
+                now_iso: NOW,
+            },
+        };
+        let following = apply_pulled_page_and_next_frontier(
+            &mut deps,
+            CONTAINER_METADATA_APP_KIND,
+            FOLDER,
+            DOCUMENT,
+            &self.projection,
+            page,
+            &RecoveredDocumentDeks::default(),
+        )
+        .unwrap();
+        assert_eq!(following.is_some(), next.is_some());
+    }
+
+    /// A device with a new database that has read the first of two pages.
+    fn half_read(&self, random: u8) -> NativeSqliteConnection {
+        let mut db = NativeSqliteConnection::open_memory().unwrap();
+        ensure_full_database_schema(&mut db, 1_000).unwrap();
+        seed_container(&mut db, FOLDER, HOME, None, true);
+        self.read_page(&mut db, random, Some("page-2"));
+        db
+    }
+}
+
+/// The number under which the next change of the name is written.
+fn writer(db: &mut NativeSqliteConnection) -> RecordWriter {
+    let kind = CONTAINER_METADATA_APP_KIND;
+    resolve_record_writer(db, &mut TestRng(90), kind, FOLDER, SEED, Some("alice")).unwrap()
+}
+
+#[test]
+fn a_name_that_is_changed_between_two_pages_gets_another_number_in_a_new_database() {
+    let name = Name::new();
+    let numbers = [1, 2].map(|random| {
+        let mut db = name.half_read(random);
+        let writer = writer(&mut db);
+        assert_eq!(writer.new_row_salt, None, "the first page made the row");
+        let _ = rename_container(&mut db, &mut TestRng(3), FOLDER, "Plans", &writer, NOW).unwrap();
+
+        let waiting = list_queued_history_updates(&mut db, CONTAINER_METADATA_APP_KIND, FOLDER);
+        let written = create_document_with_peer_id(9).unwrap();
+        for update in waiting.unwrap() {
+            import_update_slice(&written, &decode_base64(&update.update_data).unwrap()).unwrap();
+        }
+        assert!(written.oplog_vv().get(&writer.peer_id).is_some());
+        writer.peer_id
+    });
+
+    assert_ne!(numbers[0], numbers[1]);
+}
+
+#[test]
+fn the_pages_after_the_first_keep_the_number() {
+    let name = Name::new();
+    let mut db = name.half_read(1);
+    let before = writer(&mut db);
+
+    name.read_page(&mut db, 2, None);
+
+    assert_eq!(writer(&mut db), before);
+}

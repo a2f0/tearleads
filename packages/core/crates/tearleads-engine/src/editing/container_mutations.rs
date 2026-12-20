@@ -24,7 +24,7 @@ use crate::crdt::{
 };
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
-use crate::sync::{RecordWriter, resolve_record_writer};
+use crate::sync::{RecordWriter, new_record_writer, resolve_record_writer};
 
 use super::container_metadata_ops::{
     MetadataEditSpec, build_next_meta_record, persist_container_metadata_edit,
@@ -303,9 +303,8 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         local_created_at: input.now_iso.to_owned(),
         local_updated_at: input.now_iso.to_owned(),
     };
-    let kind = CONTAINER_METADATA_APP_KIND;
-    let (seed, user) = (input.runtime_seed, input.user_id);
-    let writer = resolve_record_writer(storage, rng, kind, &container_id, seed, user)?;
+    // A row can be left of an earlier folder with this id, but not its history.
+    let writer = new_record_writer(rng, &container_id, input.runtime_seed, input.user_id)?;
     let meta_rows = build_initial_container_meta_rows(
         rng,
         &record,
