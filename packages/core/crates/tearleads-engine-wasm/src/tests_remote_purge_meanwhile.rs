@@ -80,7 +80,7 @@ fn put_new_folder_in(host: &NativeCallbackHost, state: &mut WasmEngineState, par
 
 /// Puts `HOME` outside the Trash, and empties the Trash while the user does
 /// `edit` as the server gets the first request at `path`.
-fn run_with_an_edit(
+pub(crate) fn run_with_an_edit(
     trash: &mut LargeTrash,
     path: &str,
     edit: impl Fn(&NativeCallbackHost, &mut WasmEngineState),
