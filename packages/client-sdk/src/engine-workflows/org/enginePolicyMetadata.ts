@@ -7,6 +7,7 @@ import { base64ToBytes } from "@tearleads/encoding";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import type { EngineClient } from "../../engine";
 import { isPlainRecord, readRecordField } from "../engineRemoteWorkflow";
+import { EngineRemoteWorkflowError } from "../engineRemoteWorkflowError";
 import { runEngineSyncQueryContainerProjections } from "./engineContainerRemoteWorkflow";
 
 export type EngineGroupHead = ReferencedPrincipalHead & {
@@ -98,6 +99,49 @@ export function parseEngineOrgAuthorityDescriptor(
   };
 }
 
+/** Whether the head in a projection makes the folder a root with the role. */
+function isRootWithSystemSlot(
+  projection: EngineOrgMetadataContainer["projection"],
+  organizationId: string,
+  slot: string,
+): boolean {
+  const path = readRecordField(projection, "path");
+  if (!Array.isArray(path) || path.length !== 1) return false;
+  const head: unknown = path[0];
+  const state = isPlainRecord(head) ? readRecordField(head, "state") : null;
+  return (
+    isPlainRecord(state) &&
+    readRecordField(state, "organizationId") === organizationId &&
+    readRecordField(state, "systemSlot") === slot
+  );
+}
+
+/** Reads one folder's projection, or why the server or the engine refused it. */
+async function readCandidate(
+  client: EngineClient,
+  containerId: string,
+): Promise<EngineOrgMetadataContainer["projection"] | Error | null> {
+  try {
+    const projections = await runEngineSyncQueryContainerProjections(
+      client,
+      [containerId],
+      false,
+    );
+    const entry = projections.find((item) => item.containerId === containerId);
+    return entry?.kind === "projection" ? entry.projection : null;
+  } catch (error) {
+    if (error instanceof EngineRemoteWorkflowError) return error;
+    throw error;
+  }
+}
+
+/**
+ * Loads the folder that keeps an organization's group names. On a new device its
+ * role may still be the listing's claim. A claim only picks a folder to read, and
+ * a server can claim the role for several. The choice here proves nothing: the
+ * engine verifies the folder before it seals a name for it, and a name opens
+ * only with the key it was sealed with.
+ */
 export async function loadEngineOrgMetadataContainer(
   client: EngineClient,
   organizationId: string,
@@ -109,28 +153,38 @@ export async function loadEngineOrgMetadataContainer(
     method: "listContainers",
     organizationId,
   });
-  const metaContainer =
+  const containers =
     containersRes.kind === "containers"
-      ? containersRes.containers.find(
-          (c) => c.organizationId === organizationId && c.systemSlot === slot,
+      ? containersRes.containers.filter(
+          (c) => c.organizationId === organizationId,
         )
-      : undefined;
-  if (!metaContainer) {
-    throw new Error("Organization metadata container has not been discovered");
+      : [];
+  // An older version stored roles without checking them, so a stored role is
+  // asked first but proves no more than a claim.
+  const candidates = [
+    ...containers.filter((c) => c.systemSlot === slot),
+    ...containers.filter(
+      (c) => c.systemSlot !== slot && c.claimedSystemSlot === slot,
+    ),
+  ];
+  let isUnavailable = false;
+  let refusal: Error | null = null;
+  for (const candidate of candidates) {
+    const projection = await readCandidate(client, candidate.id);
+    if (projection instanceof Error) {
+      refusal ??= projection;
+    } else if (projection === null) {
+      isUnavailable = true;
+    } else if (isRootWithSystemSlot(projection, organizationId, slot)) {
+      return { projection };
+    }
   }
-  const projections = await runEngineSyncQueryContainerProjections(
-    client,
-    [metaContainer.id],
-    false,
+  if (refusal) throw refusal;
+  throw new Error(
+    isUnavailable
+      ? "Group metadata container is unavailable"
+      : "Organization metadata container has not been discovered",
   );
-  const entry = projections.find(
-    (item) =>
-      item.containerId === metaContainer.id && item.kind === "projection",
-  );
-  if (entry?.kind !== "projection") {
-    throw new Error("Group metadata container is unavailable");
-  }
-  return { projection: entry.projection };
 }
 
 /**

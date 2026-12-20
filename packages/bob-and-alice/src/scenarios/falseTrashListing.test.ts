@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { readText } from "../harness/documentReads";
+import { storeFolderRole } from "../harness/storedFolderRole";
 import { until } from "../harness/until";
 import {
   type Folder,
@@ -9,6 +10,7 @@ import {
   World,
 } from "../harness/world";
 import { moveDocument } from "./createRetryAfterPeerChange.testUtils";
+import { listSlotOn } from "./listedFolder.testUtils";
 import {
   createTrashWorld,
   DOCUMENT_LISTINGS,
@@ -164,7 +166,11 @@ test("a server that lists a folder in Trash cannot have its documents purged", a
   );
 }, 240_000);
 
-test("a server that lists an ordinary folder as the Trash cannot have it emptied", async () => {
+/**
+ * Alice's phone, on which an ordinary folder passes for the Trash: `listed` as
+ * it by the server, or `stored` as it by an older version that believed one.
+ */
+async function phoneWithFalseTrash(source: "listed" | "stored") {
   const setup = await setUpTrash();
   const { alice, home, laptop, trash, world } = setup;
   const document = await world.createDocument(alice, home, "never trashed");
@@ -174,23 +180,39 @@ test("a server that lists an ordinary folder as the Trash cannot have it emptied
     laptopTree.getSnapshot().nodes.find(({ id }) => id === trash.id) ?? {};
   if (!systemSlot) throw new Error("Expected the Trash to have a slot");
   const phone = await world.newDevice(alice);
-  phone.transport.rewriteResponses(
-    ({ path }) => path === FOLDER_LISTINGS,
-    (body) =>
-      JSON.parse(JSON.stringify(body), (_key, value) => {
-        if (value?.id === home.id) return { ...value, systemSlot };
-        return value?.id === trash.id ? { ...value, systemSlot: null } : value;
-      }),
-  );
+  const listedRoles =
+    source === "listed" ? listSlotOn(phone, systemSlot, home.id) : () => 0;
   await phone.holdFolder(home.id);
   await phone.holdFolder(folder.id);
   expect(await readText(phone, world.documentRef(document))).not.toBeNull();
   await phone.idle();
   const tree = await phone.tree();
-  expect(
-    tree.getSnapshot().nodes.find(({ id }) => id === home.id)?.systemSlot,
-  ).toBe(systemSlot);
+  if (source === "stored") {
+    await phone.holdFolder(trash.id);
+    await phone.idle();
+    storeFolderRole(phone, systemSlot, home.id, trash.id);
+    await tree.refreshLocalContainers();
+  }
+  const role = tree.getSnapshot().nodes.find(({ id }) => id === home.id);
+  return {
+    ...setup,
+    document,
+    folder,
+    laptopTree,
+    listedRoles,
+    phone,
+    role: role?.systemSlot ?? null,
+    systemSlot,
+    tree,
+  };
+}
 
+/** "Empty Trash" on the false Trash purges nothing, here or on the server. */
+async function expectNothingEmptied(
+  setup: Awaited<ReturnType<typeof phoneWithFalseTrash>>,
+) {
+  const { document, folder, home, laptop, laptopTree, phone, tree, world } =
+    setup;
   const emptied = await requestsOf(phone, () => tree.emptyTrash(home.id));
   expect(emptied.result).toBe(false);
   expect(
@@ -203,6 +225,19 @@ test("a server that lists an ordinary folder as the Trash cannot have it emptied
   expect(await readText(laptop, world.documentRef(document))).toBe(
     "never trashed",
   );
+}
+
+test("a server that lists an ordinary folder as the Trash does not make it one", async () => {
+  const setup = await phoneWithFalseTrash("listed");
+  expect(setup.listedRoles()).toBeGreaterThan(0);
+  expect(setup.role).toBeNull();
+  await expectNothingEmptied(setup);
+}, 240_000);
+
+test("an ordinary folder that an older version stored as the Trash cannot be emptied", async () => {
+  const setup = await phoneWithFalseTrash("stored");
+  expect(setup.role).toBe(setup.systemSlot);
+  await expectNothingEmptied(setup);
 }, 240_000);
 
 for (const replay of ["raced", "replayed"] as const) {

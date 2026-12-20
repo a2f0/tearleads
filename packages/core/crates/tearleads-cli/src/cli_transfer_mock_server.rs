@@ -139,6 +139,7 @@ fn build_initial_transfer_state(
         created_doc_count: 0,
         logout_calls: 0,
         omit_device_chain: false,
+        misnamed: BTreeMap::new(),
     })
 }
 

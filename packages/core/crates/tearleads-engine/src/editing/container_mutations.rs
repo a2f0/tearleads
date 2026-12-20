@@ -4,6 +4,7 @@
 //! documents, and `local_intents`.
 
 use tearleads_client::ports::{RngPort, StoragePort};
+use tearleads_client::repos::container_roles::is_container_role_claimed;
 use tearleads_client::repos::containers::{
     ContainerRecord, get_container, list_all_containers, upsert_container,
 };
@@ -38,6 +39,7 @@ use super::local_projection_queries::{
 use super::session_types::{
     CONTAINER_METADATA_APP_KIND, can_write_effective_access_level, normalize_icon_id,
 };
+use super::system_container_lookup::find_existing_system_container;
 
 /// Input for [`create_child_container`].
 #[derive(Debug, Clone)]
@@ -182,39 +184,6 @@ fn build_initial_container_meta_rows<R: RngPort + ?Sized>(
         meta_doc_row,
         checkpoint,
         outbox_row,
-    })
-}
-
-fn find_existing_system_container(
-    all: &[ContainerRecord],
-    organization_id: &str,
-    parent_id: &str,
-    slot: &str,
-    derived_id: &str,
-) -> Option<ContainerRecord> {
-    let mut matches: Vec<&ContainerRecord> = all
-        .iter()
-        .filter(|c| {
-            c.organization_id == organization_id
-                && c.parent_id.as_deref() == Some(parent_id)
-                && c.system_slot.as_deref() == Some(slot)
-        })
-        .collect();
-    tearleads_core::canonical::sort_stable_by(&mut matches, |a, b| {
-        b.server_created_at
-            .is_some()
-            .cmp(&a.server_created_at.is_some())
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    matches.first().copied().cloned().or_else(|| {
-        all.iter()
-            .find(|c| {
-                c.id == derived_id
-                    && c.organization_id == organization_id
-                    && c.parent_id.as_deref() == Some(parent_id)
-                    && (c.system_slot.is_none() || c.system_slot.as_deref() == Some(slot))
-            })
-            .cloned()
     })
 }
 
@@ -441,6 +410,11 @@ pub fn ensure_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         slot,
         &derived_id,
     ) else {
+        if is_container_role_claimed(storage, input.organization_id, input.parent_id, slot)? {
+            return Err(EditingError::InvalidInput(
+                "the listed folder for this role is not verified yet".to_owned(),
+            ));
+        }
         let created = create_child_container(
             storage,
             rng,

@@ -8,7 +8,7 @@ use tearleads_client::backup::table::{
     merge_security_anchor_indexes,
 };
 use tearleads_client::ports::{SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
-use tearleads_client::schema::{migrate_local_schema, run_local_repairs};
+use tearleads_client::schema::{ensure_all_client_tables, run_local_repairs};
 
 use super::EngineBackupError;
 pub use super::anchors_reconcile::{merge_all_security_anchors, preflight_security_anchors};
@@ -455,9 +455,10 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
         for idx in &merged_indexes {
             let _ = exec_plain(storage, &idx.sql)?;
         }
-        let _ = migrate_local_schema(storage, i64::try_from(now_ms).unwrap_or(i64::MAX))?;
         // The restored rows are not the ones this device has corrected.
         let _ = exec_plain(storage, "DROP TABLE IF EXISTS \"local_repairs\"")?;
+        // The backup can be older than a table, and the engine keeps running.
+        ensure_all_client_tables(storage, i64::try_from(now_ms).unwrap_or(i64::MAX))?;
         reconcile_restored_backup_documents(storage, peer_salt, now_iso)?;
         rebuild_all_fts5_tables(storage)
     })();
