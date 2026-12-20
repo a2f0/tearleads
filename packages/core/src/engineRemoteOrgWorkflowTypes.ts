@@ -63,6 +63,19 @@ export interface EngineRemotePolicyHistorySignerInput {
   readonly signingKeyFingerprint?: string;
 }
 
+interface EngineRemoteProvisionOrganizationBase {
+  readonly operation: "provisionOrganization";
+  readonly userId: string;
+  readonly organizationProfileName?: string;
+  readonly rosterProfileNickname?: string;
+  readonly systemContainers?: ReadonlyArray<{
+    readonly slotNamespace: string;
+    readonly name: string;
+    readonly icon?: string;
+  }>;
+  readonly nowIso?: string;
+}
+
 export type EngineRemoteOrgWorkflowInput = {
   readonly claimToken?: string;
 } & (
@@ -102,24 +115,31 @@ export type EngineRemoteOrgWorkflowInput = {
   | {
       readonly operation: "createOrganization";
       readonly finalizeReplacement: true;
+      readonly nativeSubscriptionRestore?: false;
       readonly userId: string;
       readonly replacesOrganizationId: string;
       readonly replacementSignerPublicKeyBase64?: string;
       readonly nowIso?: string;
     }
   | {
-      readonly operation: "provisionOrganization";
+      /** Forgets the kept attempt of a store restore. Sends nothing. */
+      readonly operation: "createOrganization";
+      readonly finalizeReplacement: true;
+      readonly nativeSubscriptionRestore: true;
+      readonly replacesOrganizationId?: never;
       readonly userId: string;
-      readonly organizationProfileName?: string;
-      readonly rosterProfileNickname?: string;
-      readonly replacesOrganizationId?: string;
-      readonly systemContainers?: ReadonlyArray<{
-        readonly slotNamespace: string;
-        readonly name: string;
-        readonly icon?: string;
-      }>;
+      readonly organizationId: string;
       readonly nowIso?: string;
     }
+  | (EngineRemoteProvisionOrganizationBase & {
+      readonly replacesOrganizationId?: string;
+      readonly nativeSubscriptionRestore?: false;
+    })
+  | (EngineRemoteProvisionOrganizationBase & {
+      readonly replacesOrganizationId?: never;
+      /** Keeps the attempt, so that a later try continues with the same organization. */
+      readonly nativeSubscriptionRestore: true;
+    })
   | {
       readonly operation: "leaveOrganization";
       readonly organizationId: string;
