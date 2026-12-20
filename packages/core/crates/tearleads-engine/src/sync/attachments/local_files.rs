@@ -92,8 +92,9 @@ pub(crate) struct HeldSlots {
     /// in `by_slot_id`, so they are downloaded like an empty slot.
     pub(crate) lost: StringMap<String>,
     /// Storage key of each slot whose row is marked as removed. If the document
-    /// names the slot again, it is downloaded like an empty one.
-    removed: StringMap<String>,
+    /// names the slot again, it is downloaded, but unlike an empty slot it takes
+    /// only the file that the document names.
+    pub(crate) removed: StringMap<String>,
 }
 
 impl HeldSlots {
