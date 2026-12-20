@@ -37,9 +37,11 @@ can only do and observe what a deployed client could.
   HTTP proxy in front of the real API. A scenario can hold a selected request
   before submission or its response after commit, then release or drop it.
   Gates make races reproducible and recorded HTTP statuses prove which
-  transaction lost the race. A scenario can also rewrite matching JSON
-  responses or return synthetic responses with `overrideResponses` (such as a
-  bare `404` or `503`) to play a dishonest or failing server at the network
+  transaction lost the race. Pass the operation that should reach a gate as
+  `gate.wait({ during: operation })`: if it ends first, the scenario fails at
+  once and lists what every device sent. A scenario can also rewrite matching
+  JSON responses or return synthetic responses with `overrideResponses` (such as
+  a bare `404` or `503`) to play a dishonest or failing server at the network
   boundary while the API itself stays honest. It can rewrite matching JSON
   requests too, to play a client that asks for something the SDK asks for only
   in a state a scenario cannot reach, such as the one-update pages of a device

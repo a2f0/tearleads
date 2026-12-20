@@ -84,15 +84,17 @@ export class NetworkGate {
       failure = error instanceof Error ? error.message : String(error);
     }
     if (this.exchange) return this.exchange;
+    const end = progress?.();
     throw new Error(
       [
         failure,
-        ...(progress ? [describeProgress(progress())] : []),
+        ...(end ? [describeProgress(end)] : []),
         "Requests since the gate was set:",
         ...[...openTransports].flatMap((transport) =>
           transport.requestsSince(this.setAt),
         ),
       ].join("\n"),
+      end?.status === "failed" ? { cause: end.error } : undefined,
     );
   }
 
@@ -127,6 +129,8 @@ export class DeviceTransport {
   private readonly sent: {
     readonly at: number;
     readonly exchange: Exchange;
+    /** Whether the client still waits for the answer. */
+    open: boolean;
   }[] = [];
   private readonly pending: NetworkGate[] = [];
   private readonly gates: NetworkGate[] = [];
@@ -137,7 +141,7 @@ export class DeviceTransport {
 
   constructor(
     private readonly upstream: string,
-    private readonly label = `device ${openTransports.size + 1}`,
+    private readonly label = "device",
   ) {
     this.server = Bun.serve({
       hostname: "127.0.0.1",
@@ -155,17 +159,19 @@ export class DeviceTransport {
    */
   requestsSince(start: number): string[] {
     return this.sent
-      .filter(({ at, exchange }) => at >= start || !exchange.status)
-      .map(({ at, exchange: { errorCode, method, path, status } }) =>
-        [
+      .filter(({ at, open }) => at >= start || open)
+      .map(({ at, exchange: { errorCode, method, path, status }, open }) => {
+        const answer = status ? [status] : open ? [] : ["failed"];
+        return [
           `  ${this.label}`,
           `${Math.round(at - start)} ms`,
           method,
           path,
-          status ?? "unanswered",
+          ...answer,
           ...(errorCode ? [errorCode] : []),
-        ].join(" "),
-      );
+          ...(open ? ["unanswered"] : []),
+        ].join(" ");
+      });
   }
 
   get origin(): string {
@@ -268,7 +274,19 @@ export class DeviceTransport {
   private async forward(request: Request): Promise<Response> {
     const exchange = await observeRequest(request);
     this.history.push(exchange);
-    this.sent.push({ at: performance.now(), exchange });
+    const entry = { at: performance.now(), exchange, open: true };
+    this.sent.push(entry);
+    try {
+      return await this.answer(exchange, request);
+    } finally {
+      entry.open = false;
+    }
+  }
+
+  private async answer(
+    exchange: Exchange,
+    request: Request,
+  ): Promise<Response> {
     const index = this.pending.findIndex((gate) => gate.matches(exchange));
     const gate = index < 0 ? undefined : this.pending.splice(index, 1)[0];
     // A deliberate hold may outlast Bun's normal socket idle timeout.

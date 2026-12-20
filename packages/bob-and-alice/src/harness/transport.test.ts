@@ -261,9 +261,28 @@ describe("NetworkGate.wait", () => {
     );
   });
 
+  test("keeps the error of the operation as the cause", async () => {
+    const gate = transport.hold("before-request", () => true);
+    const cause = new Error("no access");
+    const failure = await gate
+      .wait({ during: Promise.reject(cause) })
+      .then(String, (error: Error) => error.cause);
+    expect(failure).toBe(cause);
+  });
+
+  async function dropped(path: string) {
+    const gate = transport.hold("before-request", () => true);
+    const sent = fetch(`${transport.origin}${path}`);
+    await gate.wait();
+    gate.drop();
+    await sent;
+  }
+
   test("lists what every device sent since, without headers or bodies", async () => {
     await fetch(`${transport.origin}/before-the-gate`);
+    await dropped("/dropped-before-the-gate");
     const gate = transport.hold("before-request", () => false);
+    await dropped("/dropped");
     await fetch(`${transport.origin}/documents`, {
       method: "POST",
       headers: {
@@ -284,6 +303,7 @@ describe("NetworkGate.wait", () => {
       "Timed out waiting for network gate before-request",
       "The awaited operation is still pending.",
       "Requests since the gate was set:",
+      "  alice N ms GET /dropped failed",
       "  alice N ms POST /documents 200",
       "  bob N ms GET /refused 409 stale",
       "  bob N ms GET /folders unanswered",
