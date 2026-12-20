@@ -10,15 +10,13 @@ use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 
 use super::SyncError;
-use super::executor_peer_collect::{
-    collect_missing_projection_device_chain_users, collect_missing_projection_signer_users,
-};
-use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
+use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principals::{StagedGroupPolicyWarmup, commit_warmed_group_policies};
 use super::executor_trust::{
     cache_verified_container_projection, cache_verified_document_projection,
     used_citations_non_empty,
 };
+use super::held_people::HeldPeople;
 use super::projections::evict_cited_or_clear;
 use super::projections_citations::UsedHeldCitations;
 use super::step_http::{
@@ -28,13 +26,11 @@ use super::step_http::{
 use super::step_policy_warmup::GroupPolicyWarmupStep;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::step_projection_checkpoints::{
-    accept_extra_projections, enforce_and_advance_projection_checkpoints,
-    record_projection_incident,
-};
+use super::step_projection_checkpoints::record_projection_incident;
 use super::step_projection_codec::{
     build_projection_query_body, decode_projection_query_result, verify_and_filter_staged_batch,
 };
+use super::step_projection_signers::{accept_and_store_signers, read_missing_signers};
 use super::verified_read::RollbackCheck;
 
 /// Target of [`FetchVerifiedProjectionStep`].
@@ -240,7 +236,8 @@ impl FetchVerifiedProjectionStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     Ok(SyncStepProgress::Done(())) => {
-                        self.enter_policy_warmup(deps, projection, extras, used_citations);
+                        let held = warmup.take_held();
+                        self.enter_policy_warmup(deps, projection, extras, used_citations, held);
                     }
                 },
                 ProjectionStepPhase::WarmGroupPolicies {
@@ -259,7 +256,8 @@ impl FetchVerifiedProjectionStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     Ok(SyncStepProgress::Done(staged)) => {
-                        match self.verify_and_commit(deps, &projection, extras, staged) {
+                        let held = std::mem::take(&mut sub.held);
+                        match self.verify_and_commit(deps, &projection, extras, staged, held) {
                             Ok(()) => return Ok(SyncStepProgress::Done(projection)),
                             Err(err)
                                 if self.attempt == 0
@@ -331,43 +329,10 @@ impl FetchVerifiedProjectionStep {
         let resp = decode_step_json_response(raw)?;
         match decode_projection_query_result(&self.target, &resp, deps.held_citations) {
             Ok((projection, extras, used_citations)) => {
-                let mut missing = collect_missing_projection_signer_users(
-                    &projection,
-                    deps.exec.signer_public_keys(),
-                );
-                for (_, extra_proj) in &extras {
-                    missing.extend(collect_missing_projection_signer_users(
-                        extra_proj,
-                        deps.exec.signer_public_keys(),
-                    ));
-                }
-                if !missing.is_empty() {
-                    warm_pinned_root_signers_from_storage(deps, &missing)?;
-                    missing = collect_missing_projection_signer_users(
-                        &projection,
-                        deps.exec.signer_public_keys(),
-                    );
-                    for (_, extra_proj) in &extras {
-                        missing.extend(collect_missing_projection_signer_users(
-                            extra_proj,
-                            deps.exec.signer_public_keys(),
-                        ));
-                    }
-                }
-                let mut device_users = collect_missing_projection_device_chain_users(
-                    &projection,
-                    deps.exec.signer_public_keys(),
-                );
-                for (_, extra_proj) in &extras {
-                    device_users.extend(collect_missing_projection_device_chain_users(
-                        extra_proj,
-                        deps.exec.signer_public_keys(),
-                    ));
-                }
-                let warmup = PeerChainWarmupStep::new(missing, warmed_users)
-                    .with_device_chain_filter(device_users);
+                let mut warmup = read_missing_signers(deps, &projection, &extras, warmed_users)?;
                 if warmup.is_empty() {
-                    self.enter_policy_warmup(deps, projection, extras, used_citations);
+                    let held = warmup.take_held();
+                    self.enter_policy_warmup(deps, projection, extras, used_citations, held);
                 } else {
                     self.phase = ProjectionStepPhase::WarmProjectionPeers {
                         projection,
@@ -424,13 +389,15 @@ impl FetchVerifiedProjectionStep {
         projection: Value,
         extras: Vec<(String, Value)>,
         used_citations: UsedHeldCitations,
+        held: HeldPeople,
     ) {
         let mut all_refs = Vec::with_capacity(1 + extras.len());
         all_refs.push(&projection);
         for (_, p) in &extras {
             all_refs.push(p);
         }
-        let sub = Box::new(GroupPolicyWarmupStep::for_projections(deps, &all_refs));
+        let mut sub = Box::new(GroupPolicyWarmupStep::for_projections(deps, &all_refs));
+        sub.held = held;
         self.phase = ProjectionStepPhase::WarmGroupPolicies {
             projection,
             extras,
@@ -446,27 +413,22 @@ impl FetchVerifiedProjectionStep {
         projection: &Value,
         extras: Vec<(String, Value)>,
         mut staged: StagedGroupPolicyWarmup,
+        held: HeldPeople,
     ) -> Result<(), SyncError> {
-        let (_, signers, _, groups, caller_keys) = deps.exec.split_trust_mut();
+        let (_, known, _, groups, caller_keys) = deps.exec.split_trust_mut();
         let verified_extras = verify_and_filter_staged_batch(
             deps.storage,
             &self.target,
             projection,
             extras,
             &mut staged,
-            signers,
+            &held.signers(known),
             groups,
         )?;
         commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, deps.env.now_iso)?;
         deps.exec.note_trust_commit();
-        enforce_and_advance_projection_checkpoints(
-            deps.storage,
-            &self.target,
-            projection,
-            deps.env.now_iso,
-        )?;
         let verified_extras =
-            accept_extra_projections(deps.storage, verified_extras, deps.env.now_iso)?;
+            accept_and_store_signers(deps, &self.target, projection, verified_extras, held)?;
         match &self.target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
                 cache_verified_document_projection(deps.held_citations, projection);

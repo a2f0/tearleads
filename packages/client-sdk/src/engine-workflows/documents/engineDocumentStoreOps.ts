@@ -17,6 +17,10 @@ import type {
 } from "../../stores/documents/types";
 import { isEngineDocumentSyncSettled } from "../engineSyncStatus";
 import { runEngineRemoteContainerMutation } from "../org/engineContainerRemoteWorkflow";
+import {
+  requestEngineAttachmentSync,
+  runEngineCheckHeldAttachments,
+} from "./engineDocumentHeldFiles";
 import { loadEngineDocumentSummary } from "./engineDocumentQueries";
 import {
   buildEngineRestorePayload,
@@ -37,6 +41,7 @@ export interface EngineDocumentOpsContext {
   readonly failTypedFields: (edit: number) => void;
   readonly getContainerId: () => string | null;
   readonly getDocumentId: () => string | null;
+  readonly getRecordedStorageKey: (slotId: string) => string | undefined;
   readonly getSnapshot: () => DocumentSnapshot;
   readonly getStorageKeysBySlot: () => Readonly<Record<string, string>>;
   readonly getStatusBySlot: () => Readonly<
@@ -44,6 +49,7 @@ export interface EngineDocumentOpsContext {
   >;
   readonly getUserId: () => string | null;
   readonly isDeferredBirth: () => boolean;
+  readonly isOnline: () => boolean;
   readonly localId: string;
   readonly openForWriting: EngineDocumentWriter["openForWriting"];
   readonly refreshOpenSnapshot: () => Promise<void>;
@@ -98,6 +104,8 @@ async function attachmentFileIsStored(
   );
 }
 
+const FILES_NOT_TAKEN = "The document did not take the attached files.";
+
 /** Stores lost files again. False: none was lost, or one cannot be kept. */
 async function storeLostFiles(
   client: EngineClient,
@@ -129,6 +137,7 @@ async function storeFilesAndApplyEdit(
   files: ReadonlyArray<PreparedAttachment>,
   edit: Parameters<EngineDocumentOpsContext["applyEdit"]>[0],
 ): Promise<void> {
+  const slotIds = new Set(files.map((file) => file.attachment.slotId));
   const options = {
     onBeforeApplySnapshot: () =>
       ctx.setAttachmentMeta(
@@ -138,7 +147,11 @@ async function storeFilesAndApplyEdit(
             files.map((file) => [file.attachment.slotId, file.storageKey]),
           ),
         },
-        ctx.getStatusBySlot(),
+        Object.fromEntries(
+          Object.entries(ctx.getStatusBySlot()).filter(
+            ([slotId]) => !slotIds.has(slotId),
+          ),
+        ),
       ),
   };
   for (const file of files) await writeAttachmentFile(ctx.client, file);
@@ -150,18 +163,19 @@ async function storeFilesAndApplyEdit(
     if (!restored) throw error;
     taken = await ctx.applyEdit(edit, options);
   }
-  if (!taken) throw new Error("The document did not take the attached files.");
+  if (!taken) throw new Error(FILES_NOT_TAKEN);
 }
 
 export async function runEngineAttachFiles(
   ctx: EngineDocumentOpsContext,
   files: ReadonlyArray<DocumentAttachmentUpload>,
 ): Promise<void> {
-  if (!(await ctx.openForWriting(() => true))) return;
+  const canWrite = await ctx.openForWriting(() => true);
   if (files.length === 0) {
-    await ctx.settleDeferredInitialUpdate();
+    if (canWrite) await ctx.settleDeferredInitialUpdate();
     return;
   }
+  if (!canWrite) throw new Error(FILES_NOT_TAKEN);
   const prepared = await Promise.all(
     files.map((file) =>
       prepareAttachmentUploadPayload(file, crypto.randomUUID()),
@@ -179,7 +193,9 @@ export async function runEngineReplaceAttachment(
   slotId: string,
   file: DocumentAttachmentUpload,
 ): Promise<void> {
-  if (!(await ctx.openForWriting(() => true))) return;
+  if (!(await ctx.openForWriting(() => true))) {
+    throw new Error(FILES_NOT_TAKEN);
+  }
   const prepared = await prepareAttachmentUploadPayload(file, slotId);
   await storeFilesAndApplyEdit(ctx, [prepared], {
     attachment: prepared.attachment,
@@ -323,31 +339,6 @@ export async function runEngineRelinkDocument(
   }
 }
 
-export async function runEngineCheckHeldAttachments(
-  ctx: EngineDocumentOpsContext,
-): Promise<void> {
-  const attachments = ctx.getSnapshot().attachments;
-  if (attachments.length === 0) return;
-  let changed = false;
-  const nextKeys = { ...ctx.getStorageKeysBySlot() };
-  const nextStatuses = { ...ctx.getStatusBySlot() };
-  for (const att of attachments) {
-    const probe = await probeEngineAttachmentBlobKey(
-      ctx.client,
-      att.contentSha256,
-      nextKeys[att.slotId],
-    );
-    if (probe.status === "found" && nextKeys[att.slotId] !== probe.storageKey) {
-      nextKeys[att.slotId] = probe.storageKey;
-      delete nextStatuses[att.slotId];
-      changed = true;
-    }
-  }
-  if (changed) {
-    ctx.setAttachmentMeta(nextKeys, nextStatuses);
-  }
-}
-
 export async function requestEngineDocumentSync(
   ctx: EngineDocumentOpsContext,
   includeAttachments: boolean,
@@ -368,13 +359,7 @@ export async function requestEngineDocumentSync(
         () => false,
       );
     if (includeAttachments) {
-      await ctx.client
-        .dispatch({
-          documentId: targetDocId,
-          localId: ctx.localId,
-          method: "syncRequestAttachmentSync",
-        })
-        .catch(() => undefined);
+      await requestEngineAttachmentSync(ctx, targetDocId);
     }
     return docOk;
   }
