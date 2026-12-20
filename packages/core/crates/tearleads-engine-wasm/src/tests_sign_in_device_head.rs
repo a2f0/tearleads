@@ -26,6 +26,7 @@ fn start_sign_in(install: &mut Install) -> Value {
         "remoteAuthWorkflow",
         &json!({
             "operation": "login",
+            "claimToken": "a-token-for-this-sign-in",
             "userId": TEST_USER_ID,
             "useEnrolledDeviceKey": true,
         }),
@@ -71,6 +72,29 @@ fn sign_in(
 ) -> (Vec<String>, Value) {
     let started = start_sign_in(install);
     finish(install, server, started, down)
+}
+
+/// A sign-in whose answer names `named`, at a server that lists the truth.
+fn sign_in_naming(
+    install: &mut Install,
+    server: &mut MockAuthServer,
+    named: Option<Value>,
+) -> (Vec<String>, Value) {
+    let listed = std::mem::replace(&mut server.head, named);
+    let mut status = start_sign_in(install);
+    while let Some(request) = pending(&status)
+        && !request.url.contains("/auth/device-states/")
+    {
+        status = answer_request(
+            &install.host,
+            &mut install.state,
+            server,
+            &status,
+            request.id,
+        );
+    }
+    server.head = listed;
+    finish(install, server, status, None)
 }
 
 /// The newest version of the device list that `install` has verified.
@@ -154,40 +178,43 @@ fn a_failed_read_does_not_undo_the_sign_in_and_the_next_one_looks_again() {
 fn a_newer_state_that_is_only_claimed_costs_one_read() {
     let (mut server, _keys, mut laptop, _tablet) = removed_elsewhere();
     let before = laptop.row();
-    let listed = server.head.clone();
-    server.head = Some(json!({
+    let claimed = json!({
         "userId": TEST_USER_ID, "version": before.chain_version + 1, "stateHash": "a".repeat(64),
-    }));
-    let mut status = start_sign_in(&mut laptop);
-    let mut request = pending(&status).expect("a request");
-    while !request.url.contains("/auth/device-states/") {
-        status = answer_request(
-            &laptop.host,
-            &mut laptop.state,
-            &mut server,
-            &status,
-            request.id,
-        );
-        request = pending(&status).expect("a read of the devices");
-    }
-    server.head = listed;
-    let (paths, result) = finish(&mut laptop, &mut server, status, None);
+    });
+    let (paths, result) = sign_in_naming(&mut laptop, &mut server, Some(claimed));
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(device_reads(&paths).len(), 1, "{paths:?}");
     assert_eq!(laptop.row(), before);
 }
 
 #[test]
-fn an_older_state_is_not_read() {
-    let (mut server, _keys, mut laptop, _tablet) = removed_elsewhere();
-    let before = laptop.row();
-    server.head = Some(json!({
+fn an_older_state_or_none_is_not_read() {
+    let older = json!({
         "userId": TEST_USER_ID, "version": 1, "stateHash": "a".repeat(64),
-    }));
-    let (paths, result) = sign_in(&mut laptop, &mut server, None);
+    });
+    for named in [Some(older), None] {
+        let (mut server, _keys, mut laptop, _tablet) = removed_elsewhere();
+        let before = laptop.row();
+        let (paths, result) = sign_in_naming(&mut laptop, &mut server, named);
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(device_reads(&paths), [] as [&str; 0]);
+        assert_eq!(laptop.row(), before);
+    }
+}
+
+#[test]
+fn a_list_verified_without_its_keys_is_followed_up_whatever_the_server_names() {
+    let (mut server, _keys, _laptop, mut tablet) = removed_elsewhere();
+    let row = tablet.row();
+    let stored = json!({
+        "userId": TEST_USER_ID, "version": row.chain_version, "stateHash": row.chain_state_hash,
+    });
+    let _ = sign_in(&mut tablet, &mut server, Some("/auth/device-state/keys"));
+    assert_eq!(tablet.held_key_epochs(), 1);
+
+    let (_, result) = sign_in_naming(&mut tablet, &mut server, Some(stored));
     assert_eq!(result["ok"], true, "{result}");
-    assert_eq!(device_reads(&paths), [] as [&str; 0]);
-    assert_eq!(laptop.row(), before);
+    assert_eq!(tablet.held_key_epochs(), 2);
 }
 
 #[test]
@@ -237,6 +264,12 @@ fn an_install_that_the_list_shows_as_removed_drops_its_keys() {
 fn a_session_that_the_engine_renews_by_itself_brings_the_key_too() {
     let (mut server, _keys, _laptop, mut tablet) = removed_elsewhere();
     go_live(&tablet.host, &mut tablet.state);
+    let _ = call_ok(
+        &tablet.host,
+        &mut tablet.state,
+        "syncRequestCrawl",
+        &json!({}),
+    );
     let mut status = call_ok(&tablet.host, &mut tablet.state, "syncStep", &json!({}));
     let first = pending(&status).expect("a request");
     let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });

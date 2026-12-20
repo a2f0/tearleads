@@ -128,6 +128,17 @@ describe("bindEngineKeyRotation", () => {
     expect(engine.rotations()).toEqual([PERSONAL]);
   });
 
+  test("a key that a renewed session brings is found without a reconnect", async () => {
+    const { engine } = follow();
+    engine.emit(CONNECTED);
+    await settle();
+    expect(engine.rotations()).toEqual([]);
+    engine.emit({ ...CONNECTED, sessionStanding: "renewing" });
+    engine.local.keyEpochCount = 2;
+    engine.emit({ ...CONNECTED, sessionStanding: "usable" });
+    await until(() => engine.rotations().length === 1);
+  });
+
   test("a refused rotation is reported and tried again", async () => {
     const { engine, tearleads } = follow();
     const errors: unknown[] = [];

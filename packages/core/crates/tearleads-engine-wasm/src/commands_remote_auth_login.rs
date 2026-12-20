@@ -218,16 +218,14 @@ fn follow_device_head<H: EngineHostCallbacks>(
     ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
     authed: &AuthenticatedSession,
 ) {
-    let (Some(version), Some(state_hash)) = (
-        authed.user_device_head_version,
-        authed.user_device_head_state_hash.as_deref(),
-    ) else {
-        return;
-    };
-    let named = NamedDeviceHead {
-        version,
-        state_hash,
-    };
+    let head_hash = authed.user_device_head_state_hash.as_deref();
+    let named = authed
+        .user_device_head_version
+        .zip(head_hash)
+        .map(|(version, state_hash)| NamedDeviceHead {
+            version,
+            state_hash,
+        });
     let user_id = &authed.session.user_id;
     let followed = follow_named_device_head(
         ctx.storage,

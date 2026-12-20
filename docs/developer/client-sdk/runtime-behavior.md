@@ -84,8 +84,8 @@ least 30 seconds apart. A failed one stays due; its retries start at 30 seconds
 and grow to 30 minutes. What a check costs is in the
 [request budgets](../../sync/request-budgets.md#checks-for-stale-keys).
 
-Nothing does this for shared organizations yet, for the reasons in the same
-audit.
+Nothing does this for shared organizations yet, for the reasons in the
+[sign-in audit](../audits/sign-in-workflows.md#1-removed-devices-keep-their-access).
 
 ## Request scope
 
