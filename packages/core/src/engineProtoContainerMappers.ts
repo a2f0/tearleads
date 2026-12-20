@@ -82,6 +82,9 @@ export function mapContainerSummary(
   entry: ContainerSummary,
 ): EngineWasmContainerSummary {
   return {
+    ...(entry.claimedSystemSlot !== undefined
+      ? { claimedSystemSlot: entry.claimedSystemSlot }
+      : {}),
     displayName: entry.displayName ?? null,
     effectiveAccessLevel: entry.effectiveAccessLevel,
     icon: entry.icon ?? null,

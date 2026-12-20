@@ -7,8 +7,9 @@
 use serde_json::json;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, get_document, get_document_projection, list_document_container_links,
-    list_document_create_targets, record_document_create_target, set_document_sync_failure,
+    ContactProjectionRecord, DocumentSyncFailure, get_contact_projection, get_document,
+    get_document_projection, list_document_container_links, list_document_create_targets,
+    record_document_create_target, set_document_sync_failure, upsert_contact_projection,
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
@@ -27,6 +28,7 @@ use crate::sync::document_pull::{
     ApplyPulledPageInput, WriterKeyMap, judge_and_apply_pulled_document_page,
 };
 use crate::sync::document_sync_types::{DocumentSyncPullPageWire, DocumentSyncResponseWire};
+use crate::sync::executor_doc_adopt_cleanup::free_note_from_document;
 use crate::sync::executor_doc_adopt_move::folder_shown_after_read;
 use crate::sync::executor_doc_adopt_tests::{
     NOW, apply_single_listed_doc, apply_single_listed_doc_into_outcome,
@@ -36,6 +38,32 @@ use crate::sync::executor_doc_adopt_tests::{
 use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use crate::test_support::{TestRng, seed_container};
+
+#[test]
+fn a_freed_contact_does_not_name_somebody_elses_document() {
+    let mut conn = setup_adopted_move("local-contact", "doc-theirs", "intent-contact");
+    let contact = ContactProjectionRecord {
+        local_id: "local-contact".to_owned(),
+        document_id: Some("doc-theirs".to_owned()),
+        container_id: Some("archive".to_owned()),
+        first_name: "Ada".to_owned(),
+        last_name: String::new(),
+        nickname: String::new(),
+        birthday: String::new(),
+        user_id: None,
+        encapsulation_public_key: None,
+        is_self: false,
+        updated_at: NOW.to_owned(),
+    };
+    upsert_contact_projection(&mut conn, &contact).unwrap();
+    free_note_from_document(&mut conn, "documents", "local-contact", "doc-theirs", NOW).unwrap();
+    let freed = ContactProjectionRecord {
+        document_id: None,
+        ..contact
+    };
+    let kept = get_contact_projection(&mut conn, "local-contact").unwrap();
+    assert_eq!(kept, Some(freed), "the rest of the contact stays");
+}
 
 #[test]
 fn pending_placement_preserves_lane_watermark_and_converges_after_denial() {
@@ -377,6 +405,7 @@ fn superseded_discovery_shell_is_not_resurrected_by_pull_or_placeholder() {
             is_first_page: true,
             sent_processed_cursor: None,
             rebuild_budget_bytes: None,
+            new_row_salt: None,
             projection_metadata: Some(&mat),
             now_iso: NOW,
         },

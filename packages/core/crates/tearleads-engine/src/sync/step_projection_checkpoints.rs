@@ -14,6 +14,7 @@ use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
+use super::containers::container_roles::confirm_signed_container;
 use super::document_stale_heal_support::req_field;
 use super::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::root_founders::{Founders, refused_root};
@@ -192,6 +193,7 @@ fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
             },
             links,
         )?;
+        confirm_signed_container(storage, state)?;
     }
     Ok(())
 }

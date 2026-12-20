@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { afterEach, expect } from "bun:test";
 import type { Device } from "../harness/device";
 import { readText } from "../harness/documentReads";
 import { until } from "../harness/until";
@@ -7,11 +7,11 @@ import {
   heldSummary,
   type SharedDocument,
   type User,
-  type World,
+  World,
 } from "../harness/world";
 import { createTrash } from "./createRetryAfterPeerChange.testUtils";
 
-export const DOCUMENT_LISTINGS = "/containers/documents/query";
+const DOCUMENT_LISTINGS = "/containers/documents/query";
 export const FOLDER_LISTINGS = "/containers/parent-lanes/query";
 const DOCUMENT_HEADS = "/documents/writer-projections/query";
 
@@ -31,6 +31,19 @@ export async function createTrashWorld(world: World): Promise<TrashWorld> {
   const home = await world.createFolder(alice, world.root(alice), "Home");
   const trash = await createTrash(world, alice, laptop);
   return { alice, home, laptop, trash, world };
+}
+
+/** Sets up a world per test of a file and disposes of it, even if the setup fails. */
+export function trashWorlds(): () => Promise<TrashWorld> {
+  let world: World | null = null;
+  afterEach(() => {
+    world?.dispose();
+    world = null;
+  });
+  return async () => {
+    world = await World.create();
+    return createTrashWorld(world);
+  };
 }
 
 /** A folder that Bob administers through a group, and his first device. */
@@ -59,6 +72,64 @@ export async function openPhone(
   }
   await phone.idle();
   return phone;
+}
+
+interface DocumentListings {
+  readonly results: {
+    readonly laneId: string;
+    readonly page?: {
+      items: { readonly id: string; readonly updatedAt: string }[];
+      nextWatermark: unknown;
+    };
+  }[];
+}
+
+function isDocumentListings(body: unknown): body is DocumentListings {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    "results" in body &&
+    Array.isArray(body.results)
+  );
+}
+
+/** Lists `document` to `device` in the folder `to` instead of `from`. */
+export function listDocumentIn(
+  device: Device,
+  { documentId }: SharedDocument,
+  from: Folder,
+  to: Folder,
+) {
+  listMatchingDocumentIn(device, (id) => id === documentId, from, to);
+}
+
+/** The same for the first document that matches, so also for one not made yet. */
+export function listMatchingDocumentIn(
+  device: Device,
+  matches: (documentId: string) => boolean,
+  from: Folder,
+  to: Folder,
+) {
+  let listed: { id: string; updatedAt: string } | undefined;
+  device.transport.rewriteResponses(
+    ({ path }) => path === DOCUMENT_LISTINGS,
+    (body) => {
+      if (!isDocumentListings(body)) throw device.failure("got no listings");
+      const { results } = body;
+      for (const { laneId, page } of results) {
+        if (!page || laneId !== `docs:${from.id}`) continue;
+        const item = page.items.find(({ id }) => matches(id));
+        if (item) listed = { ...item, ...{ linkedContainerIds: [to.id] } };
+        page.items = [];
+      }
+      for (const { laneId, page } of results) {
+        if (!page || !listed || laneId !== `docs:${to.id}`) continue;
+        page.items = [listed];
+        page.nextWatermark = { id: "x", updatedAt: listed.updatedAt };
+      }
+      return body;
+    },
+  );
 }
 
 /** Keeps `device` from learning of any move until the returned call. */

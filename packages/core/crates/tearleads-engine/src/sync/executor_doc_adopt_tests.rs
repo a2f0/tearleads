@@ -9,11 +9,13 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
     get_document, get_document_projection, list_document_container_links,
-    record_document_create_target,
+    list_document_create_targets, record_document_create_target,
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
-use tearleads_client::repos::watermarks::ContainerSyncLane;
+use tearleads_client::repos::watermarks::{
+    ContainerSyncLane, get_container_sync_watermark, list_owed_document_lane_containers,
+};
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -198,17 +200,16 @@ pub(super) fn setup_unsent_moved_doc(
 }
 
 #[test]
-fn discovery_adoption_queues_move_and_protects_local_placement_from_stale_lane() {
-    let local_id = "local-moved-before-discovery";
-    let (mut conn, server_id) = setup_unsent_moved_doc(local_id, &["drafts"]);
-
+fn verified_adoption_queues_move_and_protects_local_placement_from_stale_lane() {
+    let (local_id, server_id) = ("local-moved-before-retry", "doc-moved-before-retry");
     // A peer linked the committed document into Archive while it still sat in Drafts.
-    apply_single_listed_doc(&mut conn, "archive", &server_id, &["drafts", "archive"]);
+    let links = ["drafts", "archive"];
+    let mut conn = setup_adopted_move_with_links(local_id, server_id, "intent-kept", &links);
     assert_eq!(
-        list_document_container_links(&mut conn, &server_id).unwrap(),
+        list_document_container_links(&mut conn, server_id).unwrap(),
         vec!["archive".to_owned()]
     );
-    let intent = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, &server_id)
+    let intent = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, server_id)
         .unwrap()
         .unwrap();
     assert_eq!(intent.target_container_id, "archive");
@@ -224,9 +225,9 @@ fn discovery_adoption_queues_move_and_protects_local_placement_from_stale_lane()
 
     // A stale Drafts listing arriving before the placement move replays must not
     // overwrite either document_container_projection or document_projection.container_id.
-    apply_single_listed_doc(&mut conn, "drafts", &server_id, &["drafts"]);
+    apply_single_listed_doc(&mut conn, "drafts", server_id, &["drafts"]);
     assert_eq!(
-        list_document_container_links(&mut conn, &server_id).unwrap(),
+        list_document_container_links(&mut conn, server_id).unwrap(),
         vec!["archive".to_owned()]
     );
     let proj = get_document_projection(&mut conn, local_id)
@@ -454,34 +455,44 @@ fn resolve_local_move_target_detects_inflight_prior_and_return_to_birth() {
 }
 
 #[test]
-fn prior_target_discovery_adopts_moved_unsent_doc_without_shell_row() {
-    let local_id = "local-moved-before-drafts-listing";
-    let (mut conn, server_id) = setup_unsent_moved_doc(local_id, &["drafts"]);
+fn a_listing_leaves_a_pending_create_to_its_retry_and_stays_owed() {
+    // The listing is unsigned: whichever folder it names, it binds no server id, and it
+    // makes no second copy of the note (a row with local_id == server_id) either.
+    for (targets, listed) in [
+        (&[][..], "archive"),
+        (&["archive"][..], "archive"),
+        (&["drafts"][..], "drafts"),
+    ] {
+        let local_id = "local-awaiting-its-create";
+        let (mut conn, server_id) = setup_unsent_moved_doc(local_id, targets);
+        let outcome = apply_single_listed_doc_with_wm(
+            &mut conn,
+            listed,
+            &server_id,
+            &[listed],
+            Some(&SyncWatermarkWire {
+                id: server_id.clone(),
+                updated_at: NOW.to_owned(),
+            }),
+            None,
+        );
+        let copy = get_document(&mut conn, "documents", &server_id).unwrap();
+        assert_eq!(copy, None);
+        let note = get_document(&mut conn, "documents", local_id).unwrap();
+        assert_eq!(note.unwrap().document_id, None, "{targets:?}");
+        let proj = get_document_projection(&mut conn, local_id).unwrap();
+        assert_eq!(proj.unwrap().container_id.as_deref(), Some("archive"));
+        assert_eq!(
+            list_document_create_targets(&mut conn, "documents", local_id).unwrap(),
+            targets
+        );
+        assert!(outcome.wake_local_intents, "the create is sent again");
 
-    // Listing Drafts while the unsent doc already lives in Archive must adopt local_id
-    // in place rather than inserting a duplicate shell row with local_id == server_id.
-    apply_single_listed_doc(&mut conn, "drafts", &server_id, &["drafts"]);
-    assert_eq!(
-        get_document(&mut conn, "documents", &server_id).unwrap(),
-        None
-    );
-    assert_eq!(
-        get_document(&mut conn, "documents", local_id)
-            .unwrap()
-            .and_then(|d| d.document_id)
-            .as_deref(),
-        Some(server_id.as_str())
-    );
-    assert_eq!(
-        get_document_projection(&mut conn, local_id)
-            .unwrap()
-            .and_then(|p| p.container_id)
-            .as_deref(),
-        Some("archive")
-    );
-    let intent = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, &server_id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(intent.target_container_id, "archive");
-    assert_eq!(intent.source_container_id.as_deref(), Some("drafts"));
+        // The folder is read again later, with what others have changed by then.
+        let lane = ContainerSyncLane::Documents(listed.to_owned());
+        let watermark = get_container_sync_watermark(&mut conn, &lane).unwrap();
+        assert_eq!(watermark, None);
+        let owed = list_owed_document_lane_containers(&mut conn).unwrap();
+        assert_eq!(owed, vec![listed.to_owned()]);
+    }
 }

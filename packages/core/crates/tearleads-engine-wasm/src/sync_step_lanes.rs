@@ -250,7 +250,16 @@ impl WasmSyncRuntime {
             return LaneStartOutcome::Settled;
         }
         let step_res = self.step_live_machine(host, blob_encryption, now_ms, &mut op, incoming);
-        match step_res {
+        let read_name = match op {
+            LiveSyncOp::Document(ref doc_op)
+                if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND
+                    && !matches!(step_res, Ok(SyncStepProgress::NeedHttp(_))) =>
+            {
+                Some((doc_op.local_id.clone(), doc_op.document_id.clone()))
+            }
+            _ => None,
+        };
+        let outcome = match step_res {
             Ok(SyncStepProgress::NeedHttp(request)) => {
                 let request_id = self.driver.alloc_request_id();
                 self.driver.transition(
@@ -319,7 +328,11 @@ impl WasmSyncRuntime {
                 self.fail_live_lane(op.admitted_key(), op.admitted_token(), now_ms, &err);
                 LaneStartOutcome::Settled
             }
+        };
+        if let Some((container_id, document_id)) = read_name {
+            self.on_container_name_synced(host, &container_id, &document_id, now_ms);
         }
+        outcome
     }
 
     fn step_live_machine<H: EngineHostCallbacks>(

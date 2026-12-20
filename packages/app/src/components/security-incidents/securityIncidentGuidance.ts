@@ -8,6 +8,8 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
  * What a user can do about an incident:
  * - `disclosed`: this device once accepted false data, so what the user wrote
  *   there may have been read.
+ * - `copy`: this device stopped sending an item that the server had connected
+ *   to somebody else's. Its text is still here and can be saved as a copy.
  * - `restore`: the server served state behind what this device verified,
  *   which an honest server does only after a restore from a backup. The device
  *   is stranded until its local database is purged.
@@ -16,6 +18,7 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
  * - `update`: a newer app version recorded a code this version does not know.
  */
 export type SecurityIncidentRecovery =
+  | "copy"
   | "disclosed"
   | "report"
   | "restore"
@@ -148,11 +151,29 @@ const FALSE_ORGANIZATION_GUIDANCE: ReadonlyMap<
   ],
 ]);
 
+/** Incidents that only their operation and code together explain. */
+const FOREIGN_ITEM_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
+  new Map([
+    [
+      "document.adoption.verify signer_mismatch",
+      {
+        explanation:
+          "The server had connected this item to one that somebody else created. This device has stopped sending it, and your text is still here. That person may have been able to read what was sent before.",
+        recovery: "copy",
+        title: "Connected to somebody else's item",
+      },
+    ],
+  ]);
+
 export function getSecurityIncidentGuidance({
   code,
   operation,
 }: SecurityIncidentKind): SecurityIncidentGuidance {
-  return FALSE_ORGANIZATION_GUIDANCE.get(operation) ?? INCIDENT_GUIDANCE[code];
+  return (
+    FALSE_ORGANIZATION_GUIDANCE.get(operation) ??
+    FOREIGN_ITEM_GUIDANCE.get(`${operation} ${code}`) ??
+    INCIDENT_GUIDANCE[code]
+  );
 }
 
 export interface SecurityIncidentRecoveryGuidance {
@@ -163,6 +184,11 @@ export interface SecurityIncidentRecoveryGuidance {
 const RECOVERY_GUIDANCE: Readonly<
   Record<SecurityIncidentRecovery, SecurityIncidentRecoveryGuidance>
 > = {
+  copy: {
+    description:
+      "Open the item and save it as a copy: the copy syncs as a new item of your own, and you can then discard the old one. The server may have been tampered with, so also report this to whoever runs it.",
+    title: "An item needs to be saved as a copy",
+  },
   disclosed: {
     description:
       "What you wrote in the affected items meanwhile may have been readable to whoever controls your server, and that cannot be taken back. Change any passwords or other secrets you wrote there. Those changes may also be missing on your other devices, so check the items and make them again if needed. Report this as tampering to someone you trust to look into the server.",
@@ -185,9 +211,10 @@ const RECOVERY_GUIDANCE: Readonly<
   },
 };
 
-/** Most urgent first: what got out, a stranded device, then refused data. */
+/** Most urgent first: what got out, an item to save, a stranded device, then refused data. */
 const RECOVERY_ORDER: ReadonlyArray<SecurityIncidentRecovery> = [
   "disclosed",
+  "copy",
   "restore",
   "report",
   "update",
@@ -202,6 +229,7 @@ export function getSecurityIncidentRecoveryGuidance(
 const RECOVERY_TONES: Readonly<
   Record<SecurityIncidentRecovery, MiniAppNoticeBannerTone>
 > = {
+  copy: "error",
   disclosed: "error",
   report: "warning",
   restore: "error",
