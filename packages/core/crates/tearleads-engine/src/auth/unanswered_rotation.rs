@@ -81,7 +81,8 @@ where
             return Ok(UnansweredRotation::Settled);
         }
         // A clock that was moved back must not keep the marker for good.
-        let age = parse_iso_timestamp_ms(&marker.updated_at).map(|at| now_epoch_ms - at);
+        let age =
+            parse_iso_timestamp_ms(&marker.updated_at).and_then(|at| now_epoch_ms.checked_sub(at));
         if age.is_some_and(|age| (0..REQUEST_LIFETIME_MS).contains(&age)) {
             return Ok(UnansweredRotation::Open);
         }
