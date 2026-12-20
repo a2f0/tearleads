@@ -146,12 +146,15 @@ pub mod http;
 /// When a preparation-pending answer is asked for again.
 pub mod http_preparation;
 mod http_session;
+#[cfg(test)]
+mod listed_epoch_tests;
 mod listing_reads;
 #[cfg(test)]
 mod listing_reads_tests;
 /// Cryptographically verified local-only root and system container reconciliation.
 pub mod local_root_reconcile;
 mod local_root_reconcile_fold;
+pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
 mod origin;
