@@ -219,11 +219,18 @@ fn attack(listed_updates: u64, next_edit: bool) {
         "{:?}",
         server.urls
     );
-    assert!(
-        server.creates > 1,
-        "the create is tried again: {:?}",
-        server.urls
-    );
+    // One more try, refused, and one more listing: nothing goes round in circles.
+    let listings = |server: &Server| {
+        let lists = |url: &&String| url.ends_with("/containers/documents/query");
+        server.urls.iter().filter(lists).count()
+    };
+    assert_eq!(server.creates, 2, "{:?}", server.urls);
+    assert_eq!(listings(&server), 2, "{:?}", server.urls);
+    assert_parked_foreign_doc(&host, LOCAL_ID);
+    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    server.serve(&host, &mut state);
+    assert_eq!(server.creates, 2, "{:?}", server.urls);
+    assert_eq!(listings(&server), 3, "{:?}", server.urls);
     assert_parked_foreign_doc(&host, LOCAL_ID);
     let owed = list_owed_document_lane_containers(&mut HostStoragePort::new(&host)).unwrap();
     assert_eq!(owed, Vec::<String>::new(), "the folder waits for nothing");
