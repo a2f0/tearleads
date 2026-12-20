@@ -48,7 +48,7 @@ impl Server {
         }
     }
 
-    fn answer(&mut self, url: &str, body: &Value) -> (u16, Value) {
+    pub(super) fn answer(&mut self, url: &str, body: &Value) -> (u16, Value) {
         self.urls.push(url.to_owned());
         if url.ends_with("/containers/writer-projections/query") {
             let asked = body["containerIds"][0].as_str().unwrap();
@@ -117,7 +117,17 @@ impl Server {
 
     /// Answers until the device asks for nothing more.
     pub(super) fn serve(&mut self, host: &NativeCallbackHost, state: &mut WasmEngineState) {
-        let mut step = call_ok(host, state, "syncStep", &json!({}));
+        let step = call_ok(host, state, "syncStep", &json!({}));
+        self.serve_from(host, state, step);
+    }
+
+    /// Does so from the request that `step` asks for.
+    pub(super) fn serve_from(
+        &mut self,
+        host: &NativeCallbackHost,
+        state: &mut WasmEngineState,
+        mut step: Value,
+    ) {
         for _ in 0..40 {
             if find_http_effect(&step).is_none() {
                 step = call_ok(host, state, "syncStep", &json!({}));
