@@ -23,7 +23,9 @@ use crate::sync_device_chain_tests::{
 use crate::sync_transport_tests::json_resp;
 
 use super::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
-use super::mutations::{ContainerShareRecipient, UserEncryptionTarget};
+use super::mutations::{
+    ContainerShareRecipient, UserEncryptionTarget, rebase_container_writer_projection,
+};
 use super::step_recipient_refresh_fixtures::{CLOCK, Folder, repair, repair_while, stop};
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_repair_stale_tests::lane_of;
@@ -70,7 +72,7 @@ fn opened(writes: &[RecordedRequest], secret: &[u8; 32]) -> usize {
 }
 
 /// A folder that Alice shared with Dana before Dana removed a device.
-fn shared_with(dana: &DeviceChainFixture, alice: &UserActor) -> Value {
+fn shared_with(dana: &DeviceChainFixture, alice: &UserActor) -> Folder {
     let first_key = derive_user_encryption_key_pair(&dana.ep1_secret)
         .unwrap()
         .public_key;
@@ -85,7 +87,7 @@ fn shared_with(dana: &DeviceChainFixture, alice: &UserActor) -> Value {
         target: &target,
         access_level: "write",
     };
-    Folder::new(alice, &recipient, "ctr-dana").needs_key
+    Folder::new(alice, &recipient, "ctr-dana")
 }
 
 #[test]
@@ -97,7 +99,7 @@ fn a_rekey_reads_a_user_again_whose_devices_have_changed() {
     let mut lane = lane_of(&alice);
     lane.register_user_target(alice.target.clone());
     pin_fixture_root_identity(storage, &dana);
-    let folder = shared_with(&dana, &alice);
+    let folder = shared_with(&dana, &alice).needs_key;
 
     // The lane meets Dana for the first time.
     let before = |request: &HttpRequest| answer(&dana, false, request);
@@ -162,8 +164,10 @@ fn repair_with_a_folder_below(dana_changes: bool) -> (usize, usize, usize, usize
     let mut lane = lane_of(&alice);
     lane.register_user_target(alice.target.clone());
     pin_fixture_root_identity(&mut org.storage, &dana);
-    let above = shared_with(&dana, &alice);
-    let below = folder_in(&mut SplitMixRng(9), &above, "ctr-below", &alice);
+    let folder = shared_with(&dana, &alice);
+    let above = folder.needs_key;
+    let below = folder_in(&mut SplitMixRng(9), &folder.current, "ctr-below", &alice);
+    let below = rebase_container_writer_projection(&below, &above).unwrap();
 
     let changed = Cell::new(false);
     let reads = |request: &HttpRequest| {

@@ -17,11 +17,10 @@ use tearleads_client::repos::verified_manifests::{
 
 use crate::auth::derive_stable_document_id;
 use crate::blobs::PureRustBulkCrypto;
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
-use super::container_path_access::resolve_verified_container_write_access_level;
 use super::document_push::{
     InitialSeedUpdateInput, build_initial_seed_update_for_local_doc,
     settle_committed_initial_seed_update,
@@ -40,11 +39,9 @@ use super::executor_doc_adopt_move::{
     AdoptedLinksSpec, apply_adopted_links_and_optional_move,
     build_primed_doc_projection_from_create, resolve_local_move_target,
 };
-use super::executor_doc_ops::{
-    SignedDocumentCreatePlan, VerifiedTargetContainer, build_document_create_plan_with_id,
-    extract_target_container,
-};
+use super::executor_doc_ops::{SignedDocumentCreatePlan, build_document_create_plan_with_id};
 use super::executor_trust::fetch_and_verify_container_projection;
+use super::folder_key_currency::new_document::{FolderForNewDocument, target_for_new_document};
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 
@@ -106,10 +103,8 @@ struct PromoteDocTarget<'a> {
 }
 
 pub(super) struct PreparedPromoteAttempt {
-    pub(super) ctr_proj: Value,
+    pub(super) folder: FolderForNewDocument,
     pub(super) used_primed: bool,
-    pub(super) effective_access: &'static str,
-    pub(super) target: VerifiedTargetContainer,
     pub(super) plan: SignedDocumentCreatePlan,
     pub(super) seed: Option<PreparedInitialSeedUpdate>,
     pub(super) served_str: String,
@@ -197,21 +192,24 @@ where
         )?;
         (fetched, false)
     };
-    let effective_access = resolve_verified_container_write_access_level(
-        &ctr_proj,
-        &exec.author().signer_user_id,
-        exec.group_policies(),
+    let folder = target_for_new_document(
+        exec,
+        storage,
+        client,
+        rng,
+        held_citations,
+        ctr_proj,
+        doc_spec.now_iso,
     )?;
-    let target = extract_target_container(&ctr_proj)?;
     let mut plan = build_document_create_plan_with_id(
         rng,
         exec.author(),
         doc_spec.container_id,
-        &target,
+        &folder.target,
         Some(doc_spec.planned_document_id.to_owned()),
         doc_spec.now_iso,
     )?;
-    let mut sorted_deps = target.dep_hashes.clone();
+    let mut sorted_deps = folder.target.dep_hashes.clone();
     tearleads_core::canonical::sort_stable_by(&mut sorted_deps, |a, b| {
         compare_canonical_strings(a, b)
     });
@@ -226,7 +224,7 @@ where
         &InitialSeedUpdateInput {
             app_kind: doc_spec.app_kind,
             local_id: doc_spec.local_id,
-            organization_id: &target.org_id,
+            organization_id: &folder.target.org_id,
             document_id: &plan.document_id,
             document_dek: &plan.document_dek,
             link_set_manifest_hash: &plan.manifest_hash,
@@ -247,10 +245,8 @@ where
     let served_str = serde_json::to_string(&plan.served_bundle)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
     Ok(PreparedPromoteAttempt {
-        ctr_proj,
+        folder,
         used_primed,
-        effective_access,
-        target,
         plan,
         seed,
         served_str,
@@ -385,7 +381,7 @@ where
                     app_kind,
                     local_id,
                     container_id,
-                    &prepared.target.org_id,
+                    &prepared.folder.target.org_id,
                     &prepared.plan.document_id,
                     now_iso,
                 );
@@ -417,7 +413,7 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
     prepared: &PreparedPromoteAttempt,
     move_intent_id: &str,
 ) -> Result<Option<String>, SyncError> {
-    let org_id = prepared.target.org_id.as_str();
+    let org_id = prepared.folder.target.org_id.as_str();
     let document_id = prepared.plan.document_id.as_str();
     let manifest_hash = prepared.plan.manifest_hash.as_str();
     let now_iso = doc_spec.now_iso;
@@ -460,6 +456,7 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
         live.access_epoch = 1;
         live.access_state_hash = Some(manifest_hash.to_owned());
         prepared
+            .folder
             .effective_access
             .clone_into(&mut live.effective_access_level);
         live.sync_failure = DocumentSyncFailure::None;

@@ -19,6 +19,7 @@ use tearleads_core::pqc::ml_dsa87_sign;
 use tearleads_engine::sync::attachments::{AttachmentAccessMaterial, BlobContentKeyTargetRef};
 use tearleads_engine::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use tearleads_engine::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
+use tearleads_engine::sync::folder_key_currency::FolderPublicKey;
 use tearleads_engine::sync::projections_logs::RecoveredDocumentDeks;
 use tearleads_engine::sync::{artifact_from_json, hex_lower};
 use zeroize::Zeroizing;
@@ -295,10 +296,15 @@ impl ClusterTrustPlane {
     ) -> Option<AttachmentAccessMaterial> {
         let manifest_hash = self.doc_manifest_hashes.get(document_id)?;
         let mut pks = tearleads_core::canonical::StringMap::new();
-        pks.insert(
-            self.container_key_epoch_id.clone(),
-            self.container_kem_public_key.clone(),
-        );
+        let public_key = FolderPublicKey::of_path(
+            &[json!({ "state": {
+                "containerKeyEpochId": self.container_key_epoch_id,
+                "containerKeyPublicKey": encode_canonical_base64(&self.container_kem_public_key),
+            } })],
+            &[json!({ "containerKeyEpochId": self.container_key_epoch_id })],
+        )
+        .ok()?;
+        pks.insert(self.container_key_epoch_id.clone(), public_key);
         Some(AttachmentAccessMaterial {
             organization_id: self.organization_id.clone(),
             document_manifest_hash: manifest_hash.clone(),
