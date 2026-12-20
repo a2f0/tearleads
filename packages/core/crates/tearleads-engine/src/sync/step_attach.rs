@@ -185,14 +185,13 @@ impl AttachmentSyncStepMachine {
         Ok(None)
     }
 
-    fn hydrate_missing(&mut self, doc_projection: Value) {
-        let next = HydrateAttachmentsStep::new(
+    fn hydrate_missing(&self, doc_projection: Value) -> AttachPhase {
+        AttachPhase::HydrateMissing(Box::new(HydrateAttachmentsStep::new(
             self.local_id.clone(),
             self.document_id.clone(),
             doc_projection,
             self.download_limits,
-        );
-        self.phase = AttachPhase::HydrateMissing(Box::new(next));
+        )))
     }
 
     fn advance_after_kek_hydration<P: StepPorts>(
@@ -202,7 +201,7 @@ impl AttachmentSyncStepMachine {
         folders: FolderKeys,
     ) -> Result<(), SyncError> {
         if self.outgoing == OutgoingWrites::ReadOnly {
-            self.hydrate_missing(doc_projection);
+            self.phase = self.hydrate_missing(doc_projection);
             return Ok(());
         }
         let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
@@ -289,7 +288,7 @@ impl AttachmentSyncStepMachine {
                     }
                     SyncStepProgress::Done(out) if out.outgoing != OutgoingWrites::Send => {
                         self.outgoing = out.outgoing;
-                        self.hydrate_missing(out.doc_projection);
+                        self.phase = self.hydrate_missing(out.doc_projection);
                         Ok(None)
                     }
                     SyncStepProgress::Done(out) => {
@@ -312,7 +311,7 @@ impl AttachmentSyncStepMachine {
                     }
                     SyncStepProgress::Done(proj) => {
                         self.outgoing = sub.outgoing;
-                        self.hydrate_missing(proj);
+                        self.phase = self.hydrate_missing(proj);
                         Ok(None)
                     }
                 }
