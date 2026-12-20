@@ -27,6 +27,7 @@ use super::wraps::{
     CallerUnwrapKeys, assert_author_access_on_projection, build_container_group_wrap,
     build_container_user_wrap, unwrap_container_kek_path_for_mutation,
 };
+use crate::sync::folder_group_keys::lacks_a_newer_group_key;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Recipient for a `container.grant` (`share_container`) mutation.
@@ -63,6 +64,7 @@ pub struct ContainerSharePlan {
 /// # Errors
 /// Returns [`SyncError::ContainerAuthorAccess`] if author lacks `Admin`,
 /// [`SyncError::ContainerKekTargetUnreachable`] if target KEK cannot be unwrapped,
+/// [`SyncError::Protocol`] if the container lacks the newer key of a group,
 /// or [`SyncError`] on signing/wrapping failure.
 #[allow(clippy::too_many_arguments)]
 pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
@@ -86,6 +88,12 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
         ContainerAccessLevel::Admin,
         &all_policies,
     )?;
+    if lacks_a_newer_group_key(projection, group_policies)? {
+        return Err(SyncError::Protocol(format!(
+            "container {} needs a new key before it can be shared",
+            leaf.container_id
+        )));
+    }
     let unwrapped =
         unwrap_container_kek_path_for_mutation(crypto, projection, caller_keys, known_keks)?;
     let target_kek = unwrapped.get(leaf.key_epoch_id).ok_or_else(|| {

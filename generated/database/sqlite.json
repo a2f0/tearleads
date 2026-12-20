@@ -3878,6 +3878,72 @@
       ]
     },
     {
+      "name": "folders_left_out",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/local_sync.rs",
+      "description": "Folders that a key change left out, because the server said that they were\ndeleted. A group that loses a member or a device gets a new key, and so does every\nfolder it can open, except these. Device-local, like `local_sync_notices`.",
+      "columns": [
+        {
+          "name": "container_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "The folder. Its row goes once it has a new key after all."
+        },
+        {
+          "name": "organization_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Organization of the folder. One notice names all of them."
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Name this device knew the folder by when it was left out, or null."
+        },
+        {
+          "name": "left_out_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "When it was first left out, as ISO-8601 text."
+        },
+        {
+          "name": "dismissed",
+          "type": "integer",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "`1` once the user has dismissed the notice. The row stays, so a later key\nchange does not report the folder again."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"folders_left_out\" (\n  \"container_id\" TEXT NOT NULL PRIMARY KEY,\n  \"organization_id\" TEXT NOT NULL,\n  \"name\" TEXT,\n  \"left_out_at\" TEXT NOT NULL,\n  \"dismissed\" INTEGER NOT NULL DEFAULT 0\n)"
+      ]
+    },
+    {
       "name": "local_intents",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/local_sync.rs",
@@ -4176,7 +4242,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "What the automatic action was. `container_move_reverted` is the only\nkind, and a row of any other kind is skipped when notices are listed."
+          "description": "What the automatic action was. `container_move_reverted` is the only\nkind stored here, and a row of an unknown kind is skipped when notices are listed."
         },
         {
           "name": "organization_id",

@@ -131,11 +131,11 @@ rebuilds and migrates the database inside a SQLite transaction. Restoring a v19
 backup taken before local schema step 25 forward-migrates its local schema
 inside that same transaction: schema step 22 drops the retired pre-C1
 `document_rotation_availability` and `document_staged_baseline_uploads` tables
-and clears legacy `rotation` Loro window markers, schema step 23 adds
-typed refusal columns (`documents.sync_failure_code` and
-`local_intents.failure_code`) that travel with queued work in backups, schema
-step 24 adds the device-local `local_sync_notices` table (excluded from exports
-and restores alongside device enrollment state), and schema step 25 adds
+and clears legacy `rotation` Loro window markers, schema step 23 adds typed
+refusal columns (`documents.sync_failure_code` and `local_intents.failure_code`)
+that travel with queued work in backups, schema step 24 adds the device-local
+`local_sync_notices` table (excluded from exports and restores alongside
+`folders_left_out` and device enrollment state), and schema step 25 adds
 `documents.restored_from_backup`. Before committing the restore, the SDK
 reconciles restored remote-backed documents against retained
 `document_purge_checkpoints` (detaching already-purged documents read-only into

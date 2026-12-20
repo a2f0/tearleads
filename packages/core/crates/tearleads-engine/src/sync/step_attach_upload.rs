@@ -30,6 +30,8 @@ use super::step_http::{
 };
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
+use super::step_repair::RepairDocumentAncestorsStep;
+use super::step_repair_targets::needs_repair;
 use super::{SyncError, validate_path_segment};
 
 pub(super) struct UploadPendingOutcome {
@@ -76,6 +78,8 @@ pub(super) enum UploadPhase {
         active: Box<ActiveAttachmentUpload>,
         sub: Box<FetchVerifiedProjectionStep>,
     },
+    /// A folder of the document lacks the newer key of a group.
+    RepairFolders(Box<RepairDocumentAncestorsStep>),
     RunDocSyncRetry(Box<DocumentSyncStepMachine>),
     RefreshProjectionAfterDocSync(Box<FetchVerifiedProjectionStep>),
     HydrateKeksAfterDocSync(Box<HydrateContainerKeksStep>),
@@ -203,6 +207,13 @@ impl UploadPendingAttachmentsStep {
                 doc_projection: std::mem::take(&mut self.doc_projection),
                 access: self.access.clone(),
             })));
+        }
+        if needs_repair(deps, &self.doc_projection, true)? {
+            self.phase = UploadPhase::RepairFolders(Box::new(RepairDocumentAncestorsStep::new(
+                self.document_id.clone(),
+                self.doc_projection.clone(),
+            )));
+            return Ok(None);
         }
         let app_kind = deps.exec.default_app_kind();
         let projections = list_attachment_blob_projections(deps.storage, &self.local_id)?;
@@ -387,6 +398,10 @@ impl UploadPendingAttachmentsStep {
                 Ok(None)
             }
             UploadPhase::StartBind { mut active } => {
+                if needs_repair(deps, &self.doc_projection, true)? {
+                    self.phase = UploadPhase::StartRound;
+                    return Ok(None);
+                }
                 let (req, prepared) =
                     build_signed_bind_http_request(deps, &self.document_id, &mut active)?;
                 self.phase = UploadPhase::AwaitBindPost {

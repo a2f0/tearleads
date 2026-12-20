@@ -1,7 +1,7 @@
 //! Container KEK rematerialization, journaled compound policy submission, and
 //! ack persistence for [`super::personal_org_rotation`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
@@ -237,8 +237,11 @@ where
         now_iso,
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
+    let granted = ids.iter().cloned().collect();
+    let served = fetch_verified_projections(storage, client, held, &ids, &granted, &ctx)?;
+    let ids: Vec<String> = served.keys().cloned().collect();
     let mut plan_state = RekeyPlanState {
-        projections_by_id: fetch_verified_projections(storage, client, held, &ids, &ctx)?,
+        projections_by_id: served,
         authored_paths: Vec::new(),
         temp_keks: StringMap::new(),
         heads: Vec::new(),
@@ -351,7 +354,9 @@ where
                 {
                     return Err(error);
                 }
-                let fetched = fetch_verified_projections(storage, client, held, &missing, ctx)?;
+                let none = BTreeSet::new();
+                let fetched =
+                    fetch_verified_projections(storage, client, held, &missing, &none, ctx)?;
                 plan_state.projections_by_id.extend(fetched);
                 plan_rekeys_for_ids(storage, crypto, rng, ctx, &missing, plan_state)?;
                 round += 1;

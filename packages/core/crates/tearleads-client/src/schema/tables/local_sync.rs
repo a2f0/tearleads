@@ -1,4 +1,5 @@
-//! Canonical SQLite tables for sync watermarks, lane revalidations, local intents, and local sync notices.
+//! Canonical SQLite tables for sync watermarks, lane revalidations, local intents, local
+//! sync notices, and the folders that a key change left out.
 
 use super::super::{TableCategory, TableDefinition, TableKind};
 
@@ -161,7 +162,7 @@ const LOCAL_INTENTS: TableDefinition = TableDefinition {
 /// Columns:
 /// - `id`: Notice id: a random UUID unless the writer supplies one.
 /// - `kind`: What the automatic action was. `container_move_reverted` is the only
-///   kind, and a row of any other kind is skipped when notices are listed.
+///   kind stored here, and a row of an unknown kind is skipped when notices are listed.
 /// - `organization_id`: Organization of the affected object, or null when it has none. A
 ///   listing shows the current organization's notices and those with none,
 ///   plus, when given the accessible organizations, those whose organization
@@ -191,9 +192,36 @@ const LOCAL_SYNC_NOTICES: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Folders that a key change left out, because the server said that they were
+/// deleted. A group that loses a member or a device gets a new key, and so does every
+/// folder it can open, except these. Device-local, like `local_sync_notices`.
+///
+/// Columns:
+/// - `container_id`: The folder. Its row goes once it has a new key after all.
+/// - `organization_id`: Organization of the folder. One notice names all of them.
+/// - `name`: Name this device knew the folder by when it was left out, or null.
+/// - `left_out_at`: When it was first left out, as ISO-8601 text.
+/// - `dismissed`: `1` once the user has dismissed the notice. The row stays, so a later key
+///   change does not report the folder again.
+const FOLDERS_LEFT_OUT: TableDefinition = TableDefinition {
+    name: "folders_left_out",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "folders_left_out" (
+  "container_id" TEXT NOT NULL PRIMARY KEY,
+  "organization_id" TEXT NOT NULL,
+  "name" TEXT,
+  "left_out_at" TEXT NOT NULL,
+  "dismissed" INTEGER NOT NULL DEFAULT 0
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
     CONTAINER_SYNC_WATERMARKS,
     DOCUMENT_LANE_REVALIDATIONS,
+    FOLDERS_LEFT_OUT,
     LOCAL_INTENTS,
     LOCAL_SYNC_NOTICES,
 ];

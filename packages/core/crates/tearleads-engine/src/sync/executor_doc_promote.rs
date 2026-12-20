@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
+use super::document_link_set_load::folder_for_new_document;
 use super::document_push::{
     InitialSeedUpdateInput, build_initial_seed_update_for_local_doc,
     settle_committed_initial_seed_update,
@@ -44,7 +45,6 @@ use super::executor_doc_ops::{
     SignedDocumentCreatePlan, VerifiedTargetContainer, build_document_create_plan_with_id,
     extract_target_container,
 };
-use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 
@@ -182,21 +182,21 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (ctr_proj, used_primed) = if allow_cached_projection
-        && let Some(cached) = exec.cached_container_projection(storage, doc_spec.container_id)?
-    {
-        (cached.clone(), true)
-    } else {
-        let fetched = fetch_and_verify_container_projection(
-            exec,
-            storage,
-            client,
-            held_citations,
-            doc_spec.container_id,
-            doc_spec.now_iso,
-        )?;
-        (fetched, false)
-    };
+    let mut cached = None;
+    if allow_cached_projection {
+        cached = exec.cached_container_projection(storage, doc_spec.container_id)?;
+    }
+    let (cached, used_primed) = (cached.cloned(), cached.is_some());
+    let ctr_proj = folder_for_new_document(
+        exec,
+        storage,
+        client,
+        rng,
+        held_citations,
+        doc_spec.container_id,
+        cached,
+        doc_spec.now_iso,
+    )?;
     let effective_access = resolve_verified_container_write_access_level(
         &ctr_proj,
         &exec.author().signer_user_id,

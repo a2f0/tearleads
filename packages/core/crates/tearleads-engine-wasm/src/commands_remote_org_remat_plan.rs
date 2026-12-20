@@ -5,11 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
+use tearleads_engine::admin::granted_folders::query_folders_to_rewrite;
 use tearleads_engine::admin::group_commit::MemberEnrolment;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::device_chain::SyncedUserDeviceChain;
+use tearleads_engine::sync::folder_group_keys::lacks_a_newer_group_key;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
@@ -17,10 +19,7 @@ use tearleads_engine::sync::mutations::{
     build_container_revoke_plan, build_container_share_plan, rebase_on_deepest_ancestor,
     speculative_projection_from_rotation_plan,
 };
-use tearleads_engine::sync::projections::query_container_writer_projections;
-use tearleads_engine::sync::projections_wire::{
-    DecodedContainerProjectionItem, HeldProjectionCitations,
-};
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 use tearleads_engine::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
@@ -81,6 +80,8 @@ pub(crate) struct RematClientPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) warmed_chains: &'a mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
 }
 
+/// Reads the folders `ids` and verifies them, except one of `may_be_deleted` that the
+/// server says was deleted. See [`query_folders_to_rewrite`].
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
@@ -88,6 +89,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
+    may_be_deleted: &BTreeSet<String>,
     signers: &mut WriterKeyMap,
     warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
@@ -96,26 +98,13 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let batch = query_container_writer_projections(client.as_sync_client_mut(), ids, false, held)?;
-    let mut raw_projs = Vec::new();
-    for item in batch.results {
-        match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id,
-                projection,
-                ..
-            } => raw_projs.push((container_id, projection)),
-            DecodedContainerProjectionItem::Failure { failure, .. } => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
-            }
-        }
-    }
+    let raw_projs = query_folders_to_rewrite(
+        storage,
+        client.as_sync_client_mut(),
+        held,
+        ids,
+        may_be_deleted,
+    )?;
     let proj_refs: Vec<&Value> = raw_projs.iter().map(|(_, p)| p).collect();
     warm_missing_projection_device_signers(
         storage,
@@ -130,13 +119,6 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     for (container_id, projection) in raw_projs {
         accept_container_projection(storage, &projection, signers, group_policies, now_iso)?;
         let _ = out.insert(container_id, projection);
-    }
-    for id in ids {
-        if !out.contains_key(id) {
-            return Err(SyncError::Protocol(format!(
-                "container writer projection query omitted {id}"
-            )));
-        }
     }
     Ok(out)
 }
@@ -208,8 +190,12 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
         let proj =
             rebase_on_deepest_ancestor(&base_proj, &state.authored_paths).unwrap_or(base_proj);
         let is_revoked = target.revoked_container_id == Some(cid.as_str());
-        let should_rotate =
-            matches!(op, GrantTargetOp::IntermediateRekey) || is_revoked || target.key_rotated;
+        // A folder that an earlier key change left out, and that the server has again.
+        let was_left_out = lacks_a_newer_group_key(&proj, ctx.group_policies)?;
+        let should_rotate = matches!(op, GrantTargetOp::IntermediateRekey)
+            || is_revoked
+            || target.key_rotated
+            || was_left_out;
         if should_rotate {
             let rot_input = ContainerRotationPlanInput {
                 projection: &proj,
@@ -270,6 +256,7 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
     checkpoints: &RecipientCheckpoints,
     state: &mut RematBatchState,
     member: &MemberEnrolment,
+    grants: &[PrincipalGrantEntry],
 ) -> Result<PlannedGroupBatch, SyncError> {
     // The server applies `memberPolicy` and its `containerMutations` before
     // `groupPolicy`, so they name the committed group by its head before the
@@ -292,7 +279,7 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
         state,
         &GrantBatchTarget {
             group_id: &member.group_id,
-            grants: &member.grants,
+            grants,
             key_rotated: member.key_rotated,
             revoked_container_id: None,
         },
@@ -334,6 +321,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
         ports.client,
         ports.held,
         &to_fetch,
+        &BTreeSet::new(),
         ports.signers,
         ports.warmed_chains,
         inputs.group_policies,

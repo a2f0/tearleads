@@ -1,5 +1,4 @@
-//! Document creation (`POST /documents`) for
-//! [`super::executor::DefaultSyncLaneExecutor`].
+//! Document creation (`POST /documents`) for the sync executor.
 
 use loro::LoroDoc;
 use serde_json::{Value, json};
@@ -29,13 +28,13 @@ use super::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
     sign_document_content_key_bundle, wrap_document_dek_for_container,
 };
+use super::document_link_set_load::folder_for_new_document;
 use super::document_stale_heal_support::req_field;
 use super::document_write::{
     DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
 };
 use super::executor::{CreatedDocumentResult, DefaultSyncLaneExecutor};
 use super::executor_authz::resolve_verified_container_write_access_level;
-use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::mutations::author::{
     AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
@@ -89,12 +88,14 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let ctr_proj = fetch_and_verify_container_projection(
+    let ctr_proj = folder_for_new_document(
         exec,
         storage,
         client,
+        rng,
         held_citations,
         container_id,
+        None,
         now_iso,
     )?;
     let effective_access = resolve_verified_container_write_access_level(
@@ -111,10 +112,9 @@ where
         None,
         now_iso,
     )?;
-    // Prepare all fallible local payloads BEFORE sending `POST /documents` so
-    // only a SQLite write error can occur after server acceptance (and even
-    // then, the server already holds epoch-1 DEK wrapped to `container_id`'s
-    // KEK, so the next container document-lane crawl recovers `document_id`).
+    // Prepare all fallible local payloads BEFORE sending `POST /documents` so only a SQLite
+    // write error can occur after server acceptance (and even then, the server already holds
+    // epoch-1 DEK wrapped to the folder's KEK, so the next crawl recovers `document_id`).
     let served_str = serde_json::to_string(&plan.served_bundle)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
     let staged_initial = PreparedInitialDoc::prepare(rng, initial_doc)?;

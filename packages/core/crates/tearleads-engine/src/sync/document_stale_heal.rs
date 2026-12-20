@@ -25,9 +25,9 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use super::http::SyncHttpClient;
-use super::mutations::ancestor_repair::first_stale_document_container;
 use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::mutations::projection_verify::verify_document_writer_projection;
+use super::mutations::stale_levels::{assert_no_stale_document_level, stale_document_levels};
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::projections_wire::HeldProjectionCitations;
@@ -115,6 +115,7 @@ where
         author,
         caller_keys,
         known_container_keks,
+        group_policies,
         signed_at,
     )
 }
@@ -133,14 +134,10 @@ fn plan_stale_document_content_key_heal_verified<
     author: &ContainerMutationAuthor,
     caller_keys: &CallerUnwrapKeys,
     known_container_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     signed_at: &str,
 ) -> Result<ResolvedStaleHealMaterial, SyncError> {
-    if let Some(stale) = first_stale_document_container(doc_projection) {
-        return Err(SyncError::Protocol(format!(
-            "cannot heal document content-key bundle while container {} has a stale KEK path",
-            stale.container_id
-        )));
-    }
+    assert_no_stale_document_level(doc_projection, group_policies)?;
     let document_id = req_field(doc_projection, "documentId", "document projection")?.to_owned();
     let doc_state = doc_projection
         .get("documentManifest")
@@ -322,7 +319,8 @@ where
     let mut pass = PushHealPass::Initial;
 
     loop {
-        if first_stale_document_container(&doc_projection).is_some() {
+        let stale = stale_document_levels(storage, &doc_projection, ctx.group_policies)?;
+        if !stale.container_ids.is_empty() {
             doc_projection = repair_and_refresh_document_projection(
                 storage,
                 client,
@@ -439,6 +437,7 @@ where
             ctx.author,
             ctx.caller_keys,
             known_keks,
+            ctx.group_policies,
             ctx.now_iso,
         )?;
         let dek = healed.new_dek.clone();

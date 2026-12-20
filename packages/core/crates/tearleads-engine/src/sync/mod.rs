@@ -242,6 +242,7 @@ mod step_repair_carried;
 mod step_repair_post;
 #[cfg(test)]
 mod step_repair_stale_tests;
+mod step_repair_targets;
 /// Mid-session self device-chain and key-epoch refresh sub-machine.
 pub mod step_self_keys;
 #[cfg(test)]

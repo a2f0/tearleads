@@ -18,7 +18,7 @@ use super::super::projections_wire::HeldProjectionCitations;
 use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::persist_acknowledged_container_recite_atomically;
 use super::ack_verify::parse_and_verify_container_recite_ack;
-use super::ancestor_repair::fetch_single_container_projection;
+use super::ancestor_repair::{fetch_single_container_projection, projection_with_newer_group_keys};
 use super::plan_move_recite::{
     AppliedContainerMove, MovePlanOutcome, build_container_move_plan, build_container_recite_plan,
 };
@@ -71,8 +71,17 @@ where
 {
     let source_projection =
         &*ctx.accept_held(storage, client, held, Cow::Borrowed(source_projection))?;
-    let dest_projection =
-        &*ctx.accept_held(storage, client, held, Cow::Borrowed(dest_projection))?;
+    let dest_projection = ctx.accept_held(storage, client, held, Cow::Borrowed(dest_projection))?;
+    let dest_projection = &*projection_with_newer_group_keys(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        dest_projection,
+        ctx,
+        known_keks,
+    )?;
     let outcome = build_container_move_plan(
         crypto,
         rng,

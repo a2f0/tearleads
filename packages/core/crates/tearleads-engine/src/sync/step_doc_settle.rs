@@ -17,7 +17,7 @@ use super::document_sync_wire::DocumentSyncConflictKind;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_pull::apply_peer_refusal_recovery;
 use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
-use super::mutations::ancestor_repair::first_stale_document_container;
+use super::mutations::stale_levels::assert_no_stale_document_level;
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
     PullFinishAction,
@@ -31,6 +31,7 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
+use super::step_repair_targets::needs_repair;
 
 const MAX_DOCUMENT_SYNC_PASSES: u32 = 16;
 const MAX_PEER_REBASE_RETRIES: u32 = 3;
@@ -94,7 +95,12 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let proj = self.current_projection()?.clone();
-        if matches!(entry, PassEntry::Fresh) && first_stale_document_container(&proj).is_some() {
+        let is_fresh = matches!(entry, PassEntry::Fresh);
+        if needs_repair(deps, &proj, !is_fresh)? {
+            if !is_fresh {
+                self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+                return Ok(None);
+            }
             self.doc_projection = None;
             self.phase = DocSyncPhase::RepairAncestors {
                 after_409_repair: false,
@@ -216,12 +222,7 @@ impl DocumentSyncStepMachine {
         queued: Vec<tearleads_client::repos::history::DocumentHistoryUpdate>,
         after_409_repair: bool,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        if let Some(stale) = first_stale_document_container(&proj) {
-            return Err(SyncError::Protocol(format!(
-                "cannot heal document content-key bundle while container {} has a stale KEK path",
-                stale.container_id
-            )));
-        }
+        assert_no_stale_document_level(&proj, deps.exec.group_policies())?;
         let state = init_stale_heal_state(
             deps,
             &self.document_id,

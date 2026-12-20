@@ -352,6 +352,12 @@ export function getLocalSyncNoticePresentation(
         title: "Folder move reverted",
         tone: "warning",
       };
+    case "folders_left_out":
+      return {
+        description: notice.message,
+        title: "Deleted folders kept their old keys",
+        tone: "warning",
+      };
   }
 }
 

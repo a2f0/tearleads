@@ -4,7 +4,10 @@
 use std::fmt;
 
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, list_principal_policy_checkpoints};
+use tearleads_client::repos::checkpoints::{
+    PrincipalPolicyCheckpoint, PrincipalPolicyPin, get_principal_policy_checkpoint,
+    list_principal_policy_checkpoints,
+};
 use tearleads_client::repos::identity_pins::list_user_device_chain_heads;
 use tearleads_core::canonical::StringMap;
 
@@ -62,18 +65,37 @@ impl RecipientCheckpoints {
             }
         }
         for row in list_principal_policy_checkpoints(storage)? {
-            if let PrincipalPolicyPin::Pinned {
-                version,
-                state_hash,
-                ..
-            } = row.pin
-            {
-                let version = u64::try_from(version).unwrap_or(u64::MAX);
-                let key = principal_key(&row.principal_type, &row.principal_id);
-                let _ = loaded.principals.insert(key, (version, state_hash));
+            loaded.add_principal(row);
+        }
+        Ok(loaded)
+    }
+
+    /// Loads the checkpoints of `groups` and of nobody else.
+    pub(crate) fn of_groups<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        groups: &[&GroupPrincipalPolicyRef],
+    ) -> Result<Self, SyncError> {
+        let mut loaded = Self::empty();
+        for group in groups {
+            let row = get_principal_policy_checkpoint(storage, "group", &group.principal_id)?;
+            if let Some(row) = row {
+                loaded.add_principal(row);
             }
         }
         Ok(loaded)
+    }
+
+    fn add_principal(&mut self, row: PrincipalPolicyCheckpoint) {
+        if let PrincipalPolicyPin::Pinned {
+            version,
+            state_hash,
+            ..
+        } = row.pin
+        {
+            let version = u64::try_from(version).unwrap_or(u64::MAX);
+            let key = principal_key(&row.principal_type, &row.principal_id);
+            let _ = self.principals.insert(key, (version, state_hash));
+        }
     }
 
     const fn empty() -> Self {

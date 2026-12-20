@@ -1,7 +1,12 @@
-//! Loads the document and the folder of a link or unlink.
+//! Loads the document and the folder of a link or unlink, and the folder that a new
+//! document is made in.
+
+use std::borrow::Cow;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+
+use crate::blobs::PureRustBulkCrypto;
 
 use super::SyncError;
 use super::document_stale_heal_seal::repair_and_refresh_document_projection;
@@ -10,6 +15,7 @@ use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
 use super::http::SyncHttpClient;
+use super::mutations::ancestor_repair::projection_with_newer_group_keys;
 use super::projections_citations::HeldProjectionCitations;
 use super::step_recipient_refresh::MutationPorts;
 
@@ -33,6 +39,94 @@ where
         return Ok(cached.clone());
     }
     fetch_and_verify_container_projection(exec, storage, client, held, target_container_id, now_iso)
+}
+
+/// A folder that a document is about to be sealed for, with a new key if its path lacks
+/// the newer key of a group ([`projection_with_newer_group_keys`]).
+pub(super) fn folder_for_new_content<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    container_id: &str,
+    projection: Value,
+    now_iso: &str,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let organization_id = projection.get("organizationId").and_then(Value::as_str);
+    let author = ports
+        .exec
+        .author_for_organization(organization_id.unwrap_or_default());
+    let repaired = ports.retry_with_current(now_iso, |ports| {
+        let (ctx, known_keks) = ports
+            .exec
+            .split_mutation_context_with_author_mut(&author, now_iso);
+        let current = projection_with_newer_group_keys(
+            ports.storage,
+            ports.client,
+            ports.crypto,
+            ports.rng,
+            ports.held,
+            Cow::Borrowed(&projection),
+            &ctx,
+            known_keks,
+        )?;
+        Ok(match current {
+            Cow::Owned(repaired) => Some(repaired),
+            Cow::Borrowed(_) => None,
+        })
+    })?;
+    let Some(repaired) = repaired else {
+        return Ok(projection);
+    };
+    ports
+        .exec
+        .prime_verified_container_projection(container_id.to_owned(), repaired.clone());
+    Ok(repaired)
+}
+
+/// [`folder_for_new_content`] for a new document. Asks the server for the folder if there
+/// is no `cached` copy of it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn folder_for_new_document<S, H, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    container_id: &str,
+    cached: Option<Value>,
+    now_iso: &str,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let projection = match cached {
+        Some(cached) => cached,
+        None => fetch_and_verify_container_projection(
+            exec,
+            storage,
+            client,
+            held,
+            container_id,
+            now_iso,
+        )?,
+    };
+    let mut ports = MutationPorts {
+        exec,
+        storage,
+        client,
+        crypto: &PureRustBulkCrypto,
+        rng,
+        held,
+    };
+    folder_for_new_content(&mut ports, container_id, projection, now_iso)
 }
 
 /// The document with the keys of its folders current, rekeying them if needed.

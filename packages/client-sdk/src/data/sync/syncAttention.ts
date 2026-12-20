@@ -116,13 +116,30 @@ function readCategoryPriority(category: SyncAttentionCategory): number {
   return 4;
 }
 
-export type LocalSyncNoticeKind = "container_move_reverted";
+/**
+ * - `container_move_reverted`: a queued folder move was undone.
+ * - `folders_left_out`: folders that the server says were deleted kept their old
+ *   keys when a group got a new one. One notice names all of an organization's.
+ */
+export type LocalSyncNoticeKind =
+  | "container_move_reverted"
+  | "folders_left_out";
+
+const LOCAL_SYNC_NOTICE_KINDS: Readonly<Record<LocalSyncNoticeKind, true>> = {
+  container_move_reverted: true,
+  folders_left_out: true,
+};
+
+export function isLocalSyncNoticeKind(
+  value: string,
+): value is LocalSyncNoticeKind {
+  return Object.hasOwn(LOCAL_SYNC_NOTICE_KINDS, value);
+}
 
 /**
- * Payload-free, device-local notice explaining an automatic local action that
- * left nothing in the outbound queue (for example, reverting a queued folder
- * move that exceeded a structural server bound). Never exported into `.tbu`
- * backups.
+ * Device-local notice explaining an automatic local action that left nothing in
+ * the outbound queue (for example, reverting a queued folder move that exceeded
+ * a structural server bound). Never exported into `.tbu` backups.
  */
 export interface LocalSyncNotice {
   readonly createdAt: string;

@@ -1,6 +1,8 @@
 //! Repositories for `containers`, `container_hydration_tombstones`,
 //! `verified_session_roots`, and `superseded_container_bindings`.
 
+use std::collections::BTreeSet;
+
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 pub use super::containers_removal::{
@@ -168,6 +170,34 @@ pub fn list_child_containers<S: StoragePort + ?Sized>(
         vec![SqlValue::Text(parent_id.to_owned())],
     )?;
     res.rows.iter().map(decode_container).collect()
+}
+
+/// Lists the synced containers that this device last saw anywhere below `ids`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_synced_containers_below<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    ids: &BTreeSet<String>,
+) -> Result<Vec<String>, RepoError> {
+    let mut below = BTreeSet::new();
+    for id in ids {
+        let res = exec_sql(
+            storage,
+            r#"WITH RECURSIVE below(id, synced) AS (
+                 SELECT id, server_created_at FROM "containers" WHERE parent_id = ?1
+                 UNION
+                 SELECT c.id, c.server_created_at
+                 FROM "containers" c JOIN below b ON c.parent_id = b.id
+               )
+               SELECT id FROM below WHERE synced IS NOT NULL"#,
+            vec![SqlValue::Text(id.clone())],
+        )?;
+        for row in &res.rows {
+            let _ = below.insert(req_text(row, "containers", "id")?);
+        }
+    }
+    Ok(below.into_iter().collect())
 }
 
 /// Lists all containers marked `root_lane_member = 1` for `organization_id`.

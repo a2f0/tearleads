@@ -7,6 +7,7 @@ use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_commit::GrantedContainers;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
+use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::mutations::{
     ContainerMutationAck, ContainerMutationPlanHead, parse_and_verify_container_mutation_ack,
@@ -104,11 +105,19 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
         ports.client,
         ports.held,
         &container_ids,
+        &containers.may_be_deleted,
         ports.signers,
         ports.warmed_chains,
         inputs.group_policies,
         inputs.now_iso,
     )?;
+    let still_there = |grants: &[PrincipalGrantEntry]| -> Vec<PrincipalGrantEntry> {
+        let served =
+            |grant: &&PrincipalGrantEntry| projections_by_id.contains_key(&grant.container_id);
+        grants.iter().filter(served).cloned().collect()
+    };
+    let group_grants = still_there(&containers.grants);
+    let member_grants = containers.member.as_ref().map(|m| still_there(&m.grants));
     let checkpoints = RecipientCheckpoints::load(ports.storage)?;
     let ctx = inputs.as_ctx(ports.signers);
     let mut state = RematBatchState {
@@ -117,10 +126,16 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
         rotated_container_ids: BTreeSet::new(),
         temp_keks: StringMap::new(),
     };
-    let member_heads = match &containers.member {
-        Some(member) => {
-            let batch =
-                plan_member_policy_batch(ports.rng, &ctx, &checkpoints, &mut state, member)?;
+    let member_heads = match containers.member.as_ref().zip(member_grants.as_deref()) {
+        Some((member, grants)) => {
+            let batch = plan_member_policy_batch(
+                ports.rng,
+                &ctx,
+                &checkpoints,
+                &mut state,
+                member,
+                grants,
+            )?;
             set_container_mutations(mutation, "memberPolicy", batch.requests)?;
             batch.heads
         }
@@ -133,7 +148,7 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
         &mut state,
         &GrantBatchTarget {
             group_id,
-            grants: &containers.grants,
+            grants: &group_grants,
             key_rotated: containers.key_rotated,
             revoked_container_id: containers.revoked_container_id.as_deref(),
         },

@@ -16,7 +16,9 @@ use super::document_link_set_helpers::{
     authorizing_path_refs_for_link_set, container_path_refs, persist_link_set_local_ack,
     prepare_blob_rewraps, target_wrap_from_container_projection,
 };
-use super::document_link_set_load::{load_current_document, load_target_container_projection};
+use super::document_link_set_load::{
+    folder_for_new_content, load_current_document, load_target_container_projection,
+};
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, resolve_verified_wrap_targets};
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
@@ -25,6 +27,7 @@ use super::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use super::projections_citations::HeldProjectionCitations;
+use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
 
 const MAX_LINK_SET_ATTEMPTS: usize = 3;
@@ -406,6 +409,20 @@ where
             attempt == 1,
             now_iso,
         )?;
+        let target_proj = match op {
+            DocumentLinkSetOp::Link => {
+                let mut ports = MutationPorts {
+                    exec: &mut *exec,
+                    storage: &mut *storage,
+                    client: &mut *client,
+                    crypto,
+                    rng: &mut *rng,
+                    held: &mut *held,
+                };
+                folder_for_new_content(&mut ports, target_container_id, target_proj, now_iso)?
+            }
+            DocumentLinkSetOp::Unlink => target_proj,
+        };
         let sub = prepare_link_set_submission(
             exec,
             storage,

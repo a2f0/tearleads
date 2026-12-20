@@ -35,6 +35,8 @@ mod projection_replay;
 pub(super) mod projection_verify;
 mod projection_verify_doc;
 mod projection_verify_doc_chain;
+/// Which folders of a path need a new key before anything is sealed below them.
+pub mod stale_levels;
 /// Wire constants, acknowledgement structs, and `409` conflict parsers.
 pub mod wire_types;
 /// Imperative HTTP + SQLite container create/share/rekey/revoke workflows.
@@ -56,9 +58,7 @@ pub use self::ack_verify::{
     parse_and_verify_container_recite_ack, parse_and_verify_container_rotation_ack,
 };
 pub use self::ancestor_repair::{
-    StaleDocumentContainer, carries_direct_grant, first_stale_document_container,
-    first_stale_kek_level_id, projection_with_current_ancestors,
-    repair_document_ancestors_standalone,
+    carries_direct_grant, projection_with_current_ancestors, repair_document_ancestors_standalone,
 };
 pub(crate) use self::ancestor_repair::{
     fetch_single_container_projection, query_single_container_projection,

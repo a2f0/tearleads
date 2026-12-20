@@ -60,6 +60,23 @@ pub fn groups_with_a_newer_key<'a>(
     Ok(found)
 }
 
+/// Whether the last folder on the path of `projection` lacks the newer key of a group.
+///
+/// Such a folder needs a new key before a grant in it is written again. The grant cites
+/// the group as it is now, after which the old key would pass for the current one.
+///
+/// # Errors
+/// Returns the errors of [`groups_with_a_newer_key`].
+pub fn lacks_a_newer_group_key(
+    projection: &Value,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+) -> Result<bool, SyncError> {
+    let path = projection.get("path").and_then(Value::as_array);
+    let leaf = path.and_then(|path| path.last()?.get("state"));
+    let keys = groups_with_a_newer_key(leaf.unwrap_or(&Value::Null), groups)?;
+    Ok(!keys.outdated.is_empty())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {

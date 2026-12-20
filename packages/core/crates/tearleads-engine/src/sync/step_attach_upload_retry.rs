@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
 
 use super::SyncError;
@@ -44,6 +45,16 @@ impl UploadPendingAttachmentsStep {
                     Ok(None)
                 }
             },
+            UploadPhase::RepairFolders(mut sub) => match sub.step(deps, incoming, warmed_users)? {
+                SyncStepProgress::NeedHttp(req) => {
+                    self.phase = UploadPhase::RepairFolders(sub);
+                    Ok(Some(SyncStepProgress::NeedHttp(req)))
+                }
+                SyncStepProgress::Done(repaired) => {
+                    self.use_projection(deps, repaired);
+                    Ok(None)
+                }
+            },
             UploadPhase::RunDocSyncRetry(mut sub) => match sub.step(deps, incoming)? {
                 SyncStepProgress::NeedHttp(req) => {
                     self.phase = UploadPhase::RunDocSyncRetry(sub);
@@ -63,14 +74,7 @@ impl UploadPendingAttachmentsStep {
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
                     SyncStepProgress::Done(refreshed) => {
-                        deps.exec.insert_verified_doc_projection(
-                            self.document_id.clone(),
-                            refreshed.clone(),
-                        );
-                        self.doc_projection = refreshed.clone();
-                        self.phase = UploadPhase::HydrateKeksAfterDocSync(Box::new(
-                            HydrateContainerKeksStep::new(refreshed, false, false),
-                        ));
+                        self.use_projection(deps, refreshed);
                         Ok(None)
                     }
                 }
@@ -91,6 +95,20 @@ impl UploadPendingAttachmentsStep {
                 "unexpected attachment upload phase in retry dispatcher",
             )),
         }
+    }
+
+    /// Starts over with a newer state of the document.
+    fn use_projection<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        projection: Value,
+    ) {
+        deps.exec
+            .insert_verified_doc_projection(self.document_id.clone(), projection.clone());
+        self.doc_projection = projection.clone();
+        self.phase = UploadPhase::HydrateKeksAfterDocSync(Box::new(HydrateContainerKeksStep::new(
+            projection, false, false,
+        )));
     }
 
     pub(super) fn enter_after_stage<P: StepPorts>(

@@ -37,6 +37,10 @@ scoped to the active [organization](../glossary/principals.md#organization):
   automatic actions that leave no queued write behind (such as reverting a
   queued container move that hit `path_too_deep` or
   `carried_rekey_limit_reached`) until dismissed.
+- **Folders that a key change left out**: when a group gets a new key and the
+  server says that a folder shared with it was deleted, `folders_left_out`
+  remembers that folder. One notice per organization names them until it is
+  dismissed. Documents and unsent changes in such a folder stay as they are.
 
 Classification is projection-based over non-hidden document kinds. Explorer
 listings also require a hydrated document projection, so unhydrated remote
