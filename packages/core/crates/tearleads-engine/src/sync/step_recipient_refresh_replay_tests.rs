@@ -169,6 +169,8 @@ fn queued_work_cites_the_group_as_it_is_now() {
         let document = json!({
             "documentId": "doc-1",
             "organizationId": ORG,
+            "documentManifest": {
+                "state": { "documentId": "doc-1", "organizationId": ORG, "epoch": 1 } },
             "authorizingContainerPaths": [&needs_key],
         });
         team.lane

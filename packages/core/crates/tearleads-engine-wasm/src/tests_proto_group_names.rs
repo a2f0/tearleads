@@ -55,6 +55,7 @@ impl KekFixture {
 fn cache_group(h: &ProtoHarness, payload_ciphertext: &str) -> TestRes<String> {
     let alice = gen_keys(0x56);
     let (member, target) = alice.group_member("alice", "admin");
+    alice.verify_as(&h.host, "alice");
     let policy = build_initial_group_policy(
         &mut HostRng::new(&h.host),
         &PrincipalSigner {
@@ -62,7 +63,9 @@ fn cache_group(h: &ProtoHarness, payload_ciphertext: &str) -> TestRes<String> {
             device_id: "root",
             signing_public_key: &alice.verify_key,
             signing_secret_key: &alice.sign_key,
-            checkpoints: RecipientCheckpoints::load(&mut HostStoragePort::new(&h.host))?,
+            checkpoints: RecipientCheckpoints::load_with_identities(&mut HostStoragePort::new(
+                &h.host,
+            ))?,
         },
         &InitialGroupPolicyInput {
             group_id: GROUP_ID,
