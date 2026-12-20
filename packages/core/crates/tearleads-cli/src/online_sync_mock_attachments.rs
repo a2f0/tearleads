@@ -150,6 +150,24 @@ pub(crate) fn build_signed_attachment(
     })
 }
 
+/// Breaks the signature of every folder and document in `damaged`.
+pub(crate) fn damage_bundles(answer: &mut Value, damaged: &std::sync::Mutex<Vec<String>>) {
+    let Ok(damaged) = damaged.lock() else {
+        return;
+    };
+    let bundles = answer.get_mut("bundles").and_then(Value::as_object_mut);
+    for (_, bundle) in bundles.into_iter().flatten() {
+        let id = bundle.pointer("/manifest/objectId").and_then(Value::as_str);
+        if !damaged.iter().any(|it| id == Some(it.as_str())) {
+            continue;
+        }
+        if let Some(Value::String(signature)) = bundle.pointer_mut("/event/event/signature") {
+            let first = if signature.starts_with('A') { "B" } else { "A" };
+            signature.replace_range(..1, first);
+        }
+    }
+}
+
 pub(crate) fn empty_policy_evidence() -> Value {
     json!({
         ORG_PERSONAL: { "policyStates": [], "organizationPayloads": [] },

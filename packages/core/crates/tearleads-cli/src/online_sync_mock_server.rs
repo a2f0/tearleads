@@ -1,7 +1,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde_json::{Map, Value, json};
@@ -12,7 +12,7 @@ use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 
 use crate::error::CliError;
 use crate::online_sync_mock_attachments::{
-    empty_policy_evidence, handle_doc_lanes, memberships_payload,
+    damage_bundles, empty_policy_evidence, handle_doc_lanes, memberships_payload,
 };
 use crate::online_sync_mock_crypto::{
     BLOB_ATT_ID, BuiltContainer, CTR_ROOT, DOC_NOTE, NOW, ORG_PERSONAL, USER_ID,
@@ -27,6 +27,8 @@ pub(crate) struct MockSyncCounters {
     pub(crate) logout_calls: AtomicUsize,
     pub(crate) fail_container_projection: AtomicBool,
     pub(crate) fail_doc_projection: AtomicBool,
+    /// Folders and documents that are served with a broken signature.
+    pub(crate) damaged: Mutex<Vec<String>>,
 }
 
 pub(crate) struct OnlineSyncMockServer {
@@ -139,7 +141,10 @@ fn handle_conn(stream: &mut TcpStream, ds: &MockSyncDataset, counters: &MockSync
 
     let (status, resp) = route_request(method, path, authed, &body, ds, counters);
     let (ctype, payload) = match resp {
-        RespBody::Json(val) => ("application/json", val.to_string().into_bytes()),
+        RespBody::Json(mut val) => {
+            damage_bundles(&mut val, &counters.damaged);
+            ("application/json", val.to_string().into_bytes())
+        }
         RespBody::Raw(raw) => ("application/octet-stream", raw),
     };
     let header = format!(
@@ -234,7 +239,16 @@ fn route_request(
             (200, RespBody::Json(ds.attachment.download_meta.clone()))
         }
         ("GET", p) if authed && p == format!("/blobs/{BLOB_ATT_ID}/bytes") => {
-            (200, RespBody::Raw(ds.attachment.encrypted_bytes.clone()))
+            let mut bytes = ds.attachment.encrypted_bytes.clone();
+            if counters
+                .damaged
+                .lock()
+                .is_ok_and(|ids| ids.iter().any(|id| id == BLOB_ATT_ID))
+                && let Some(first) = bytes.first_mut()
+            {
+                *first ^= 0xFF;
+            }
+            (200, RespBody::Raw(bytes))
         }
         _ => (404, RespBody::Json(json!({ "error": "not found" }))),
     }

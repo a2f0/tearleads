@@ -26,6 +26,11 @@ use crate::online_sync_orgs::{
     OrganizationMembership, fetch_organization_memberships, select_target_organizations,
     sync_principal_and_unwrap,
 };
+use crate::online_sync_refusals::{
+    RefusedItemKind, RefusedSyncItem, cli_err_is_item_refusal, is_item_verification_refusal,
+    normalize_refused_items, prune_unverified_refused_containers,
+    prune_unverified_refused_documents,
+};
 use crate::trace::Tracer;
 
 // Default overall sync deadline (55 minutes) for large accounts.
@@ -43,11 +48,32 @@ pub(crate) fn check_deadline(deadline: Option<Instant>, phase: &str) -> Result<(
 pub(crate) enum OnlineSyncMode {
     /// Sync organizations, device chain, policies, container tree, and container metadata.
     ContainersOnly,
-    /// Full backup sync: containers, metadata, documents, and optionally attachment blobs.
+    /// Full backup sync (fail-closed): containers, metadata, documents, and optionally blobs.
     FullBackup {
         /// Download and hydrate referenced attachment blobs (`false` for `--no-blobs`).
         include_blobs: bool,
     },
+    /// Resilient backup sync: continues past per-item cryptographic/integrity refusals,
+    /// backing up everything that passes verification and reporting every refused item.
+    PartialBackup {
+        /// Download and hydrate referenced attachment blobs (`false` for `--no-blobs`).
+        include_blobs: bool,
+    },
+}
+
+impl OnlineSyncMode {
+    const fn continue_on_refusal(self) -> bool {
+        matches!(self, Self::PartialBackup { .. })
+    }
+
+    const fn backup_include_blobs(self) -> Option<bool> {
+        match self {
+            Self::ContainersOnly => None,
+            Self::FullBackup { include_blobs } | Self::PartialBackup { include_blobs } => {
+                Some(include_blobs)
+            }
+        }
+    }
 }
 
 /// Summary counters returned by [`sync_account_online`].
@@ -55,7 +81,7 @@ pub(crate) enum OnlineSyncMode {
 pub(crate) struct OnlineSyncSummary {
     /// Number of target organizations synced.
     pub(crate) organization_count: usize,
-    /// Number of containers in target organizations after discovery.
+    /// Number of containers in target organizations after verification.
     pub(crate) container_count: usize,
     /// Number of user documents pulled (`0` in [`OnlineSyncMode::ContainersOnly`]).
     pub(crate) document_count: usize,
@@ -63,6 +89,8 @@ pub(crate) struct OnlineSyncSummary {
     pub(crate) hydrated_blob_count: usize,
     /// Non-personal paused organization IDs skipped automatically.
     pub(crate) skipped_paused_organization_ids: Vec<String>,
+    /// Organizations, folders, documents, or attachments skipped due to verification refusals.
+    pub(crate) refused_items: Vec<RefusedSyncItem>,
 }
 
 /// Parameters for [`sync_account_online`].
@@ -114,7 +142,8 @@ where
         .map_err(|e| CliError::Runtime(e.to_string()))?;
     let own_peer_id = derive_peer_id(&peer_seed);
 
-    let (mut session, target_containers) = sync_bootstrap_and_containers(
+    let continue_on_refusal = params.mode.continue_on_refusal();
+    let mut bootstrap = sync_bootstrap_and_containers(
         store,
         client,
         rng,
@@ -124,39 +153,43 @@ where
             params,
             own_peer_id,
             deadline,
+            continue_on_refusal,
         },
         tracer,
     )?;
 
-    let OnlineSyncMode::FullBackup { include_blobs } = params.mode else {
+    let Some(include_blobs) = params.mode.backup_include_blobs() else {
         return Ok(OnlineSyncSummary {
-            organization_count: selected.selected.len(),
-            container_count: target_containers.len(),
+            organization_count: bootstrap.synced_org_count,
+            container_count: bootstrap.verified_containers.len(),
             document_count: 0,
             hydrated_blob_count: 0,
             skipped_paused_organization_ids: selected.skipped_paused_organization_ids,
+            refused_items: normalize_refused_items(bootstrap.refused_items),
         });
     };
 
     check_deadline(deadline, "discovering documents")?;
-    let discovered_docs = tracer.span("discover documents", || {
+    let discovered = tracer.span("discover documents", || {
         discover_target_documents(
             store.db_mut(),
             rng,
             client,
-            &target_containers,
+            &bootstrap.verified_containers,
             params.now_iso,
             deadline,
+            continue_on_refusal,
         )
     })?;
 
     check_deadline(deadline, "syncing documents")?;
-    let targets: Vec<(String, String)> = discovered_docs
+    let targets: Vec<(String, String)> = discovered
+        .docs
         .into_iter()
         .map(|(doc_id, local_id)| (local_id, doc_id))
         .collect();
-    let (doc_count, blob_count) = tracer.span("sync documents", || {
-        session.sync_documents_batch(
+    let doc_out = tracer.span("sync documents", || {
+        bootstrap.session.sync_documents_batch_with_refusals(
             store,
             client,
             &crypto,
@@ -170,15 +203,28 @@ where
             params.now_iso,
             deadline,
             tracer,
+            continue_on_refusal,
         )
     })?;
+    if continue_on_refusal && !doc_out.refused_docs.is_empty() {
+        prune_unverified_refused_documents(
+            store.db_mut(),
+            &doc_out.refused_docs,
+            &discovered.containers_by_doc,
+        )?;
+    }
+
+    let mut refused_items = bootstrap.refused_items;
+    refused_items.extend(discovered.refused_items);
+    refused_items.extend(doc_out.refused_items);
 
     Ok(OnlineSyncSummary {
-        organization_count: selected.selected.len(),
-        container_count: target_containers.len(),
-        document_count: doc_count,
-        hydrated_blob_count: blob_count,
+        organization_count: bootstrap.synced_org_count,
+        container_count: bootstrap.verified_containers.len(),
+        document_count: doc_out.synced_docs,
+        hydrated_blob_count: doc_out.hydrated_blobs,
         skipped_paused_organization_ids: selected.skipped_paused_organization_ids,
+        refused_items: normalize_refused_items(refused_items),
     })
 }
 
@@ -188,6 +234,14 @@ struct BootstrapContainersInput<'a> {
     params: &'a OnlineSyncParams<'a>,
     own_peer_id: u64,
     deadline: Option<Instant>,
+    continue_on_refusal: bool,
+}
+
+struct BootstrapContainersOutcome {
+    session: CliSyncSession,
+    verified_containers: Vec<ContainerRecord>,
+    synced_org_count: usize,
+    refused_items: Vec<RefusedSyncItem>,
 }
 
 fn sync_bootstrap_and_containers<H, K, R>(
@@ -196,18 +250,19 @@ fn sync_bootstrap_and_containers<H, K, R>(
     rng: &mut R,
     input: &BootstrapContainersInput<'_>,
     tracer: &Tracer,
-) -> Result<(CliSyncSession, Vec<ContainerRecord>), CliError>
+) -> Result<BootstrapContainersOutcome, CliError>
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
     let crypto = PureRustBulkCrypto;
-    let target_org_ids: BTreeSet<String> = input
+    let mut target_org_ids: BTreeSet<String> = input
         .memberships
         .iter()
         .map(|m| m.organization_id.clone())
         .collect();
+    let mut refused_items: Vec<RefusedSyncItem> = Vec::new();
     check_deadline(input.deadline, "syncing device chain")?;
     let mut session = tracer.span("sync device chain", || {
         CliSyncSession::bootstrap(
@@ -224,7 +279,7 @@ where
     tracer.span("sync principal policies", || {
         for membership in input.memberships {
             check_deadline(input.deadline, "syncing principal policies")?;
-            sync_principal_and_unwrap(
+            match sync_principal_and_unwrap(
                 &mut session,
                 store.db_mut(),
                 client,
@@ -232,10 +287,29 @@ where
                 "organization",
                 &membership.organization_id,
                 input.params.now_iso,
-            )?;
+            ) {
+                Ok(()) => {}
+                Err(err) if input.continue_on_refusal && cli_err_is_item_refusal(&err) => {
+                    let _ = target_org_ids.remove(&membership.organization_id);
+                    refused_items.push(RefusedSyncItem {
+                        kind: RefusedItemKind::Organization,
+                        id: membership.organization_id.clone(),
+                        reason: err.to_string(),
+                    });
+                }
+                Err(err) => return Err(err),
+            }
         }
         Ok::<(), CliError>(())
     })?;
+    if target_org_ids.is_empty() {
+        return Ok(BootstrapContainersOutcome {
+            session,
+            verified_containers: Vec::new(),
+            synced_org_count: 0,
+            refused_items,
+        });
+    }
     check_deadline(input.deadline, "syncing container tree")?;
     let target_containers = tracer.span("sync container tree", || {
         crawl_target_container_tree(
@@ -248,8 +322,8 @@ where
         )
     })?;
     check_deadline(input.deadline, "syncing container metadata")?;
-    let _ = tracer.span("sync container metadata", || {
-        session.sync_containers_and_metadata(
+    let container_out = tracer.span("sync container metadata", || {
+        session.sync_containers_and_metadata_with_refusals(
             store.db_mut(),
             client,
             &crypto,
@@ -257,9 +331,34 @@ where
             &target_containers,
             input.params.now_iso,
             input.deadline,
+            input.continue_on_refusal,
         )
     })?;
-    Ok((session, target_containers))
+    let refused_container_ids: BTreeSet<&str> = container_out
+        .refused_containers
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    let verified_containers: Vec<ContainerRecord> = target_containers
+        .into_iter()
+        .filter(|c| !refused_container_ids.contains(c.id.as_str()))
+        .collect();
+    if input.continue_on_refusal && !container_out.refused_containers.is_empty() {
+        prune_unverified_refused_containers(store.db_mut(), &container_out.refused_containers)?;
+        refused_items.extend(container_out.refused_items);
+    }
+    Ok(BootstrapContainersOutcome {
+        session,
+        verified_containers,
+        synced_org_count: target_org_ids.len(),
+        refused_items,
+    })
+}
+
+struct DiscoveredDocuments {
+    docs: BTreeMap<String, String>,
+    containers_by_doc: BTreeMap<String, BTreeSet<String>>,
+    refused_items: Vec<RefusedSyncItem>,
 }
 
 fn discover_target_documents<S, R, H, K>(
@@ -269,7 +368,8 @@ fn discover_target_documents<S, R, H, K>(
     containers: &[ContainerRecord],
     now_iso: &str,
     deadline: Option<Instant>,
-) -> Result<BTreeMap<String, String>, CliError>
+    continue_on_refusal: bool,
+) -> Result<DiscoveredDocuments, CliError>
 where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
@@ -277,10 +377,12 @@ where
     K: ClockPort + ?Sized,
 {
     let mut docs: BTreeMap<String, String> = BTreeMap::new();
+    let mut containers_by_doc: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut refused_items: Vec<RefusedSyncItem> = Vec::new();
     for ctr in containers {
         check_deadline(deadline, "discovering documents")?;
         let rev = get_document_lane_revalidation(storage, &ctr.id)?.map(|r| r.revision);
-        let outcome = crawl_container_document_lane(
+        let outcome = match crawl_container_document_lane(
             storage,
             rng,
             client,
@@ -288,7 +390,18 @@ where
             DOCUMENTS_APP_KIND,
             rev.as_deref(),
             now_iso,
-        )?;
+        ) {
+            Ok(outcome) => outcome,
+            Err(err) if continue_on_refusal && is_item_verification_refusal(&err) => {
+                refused_items.push(RefusedSyncItem {
+                    kind: RefusedItemKind::Folder,
+                    id: ctr.id.clone(),
+                    reason: err.to_string(),
+                });
+                continue;
+            }
+            Err(err) => return Err(err.into()),
+        };
         if let Some(failure) = outcome.lane_failure {
             return Err(CliError::Runtime(format!(
                 "failed to discover documents in container {} (HTTP {}): {}",
@@ -298,13 +411,25 @@ where
         for doc_id in outcome.discovered_document_ids {
             let local_id = find_document_by_server_id(storage, DOCUMENTS_APP_KIND, &doc_id)?
                 .map_or_else(|| doc_id.clone(), |d| d.local_id);
+            let _ = containers_by_doc
+                .entry(doc_id.clone())
+                .or_default()
+                .insert(ctr.id.clone());
             let _ = docs.entry(doc_id).or_insert(local_id);
         }
         for proj in list_document_projections_in_container(storage, &ctr.id)? {
             if let Some(doc_id) = proj.document_id {
+                let _ = containers_by_doc
+                    .entry(doc_id.clone())
+                    .or_default()
+                    .insert(ctr.id.clone());
                 let _ = docs.entry(doc_id).or_insert(proj.local_id);
             }
         }
     }
-    Ok(docs)
+    Ok(DiscoveredDocuments {
+        docs,
+        containers_by_doc,
+        refused_items,
+    })
 }
