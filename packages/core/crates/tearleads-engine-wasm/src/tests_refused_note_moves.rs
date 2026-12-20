@@ -48,20 +48,27 @@ fn text_for_a_refused_place_waits_until_the_user_ends_the_move() {
 }
 
 #[test]
-fn text_goes_out_after_a_second_folder_was_refused() {
-    let mut device = Device::new();
-    let _ = device.sync();
-    device.refusal = 403;
-    let second = json!({ "localId": NOTE, "addContainerIds": [ARCHIVE] });
-    assert_eq!(device.call("relinkDocument", &second)["changed"], true);
-    device.edit("for the readers of both");
-    let asked = device.sync();
-    assert_eq!(asked.first(), Some(&"move"), "{asked:?}");
-    let pending = device.call("listPendingWrites", &json!({}));
-    let entry = &pending["localIntents"][0];
-    assert_eq!(entry["intentType"], "document.link", "{pending}");
-    assert_eq!(entry["holdKind"], "placement_reconciled", "{pending}");
-    assert!(!device.has_unsent_edits(), "{asked:?}");
+fn text_goes_out_while_a_second_folder_waits_or_was_refused() {
+    // Without a read before, the device knows no signed state that it could go back to.
+    for (refusal, was_read) in [(403, true), (403, false), (503, true)] {
+        let mut device = Device::new();
+        if was_read {
+            let _ = device.sync();
+        }
+        device.refusal = refusal;
+        let second = json!({ "localId": NOTE, "addContainerIds": [ARCHIVE] });
+        assert_eq!(device.call("relinkDocument", &second)["changed"], true);
+        device.edit("for the readers of both");
+        let asked = device.sync();
+        let case = format!("{refusal} {was_read} {asked:?}");
+        assert!(asked.contains(&"move"), "{case}");
+        let pending = device.call("listPendingWrites", &json!({}));
+        let entry = &pending["localIntents"][0];
+        assert_eq!(entry["intentType"], "document.link", "{pending}");
+        let is_put_back = entry["holdKind"] == "placement_reconciled";
+        assert_eq!(is_put_back, refusal == 403 && was_read, "{case} {pending}");
+        assert!(!device.has_unsent_edits(), "{case}");
+    }
 }
 
 #[test]

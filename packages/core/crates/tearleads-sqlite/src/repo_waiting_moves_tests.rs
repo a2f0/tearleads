@@ -76,10 +76,19 @@ fn a_note_waits_for_its_own_move_until_it_is_settled() {
     let lane = LocalIntentLane::DocumentPlacement;
     assert!(delete_local_intent_by_lane_subject(&mut conn, lane, "note").unwrap());
     assert!(!waits(&mut conn, "note"));
-    // A refused second folder: the note never left its own.
+    // A second folder, refused or not: the note never left its own.
     own.intent_type = "document.link".to_owned();
-    upsert_local_intent(&mut conn, &own).unwrap();
-    assert!(!waits(&mut conn, "note"));
+    for hold in [own.hold.clone(), LocalIntentHold::None] {
+        own.hold = hold;
+        for status in [
+            LocalIntentSyncStatus::Denied,
+            LocalIntentSyncStatus::Pending,
+        ] {
+            own.sync_status = status;
+            upsert_local_intent(&mut conn, &own).unwrap();
+            assert!(!waits(&mut conn, "note"), "{status:?}");
+        }
+    }
 }
 
 #[test]

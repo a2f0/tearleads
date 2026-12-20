@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::intents::PLACEMENT_RECONCILED_HOLD_KIND;
 use super::{RepoError, exec_sql, req_text};
 
 /// Whether a sync pass may send what this device wrote.
@@ -181,8 +180,8 @@ pub fn document_waits_for_move<S: StoragePort + ?Sized>(
     local_id: &str,
     document_id: &str,
 ) -> Result<bool, RepoError> {
-    let own = &own_placement();
-    waits_for_move(storage, FOLDERS_OF_DOCUMENT, own, document_id, local_id)
+    let (folders, own) = (FOLDERS_OF_DOCUMENT, OWN_PLACEMENT);
+    waits_for_move(storage, folders, own, document_id, local_id)
 }
 
 /// Whether a move of the folder, or of a folder above it, is not settled.
@@ -193,7 +192,7 @@ pub fn container_waits_for_move<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<bool, RepoError> {
-    waits_for_move(storage, "SELECT ?2", &own_placement(), "", container_id)
+    waits_for_move(storage, "SELECT ?2", OWN_PLACEMENT, "", container_id)
 }
 
 /// Whether nothing may be put into the folder yet: its creation is not settled, or a
@@ -213,16 +212,12 @@ pub fn container_takes_nothing_yet<S: StoragePort + ?Sized>(
     waits_for_move(storage, "SELECT ?2", own, container_id, container_id)
 }
 
-/// A refused `document.link` holds nothing. The document was only to get a further folder
-/// and never left its own, so nothing was written for other readers than it has. The app
-/// offers no way to end such an entry, so its text would wait for ever.
-fn own_placement() -> String {
-    format!(
-        "i.lane = 'document.placement' AND i.subject_id = ?1
-         AND NOT (i.intent_type = 'document.link'
-           AND COALESCE(i.hold_kind, '') = '{PLACEMENT_RECONCILED_HOLD_KIND}')"
-    )
-}
+/// A `document.link` holds nothing, whether it waits or was refused. It only gives the
+/// document a further folder; one that also takes it out of a folder is a `document.move`.
+/// The document keeps its readers, so nothing is written for others than it has. The app
+/// offers no way to end a refused one, so its text would wait for ever.
+const OWN_PLACEMENT: &str = "i.lane = 'document.placement' AND i.subject_id = ?1
+         AND i.intent_type <> 'document.link'";
 
 /// `UNION` drops folders that were seen before, so a cycle ends the walk.
 fn waits_for_move<S: StoragePort + ?Sized>(
