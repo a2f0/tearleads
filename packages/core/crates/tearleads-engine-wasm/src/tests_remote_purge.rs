@@ -55,13 +55,13 @@ pub(crate) struct PurgeMock<'a> {
     pub(crate) doc_only: &'a str,
     pub(crate) shared_proj: &'a Value,
     pub(crate) only_proj: &'a Value,
-    /// The answers for further documents, by id.
-    pub(crate) others: &'a Value,
     pub(crate) child_ctr_batch: &'a Value,
     pub(crate) trash_ctr_batch: &'a Value,
-    pub(crate) keep_ctr_batch: &'a Value,
     pub(crate) fail_delete_contains: Option<&'a str>,
     pub(crate) gone_delete_contains: Option<&'a str>,
+    pub(crate) keep_ctr_batch: &'a Value,
+    /// The answers for further documents, by id.
+    pub(crate) others: &'a Value,
     /// Answers unlinks and deletions with this id in the address with 403.
     pub(crate) forbidden_contains: Option<&'a str>,
     /// What the user does on this device while the server answers at this address.

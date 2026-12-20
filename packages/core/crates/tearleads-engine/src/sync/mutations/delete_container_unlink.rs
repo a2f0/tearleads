@@ -60,13 +60,13 @@ fn next_unlink_at<S: StoragePort + ?Sized>(
 /// without the folder that the document has left.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn take_out_of<S, H, K, C, R>(
+    run: &PurgeRun,
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
-    run: &PurgeRun,
     local_id: &str,
     document_id: &str,
     folder: &str,

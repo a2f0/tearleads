@@ -173,13 +173,13 @@ where
         if let Some(folder) = next_unlink(&shown, &current)? {
             exec.insert_verified_doc_projection(document_id.to_owned(), current);
             let outcome = match take_out_of(
+                run,
                 exec,
                 storage,
                 client,
                 crypto,
                 rng,
                 held,
-                run,
                 local_id,
                 document_id,
                 &folder,

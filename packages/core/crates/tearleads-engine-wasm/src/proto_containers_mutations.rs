@@ -443,7 +443,7 @@ pub(crate) fn handle_purge_container<H: EngineHostCallbacks>(
         ctx,
         container_id,
         false,
-        request.continuation.as_deref(),
+        validate_opt_non_empty(request.continuation.as_deref(), "continuation")?,
     )? {
         PurgeOrEmptyResult::Local(local) => purge_container_response::Outcome::Local(local),
         PurgeOrEmptyResult::Remote(remote) => {
@@ -464,7 +464,7 @@ pub(crate) fn handle_empty_trash<H: EngineHostCallbacks>(
         ctx,
         trash_container_id,
         true,
-        request.continuation.as_deref(),
+        validate_opt_non_empty(request.continuation.as_deref(), "continuation")?,
     )? {
         PurgeOrEmptyResult::Local(local) => empty_trash_response::Outcome::Local(local),
         PurgeOrEmptyResult::Remote(remote) => {
