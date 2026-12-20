@@ -136,7 +136,9 @@ async function runWorkflowAttempt<
     }
   });
   // A new engine gives the same number to another request, whose result must
-  // not pass for this one's.
+  // not pass for this one's. Before the wait there is nothing to refuse: the
+  // command either fails with its engine, or was still queued and goes to the
+  // new one. Its answer is taken before another engine can be announced.
   const unsubscribeRestart = client.onEngineRestart?.(() => {
     bufferedStatuses.length = 0;
     waiting?.reject(workflowLostError(operationLabel));

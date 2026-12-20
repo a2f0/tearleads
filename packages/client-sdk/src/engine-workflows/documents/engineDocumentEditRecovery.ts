@@ -81,9 +81,13 @@ function remainingReplacement(
   edit: EditOf<"replaceAttachment">,
   session: EngineDocumentSessionSnapshot,
 ): EngineDocumentSessionEdit | null {
-  const { contentSha256, slotId } = edit.attachment;
+  const { contentSha256, mimeType, name, slotId } = edit.attachment;
   const isReplaced = session.attachments.some(
-    (held) => held.slotId === slotId && held.contentSha256 === contentSha256,
+    (held) =>
+      held.slotId === slotId &&
+      held.contentSha256 === contentSha256 &&
+      held.mimeType === mimeType &&
+      held.name === name,
   );
   const settles =
     edit.settleDeferredInitialUpdate && session.deferInitialUpdate;

@@ -8,6 +8,7 @@ import {
 import { createCoLocatedRustEngineCoordinator } from "./coLocatedRustEngineCoordinator";
 import { createInMemoryEngineBlobStore } from "./coLocatedRustEngineWorker";
 import { isEngineLostError } from "./engineLostError";
+import type { EngineWorkerLeaderState } from "./engineWorkerLeaderMachine";
 import {
   compileEngineWasm,
   createSharedDatabaseBackend,
@@ -23,6 +24,33 @@ async function browserParts() {
     locks: new TestLockManager(),
     wasmModule: await compileEngineWasm(),
   };
+}
+
+/** Makes tabs of one browser that open the same database. */
+async function tabsOfOneDatabase(dbName: string) {
+  const { blobs, hub, locks, wasmModule } = await browserParts();
+  const backend = createSharedDatabaseBackend();
+  return (
+    tabId: string,
+    scopeKey: string,
+    onStateChange?: (state: EngineWorkerLeaderState) => void,
+  ) =>
+    createCoLocatedRustEngineCoordinator({
+      createBroadcastChannel: (name) => hub.create(name),
+      createWorker: () =>
+        new InProcessRustEngineWorker(wasmModule, backend, blobs),
+      locks,
+      ...(onStateChange ? { onStateChange } : {}),
+      openOptions: {
+        cipher: "chacha20",
+        dbName,
+        key: "d".repeat(64),
+        persistence: "memory",
+        runtimePeerSeed: "coord-peer-seed",
+        scopeKey,
+      },
+      tabId,
+    });
 }
 
 describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", () => {
@@ -151,24 +179,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
   });
 
   test("a tab whose database another account has open does not wait for an engine", async () => {
-    const { blobs, hub, locks, wasmModule } = await browserParts();
-    const backend = createSharedDatabaseBackend();
-    const makeTab = (tabId: string, scopeKey: string) =>
-      createCoLocatedRustEngineCoordinator({
-        createBroadcastChannel: (name) => hub.create(name),
-        createWorker: () =>
-          new InProcessRustEngineWorker(wasmModule, backend, blobs),
-        locks,
-        openOptions: {
-          cipher: "chacha20",
-          dbName: "rust-coord-two-scopes",
-          key: "d".repeat(64),
-          persistence: "memory",
-          runtimePeerSeed: "coord-peer-seed",
-          scopeKey,
-        },
-        tabId,
-      });
+    const makeTab = await tabsOfOneDatabase("rust-coord-two-scopes");
     const tabA = makeTab("tab-A", "scope-a");
     const tabB = makeTab("tab-B", "scope-b");
     try {
@@ -184,6 +195,58 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
     } finally {
       await tabB.close();
       await tabA.close();
+    }
+  });
+
+  // They were made for what the engine before held. The next one can have the
+  // note open already, for another tab, and would take the old text for the new.
+  // A note it opened for a view that has closed since would stay open.
+  test("what waits for an open note while the engine is replaced is not sent to the next one", async () => {
+    const makeTab = await tabsOfOneDatabase("rust-coord-waiting-edit");
+    const localId = "doc-waiting-edit";
+    const open = {
+      method: "openDocumentSession",
+      params: { localId },
+    } as const;
+    const olderEdit = {
+      method: "applyDocumentSessionEdit",
+      params: { edit: { kind: "setText", text: "Older text" }, localId },
+    } as const;
+    const close = { localId, method: "closeDocumentSession" } as const;
+    let isFollowing = false;
+    let waiting: Promise<unknown[]> | undefined;
+    const tabA = makeTab("tab-A", "scope-a");
+    const tabB = makeTab("tab-B", "scope-a", (state) => {
+      const hasLeader = state.status === "follower" && state.leaderId !== null;
+      if (hasLeader) isFollowing = true;
+      if (hasLeader || !isFollowing || waiting) return;
+      waiting = Promise.all(
+        [open, olderEdit, close].map((command) =>
+          tabB.execute(command).catch((error: unknown) => error),
+        ),
+      );
+    });
+    try {
+      tabA.start();
+      await waitUntil(() => tabA.getState().status === "leader");
+      tabB.start();
+      await waitUntil(() => isFollowing);
+      await tabB.execute({
+        method: "saveDocument",
+        params: { documentKind: "note", localId, text: "Newer text" },
+      });
+
+      await tabA.close();
+      await waitUntil(() => waiting !== undefined);
+      const answers = (await waiting) ?? [];
+      expect(answers.map(isEngineLostError)).toEqual([true, true, true]);
+      await expect(tabB.execute(olderEdit)).rejects.toThrow("session_not_open");
+      expect(await tabB.execute(open)).toMatchObject({
+        snapshot: { text: "Newer text" },
+      });
+    } finally {
+      await tabA.close();
+      await tabB.close();
     }
   });
 

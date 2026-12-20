@@ -56,6 +56,20 @@ const missing: ReadonlyArray<readonly [string, EngineDocumentSessionEdit]> = [
     "another file in its place",
     { attachment: file("slot-1", "sha-2"), kind: "replaceAttachment" },
   ],
+  [
+    "another name for the same file",
+    {
+      attachment: { ...file("slot-1", "sha-1"), name: "b.txt" },
+      kind: "replaceAttachment",
+    },
+  ],
+  [
+    "another type for the same file",
+    {
+      attachment: { ...file("slot-1", "sha-1"), mimeType: "text/plain" },
+      kind: "replaceAttachment",
+    },
+  ],
 ];
 
 test.each(missing)("%s that was not stored is sent again", (_, edit) => {

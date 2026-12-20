@@ -467,7 +467,7 @@ class CoLocatedRustEngineCoordinatorImpl
       { epoch, leaderId, role },
       this.options.onLeaderChange,
       () => {
-        this.queue.failSessionEdits();
+        this.queue.failSessionCommands();
         this.pushHub.emitEngineRestart();
       },
     );

@@ -22,6 +22,12 @@ interface QueuedCommand {
   timeoutId?: ReturnType<typeof setTimeout> | undefined;
 }
 
+const SESSION_METHODS: ReadonlySet<string> = new Set([
+  "openDocumentSession",
+  "applyDocumentSessionEdit",
+  "closeDocumentSession",
+]);
+
 /** Queues commands issued while leader election or failover is in progress. */
 export class CoLocatedRustCommandQueue {
   private readonly queued: QueuedCommand[] = [];
@@ -78,11 +84,10 @@ export class CoLocatedRustCommandQueue {
     }
   }
 
-  /** Refuses the edits: their documents were open in the engine before. */
-  failSessionEdits(): void {
-    this.fail(
-      "The engine was replaced.",
-      (item) => item.command.method === "applyDocumentSessionEdit",
+  /** Refuses what was asked about open documents. Their views open them again. */
+  failSessionCommands(): void {
+    this.fail("The engine was replaced.", ({ command }) =>
+      SESSION_METHODS.has(command.method),
     );
   }
 
