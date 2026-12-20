@@ -70,6 +70,15 @@ interface DocumentListings {
   }[];
 }
 
+function isDocumentListings(body: unknown): body is DocumentListings {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    "results" in body &&
+    Array.isArray(body.results)
+  );
+}
+
 /** Lists `document` to `device` in the folder `to` instead of `from`. */
 export function listDocumentIn(
   device: Device,
@@ -91,7 +100,8 @@ export function listMatchingDocumentIn(
   device.transport.rewriteResponses(
     ({ path }) => path === DOCUMENT_LISTINGS,
     (body) => {
-      const { results } = body as DocumentListings;
+      if (!isDocumentListings(body)) throw device.failure("got no listings");
+      const { results } = body;
       for (const { laneId, page } of results) {
         if (!page || laneId !== `docs:${from.id}`) continue;
         const item = page.items.find(({ id }) => matches(id));
