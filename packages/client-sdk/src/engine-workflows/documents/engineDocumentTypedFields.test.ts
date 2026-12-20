@@ -29,7 +29,7 @@ test("an unsaved value is there again when a newer one is withdrawn", () => {
     { edit: 1, reason: "refused", type: "failed" },
     typed(2, { city: "Chur" }),
   );
-  expect(showTypedFields(typedOver, ENGINE).city).toBe("Chur");
+  expect(showTypedFields(typedOver, ENGINE)).toMatchObject({ city: "Chur" });
   // An edit that was sent in between takes the unsaved value along.
   expect(unsavedFieldPatch(typedOver)).toEqual({ city: "Basel" });
 
@@ -37,7 +37,7 @@ test("an unsaved value is there again when a newer one is withdrawn", () => {
     edit: 2,
     type: "withdrawn",
   });
-  expect(showTypedFields(withdrawn, ENGINE).city).toBe("Basel");
+  expect(showTypedFields(withdrawn, ENGINE)).toMatchObject({ city: "Basel" });
   expect(unsavedFieldPatch(withdrawn)).toEqual({ city: "Basel" });
   expect(unsavedFieldsReason(withdrawn)).toBe("refused");
 

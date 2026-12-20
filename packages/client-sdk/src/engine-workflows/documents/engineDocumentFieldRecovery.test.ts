@@ -60,7 +60,7 @@ test("a newer value that nobody wants any more leaves the unsaved one", async ()
     { city: "Chur" },
     { stillCurrent: () => isWanted },
   );
-  expect(store.getSnapshot().structuredFields.city).toBe("Chur");
+  expect(store.getSnapshot().structuredFields).toMatchObject({ city: "Chur" });
   isWanted = false;
   await typed;
   expect(store.getSnapshot()).toMatchObject({
