@@ -1,6 +1,9 @@
 //! A folder belongs to an organization that its maker founded or has joined.
 
+use tearleads_client::repos::incidents::list_security_incidents;
+
 use super::*;
+use crate::tests_live_sync_fixtures::find_http_effect;
 
 const OTHER_ORG: &str = "99999999-9999-4999-8999-999999999999";
 
@@ -55,12 +58,19 @@ fn policy_founded_by(groups: &Groups, founder: &LiveActor, keys: &TestKeys) -> V
     })
 }
 
-/// Bob made the folder in an organization that Alice has joined, and she changes it on
-/// a new device. The organization's policy tells who founded it, which is read once.
-#[test]
-fn a_new_device_changes_a_folder_of_an_organization_that_somebody_else_founded() {
-    for bob_founded_it in [true, false] {
-        let mut groups = Groups::live();
+/// Alice's device, and a folder that is new on it. Bob made the folder in
+/// [`OTHER_ORG`] and gave her access to it.
+struct Colleague {
+    groups: Groups,
+    folder: Value,
+    policy: Value,
+    /// Who signs a change of the folder, and for whom.
+    change: Value,
+}
+
+impl Colleague {
+    fn new(bob_founded_it: bool) -> Self {
+        let mut groups = Groups::new();
         pin_identity(&groups.host, USER_ID, &groups.fx.alice);
         pin_identity(&groups.host, BOB_ID, &groups.fx.bob);
         let alice = live_actor(&groups.fx.alice, OTHER_ORG);
@@ -79,35 +89,59 @@ fn a_new_device_changes_a_folder_of_an_organization_that_somebody_else_founded()
             access_level: "admin",
         };
         let folder = groups.shared_to(&for_alice, &bob);
-        let signer = |actor: &LiveActor, keys: &TestKeys| {
+        let signers = [(&alice, &groups.fx.alice), (&bob, &groups.fx.bob)].map(|(actor, keys)| {
             json!({
                 "userId": actor.author.signer_user_id,
                 "deviceId": actor.author.signer_device_id,
                 "keyFingerprint": keys.signing_fp,
                 "publicKeyBase64": encode_canonical_base64(&keys.verify_key),
             })
-        };
-        let signers = [
-            signer(&alice, &groups.fx.alice),
-            signer(&bob, &groups.fx.bob),
-        ];
+        });
+        let change = json!({
+            "author": alice.credentials_json("seed")["author"],
+            "signerPublicKeys": signers,
+            "claimToken": "0123456789abcdef",
+            "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "write" },
+        });
+        Self {
+            groups,
+            folder,
+            policy,
+            change,
+        }
+    }
 
-        let change = json!({ "signerPublicKeys": signers, "claimToken": "0123456789abcdef" });
-        let mut next = groups.ask_container("rekey", &folder, &change);
+    /// Asks for `operation` and answers what is read for it. Returns all requests up
+    /// to the first that is no such read, and what the engine said last.
+    fn ask(&mut self, operation: &str) -> (Vec<String>, Value) {
+        let mut next = self
+            .groups
+            .ask_container(operation, &self.folder, &self.change);
         let mut asked = Vec::new();
-        while next["effects"] != json!([]) {
-            let (id, _, url, _) = first_http(&next);
+        while let Some((id, _, url, _)) = find_http_effect(&next) {
             let answer = if url.ends_with("/writer-projections/query") {
-                served(&folder)
+                served(&self.folder)
             } else if url.ends_with("/policy") {
-                policy.clone()
+                self.policy.clone()
             } else {
                 asked.push(url);
                 break;
             };
             asked.push(url);
-            next = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
+            next = deliver_json(&self.groups.host, &mut self.groups.state, id, 200, &answer);
         }
+        (asked, next)
+    }
+}
+
+/// The organization's policy tells who founded it, which is read once.
+#[test]
+fn a_new_device_changes_a_folder_of_an_organization_that_somebody_else_founded() {
+    for bob_founded_it in [true, false] {
+        let mut colleague = Colleague::new(bob_founded_it);
+        colleague.groups.go_live();
+
+        let (asked, next) = colleague.ask("rekey");
         let of_the_policy = format!("/principals/organization/{OTHER_ORG}/policy");
         let reads = asked.iter().filter(|url| url.ends_with(&of_the_policy));
         assert_eq!(reads.count(), 1, "{asked:?}");
@@ -118,4 +152,22 @@ fn a_new_device_changes_a_folder_of_an_organization_that_somebody_else_founded()
             assert!(error.contains("not by the founder"), "{error}");
         }
     }
+}
+
+/// Nothing can be read before live sync has started. The refusal is no incident, and
+/// the same share goes out afterwards.
+#[test]
+fn a_share_of_a_folder_that_is_new_here_waits_for_live_sync() {
+    let mut colleague = Colleague::new(true);
+    let (asked, refused) = colleague.ask("share");
+    assert!(asked.is_empty(), "{asked:?}");
+    let error = refused["lastWorkflowResult"]["error"].as_str().unwrap();
+    assert!(error.contains("is stale"), "{error}");
+    let mut storage = HostStoragePort::new(&colleague.groups.host);
+    assert_eq!(list_security_incidents(&mut storage, 10).unwrap().len(), 0);
+
+    colleague.groups.go_live();
+    let (asked, next) = colleague.ask("share");
+    let is_sent = asked.last().is_some_and(|url| url.ends_with("/share"));
+    assert!(is_sent, "{asked:?} {next}");
 }

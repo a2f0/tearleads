@@ -81,7 +81,8 @@ pub(super) fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &Test
 /// The container that `projection` describes, as the server answers a request for it.
 pub(super) fn served(projection: &Value) -> Value {
     let mut answer = encode_projection_query_body(projection);
-    answer["policyEvidenceByOrganization"] = json!({ ORG_ID: { "organizationPayloads": [] } });
+    let org_id = projection["organizationId"].as_str().unwrap();
+    answer["policyEvidenceByOrganization"] = json!({ org_id: { "organizationPayloads": [] } });
     let level = &projection["containerKeks"][0];
     let history = level["containerManifestHistory"].as_array().unwrap();
     let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
@@ -168,15 +169,19 @@ impl Groups {
     /// The organization, with the live executor that a signed-in app has.
     fn live() -> Self {
         let mut groups = Self::new();
-        let mut credentials = live_actor(&groups.fx.alice, ORG_ID).credentials_json("seed");
+        groups.go_live();
+        groups
+    }
+
+    fn go_live(&mut self) {
+        let mut credentials = live_actor(&self.fx.alice, ORG_ID).credentials_json("seed");
         credentials["author"]["signerDeviceId"] = json!("dev-1");
         let _ = call_ok(
-            &groups.host,
-            &mut groups.state,
+            &self.host,
+            &mut self.state,
             "syncInstallCredentials",
             &credentials,
         );
-        groups
     }
 
     /// Alice's container, shared with `group`.

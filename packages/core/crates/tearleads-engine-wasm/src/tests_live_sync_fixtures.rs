@@ -4,6 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::principal_policy::{
+    PrincipalPolicyBundle, save_current_principal_policy_bundle,
+};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
@@ -26,9 +29,10 @@ use tearleads_engine::sync::projections_wire::{
 use zeroize::Zeroizing;
 
 use crate::commands::dispatch_engine_command_with_state;
-use crate::host_bridge::HostRng;
+use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
+use crate::tests_live_sync::ORG_ID;
 
 pub(crate) struct LiveActor {
     pub(crate) author: ContainerMutationAuthor,
@@ -379,6 +383,30 @@ pub(crate) fn find_http_effect(result: &Value) -> Option<(u64, String, String, V
     ))
 }
 
+/// Makes this device know that `user_id` founded `org_id`, as reading its policy does.
+/// A root folder by anyone else is refused, and by nobody known has to wait.
+pub(crate) fn know_founder(host: &NativeCallbackHost, org_id: &str, user_id: &str) {
+    let bundle = PrincipalPolicyBundle {
+        principal_type: "organization".to_owned(),
+        principal_id: org_id.to_owned(),
+        state_hash: format!("state-{org_id}"),
+        is_current: true,
+        identity_bundle_format: 1,
+        current_state_json: json!({ "version": 1, "signerUserId": user_id }).to_string(),
+        current_payload_json: "{}".to_owned(),
+        current_projection_json: "{}".to_owned(),
+        current_grants_json: "[]".to_owned(),
+        current_member_envelopes_json: "[]".to_owned(),
+        previous_states_json: "[]".to_owned(),
+        updated_at: "2026-04-01T00:00:00Z".to_owned(),
+    };
+    let mut storage = HostStoragePort::new(host);
+    let saved = save_current_principal_policy_bundle(&mut storage, &bundle, 1, None, None, &[]);
+    assert!(saved.unwrap());
+}
+
+/// `foreign` founded the organization, so that only who made a folder or a note is
+/// wrong about what it signs.
 pub(crate) fn install_credentials_with_foreign_signer(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
@@ -394,6 +422,7 @@ pub(crate) fn install_credentials_with_foreign_signer(
         "publicKeyBase64": encode_canonical_base64(&foreign.author.signer_public_key),
     }]);
     let _ = call_ok(host, state, "syncInstallCredentials", &creds);
+    know_founder(host, ORG_ID, &foreign.author.signer_user_id);
 }
 
 pub(crate) fn deliver_http_json(
