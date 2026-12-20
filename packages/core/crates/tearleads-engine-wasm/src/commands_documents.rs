@@ -23,12 +23,12 @@ use tearleads_engine::crdt::document_shape::{
 use tearleads_engine::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
-use tearleads_engine::editing::resolve_export_base_version;
+use tearleads_engine::editing::{DOCUMENTS_APP_KIND, resolve_export_base_version};
 use tearleads_engine::materializer::DocumentMaterializationSummary;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
-use tearleads_engine::sync::derive_record_peer_id as engine_derive_record_peer_id;
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
+use tearleads_engine::sync::{self, derive_record_peer_id as engine_derive_record_peer_id};
 use zeroize::Zeroize as _;
 
 #[cfg(test)]
@@ -58,6 +58,19 @@ pub(crate) fn derive_record_peer_id(
 ) -> Result<u64, (&'static str, String)> {
     engine_derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)
         .map_err(crate::cmd_errors::crdt_err)
+}
+
+/// The writer number for an edit that may create the record's row.
+pub(crate) fn resolve_record_writer<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    rng: &mut HostRng<'_, H>,
+    app_kind: &str,
+    local_id: &str,
+    runtime_seed: &str,
+    user_id: Option<&str>,
+) -> Result<sync::RecordWriter, (&'static str, String)> {
+    sync::resolve_record_writer(storage, rng, app_kind, local_id, runtime_seed, user_id)
+        .map_err(crate::cmd_errors::sync_err)
 }
 
 fn load_or_init_document<H: EngineHostCallbacks>(
@@ -196,13 +209,19 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
     let existing = load_existing_editable_document(&mut storage, input.local_id)?;
-    let peer_salt = existing.as_ref().and_then(|rec| rec.peer_salt.as_deref());
-    let peer_id = derive_record_peer_id(input.runtime_seed, user_id, input.local_id, peer_salt)?;
+    let writer = resolve_record_writer(
+        &mut storage,
+        &mut rng,
+        DOCUMENTS_APP_KIND,
+        input.local_id,
+        input.runtime_seed,
+        user_id,
+    )?;
     let (doc, start_vv_b64) = load_or_init_document(
         &mut storage,
         input.local_id,
         input.document_kind,
-        peer_id,
+        writer.peer_id,
         existing.as_ref(),
     )?;
     apply_document_mutations_core(
@@ -236,6 +255,7 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
         input.document_id.map(str::to_owned),
         input.effective_access_level,
         existing.as_ref(),
+        writer.new_row_salt,
         &end_vv_b64,
         &now_iso,
     );

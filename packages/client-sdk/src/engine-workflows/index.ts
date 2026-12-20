@@ -99,6 +99,7 @@ export {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,
 } from "./documents/engineContainerItemWindow";
+export { runEngineCheckHeldAttachments } from "./documents/engineDocumentHeldFiles";
 export {
   type AsyncLoadableDocumentHistory,
   inspectEngineDocumentBlame,
@@ -169,7 +170,6 @@ export {
   type EngineDocumentOpsContext,
   requestEngineDocumentSync,
   runEngineAttachFiles,
-  runEngineCheckHeldAttachments,
   runEngineRelinkDocument,
   runEngineReplaceAttachment,
   runEngineRestoreDocumentContent,

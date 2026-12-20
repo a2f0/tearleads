@@ -1,0 +1,228 @@
+//! A record that an edit creates may have had an earlier local copy, whose changes
+//! the server already has: the user's own contact card has the same local name in
+//! every database, and a folder can be renamed before its name was read. The edit
+//! must not go on under the writer number of that copy.
+
+#![allow(clippy::unwrap_used)]
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, StoragePort as _};
+use tearleads_client::repos::documents::get_document;
+use tearleads_engine::auth::derive_system_container_id;
+use tearleads_engine::crdt::decode_version_vector;
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+use tearleads_engine::sync::derive_record_peer_id;
+
+use crate::host_bridge::HostStoragePort;
+use crate::session_state::WasmEngineState;
+use crate::test_host::NativeCallbackHost;
+use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
+use crate::tests_live_sync_fixtures::call_ok;
+use crate::tests_mutations::{ROOT_ID, mark_container_synced, setup_local_root};
+
+const CARD: &str = "self_contact_v1_card";
+const FOLDER: &str = "folder-1";
+
+struct Device {
+    host: NativeCallbackHost,
+    state: WasmEngineState,
+}
+
+/// A device with an empty database. The seed is the same on each of them.
+fn device(random: u64) -> Device {
+    let (host, state) = setup_local_root();
+    host.start_rng_at(random);
+    Device { host, state }
+}
+
+impl Device {
+    fn call(&mut self, command: &str, mut params: Value) -> Value {
+        let fields = params.as_object_mut().unwrap();
+        fields.insert("runtimePeerSeed".to_owned(), RUNTIME_SEED.into());
+        fields.insert("userId".to_owned(), USER_ID.into());
+        call_ok(&self.host, &mut self.state, command, &params)
+    }
+
+    /// The writer numbers in the record's history, and the salt in its row.
+    fn writers(&self, app_kind: &str, local_id: &str) -> (Vec<u64>, Option<String>) {
+        let mut storage = HostStoragePort::new(&self.host);
+        let row = get_document(&mut storage, app_kind, local_id)
+            .unwrap()
+            .unwrap();
+        let version = decode_version_vector(Some(&row.snapshot_end_version)).unwrap();
+        (version.keys().copied().collect(), row.peer_salt)
+    }
+
+    /// Creates the card, closes it, and changes it.
+    fn write_card(&mut self) {
+        let _ = self.call(
+            "openDocumentSession",
+            json!({
+                "localId": CARD,
+                "containerId": ROOT_ID,
+                "documentKind": "contact",
+                "createIfMissing": true,
+                "initialFields": { "isSelf": "true" },
+            }),
+        );
+        self.change_card("A nickname");
+    }
+
+    fn change_card(&mut self, text: &str) {
+        let _ = self.call("closeDocumentSession", json!({ "localId": CARD }));
+        let _ = self.call("openDocumentSession", json!({ "localId": CARD }));
+        let _ = self.call(
+            "applyDocumentSessionEdit",
+            json!({ "localId": CARD, "edit": { "kind": "setText", "text": text } }),
+        );
+    }
+
+    fn save_card(&mut self, text: &str) {
+        let _ = self.call(
+            "saveDocument",
+            json!({
+                "localId": CARD,
+                "containerId": ROOT_ID,
+                "organizationId": ORG_ID,
+                "text": text,
+            }),
+        );
+    }
+
+    /// A folder whose name this database does not have yet.
+    fn list_folder(&mut self) {
+        let _ = call_ok(
+            &self.host,
+            &mut self.state,
+            "upsertContainer",
+            &json!({
+                "id": FOLDER,
+                "organizationId": ORG_ID,
+                "parentId": ROOT_ID,
+                "effectiveAccessLevel": "admin",
+            }),
+        );
+        mark_container_synced(&self.host, FOLDER, "meta-folder-1");
+    }
+
+    /// Rows as an earlier version left them.
+    fn forget_salts(&self) {
+        let mut storage = HostStoragePort::new(&self.host);
+        let query = SqlQuery {
+            sql: r#"UPDATE "documents" SET peer_salt = NULL"#.to_owned(),
+            bindings: vec![],
+        };
+        let _ = storage.exec(&query).unwrap();
+    }
+
+    fn rename(&mut self, folder: &str, name: &str) {
+        let _ = self.call(
+            "renameContainer",
+            json!({ "containerId": folder, "name": name }),
+        );
+    }
+}
+
+fn number(local_id: &str, salt: Option<&str>) -> u64 {
+    derive_record_peer_id(RUNTIME_SEED, Some(USER_ID), local_id, salt).unwrap()
+}
+
+/// Two databases one after the other write the record under two numbers, neither of
+/// them the one that an earlier version gave it.
+fn assert_new_number_each_time(app_kind: &str, local_id: &str, write: fn(&mut Device)) {
+    let [first, second] = [11, 12].map(|random| {
+        let mut device = device(random);
+        write(&mut device);
+        let (writers, salt) = device.writers(app_kind, local_id);
+        // Every later edit goes on under the number of the first one.
+        assert_eq!(writers, [number(local_id, salt.as_deref())]);
+        writers
+    });
+    assert_ne!(first, second);
+    assert!(!first.contains(&number(local_id, None)));
+}
+
+#[test]
+fn a_contact_card_that_is_created_again_gets_another_number() {
+    assert_new_number_each_time("documents", CARD, Device::write_card);
+}
+
+#[test]
+fn a_saved_note_that_is_created_again_gets_another_number() {
+    assert_new_number_each_time("documents", CARD, |device| {
+        device.save_card("Saved");
+        device.save_card("Saved twice");
+    });
+}
+
+#[test]
+fn a_folder_renamed_before_its_name_was_read_gets_one_new_number() {
+    assert_new_number_each_time(CONTAINER_METADATA_APP_KIND, FOLDER, |device| {
+        device.list_folder();
+        device.rename(FOLDER, "Renamed");
+        device.rename(FOLDER, "Renamed twice");
+        let _ = device.call(
+            "setContainerIcon",
+            json!({ "containerId": FOLDER, "icon": "lucide:star" }),
+        );
+    });
+}
+
+/// The folder has the same id in every database. It gets its icon in a second step,
+/// as an older one does, and the row may have got a new salt by then.
+#[test]
+fn a_system_folder_that_is_set_up_again_gets_another_number() {
+    let folder = derive_system_container_id(ROOT_ID, "contacts");
+    assert_new_number_each_time(CONTAINER_METADATA_APP_KIND, &folder, |device| {
+        for icon in [Value::Null, "lucide:users".into()] {
+            let _ = device.call(
+                "ensureSystemContainer",
+                json!({
+                    "parentId": ROOT_ID,
+                    "organizationId": ORG_ID,
+                    "systemSlot": "contacts",
+                    "name": "Contacts",
+                    "icon": icon,
+                    "deferRemoteSync": true,
+                }),
+            );
+        }
+        let folder = derive_system_container_id(ROOT_ID, "contacts");
+        device.rename(&folder, "Renamed");
+    });
+}
+
+#[test]
+fn a_note_from_an_earlier_version_keeps_its_number() {
+    let mut device = device(11);
+    device.save_card("Written before");
+    device.forget_salts();
+    let (before, _) = device.writers("documents", CARD);
+
+    device.change_card("Changed now");
+    device.save_card("Saved now");
+
+    let (after, salt) = device.writers("documents", CARD);
+    assert_eq!(salt, None);
+    assert!(after.contains(&number(CARD, None)));
+    assert!(after.len() <= before.len() + 1);
+}
+
+#[test]
+fn a_folder_from_an_earlier_version_keeps_its_number() {
+    let mut device = device(11);
+    let created = device.call(
+        "createChildContainer",
+        json!({ "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Created" }),
+    );
+    let folder = created["container"]["id"].as_str().unwrap().to_owned();
+    device.forget_salts();
+    let (before, _) = device.writers(CONTAINER_METADATA_APP_KIND, &folder);
+
+    device.rename(&folder, "Renamed");
+
+    let (after, salt) = device.writers(CONTAINER_METADATA_APP_KIND, &folder);
+    assert_eq!(salt, None);
+    assert!(after.contains(&number(&folder, None)));
+    assert_eq!(after.len(), before.len() + 1);
+}

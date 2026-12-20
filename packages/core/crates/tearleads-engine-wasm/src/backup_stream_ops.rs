@@ -430,6 +430,7 @@ pub(crate) fn finish_backup_restore_core<H: EngineHostCallbacks>(
         &mut storage,
         &mut blobs,
         &crypto,
+        &mut HostRng::new(host),
         &clock,
         dyn_source,
         &RestoreLocalBackupOptions {

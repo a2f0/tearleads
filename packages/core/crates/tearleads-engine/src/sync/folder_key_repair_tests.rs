@@ -36,7 +36,7 @@ use super::server_fixture::{Lane, Sent, Server};
 const QUERY: &str = "/containers/writer-projections/query";
 const DEEP: &str = "ctr-deep";
 
-fn create_the_note(l: &mut Lane<'_, '_>, folder: &str) -> Result<(), SyncError> {
+pub(super) fn create_the_note(l: &mut Lane<'_, '_>, folder: &str) -> Result<(), SyncError> {
     let exec = &mut *l.exec;
     exec.promote_local_document(
         l.db,

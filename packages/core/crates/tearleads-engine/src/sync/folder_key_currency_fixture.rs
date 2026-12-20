@@ -39,6 +39,7 @@ use super::super::crypto_kek_wrap::{
 };
 use super::super::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_loro_update};
 use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::executor_chains::TrustedUserChainHistory;
 use super::super::executor_doc_adopt_move::build_primed_doc_projection_from_create;
 use super::super::executor_doc_ops::build_document_create_plan_with_id;
 use super::super::executor_doc_promote::PreparedPromoteAttempt;
@@ -184,6 +185,18 @@ pub(super) fn relabel(projection: &Value, rewrapped: Option<&[u8; 32]>) -> Value
     out
 }
 
+/// The devices that folders name for `user`.
+fn devices_of(user: &UserActor) -> TrustedUserChainHistory {
+    TrustedUserChainHistory {
+        user_id: user.target.user_id.clone(),
+        root_signing_key_fingerprint: hex_lower(&sha256_bytes(&user.author.signer_public_key)),
+        root_signing_public_key: user.author.signer_public_key.clone(),
+        state_hashes_by_version: vec![(1, user.target.user_device_state_hash.clone())],
+        devices: Vec::new(),
+        head_version: 1,
+    }
+}
+
 impl Removed {
     pub(super) fn new() -> Self {
         Self::with_sub(|_, sub| sub)
@@ -238,6 +251,8 @@ impl Removed {
         }
         for known in [alice, bob, carol] {
             exec.register_user_target(known.target.clone());
+            let (id, devices) = (known.target.user_id.clone(), devices_of(known));
+            let _ = exec.trusted_chain_histories.insert(id, devices);
         }
         exec
     }

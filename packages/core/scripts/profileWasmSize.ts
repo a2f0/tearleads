@@ -87,22 +87,24 @@ async function rewriteWasm(
 
 /** Orders functions as both WASM builds do, keeping their own names. */
 async function orderFunctions(path: string): Promise<void> {
-  await rewriteWasm(path, nameFunctionsByPosition);
-  runOrThrow(
-    "wasm-opt",
-    [
-      "--optimize-level=2",
-      "--shrink-level=2",
-      "--reorder-functions-by-name",
-      "--debuginfo",
-      ...WASM_FEATURES,
-      path,
-      "-o",
-      path,
-    ],
-    PKG_ROOT,
-  );
-  await rewriteWasm(path, restoreFunctionNames);
+  for (let round = 0; round < 2; round += 1) {
+    await rewriteWasm(path, nameFunctionsByPosition);
+    runOrThrow(
+      "wasm-opt",
+      [
+        "--optimize-level=2",
+        "--shrink-level=2",
+        "--reorder-functions-by-name",
+        "--debuginfo",
+        ...WASM_FEATURES,
+        path,
+        "-o",
+        path,
+      ],
+      PKG_ROOT,
+    );
+    await rewriteWasm(path, restoreFunctionNames);
+  }
 }
 
 async function buildSymbolizedWasm(

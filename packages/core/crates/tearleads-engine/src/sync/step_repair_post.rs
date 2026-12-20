@@ -12,9 +12,11 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_inc
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{
-    RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
+    CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
-use super::step_repair_carried::{decode_descendant_batch_response, rekey_error};
+use super::step_repair_carried::{
+    decode_descendant_batch_response, people_of_descendants, rekey_error,
+};
 
 impl RepairDocumentAncestorsStep {
     pub(super) fn step_post_rekey_phase<P: StepPorts>(
@@ -41,14 +43,14 @@ impl RepairDocumentAncestorsStep {
                 ctx,
                 unique_ids,
                 served_by_id,
-                refresh,
+                reads,
             } => Ok(self
                 .step_refresh_carried_recipients(
                     deps,
                     ctx,
                     unique_ids,
                     served_by_id,
-                    refresh,
+                    reads,
                     incoming,
                 )?
                 .map(SyncStepProgress::NeedHttp)),
@@ -123,9 +125,8 @@ impl RepairDocumentAncestorsStep {
         unique_ids: Vec<String>,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let (served_by_id, outdated) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
-        let refresh = RecipientRefreshStep::new(outdated);
-        self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, refresh, None)
+        let (served_by_id, reads) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
+        self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, reads, None)
     }
 
     fn step_refresh_carried_recipients<P: StepPorts>(
@@ -134,16 +135,31 @@ impl RepairDocumentAncestorsStep {
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
         served_by_id: BTreeMap<String, Value>,
-        mut refresh: RecipientRefreshStep,
-        incoming: Option<Result<HttpResponse, PortError>>,
+        mut reads: CarriedReads,
+        mut incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        match refresh.step(deps, incoming) {
+        let progress = loop {
+            let signers = match &mut reads {
+                CarriedReads::People(people) => break people.step(deps, incoming.take()),
+                CarriedReads::Signers(signers) => signers,
+            };
+            match signers.step(deps, incoming.take()) {
+                Ok(SyncStepProgress::Done(())) => {}
+                progress => break progress,
+            }
+            let held = signers.take_held();
+            match people_of_descendants(deps, &ctx.primary_plan, &served_by_id, held) {
+                Ok(people) => reads = CarriedReads::People(RecipientRefreshStep::new(people)),
+                Err(err) => break Err(err),
+            }
+        };
+        match progress {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::RefreshCarriedRecipients {
                     ctx,
                     unique_ids,
                     served_by_id,
-                    refresh,
+                    reads,
                 };
                 Ok(Some(req))
             }

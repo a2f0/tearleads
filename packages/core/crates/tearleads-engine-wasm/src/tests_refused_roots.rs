@@ -28,9 +28,10 @@ use crate::tests_mutations::{ROOT_ID, upsert_root};
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_purge::{
-    CHILD, KEEP, ONLY, PARENT, PurgeMock, SHARED, TRASH, drive_purge_tape, setup_trash_tree,
+    CHILD, KEEP, ONLY, PARENT, SHARED, TRASH, drive_purge_tape, setup_trash_tree,
 };
 use crate::tests_remote_purge_fixtures::build_trash_purge_projections;
+use crate::tests_remote_purge_placement::serving;
 use crate::tests_root_membership::{T0, T1, seed_synced_ctr, step_until_parent_lanes_request};
 use crate::tests_root_membership_sweep::{ids_row, paired_batch_resp};
 use crate::tests_wave8b_runtime::init_authed_sync;
@@ -228,19 +229,11 @@ fn a_refused_deletion_makes_the_page_read_its_folders_again() {
     let ids = [TRASH, KEEP, PARENT, CHILD, SHARED, ONLY];
     setup_trash_tree(&host, &mut state, ids);
     let path = [ROOT_ID, TRASH, PARENT, CHILD, KEEP];
-    let notes = (SHARED, ONLY);
-    let there = build_trash_purge_projections(&host, "org-elsewhere", path, notes, None, &actor);
-    let mock = PurgeMock {
-        proof: &RefCell::new(None),
-        doc_shared: SHARED,
-        doc_only: ONLY,
-        shared_proj: &there.shared_proj,
-        only_proj: &there.only_proj,
-        child_ctr_batch: &there.child_ctr_batch,
-        trash_ctr_batch: &there.trash_ctr_batch,
-        fail_delete_contains: None,
-        gone_delete_contains: None,
-    };
+    let notes = (SHARED, ONLY, &[][..]);
+    let no_slot = (None, false);
+    let there = build_trash_purge_projections(&host, "org-elsewhere", path, notes, no_slot, &actor);
+    let proof = RefCell::new(None);
+    let mock = serving(&there, &proof);
     let trash = json!({ "trashContainerId": TRASH });
     let start = call_ok(&host, &mut state, "emptyTrash", &trash)["syncStatus"].clone();
     let (end, requests) = drive_purge_tape(&host, &mut state, start, &mock);
