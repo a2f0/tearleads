@@ -28,14 +28,14 @@ use super::executor_trust::fetch_and_verify_container_projection;
 use super::held_people::HeldPeople;
 use super::mutations::{
     ContainerRotationPlanInput, ContainerShareRecipient, build_container_rekey_plan,
-    unwrap_container_kek_path_for_mutation,
+    rebase_container_writer_projection, unwrap_container_kek_path_for_mutation,
 };
 use super::named_identity::UnstoredIdentity;
 use super::projections_wire::HeldProjectionCitations;
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::{CLOCK, Folder, stop};
 use super::step_recipient_refresh_identity_tests::{
-    Here, above_and_below_of, identity, introduce, root_key_of,
+    Here, above_and_below_before, above_and_below_of, identity, introduce, root_key_of,
 };
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
@@ -54,9 +54,11 @@ fn rekeyed_by(signer: &UserActor, folder: &Value, readers: [&UserActor; 2]) -> V
     let before =
         unwrap_container_kek_path_for_mutation(&PureRustBulkCrypto, folder, &keys, &none).unwrap();
     let targets = readers.map(|it| (it.target.user_id.clone(), it.target.clone()));
+    let leaf = folder["path"].as_array().unwrap().last().unwrap();
+    let epoch = leaf["state"]["epoch"].as_u64().unwrap();
     build_container_rekey_plan(
         &PureRustBulkCrypto,
-        &mut SplitMixRng(0xDA),
+        &mut SplitMixRng(0xDA00 + epoch),
         &ContainerRotationPlanInput {
             projection: folder,
             keyring_entries_override: None,
@@ -183,10 +185,13 @@ fn a_refused_folder_does_not_vouch_for_whom_it_names() {
 fn a_folder_below_that_conflicts_with_the_verified_one_introduces_nobody() {
     let mut here = Here::new();
     let [erin, invented] = two_erins();
-    let (above, below) = above_and_below_of(&erin.target, &here.alice);
-    here.has_verified(&rekeyed_by(&here.alice, &below, [&here.alice, &erin]));
+    let (above, below) = above_and_below_before(&erin.target, &here.alice);
+    let below_after = |change: Value| rebase_container_writer_projection(&change, &above).unwrap();
+    let newest = rekeyed_by(&here.alice, &below, [&here.alice, &erin]);
+    here.has_verified(&below_after(newest));
 
     let conflicting = rekeyed_by(&invented, &below, [&here.alice, &invented]);
+    let conflicting = below_after(conflicting);
     let reads = |request: &HttpRequest| {
         if asks_below(request) {
             return Some(encode_container_query_response(&[&conflicting]));

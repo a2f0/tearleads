@@ -237,6 +237,16 @@ pub(super) fn above_and_below_of(
     target: &UserEncryptionTarget,
     alice: &UserActor,
 ) -> (Value, Value) {
+    let (above, below) = above_and_below_before(target, alice);
+    let below = rebase_container_writer_projection(&below, &above).unwrap();
+    (above, below)
+}
+
+/// The same, with the one below as it was before the other needed a new key.
+pub(super) fn above_and_below_before(
+    target: &UserEncryptionTarget,
+    alice: &UserActor,
+) -> (Value, Value) {
     let rng = &mut SplitMixRng(6);
     let root = make_root_plan(&mut TestRng(5), ORG, "ctr-root", alice).writer_projection;
     let above = folder_in(rng, &root, "ctr-above", alice);
@@ -247,7 +257,6 @@ pub(super) fn above_and_below_of(
     };
     let (below, _) = share_container_to(rng, &below, alice, &recipient, SIGNED_AT);
     let above = rebase_container_writer_projection(&above, &rekeyed(&root, alice)).unwrap();
-    let below = rebase_container_writer_projection(&below, &above).unwrap();
     (above, below)
 }
 
