@@ -300,7 +300,9 @@ impl SyncLaneScheduler {
             );
         }
         let entry = self.lanes.get_mut(&key)?;
-        entry.kind = kind;
+        if !super::false_deletions::preserves_existing_local_id(&entry.kind, &kind) {
+            entry.kind = kind;
+        }
         Some(entry)
     }
 

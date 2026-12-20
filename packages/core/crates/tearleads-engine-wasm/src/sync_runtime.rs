@@ -61,6 +61,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) session_root_binding: Option<(String, String, String)>,
     /// Container IDs rejected by cryptographic creator verification in this session.
     pub(crate) rejected_reconcile_targets: BTreeSet<String>,
+    /// Organizations whose contradicted deletion check ended unsettled in this session.
+    pub(crate) unsettled_deletion_orgs: BTreeSet<String>,
     /// Subject IDs of `409 -> 404` parked creates awaiting one-time org-wide
     /// parent widening; removed once widened.
     pub(crate) pending_deleted_create_widening: BTreeSet<String>,
@@ -115,6 +117,7 @@ impl WasmSyncRuntime {
             inspected_pairings: StringMap::new(),
             session_root_binding: None,
             rejected_reconcile_targets: BTreeSet::new(),
+            unsettled_deletion_orgs: BTreeSet::new(),
             pending_deleted_create_widening: BTreeSet::new(),
             claimed_role_ids: BTreeSet::new(),
             adoption_retry_state: StringMap::new(),
@@ -172,6 +175,7 @@ impl WasmSyncRuntime {
         if switched_authenticated_user {
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
+            self.unsettled_deletion_orgs.clear();
             self.pending_deleted_create_widening.clear();
             self.held_by_moves.clear();
             self.claimed_role_ids.clear();
@@ -203,34 +207,6 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
-    pub(crate) fn request_container_crawl(&mut self, parent_id: Option<String>) {
-        self.engine.request_container_crawl(parent_id);
-    }
-
-    pub(crate) fn request_document_lane_crawl(&mut self, container_id: String) {
-        self.engine.request_document_lane_crawl(container_id);
-    }
-
-    pub(crate) fn request_document_sync(&mut self, local_id: String, document_id: String) {
-        self.engine
-            .scheduler_mut()
-            .clear_backoff(&format!("doc:{document_id}"));
-        self.engine.request_document_sync(local_id, document_id);
-    }
-
-    pub(crate) fn request_metadata_document_sync(
-        &mut self,
-        container_id: String,
-        document_id: String,
-    ) {
-        self.engine
-            .request_metadata_document_sync(container_id, document_id);
-    }
-
-    pub(crate) fn request_local_intents_replay(&mut self) {
-        self.engine.request_local_intents_replay();
-    }
-
     pub(crate) fn sync_declared_organization(
         &mut self,
         organization_id: Option<&str>,
@@ -245,19 +221,6 @@ impl WasmSyncRuntime {
         self.driver
             .transition(DriverEvent::WsStateChanged(ws_state), effects);
         effects.extend(ws_effects);
-    }
-
-    /// The page asks for the attachments of a note, so its lost files are tried
-    /// once more. The page asks by itself only once for each lost file.
-    pub(crate) fn retry_attachment_sync(&mut self, local_id: String, document_id: String) {
-        if let Some(executor) = self.executor.as_mut() {
-            executor.retry_lost_files(&local_id);
-        }
-        self.request_attachment_sync(local_id, document_id);
-    }
-
-    pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
-        self.engine.request_attachment_sync(local_id, document_id);
     }
 
     pub(crate) fn step<H: EngineHostCallbacks>(

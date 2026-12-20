@@ -215,7 +215,10 @@ impl CliSyncSession {
                     continue_on_refusal,
                 ) {
                     Ok(DocumentSyncPassOutcome::Synced) => {}
-                    Ok(DocumentSyncPassOutcome::TerminallyPurged) => continue,
+                    Ok(
+                        DocumentSyncPassOutcome::TerminallyPurged
+                        | DocumentSyncPassOutcome::DeletionChecked(_),
+                    ) => continue,
                     Err(SyncError::MissingPurgeProof) if options.ignore_missing => continue,
                     Err(SyncError::HttpStatus { status, .. })
                         if options.ignore_missing && (status == 404 || status == 410) =>

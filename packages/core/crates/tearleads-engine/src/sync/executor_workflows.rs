@@ -26,6 +26,7 @@ use super::executor_doc_purge::{
 };
 use super::executor_keys::verify_and_unwrap_container_impl;
 use super::executor_trust::fetch_and_verify_document_projection;
+use super::false_deletions::{DeletionCheckOutcome, DoubtfulCheckTarget, run_doubtful_check};
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 use super::purge::CommittedDocumentPurge;
@@ -41,6 +42,8 @@ pub enum DocumentSyncPassOutcome {
     Synced,
     /// Document was verified as terminally purged and torn down/detached locally.
     TerminallyPurged,
+    /// A contradicted deletion record was checked instead of syncing live content.
+    DeletionChecked(DeletionCheckOutcome),
 }
 
 /// Optional prefetch and mode settings for
@@ -345,11 +348,7 @@ impl DefaultSyncLaneExecutor {
             now_iso,
             |deps, incoming| machine.step(deps, incoming),
         )?;
-        Ok(if machine.was_terminally_purged() {
-            DocumentSyncPassOutcome::TerminallyPurged
-        } else {
-            DocumentSyncPassOutcome::Synced
-        })
+        Ok(machine.pass_outcome())
     }
 
     /// Runs a read-only `AttachmentSync` hydration pass synchronously over `client`
@@ -430,6 +429,18 @@ where
             document_id,
             now_iso,
         )
+    }
+
+    fn check_doubtful_deletions(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        target: DoubtfulCheckTarget<'_>,
+    ) -> Result<(), SyncError> {
+        run_doubtful_check(self, storage, client, crypto, rng, held_citations, target)
     }
 
     fn restore_containers(

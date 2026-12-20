@@ -117,6 +117,34 @@ where
         now_iso: &str,
     ) -> Result<(), SyncError>;
 
+    /// Checks contradicted deletion records for `target` across only the given
+    /// unblocked organizations.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on sync failure.
+    #[allow(clippy::too_many_arguments)]
+    fn check_doubtful_deletions(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        target: super::false_deletions::DoubtfulCheckTarget<'_>,
+    ) -> Result<(), SyncError> {
+        self.sync_document(
+            storage,
+            client,
+            crypto,
+            rng,
+            held_citations,
+            target.app_kind,
+            target.local_id,
+            target.document_id,
+            target.now_iso,
+        )
+    }
+
     /// Reads the removed folders that a listing has named again. An executor that
     /// reads no signed states shows none of them.
     ///
@@ -297,6 +325,11 @@ impl OrganizationPauseGate {
     }
 
     pub(super) fn park(&mut self, key: String, kind: SyncLaneKind) {
+        if let Some(existing) = self.parked_lanes.get(&key)
+            && super::false_deletions::preserves_existing_local_id(existing, &kind)
+        {
+            return;
+        }
         self.parked_lanes.insert(key, kind);
     }
 

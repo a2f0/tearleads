@@ -154,6 +154,7 @@ mod sync_doc_lane;
 mod sync_download_history;
 mod sync_durable_recovery;
 mod sync_effects;
+mod sync_false_deletions;
 mod sync_held_births;
 mod sync_http_slots;
 mod sync_intent_documents;
@@ -205,6 +206,8 @@ mod tests_document_summaries;
 mod tests_download_history;
 #[cfg(test)]
 mod tests_failed_folder_changes;
+#[cfg(test)]
+mod tests_false_deletions;
 #[cfg(test)]
 mod tests_foreign_doc_create;
 #[cfg(test)]
