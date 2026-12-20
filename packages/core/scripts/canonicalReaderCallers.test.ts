@@ -37,21 +37,24 @@ const crates = resolve(import.meta.dir, "../crates");
 /** The readers themselves, the wire types, and crates that only test. */
 const NOT_SCANNED = /^tearleads-(?:core|proto|bench|fuzz|sim)\//;
 /** Tests, and the server that the command line mocks for itself. */
-const TEST_SOURCE = /test|fixture|mock/;
+const TEST_SOURCE = /(?:^|[/_])(?:tests?|fixtures?|mock)(?:[/_.]|$)/;
 
-/** The source without comments, and without imports that rename no reader. */
+/** The source without comments, and without imports that rename nothing here. */
 function codeOf(source: string): string {
   return source
     .replace(/\/\/.*$/gm, "")
     .replace(/^\s*(?:pub(?:\([^)]*\))? )?use [^;]*;/gm, (statement) =>
-      /_json(?:_within)? as /.test(statement) ? statement : "",
+      /(?:_json(?:_within)?|ArtifactJson) as /.test(statement) ? statement : "",
     );
 }
 
-/** Whether the last thing to name `text` in `before` let `serde_json` write it. */
+/**
+ * Whether the last thing to name `text` in `before` let `serde_json` write it.
+ * A `mut` text does not count, since something else may be assigned later.
+ */
 function isWritten(text: string, before: string): boolean {
   const named = new RegExp(
-    `\\blet\\s+(?:mut\\s+)?${text}\\b(?:\\s*:[^=;]*)?\\s*=\\s*(serde_json::to_string\\()?|\\b${text}\\s*:(?!:)|\\|\\s*${text}\\s*\\|`,
+    `(\\blet\\s+${text}(?:\\s*:[^=;]*)?\\s*=\\s*serde_json::to_string\\()|\\blet\\s+(?:mut\\s+)?${text}\\b|\\b${text}\\s*:(?!:)|\\|\\s*${text}\\s*\\|`,
     "g",
   );
   return [...before.matchAll(named)].at(-1)?.[1] !== undefined;
@@ -69,7 +72,7 @@ function readsOf(code: string): boolean[] {
 
 /** How often the code builds an artifact instead of only naming its type. */
 function artifactsBuiltIn(code: string): number {
-  const built = /(?<!-> *(?:\w+::)*)\bArtifactJson(?: *\{|::)/g;
+  const built = /(?<!-> *(?:\w+::)*)\bArtifactJson(?: *\{|::| as )/g;
   return code.match(built)?.length ?? 0;
 }
 
@@ -91,6 +94,8 @@ describe("the scan", () => {
       `${written} } fn f(raw: &str) { canonicalize_json(&raw)`,
       `${written} texts.map(|raw| canonicalize_json(&raw))`,
       `${written} canonicalize_json(&response.text)`,
+      "let mut raw = serde_json::to_string(v)?; raw = text; canonicalize_json(&raw)",
+      `${written} let raw; raw = response.text; canonicalize_json(&raw)`,
       `${written} texts.map(canonicalize_json)`,
     ]) {
       expect(readsOf(code), code).toEqual([false]);
@@ -105,7 +110,22 @@ describe("the scan", () => {
     ]);
   });
 
+  test("skips test files, but no file that only sounds like one", () => {
+    for (const path of [
+      "src/test_support.rs",
+      "src/tests/a.rs",
+      "a_fixture.rs",
+    ]) {
+      expect(TEST_SOURCE.test(path), path).toBe(true);
+    }
+    for (const path of ["src/latest.rs", "src/sync/attestation.rs"]) {
+      expect(TEST_SOURCE.test(path), path).toBe(false);
+    }
+  });
+
   test("tells an artifact that is built from its type", () => {
+    const renamed = codeOf("use proto::v1::{ArtifactJson as Artifact};");
+    expect(artifactsBuiltIn(renamed)).toBe(1);
     expect(artifactsBuiltIn("Ok(ArtifactJson { json, notes })")).toBe(1);
     expect(artifactsBuiltIn("ArtifactJson::decode(bytes)")).toBe(1);
     expect(artifactsBuiltIn("fn f(a: ArtifactJson) -> ArtifactJson {")).toBe(0);
@@ -143,10 +163,12 @@ describe("canonical JSON reads no raw text", () => {
 });
 
 test("only the engine switches canonical JSON to serde_json's reader", () => {
-  const switching = [...new Glob("*/Cargo.toml").scanSync(crates)].filter(
-    (path) =>
-      path !== "tearleads-core/Cargo.toml" &&
-      readFileSync(resolve(crates, path), "utf8").includes("serde-json"),
-  );
+  const switching = [...new Glob("*/Cargo.toml").scanSync(crates)]
+    .filter(
+      (path) =>
+        path !== "tearleads-core/Cargo.toml" &&
+        readFileSync(resolve(crates, path), "utf8").includes("serde-json"),
+    )
+    .sort();
   expect(switching).toEqual(["tearleads-engine/Cargo.toml"]);
 });
