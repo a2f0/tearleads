@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tearleads_client::repos::documents::{
     get_document_projection, list_document_container_links, update_document_projection_container,
 };
-use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intent_ops::{get_local_intent, reset_local_intent_to_pending_cas};
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 
 use crate::WasmEngineState;
@@ -81,6 +81,26 @@ impl Device {
             "displayName": "Archive", "effectiveAccessLevel": "admin", "serverCreatedAt": since,
         });
         let _ = self.call("upsertContainer", &folder);
+    }
+
+    /// The server gets the folder. As after the folder's own create, the move that waited
+    /// for it is free again and the waiting work starts.
+    fn archive_arrives(&mut self) {
+        self.put_archive(Some(SINCE));
+        let mut storage = HostStoragePort::new(&self.host);
+        let lane = LocalIntentLane::DocumentPlacement;
+        let waiting = get_local_intent(&mut storage, lane, DOC_ID)
+            .unwrap()
+            .unwrap();
+        assert_eq!(waiting.sync_status, LocalIntentSyncStatus::Blocked);
+        let (id, since) = (&waiting.id, &waiting.updated_at);
+        assert!(
+            reset_local_intent_to_pending_cas(&mut storage, lane, DOC_ID, id, since, SINCE)
+                .unwrap()
+        );
+        let sync = self.state.sync.as_mut().unwrap();
+        sync.engine.request_local_intents_replay();
+        self.serve();
     }
 
     fn call(&mut self, method: &str, params: &Value) -> Value {
@@ -188,11 +208,7 @@ fn a_read_leaves_a_note_in_a_folder_that_the_server_does_not_have_yet() {
     assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
     assert_eq!(device.linked_to(), [ARCHIVE]);
 
-    // The server gets the folder. The end of its create starts what waited for it.
-    device.put_archive(Some(SINCE));
-    let sync = device.state.sync.as_mut().unwrap();
-    sync.engine.request_local_intents_replay();
-    device.serve();
+    device.archive_arrives();
     assert!(device.is_moved);
     assert_no_placement_intent(&device.host, DOC_ID);
     assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
