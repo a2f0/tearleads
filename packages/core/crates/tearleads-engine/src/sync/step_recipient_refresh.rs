@@ -17,9 +17,10 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principal_signers::ReferencedGroupTarget;
 use super::executor_principals::commit_warmed_group_policies;
+use super::held_people::HeldPeople;
 use super::http::SyncHttpClient;
 use super::mutations::GroupPrincipalPolicyRef;
-use super::named_identity::named_devices;
+use super::named_identity::{have_had, named_devices};
 use super::principal_sync::ExpectedPrincipalHead;
 use super::projections_wire::HeldProjectionCitations;
 use super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
@@ -68,9 +69,9 @@ impl OutdatedRecipients {
         Ok(outdated)
     }
 
-    /// Adds the people whom the container of `projection` is shared with directly and
-    /// the executor holds no state of, or an older one than it has verified. The
-    /// container has to be verified already, as it says which devices are theirs.
+    /// Adds the people whom the container of `projection` is shared with directly, if the
+    /// executor holds no state of them or an older one than it has verified, or if it has
+    /// not seen the devices that the container names. The container has to be verified.
     pub(super) fn add_people(
         &mut self,
         projection: &Value,
@@ -78,14 +79,17 @@ impl OutdatedRecipients {
         checkpoints: &RecipientCheckpoints,
     ) {
         for id in direct_grants(projection, "user").filter(|id| !id.is_empty()) {
+            let named = Vec::from_iter(named_devices(projection, id).map(str::to_owned));
             let held = exec.user_targets().get(id);
-            if held.is_none_or(|target| checkpoints.check_target(target).is_err()) {
+            let is_current = held.is_some_and(|held| checkpoints.check_target(held).is_ok());
+            let is_theirs = || {
+                id == exec.author().signer_user_id
+                    || have_had(exec.trusted_chain_histories(), id, &named)
+            };
+            if !is_current || !is_theirs() {
                 self.users.push(id.to_owned());
-                let named = named_devices(projection, id).map(str::to_owned);
-                self.named_states
-                    .entry(id.to_owned())
-                    .or_default()
-                    .extend(named);
+                let states = self.named_states.entry(id.to_owned()).or_default();
+                states.extend(named);
             }
         }
     }
@@ -234,29 +238,36 @@ pub(super) struct RecipientRefreshStep {
     phase: RefreshPhase,
     /// Users asked for by this read. A later one asks again, as they may have changed.
     attempted_users: BTreeSet<String>,
+    held: HeldPeople,
 }
 
 impl RecipientRefreshStep {
     pub(super) fn new(outdated: OutdatedRecipients) -> Self {
         let attempted_users = BTreeSet::new();
-        let users = PeerChainWarmupStep::new(outdated.users, &attempted_users)
+        let users = PeerChainWarmupStep::of_all(outdated.users, &attempted_users)
             .with_named_states(outdated.named_states);
         Self {
             phase: RefreshPhase::Users(users, outdated.groups),
             attempted_users,
+            held: HeldPeople::default(),
         }
     }
 
-    /// Goes on with the people in `outdated` whom this read has not asked for yet.
-    /// Returns whether there are any.
-    pub(super) fn go_on_with(&mut self, outdated: OutdatedRecipients) -> bool {
-        let users = PeerChainWarmupStep::new(outdated.users, &self.attempted_users)
-            .with_named_states(outdated.named_states);
-        let goes_on = !users.is_empty();
-        if goes_on {
-            self.phase = RefreshPhase::Users(users, outdated.groups);
+    /// Reads `signers` and `groups` to verify folders with. Signers whom this device does
+    /// not know yet are held back, see [`Self::take_held`].
+    pub(super) fn of_signers(signers: Vec<String>, groups: Vec<ReferencedGroupTarget>) -> Self {
+        let attempted_users = BTreeSet::new();
+        let users = PeerChainWarmupStep::of_all(signers, &attempted_users).holding();
+        Self {
+            phase: RefreshPhase::Users(users, groups),
+            attempted_users,
+            held: HeldPeople::default(),
         }
-        goes_on
+    }
+
+    /// The signers whom this device does not know yet.
+    pub(super) fn take_held(&mut self) -> HeldPeople {
+        std::mem::take(&mut self.held)
     }
 
     pub(super) fn step<P: StepPorts>(
@@ -272,7 +283,9 @@ impl RecipientRefreshStep {
             {
                 return Ok(SyncStepProgress::NeedHttp(request));
             }
-            let groups = GroupPolicyWarmupStep::for_outdated(deps, std::mem::take(groups));
+            let held = users.take_held();
+            let mut groups = GroupPolicyWarmupStep::for_outdated(deps, std::mem::take(groups));
+            groups.held = held;
             self.phase = RefreshPhase::Groups(Box::new(groups));
         }
         let RefreshPhase::Groups(groups) = &mut self.phase else {
@@ -282,6 +295,7 @@ impl RecipientRefreshStep {
         match progress.inspect_err(|err| groups.record_refusal(deps, err))? {
             SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
             SyncStepProgress::Done(staged) => {
+                self.held = std::mem::take(&mut groups.held);
                 let (_, _, _, policies, caller_keys) = deps.exec.split_trust_mut();
                 commit_warmed_group_policies(
                     deps.storage,

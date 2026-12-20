@@ -147,7 +147,8 @@ pub mod folder_group_keys;
 mod group_owners;
 #[cfg(test)]
 mod group_owners_tests;
-mod hex_digest;
+mod held_people;
+pub(crate) mod hex_digest;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// When a preparation-pending answer is asked for again.
@@ -277,6 +278,7 @@ pub mod step_projection_checkpoints;
 mod step_projection_codec;
 #[cfg(test)]
 mod step_projection_race_tests;
+mod step_projection_signers;
 pub(crate) mod step_recipient_refresh;
 #[cfg(test)]
 mod step_recipient_refresh_fixtures;

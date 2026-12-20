@@ -16,6 +16,7 @@ use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
 use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
 use crate::sync_container_test_helpers::SplitMixRng;
+use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
 
 use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::ContainerShareRecipient;
@@ -24,6 +25,7 @@ use super::step_recipient_refresh_fixtures::{
     AFTER, BEFORE, Repaired, Team, cites_an_older_group, policy_answer, repair_while,
 };
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
+use super::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
 
 /// What another lane reads while an answer is on its way.
 #[derive(Clone, Copy)]
@@ -46,14 +48,20 @@ fn repair(
     cites_older: bool,
 ) -> (usize, Repaired) {
     let mut team = Team::new();
-    let carol = team.here.carol.actor();
-    team.lane.register_user_target(carol.target.clone());
+    let dana = build_device_chain_fixture();
+    pin_fixture_root_identity(&mut team.here.storage, &dana);
+    let devices = read_on_the_page(&dana, false, &mut team.here.storage);
+    let known = team
+        .lane
+        .register_synced_user_chain(&dana.root_sign_pk, &devices);
+    known.unwrap();
+    let target = target_of(&dana);
     let above = team.folder_shared_with(BEFORE, "ctr-team").needs_key;
     let rng = &mut SplitMixRng(9);
     let mut states = vec![folder_in(rng, &above, "ctr-below", &team.alice)];
     for access_level in ["read", "write"] {
         let recipient = ContainerShareRecipient::User {
-            target: &carol.target,
+            target: &target,
             access_level,
         };
         let newest = states.last().unwrap();

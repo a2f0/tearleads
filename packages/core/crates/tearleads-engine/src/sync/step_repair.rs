@@ -39,6 +39,15 @@ pub(super) struct RekeyContext {
     pub(super) primary_plan: Box<ContainerRotationPlan>,
 }
 
+/// What is read for the folders that a rekey carries, in this order.
+pub(super) enum CarriedReads {
+    /// Whoever signed them, and the groups that they are shared with.
+    Signers(RecipientRefreshStep),
+    /// The people that they are shared with. The folders are verified by then, so they
+    /// say which devices are whose.
+    People(RecipientRefreshStep),
+}
+
 pub(super) enum RepairPhase {
     NextTarget,
     FetchTargetContainer {
@@ -68,7 +77,7 @@ pub(super) enum RepairPhase {
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
         served_by_id: BTreeMap<String, Value>,
-        refresh: RecipientRefreshStep,
+        reads: CarriedReads,
     },
     /// The server refused the rekey because it cites an older group policy.
     RefreshCitedPolicies {

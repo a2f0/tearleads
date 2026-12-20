@@ -13,8 +13,10 @@ use crate::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
     pin_fixture_root_identity,
 };
+use crate::sync_transport_tests::json_resp;
 
 use super::SyncError;
+use super::device_chain::USER_DEVICE_CHAIN_PAGE_LIMIT;
 use super::hex_lower;
 use super::mutations::{ContainerShareRecipient, UserEncryptionTarget};
 use super::step_recipient_refresh_fixtures::{Folder, Repaired, stop};
@@ -61,48 +63,40 @@ fn repair_of(
     }
 }
 
+/// The server adds a change to a folder that Dana seems to have signed, and makes up who
+/// Dana is. Without `below` that is `folder`, which gets a new key.
+fn name_dana_as_a_signer(folder: &Value, below: Option<&Value>, dana: &DeviceChainFixture) {
+    let invented = build_device_chain_fixture_of(0x50);
+    let mut here = Here::new();
+    // The first request for a key is sent before the server asks for the one below.
+    let before = usize::from(below.is_some());
+    let stray = with_a_stray_change(below.unwrap_or(folder), dana);
+    let refused = match below {
+        Some(_) => repair_of(&mut here, folder, Some(&stray), &invented),
+        None => repair_of(&mut here, &stray, None, &invented),
+    };
+    assert_eq!(refused.writes.len(), before, "{:?}", refused.result);
+    assert!(matches!(refused.result, Err(SyncError::Keying(_))));
+    here.assert_knows_nothing_of(dana.user_id, "invented");
+
+    let honest = repair_of(&mut here, folder, below, dana);
+    assert_eq!(honest.writes.len(), before + 1, "{:?}", honest.result);
+    assert_eq!(opened(&honest.writes[before..], &dana.ep1_secret), 1);
+    assert_eq!(here.stored_key(dana.user_id), root_key_of(dana));
+}
+
 #[test]
 fn a_person_whom_the_server_names_as_a_signer_is_compared_as_well() {
     let dana = build_device_chain_fixture();
-    let invented = build_device_chain_fixture_of(0x50);
-    let mut here = Here::new();
-    let shared = shared_with(&dana, &here.alice);
-    let (above, below) = above_and_below(&dana, &here.alice);
-    for (folder, below) in [(shared, None), (above, Some(below))] {
-        let mut here = Here::new();
-        let case = if below.is_some() { "below" } else { "itself" };
-        // The first request for a key is sent before the server asks for the one below.
-        let before = usize::from(below.is_some());
-        let served = below
-            .as_ref()
-            .map(|below| with_a_stray_change(below, &dana));
-        let stray = served
-            .is_none()
-            .then(|| with_a_stray_change(&folder, &dana));
-        let first = stray.as_ref().unwrap_or(&folder);
-        let refused = repair_of(&mut here, first, served.as_ref(), &invented);
-        assert_eq!(refused.writes.len(), before, "{case}: {:?}", refused.result);
-        assert!(
-            matches!(refused.result, Err(SyncError::Keying(_))),
-            "{case}"
-        );
-        here.assert_knows_nothing_of(dana.user_id, case);
+    let folder = shared_with(&dana, &Here::new().alice);
+    name_dana_as_a_signer(&folder, None, &dana);
+}
 
-        let honest = repair_of(&mut here, &folder, below.as_ref(), &dana);
-        assert_eq!(
-            honest.writes.len(),
-            before + 1,
-            "{case}: {:?}",
-            honest.result
-        );
-        assert_eq!(
-            opened(&honest.writes[before..], &dana.ep1_secret),
-            1,
-            "{case}"
-        );
-        assert_eq!(here.stored_key(dana.user_id), root_key_of(&dana), "{case}");
-    }
-    here.assert_knows_nothing_of(dana.user_id, "unused");
+#[test]
+fn a_signer_whom_the_server_names_in_a_folder_below_is_compared_as_well() {
+    let dana = build_device_chain_fixture();
+    let (above, below) = above_and_below(&dana, &Here::new().alice);
+    name_dana_as_a_signer(&above, Some(&below), &dana);
 }
 
 #[test]
@@ -172,4 +166,32 @@ fn an_identity_stored_earlier_is_compared_with_the_folder() {
     let refused = here.repair(&folder, |request| introduce(&invented, request), stop);
     assert_eq!(refused.writes.len(), 0, "{:?}", refused.result);
     assert!(matches!(refused.result, Err(SyncError::Keying(_))));
+}
+
+/// The server has nothing only if it says so at once. Later on an answer is missing.
+#[test]
+fn a_list_of_devices_that_breaks_off_is_no_answer() {
+    let dana = build_device_chain_fixture();
+    let mut here = Here::new();
+    let folder = shared_with(&dana, &here.alice);
+    let links: Vec<Value> = (1..=USER_DEVICE_CHAIN_PAGE_LIMIT)
+        .map(|version| json!({ "state": { "version": version } }))
+        .collect();
+    let breaks_off = |request: &HttpRequest| {
+        let (_, after) = request.url.split_once("/auth/device-states/")?;
+        Some(if after.contains("afterVersion=") {
+            json_resp(404, &json!({ "error": "User not found" }))
+        } else {
+            json_resp(200, &json!({ "head": null, "links": links }))
+        })
+    };
+    let reads = |request: &HttpRequest| breaks_off(request).or_else(|| introduce(&dana, request));
+    let stopped = here.repair(&folder, reads, stop);
+    assert_eq!((stopped.reads.len(), stopped.writes.len()), (3, 0));
+    let error = stopped.result.unwrap_err();
+    assert!(
+        matches!(error, SyncError::HttpStatus { status: 404, .. }),
+        "{error:?}"
+    );
+    here.assert_knows_nothing_of(dana.user_id, "breaks off");
 }

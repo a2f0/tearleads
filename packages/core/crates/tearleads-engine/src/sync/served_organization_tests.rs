@@ -126,8 +126,8 @@ impl World {
         })
     }
 
-    /// Whether the engine asked for the stranger and trusted the answer.
-    fn trusts_the_stranger(&mut self) -> bool {
+    /// Whether the engine stored what the server said of the stranger.
+    fn knows_the_stranger(&mut self) -> bool {
         get_trusted_user_identity_pin(&mut self.db, ORIGIN, STRANGER)
             .unwrap()
             .is_some()
@@ -394,7 +394,7 @@ fn a_new_document_is_not_sent_to_a_folder_served_in_another_organization() {
     assert_eq!(read, NOWHERE, "the server read it: {result:?}");
     assert!(!sent.iter().any(|req| req.url.ends_with("/documents")));
     assert!(matches!(result, Err(SyncError::Keying(_))), "{result:?}");
-    assert!(world.trusts_the_stranger());
+    assert!(!world.knows_the_stranger());
     assert_eq!(world.queued_edits(), 1);
     assert_eq!(world.refusals(), [mismatch("container", FOLDER)]);
     assert_eq!(world.checkpoints("container", FOLDER), NOWHERE);
@@ -417,7 +417,7 @@ fn a_new_document_is_sent_to_a_folder_shared_from_another_organization() {
         matches!(result, Err(SyncError::HttpStatus { status: 500, .. })),
         "{result:?}"
     );
-    assert_eq!(world.refusals(), []);
+    assert!(world.knows_the_stranger() && world.refusals().is_empty());
     assert_eq!(world.checkpoints("container", FOLDER), [FOREIGN]);
 }
 
@@ -493,7 +493,7 @@ fn an_edit_is_not_sent_to_a_document_served_in_another_organization() {
         .collect();
     assert_eq!(read, NOWHERE, "the server read it: {result:?}");
     assert!(matches!(result, Err(SyncError::Keying(_))), "{result:?}");
-    assert!(world.trusts_the_stranger());
+    assert!(!world.knows_the_stranger());
     assert_eq!(world.queued_edits(), 1);
     assert_eq!(world.refusals(), [mismatch("document", DOCUMENT)]);
     assert_eq!(world.checkpoints("document", DOCUMENT), NOWHERE);

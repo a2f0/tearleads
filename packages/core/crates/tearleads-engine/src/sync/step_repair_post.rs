@@ -12,7 +12,7 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_inc
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{
-    RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
+    CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
 use super::step_repair_carried::{
     InaccessiblePolicy, decode_descendant_batch_response, handle_rekey_error, people_of_descendants,
@@ -43,14 +43,14 @@ impl RepairDocumentAncestorsStep {
                 ctx,
                 unique_ids,
                 served_by_id,
-                refresh,
+                reads,
             } => Ok(self
                 .step_refresh_carried_recipients(
                     deps,
                     ctx,
                     unique_ids,
                     served_by_id,
-                    refresh,
+                    reads,
                     incoming,
                 )?
                 .map(SyncStepProgress::NeedHttp)),
@@ -135,9 +135,8 @@ impl RepairDocumentAncestorsStep {
         unique_ids: Vec<String>,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let (served_by_id, outdated) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
-        let refresh = RecipientRefreshStep::new(outdated);
-        self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, refresh, None)
+        let (served_by_id, reads) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
+        self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, reads, None)
     }
 
     fn step_refresh_carried_recipients<P: StepPorts>(
@@ -146,19 +145,20 @@ impl RepairDocumentAncestorsStep {
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
         served_by_id: BTreeMap<String, Value>,
-        mut refresh: RecipientRefreshStep,
+        mut reads: CarriedReads,
         mut incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let progress = loop {
-            let progress = refresh.step(deps, incoming.take());
-            if !matches!(progress, Ok(SyncStepProgress::Done(()))) {
-                break progress;
+            let signers = match &mut reads {
+                CarriedReads::People(people) => break people.step(deps, incoming.take()),
+                CarriedReads::Signers(signers) => signers,
+            };
+            match signers.step(deps, incoming.take()) {
+                Ok(SyncStepProgress::Done(())) => {}
+                progress => break progress,
             }
-            let goes_on =
-                people_of_descendants(deps, &served_by_id).map(|people| refresh.go_on_with(people));
-            match goes_on {
-                Ok(true) => {}
-                Ok(false) => break progress,
+            match people_of_descendants(deps, &served_by_id, signers.take_held()) {
+                Ok(people) => reads = CarriedReads::People(RecipientRefreshStep::new(people)),
                 Err(err) => break Err(err),
             }
         };
@@ -168,7 +168,7 @@ impl RepairDocumentAncestorsStep {
                     ctx,
                     unique_ids,
                     served_by_id,
-                    refresh,
+                    reads,
                 };
                 Ok(Some(req))
             }

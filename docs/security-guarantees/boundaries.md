@@ -106,7 +106,9 @@ transparency log.
 - **Observed vs. anchored pins:** Access-event and document-writer signer
   lookups, and members of verified policies, pin on first sight (`observed`),
   which cannot authenticate a stranger's keys. Policy signers are resolved
-  before signatures are checked, so a refused policy pins none of them.
+  before signatures are checked, so a refused policy pins none of them. The
+  sync also pins the signers of a folder or document projection only after it has
+  verified, and only those whose keys that took.
 - **Identity links & roster vouching:** An independently exchanged
   [identity link](../developer/client-sdk/trusted-user-identity.md#identity-links)
   binds the service, user ID, algorithms, and both keys. Adding a contact,
@@ -131,10 +133,16 @@ transparency log.
   If they differ, nothing is signed or sent, the error names the user, and the app
   records a security incident. This also catches a wrong pin from an earlier
   answer. Such a pin is never replaced: until the local data is reset, the client
-  gives that group no new key while the user is a member. Folders shared with a
-  user directly are not covered yet: the signed folder state cites the state of
-  the user's devices, but the client does not compare that with the identity it
-  has pinned before it wraps a later key of the folder.
+  gives that group no new key while the user is a member.
+- **Folders shared with a user directly:** The signed folder state cites a state
+  of the user's devices. Before the sync renews a folder's key, it compares that
+  state with the devices it has read for the user, also if the identity is pinned
+  already
+  ([`named_identity.rs`](../../packages/core/crates/tearleads-engine/src/sync/named_identity.rs)).
+  If the devices never had that state, no key is made, an identity that is not
+  pinned yet stays unpinned, and a security incident names the user. Shares,
+  moves, and other changes that wrap a folder's key do not make this comparison
+  yet.
 - **Explicit trust boundaries:** Roster vouching trusts every vouching
   administrator — a careless or malicious authenticated admin can introduce a
   false binding that later admissions trust. Chain admission neither upgrades

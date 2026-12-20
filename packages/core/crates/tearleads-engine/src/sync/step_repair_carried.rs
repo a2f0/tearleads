@@ -8,10 +8,13 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
 use super::document_stale_heal_support::req_field;
 use super::executor_peer_collect::collect_missing_projection_signer_users;
+use super::group_owners::check_stored_group_owners;
+use super::held_people::HeldPeople;
 use super::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
 use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
 use super::mutations::ancestor_repair::is_rekey_inaccessible_error;
 use super::mutations::carried_rekeys::{plan_served_descendant_rekeys, validate_descendant_ids};
+use super::mutations::projection_verify::verify_container_writer_projection;
 use super::mutations::wire_types::{
     ContainerMutationAck, ContainerMutationPlanHead, ContainerRotationAck,
     parse_descendant_rekeys_required,
@@ -24,9 +27,9 @@ use super::projections_wire::{
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::container_projection_is_current;
-use super::step_recipient_refresh::OutdatedRecipients;
-use super::step_repair::{RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
-use super::{SyncError, validate_path_segment};
+use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
+use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
+use super::{SyncError, WriterKeyMap, validate_path_segment};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 #[derive(Clone, Copy)]
@@ -190,17 +193,18 @@ pub(super) fn build_descendant_batch_request<P: StepPorts>(
     )
 }
 
-/// The folders the server sent, and who has to be read to verify them.
+/// The folders the server sent, and the read of whoever it takes to verify them.
 pub(super) fn decode_descendant_batch_response<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     unique_ids: &[String],
     raw: Result<HttpResponse, PortError>,
-) -> Result<(BTreeMap<String, Value>, OutdatedRecipients), SyncError> {
+) -> Result<(BTreeMap<String, Value>, CarriedReads), SyncError> {
     let resp = decode_step_json_response(raw)?;
     let empty_held = HeldProjectionCitations::default();
     let batch = decode_container_writer_projections_batch(&resp, unique_ids, &empty_held)?;
     let mut served_by_id = BTreeMap::new();
     let checkpoints = RecipientCheckpoints::load(deps.storage)?;
+    let mut signers = Vec::new();
     let mut outdated = OutdatedRecipients::default();
     for item in batch.results {
         match item {
@@ -209,12 +213,10 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
                 projection,
                 ..
             } => {
-                outdated
-                    .users
-                    .extend(collect_missing_projection_signer_users(
-                        &projection,
-                        deps.exec.signer_public_keys(),
-                    ));
+                signers.extend(collect_missing_projection_signer_users(
+                    &projection,
+                    deps.exec.signer_public_keys(),
+                ));
                 outdated.add_groups(&projection, deps.exec, &checkpoints);
                 let _ = served_by_id.insert(container_id, projection);
             }
@@ -229,15 +231,30 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
             }
         }
     }
-    Ok((served_by_id, outdated))
+    let reads = RecipientRefreshStep::of_signers(signers, outdated.groups);
+    Ok((served_by_id, CarriedReads::Signers(reads)))
 }
 
-/// Whom else to read before the served folders get a new key. A folder says which
-/// devices are a person's, so it is verified before anyone is read for it.
+/// Whom else to read before the served folders get a new key. `held` are the signers whom
+/// this device did not know. They are stored if the folders are valid.
 pub(super) fn people_of_descendants<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     served_by_id: &BTreeMap<String, Value>,
+    mut held: HeldPeople,
 ) -> Result<OutdatedRecipients, SyncError> {
+    if !held.is_empty() {
+        let (_, known, _, groups, _) = deps.exec.split_trust_mut();
+        let verify = |signers: &WriterKeyMap| {
+            let mut served = served_by_id.values();
+            served.try_for_each(|one| verify_container_writer_projection(one, &[], signers, groups))
+        };
+        verify(&held.signers(known))?;
+        for projection in served_by_id.values() {
+            check_stored_group_owners(deps.storage, projection, groups)?;
+        }
+        held.keep_needed(known, verify);
+        held.store(deps)?;
+    }
     let checkpoints = RecipientCheckpoints::load(deps.storage)?;
     let mut outdated = OutdatedRecipients::default();
     for projection in served_by_id.values() {

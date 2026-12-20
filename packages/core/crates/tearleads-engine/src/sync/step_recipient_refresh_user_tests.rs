@@ -22,7 +22,9 @@ use crate::sync_device_chain_tests::{
 };
 use crate::sync_transport_tests::json_resp;
 
-use super::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
+use super::device_chain::{
+    SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain,
+};
 use super::mutations::{ContainerShareRecipient, UserEncryptionTarget};
 use super::step_recipient_refresh_fixtures::{CLOCK, Folder, repair, repair_while, stop};
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
@@ -46,12 +48,17 @@ pub(super) fn answer(
     Some(json_resp(200, &json!({ "head": head, "links": links })))
 }
 
-/// The page reads Dana's devices, which the lane does not hear of.
-fn read_on_the_page(dana: &DeviceChainFixture, storage: &mut NativeSqliteConnection) {
+/// Dana's devices before or after one was removed, as the page reads them. The lane does
+/// not hear of it.
+pub(super) fn read_on_the_page(
+    dana: &DeviceChainFixture,
+    removed: bool,
+    storage: &mut NativeSqliteConnection,
+) -> SyncedUserDeviceChain {
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
-        answer(dana, true, request).expect("asks for the devices only")
+        answer(dana, removed, request).expect("asks for the devices only")
     });
-    let synced = sync_user_device_chain(
+    sync_user_device_chain(
         storage,
         &mut authed_mock_client(&mut http, &CLOCK),
         SyncUserDeviceChainParams {
@@ -62,8 +69,7 @@ fn read_on_the_page(dana: &DeviceChainFixture, storage: &mut NativeSqliteConnect
             now_iso: SIGNED_AT,
         },
     )
-    .unwrap();
-    assert_eq!(synced.checkpoint.state_hash, dana.hash2);
+    .unwrap()
 }
 
 /// How many container keys in `writes` open with the key that is made from `secret`.
@@ -119,7 +125,8 @@ fn a_rekey_reads_a_user_again_whose_devices_have_changed() {
     );
     assert_eq!(opened(&unaware.writes, &dana.ep1_secret), 1);
 
-    read_on_the_page(&dana, storage);
+    let after = read_on_the_page(&dana, true, storage);
+    assert_eq!(after.checkpoint.state_hash, dana.hash2);
     let withheld = repair(&mut lane, storage, &folder, before, stop);
     assert_eq!((withheld.reads.len(), withheld.writes.len()), (1, 0));
     assert_refused("devices", withheld.result, KeyingVerificationCode::Rollback);
@@ -191,7 +198,7 @@ fn repair_with_a_folder_below(dana_changes: bool) -> (usize, usize, usize, usize
         needs_a_key_below,
         |db, _| {
             if changed.get() {
-                read_on_the_page(&dana, db);
+                let _ = read_on_the_page(&dana, true, db);
             }
         },
     );

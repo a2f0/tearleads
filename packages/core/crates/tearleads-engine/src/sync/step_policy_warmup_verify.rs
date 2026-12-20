@@ -73,6 +73,8 @@ impl GroupPolicyWarmupStep {
             deps.exec.trusted_chain_histories(),
         );
         if !missing.is_empty() {
+            // The signers of a policy are stored before it is verified.
+            self.held.store_those(&missing, deps)?;
             warm_pinned_root_signers_from_storage(deps, &missing)?;
             missing = collect_missing_policy_bundle_signer_users(
                 &bundle,
