@@ -253,15 +253,26 @@ impl DetachRemovedSlotsStep {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(refreshed)) => {
-                let new_access =
-                    match build_attachment_access_material(&refreshed, &self.document_id) {
-                        Ok(a) => a,
-                        Err(err) => {
-                            deps.exec
-                                .restore_removed_slot_states(&self.document_id, state.slot_states);
-                            return Err(err);
-                        }
-                    };
+                let new_access = match build_attachment_access_material(
+                    &refreshed,
+                    &self.document_id,
+                )
+                .and_then(|access| {
+                    (access.organization_id == state.initial_org)
+                        .then_some(access)
+                        .ok_or_else(|| {
+                            SyncError::crypto(
+                                "detach document organization changed across projection refresh",
+                            )
+                        })
+                }) {
+                    Ok(a) => a,
+                    Err(err) => {
+                        deps.exec
+                            .restore_removed_slot_states(&self.document_id, state.slot_states);
+                        return Err(err);
+                    }
+                };
                 self.doc_projection = refreshed;
                 state.access = new_access;
                 let slot_id = state.current.as_ref().map(|(slot_id, ..)| slot_id.clone());
@@ -365,13 +376,6 @@ impl DetachRemovedSlotsStep {
             if cur_state == RemovedSlotDetachState::None {
                 continue;
             }
-            let Some(binding) = state.active_by_slot.get(&slot_id).cloned() else {
-                let (next, write, _) =
-                    transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
-                let _ = state.slot_states.insert(slot_id.clone(), next);
-                state.sighting_writes.push((slot_id, write));
-                continue;
-            };
             match self.still_removed(deps, &mut state, &slot_id) {
                 Ok(true) => {}
                 Ok(false) => continue,
@@ -381,6 +385,13 @@ impl DetachRemovedSlotsStep {
                     return Err(err);
                 }
             }
+            let Some(binding) = state.active_by_slot.get(&slot_id).cloned() else {
+                let (next, write, _) =
+                    transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
+                let _ = state.slot_states.insert(slot_id.clone(), next);
+                state.sighting_writes.push((slot_id, write));
+                continue;
+            };
             if let RemovedSlotDetachState::Refused {
                 ref binding_id,
                 ref version_vector,
@@ -420,11 +431,6 @@ impl DetachRemovedSlotsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         state: &mut DetachWorkState,
     ) -> Result<HttpRequest, SyncError> {
-        if state.access.organization_id != state.initial_org {
-            return Err(SyncError::crypto(
-                "detach document organization changed across projection refresh",
-            ));
-        }
         let (slot_id, _, binding, _) = state
             .current
             .as_ref()

@@ -6,6 +6,7 @@ import {
 } from "../harness/attachments";
 import { readDocument } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
+import { documentWrite } from "../harness/transport";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 import { originalDevice } from "../harness/worldTypes";
@@ -61,8 +62,10 @@ test("a refused detach is dropped once the attachment is restored", async () => 
   const phoneDetach = phone.transport.hold("before-request", isDetach);
   const phoneReads = readDocument(phone, note);
   await phoneDetach.wait();
-  // The laptop restores the file while the phone's detach is on its way.
+  // The laptop restores the file while the phone's detach is on its way. The
+  // API judges the detach only after it has the restore.
   const before = laptopStore.getSnapshot();
+  const beforeRestore = laptop.transport.history.length;
   expect(
     await laptopStore.restoreContent({
       attachments: [attachment],
@@ -72,6 +75,14 @@ test("a refused detach is dropped once the attachment is restored", async () => 
     }),
   ).toBe(true);
   laptopDetach.drop();
+  await until(
+    () =>
+      laptop.transport.history
+        .slice(beforeRestore)
+        .filter(documentWrite(documentId))
+        .some(({ status }) => status === 200),
+    "the restore to reach the API",
+  );
   phoneDetach.release();
   await phoneReads;
 

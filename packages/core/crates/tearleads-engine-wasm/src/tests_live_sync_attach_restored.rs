@@ -1,0 +1,75 @@
+//! An attachment that is restored while the runtime waits for the server's list
+//! of attachments. The server has no binding for it at that moment.
+
+use serde_json::json;
+use tearleads_client::repos::attachments::list_attachment_blob_projections;
+
+use crate::host_bridge::HostStoragePort;
+use crate::tests_live_sync::{
+    CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine, start_authed_engine,
+};
+use crate::tests_live_sync_fixtures::{build_doc_projection_fixture, call_ok};
+
+use super::{
+    drive_attachment_sync_http, drive_attachment_sync_with, seed_removable_attachment_doc,
+};
+
+const LOCAL_ID: &str = "local-rm-1";
+const SLOT: &str = "slot-restored";
+
+#[test]
+fn a_file_restored_during_the_listing_is_asked_for_after_a_restart() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
+    seed_removable_attachment_doc(&host, &mut state, &[SLOT]);
+    let _ = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
+
+    let opened = call_ok(
+        &host,
+        &mut state,
+        "openDocumentSession",
+        &json!({ "appKind": "documents", "localId": LOCAL_ID, "runtimePeerSeed": RUNTIME_SEED }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({
+            "localId": LOCAL_ID,
+            "commitMode": "immediate",
+            "edit": { "kind": "removeAttachments", "slotIds": [SLOT] },
+        }),
+    );
+    let mut restored = false;
+    let _ = drive_attachment_sync_with(&host, &mut state, &fixture.projection, |state| {
+        if !std::mem::replace(&mut restored, true) {
+            let answer = call_ok(
+                &host,
+                state,
+                "restoreDocumentContent",
+                &json!({
+                    "localId": LOCAL_ID,
+                    "runtimePeerSeed": RUNTIME_SEED,
+                    "content": {
+                        "text": "Initial", "rows": [], "structuredFields": {},
+                        "attachments": opened["attachments"],
+                    },
+                }),
+            );
+            assert_eq!(answer["changed"], true);
+        }
+    });
+    assert!(restored, "the removal asked for no list of attachments");
+    // The note names the file again, and this device has no copy of it.
+    let rows =
+        list_attachment_blob_projections(&mut HostStoragePort::new(&host), LOCAL_ID).unwrap();
+    assert!(rows.iter().all(|row| row.detached_at.is_some()), "{rows:?}");
+
+    let mut state = start_authed_engine(&host, &actor, true);
+    let (trace, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
+    assert!(
+        trace.seen_steps.contains(&"list_attachments"),
+        "the restarted device does not look for the file: {:?}",
+        trace.seen_steps
+    );
+}

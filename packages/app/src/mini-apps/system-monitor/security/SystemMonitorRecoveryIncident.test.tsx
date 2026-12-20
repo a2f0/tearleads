@@ -112,8 +112,8 @@ function serveForgedRemovedFile(
   const spy = spyOn(globalThis, "fetch").mockImplementation(
     Object.assign(
       async (...args: Parameters<typeof fetch>) => {
-        const request = new Request(...args);
-        const url = new URL(request.url);
+        const [input] = args;
+        const url = new URL(input instanceof Request ? input.url : input);
         if (!url.pathname.endsWith("/attachments/recoverable")) {
           return originalFetch(...args);
         }
