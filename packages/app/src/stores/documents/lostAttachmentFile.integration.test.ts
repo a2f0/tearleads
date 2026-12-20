@@ -272,20 +272,19 @@ test("a request that the engine does not take is made again", async () => {
 
 for (const next of ["alice", "bob"]) {
   test(`a request made under alice's sign-in does not count after ${next} signs in`, async () => {
-    const { engine, report, requests } = engineWithRequests();
+    const { engine, requests } = engineWithRequests();
     signIn("alice");
     await loseFile();
     await checkFiles(engine);
     expect(requests()).toBe(1);
 
-    // A sign-out alone is no reason to ask again.
+    // A sign-out alone is no reason to ask again, also while the engine still
+    // reports a sync that is ready.
     vault.tearleads.session.logout();
-    report({ authenticated: false });
     await checkFiles(engine);
     expect(requests()).toBe(1);
 
     signIn(next);
-    report({});
     await checkFiles(engine);
     await checkFiles(engine);
     expect(requests()).toBe(2);

@@ -52,6 +52,7 @@ export interface EngineDocumentOpsContext {
   readonly getUserId: () => string | null;
   readonly isDeferredBirth: () => boolean;
   readonly isOnline: () => boolean;
+  readonly isSignedIn: () => boolean;
   readonly localId: string;
   readonly openForWriting: EngineDocumentWriter["openForWriting"];
   readonly refreshOpenSnapshot: () => Promise<void>;

@@ -92,6 +92,7 @@ function createOpsContext(
     getUserId: () => state.runtime.auth.userId,
     isDeferredBirth: () => state.config.deferInitialUpdate,
     isOnline: () => state.runtime.state.online,
+    isSignedIn: () => state.runtime.auth.isAuthenticated,
     localId,
     async openForWriting(isCurrent) {
       const isOpen = await writer.openForWriting(isCurrent);

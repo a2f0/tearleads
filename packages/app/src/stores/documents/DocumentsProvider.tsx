@@ -289,10 +289,16 @@ function DocumentsProviderSession({
 
   // Opening the document is the first access that checks its held files. A lost
   // one can only be fetched while online and for the user who is signed in, so a
-  // new connection and another user check again.
+  // new connection and a new sign-in check again. The first sign-in keeps the
+  // domain scope.
   useEffect(() => {
     void store.checkHeldAttachments();
-  }, [runtime.auth.userId, runtime.state.online, store]);
+  }, [
+    runtime.auth.userId,
+    runtime.state.domainScope,
+    runtime.state.online,
+    store,
+  ]);
 
   useEffect(() => {
     store.requestSync();

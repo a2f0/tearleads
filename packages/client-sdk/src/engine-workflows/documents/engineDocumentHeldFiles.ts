@@ -25,6 +25,7 @@ export interface HeldFilesContext {
   /** A new object after every edit, attached file, and answer of the engine. */
   readonly getStorageKeysBySlot: () => Readonly<Record<string, string>>;
   readonly isOnline: () => boolean;
+  readonly isSignedIn: () => boolean;
   readonly localId: string;
   readonly setAttachmentMeta: (
     storageKeys: Readonly<Record<string, string>>,
@@ -158,11 +159,12 @@ function unaskedLostFiles(ctx: HeldFilesContext): ReadonlyArray<string> {
  * may not have it either. A request that fails does not count. The engine queues
  * a download by itself only for an attachment without a row.
  *
- * Only for a sync that runs for the user: before that, nothing works on it.
+ * Only for a sync that runs for the user: before that, nothing works on it. For
+ * a moment after a sign-out the engine still reports such a sync.
  */
 export async function requestLostFiles(ctx: HeldFilesContext): Promise<void> {
   const documentId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
-  if (!documentId || !ctx.isOnline()) return;
+  if (!documentId || !ctx.isOnline() || !ctx.isSignedIn()) return;
   const files = unaskedLostFiles(ctx);
   if (files.length === 0) return;
   const asked = askedFor(ctx);
