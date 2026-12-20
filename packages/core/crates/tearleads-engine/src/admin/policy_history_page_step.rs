@@ -18,9 +18,9 @@ use tearleads_client::repos::principal_policy::get_current_principal_policy_bund
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
 use super::policy_history_catch_up::{
-    CaughtUpHistoryRead, Reach, check_citations, contains_head, newer_checkpoint,
+    CaughtUpHistoryRead, Reach, contains_head, false_group_policy, newer_checkpoint,
 };
-use super::policy_history_directory::GroupHistoryReadStep;
+use super::policy_history_directory::{GroupHistoryReadStep, founder_of, is_false_policy};
 use super::policy_history_org::{
     OrganizationGroupHeadDiff, PolicyHistorySource as HistoryGrant,
     organization_policy_history_path, parse_organization_policy_history_page,
@@ -30,7 +30,9 @@ use super::policy_history_proof::load_verified_principal_history_entry;
 use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
-use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep, take_read_response};
+use crate::sync::verified_read::{
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, take_read_response,
+};
 
 /// Owned parameters of one [`PolicyHistoryPageReadStep`].
 #[derive(Debug, Clone)]
@@ -76,6 +78,8 @@ enum Phase {
 /// Reads one page of a principal's policy history.
 pub struct PolicyHistoryPageReadStep {
     read: PolicyHistoryPageRead,
+    /// How often sync has overtaken the read.
+    restarts: u8,
     phase: Phase,
 }
 
@@ -96,6 +100,7 @@ impl PolicyHistoryPageReadStep {
     pub const fn new(read: PolicyHistoryPageRead) -> Self {
         Self {
             read,
+            restarts: 0,
             phase: Phase::Start,
         }
     }
@@ -187,7 +192,8 @@ impl PolicyHistoryPageReadStep {
                 needed,
             });
         }
-        let admin_group_id = reads.directories.admin_group_id.clone();
+        let admins = reads.directories.admins.clone();
+        let admin_group_id = admins.principal_id.clone();
         let is_admins = |read: &GroupRead| read.source.head.principal_id == admin_group_id;
         if let Some(index) = reads.queue.iter().position(is_admins) {
             if let Some(admins) = reads.queue.remove(index) {
@@ -196,16 +202,24 @@ impl PolicyHistoryPageReadStep {
         } else if !reads.queue.is_empty() {
             let source = grant_for(&page.group_sources, &admin_group_id)?;
             let held = held_history(storage, &admin_group_id)?;
+            let founder = founder_of(storage, &page.organization_id)?;
+            if held.as_ref().is_some_and(|held| {
+                is_false_policy(held, &admins, &admin_group_id, founder.as_deref())
+            }) {
+                return Err(false_group_policy(&page.organization_id, &admin_group_id));
+            }
             let newest = newer_checkpoint(storage, "group", &admin_group_id, source.head.version)?;
             let newest = newest.as_ref().unwrap_or(&source.head.state_hash);
             match held {
-                Some(held) if contains_head(&held, newest) => {
-                    check_citations(&page.organization_id, &held, None)?;
+                Some(held)
+                    if contains_head(&held, newest) && contains_head(&held, &admins.state_hash) =>
+                {
                     reads.authority = Some(held.external_authority());
                 }
                 _ => reads.queue.push_front(GroupRead {
                     source,
-                    needed: Vec::new(),
+                    // The server lists `source`, and only the directory is signed.
+                    needed: vec![admins],
                 }),
             }
         }
@@ -239,7 +253,7 @@ impl PolicyHistoryPageReadStep {
         let step = CaughtUpHistoryRead::new(
             read,
             head.state_hash.clone(),
-            if head.principal_id == reads.directories.admin_group_id {
+            if head.principal_id == reads.directories.admins.principal_id {
                 Reach::Newest
             } else {
                 Reach::Cited
@@ -282,14 +296,22 @@ impl PolicyHistoryPageReadStep {
         mut step: CaughtUpHistoryRead,
         incoming: Option<Result<Value, SyncError>>,
     ) -> Result<Progress, SyncError> {
-        let summary = match step.step(storage, api_origin, now_iso, incoming)? {
-            VerifiedReadProgress::Get(path) => {
+        let summary = match step.step(storage, api_origin, now_iso, incoming) {
+            Ok(VerifiedReadProgress::Get(path)) => {
                 self.phase = Phase::Groups(reads, Box::new(step));
                 return Ok(VerifiedReadProgress::Get(path));
             }
-            VerifiedReadProgress::Done(summary) => summary,
+            Ok(VerifiedReadProgress::Done(summary)) => summary,
+            Err(_)
+                if self.restarts < MAX_VERIFIED_READ_RESTARTS && step.is_overtaken(storage)? =>
+            {
+                self.restarts += 1;
+                self.phase = Phase::Start;
+                return self.step(storage, api_origin, now_iso, None);
+            }
+            Err(err) => return Err(err),
         };
-        if summary.head.principal_id == reads.directories.admin_group_id {
+        if summary.head.principal_id == reads.directories.admins.principal_id {
             reads.authority = Some(summary.external_authority());
         }
         if let Some(read) = reads.queue.pop_front() {

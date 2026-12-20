@@ -6,9 +6,6 @@
 use std::rc::Rc;
 
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, upsert_trusted_user_identity_pin,
-};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::hash::sha256_bytes;
 
@@ -19,11 +16,9 @@ use crate::admin::policy_mutations_ops::{
 };
 use crate::admin::policy_snapshot::group_policy_ref;
 use crate::admin::policy_types::SignedPrincipalPolicyOutput;
-use crate::admin::roster_vouching::RosterRecipientAdmission;
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, CAROL, DAVE, EVE, MEMBER_GRP, NOW_ISO, ORG_ID, RosterUser, add_member, init_group,
-    run_verify,
 };
 use crate::backup::pipeline::{export_local_backup, restore_local_backup};
 use crate::backup::{BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions};
@@ -98,7 +93,10 @@ impl Install {
     }
 
     /// Alice adds `people` one by one, and the server has every state she signed.
-    fn add(&mut self, people: &[&'static str]) -> Rc<SignedPrincipalPolicyOutput> {
+    pub(in crate::sync) fn add(
+        &mut self,
+        people: &[&'static str],
+    ) -> Rc<SignedPrincipalPolicyOutput> {
         let mut rng = TestRng(75);
         let alice = &self.founder;
         let mut states = vec![self.held.clone()];
@@ -120,7 +118,10 @@ impl Install {
     }
 
     /// The organization's policy names `next` as the group's state.
-    fn name_in_the_directory(&mut self, next: &Rc<SignedPrincipalPolicyOutput>) {
+    pub(in crate::sync) fn name_in_the_directory(
+        &mut self,
+        next: &Rc<SignedPrincipalPolicyOutput>,
+    ) {
         self.held = next.clone();
         let admins = if self.group == ADMIN_GRP {
             next.head.clone()
@@ -441,29 +442,4 @@ fn what_a_former_admin_signed_stays_valid() {
     assert_eq!(loaded.summary.head.state_hash, members.head.state_hash);
     assert_eq!(loaded.role, GroupRole::Members);
     assert_eq!(install.checkpoint(ADMIN_GRP), Some(3));
-}
-
-/// Dave joined after this device last read the organization's policy, which it holds.
-/// The list that the app asks from already has him.
-#[test]
-fn a_device_that_is_behind_finds_who_has_joined_since() {
-    let mut install = Install::new("page-roster-behind", MEMBER_GRP);
-    let alice = install.founder.pin(IdentityPinProvenance::Link);
-    upsert_trusted_user_identity_pin(&mut install.db, &alice).unwrap();
-    let joined = install.add(&[DAVE]);
-    let dave = RosterUser::create(&mut TestRng(75), DAVE);
-    install.server.register_user(&dave);
-    install.server.requests.clear();
-    let listed = Some(joined.head.state_hash.as_str());
-    let (db, server) = (&mut install.db, &mut install.server);
-    let found = run_verify(db, server, DAVE, Some(MEMBER_GRP), listed).unwrap();
-    assert!(matches!(
-        found,
-        RosterRecipientAdmission::RosterVouched { .. }
-    ));
-    // What it holds is enough.
-    let asked = install.server.requests.iter();
-    let about = |path: &&String| path.starts_with("/principals/organization/");
-    assert_eq!(asked.filter(about).count(), 0);
-    assert!(install.reported().is_empty());
 }

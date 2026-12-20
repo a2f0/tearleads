@@ -20,7 +20,9 @@ use super::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, parse_organization_authority_descriptor,
 };
 use crate::sync::SyncError;
-use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
+use crate::sync::verified_read::{
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep,
+};
 
 impl PolicyHistorySource {
     /// The principal's own history, up to the state that the server has.
@@ -94,19 +96,58 @@ pub(super) fn held_directory<S: StoragePort + ?Sized>(
         }))
 }
 
+/// Who founded the organization, if this device holds a policy of it.
+pub(super) fn founder_of<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+) -> Result<Option<String>, SyncError> {
+    let Some(held) = get_current_principal_policy_bundle(storage, "organization", organization_id)?
+    else {
+        return Ok(None);
+    };
+    let hash = held.state_hash;
+    let held = try_load_cached_principal_history(storage, "organization", organization_id, &hash)?;
+    let founded = held.as_ref().and_then(first_state);
+    let founder = founded.and_then(|state| state["signerUserId"].as_str());
+    Ok(founder.map(str::to_owned))
+}
+
+fn first_state(summary: &VerifiedPrincipalHistorySummary) -> Option<&Value> {
+    summary.entries.first()?.get("state")
+}
+
+/// Whether `held`, which this device has stored, cannot be the group that the
+/// organization's signed policy names by `head`.
+///
+/// It is false if it has come as far and lacks that state, if it cites another group
+/// than Admins, which itself cites none, or if it starts with no citation and
+/// somebody else than the organization's founder signed that. A policy that only goes
+/// further than the organization's is not false.
+pub(super) fn is_false_policy(
+    held: &VerifiedPrincipalHistorySummary,
+    head: &PrincipalHeadRef,
+    admins_id: &str,
+    founder: Option<&str>,
+) -> bool {
+    let forks = held.head.version >= head.version && !contains_head(held, &head.state_hash);
+    let cites_another = citations(held)
+        .any(|it| head.principal_id == admins_id || it["principalId"].as_str() != Some(admins_id));
+    let founded_by_another = first_state(held).is_some_and(|state| {
+        let cites_none = state.get("externalAuthority").is_none_or(Value::is_null);
+        cites_none && founder.is_some() && state["signerUserId"].as_str() != founder
+    });
+    forks || cites_another || founded_by_another
+}
+
 /// The refusal for a group of `directory` whose false policy this device holds, if
 /// there is one. Earlier versions let the server say which group is Admins, and
 /// stored what an admin of that one had signed. An honest answer then looks like a
 /// rollback, or like a second history.
-///
-/// A stored policy is false if it lacks the state that the directory names, or
-/// cites another group than Admins. One that only goes further than the directory
-/// is not.
 pub(super) fn false_group_held<S: StoragePort + ?Sized>(
     storage: &mut S,
     directory: &OrganizationAuthorityDescriptor,
 ) -> Result<Option<SyncError>, SyncError> {
-    let admins = Some(directory.admin_group_id.as_str());
+    let founder = founder_of(storage, &directory.organization_id)?;
     for head in &directory.group_heads {
         let id = &head.principal_id;
         let checkpoint = get_principal_policy_checkpoint(storage, "group", id)?;
@@ -115,11 +156,8 @@ pub(super) fn false_group_held<S: StoragePort + ?Sized>(
             continue;
         };
         let held = try_load_cached_principal_history(storage, "group", id, &state_hash)?;
-        if held.is_some_and(|held| {
-            let forks =
-                held.head.version >= head.version && !contains_head(&held, &head.state_hash);
-            forks || citations(&held).any(|it| it["principalId"].as_str() != admins)
-        }) {
+        let admins_id = &directory.admin_group_id;
+        if held.is_some_and(|held| is_false_policy(&held, head, admins_id, founder.as_deref())) {
             return Ok(Some(false_group_policy(&directory.organization_id, id)));
         }
     }
@@ -211,6 +249,8 @@ pub struct GroupHistoryReadStep {
     read: PolicyHistoryRead,
     /// What the organization's policy says, once that is known.
     directory: Option<OrganizationAuthorityDescriptor>,
+    /// How often sync has overtaken the read.
+    restarts: u8,
     phase: Phase,
 }
 
@@ -229,6 +269,7 @@ impl GroupHistoryReadStep {
         Self {
             read,
             directory: None,
+            restarts: 0,
             phase: Phase::Start,
         }
     }
@@ -373,12 +414,20 @@ impl GroupHistoryReadStep {
                     }
                 }
                 Phase::Group(role, mut step) => {
-                    match step.step(storage, api_origin, now_iso, incoming.take())? {
-                        Get(path) => {
+                    match step.step(storage, api_origin, now_iso, incoming.take()) {
+                        Ok(Get(path)) => {
                             self.phase = Phase::Group(role, step);
                             return Ok(Get(path));
                         }
-                        Done(summary) => return self.finish(role, summary).map(Done),
+                        Ok(Done(summary)) => return self.finish(role, summary).map(Done),
+                        Err(_)
+                            if self.restarts < MAX_VERIFIED_READ_RESTARTS
+                                && step.is_overtaken(storage)? =>
+                        {
+                            self.restarts += 1;
+                            Phase::Start
+                        }
+                        Err(err) => return Err(err),
                     }
                 }
             };

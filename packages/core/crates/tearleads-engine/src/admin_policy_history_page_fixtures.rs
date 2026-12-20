@@ -341,6 +341,35 @@ impl Server {
         self.read_with(device, read, |_| {})
     }
 
+    /// Reads a page. While the first answer about `group_id` is on its way, the
+    /// organization moves on to what `newer` serves, and `sync` stores it.
+    pub(crate) fn read_while<S: StoragePort>(
+        &mut self,
+        device: &mut S,
+        read: PolicyHistoryPageRead,
+        group_id: &str,
+        newer: Self,
+        sync: impl FnOnce(&mut S),
+    ) -> Result<Value, SyncError> {
+        let mut step = PolicyHistoryPageReadStep::new(read);
+        let (mut incoming, mut meanwhile) = (None, Some((newer, sync)));
+        loop {
+            match step.step(device, ORIGIN, SIGNED_AT, incoming.take())? {
+                VerifiedReadProgress::Done(page) => return Ok(page),
+                VerifiedReadProgress::Get(path) => {
+                    let body = self.answer(&path)?;
+                    if body["currentState"]["principalId"] == group_id
+                        && let Some((newer, sync)) = meanwhile.take()
+                    {
+                        *self = newer;
+                        sync(device);
+                    }
+                    incoming = Some(Ok(body));
+                }
+            }
+        }
+    }
+
     /// Reads a page, with `alter` applied to each directory page on the way.
     pub(crate) fn read_with<S: StoragePort>(
         &mut self,

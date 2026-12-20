@@ -83,6 +83,12 @@ fn named_state<'a>(directory: &'a OrganizationAuthorityDescriptor, id: &str) -> 
     head.map(|head| head.state_hash.as_str())
 }
 
+fn has_state(policy: &VerifiedStagedPolicy, hash: Option<&str>) -> bool {
+    let states = policy.entries.iter();
+    let mut hashes = states.map(|it| it.pointer("/state/stateHash").and_then(Value::as_str));
+    hash.is_some() && hashes.any(|it| it == hash)
+}
+
 /// Reads the `Members` group of `directory`, the organization's signed policy. The
 /// history has to contain the state that the policy names and may go further.
 /// `asked_for` only says what to fetch: whoever runs the server chose it, and
@@ -113,10 +119,7 @@ where
         asked_for,
         external_authority,
     )?;
-    let hashes = members.entries.iter();
-    let mut hashes = hashes.map(|it| it.pointer("/state/stateHash").and_then(Value::as_str));
-    let named = named_state(directory, id);
-    if named.is_none() || !hashes.any(|hash| hash == named) {
+    if !has_state(&members, named_state(directory, id)) {
         return Err(SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::HashMismatch,
             "Members history lacks the state that the organization's policy names",
@@ -210,9 +213,19 @@ where
         None,
     ) {
         // Another authority can vouch for an entry, and a newer policy can name
-        // the state, but neither helps against the checkpoint.
-        Err(err @ SyncError::Keying(_)) if !contradicts_checkpoint(&err) => {
-            read_members_again(storage, client, cache, &mut signers, organization_id)?
+        // the state, but neither helps against the checkpoint. A list that is only
+        // older than the checkpoint has a state of the history that it belongs to.
+        Err(err @ SyncError::Keying(_)) => {
+            let listed = explicit_members_state_hash.filter(|_| is_rollback_refusal(&err));
+            if contradicts_checkpoint(&err) && listed.is_none() {
+                return Err(err);
+            }
+            let members =
+                read_members_again(storage, client, cache, &mut signers, organization_id)?;
+            if listed.is_some() && !has_state(&members, listed) {
+                return Err(err);
+            }
+            members
         }
         first => first?,
     };

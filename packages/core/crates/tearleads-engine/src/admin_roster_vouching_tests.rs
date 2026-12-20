@@ -296,6 +296,45 @@ fn roster_vouching_takes_a_list_that_is_older_or_newer_than_the_policy() {
     }
 }
 
+/// Sync has verified a newer state of Members than the list that the app asks from.
+/// The list is only older if it has a state of that history. A server that answers
+/// with an older state on its own is at fault.
+#[test]
+fn roster_vouching_takes_a_list_that_is_older_than_the_checkpoint() {
+    let mut rng = TestRng(48);
+    let (eve, [founded, joined], mut http) = eve_adds_dave(&mut rng);
+    let another = init_group(&mut rng, &eve.root_signer(), MEMBER_GRP, &eve);
+    http.register_policy("group", MEMBER_GRP, &[&another]);
+    http.register_policy("group", MEMBER_GRP, &[&founded, &joined]);
+    http.register_policy("group", MEMBER_GRP, &[&founded]);
+    for (listed, is_nobodys_fault) in [
+        (Some(&founded), true),
+        (Some(&another), false),
+        (None, false),
+    ] {
+        let dir = TempTestDir::new("roster-behind-checkpoint");
+        let mut db = open_chacha_db(&dir, "roster.db", 0x11);
+        upsert_trusted_user_identity_pin(&mut db, &eve.pin(IdentityPinProvenance::Link)).unwrap();
+        let newest = &joined.head.state_hash;
+        let _ = advance_principal_policy_checkpoint(
+            &mut db, "group", MEMBER_GRP, ORG_ID, 2, newest, NOW_ISO,
+        )
+        .unwrap();
+        let listed = listed.map(|it| it.head.state_hash.as_str());
+        let checked = run_verify(&mut db, &mut http, DAVE, Some(MEMBER_GRP), listed);
+        let incidents = list_security_incidents(&mut db, 20).unwrap();
+        if is_nobodys_fault {
+            let found = matches!(checked, Ok(RosterRecipientAdmission::RosterVouched { .. }));
+            assert!(found && incidents.is_empty(), "{incidents:?}");
+        } else {
+            assert!(is_rollback_refusal(&checked.map(|_| ()).unwrap_err()));
+            assert_eq!(incidents.len(), 1, "{incidents:?}");
+            let pin = get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE).unwrap();
+            assert!(pin.is_none());
+        }
+    }
+}
+
 #[test]
 fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
     let mut rng = TestRng(43);

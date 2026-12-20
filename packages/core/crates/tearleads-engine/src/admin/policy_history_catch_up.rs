@@ -16,6 +16,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_step::{PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource};
+use super::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::verified_read::{
     MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, is_rollback_refusal,
@@ -56,6 +57,23 @@ impl CaughtUpHistoryRead {
             reach,
             pinned_hash,
             restarts: 0,
+        }
+    }
+
+    /// Whether sync has moved on while an answer was on its way: the Admins that the
+    /// history is checked against are no longer the newest that this device has
+    /// verified. A refusal may only come from that, so both have to be read again.
+    pub(super) fn is_overtaken<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+    ) -> Result<bool, SyncError> {
+        let admins = self.read.external_authority.as_ref();
+        let admins = admins.and_then(|it| PrincipalHeadRef::from_json(it.get("currentHead")?).ok());
+        match admins {
+            Some(head) => {
+                Ok(newer_checkpoint(storage, "group", &head.principal_id, head.version)?.is_some())
+            }
+            None => Ok(false),
         }
     }
 
@@ -119,7 +137,7 @@ impl CaughtUpHistoryRead {
 /// that this device holds was checked when it was stored, and earlier versions
 /// let the server choose the authority. A state that cites nobody is signed by an
 /// admin of the group itself, whom no authority has to vouch for.
-pub(super) fn check_citations(
+fn check_citations(
     organization_id: &str,
     summary: &VerifiedPrincipalHistorySummary,
     authority: Option<&Value>,
