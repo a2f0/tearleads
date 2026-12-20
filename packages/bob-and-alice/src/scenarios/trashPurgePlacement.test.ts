@@ -14,6 +14,7 @@ import {
   openPhone,
   purged,
   requestsOf,
+  shareThroughGroup,
   shownFolder,
   type TrashWorld,
   withholdMoves,
@@ -80,15 +81,7 @@ test("a document deleted forever after another device took it out of Trash is ke
 test("a document moved to where the user may not read it does not stop the rest", async () => {
   const setup = await setUpTrash();
   const { alice, home, laptop, world } = setup;
-  const bob = await world.register("bob");
-  const [phone] = bob.devices;
-  if (!phone) throw new Error("Expected Bob's phone");
-  await world.addToOrganization(alice, bob);
-  const group = await world.createGroup(alice, "Admins of Shared");
-  await world.addToGroup(alice, group, bob);
-  const shared = await world.createFolder(alice, world.root(alice), "Shared");
-  const folder = await world.createFolder(alice, shared, "Folder");
-  await world.shareWithGroup(alice, shared, group, "admin");
+  const { device: phone, folder } = await shareThroughGroup(setup);
   const ids: [localId: string, document: SharedDocument][] = [];
   for (const text of ["one", "two"]) {
     const document = await world.createDocument(alice, folder, text);

@@ -11,6 +11,7 @@ import {
   expectGone,
   openPhone,
   requestsOf,
+  shareThroughGroup,
   shownFolder,
   withholdMoves,
 } from "./trashPurgePlacement.testUtils";
@@ -254,16 +255,9 @@ test("a deletion that breaks off among the folders of a document goes on from th
 
 test("a document purged through a group leaves a device that was restarted", async () => {
   world = await World.create();
-  const { alice } = await createTrashWorld(world);
-  const bob = await world.register("bob");
-  const [tablet] = bob.devices;
-  if (!tablet) throw new Error("Expected Bob's tablet");
-  await world.addToOrganization(alice, bob);
-  const group = await world.createGroup(alice, "Admins of Shared");
-  await world.addToGroup(alice, group, bob);
-  const shared = await world.createFolder(alice, world.root(alice), "Shared");
-  const folder = await world.createFolder(alice, shared, "Folder");
-  await world.shareWithGroup(alice, shared, group, "admin");
+  const setup = await createTrashWorld(world);
+  const { alice } = setup;
+  const { bob, device: tablet, folder, group } = await shareThroughGroup(setup);
   const document = await world.createDocument(alice, folder, "doomed");
   const phone = await world.newDevice(bob);
   for (const device of [tablet, phone]) {
