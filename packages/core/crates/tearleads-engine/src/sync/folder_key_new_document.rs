@@ -5,36 +5,52 @@ use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 
 use crate::blobs::PureRustBulkCrypto;
 
-use super::SyncError;
-use super::container_path_access::resolve_verified_container_write_access_level;
-use super::document_stale_heal_support::req_field;
-use super::executor::DefaultSyncLaneExecutor;
-use super::folder_key_currency::FolderPublicKey;
-use super::http::SyncHttpClient;
-use super::projections_citations::HeldProjectionCitations;
-use super::step_recipient_refresh::MutationPorts;
+use super::super::SyncError;
+use super::super::container_path_access::resolve_verified_container_write_access_level;
+use super::super::document_stale_heal_support::req_field;
+use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::http::SyncHttpClient;
+use super::super::projections_citations::HeldProjectionCitations;
+use super::super::step_recipient_refresh::MutationPorts;
+use super::FolderPublicKey;
 
-pub(super) struct VerifiedTargetContainer {
-    pub(super) org_id: String,
-    pub(super) ctr_mh: String,
-    pub(super) ctr_ke_id: String,
-    pub(super) ctr_ke: u32,
-    pub(super) public_key: FolderPublicKey,
-    pub(super) dep_hashes: Vec<String>,
-    pub(super) target_path_refs: Vec<Value>,
+pub(in crate::sync) struct VerifiedTargetContainer {
+    pub(in crate::sync) org_id: String,
+    pub(in crate::sync) ctr_mh: String,
+    pub(in crate::sync) ctr_ke_id: String,
+    pub(in crate::sync) ctr_ke: u32,
+    pub(in crate::sync) public_key: FolderPublicKey,
+    pub(in crate::sync) dep_hashes: Vec<String>,
+    pub(in crate::sync) target_path_refs: Vec<Value>,
 }
 
 /// A folder that this user may write to, ready for a new document.
-pub(super) struct FolderForNewDocument {
-    pub(super) projection: Value,
-    pub(super) effective_access: &'static str,
-    pub(super) target: VerifiedTargetContainer,
+pub(in crate::sync) struct FolderForNewDocument {
+    pub(in crate::sync) projection: Value,
+    pub(in crate::sync) effective_access: &'static str,
+    pub(in crate::sync) target: VerifiedTargetContainer,
+}
+
+impl FolderForNewDocument {
+    /// The folder of the verified `projection`, which this user may write to with
+    /// `effective_access`.
+    pub(in crate::sync) fn of(
+        projection: Value,
+        effective_access: &'static str,
+    ) -> Result<Self, SyncError> {
+        let target = extract_target_container(&projection)?;
+        Ok(Self {
+            projection,
+            effective_access,
+            target,
+        })
+    }
 }
 
 /// Checks write access to the folder of the verified `projection`, then renews
 /// the outdated keys on its path, if there are any, and checks the folder that
 /// the server answered with again.
-pub(super) fn target_for_new_document<S, H, K, R>(
+pub(in crate::sync) fn target_for_new_document<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -67,15 +83,10 @@ where
     }
     .folder_for_wrapping(projection, now_iso)?;
     let effective_access = access_to(&projection, exec)?;
-    let target = extract_target_container(&projection)?;
-    Ok(FolderForNewDocument {
-        projection,
-        effective_access,
-        target,
-    })
+    FolderForNewDocument::of(projection, effective_access)
 }
 
-pub(super) fn extract_target_container(
+pub(in crate::sync) fn extract_target_container(
     ctr_proj: &Value,
 ) -> Result<VerifiedTargetContainer, SyncError> {
     let path = ctr_proj

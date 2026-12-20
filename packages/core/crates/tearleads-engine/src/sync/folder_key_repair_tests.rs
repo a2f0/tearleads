@@ -23,7 +23,6 @@ use crate::test_support::TestRng;
 use super::super::SyncError;
 use super::super::coordinator_types::classify_sync_error;
 use super::super::executor_doc_ops::build_document_create_plan_with_id;
-use super::super::executor_doc_target::extract_target_container;
 use super::super::executor_workflows::DocumentSyncPrefetchOptions;
 use super::super::hex_lower;
 use super::super::recipient_checkpoints::RecipientCheckpoints;
@@ -31,6 +30,7 @@ use super::super::step_projection_checkpoints::accept_container_projection;
 use super::FolderPublicKey;
 use super::fixture::{DOCUMENT, NOTE, Removed, SUB, Served, epoch_id, last_kek, served_in};
 use super::new_device_tests::share_with;
+use super::new_document::extract_target_container;
 use super::server_fixture::{Lane, Sent, Server};
 
 const QUERY: &str = "/containers/writer-projections/query";

@@ -42,9 +42,9 @@ use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_doc_adopt_move::build_primed_doc_projection_from_create;
 use super::super::executor_doc_ops::build_document_create_plan_with_id;
 use super::super::executor_doc_promote::PreparedPromoteAttempt;
-use super::super::executor_doc_target::{FolderForNewDocument, extract_target_container};
 use super::super::hex_lower;
 use super::super::step_repair_stale_tests::lane_of;
+use super::new_document::FolderForNewDocument;
 
 pub(super) const ROOT: &str = "ctr-root";
 pub(super) const SUB: &str = "ctr-sub";
@@ -333,16 +333,13 @@ impl Removed {
     /// `DOCUMENT` as Alice made it in `folder`.
     pub(super) fn document_in(&self, folder: &Value) -> Value {
         let id = folder["containerId"].as_str().unwrap();
-        let target = extract_target_container(folder).unwrap();
+        let folder = FolderForNewDocument::of(folder.clone(), "write").unwrap();
         let rng = &mut SplitMixRng(0xD0C5);
         let (author, made) = (&self.world.alice.author, Some(DOCUMENT.to_owned()));
-        let plan = build_document_create_plan_with_id(rng, author, id, &target, made, NOW).unwrap();
+        let plan =
+            build_document_create_plan_with_id(rng, author, id, &folder.target, made, NOW).unwrap();
         let attempt = PreparedPromoteAttempt {
-            folder: FolderForNewDocument {
-                projection: folder.clone(),
-                effective_access: "write",
-                target,
-            },
+            folder,
             used_primed: false,
             plan,
             seed: None,

@@ -40,8 +40,8 @@ use super::executor_doc_adopt_move::{
     build_primed_doc_projection_from_create, resolve_local_move_target,
 };
 use super::executor_doc_ops::{SignedDocumentCreatePlan, build_document_create_plan_with_id};
-use super::executor_doc_target::{FolderForNewDocument, target_for_new_document};
 use super::executor_trust::fetch_and_verify_container_projection;
+use super::folder_key_currency::new_document::{FolderForNewDocument, target_for_new_document};
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 

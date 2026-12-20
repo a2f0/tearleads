@@ -33,10 +33,10 @@ use super::document_write::{
     DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
 };
 use super::executor::{CreatedDocumentResult, DefaultSyncLaneExecutor};
-use super::executor_doc_target::{
+use super::executor_trust::fetch_and_verify_container_projection;
+use super::folder_key_currency::new_document::{
     FolderForNewDocument, VerifiedTargetContainer, target_for_new_document,
 };
-use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::mutations::author::{
     AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
