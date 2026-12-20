@@ -4,6 +4,9 @@ import type { EngineDeviceEnrollmentSummary } from "@tearleads/core/engine-wasm"
 import { useEffect, useState } from "react";
 import { subscribeEngineSliceUpdates } from "./useEngineSlice";
 
+const FIRST_READ_RETRY_MS = 250;
+const MAX_READ_RETRY_MS = 8_000;
+
 export interface EngineDeviceEnrollmentState {
   readonly enrollment: EngineDeviceEnrollmentSummary | null;
   readonly loaded: boolean;
@@ -63,9 +66,12 @@ export function useEngineDeviceEnrollment(input: {
     }
     let cancelled = false;
     let requestTag = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryDelayMs = FIRST_READ_RETRY_MS;
 
     const load = () => {
       const tag = ++requestTag;
+      clearTimeout(retryTimer);
       void engineClient
         .dispatch({
           identityTrustDomain: apiOrigin,
@@ -74,6 +80,7 @@ export function useEngineDeviceEnrollment(input: {
         })
         .then((res) => {
           if (cancelled || tag !== requestTag) return;
+          retryDelayMs = FIRST_READ_RETRY_MS;
           const next = res.kind === "deviceEnrollment" ? res.enrollment : null;
           setScoped((prev) =>
             prev.scopeKey === scopeKey &&
@@ -85,13 +92,10 @@ export function useEngineDeviceEnrollment(input: {
         })
         .catch(() => {
           if (cancelled || tag !== requestTag) return;
-          setScoped((prev) =>
-            prev.scopeKey === scopeKey &&
-            prev.loaded &&
-            prev.enrollment === null
-              ? prev
-              : { enrollment: null, loaded: true, scopeKey },
-          );
+          // This says nothing about the device. Taken for an install without
+          // one, a removed device would sign with the root key of the page.
+          retryTimer = setTimeout(load, retryDelayMs);
+          retryDelayMs = Math.min(retryDelayMs * 2, MAX_READ_RETRY_MS);
         });
     };
 
@@ -101,9 +105,15 @@ export function useEngineDeviceEnrollment(input: {
       "runtime",
       load,
     );
+    const unsubscribeRestart = engineClient.onEngineRestart?.(() => {
+      retryDelayMs = FIRST_READ_RETRY_MS;
+      load();
+    });
     return () => {
       cancelled = true;
+      clearTimeout(retryTimer);
       unsubscribe();
+      unsubscribeRestart?.();
     };
   }, [active, apiOrigin, engineClient, scopeKey, userId]);
 

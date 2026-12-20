@@ -57,9 +57,20 @@ pub(crate) fn enroll_root(
             "provenance": "self"
         }),
     );
+    enroll_device(&host, &mut state, server, keys);
+    (host, state)
+}
+
+/// Enrolls the install with the root keys, as its first device or a new one.
+pub(crate) fn enroll_device(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    keys: &RootKeys,
+) {
     let started = call_ok(
-        &host,
-        &mut state,
+        host,
+        state,
         "remoteAuthWorkflow",
         &json!({
             "operation": "enrollDevice",
@@ -71,9 +82,8 @@ pub(crate) fn enroll_root(
             "label": "Founder Root",
         }),
     );
-    let enrolled = drive_workflow(&host, &mut state, server, started);
+    let enrolled = drive_workflow(host, state, server, started);
     assert_eq!(enrolled["lastWorkflowResult"]["ok"], true);
-    (host, state)
 }
 
 pub(crate) fn setup_host(

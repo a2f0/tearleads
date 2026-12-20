@@ -2,11 +2,13 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   createEngineRuntimeShell,
   createMemoryBlobStore,
+  type DocumentSnapshot,
   type DocumentStore,
 } from "@tearleads/client-sdk";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { useContext, useEffect } from "react";
 import { DOCUMENT_RELINKED_LABELS } from "../../components/shared/DocumentRelinkedNotice";
+import { DOCUMENT_UNSAVED_LABELS } from "../../components/shared/DocumentUnsavedNotice";
 import * as SdkProvider from "../../providers/sdk/TearleadsProvider";
 import {
   DocumentContext,
@@ -16,9 +18,9 @@ import {
 
 afterEach(cleanup);
 
-function createEditableStoreWithSupersede(
+function createEditableStore(
   base: DocumentStore,
-): DocumentStore & { supersede: () => void } {
+): DocumentStore & { change: (next: Partial<DocumentSnapshot>) => void } {
   const listeners = new Set<() => void>();
   let snapshot = { ...base.getSnapshot(), canWrite: true };
   return {
@@ -30,8 +32,8 @@ function createEditableStoreWithSupersede(
         listeners.delete(listener);
       };
     },
-    supersede: () => {
-      snapshot = { ...snapshot, canWrite: false, relinkedElsewhere: true };
+    change: (next) => {
+      snapshot = { ...snapshot, ...next };
       for (const listener of [...listeners]) {
         listener();
       }
@@ -39,7 +41,7 @@ function createEditableStoreWithSupersede(
   };
 }
 
-test("a view another pane relinked goes read-only and reopens on request", async () => {
+function mockSdk() {
   const client = createEngineRuntimeShell({
     blobStore: createMemoryBlobStore(),
   });
@@ -51,13 +53,25 @@ test("a view another pane relinked goes read-only and reopens on request", async
     auth: { ...input.auth, authToken: null },
     infra: { ...input.infra, dbId: null },
   });
-  const initialStore = createEditableStoreWithSupersede(
+  return {
+    client,
+    restore: () => {
+      runtime.mockRestore();
+      sdk.mockRestore();
+      client.dispose();
+    },
+  };
+}
+
+test("a view another pane relinked goes read-only and reopens on request", async () => {
+  const { client, restore } = mockSdk();
+  const initialStore = createEditableStore(
     client.documents.open({
       documentId: "remote-note",
       localId: "relinked-note",
     }),
   );
-  const replacement = createEditableStoreWithSupersede(
+  const replacement = createEditableStore(
     client.documents.open({
       documentId: "replacement-remote-note",
       localId: "replacement-note",
@@ -84,7 +98,7 @@ test("a view another pane relinked goes read-only and reopens on request", async
     expect(view.queryByRole("status")).toBeNull();
     expect(view.getByText("editable")).toBeTruthy();
     await act(async () => {
-      initialStore.supersede();
+      initialStore.change({ canWrite: false, relinkedElsewhere: true });
     });
     expect(view.getByRole("status").textContent).toContain(
       DOCUMENT_RELINKED_LABELS.message,
@@ -107,8 +121,35 @@ test("a view another pane relinked goes read-only and reopens on request", async
     expect(view.getByText("editable")).toBeTruthy();
   } finally {
     openSpy.mockRestore();
-    runtime.mockRestore();
-    sdk.mockRestore();
-    client.dispose();
+    restore();
+  }
+});
+
+test("a view says that its changes are not saved until they are", async () => {
+  const { client, restore } = mockSdk();
+  const store = createEditableStore(
+    client.documents.open({ documentId: "remote-note", localId: "unsaved" }),
+  );
+  const openSpy = spyOn(client.documents, "open").mockReturnValue(store);
+  try {
+    const view = render(
+      <DocumentsProvider localId="unsaved" documentId="remote-note">
+        <textarea defaultValue="typed" />
+      </DocumentsProvider>,
+    );
+    expect(view.queryByRole("alert")).toBeNull();
+    for (const unsaved of ["refused", "read-only", "deleted"] as const) {
+      await act(async () => store.change({ unsaved }));
+      expect(view.getByRole("alert").textContent).toBe(
+        DOCUMENT_UNSAVED_LABELS[unsaved],
+      );
+      // The text stays, so that it can be copied.
+      expect(view.getByDisplayValue("typed")).toBeTruthy();
+    }
+    await act(async () => store.change({ unsaved: undefined }));
+    expect(view.queryByRole("alert")).toBeNull();
+  } finally {
+    openSpy.mockRestore();
+    restore();
   }
 });

@@ -159,6 +159,11 @@ export interface DocumentSnapshot {
    */
   readonly relinkedElsewhere?: true | undefined;
   /**
+   * Text or field values shown here could not be stored: the engine refused
+   * them, the document was deleted, or it can no longer be edited here.
+   */
+  readonly unsaved?: "deleted" | "read-only" | "refused" | undefined;
+  /**
    * Encoded Loro version vector of the document state this snapshot's
    * attachments were read from; absent before the store is ready. An upload
    * that checked a slot in this snapshot binds against this version.

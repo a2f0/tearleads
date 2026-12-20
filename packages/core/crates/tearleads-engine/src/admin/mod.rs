@@ -55,7 +55,7 @@ pub mod policy_history_org;
 mod policy_history_page;
 /// Resumable read of one page of policy history for display.
 pub mod policy_history_page_step;
-mod policy_history_persist;
+pub(crate) mod policy_history_persist;
 /// Merkle inclusion-proof resolution and entry verification against persisted history.
 pub mod policy_history_proof;
 mod policy_history_signers;
@@ -64,6 +64,8 @@ mod policy_history_walk;
 /// Durable write-ahead journal for principal policy mutations with fail-closed recovery.
 pub mod policy_journal;
 mod policy_journal_codec;
+/// Which members' keys have changed since a group's key was wrapped.
+pub mod policy_member_keys;
 /// Core principal policy authoring, ML-KEM-1024 envelope wrapping, and ML-DSA-87 signing.
 pub mod policy_mutations;
 /// Group container-grant policy mutations and organization directory successor builders.

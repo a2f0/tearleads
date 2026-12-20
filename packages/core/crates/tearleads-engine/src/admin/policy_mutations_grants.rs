@@ -4,6 +4,7 @@ use tearleads_client::ports::RngPort;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
+use super::policy_member_keys::members_with_an_older_key;
 use super::policy_mutations::{
     SignPrincipalPolicyInput, assert_targets_match_projection, sign_principal_policy_request,
     unwrap_principal_secret_with_key, wrap_principal_secret_for_members,
@@ -128,7 +129,9 @@ pub fn build_revoke_group_container_grant_policy<R: RngPort + ?Sized>(
 /// Builds and signs the organization's successor directory policy.
 ///
 /// # Errors
-/// Returns [`SyncError`] if `admin_projection` is invalid, descriptor encoding fails, or crypto fails.
+/// Returns [`SyncError::RecipientBehind`] if `admin_targets` names an admin by older
+/// devices than the signer's device has verified, and [`SyncError`] if
+/// `admin_projection` is invalid, descriptor encoding fails, or crypto fails.
 pub fn build_organization_directory_successor_policy<R: RngPort + ?Sized>(
     rng: &mut R,
     signer: &PrincipalSigner<'_>,
@@ -143,15 +146,15 @@ pub fn build_organization_directory_successor_policy<R: RngPort + ?Sized>(
     assert_targets_match_projection(input.admin_projection, input.admin_targets)?;
     let payload_ct = encode_organization_authority_descriptor(input.next_descriptor)?;
     let cur = input.current;
-    let same_admins = cur.projection.len() == input.admin_projection.len()
-        && cur
-            .projection
-            .iter()
-            .all(|m| input.admin_projection.contains(m));
-    let epochs_match = !has_stale_member_envelope_epoch(&cur.member_envelopes, input.admin_targets);
-    let current_key_envelopes = if !epochs_match {
+    let nobody_left = cur
+        .projection
+        .iter()
+        .all(|m| input.admin_projection.contains(m));
+    let keeps_key = nobody_left
+        && members_with_an_older_key(cur, input.admin_targets, &signer.checkpoints)?.is_empty();
+    let current_key_envelopes = if !keeps_key {
         None
-    } else if same_admins {
+    } else if cur.projection.len() == input.admin_projection.len() {
         Some(cur.member_envelopes.clone())
     } else {
         wrap_current_key_for_added_admins(rng, signer, input)?
@@ -206,29 +209,17 @@ pub fn build_organization_directory_successor_policy<R: RngPort + ?Sized>(
 }
 
 /// Wraps the organization's current key for admins who joined, or returns `None`
-/// when an admin left or the signer cannot open the key, so it must be rotated.
+/// when the signer cannot open the key, so it must be rotated.
 fn wrap_current_key_for_added_admins<R: RngPort + ?Sized>(
     rng: &mut R,
     signer: &PrincipalSigner<'_>,
     input: &OrgDirectorySuccessorInput<'_>,
 ) -> Result<Option<Vec<PrincipalMemberEnvelope>>, SyncError> {
     let cur = input.current;
-    let only_grew = cur
-        .projection
-        .iter()
-        .all(|m| input.admin_projection.contains(m));
-    let Some(secret) = input
-        .signer_encryption_secret_key
-        .filter(|_| only_grew)
-        .and_then(|sk| {
-            unwrap_principal_secret_with_key(
-                &cur.member_envelopes,
-                sk,
-                &cur.encapsulation_public_key,
-            )
+    let Some(secret) = input.signer_encryption_secret_key.and_then(|sk| {
+        unwrap_principal_secret_with_key(&cur.member_envelopes, sk, &cur.encapsulation_public_key)
             .ok()
-        })
-    else {
+    }) else {
         return Ok(None);
     };
     let added: Vec<MemberEncryptionTarget> = input
@@ -246,19 +237,4 @@ fn wrap_current_key_for_added_admins<R: RngPort + ?Sized>(
         &signer.checkpoints,
     )?);
     Ok(Some(envelopes))
-}
-
-pub(super) fn has_stale_member_envelope_epoch(
-    envelopes: &[PrincipalMemberEnvelope],
-    targets: &[MemberEncryptionTarget],
-) -> bool {
-    envelopes.iter().any(|env| {
-        targets
-            .iter()
-            .find(|t| t.user_id == env.user_id)
-            .is_some_and(|t| {
-                let fp = hex_lower(&sha256_bytes(&t.public_key));
-                t.user_key_epoch != env.user_key_epoch || fp != env.member_key_fingerprint
-            })
-    })
 }

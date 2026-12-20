@@ -13,10 +13,9 @@ use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::group_commit::GroupCommitChange;
-use crate::admin::policy_mutations::{
-    PrincipalGrantEntry, PrincipalMemberEnvelope, unwrap_principal_secret_with_key,
-};
+use crate::admin::policy_mutations::PrincipalGrantEntry;
 use crate::admin_group_commit_fixtures::{CAROL, CONTAINER, ORG, SIGNED_AT, TEAM, request_of};
+use crate::admin_invented_identity_fixtures::opens_policy_key;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
 use crate::sync_container_stale_projection_helpers::{
@@ -29,6 +28,7 @@ use crate::sync_transport_tests::json_resp;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 use super::SyncError;
+use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::{
     ContainerShareRecipient, rebase_container_writer_projection, share_container,
 };
@@ -44,25 +44,7 @@ use super::verified_read::{VerifiedReadProgress, VerifiedReadStep};
 
 /// Whether Bob can open the group key that `commit` signs.
 fn bob_gets_the_key_of(commit: &Value, bob: &UserActor) -> bool {
-    let policy = &commit["groupPolicy"];
-    let envelopes: Vec<_> = policy["memberEnvelopes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|envelope| {
-            let text = |name: &str| envelope[name].as_str().unwrap().to_owned();
-            PrincipalMemberEnvelope {
-                user_id: text("userId"),
-                user_device_state_hash: text("userDeviceStateHash"),
-                user_key_epoch: envelope["userKeyEpoch"].as_u64().unwrap(),
-                member_key_fingerprint: text("memberKeyFingerprint"),
-                kem_cipher_text: text("kemCipherText"),
-                wrapped_key: text("wrappedKey"),
-            }
-        })
-        .collect();
-    let key = policy["state"]["encapsulationPublicKey"].as_str().unwrap();
-    unwrap_principal_secret_with_key(&envelopes, &bob.kem_sk, key).is_ok()
+    opens_policy_key(&bob.kem_sk, &commit["groupPolicy"])
 }
 
 #[test]
@@ -212,7 +194,7 @@ fn rekey_of_a_folder_that_changes(below_asked: bool) {
         }
     };
     let signers = team.lane.signer_public_keys().clone();
-    let meanwhile = |storage: &mut NativeSqliteConnection| {
+    let meanwhile = |storage: &mut NativeSqliteConnection, _: &mut DefaultSyncLaneExecutor| {
         if changed.get() {
             let none = StringMap::new();
             accept_container_projection(storage, &newer, &signers, &none, SIGNED_AT).unwrap();
@@ -231,13 +213,13 @@ fn rekey_of_a_folder_that_changes(below_asked: bool) {
     assert_eq!(follows, &leaf["manifestHash"]);
 }
 
-fn asks_below(request: &HttpRequest) -> bool {
+pub(super) fn asks_below(request: &HttpRequest) -> bool {
     let body = String::from_utf8_lossy(&request.body);
     request.url.ends_with("/query") && body.contains(r#"["ctr-below"]"#)
 }
 
 /// The server wants a new key of the folder below in the same request.
-fn needs_a_key_below(body: &Value) -> HttpResponse {
+pub(super) fn needs_a_key_below(body: &Value) -> HttpResponse {
     match body["containerRekeys"].as_array() {
         Some(carried) if !carried.is_empty() => stop(body),
         _ => json_resp(
@@ -328,7 +310,7 @@ fn rekey_while_a_member_is_removed(group_below: bool) -> (Team, Vec<RecordedRequ
         }
         policy_answer(groups, request)
     };
-    let meanwhile = |storage: &mut NativeSqliteConnection| {
+    let meanwhile = |storage: &mut NativeSqliteConnection, _: &mut DefaultSyncLaneExecutor| {
         if asked.get() {
             let newer = &team.states[AFTER].state_hash;
             advance_principal_policy_checkpoint(storage, "group", TEAM, ORG, 4, newer, SIGNED_AT)
@@ -403,14 +385,26 @@ fn a_directory_may_not_name_a_group_older_than_the_one_verified() {
     let (asked, unaware) = team.read_directory_on_the_page(&[BEFORE]);
     assert_eq!((asked, unaware.is_ok()), (1, true), "{unaware:?}");
 
-    team.read_folder_shared_with(AFTER, "ctr-after").unwrap();
+    team.read_history_on_the_page();
     let (asked, withheld) = team.read_directory_on_the_page(&[BEFORE; 3]);
     assert_eq!(asked, 3);
     assert_refused("directory", withheld, KeyingVerificationCode::Rollback);
 
-    // The lane may have read the group while the directory was on its way.
+    // The group may have been read while the directory was on its way.
     let (asked, overtaken) = team.read_directory_on_the_page(&[BEFORE, AFTER]);
     assert_eq!((asked, overtaken.is_ok()), (2, true), "{overtaken:?}");
+}
+
+/// The lane reads the directory too, to see who may sign for the group.
+#[test]
+fn the_page_takes_no_older_directory_than_the_lane_has_read() {
+    let mut team = Team::new();
+    team.read_folder_shared_with(AFTER, "ctr-after").unwrap();
+    let (asked, withheld) = team.read_directory_on_the_page(&[BEFORE]);
+    assert_eq!(asked, 1);
+    assert_refused("directory", withheld, KeyingVerificationCode::Rollback);
+    let (_, current) = team.read_directory_on_the_page(&[AFTER]);
+    current.unwrap();
 }
 
 /// Other operations move the checkpoint of the organization twice, and then that

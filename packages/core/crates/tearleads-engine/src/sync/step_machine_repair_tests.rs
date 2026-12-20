@@ -42,7 +42,7 @@ fn json_resp(status: u16, body: &Value) -> HttpResponse {
     }
 }
 
-fn seed_queued_doc(
+pub(super) fn seed_queued_doc(
     storage: &mut NativeSqliteConnection,
     local_id: &str,
     doc_id: &str,

@@ -29,6 +29,7 @@ use super::containers_wire::{
     ContainerDocumentTombstoneWire, DEFAULT_CONTAINER_READ_LANE_LIMIT,
     MAX_CONTAINER_READ_BATCH_LIMIT, SyncWatermarkWire, query_container_document_lanes,
 };
+use super::executor_doc_adopt::{ResolvedDiscoveredDoc, resolve_discovered_doc_record};
 use super::executor_doc_adopt_move::{
     finish_document_lane_page_state, has_replayable_placement_intent,
 };
@@ -296,25 +297,18 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
             if get_document_purge_checkpoint(tx, &item.id)?.is_some() {
                 continue;
             }
-            let (record, update_links) =
-                match super::executor_doc_adopt::resolve_discovered_doc_record(
-                    tx,
-                    app_kind,
-                    container_id,
-                    item,
-                    now_iso,
-                )? {
-                    super::executor_doc_adopt::ResolvedDiscoveredDoc::Upsert(rec, upd) => {
-                        (*rec, upd)
-                    }
-                    super::executor_doc_adopt::ResolvedDiscoveredDoc::DeferredCreateRetry => {
+            let listed =
+                match resolve_discovered_doc_record(tx, app_kind, container_id, item, now_iso)? {
+                    ResolvedDiscoveredDoc::Upsert(listed) => listed,
+                    ResolvedDiscoveredDoc::DeferredCreateRetry => {
                         wake_local_intents = true;
                         continue;
                     }
-                    super::executor_doc_adopt::ResolvedDiscoveredDoc::Ignore => continue,
+                    ResolvedDiscoveredDoc::Ignore => continue,
                 };
-            let _ = upsert_document(tx, &record)?;
-            if update_links {
+            let record = &listed.record;
+            let _ = upsert_document(tx, record)?;
+            if listed.is_current {
                 if has_replayable_placement_intent(tx, &item.id)? {
                     skipped_for_placement = true;
                     if record.local_id != item.id {
@@ -329,9 +323,9 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                         now_iso,
                     )?;
                 }
-                if owe_listed_document_read(tx, app_kind, &record, item, now_iso)? {
-                    page_discovered.push(item.id.clone());
-                }
+            }
+            if owe_listed_document_read(tx, app_kind, &listed, item, now_iso)? {
+                page_discovered.push(item.id.clone());
             }
         }
         let (tomb_unlinked, tomb_skipped) = apply_document_lane_tombstones(

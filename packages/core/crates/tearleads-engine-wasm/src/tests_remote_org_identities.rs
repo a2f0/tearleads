@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use serde_json::{Value, json};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
     advance_user_device_chain_checkpoint, upsert_trusted_user_identity_pin,
@@ -13,6 +14,15 @@ use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_org_mutations::{API, NOW_ISO, TestKeys};
 
 impl TestKeys {
+    /// The change that adds the holder of these keys to a group.
+    pub(crate) fn as_new_member(&self, user_id: &str) -> Value {
+        let (entry, _) = self.group_member(user_id, "member");
+        json!({
+            "userId": user_id,
+            "identityBundleFingerprint": entry.identity_bundle_fingerprint,
+        })
+    }
+
     /// The install has pinned `user_id` by these keys, and followed their devices.
     pub(crate) fn verify_as(&self, host: &NativeCallbackHost, user_id: &str) {
         let recovery_fp = hex_lower(&sha256_bytes(&self.encap_key));

@@ -306,7 +306,12 @@ pub(crate) fn unwrap_keys(user: &RosterUser) -> CallerUnwrapKeys {
 
 /// Whether `user` can open the key of the policy that `request` signs.
 pub(crate) fn opens(user: &RosterUser, request: &Value) -> bool {
-    let envelopes: Vec<_> = request["memberEnvelopes"]
+    opens_policy_key(&user.enc_sk, request)
+}
+
+/// Whether `secret_key` is of a member who can open the key of `policy`.
+pub(crate) fn opens_policy_key(secret_key: &[u8], policy: &Value) -> bool {
+    let envelopes: Vec<_> = policy["memberEnvelopes"]
         .as_array()
         .unwrap()
         .iter()
@@ -322,8 +327,8 @@ pub(crate) fn opens(user: &RosterUser, request: &Value) -> bool {
             }
         })
         .collect();
-    let public_key = request["state"]["encapsulationPublicKey"].as_str().unwrap();
-    unwrap_principal_secret_with_key(&envelopes, &user.enc_sk, public_key).is_ok()
+    let public_key = policy["state"]["encapsulationPublicKey"].as_str().unwrap();
+    unwrap_principal_secret_with_key(&envelopes, secret_key, public_key).is_ok()
 }
 
 /// Whether `err` says that Dave's keys are not the ones that the policy names.
