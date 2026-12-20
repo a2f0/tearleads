@@ -18,8 +18,8 @@ export function namedTests(script: string): string[] {
   const named: string[] = [];
   let directory = "";
   for (const line of script.split("\n")) {
-    if (line.trimStart().startsWith("#")) continue;
-    for (const [, entered, file] of line.matchAll(
+    const command = line.replace(/(^|\s)#.*$/, "");
+    for (const [, entered, file] of command.matchAll(
       /\bcd (packages\/[\w-]+)|(?<![\w/.-])(src\/[\w./-]+\.test\.ts)\b/g,
     )) {
       if (entered) directory = entered;

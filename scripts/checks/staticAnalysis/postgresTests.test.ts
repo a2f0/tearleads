@@ -16,7 +16,7 @@ function laneScript(...apiTests: readonly string[]): string {
   return [
     "(cd packages/shared && bun test src/lock.pg.test.ts)",
     "# src/api/commented.pg.test.ts is named in a comment only.",
-    "cd packages/api",
+    "cd packages/api # not packages/shared: src/trailing.pg.test.ts",
     `exec bun test ${apiTests.join(" \\\n  ")}`,
     "",
   ].join("\n");
@@ -37,6 +37,10 @@ function lintFixture(script: string, files: readonly string[]) {
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }
+}
+
+function reportedPaths(output: string): string[] {
+  return output.split("\n").filter((line) => line.startsWith("  "));
 }
 
 test("the Postgres lane runs every Postgres test of the repository", () => {
@@ -70,7 +74,7 @@ test("a test that the script leaves out or only mentions in a comment fails", ()
     "packages/api/src/lock.pg.test.ts",
   ]);
   expect(code).toBe(1);
-  expect(output.split("\n").filter((line) => line.startsWith("  "))).toEqual([
+  expect(reportedPaths(output)).toEqual([
     "  packages/api/src/api/commented.pg.test.ts",
     "  packages/api/src/lock.pg.test.ts",
   ]);
@@ -82,6 +86,7 @@ test("a name without a file fails", () => {
     ["packages/shared/src/lock.pg.test.ts", "packages/api/src/a.pg.test.ts"],
   );
   expect(code).toBe(1);
-  expect(output).toContain("  packages/api/src/moved.pg.test.ts");
-  expect(output).not.toContain("a.pg.test.ts\n  packages/shared");
+  expect(reportedPaths(output)).toEqual([
+    "  packages/api/src/moved.pg.test.ts",
+  ]);
 });
