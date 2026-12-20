@@ -180,7 +180,8 @@ impl MockAuthServer {
                     "authenticated": true, "userId": self.user_id,
                     "token": format!("secret-tok-{}", self.tok_seq),
                     "wsTicket": format!("secret-ws-{}", self.tok_seq),
-                    "organizationId": "org-personal", "rootContainerId": "ctr-root", "isRoot": false
+                    "organizationId": "org-personal", "rootContainerId": "ctr-root", "isRoot": false,
+                    "userDeviceHead": self.head
                 }),
             ));
         }
