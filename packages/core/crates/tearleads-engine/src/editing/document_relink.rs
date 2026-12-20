@@ -352,6 +352,24 @@ fn clear_foreign_create_failure_on_move<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn validate_next_links(
+    doc_row: &DocumentRecord,
+    next_links: &BTreeSet<String>,
+) -> Result<(), EditingError> {
+    if next_links.is_empty() {
+        return Err(EditingError::InvalidInput(
+            "document must remain linked to at least one container".to_owned(),
+        ));
+    }
+    if doc_row.document_id.is_none() && next_links.len() > 1 {
+        return Err(EditingError::InvalidInput(
+            "cannot link an unsynced local-only document to multiple containers; sync the document first"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Applies a durable device-first document relink locally and queues/coalesces
 /// a `document.placement` intent when the document is synced.
 ///
@@ -383,17 +401,7 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
 
     let (next_links, to_link, to_unlink) = resolve_target_sets(&current_links, input);
-    if next_links.is_empty() {
-        return Err(EditingError::InvalidInput(
-            "document must remain linked to at least one container".to_owned(),
-        ));
-    }
-    if doc_row.document_id.is_none() && next_links.len() > 1 {
-        return Err(EditingError::InvalidInput(
-            "cannot link an unsynced local-only document to multiple containers; sync the document first"
-                .to_owned(),
-        ));
-    }
+    validate_next_links(&doc_row, &next_links)?;
 
     let (expected_org, target_records) = validate_relink_targets(
         storage,
