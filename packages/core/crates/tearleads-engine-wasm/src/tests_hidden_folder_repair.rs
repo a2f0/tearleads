@@ -73,8 +73,8 @@ fn page(lane: &Value) -> Value {
     })
 }
 
-/// The requests of a start, by path, of a device that has read every listing.
-fn requests_of_a_start(hides_a_folder: bool) -> BTreeMap<String, usize> {
+/// A device that has read every listing. Its next start is the first with the repair.
+fn synced_device(hides_a_folder: bool) -> NativeCallbackHost {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
@@ -110,8 +110,16 @@ fn requests_of_a_start(hides_a_folder: bool) -> BTreeMap<String, usize> {
                VALUES ('hidden', 'access_revoked', 'then')"#,
         );
     }
-    // The next start is the first with the repair.
-    exec(&host, r#"DELETE FROM "local_repairs""#);
+    exec(
+        &host,
+        r#"DELETE FROM "local_repairs" WHERE name = 'hidden_folders_1'"#,
+    );
+    host
+}
+
+/// The requests of a start of the app, by path, until the sync has nothing to do.
+fn requests_of_a_start(host: &NativeCallbackHost) -> BTreeMap<String, usize> {
+    let mut state = WasmEngineState::new();
     for (method, params) in [
         ("migrateSchema", json!({})),
         (
@@ -128,7 +136,7 @@ fn requests_of_a_start(hides_a_folder: bool) -> BTreeMap<String, usize> {
         // The page asks for a listing right after it has set the session.
         ("syncRequestCrawl", json!({})),
     ] {
-        let _ = call_ok(&host, &mut state, method, &params);
+        let _ = call_ok(host, &mut state, method, &params);
     }
     let sends = |step: &Value| {
         step["effects"]
@@ -139,7 +147,7 @@ fn requests_of_a_start(hides_a_folder: bool) -> BTreeMap<String, usize> {
     let mut step = json!({});
     loop {
         if !sends(&step) {
-            step = call_ok(&host, &mut state, "syncStep", &json!({}));
+            step = call_ok(host, &mut state, "syncStep", &json!({}));
             if !sends(&step) {
                 return requests;
             }
@@ -154,16 +162,18 @@ fn requests_of_a_start(hides_a_folder: bool) -> BTreeMap<String, usize> {
             let lanes = body["lanes"].as_array().cloned().unwrap_or_default();
             json!({ "results": lanes.iter().map(page).collect::<Vec<_>>() })
         };
-        step = deliver_json(&host, &mut state, id, 200, &answer);
+        step = deliver_json(host, &mut state, id, 200, &answer);
     }
 }
 
 #[test]
 fn the_repair_for_hidden_folders_is_cheap_for_a_device_with_500_folders() {
-    let usual = requests_of_a_start(false);
-    let repaired = requests_of_a_start(true);
+    let [usual, hiding] = [false, true].map(|hides_a_folder| {
+        let host = synced_device(hides_a_folder);
+        [(); 2].map(|()| requests_of_a_start(&host))
+    });
+    println!("usual {usual:?}\nhiding {hiding:?}");
     let total = |requests: &BTreeMap<String, usize>| requests.values().sum::<usize>();
-    println!("usual {usual:?}\nrepaired {repaired:?}");
     // Without these two, a start that asks for nothing would pass as cheap.
     let listings = |requests: &BTreeMap<String, usize>| {
         requests
@@ -171,13 +181,12 @@ fn the_repair_for_hidden_folders_is_cheap_for_a_device_with_500_folders() {
             .copied()
             .unwrap_or(0)
     };
-    assert!(listings(&usual) > 0, "{usual:?}");
+    assert!(listings(&usual[0]) > 0, "{usual:?}");
+    assert!(listings(&hiding[0]) > listings(&usual[0]), "{hiding:?}");
     assert!(
-        listings(&repaired) > listings(&usual),
-        "usual {usual:?}, repaired {repaired:?}"
+        total(&hiding[0]) - total(&usual[0]) <= 60,
+        "usual {usual:?}, hiding {hiding:?}"
     );
-    assert!(
-        total(&repaired) - total(&usual) <= 60,
-        "usual {usual:?}, repaired {repaired:?}"
-    );
+    // The repair is made once, and a folder that stays hidden costs nothing.
+    assert_eq!(hiding[1], usual[1]);
 }
