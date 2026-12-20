@@ -9,46 +9,171 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_core::canonical::{StringMap, collect_btree_set};
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::executor_chains::TrustedUserChainHistory;
+use super::executor_principals::StagedGroupPolicyWarmup;
 use super::group_owners::check_stored_group_owners;
+use super::held_people::HeldPeople;
 use super::mutations::GroupPrincipalPolicyRef;
-use super::mutations::projection_verify::signers_of_container_projection;
+use super::mutations::projection_signers::Signatures;
 use super::named_identity::have_had;
 use super::recipient_checkpoints::Recipient;
+use super::remote_reset::run_sync_savepoint;
 use super::root_founders::{Founders, check_organization};
-use super::step_projection::ProjectionTarget;
-use super::step_projection_checkpoints::{
-    accept_extra_projections, enforce_and_advance_projection_checkpoints,
-    enforce_container_projection_checkpoint,
+use super::step_http::StepHttpEnv;
+use super::step_projection::{
+    ProjectionTarget, is_checkpoint_conflict, record_projection_incident,
 };
-use super::step_projection_codec::verify_served;
+use super::step_projection_checkpoints::{
+    accept_extra_projection, advance_document_manifest_checkpoint,
+    enforce_and_advance_projection_checkpoints, enforce_container_projection_checkpoint,
+};
+use super::step_projection_codec::{VerifiedServedBatch, is_served_document};
 use super::{SyncError, WriterKeyMap};
 
 /// The IDs of users whom something that this device has accepted vouches for.
 #[must_use]
-#[derive(Default)]
-pub(super) struct VouchedUsers(BTreeSet<String>);
+pub(super) struct VouchedUsers {
+    users: BTreeSet<String>,
+    /// Subset vouched by a third-party `named_by_others` entry (not solely `made_a_root`).
+    corroborated: BTreeSet<String>,
+}
 
 impl VouchedUsers {
     pub(super) fn contains(&self, user_id: &str) -> bool {
-        self.0.contains(user_id)
+        self.users.contains(user_id)
     }
 
-    pub(super) fn extend(&mut self, others: Self) {
-        self.0.extend(others.0);
+    /// Those of `held` whose signatures are among `signatures`.
+    ///
+    /// Whoever may sign a folder was named before in a state that somebody else signed:
+    /// with the state of their devices if it is shared with them, or with the fingerprint
+    /// of their identity in a group that it is shared with. Everything that others say of
+    /// them has to fit, and what they say of themselves does not count. This holds for each
+    /// signer back to the first state, so nobody whom the server made up can vouch for the
+    /// next one. Each of `signatures` has to name its own signers: the server chooses what
+    /// comes together, so one folder says nothing for or against another.
+    ///
+    /// Nobody can have named whoever made a root folder. They are accepted as they are,
+    /// unless somebody says otherwise later.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Keying`] if nobody names one of them, or names somebody else.
+    pub(super) fn compared(
+        signatures: &[Signatures],
+        held: &HeldPeople,
+        groups: &StringMap<GroupPrincipalPolicyRef>,
+    ) -> Result<Self, SyncError> {
+        let mut out = Self {
+            users: BTreeSet::new(),
+            corroborated: BTreeSet::new(),
+        };
+        for signed in signatures {
+            let one = Self::compared_one(signed, held, groups)?;
+            out.extend(&one);
+        }
+        Ok(out)
     }
 
-    /// The one exception: the signers of a group's policy are stored before it is verified.
-    pub(super) fn signers_of_unverified_policy(user_ids: &[String]) -> Self {
-        Self(collect_btree_set(user_ids.iter().cloned()))
+    pub(super) fn compared_one(
+        signed: &Signatures,
+        held: &HeldPeople,
+        groups: &StringMap<GroupPrincipalPolicyRef>,
+    ) -> Result<Self, SyncError> {
+        let mut users = BTreeSet::new();
+        let mut corroborated = BTreeSet::new();
+        if held.is_empty() {
+            return Ok(Self {
+                users,
+                corroborated,
+            });
+        }
+        let signers = signed.signers();
+        for person in held.iter().filter(|it| signers.contains(it.user_id())) {
+            let user_id = person.user_id();
+            let named = signed.named_by_others(user_id, groups);
+            let has_corroboration = !named.is_empty();
+            let is_expected = has_corroboration || signed.made_a_root(user_id);
+            if !is_expected || !named.into_iter().all(|it| person.matches(it)) {
+                return Err(SyncError::Keying(KeyingRefusal::verification(
+                    KeyingVerificationCode::HashMismatch,
+                    format!(
+                        "the identity served for user {user_id} is not the one that folders name"
+                    ),
+                )));
+            }
+            let _ = users.insert(user_id.to_owned());
+            if has_corroboration {
+                let _ = corroborated.insert(user_id.to_owned());
+            }
+        }
+        Ok(Self {
+            users,
+            corroborated,
+        })
+    }
+
+    pub(super) fn extend(&mut self, other: &Self) {
+        self.users.extend(other.users.iter().cloned());
+        self.corroborated.extend(other.corroborated.iter().cloned());
+    }
+
+    /// Signers of policies that were verified and retained alongside an
+    /// accepted folder, document, or refreshed recipient set. Refuses if any
+    /// retained policy relied on a newcomer disproved by a trusted signer.
+    pub(super) fn signers_of_retained_policies(
+        staged: &StagedGroupPolicyWarmup,
+        disproved: &BTreeSet<String>,
+    ) -> Result<Self, SyncError> {
+        let mut users = BTreeSet::new();
+        for ids in staged.policy_signer_refs.values() {
+            for uid in ids {
+                if disproved.contains(uid) {
+                    return Err(SyncError::Keying(KeyingRefusal::verification(
+                        KeyingVerificationCode::HashMismatch,
+                        format!(
+                            "the identity served for policy signer {uid} was disproved by a served folder"
+                        ),
+                    )));
+                }
+                let _ = users.insert(uid.clone());
+            }
+        }
+        Ok(Self {
+            users,
+            corroborated: BTreeSet::new(),
+        })
+    }
+
+    /// Refuses any uncorroborated (first-sight root) vouch that was disproved by
+    /// a trusted signer on a contradicting folder in the same batch.
+    pub(super) fn reject_disproved(&self, disproved: &BTreeSet<String>) -> Result<(), SyncError> {
+        for uid in disproved {
+            if self.users.contains(uid) && !self.corroborated.contains(uid) {
+                return Err(SyncError::Keying(KeyingRefusal::verification(
+                    KeyingVerificationCode::HashMismatch,
+                    format!("the identity served for user {uid} was disproved by a served folder"),
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
+fn check_projection_authority<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    founders: &Founders,
+    projection: &Value,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+) -> Result<(), SyncError> {
+    check_stored_group_owners(storage, projection, group_policies)?;
+    check_organization(storage, founders, projection)
+}
+
 /// Accepts a container as [`super::step_projection_checkpoints::accept_container_projection`]
-/// does. It vouches for the users whose signatures that took.
+/// does. Returns the signatures that it rests on.
 pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     founders: &Founders,
@@ -56,40 +181,125 @@ pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
     signer_public_keys: &WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
-) -> Result<VouchedUsers, SyncError> {
-    let signers = signers_of_container_projection(projection, signer_public_keys, group_policies)?;
-    check_stored_group_owners(storage, projection, group_policies)?;
-    check_organization(storage, founders, projection)?;
+) -> Result<Signatures, SyncError> {
+    let signatures = Signatures::of_container(projection, signer_public_keys, group_policies)?;
+    check_projection_authority(storage, founders, projection, group_policies)?;
     enforce_container_projection_checkpoint(storage, projection, now_iso)?;
-    Ok(VouchedUsers(signers))
+    Ok(signatures)
 }
 
-/// Accepts the verified `projection` and those of `extras` that this device has not seen in a
-/// newer state. Returns these extras. All of them vouch for the users whose signatures they
-/// took.
+/// Accepts a verified document projection and advances checkpoints for the
+/// document and the linked folders that it rests on.
+pub(super) fn accept_signed_document<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    founders: &Founders,
+    projection: &Value,
+    signer_public_keys: &WriterKeyMap,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let signatures = Signatures::of_document(projection, signer_public_keys, group_policies)?;
+    check_projection_authority(storage, founders, projection, group_policies)?;
+    advance_document_manifest_checkpoint(storage, projection, Some(&signatures), now_iso)
+}
+
+/// Outcome of accepting a verified primary projection and its batch extras.
+pub(super) struct AcceptedServed {
+    pub(super) extras: Vec<(String, Value)>,
+    pub(super) group_refs: BTreeSet<(String, String)>,
+    pub(super) vouched: VouchedUsers,
+    pub(super) disproved: BTreeSet<String>,
+}
+
+/// Accepts the verified `projection` and those of `verified.extras` that hold up.
+/// Returns accepted extras, the `(organization_id, group_id)` pairs referenced by
+/// accepted signatures, and vouched newcomers from `held`.
+///
+/// Each one is judged as if it had been read alone, so neither the others nor their order
+/// matter. An extra that does not hold up is left out and read alone later. If it is only
+/// older than what this device has verified, that read decides whether the server is at
+/// fault. Otherwise an incident is recorded here.
 ///
 /// # Errors
 /// Returns [`SyncError`] if this device has verified a newer state or another history of
-/// `projection`.
+/// `projection`, or of a folder that it comes with only in public, or if one of its signers is
+/// somebody else than others say.
 pub(super) fn accept_served<S: StoragePort + ?Sized>(
     storage: &mut S,
+    env: &StepHttpEnv<'_>,
     target: &ProjectionTarget,
     projection: &Value,
-    extras: Vec<(String, Value)>,
-    signers: &WriterKeyMap,
+    verified: VerifiedServedBatch,
+    held: &HeldPeople,
     groups: &StringMap<GroupPrincipalPolicyRef>,
-    now_iso: &str,
-) -> Result<(Vec<(String, Value)>, VouchedUsers), SyncError> {
-    enforce_and_advance_projection_checkpoints(storage, target, projection, now_iso)?;
-    let extras = accept_extra_projections(storage, extras, now_iso)?;
-    let along = extras.iter().map(|(_, extra)| (true, extra));
-    let mut took = BTreeSet::new();
-    for (is_extra, accepted) in std::iter::once((false, projection)).chain(along) {
-        took.extend(verify_served(target, is_extra, accepted, signers, groups)?);
+) -> Result<AcceptedServed, SyncError> {
+    let VerifiedServedBatch { primary, extras } = verified;
+    enforce_and_advance_projection_checkpoints(
+        storage,
+        target,
+        projection,
+        Some(&primary),
+        env.now_iso,
+    )?;
+    let mut vouched = VouchedUsers::compared_one(&primary, held, groups)?;
+    let mut group_refs: BTreeSet<(String, String)> = primary
+        .group_refs()
+        .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
+        .collect();
+    let mut accepted = Vec::new();
+    let mut disproved = BTreeSet::new();
+    for (id, extra, signatures) in extras {
+        let compared = run_sync_savepoint(storage, "accept_extra", |tx| {
+            accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
+            VouchedUsers::compared_one(&signatures, held, groups)
+        });
+        match compared {
+            Ok(more) => {
+                vouched.extend(&more);
+                group_refs.extend(
+                    signatures
+                        .group_refs()
+                        .map(|(org, pid)| (org.to_owned(), pid.to_owned())),
+                );
+                accepted.push((id, extra));
+            }
+            Err(err) if is_checkpoint_conflict(&err) => {}
+            Err(err @ SyncError::Keying(_)) => {
+                if let SyncError::Keying(refusal) = &err
+                    && refusal.kind
+                        == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
+                {
+                    let signers = signatures.signers();
+                    for person in held.iter().filter(|it| signers.contains(it.user_id())) {
+                        let uid = person.user_id();
+                        let by_trusted = signatures
+                            .named_by_signers(uid, groups, |s| s != uid && !held.contains(s));
+                        if !by_trusted.is_empty()
+                            && !by_trusted.into_iter().all(|it| person.matches(it))
+                        {
+                            let _ = disproved.insert(uid.to_owned());
+                        }
+                    }
+                }
+                let of_this = if is_served_document(target, true, &extra) {
+                    ProjectionTarget::Document(id)
+                } else {
+                    ProjectionTarget::Container(id)
+                };
+                record_projection_incident(storage, &of_this, env.api_origin, &err, env.now_iso);
+            }
+            Err(err) => return Err(err),
+        }
     }
-    Ok((extras, VouchedUsers(took)))
+    disproved.retain(|uid| !vouched.corroborated.contains(uid));
+    vouched.reject_disproved(&disproved)?;
+    Ok(AcceptedServed {
+        extras: accepted,
+        group_refs,
+        vouched,
+        disproved,
+    })
 }
-
 /// Compares the devices of `user_id` with `named_states`, the ones that folders name. The
 /// folders vouch for them if they match. The caller has accepted the folders that name them:
 /// the type cannot show that.
@@ -103,7 +313,11 @@ pub(super) fn check_named_devices(
     named_states: &[String],
 ) -> Result<VouchedUsers, SyncError> {
     if have_had(histories, user_id, named_states) {
-        return Ok(VouchedUsers(BTreeSet::from([user_id.to_owned()])));
+        let users = BTreeSet::from([user_id.to_owned()]);
+        return Ok(VouchedUsers {
+            corroborated: users.clone(),
+            users,
+        });
     }
     if !histories.contains_key(user_id) {
         return Err(SyncError::RecipientBehind(Recipient::User(

@@ -220,14 +220,7 @@ impl RecoverDocumentPurgeStep {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(staged) => {
-                let (_, _, _, groups, caller_keys) = deps.exec.split_trust_mut();
-                commit_warmed_group_policies(
-                    deps.storage,
-                    staged,
-                    groups,
-                    caller_keys,
-                    deps.env.now_iso,
-                )?;
+                commit_warmed_group_policies(deps.storage, staged, deps.exec, deps.env.now_iso)?;
                 deps.exec.note_trust_commit();
                 let _ = self.try_commit_or_enter_signer_warmup(deps, targets, path)?;
                 Ok(None)

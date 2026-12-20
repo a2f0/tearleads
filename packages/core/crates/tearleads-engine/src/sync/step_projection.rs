@@ -11,7 +11,7 @@ use tearleads_client::ports::{HttpMethod, HttpResponse, PortError, StoragePort};
 
 use super::SyncError;
 use super::executor_peer_warmup::PeerChainWarmupStep;
-use super::executor_principals::{StagedGroupPolicyWarmup, commit_warmed_group_policies};
+use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::{
     cache_verified_container_projection, cache_verified_document_projection,
     used_citations_non_empty,
@@ -28,9 +28,10 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::step_projection_checkpoints::record_keying_security_incident;
 use super::step_projection_codec::{
-    build_projection_query_body, decode_projection_query_result, verify_and_filter_staged_batch,
+    build_projection_query_body, decode_projection_query_result,
+    verify_and_filter_staged_batch_with_signatures,
 };
-use super::step_projection_signers::{accept_and_store_signers, read_missing_signers};
+use super::step_projection_signers::{accept_and_commit_projection, read_missing_signers};
 use super::verified_read::RollbackCheck;
 
 /// Target of [`FetchVerifiedProjectionStep`].
@@ -92,7 +93,7 @@ impl fmt::Debug for FetchVerifiedProjectionStep {
     }
 }
 
-fn is_checkpoint_conflict(err: &SyncError) -> bool {
+pub(super) fn is_checkpoint_conflict(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::Keying(KeyingRefusal {
@@ -105,7 +106,7 @@ fn is_checkpoint_conflict(err: &SyncError) -> bool {
 }
 
 /// Records `err`, refused while verifying `target`, as a security incident.
-fn record_projection_incident<S: StoragePort + ?Sized>(
+pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
     storage: &mut S,
     target: &ProjectionTarget,
     api_origin: &str,
@@ -447,21 +448,19 @@ impl FetchVerifiedProjectionStep {
         held: HeldPeople,
     ) -> Result<(), SyncError> {
         let target = self.target.answered_by(projection);
-        let now = deps.env.now_iso;
-        let (_, known, _, groups, caller_keys) = deps.exec.split_trust_mut();
-        let verified_extras = verify_and_filter_staged_batch(
+        let mut merged_groups = deps.exec.group_policies().clone();
+        merged_groups.extend(staged.policies.clone());
+        let verified = verify_and_filter_staged_batch_with_signatures(
             deps.storage,
             &target,
             projection,
             extras,
             &mut staged,
-            &held.signers(known),
-            groups,
+            &held.signers(deps.exec.signer_public_keys()),
+            &merged_groups,
         )?;
-        commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, now)?;
-        deps.exec.note_trust_commit();
         let verified_extras =
-            accept_and_store_signers(deps, &target, projection, verified_extras, held)?;
+            accept_and_commit_projection(deps, &target, projection, verified, staged, held)?;
         self.verified_extra_ids = verified_extras.iter().map(|(eid, _)| eid.clone()).collect();
         match &*target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {

@@ -147,6 +147,7 @@ pub(crate) struct DeviceChainFixture {
     pub(crate) user_id: &'static str,
     pub(crate) root_sign_pk: Vec<u8>,
     pub(crate) root_rec_pk: Vec<u8>,
+    pub(crate) root_sign_priv: Vec<u8>,
     pub(crate) dev_sign_priv: Vec<u8>,
     pub(crate) dev_kem_sk: Vec<u8>,
     pub(crate) ep1_secret: [u8; 32],
@@ -318,12 +319,11 @@ pub(crate) fn build_device_chain_fixture_of(seed: u8) -> DeviceChainFixture {
 pub(crate) fn device_chain_fixture_for(user_id: &'static str, seed: u8) -> DeviceChainFixture {
     let dev_id = "22222222-2222-4222-8222-222222222222";
     let k = generate_fixture_keys(seed);
-    let ep1_secret = [0x41_u8; 32];
-    let ep2_secret = [0x42_u8; 32];
-    let ep1_pair = derive_user_encryption_key_pair(&ep1_secret).unwrap();
-    let ep2_pair = derive_user_encryption_key_pair(&ep2_secret).unwrap();
-    let ep1_fp = compute_user_encryption_key_fingerprint(&ep1_secret).unwrap();
-    let ep2_fp = compute_user_encryption_key_fingerprint(&ep2_secret).unwrap();
+    let [ep1_secret, ep2_secret] = [[0x41_u8; 32], [0x42_u8; 32]];
+    let [ep1_pair, ep2_pair] =
+        [&ep1_secret, &ep2_secret].map(|s| derive_user_encryption_key_pair(s).unwrap());
+    let [ep1_fp, ep2_fp] =
+        [&ep1_secret, &ep2_secret].map(|s| compute_user_encryption_key_fingerprint(s).unwrap());
 
     let (_, envs1_hash) = build_device_envelopes(
         &ep1_secret,
@@ -397,6 +397,7 @@ pub(crate) fn device_chain_fixture_for(user_id: &'static str, seed: u8) -> Devic
         user_id,
         root_sign_pk: k.root_sign_pub,
         root_rec_pk: k.root_rec_pub,
+        root_sign_priv: k.root_sign_priv,
         dev_sign_priv: k.dev_sign_priv,
         dev_kem_sk: k.dev_kem_priv,
         ep1_secret,
@@ -419,28 +420,19 @@ fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_
     let dir = TempTestDir::new("sync-device-chain");
     let mut conn = open_chacha_db(&dir, "dc.db", 0x18);
     pin_fixture_root_identity(&mut conn, &fx);
+    let head2 = json!({ "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 });
     let mut http = ScriptedHttp::new(vec![
         json_resp(
             200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
-                "links": [fx.link1, fx.link2]
-            }),
+            &json!({ "head": head2, "links": [fx.link1, fx.link2] }),
         ),
         json_resp(
             200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
-                "keyEnvelopes": fx.envs2,
-                "sealedUserKeyring": fx.sealed_kr_json,
-            }),
+            &json!({ "head": head2, "keyEnvelopes": fx.envs2, "sealedUserKeyring": fx.sealed_kr_json }),
         ),
         json_resp(
             200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
-                "links": [fx.link1, fx.forged_link2]
-            }),
+            &json!({ "head": head2, "links": [fx.link1, fx.forged_link2] }),
         ),
         json_resp(
             200,
@@ -471,7 +463,6 @@ fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_
     let synced = sync_once(&mut conn, &mut client, "2026-06-02T00:00:00.000Z").unwrap();
     assert_eq!(synced.checkpoint.version, 2);
     assert_eq!(synced.checkpoint.state_hash, fx.hash2);
-
     let head_state = synced.advance.head.as_ref().unwrap();
     let keys = fetch_and_open_user_device_keys(
         &mut client,

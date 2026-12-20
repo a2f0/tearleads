@@ -112,7 +112,7 @@ impl Device {
 
     /// Another operation of the device verifies the document as `seen`.
     pub(super) fn records(&mut self, seen: &Value) {
-        advance_document_manifest_checkpoint(&mut self.storage, seen, SIGNED_AT).unwrap();
+        advance_document_manifest_checkpoint(&mut self.storage, seen, None, SIGNED_AT).unwrap();
         self.exec.note_trust_commit();
     }
 

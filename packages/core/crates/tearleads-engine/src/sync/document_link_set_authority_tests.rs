@@ -32,7 +32,7 @@ const OTHER: &str = "ctr-other";
 /// Admins answers for itself, the team is under Admins.
 const CASES: [(&str, bool); 4] = [(TEAM, true), (TEAM, false), (ADMINS, true), (ADMINS, false)];
 
-fn policies_served(org: &mut Organization) -> StringMap<Value> {
+pub(super) fn policies_served(org: &mut Organization) -> StringMap<Value> {
     let policies = [("organization", ORG), ("group", ADMINS), ("group", TEAM)];
     StringMap::from(policies.map(|(kind, id)| (id.to_owned(), org.served(kind, id))))
 }
