@@ -60,6 +60,30 @@ pub(super) enum PreparedStageStart {
     },
 }
 
+/// Reads the file of a waiting upload and its hash. A damaged file is given up: it
+/// must not go up under the entry of the intact one.
+fn read_waiting_file<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    pending: &PendingAttachmentRecord,
+) -> Result<Option<(Zeroizing<Vec<u8>>, String)>, SyncError> {
+    let blob_store = deps
+        .blob_store
+        .as_deref_mut()
+        .ok_or_else(|| SyncError::protocol("attachment sync missing blob store"))?;
+    let raw_plain = Zeroizing::new(
+        blob_store
+            .read_blob(&pending.storage_key)
+            .map_err(|e| SyncError::Crypto(format!("failed to read local attachment blob: {e}")))?
+            .ok_or_else(|| SyncError::protocol("local pending attachment blob missing"))?,
+    );
+    let plaintext_sha256 = hex_lower(&sha256_bytes(&raw_plain));
+    if plaintext_sha256 != pending.content_sha256 {
+        let _ = give_up_pending_attachment(deps.storage, pending)?;
+        return Ok(None);
+    }
+    Ok(Some((raw_plain, plaintext_sha256)))
+}
+
 pub(super) fn prepare_pending_upload_start<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     local_id: &str,
@@ -97,22 +121,9 @@ pub(super) fn prepare_pending_upload_start<P: StepPorts>(
         document_version_vector: initial_vv,
         processed_through_update_id: initial_cursor,
     };
-    let blob_store = deps
-        .blob_store
-        .as_deref_mut()
-        .ok_or_else(|| SyncError::protocol("attachment sync missing blob store"))?;
-    let raw_plain = Zeroizing::new(
-        blob_store
-            .read_blob(&pending.storage_key)
-            .map_err(|e| SyncError::Crypto(format!("failed to read local attachment blob: {e}")))?
-            .ok_or_else(|| SyncError::protocol("local pending attachment blob missing"))?,
-    );
-    let plaintext_sha256 = hex_lower(&sha256_bytes(&raw_plain));
-    // A damaged file must not go up under the entry of the intact one.
-    if plaintext_sha256 != pending.content_sha256 {
-        let _ = give_up_pending_attachment(deps.storage, &pending)?;
+    let Some((raw_plain, plaintext_sha256)) = read_waiting_file(deps, &pending)? else {
         return Ok(PreparedStageStart::SkipSlot);
-    }
+    };
     let Some(identity) =
         ensure_persisted_upload_identity(deps.storage, deps.rng, &mut pending, &plaintext_sha256)?
     else {

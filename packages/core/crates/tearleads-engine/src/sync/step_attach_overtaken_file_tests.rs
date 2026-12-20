@@ -279,10 +279,11 @@ fn an_upload_waits_on_if_its_file_cannot_be_read() {
     let before = list_pending_attachments(&mut world.db, "loc-a").unwrap();
     let mut step = upload_step(&world);
     let mut held = HeldProjectionCitations::default();
+    let mut unreadable = UnreadableStore;
     let mut deps = sec_deps(
         &mut world.exec,
         &mut world.db,
-        Some(&mut UnreadableStore),
+        Some(&mut unreadable),
         &mut world.rng,
         &mut held,
     );
