@@ -11,6 +11,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use super::container_roles_tests::{DEVICE_ID, ORG_ID, USER_ID, as_name_answer, open_db};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container};
+use crate::sync::RecordWriter;
 use crate::sync::document_sync_types::WriterKeyIdentity;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::projections_citations::HeldProjectionCitations;
@@ -150,7 +151,18 @@ fn rename_while_the_note_is_listed(seed: u8, is_note_held: bool) {
     upsert_container(&mut db, &listed).unwrap();
     let mut rng = TestRng(seed.wrapping_add(1));
     let now = "2026-04-07T00:00:05.000Z";
-    let _ = rename_container(&mut db, &mut rng, FOLDER, "Salaries", 77, now).unwrap();
+    let _ = rename_container(
+        &mut db,
+        &mut rng,
+        FOLDER,
+        "Salaries",
+        &RecordWriter {
+            peer_id: 77,
+            new_row_salt: None,
+        },
+        now,
+    )
+    .unwrap();
 
     let held = HeldProjectionCitations::default();
     let keys = actor.caller_keys.clone();

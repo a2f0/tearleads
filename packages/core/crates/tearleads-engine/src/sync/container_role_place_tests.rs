@@ -10,6 +10,7 @@ use super::container_roles_tests::{
     NOW, TRASH, claim, folder, list, list_under, listed, open_db, read_name, signed_state,
 };
 use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container};
+use crate::sync::RecordWriter;
 use crate::sync::containers_wire::ContainerSummaryWire;
 use crate::test_support::{TestRng, seed_container};
 
@@ -56,7 +57,18 @@ fn a_name_given_here_does_not_prove_the_first_listing() {
     let mut db = open_db();
     let _ = list(&mut db, None, "meta-wrong");
     let mut rng = TestRng(5);
-    let _ = rename_container(&mut db, &mut rng, "folder", "Salaries", 7, NOW).unwrap();
+    let _ = rename_container(
+        &mut db,
+        &mut rng,
+        "folder",
+        "Salaries",
+        &RecordWriter {
+            peer_id: 7,
+            new_row_salt: None,
+        },
+        NOW,
+    )
+    .unwrap();
 
     let asked = list(&mut db, Some(TRASH), "meta-signed");
     assert_eq!(asked, [("folder".to_owned(), "meta-signed".to_owned())]);

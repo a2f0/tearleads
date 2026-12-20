@@ -197,6 +197,8 @@ mod tests_download_history;
 #[cfg(test)]
 mod tests_foreign_doc_create;
 #[cfg(test)]
+mod tests_group_names_root;
+#[cfg(test)]
 mod tests_http_slot_races;
 #[cfg(test)]
 mod tests_http_slots;

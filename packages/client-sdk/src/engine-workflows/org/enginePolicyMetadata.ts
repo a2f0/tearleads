@@ -7,6 +7,7 @@ import { base64ToBytes } from "@tearleads/encoding";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import type { EngineClient } from "../../engine";
 import { isPlainRecord, readRecordField } from "../engineRemoteWorkflow";
+import { EngineRemoteWorkflowError } from "../engineRemoteWorkflowError";
 import { runEngineSyncQueryContainerProjections } from "./engineContainerRemoteWorkflow";
 
 export type EngineGroupHead = ReferencedPrincipalHead & {
@@ -115,6 +116,25 @@ function isRootWithSystemSlot(
   );
 }
 
+/** Reads one folder's projection, or why the server or the engine refused it. */
+async function readCandidate(
+  client: EngineClient,
+  containerId: string,
+): Promise<EngineOrgMetadataContainer["projection"] | Error | null> {
+  try {
+    const projections = await runEngineSyncQueryContainerProjections(
+      client,
+      [containerId],
+      false,
+    );
+    const entry = projections.find((item) => item.containerId === containerId);
+    return entry?.kind === "projection" ? entry.projection : null;
+  } catch (error) {
+    if (error instanceof EngineRemoteWorkflowError) return error;
+    throw error;
+  }
+}
+
 /**
  * Loads the folder that keeps an organization's group names. On a new device its
  * role may still be the listing's claim. A claim only picks a folder to read, and
@@ -148,21 +168,18 @@ export async function loadEngineOrgMetadataContainer(
     ),
   ];
   let isUnavailable = false;
+  let refusal: Error | null = null;
   for (const candidate of candidates) {
-    const projections = await runEngineSyncQueryContainerProjections(
-      client,
-      [candidate.id],
-      false,
-    );
-    const entry = projections.find((item) => item.containerId === candidate.id);
-    if (entry?.kind !== "projection") {
+    const projection = await readCandidate(client, candidate.id);
+    if (projection instanceof Error) {
+      refusal ??= projection;
+    } else if (projection === null) {
       isUnavailable = true;
-      continue;
-    }
-    if (isRootWithSystemSlot(entry.projection, organizationId, slot)) {
-      return { projection: entry.projection };
+    } else if (isRootWithSystemSlot(projection, organizationId, slot)) {
+      return { projection };
     }
   }
+  if (refusal) throw refusal;
   throw new Error(
     isUnavailable
       ? "Group metadata container is unavailable"

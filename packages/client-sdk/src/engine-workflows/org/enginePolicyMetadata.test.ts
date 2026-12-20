@@ -16,6 +16,7 @@ type Folder = Pick<
   EngineWasmContainerSummary,
   "claimedSystemSlot" | "id" | "systemSlot"
 > & {
+  readonly isRefused?: boolean;
   readonly isUnreadable?: boolean;
   readonly organizationId?: string;
   /** Where the folder's signed head puts it, if not at the organization's top. */
@@ -68,11 +69,13 @@ function engineWith(folders: readonly Folder[]) {
       }
       const id = command.containerIds[0] ?? "";
       asked.push(id);
+      const result = folders.find((item) => item.id === id)?.isRefused
+        ? { error: `${id} was refused`, ok: false }
+        : { ok: true, results: answer(id) };
       const lastWorkflowResult = {
         kind: "containerProjectionsQuery",
-        ok: true,
         requestId: asked.length,
-        results: answer(id),
+        ...result,
       };
       return Promise.resolve({
         kind: "syncStatus",
@@ -184,4 +187,20 @@ test("a folder that cannot be read now is not called undiscovered", async () => 
   expect(found.projection).toMatchObject({
     path: [{ state: { containerId: "listed" } }],
   });
+});
+
+test("a folder whose read is refused does not hide the metadata folder", async () => {
+  const refused = { ...claimed, id: "refused", isRefused: true };
+  const { asked, client } = engineWith([refused, claimed]);
+  const found = await loadEngineOrgMetadataContainer(client, ORGANIZATION_ID);
+  expect(found.projection).toMatchObject({
+    path: [{ state: { containerId: "listed" } }],
+  });
+  expect(asked).toEqual(["refused", "listed"]);
+  await expect(
+    loadEngineOrgMetadataContainer(
+      engineWith([refused, { ...claimed, signedSlot: null }]).client,
+      ORGANIZATION_ID,
+    ),
+  ).rejects.toThrow("refused was refused");
 });

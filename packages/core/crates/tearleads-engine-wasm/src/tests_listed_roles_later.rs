@@ -365,35 +365,3 @@ fn the_page_learns_a_claimed_role_apart_from_the_role() -> TestRes {
     assert_eq!(list(None)?, (None, None));
     Ok(())
 }
-
-/// The page takes a root without a role for the user's own. With an honest server
-/// too, a new device has not read the head of the folder of group names yet, and a
-/// member who cannot read that folder never does.
-#[test]
-fn the_page_takes_the_folder_of_group_names_for_nobodys_own_root() -> TestRes {
-    let names = derive_organization_metadata_container_system_slot("org-1").unwrap();
-    let of_another = derive_organization_metadata_container_system_slot("org-2").unwrap();
-    let mut h = ProtoHarness::open_migrated()?;
-    let _ = boot_root(&mut h, "root", "org-1")?;
-    let _ = create_child(&mut h, "root", "org-1", "folder", "Shared", true)?;
-    let mut second = get_container(&mut HostStoragePort::new(&h.host), "root")?.unwrap();
-    "second-root".clone_into(&mut second.id);
-    upsert_container(&mut HostStoragePort::new(&h.host), &second)?;
-    for (id, claim, is_shown) in [
-        ("second-root", names.as_str(), true),
-        ("second-root", of_another.as_str(), false),
-        ("second-root", SLOT, false),
-        ("folder", names.as_str(), false),
-    ] {
-        save_container_role_claim(&mut HostStoragePort::new(&h.host), id, Some(claim))?;
-        let listed: ListContainersResponse = h.call(
-            &ctr_rpc("ListContainers"),
-            &ListContainersRequest::default(),
-        )?;
-        let folder = listed.containers.into_iter().find(|c| c.id == id).unwrap();
-        let shown = is_shown.then(|| claim.to_owned());
-        assert_eq!(folder.system_slot, shown, "{id} {claim}");
-        assert_eq!(folder.claimed_system_slot.as_deref(), Some(claim));
-    }
-    Ok(())
-}
