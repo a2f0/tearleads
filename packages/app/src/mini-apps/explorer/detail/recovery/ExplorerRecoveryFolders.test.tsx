@@ -34,6 +34,26 @@ const local: ContainerNode = {
   },
 };
 
+const shared = {
+  ...local,
+  id: "shared",
+  name: "Shared folder",
+  metadataDocumentId: "metadata-shared",
+  syncState: { ...local.syncState, status: "synced" as const },
+};
+const moving = { ...shared, id: "moving", name: "Queued move" };
+const notices = [
+  {
+    createdAt: "2026-07-17T12:00:00.000Z",
+    id: "notice-1",
+    kind: "container_move_reverted" as const,
+    message: "",
+    objectId: "folder-1",
+    organizationId: "org",
+    refusalCode: "destination_deleted" as const,
+  },
+];
+
 function fixture(discarded: Array<typeof retained>, result = true) {
   const selected: Array<string | null> = [];
   const menus: string[] = [];
@@ -152,14 +172,6 @@ test("sync snapshots keep the dialog open and a stale refusal reloads its revisi
 });
 
 test("recovery shows a queued move without listing an ordinary shared folder", async () => {
-  const shared = {
-    ...local,
-    id: "shared",
-    name: "Shared folder",
-    metadataDocumentId: "metadata-shared",
-    syncState: { ...local.syncState, status: "synced" as const },
-  };
-  const moving = { ...shared, id: "moving", name: "Queued move" };
   const view = render(
     <ExplorerRecoveryFolders
       containerNodes={[shared, moving]}
@@ -184,17 +196,6 @@ test("recovery shows a queued move without listing an ordinary shared folder", a
 test("recovery renders dismissible local sync notices and hides retained folders when empty", async () => {
   const dismissed: string[] = [];
   let changed = 0;
-  const notices = [
-    {
-      createdAt: "2026-07-17T12:00:00.000Z",
-      id: "notice-1",
-      kind: "container_move_reverted" as const,
-      message: "",
-      objectId: "folder-1",
-      organizationId: "org",
-      refusalCode: "destination_deleted" as const,
-    },
-  ];
   const view = render(
     <ExplorerRecoveryFolders
       containerNodes={[]}
@@ -228,6 +229,50 @@ test("recovery renders dismissible local sync notices and hides retained folders
   );
   expect(changed).toBe(1);
 });
+
+test.each([
+  { failing: "listRecoveryFolders", hidden: "Queued rename" },
+  { failing: "listRecoveryFolderMoveIds", hidden: "Queued move" },
+  { failing: "listLocalSyncNotices", hidden: "Folder move reverted" },
+])(
+  "recovery shows the rest and an error while $failing fails",
+  async ({ failing, hidden }) => {
+    let refuses = true;
+    const answer = (name: string, value: unknown) => async () => {
+      if (refuses && name === failing) throw new Error("The engine refused.");
+      return value;
+    };
+    const view = render(
+      <ExplorerRecoveryFolders
+        containerNodes={[moving]}
+        currentOrganizationId="org"
+        documentQueries={
+          {
+            listLocalSyncNotices: answer("listLocalSyncNotices", notices),
+            listRecoveryFolderMoveIds: answer("listRecoveryFolderMoveIds", [
+              moving.id,
+            ]),
+            listRecoveryFolders: answer("listRecoveryFolders", [retained]),
+          } as unknown as ContainerDocumentQueries
+        }
+        documentListRevision={0}
+        onContainerContextMenu={() => {}}
+        onRecoveryChanged={() => {}}
+        setSelectedId={() => {}}
+      />,
+    );
+    const all = ["Queued rename", "Queued move", "Folder move reverted"];
+
+    await view.findByText("The engine refused.");
+    expect(all.filter((text) => !view.queryByText(text))).toEqual([hidden]);
+
+    refuses = false;
+    fireEvent.click(view.getByRole("button", { name: "Refresh list" }));
+    await view.findByText(hidden);
+    expect(all.filter((text) => !view.queryByText(text))).toEqual([]);
+    expect(view.queryByText("The engine refused.")).toBeNull();
+  },
+);
 
 test("recovery groups detached organization folders and warns when detached documents exist", async () => {
   const detachedRetained = {
