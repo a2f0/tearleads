@@ -141,7 +141,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             )
             .map_err(EngineProtoError::from_cmd_err)?;
         let status = encode_current_status(self.state, &effects, None)?;
-        finalize_sync_workflow_slices(self, &effects, false);
+        finalize_sync_workflow_slices(self, &effects, true);
         Ok(SyncRefreshRootLaneResponse { status })
     }
 

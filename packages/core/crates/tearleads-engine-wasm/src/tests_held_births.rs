@@ -7,8 +7,9 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::editing::MAX_BIRTH_HOLD_MS;
 use tearleads_proto::engine::v1::{
-    SyncOnTimerRequest, SyncOnTimerResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse,
-    SyncSetOnlineRequest, SyncSetOnlineResponse,
+    SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse, SyncOnTimerRequest,
+    SyncOnTimerResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse, SyncRefreshRootLaneRequest,
+    SyncRefreshRootLaneResponse, SyncSetOnlineRequest, SyncSetOnlineResponse,
 };
 
 use crate::WasmEngineState;
@@ -241,11 +242,12 @@ fn one_pass_releases_so_many_and_asks_for_the_next() {
 /// Nothing but one event runs, and the importing tab still shows the document.
 #[test]
 fn an_open_document_knows_of_its_release_whatever_started_it() {
-    for event in ["timer", "connected", "online"] {
+    for event in ["timer", "connected", "online", "refreshed", "failed"] {
         let (host, mut state, _) = setup();
         open_import(&host, &mut state, "doc-import");
         let planned = call_ok(&host, &mut state, "syncStep", &json!({}));
         let (timer_id, delay_ms) = timer(&planned);
+        let sent = find_http_effect(&planned).map(|(request_id, ..)| request_id);
         let mut engine = ProtoHarness { host, state };
         let go_online = |engine: &mut ProtoHarness, online| {
             let request = SyncSetOnlineRequest { online };
@@ -278,6 +280,26 @@ fn an_open_document_knows_of_its_release_whatever_started_it() {
             "connected" => {
                 let _: SyncOnWsOpenResponse = engine
                     .call(&sync_rpc("SyncOnWsOpen"), &SyncOnWsOpenRequest {})
+                    .unwrap();
+            }
+            "refreshed" => {
+                let request = SyncRefreshRootLaneRequest {
+                    confirm_root_child_listing: false,
+                    include_active_root_child_lane: false,
+                    organization_id: None,
+                };
+                let _: SyncRefreshRootLaneResponse = engine
+                    .call(&sync_rpc("SyncRefreshRootLane"), &request)
+                    .unwrap();
+            }
+            "failed" => {
+                let request = SyncDeliverHttpErrorRequest {
+                    request_id: sent.expect("a request on its way"),
+                    message: "net down".to_owned(),
+                    response_rejected: false,
+                };
+                let _: SyncDeliverHttpErrorResponse = engine
+                    .call(&sync_rpc("SyncDeliverHttpError"), &request)
                     .unwrap();
             }
             _ => go_online(&mut engine, true),
