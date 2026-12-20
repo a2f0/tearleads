@@ -211,6 +211,8 @@ mod tests_live_sync_attach;
 #[cfg(test)]
 mod tests_live_sync_fixtures;
 #[cfg(test)]
+mod tests_moved_note_place;
+#[cfg(test)]
 mod tests_mutations;
 #[cfg(test)]
 mod tests_mutations_container;
