@@ -9,6 +9,7 @@ use tearleads_client::repos::documents::get_document;
 use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::coordinator::AdmittedLane;
+use tearleads_engine::sync::false_deletions::DeletionCheckOutcome;
 use tearleads_engine::sync::step_attach::{AttachmentSyncStepMachine, MAX_HYDRATE_BLOB_BYTES};
 use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 use tearleads_engine::sync::step_http::{
@@ -116,26 +117,38 @@ impl WasmSyncRuntime {
         doubtful_orgs: Option<Vec<String>>,
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
-        let ready_lanes = self
-            .engine
-            .scheduler()
-            .peek_ready_doc_lanes(now_ms, document_id, 31);
-        let default_app_kind = self.engine.config().app_kind.clone();
-        let extra_pull_targets: Vec<(String, String, String)> = ready_lanes
-            .iter()
-            .map(|(is_meta, lid, did)| {
-                let ak = if *is_meta {
-                    CONTAINER_METADATA_APP_KIND.to_owned()
-                } else {
-                    default_app_kind.clone()
-                };
-                (ak, lid.clone(), did.clone())
-            })
-            .collect();
-        let extra_prefetch_meta =
-            self.select_meta_prefetch_targets(host, &app_kind, local_id, document_id, &ready_lanes);
-        let extra_prefetch_ids =
-            self.select_doc_prefetch_ids(host, &app_kind, local_id, document_id, &ready_lanes);
+        let (extra_pull_targets, extra_prefetch_meta, extra_prefetch_ids) = if doubtful_orgs
+            .is_some()
+        {
+            (Vec::new(), Vec::new(), Vec::new())
+        } else {
+            let ready_lanes = self
+                .engine
+                .scheduler()
+                .peek_ready_doc_lanes(now_ms, document_id, 31);
+            let default_app_kind = self.engine.config().app_kind.clone();
+            let pull_targets: Vec<(String, String, String)> = ready_lanes
+                .iter()
+                .map(|(is_meta, lid, did)| {
+                    let ak = if *is_meta {
+                        CONTAINER_METADATA_APP_KIND.to_owned()
+                    } else {
+                        default_app_kind.clone()
+                    };
+                    (ak, lid.clone(), did.clone())
+                })
+                .collect();
+            let prefetch_meta = self.select_meta_prefetch_targets(
+                host,
+                &app_kind,
+                local_id,
+                document_id,
+                &ready_lanes,
+            );
+            let prefetch_ids =
+                self.select_doc_prefetch_ids(host, &app_kind, local_id, document_id, &ready_lanes);
+            (pull_targets, prefetch_meta, prefetch_ids)
+        };
         let was_queued_for_download = {
             let mut storage = HostStoragePort::new(host);
             match get_document(&mut storage, &app_kind, local_id)
@@ -258,7 +271,11 @@ impl WasmSyncRuntime {
         let read_name = match op {
             LiveSyncOp::Document(ref doc_op)
                 if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND
-                    && !matches!(step_res, Ok(SyncStepProgress::NeedHttp(_))) =>
+                    && !matches!(step_res, Ok(SyncStepProgress::NeedHttp(_)))
+                    && !matches!(
+                        doc_op.machine.pass_outcome(),
+                        DocumentSyncPassOutcome::DeletionChecked(DeletionCheckOutcome::Reversed)
+                    ) =>
             {
                 Some((doc_op.local_id.clone(), doc_op.document_id.clone()))
             }
@@ -306,6 +323,11 @@ impl WasmSyncRuntime {
                 if let LiveSyncOp::Document(ref mut doc_op) = op {
                     self.unsettled_deletion_orgs
                         .extend(doc_op.machine.take_unsettled_deletion_orgs());
+                    if doc_op.machine.checked_doubtful_deletion() {
+                        effects.push(HostEffect::InvalidateSlices {
+                            slice_keys: vec!["system-monitor".to_owned()],
+                        });
+                    }
                 }
                 if matches!(err, SyncError::Keying(_)) {
                     self.record_live_lane_keying_incident(host, &op, now_ms, &err);

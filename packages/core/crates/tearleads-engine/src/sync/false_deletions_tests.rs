@@ -91,6 +91,29 @@ fn seed_contradicted_doc<S: StoragePort + ?Sized>(storage: &mut S, pk: &[u8]) {
     .unwrap();
 }
 
+fn new_test_engine(paused: &[&str]) -> SyncEngine {
+    let mut engine = SyncEngine::new(SyncEngineConfig {
+        api_origin: "https://api.tearleads.test".to_owned(),
+        app_kind: "notes".to_owned(),
+        user_id: "user-test".to_owned(),
+        device_id: "dev-test".to_owned(),
+    });
+    engine
+        .set_session(SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-1".to_owned(),
+            issued_at_ms: 1_000,
+            login_ws_ticket: Some(LoginWsTicket {
+                ticket: "ws-1".to_owned(),
+                issued_at_ms: 1_000,
+            }),
+        })
+        .unwrap();
+    let paused_set = paused.iter().map(|s| (*s).to_owned()).collect();
+    engine.load_organization_pauses(paused_set, BTreeMap::new());
+    engine
+}
+
 #[test]
 fn blocking_coordinator_skips_paused_orgs_during_doubtful_deletion_check() {
     let dir = TempTestDir::new("coord-doubtful-paused");
@@ -98,12 +121,7 @@ fn blocking_coordinator_skips_paused_orgs_during_doubtful_deletion_check() {
     let (pk, sk) = ml_dsa87_keygen(&[9; 32]).unwrap();
     seed_contradicted_doc(&mut storage, &pk);
 
-    let mut engine = SyncEngine::new(SyncEngineConfig {
-        api_origin: "https://api.tearleads.test".to_owned(),
-        app_kind: "notes".to_owned(),
-        user_id: "user-test".to_owned(),
-        device_id: "dev-test".to_owned(),
-    });
+    let mut engine = new_test_engine(&[PAUSED_ORG]);
     let mut http = ScriptedHttp::new(vec![
         json_resp(404, &json!({ "error": "no policy" })),
         json_resp(404, &json!({ "error": "no policy" })),
@@ -125,18 +143,6 @@ fn blocking_coordinator_skips_paused_orgs_during_doubtful_deletion_check() {
         "notes",
         7,
     );
-    engine
-        .set_session(SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-1".to_owned(),
-            issued_at_ms: 1_000,
-            login_ws_ticket: Some(LoginWsTicket {
-                ticket: "ws-1".to_owned(),
-                issued_at_ms: 1_000,
-            }),
-        })
-        .unwrap();
-    engine.load_organization_pauses(BTreeSet::from([PAUSED_ORG.to_owned()]), BTreeMap::new());
     engine.request_document_sync(DOC_ID.to_owned(), DOC_ID.to_owned());
 
     let mut deps = SyncEngineDeps {
@@ -236,34 +242,21 @@ where
     }
 }
 
-#[test]
-fn blocking_coordinator_enqueues_owed_document_lanes_after_reversal() {
-    let dir = TempTestDir::new("coord-doubtful-reverse");
-    let mut storage = open_chacha_db(&dir, "coord-doubtful-reverse.db", 8);
-    let (pk, _) = ml_dsa87_keygen(&[10; 32]).unwrap();
-    seed_contradicted_doc(&mut storage, &pk);
-    let ctr_id = "22222222-3333-4444-8555-666666666666";
-    seed_container(&mut storage, ctr_id, ACTIVE_ORG, None, true);
+const CTR_ID: &str = "22222222-3333-4444-8555-666666666666";
 
-    let mut engine = SyncEngine::new(SyncEngineConfig {
-        api_origin: "https://api.tearleads.test".to_owned(),
-        app_kind: "notes".to_owned(),
-        user_id: "user-test".to_owned(),
-        device_id: "dev-test".to_owned(),
-    });
-    engine
-        .set_session(SessionContext {
-            user_id: "user-test".to_owned(),
-            token: "tok-1".to_owned(),
-            issued_at_ms: 1_000,
-            login_ws_ticket: Some(LoginWsTicket {
-                ticket: "ws-1".to_owned(),
-                issued_at_ms: 1_000,
-            }),
-        })
-        .unwrap();
-    engine.load_organization_pauses(BTreeSet::new(), BTreeMap::new());
-    engine.request_document_sync(DOC_ID.to_owned(), DOC_ID.to_owned());
+fn run_reversal_case(tag: &str, seed: u8, is_meta: bool) -> Vec<SyncLaneKind> {
+    let dir = TempTestDir::new(tag);
+    let mut storage = open_chacha_db(&dir, &format!("{tag}.db"), seed);
+    let (pk, _) = ml_dsa87_keygen(&[seed; 32]).unwrap();
+    seed_contradicted_doc(&mut storage, &pk);
+    seed_container(&mut storage, CTR_ID, ACTIVE_ORG, None, true);
+
+    let mut engine = new_test_engine(&[]);
+    if is_meta {
+        engine.request_metadata_document_sync(CTR_ID.to_owned(), DOC_ID.to_owned());
+    } else {
+        engine.request_document_sync(DOC_ID.to_owned(), DOC_ID.to_owned());
+    }
 
     let mut http = ScriptedHttp::new(Vec::new());
     let mut ws = MockWs::new();
@@ -281,11 +274,33 @@ fn blocking_coordinator_enqueues_owed_document_lanes_after_reversal() {
     };
     let report = engine.step(&mut deps, &mut ReversingExecutor, NOW).unwrap();
     assert_eq!(report.lane_succeeded, Some(true));
-    let next = engine.scheduler_mut().admit_next(1_000);
+    let mut queued = Vec::new();
+    while let Some(lane) = engine.scheduler_mut().admit_next(1_000) {
+        engine.scheduler_mut().settle_success(&lane.key, lane.token);
+        queued.push(lane.kind);
+    }
+    queued
+}
+
+#[test]
+fn blocking_coordinator_enqueues_owed_document_lanes_after_reversal() {
+    let queued = run_reversal_case("coord-doubtful-reverse", 10, false);
     assert_eq!(
-        next.map(|lane| lane.kind),
-        Some(SyncLaneKind::ContainerDocuments {
-            container_id: ctr_id.to_owned(),
-        })
+        queued,
+        vec![SyncLaneKind::ContainerDocuments {
+            container_id: CTR_ID.to_owned(),
+        }]
+    );
+}
+
+#[test]
+fn blocking_coordinator_requeues_metadata_sync_after_reversal() {
+    let queued = run_reversal_case("coord-doubtful-meta-reverse", 11, true);
+    assert!(
+        queued.contains(&SyncLaneKind::MetadataDocumentSync {
+            container_id: CTR_ID.to_owned(),
+            document_id: DOC_ID.to_owned(),
+        }),
+        "{queued:?}"
     );
 }

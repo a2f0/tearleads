@@ -322,3 +322,43 @@ fn a_failed_signer_warmup_on_an_earlier_org_does_not_poison_a_later_org() {
     let expected = ("organization.undecided".to_owned(), Some(foreign()), 1);
     assert_eq!(device.incidents(), [expected], "{:?}", device.paths());
 }
+
+/// If `enqueue_doubtful_deletions` queues a synthetic check for a folder's metadata
+/// document and another lane reverses that organization's purges first, admitting the
+/// synthetic lane must settle as a no-op instead of syncing a phantom `"documents"` note.
+#[test]
+fn a_synthetic_check_for_a_reversed_metadata_doc_never_materializes_a_note() {
+    let mut device = Device::with_synced_note();
+    // Simulate DOC_ID being a container's metadata document with no `"documents"` row,
+    // whose purge checkpoint was already cleared by an earlier lane for the same org.
+    let _ = delete_document_local_records(&mut device.storage(), "documents", NOTE).unwrap();
+    delete_document_projection(&mut device.storage(), NOTE).unwrap();
+    let _ = device.call(
+        "upsertContainer",
+        &json!({
+            "id": CTR_ID, "organizationId": ORG_ID, "parentId": null, "displayName": "Folder",
+            "effectiveAccessLevel": "admin", "serverCreatedAt": NOW,
+            "metadataDocumentId": DOC_ID,
+        }),
+    );
+
+    device.start();
+    let sync = device.state.sync.as_mut().unwrap();
+    sync.engine.drop_document_lanes(NOTE, Some(DOC_ID));
+    sync.engine
+        .request_doubtful_deletion_check(DOC_ID.to_owned());
+    device.asked.clear();
+    device.serve();
+    assert!(
+        !device
+            .paths()
+            .contains(&"/documents/writer-projections/query"),
+        "synthetic check whose purge is gone must not fetch document projections: {:?}",
+        device.paths()
+    );
+    assert_eq!(
+        get_document(&mut device.storage(), "documents", DOC_ID).unwrap(),
+        None,
+        "synthetic deletion check must never materialize a phantom note row"
+    );
+}

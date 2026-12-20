@@ -321,6 +321,7 @@ impl DocumentSyncStepMachine {
                 .doubtful_deletions
                 .resolve(deps.storage, &self.document_id)?;
             if !orgs.is_empty() {
+                self.doubtful_deletions.checked = true;
                 let step = Box::new(self.purge_recovery().checking(orgs));
                 self.phase = DocSyncPhase::RecoverPurge(step);
                 return Ok(());

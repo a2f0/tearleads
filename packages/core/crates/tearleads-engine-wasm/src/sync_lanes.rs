@@ -211,6 +211,10 @@ impl WasmSyncRuntime {
                     false
                 }
             }
+        } else if !is_attachment && local_id.is_empty() {
+            // Synthetic deletion-check lane whose purge checkpoint was already cleared.
+            self.engine.settle_lane(&admitted.key, admitted.token);
+            return Ok(LaneStartOutcome::Settled);
         } else {
             self.engine
                 .is_document_keys_org_blocked(&mut storage, local_id, document_id)

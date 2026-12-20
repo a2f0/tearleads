@@ -43,8 +43,7 @@ impl WasmSyncRuntime {
                 .or_else(|| docs.first());
             if let Some(doc_id) = chosen {
                 let _ = used_docs.insert(doc_id.clone());
-                self.engine
-                    .request_document_sync(doc_id.clone(), doc_id.clone());
+                self.engine.request_doubtful_deletion_check(doc_id.clone());
             }
         }
     }
@@ -89,6 +88,14 @@ impl WasmSyncRuntime {
             DeletionCheckOutcome::Reversed => {
                 // A false record was taken back, and folders wait for a listing.
                 self.enqueue_durable_discovery_syncs(storage);
+                if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND
+                    && !doc_op.local_id.is_empty()
+                {
+                    self.engine.request_metadata_document_sync(
+                        doc_op.local_id.clone(),
+                        doc_op.document_id.clone(),
+                    );
+                }
             }
             DeletionCheckOutcome::Kept => {
                 self.enqueue_doubtful_deletions(storage);

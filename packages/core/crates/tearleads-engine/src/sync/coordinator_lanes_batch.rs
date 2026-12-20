@@ -128,12 +128,13 @@ impl SyncLaneScheduler {
                 SyncLaneKind::DocumentSync {
                     local_id,
                     document_id,
-                } => (false, local_id, document_id),
+                } if !local_id.is_empty() => (false, local_id, document_id),
                 SyncLaneKind::MetadataDocumentSync {
                     container_id,
                     document_id,
                 } => (true, container_id, document_id),
-                SyncLaneKind::ContainerParent { .. }
+                SyncLaneKind::DocumentSync { .. }
+                | SyncLaneKind::ContainerParent { .. }
                 | SyncLaneKind::ContainerDocuments { .. }
                 | SyncLaneKind::ContainerRestorations
                 | SyncLaneKind::LocalIntents

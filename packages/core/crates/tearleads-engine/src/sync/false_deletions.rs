@@ -27,6 +27,7 @@ use crate::blobs::BlobStorePort;
 
 use super::SyncError;
 use super::coordinator::SyncEngine;
+use super::coordinator_lanes::SyncLaneKind;
 use super::coordinator_types::{SyncEngineDeps, SyncLaneExecutor};
 use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
@@ -63,6 +64,7 @@ pub fn doubtful_deletion_organizations<S: StoragePort + ?Sized>(
 pub(super) struct DoubtfulDeletionState {
     pub(super) candidate_orgs: Option<Vec<String>>,
     pub(super) unsettled_orgs: Vec<String>,
+    pub(super) checked: bool,
 }
 
 impl DoubtfulDeletionState {
@@ -126,6 +128,21 @@ pub struct DoubtfulCheckTarget<'a> {
 }
 
 impl SyncEngine {
+    /// Requests a synthetic contradicted-deletion check for `document_id` without
+    /// clobbering any existing real `local_id` on the same document lane.
+    pub fn request_doubtful_deletion_check(&mut self, document_id: String) {
+        let key = format!("doc:{document_id}");
+        if let Some(existing) = self.scheduler().lanes.get(&key)
+            && let SyncLaneKind::DocumentSync { local_id, .. } = &existing.kind
+            && !local_id.is_empty()
+        {
+            let local_id = local_id.clone();
+            self.request_document_sync(local_id, document_id);
+            return;
+        }
+        self.request_document_sync(String::new(), document_id);
+    }
+
     /// Executes a document or metadata-document lane, filtering contradicted
     /// deletion checks to unblocked organizations so paused orgs are never queried.
     #[allow(clippy::too_many_arguments)]
@@ -180,10 +197,19 @@ impl SyncEngine {
                     for cid in list_owed_document_lane_containers(deps.storage)? {
                         self.request_document_lane_crawl(cid);
                     }
+                    if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+                        self.request_metadata_document_sync(
+                            local_id.to_owned(),
+                            document_id.to_owned(),
+                        );
+                    }
                     return Ok(true);
                 }
                 return Ok(!had_paused);
             }
+        }
+        if local_id.is_empty() {
+            return Ok(true);
         }
         if check_doc_keys_pause
             && self.is_document_keys_org_blocked(deps.storage, local_id, document_id)?
@@ -218,6 +244,12 @@ impl DocumentSyncStepMachine {
     /// Drains organizations whose deletion check ended unsettled in this pass.
     pub fn take_unsettled_deletion_orgs(&mut self) -> Vec<String> {
         std::mem::take(&mut self.doubtful_deletions.unsettled_orgs)
+    }
+
+    /// Returns `true` when this pass entered contradicted-deletion verification.
+    #[must_use]
+    pub const fn checked_doubtful_deletion(&self) -> bool {
+        self.doubtful_deletions.checked
     }
 
     pub(super) fn step_recover_purge<P: StepPorts>(
@@ -352,7 +384,9 @@ impl CheckDeletionsStep {
                     self.active = Some((organization_id, policy, org_warmed));
                     return Ok(SyncStepProgress::NeedHttp(request));
                 }
-                // Nothing of what was read is stored: the organization may be made up.
+                // Staged policy checkpoints and group keys are discarded: the
+                // organization may be made up. (Signer warmup still observes
+                // referenced signers.)
                 Ok(SyncStepProgress::Done(read)) => {
                     warmed_users.extend(org_warmed);
                     if let Some(Founder::Known(founder)) = read.founders.asked.get(&organization_id)
