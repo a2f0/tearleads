@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::history::list_queued_history_updates;
 
 use crate::blobs::PureRustBulkCrypto;
@@ -19,7 +20,7 @@ use super::folder_key_currency_fixture::{
     DOCUMENT, HOME, NOTE, ROOT, Removed, SUB, device_from_before, last_kek,
 };
 use super::folder_key_repair_tests::sync_the_note;
-use super::folder_key_server_fixture::Server;
+use super::folder_key_server_fixture::{Sent, Server, sync_the_file};
 
 /// `DOCUMENT` in `home`, after Alice linked it into `SUB` before the removal.
 fn linked_into_sub(case: &mut Removed, home: &Value) -> Value {
@@ -82,25 +83,60 @@ fn served_to_carol(document: &Value, home: &Value, sub: &Value, made_in: &Value)
     served
 }
 
+/// Carol's device with the note, and what the server has of `HOME` and `DOCUMENT`.
+/// The key of `SUB` is `outdated` or not.
+fn with_carols_note(outdated: bool) -> (Removed, Value, Value) {
+    let mut case = Removed::new();
+    let (alice, carol) = (&case.world.alice, &case.world.carol);
+    let home = &case.world.other.writer_projection;
+    let rng = &mut SplitMixRng(0xCA02);
+    let (home, _) = share_container_at(rng, home, alice, carol, "write", NOW);
+    let document = linked_into_sub(&mut case, &home);
+    let sub = if outdated {
+        case.stale.clone()
+    } else {
+        case.made_in.clone()
+    };
+    let document = served_to_carol(&document, &home, &sub, &case.made_in);
+    if !outdated {
+        case.world.db = device_from_before();
+    }
+    case.write_note(Some(DOCUMENT), HOME);
+    (case, home, document)
+}
+
+fn assert_waits_for_sub(sent: &Sent) {
+    match &sent.result {
+        Err(SyncError::ContainerKekRepairInaccessible { container_id }) => {
+            assert_eq!(container_id, SUB);
+        }
+        other => panic!("{other:?}: {:?}", sent.steps()),
+    }
+}
+
+/// The file is kept, and not uploaded anew with every attempt.
+#[test]
+fn a_file_is_not_uploaded_while_its_key_cannot_be_wrapped() {
+    for outdated in [false, true] {
+        let (mut case, home, document) = with_carols_note(outdated);
+        let mut blobs = case.attach_file();
+        let server = Server::of(&[&home], Some(&document));
+        let lane = case.lane_for(&case.world.carol);
+        let sent = case.run(lane, &server, |l| sync_the_file(l, &mut blobs));
+        let uploads = sent.bodies("/blobs/stages/multipart").len();
+        assert_eq!(uploads, usize::from(!outdated), "{:?}", sent.result);
+        let pending = list_pending_attachments(&mut case.world.db, NOTE).unwrap();
+        assert_eq!(pending.len(), 1);
+        if outdated {
+            assert_waits_for_sub(&sent);
+        }
+    }
+}
+
 #[test]
 fn an_edit_waits_for_a_co_linked_folder_that_others_must_renew() {
     for outdated in [false, true] {
-        let mut case = Removed::new();
-        let (alice, carol) = (&case.world.alice, &case.world.carol);
-        let home = &case.world.other.writer_projection;
-        let rng = &mut SplitMixRng(0xCA02);
-        let (home, _) = share_container_at(rng, home, alice, carol, "write", NOW);
-        let document = linked_into_sub(&mut case, &home);
-        let sub = if outdated {
-            case.stale.clone()
-        } else {
-            case.made_in.clone()
-        };
-        let document = served_to_carol(&document, &home, &sub, &case.made_in);
-        if !outdated {
-            case.world.db = device_from_before();
-        }
-        case.write_note(Some(DOCUMENT), HOME);
+        let (mut case, home, document) = with_carols_note(outdated);
         let server = Server::of(&[&home], Some(&document));
         let lane = case.lane_for(&case.world.carol);
         let sent = case.run(lane, &server, sync_the_note);
@@ -112,12 +148,7 @@ fn an_edit_waits_for_a_co_linked_folder_that_others_must_renew() {
         assert_eq!(pushed, !outdated, "{:?}: {:?}", sent.steps(), sent.result);
         assert_eq!(queued.len(), usize::from(outdated));
         if outdated {
-            match &sent.result {
-                Err(SyncError::ContainerKekRepairInaccessible { container_id }) => {
-                    assert_eq!(container_id, SUB);
-                }
-                other => panic!("{other:?}"),
-            }
+            assert_waits_for_sub(&sent);
         } else {
             sent.result.unwrap();
         }

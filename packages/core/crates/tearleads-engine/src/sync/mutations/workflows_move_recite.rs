@@ -72,13 +72,15 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let mut source_projection =
+        ctx.accept_held(storage, client, held, Cow::Borrowed(source_projection))?;
     let mut dest_projection =
         ctx.accept_held(storage, client, held, Cow::Borrowed(dest_projection))?;
     let dest_id = read_projection_leaf(&dest_projection)?
         .container_id
         .to_owned();
     let is_applied = adopt_applied_move
-        && read_projection_leaf(source_projection)?.parent_id == Some(dest_id.as_str());
+        && read_projection_leaf(&source_projection)?.parent_id == Some(dest_id.as_str());
     if !is_applied && first_stale_kek_level_id(&dest_projection).is_some() {
         dest_projection = Cow::Owned(projection_for_wrapping(
             storage,
@@ -91,11 +93,10 @@ where
             ctx,
             known_keks,
         )?);
+        // The repair can change folders above the source too.
+        source_projection = ctx.accept_held(storage, client, held, source_projection)?;
     }
-    let dest_projection = &*dest_projection;
-    // Accepted last, as the repair can change folders above the source too.
-    let source_projection =
-        &*ctx.accept_held(storage, client, held, Cow::Borrowed(source_projection))?;
+    let (source_projection, dest_projection) = (&*source_projection, &*dest_projection);
     let outcome = build_container_move_plan(
         crypto,
         rng,

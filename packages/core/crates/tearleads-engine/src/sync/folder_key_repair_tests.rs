@@ -241,7 +241,7 @@ fn folders_that_changed_without_a_new_key_stay_usable() {
     let again = recited(&mut case, &below);
     assert_usable(&mut case, "signed again", &again);
 
-    let moved = moved_home(&case, &again);
+    let moved = moved_to(&case, &again, &case.world.other.writer_projection);
     assert_usable(&mut case, "moved", &moved);
     let moved_again = recited(&mut case, &moved);
     assert_usable(&mut case, "moved and signed again", &moved_again);
@@ -263,8 +263,8 @@ fn folders_that_changed_without_a_new_key_stay_usable() {
     assert_outdated("signed again", key_of(&behind), SUB);
 }
 
-/// `folder` once Alice has moved it into another root.
-fn moved_home(case: &Removed, folder: &Value) -> Value {
+/// `folder` once Alice has moved it into `target`.
+pub(super) fn moved_to(case: &Removed, folder: &Value, target: &Value) -> Value {
     let alice = &case.world.alice;
     let keys = alice.caller_keys();
     let targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
@@ -279,9 +279,8 @@ fn moved_home(case: &Removed, folder: &Value) -> Value {
         signed_at: NOW,
         checkpoints: &RecipientCheckpoints::none(),
     };
-    let home = &case.world.other.writer_projection;
     let rng = &mut SplitMixRng(0x30);
-    match build_container_move_plan(&PureRustBulkCrypto, rng, &input, home, false).unwrap() {
+    match build_container_move_plan(&PureRustBulkCrypto, rng, &input, target, false).unwrap() {
         MovePlanOutcome::Plan(plan) => plan.writer_projection,
         MovePlanOutcome::AlreadyApplied(_) => panic!("already there"),
     }

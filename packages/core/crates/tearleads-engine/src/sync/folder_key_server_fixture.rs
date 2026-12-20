@@ -5,22 +5,26 @@ use std::cell::RefCell;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
+use tearleads_client::repos::attachments::upsert_pending_attachment;
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
 use crate::sync_container_repair_tests::build_updated_proj_from_req;
+use crate::sync_container_stale_projection_helpers::NOW;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, ack_from_mutation_request, authed_mock_client,
     status_resp,
 };
 use crate::sync_transport_tests::json_resp;
-use crate::test_support::FixedClock;
+use crate::test_support::{FixedClock, staged_pending_attachment};
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
-use super::folder_key_currency_fixture::{DOCUMENT, Removed, served_in};
+use super::executor_attach::execute_attachment_sync;
+use super::folder_key_currency_fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, served_in};
 use super::http::SyncHttpClient;
 use super::mutations::rebase_container_writer_projection;
 use super::projections_wire::HeldProjectionCitations;
@@ -184,6 +188,16 @@ impl Sent {
 }
 
 impl Removed {
+    /// A file that the note has, and no server yet.
+    pub(super) fn attach_file(&mut self) -> MemoryBlobStore {
+        let (mut blobs, file) = (MemoryBlobStore::new(), SECRET.as_bytes());
+        blobs.write_blob("blob-file", file).unwrap();
+        let mut pending = staged_pending_attachment(NOTE, SLOT, "blob-file", file, "", "");
+        pending.upload = None;
+        upsert_pending_attachment(&mut self.world.db, &pending).unwrap();
+        blobs
+    }
+
     /// Runs `op` with the lane of `user` against `server`.
     pub(super) fn run(
         &mut self,
@@ -205,6 +219,18 @@ impl Removed {
             result,
         }
     }
+}
+
+/// Uploads the file of [`Removed::attach_file`], which `blobs` has.
+pub(super) fn sync_the_file(
+    l: &mut Lane<'_, '_>,
+    blobs: &mut MemoryBlobStore,
+) -> Result<(), SyncError> {
+    let aes = &PureRustBulkCrypto;
+    execute_attachment_sync(
+        l.exec, l.db, l.client, blobs, aes, l.rng, l.held, NOTE, DOCUMENT, NOW,
+    )
+    .map(drop)
 }
 
 /// What an operation of the lane is run with.

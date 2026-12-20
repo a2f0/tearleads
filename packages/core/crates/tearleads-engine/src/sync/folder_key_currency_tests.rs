@@ -4,11 +4,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::attachments::{list_pending_attachments, upsert_pending_attachment};
+use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_core::hash::sha256_bytes;
 
-use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
+use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::{
     create_container, move_container, rebase_container_writer_projection, rekey_container,
     revoke_container,
@@ -16,18 +16,16 @@ use crate::sync::mutations::{
 use crate::sync_container_query_helpers::share_container_with_writer;
 use crate::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with};
 use crate::sync_container_test_helpers::{RecordedRequest, SplitMixRng};
-use crate::test_support::{TestRng, staged_pending_attachment};
+use crate::test_support::TestRng;
 
 use super::attachments::unwrap_blob_content_key_from_targets;
 use super::crypto_kek::derive_container_kek_wrapping_key_pair;
 use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
-use super::executor_attach::execute_attachment_sync;
 use super::executor_workflows::DocumentSyncPrefetchOptions;
 use super::folder_key_currency_fixture::{
-    DOCUMENT, EVERY_ANSWER, NOTE, Removed, SECRET, SLOT, SUB, Served, epoch_id, key_epoch_of,
-    last_kek, served_in,
+    DOCUMENT, EVERY_ANSWER, NOTE, Removed, SUB, Served, epoch_id, key_epoch_of, last_kek, served_in,
 };
-use super::folder_key_server_fixture::{Lane, Server};
+use super::folder_key_server_fixture::{Lane, Server, sync_the_file};
 use super::hex_lower;
 
 const QUERY: &str = "/containers/writer-projections/query";
@@ -198,29 +196,10 @@ fn bob_gets_no_key_of_an_attachment() {
         case.write_note(Some(DOCUMENT), SUB);
         let folder = case.served(answer);
         let document = served_in(&case.document_in(&case.made_in), &folder);
-        let mut blobs = MemoryBlobStore::new();
-        blobs.write_blob("blob-file", SECRET.as_bytes()).unwrap();
-        let file = SECRET.as_bytes();
-        let mut pending = staged_pending_attachment(NOTE, SLOT, "blob-file", file, "", "");
-        pending.upload = None;
-        upsert_pending_attachment(&mut case.world.db, &pending).unwrap();
+        let mut blobs = case.attach_file();
         let server = Server::of(&[&folder], Some(&document));
         let lane = case.lane_with(knows_sub);
-        let sent = case.run(lane, &server, |l| {
-            execute_attachment_sync(
-                l.exec,
-                l.db,
-                l.client,
-                &mut blobs,
-                &PureRustBulkCrypto,
-                l.rng,
-                l.held,
-                NOTE,
-                DOCUMENT,
-                NOW,
-            )
-            .map(drop)
-        });
+        let sent = case.run(lane, &server, |l| sync_the_file(l, &mut blobs));
         let pending = list_pending_attachments(&mut case.world.db, NOTE).unwrap();
         assert_eq!(pending.len(), 1, "{label}: the file was lost");
         let mut bodies = sent.requests.iter().filter_map(|req| req.body.as_ref());
