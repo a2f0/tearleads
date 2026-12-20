@@ -46,8 +46,8 @@ impl WasmSyncRuntime {
         _cold_start: bool,
     ) {
         let app_kind = self.engine.config().app_kind.clone();
-        self.enqueue_queued_history_updates(storage, &app_kind);
-        self.enqueue_pending_attachments(storage, &app_kind);
+        self.engine
+            .enqueue_durable_outbound_syncs(storage, &app_kind, RECOVERY_SCAN_LIMIT);
     }
 
     /// Enqueues durable inbound discovery & hydration lanes (unhydrated container
@@ -243,94 +243,6 @@ impl WasmSyncRuntime {
             return;
         };
         for row in &res.rows {
-            if let (Some(SqlValue::Text(local_id)), Some(SqlValue::Text(doc_id))) =
-                (row.columns.get("local_id"), row.columns.get("document_id"))
-            {
-                self.engine
-                    .request_attachment_sync(local_id.clone(), doc_id.clone());
-            }
-        }
-    }
-
-    fn enqueue_queued_history_updates<S: StoragePort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        app_kind: &str,
-    ) {
-        let Ok(res) = storage.exec(&SqlQuery {
-            sql: r#"SELECT DISTINCT u.app_kind, u.local_id,
-                           COALESCE(NULLIF(d.document_id, ''),
-                             CASE WHEN u.app_kind = ?2 THEN NULLIF(c.metadata_document_id, '') ELSE NULL END
-                           ) AS resolved_document_id
-                    FROM "document_history_updates" u
-                    LEFT JOIN "documents" d
-                      ON d.app_kind = u.app_kind AND d.local_id = u.local_id
-                    LEFT JOIN "containers" c
-                      ON u.app_kind = ?2 AND c.id = u.local_id
-                    WHERE u.update_id IS NOT NULL
-                      AND u.app_kind IN (?1, ?2)
-                      AND (d.sync_failure_code IS NULL OR d.sync_failure_code = '')
-                    ORDER BY u.local_id ASC
-                    LIMIT ?3"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(CONTAINER_METADATA_APP_KIND.to_owned()),
-                SqlValue::Integer(RECOVERY_SCAN_LIMIT),
-            ],
-        }) else {
-            return;
-        };
-        for row in &res.rows {
-            let (
-                Some(SqlValue::Text(row_kind)),
-                Some(SqlValue::Text(local_id)),
-                Some(SqlValue::Text(doc_id)),
-            ) = (
-                row.columns.get("app_kind"),
-                row.columns.get("local_id"),
-                row.columns.get("resolved_document_id"),
-            )
-            else {
-                continue;
-            };
-            if doc_id.is_empty() {
-                continue;
-            }
-            if row_kind == CONTAINER_METADATA_APP_KIND {
-                self.engine
-                    .request_metadata_document_sync(local_id.clone(), doc_id.clone());
-            } else {
-                self.engine
-                    .request_document_sync(local_id.clone(), doc_id.clone());
-            }
-        }
-    }
-
-    fn enqueue_pending_attachments<S: StoragePort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        app_kind: &str,
-    ) {
-        let Ok(att_res) = storage.exec(&SqlQuery {
-            sql: r#"SELECT DISTINCT a.local_id, d.document_id
-                    FROM "document_pending_attachments" a
-                    INNER JOIN "documents" d
-                      ON d.app_kind = ?1 AND d.local_id = a.local_id
-                    WHERE d.document_id IS NOT NULL
-                      AND d.document_id <> ''
-                      AND (d.sync_failure_code IS NULL OR d.sync_failure_code = '')
-                    ORDER BY a.local_id ASC
-                    LIMIT ?2"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Integer(RECOVERY_SCAN_LIMIT),
-            ],
-        }) else {
-            return;
-        };
-        for row in &att_res.rows {
             if let (Some(SqlValue::Text(local_id)), Some(SqlValue::Text(doc_id))) =
                 (row.columns.get("local_id"), row.columns.get("document_id"))
             {

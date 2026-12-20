@@ -9,6 +9,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+use tearleads_engine::sync::false_deletions::DeletionCheckOutcome;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, SyncError};
 
@@ -166,8 +167,9 @@ impl CliSyncSession {
             return Ok((proj, false));
         };
         let mut is_name_read = false;
-        // Twice at most: the signed head can name another document than the listing did.
-        for _ in 0..2 {
+        // Up to three passes: one to reverse a false deletion record, plus at most
+        // two if the signed head names another metadata document than the listing did.
+        for _ in 0..3 {
             let extra_pairs = self.names_to_prefetch(chunk, idx, &meta_doc_id);
             match self.sync_doc_with_optional_isolation(
                 storage,
@@ -185,7 +187,16 @@ impl CliSyncSession {
                 now_iso,
                 continue_on_refusal,
             ) {
-                Ok(_) => {}
+                Ok(DocumentSyncPassOutcome::Synced) => {}
+                Ok(DocumentSyncPassOutcome::DeletionChecked(DeletionCheckOutcome::Reversed)) => {
+                    continue;
+                }
+                Ok(
+                    DocumentSyncPassOutcome::TerminallyPurged
+                    | DocumentSyncPassOutcome::DeletionChecked(
+                        DeletionCheckOutcome::Kept | DeletionCheckOutcome::Unsettled,
+                    ),
+                ) => break,
                 Err(SyncError::MetadataDocumentMissing { .. }) => {
                     let proj =
                         self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?;

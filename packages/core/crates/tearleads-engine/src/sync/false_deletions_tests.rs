@@ -5,14 +5,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{
+    BulkCryptoPort, ClockPort, HttpPort, HttpResponse, RngPort, SqlQuery, StoragePort,
+};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint,
     record_document_purge_checkpoint,
 };
 use tearleads_client::repos::false_deletions::settle_contradicted_deletions;
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
+};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
+};
+use tearleads_client::repos::watermarks::{
+    DocumentLaneRevalidation, FULL_RESCAN_REVALIDATION_PREFIX, request_document_lane_revalidations,
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -244,27 +252,18 @@ where
 
 const CTR_ID: &str = "22222222-3333-4444-8555-666666666666";
 
-fn run_reversal_case(tag: &str, seed: u8, is_meta: bool) -> Vec<SyncLaneKind> {
-    let dir = TempTestDir::new(tag);
-    let mut storage = open_chacha_db(&dir, &format!("{tag}.db"), seed);
-    let (pk, _) = ml_dsa87_keygen(&[seed; 32]).unwrap();
-    seed_contradicted_doc(&mut storage, &pk);
-    seed_container(&mut storage, CTR_ID, ACTIVE_ORG, None, true);
-
-    let mut engine = new_test_engine(&[]);
-    if is_meta {
-        engine.request_metadata_document_sync(CTR_ID.to_owned(), DOC_ID.to_owned());
-    } else {
-        engine.request_document_sync(DOC_ID.to_owned(), DOC_ID.to_owned());
-    }
-
-    let mut http = ScriptedHttp::new(Vec::new());
+fn step_and_drain<S: StoragePort + ?Sized>(
+    engine: &mut SyncEngine,
+    storage: &mut S,
+    responses: Vec<HttpResponse>,
+) -> Vec<SyncLaneKind> {
+    let mut http = ScriptedHttp::new(responses);
     let mut ws = MockWs::new();
     let mut blobs = MemoryBlobStore::default();
     let clock = FixedClock(1_000);
     let mut rng = TestRng(7);
     let mut deps = SyncEngineDeps {
-        storage: &mut storage,
+        storage,
         http: &mut http,
         ws: &mut ws,
         blob_store: &mut blobs,
@@ -280,6 +279,22 @@ fn run_reversal_case(tag: &str, seed: u8, is_meta: bool) -> Vec<SyncLaneKind> {
         queued.push(lane.kind);
     }
     queued
+}
+
+fn run_reversal_case(tag: &str, seed: u8, is_meta: bool) -> Vec<SyncLaneKind> {
+    let dir = TempTestDir::new(tag);
+    let mut storage = open_chacha_db(&dir, &format!("{tag}.db"), seed);
+    let (pk, _) = ml_dsa87_keygen(&[seed; 32]).unwrap();
+    seed_contradicted_doc(&mut storage, &pk);
+    seed_container(&mut storage, CTR_ID, ACTIVE_ORG, None, true);
+
+    let mut engine = new_test_engine(&[]);
+    if is_meta {
+        engine.request_metadata_document_sync(CTR_ID.to_owned(), DOC_ID.to_owned());
+    } else {
+        engine.request_document_sync(DOC_ID.to_owned(), DOC_ID.to_owned());
+    }
+    step_and_drain(&mut engine, &mut storage, Vec::new())
 }
 
 #[test]
@@ -351,5 +366,75 @@ fn synthetic_requeue_or_park_never_clobbers_real_local_id() {
             local_id: "note-real".to_owned(),
             document_id: DOC_ID.to_owned(),
         }
+    );
+}
+
+#[test]
+fn blocking_coordinator_full_rescan_enqueues_dirty_outbound_syncs() {
+    let dir = TempTestDir::new("coord-full-rescan-outbound");
+    let mut storage = open_chacha_db(&dir, "coord-full-rescan.db", 12);
+    seed_container(&mut storage, CTR_ID, ACTIVE_ORG, None, true);
+    storage
+        .exec(&SqlQuery {
+            sql: format!(
+                r#"INSERT INTO "documents" (app_kind, local_id, document_id, access_epoch, effective_access_level, snapshot_end_version, updated_at)
+                   VALUES ('notes', 'note-dirty', '{DOC_ID}', 1, 'admin', '', '{NOW}')"#
+            ),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    append_history_updates(
+        &mut storage,
+        &[DocumentHistoryUpdate {
+            id: "local:u-1".to_owned(),
+            app_kind: "notes".to_owned(),
+            local_id: "note-dirty".to_owned(),
+            update_data: "AQ==".to_owned(),
+            created_at: NOW.to_owned(),
+            state: HistoryUpdateState::QueuedLocal {
+                update_id: "u-1".to_owned(),
+                rekey_count: 0,
+                partial: None,
+            },
+        }],
+    )
+    .unwrap();
+    let full_rev = format!("{FULL_RESCAN_REVALIDATION_PREFIX}false-deletion:test");
+    request_document_lane_revalidations(
+        &mut storage,
+        &[DocumentLaneRevalidation {
+            container_id: CTR_ID.to_owned(),
+            revision: full_rev,
+            requested_at: NOW.to_owned(),
+        }],
+    )
+    .unwrap();
+
+    let mut engine = new_test_engine(&[]);
+    engine.request_document_lane_crawl(CTR_ID.to_owned());
+    let queued = step_and_drain(
+        &mut engine,
+        &mut storage,
+        vec![json_resp(
+            200,
+            &json!({
+                "results": [{
+                    "laneId": format!("docs:{CTR_ID}"),
+                    "page": {
+                        "items": [],
+                        "tombstones": [],
+                        "hasMore": false,
+                        "nextWatermark": null,
+                    },
+                }]
+            }),
+        )],
+    );
+    assert_eq!(
+        queued,
+        vec![SyncLaneKind::DocumentSync {
+            local_id: "note-dirty".to_owned(),
+            document_id: DOC_ID.to_owned(),
+        }]
     );
 }

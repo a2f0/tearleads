@@ -7,7 +7,7 @@ use tearleads_client::ports::{
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::watermarks::{
-    get_document_lane_revalidation, list_owed_document_lane_containers,
+    get_document_lane_revalidation, is_full_rescan_revalidation, list_owed_document_lane_containers,
 };
 use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
@@ -415,6 +415,9 @@ impl SyncEngine {
             if let Some(doc) = find_document_by_server_id(deps.storage, &app_kind, &doc_id)? {
                 self.request_document_sync(doc.local_id, doc_id);
             }
+        }
+        if outcome.revalidation_settled && is_full_rescan_revalidation(rev.as_deref()) {
+            self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);
         }
         Ok(true)
     }
