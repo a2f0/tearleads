@@ -48,6 +48,7 @@ use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_workflows::DocumentSyncPrefetchOptions;
 use super::hex_lower;
 use super::projections_wire::HeldProjectionCitations;
+use super::served_organization_link_tests::NOWHERE;
 use super::step_projection::ProjectionTarget;
 use super::step_projection_codec::verify_and_filter_staged_batch;
 use super::step_repair_stale_tests::lane_of;
@@ -390,13 +391,13 @@ fn a_new_document_is_not_sent_to_a_folder_served_in_another_organization() {
             world.read_by_the_server(id, &body["contentKeyBundle"], update)
         })
         .collect();
-    assert_eq!(read, Vec::<String>::new(), "the server read it: {result:?}");
+    assert_eq!(read, NOWHERE, "the server read it: {result:?}");
     assert!(!sent.iter().any(|req| req.url.ends_with("/documents")));
     assert!(matches!(result, Err(SyncError::Keying(_))), "{result:?}");
     assert!(world.trusts_the_stranger());
     assert_eq!(world.queued_edits(), 1);
     assert_eq!(world.refusals(), [mismatch("container", FOLDER)]);
-    assert!(world.checkpoints("container", FOLDER).is_empty());
+    assert_eq!(world.checkpoints("container", FOLDER), NOWHERE);
 }
 
 fn mismatch(kind: &str, id: &str) -> (String, String, Option<String>) {
@@ -442,8 +443,8 @@ fn a_folder_change_and_a_heal_refuse_what_is_served_in_another_organization() {
     ] {
         assert!(matches!(refused, Err(SyncError::Keying(_))), "{refused:?}");
     }
-    assert!(world.checkpoints("container", FOLDER).is_empty());
-    assert!(world.checkpoints("document", DOCUMENT).is_empty());
+    assert_eq!(world.checkpoints("container", FOLDER), NOWHERE);
+    assert_eq!(world.checkpoints("document", DOCUMENT), NOWHERE);
 }
 
 /// The server can send folders along with the one it was asked for. Neither
@@ -490,10 +491,10 @@ fn an_edit_is_not_sent_to_a_document_served_in_another_organization() {
         .flatten()
         .filter_map(|update| world.read_by_the_server(DOCUMENT, &content_key, update))
         .collect();
-    assert_eq!(read, Vec::<String>::new(), "the server read it: {result:?}");
+    assert_eq!(read, NOWHERE, "the server read it: {result:?}");
     assert!(matches!(result, Err(SyncError::Keying(_))), "{result:?}");
     assert!(world.trusts_the_stranger());
     assert_eq!(world.queued_edits(), 1);
     assert_eq!(world.refusals(), [mismatch("document", DOCUMENT)]);
-    assert!(world.checkpoints("document", DOCUMENT).is_empty());
+    assert_eq!(world.checkpoints("document", DOCUMENT), NOWHERE);
 }

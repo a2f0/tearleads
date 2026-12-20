@@ -31,13 +31,16 @@ use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_at,
 };
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan, signer_keys_for,
-    status_resp,
+    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
+    signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng, seed_container};
 
 const TARGET: &str = "ctr-target";
+
+/// The checkpoints of something that this device never accepted.
+pub(super) const NOWHERE: [String; 0] = [];
 
 /// Alice has `DOCUMENT` in `FOLDER` and wants it in `TARGET` too.
 struct Link {
@@ -49,6 +52,8 @@ struct Link {
     /// Whether the server refuses the first change it is sent.
     refuses_first: bool,
     sent: Vec<Value>,
+    /// How often it asked for the document or the folder.
+    reads: usize,
 }
 
 impl Link {
@@ -69,6 +74,7 @@ impl Link {
             served,
             refuses_first: false,
             sent: Vec::new(),
+            reads: 0,
         }
     }
 
@@ -112,6 +118,8 @@ impl Link {
             )
             .map(|outcome| outcome.mutated)
         };
+        let is_read = |req: &&RecordedRequest| req.url.ends_with("/writer-projections/query");
+        self.reads = http.requests.iter().filter(is_read).count();
         let links = http
             .requests
             .iter()
@@ -172,7 +180,7 @@ fn a_document_is_not_linked_into_a_folder_served_in_another_organization() {
     assert_eq!(case.sent.len(), 0);
     assert!(is_organization_refusal(&result), "{result:?}");
     // Nothing of the refused folder is kept, neither a checkpoint nor its role.
-    assert!(case.world.checkpoints("container", TARGET).is_empty());
+    assert_eq!(case.world.checkpoints("container", TARGET), NOWHERE);
     assert_eq!(get_container(&mut case.world.db, TARGET).unwrap(), known);
 }
 
@@ -248,7 +256,8 @@ fn a_link_without_write_access_is_parked_and_sends_nothing() {
         let intent = placement();
         upsert_local_intent(&mut case.world.db, &intent).unwrap();
         assert!(!case.run(Some(&intent)).unwrap());
-        assert_eq!(case.sent.len(), 0);
+        // One of each: nothing was cached that could be out of date.
+        assert_eq!((case.sent.len(), case.reads), (0, 2));
         let lane = LocalIntentLane::DocumentPlacement;
         let parked = get_local_intent(&mut case.world.db, lane, DOCUMENT).unwrap();
         let parked = parked.expect("the move is still there");

@@ -99,7 +99,9 @@ pub fn list_document_organizations<S: StoragePort + ?Sized>(
            SELECT watermark_id AS organization_id FROM "container_sync_watermarks"
            WHERE lane_kind = 'container_organization' AND lane_id IN (
              SELECT local_id FROM "documents"
-             WHERE app_kind = 'container-metadata' AND document_id = ?1)"#,
+             WHERE app_kind = 'container-metadata' AND document_id = ?1
+             UNION ALL
+             SELECT container_id FROM "document_projection" WHERE document_id = ?1)"#,
         vec![SqlValue::Text(document_id.to_owned())],
     )?;
     res.rows
@@ -122,7 +124,8 @@ pub fn return_container_to_signed_place<S: StoragePort + ?Sized>(
         let _ = exec_sql(
             tx,
             r#"UPDATE "containers" SET
-                 organization_id = ?2, parent_id = ?3, metadata_document_id = ?4, system_slot = ?5
+                 organization_id = ?2, parent_id = ?3, metadata_document_id = ?4, system_slot = ?5,
+                 server_updated_at = NULL
                WHERE id = ?1"#,
             vec![
                 SqlValue::Text(container_id.to_owned()),

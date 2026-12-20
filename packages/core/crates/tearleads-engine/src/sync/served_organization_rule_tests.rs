@@ -184,14 +184,15 @@ fn remove(db: &mut NativeSqliteConnection, deleted: bool) -> usize {
 }
 
 pub(super) fn forget_removed_folders(db: &mut NativeSqliteConnection) {
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"DELETE FROM "container_sync_watermarks"
-                    WHERE lane_kind = 'container_organization'"#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
+    let notes = r#"DELETE FROM "container_sync_watermarks"
+                   WHERE lane_kind = 'container_organization'"#;
+    run(db, notes);
+}
+
+fn run(db: &mut NativeSqliteConnection, sql: &str) {
+    let sql = sql.to_owned();
+    let bindings = Vec::new();
+    let _ = db.exec(&SqlQuery { sql, bindings }).unwrap();
 }
 
 /// The listing names the folders of a document, so a server can put any document
@@ -228,7 +229,8 @@ fn a_document_seen_for_the_first_time_is_in_the_organization_of_its_folder() {
 /// not verified yet.
 #[test]
 fn a_document_stays_where_it_is_when_the_server_removes_its_folder() {
-    for metadata in [false, true] {
+    // An older version of the app stored a note without its organization.
+    for (metadata, own) in [(false, true), (false, false), (true, false)] {
         let (mut db, _dir) = device();
         let mut folder = folder_row(&mut db);
         if metadata {
@@ -240,6 +242,12 @@ fn a_document_stays_where_it_is_when_the_server_removes_its_folder() {
         } else {
             note_of(&mut db, HOME);
             replace_document_container_links(&mut db, DOCUMENT, &[FOLDER], AFTER).unwrap();
+        }
+        if !own {
+            run(
+                &mut db,
+                r#"UPDATE "document_projection" SET organization_id = NULL"#,
+            );
         }
         assert_eq!(remove(&mut db, false), 1);
         assert!(refused(&mut db, &document_in(FOREIGN)));
@@ -363,6 +371,7 @@ fn a_true_folder_stays_true_when_it_goes_on() {
     assert_eq!(row.parent_id.as_deref(), Some("ctr-parent"));
     assert_eq!(row.metadata_document_id.as_deref(), Some("meta-signed"));
     assert_eq!(row.system_slot.as_deref(), Some("notes"));
+    assert_eq!(row.server_updated_at, None);
 
     pin_next_epoch(&mut db, "container", FOLDER);
     assert!(refused(&mut db, &folder_in(FOREIGN)));

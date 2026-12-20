@@ -25,6 +25,7 @@ use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
+use super::containers_types::iso_timestamp_is_strictly_newer;
 use super::document_stale_heal_support::req_field;
 
 /// The operation of an incident about a false organization that this device once
@@ -240,7 +241,7 @@ fn organization_of_folder<S: StoragePort + ?Sized>(
     let Some(first) = first.filter(|_| pinned != listed) else {
         return Ok((listed.clone(), listed));
     };
-    if row.listed_at > first.updated_at {
+    if iso_timestamp_is_strictly_newer(&row.listed_at, &first.updated_at) {
         return Ok((pinned, listed));
     }
     if get_container_tombstone(storage, id)?.is_some() {

@@ -373,6 +373,11 @@ where
     let mut attempt = 0_usize;
     loop {
         attempt += 1;
+        let from_cache = attempt == 1
+            && (exec.verified_doc_projections.contains_key(document_id)
+                || exec
+                    .verified_container_projections
+                    .contains_key(target_container_id));
         let doc_proj = load_current_document(
             exec,
             storage,
@@ -408,8 +413,8 @@ where
             now_iso,
         )?;
         match assert_link_set_author_access(exec, op, &doc_proj, &target_proj, &parsed) {
-            // Access may have been given since the first attempt's copies.
-            Err(SyncError::ContainerAuthorAccess(_)) if attempt == 1 => {
+            // Access may have been given since the copies were made.
+            Err(SyncError::ContainerAuthorAccess(_)) if from_cache => {
                 exec.remove_verified_doc_projection(document_id);
                 exec.remove_verified_container_projection(target_container_id);
                 continue;
