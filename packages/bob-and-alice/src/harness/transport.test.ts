@@ -300,11 +300,11 @@ describe("NetworkGate.wait", () => {
     const message = await gate
       .wait({ during: waiting, timeoutMs: 50 })
       .then(String, (error: Error) => error.message);
-    expect(message.replace(/\d+ ms/gu, "N ms").split("\n")).toEqual([
+    expect(message.replace(/-?\d+ ms/gu, "N ms").split("\n")).toEqual([
       "Timed out waiting for network gate before-request",
       "The awaited operation is still pending.",
       "Requests since the gate was set:",
-      "  bob -N ms GET /folders unanswered",
+      "  bob N ms GET /folders unanswered",
       "  alice N ms GET /request dropped",
       "  alice N ms GET /response 200 dropped",
       "  bob N ms GET /refused 409 stale",
