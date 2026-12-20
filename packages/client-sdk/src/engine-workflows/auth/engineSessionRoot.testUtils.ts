@@ -21,6 +21,7 @@ export function createRootEngine() {
     Extract<Command, { method: "recordSecurityIncident" }>["input"]
   > = [];
   const listeners = new Set<() => void>();
+  const restartListeners = new Set<() => void>();
   let localRoot: string | null = null;
   let whileAnswering: (() => void) | null = null;
   const client = {
@@ -42,6 +43,10 @@ export function createRootEngine() {
       interrupt?.();
       return { kind: "organizationRoot", root };
     },
+    onEngineRestart(listener: () => void) {
+      restartListeners.add(listener);
+      return () => restartListeners.delete(listener);
+    },
     subscribe(_slice: string, listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -55,6 +60,11 @@ export function createRootEngine() {
     foldersChanged() {
       for (const listener of listeners) listener();
     },
+    /** Another engine serves the same client now, with the same database. */
+    replaced() {
+      for (const listener of restartListeners) listener();
+    },
+    restartListeners,
     setLocalRoot(id: string | null) {
       localRoot = id;
     },

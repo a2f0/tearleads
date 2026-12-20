@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { EngineClient } from "../../engine";
+import { EngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type { Tearleads } from "../../Tearleads";
 import { fileDocumentWhenFolderIsKnown } from "../documents/engineUnfiledDocuments";
 import { applyAuthenticatedEngineSession } from "./engineAuthSessionHelpers";
@@ -368,6 +369,32 @@ describe("bindEngineSessionRoot", () => {
     expect(tries).toEqual(["note", "note"]);
   });
 
+  test("a question that an engine left unanswered goes to the next one", async () => {
+    const engine = createRootEngine();
+    engine.verified.set("org-1", OWN_ROOT);
+    const loseEngine = () => {
+      throw new EngineLostError("The engine stopped.");
+    };
+    engine.whileAnswering(loseEngine);
+    const tab = signedInTab();
+    follow(engine, tab);
+    await settle();
+    expect(tab.session.documentContainerId).toBeNull();
+    expect(tab.session.needsLocalRoot).toBe(false);
+    engine.replaced();
+    await settle();
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+
+    // Nor does the page forget a root, or take another, over a restart.
+    engine.whileAnswering(loseEngine);
+    engine.replaced();
+    await settle();
+    applyAuthenticatedEngineSession(tab, signInAnswer(SHARED_FOLDER));
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+    await settle();
+    expect(tab.session.documentContainerId).toBe(OWN_ROOT);
+  });
+
   test("a new engine answers for the same session", async () => {
     const first = createRootEngine();
     first.verified.set("org-1", OWN_ROOT);
@@ -376,6 +403,7 @@ describe("bindEngineSessionRoot", () => {
     await settle();
     stop();
     expect(first.listeners.size).toBe(0);
+    expect(first.restartListeners.size).toBe(0);
     first.foldersChanged();
 
     const second = createRootEngine();
