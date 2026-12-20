@@ -135,13 +135,8 @@ fn parent_and_document_lanes_enforce_resumption_and_tombstone_fences() {
     assert!(get_container(&mut db, "ctr-deleted").unwrap().is_none());
     assert!(get_container(&mut db, "ctr-revoked").unwrap().is_none());
     // Unsigned listing tombstones quarantine as AccessRevoked (never permanent Deleted!).
-    assert_eq!(
-        get_container_tombstone(&mut db, "ctr-gone")
-            .unwrap()
-            .unwrap()
-            .reason,
-        TombstoneReason::AccessRevoked
-    );
+    let gone = get_container_tombstone(&mut db, "ctr-gone").unwrap();
+    assert_eq!(gone.unwrap().reason, TombstoneReason::AccessRevoked);
 
     // DiscoveryLaneResumption.tla: owed document-lane revalidation recorded atomically
     // with parent watermark advance!

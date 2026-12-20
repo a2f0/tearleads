@@ -339,7 +339,7 @@ fn file_references_table_in_sql(source: &str, table: &str) -> bool {
 }
 
 #[test]
-fn all_77_canonical_sqlite_tables_have_rust_repository_coverage() {
+fn all_canonical_sqlite_tables_have_rust_repository_coverage() {
     let covered: BTreeSet<&str> = EXPECTED_COVERED_TABLES.iter().copied().collect();
     let canonical: BTreeSet<&str> = all_tables().into_iter().map(|t| t.name).collect();
     assert_eq!(canonical.len(), 78);

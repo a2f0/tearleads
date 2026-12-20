@@ -440,20 +440,10 @@ fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_marks_restor
     let _ =
         crawl_container_parent_lane(&mut db, &mut client, None, "rev-1", "2026-04-01T00:00:01Z")
             .unwrap();
-    assert_eq!(
-        get_container_tombstone(&mut db, "ctr-root")
-            .unwrap()
-            .unwrap()
-            .reason,
-        TombstoneReason::AccessRevoked
-    );
-    assert_eq!(
-        get_container_tombstone(&mut db, "ctr-child")
-            .unwrap()
-            .unwrap()
-            .reason,
-        TombstoneReason::AccessRevoked
-    );
+    for id in ["ctr-root", "ctr-child"] {
+        let fence = get_container_tombstone(&mut db, id).unwrap().unwrap();
+        assert_eq!(fence.reason, TombstoneReason::AccessRevoked, "{id}");
+    }
     assert_eq!(
         list_local_intents_by_lane_status(
             &mut db,
