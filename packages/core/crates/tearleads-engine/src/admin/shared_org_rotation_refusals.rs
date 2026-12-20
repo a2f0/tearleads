@@ -17,6 +17,7 @@ use super::shared_org_rotation::{
     KeyLookState, ROTATION_OPERATION, RotationRun, SharedOrgRotationOutcome, has_outdated_member,
 };
 use super::shared_org_rotation_policies::LoadOrganizationError;
+use crate::sync::recipient_checkpoints::Recipient;
 use crate::sync::step_projection_checkpoints::{
     keying_incident_code, record_keying_security_incident,
 };
@@ -227,20 +228,19 @@ fn named_groups(folder: &Value) -> impl Iterator<Item = &str> {
         .filter_map(|grant| grant.get("subjectId")?.as_str())
 }
 
-/// The member of the refused group that a member-key error names. Folder and
-/// container failures are never attributed to a member's keys.
+/// The member of the refused group that a member-key error names. Folder,
+/// container, and HTTP failures are never attributed to a member's keys.
 fn named_member(look: &UnfinishedKeyLook, state_hash: &str, err: &SyncError) -> Option<String> {
-    if matches!(
-        err,
-        SyncError::ContainerAuthorAccess(_)
-            | SyncError::ContainerKekTargetUnreachable { .. }
-            | SyncError::ContainerKekRepairInaccessible { .. }
-            | SyncError::MetadataDocumentMissing { .. }
-    ) {
+    if let SyncError::RecipientBehind(Recipient::User(user_id)) = err {
+        return Some(user_id.clone());
+    }
+    if !matches!(err, SyncError::Protocol(_) | SyncError::Keying(_)) {
         return None;
     }
     let text = err.to_string();
-    if text.starts_with("a folder cannot be checked without the group ") {
+    if text.starts_with("a folder cannot be checked without the group ")
+        || (!text.contains("member ") && !text.contains("identity") && !text.contains("recipient"))
+    {
         return None;
     }
     for wrap in look.wraps_of(state_hash).unwrap_or_default() {

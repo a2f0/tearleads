@@ -39,6 +39,9 @@ pub const ROTATION_OPERATION: &str = "principal.group.rotate";
 const REQUESTS_PER_RUN: usize = 24;
 /// What is left for the members after a long history of the organization.
 const REQUESTS_AFTER_HISTORIES: usize = 8;
+/// Hard ceiling below the 64-step remote tape limit so a look yields and
+/// commits verified history before running out of steps.
+const MAX_REQUESTS_PER_RUN: usize = 48;
 
 /// How far a run of [`rotate_stale_shared_org_groups`] got.
 #[derive(Debug)]
@@ -217,7 +220,11 @@ where
     if admit_recipients(storage, client, trust, look, run)? == Progress::OutOfRequests {
         return Ok(None);
     }
-    Ok(Some(groups_to_rotate(look, trust, descriptor)))
+    let groups = groups_to_rotate(look, trust, descriptor);
+    if !groups.is_empty() && client.as_sync_client().requests_sent() >= run.stop_at {
+        return Ok(None);
+    }
+    Ok(Some(groups))
 }
 
 /// Whether another administrator changed the organization since it was read.
@@ -418,7 +425,8 @@ where
         organization_id,
         user_id: actor.user_id,
         stop_at: REQUESTS_PER_RUN
-            .max(client.as_sync_client().requests_sent() + REQUESTS_AFTER_HISTORIES),
+            .max(client.as_sync_client().requests_sent() + REQUESTS_AFTER_HISTORIES)
+            .min(MAX_REQUESTS_PER_RUN),
         now_iso,
         now_epoch_ms,
     };
