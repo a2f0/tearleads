@@ -99,7 +99,11 @@ names the [containers](../glossary/access.md#container) linked to the document.
   record **MUST** be read once, because others may have edited the document
   since. For the same reason a client **MUST NOT** send text or attachments of
   a document made on its device to a document whose birth manifest another user
-  signed, and **MUST NOT** change that document's folders for it. Earlier
+  signed, and **MUST NOT** change that document's folders for it. Except for the
+  metadata documents of containers, a client **MUST** keep every document that
+  another user created under the server's id as its local id, also in a temporary
+  store: a local id from which the server's id follows says that the document was
+  made on the device. Earlier
   clients bound records from listings, so before each push and each queued move
   the client frees such a record from that document, queues its whole text and
   its attachments again, as a part may already have gone to that document,
