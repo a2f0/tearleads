@@ -4,15 +4,19 @@
 use std::collections::BTreeSet;
 
 use serde_json::json;
+use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin, list_user_device_chain_heads,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::principal_policy::{
+    get_current_principal_policy_bundle, save_current_principal_policy_bundle,
+};
 use tearleads_core::canonical::StringMap;
 
-use crate::admin::shared_org_rotation::ROTATION_OPERATION;
+use crate::admin::shared_org_rotation::{KeyLookState, ROTATION_OPERATION};
 use crate::admin::shared_org_rotation_refusals::encode_key_refusals;
-use crate::admin_roster_vouching_fixtures::RosterUser;
+use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORG_ID, RosterUser};
 use crate::admin_shared_org_rotation_fixtures::{
     ADMIN_GRP, ALICE, CAROL, CommitFate, DAVE, MEMBER_GRP, Member, ORIGIN, SharedOrg,
 };
@@ -239,4 +243,50 @@ fn a_newer_known_key_drops_the_kept_chain_after_a_refusal() {
     let (_rotated, refusals) = org.rotate_what_is_possible(&mut rng);
     assert_eq!(refusals.len(), 1);
     assert!(org.http.chain_reads(CAROL) > reads_before);
+}
+
+/// A stored group policy that contradicts the organization's signed directory
+/// (`RepoError::FalseGroupPolicy`) must refuse the look and record its
+/// `group.accepted` security incident rather than retrying as a transient error.
+#[test]
+fn a_false_group_policy_is_refused_with_its_incident() {
+    let mut rng = TestRng(130);
+    let mut org = org(&mut rng);
+    let mut other_rng = TestRng(230);
+    let mut other = SharedOrg::create(&mut other_rng, &[]);
+    other.renew_founders_key(&mut other_rng);
+    let _ = other.rotate_all(&mut other_rng);
+
+    // Seed Bob's database with `other`'s version-2 Admins policy and checkpoint
+    // so `org`'s version-1 directory triggers `outdated_directory` -> `FalseGroupPolicy`.
+    let held = get_current_principal_policy_bundle(&mut other.bob_device.db, "group", ADMIN_GRP)
+        .unwrap()
+        .unwrap();
+    let _ = advance_principal_policy_checkpoint(
+        &mut org.bob_device.db,
+        "group",
+        ADMIN_GRP,
+        ORG_ID,
+        2,
+        &held.state_hash,
+        NOW_ISO,
+    )
+    .unwrap();
+    assert!(
+        save_current_principal_policy_bundle(&mut org.bob_device.db, &held, 2, None, None, &[])
+            .unwrap()
+    );
+
+    let outcome = org.rotate(&mut rng).unwrap();
+    let KeyLookState::Refused(refusals) = outcome.state else {
+        panic!("expected refusal, got {:?}", outcome.state);
+    };
+    assert_eq!(refusals.len(), 1);
+    assert!(outcome.refused_now);
+    assert_eq!(org.http.rotated, [""; 0]);
+    let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
+    assert_eq!(incidents.len(), 1, "{incidents:?}");
+    assert_eq!(incidents[0].operation, "group.accepted");
+    assert_eq!(incidents[0].code, "unauthorized");
+    assert_eq!(incidents[0].object_id.as_deref(), Some(ADMIN_GRP));
 }

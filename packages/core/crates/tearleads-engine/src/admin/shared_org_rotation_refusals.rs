@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_client::repos::org_read_model::load_org_groups;
 
@@ -53,6 +54,9 @@ pub(super) fn is_temporary(err: &SyncError) -> bool {
     if matches!(err, SyncError::PaymentRequired { .. }) {
         return true;
     }
+    if matches!(err, SyncError::Repo(RepoError::FalseGroupPolicy { .. })) {
+        return false;
+    }
     err.is_transient_failure()
         || err.is_unreadable_answer()
         || matches!(
@@ -86,7 +90,7 @@ pub(super) fn refuse_org_outcome<S: StoragePort + ?Sized>(
         Some(api_origin),
         ROTATION_OPERATION,
         "principal",
-        Some(organization_id),
+        err.admin_group_id.as_deref().or(Some(organization_id)),
         Some(organization_id),
         &err.error,
         now_iso,
@@ -163,7 +167,7 @@ pub(super) fn refuse_group<S: StoragePort + ?Sized>(
         &err,
         run.now_iso,
     );
-    let user_id = named_member(look, &err);
+    let user_id = named_member(look, state_hash, &err);
     let refusal = KeyRefusal {
         group_id: group_id.to_owned(),
         user_id,
@@ -223,14 +227,25 @@ fn named_groups(folder: &Value) -> impl Iterator<Item = &str> {
         .filter_map(|grant| grant.get("subjectId")?.as_str())
 }
 
-/// The member that an error names. It does so in its text only.
-fn named_member(look: &UnfinishedKeyLook, err: &SyncError) -> Option<String> {
+/// The member of the refused group that a member-key error names. Folder and
+/// container failures are never attributed to a member's keys.
+fn named_member(look: &UnfinishedKeyLook, state_hash: &str, err: &SyncError) -> Option<String> {
+    if matches!(
+        err,
+        SyncError::ContainerAuthorAccess(_)
+            | SyncError::ContainerKekTargetUnreachable { .. }
+            | SyncError::ContainerKekRepairInaccessible { .. }
+            | SyncError::MetadataDocumentMissing { .. }
+    ) {
+        return None;
+    }
     let text = err.to_string();
-    for (_, wraps) in &look.groups {
-        for wrap in wraps.iter() {
-            if text.contains(&wrap.user_id) {
-                return Some(wrap.user_id.clone());
-            }
+    if text.starts_with("a folder cannot be checked without the group ") {
+        return None;
+    }
+    for wrap in look.wraps_of(state_hash).unwrap_or_default() {
+        if text.contains(&wrap.user_id) {
+            return Some(wrap.user_id.clone());
         }
     }
     None
