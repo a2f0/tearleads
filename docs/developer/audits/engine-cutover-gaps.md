@@ -60,7 +60,7 @@ afterwards. **Read** means it comes from the code alone.
 | 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Read | Team B, after B17 |
 | 18 | [Checking a folder that comes back](engine-uncalled-functions.md#a-folder-comes-back-without-proof) | Read | Team B, after B17 |
 | 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | none, listed only |
-| 20 | Restoring a store subscription | Read | B19 |
+| 20 | Restoring a store subscription | Read | Fixed by B19 |
 
 Three more are covered by work already under way, and are not described below:
 

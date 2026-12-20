@@ -64,6 +64,21 @@ describe("Typed Protobuf RemoteOrgWorkflow store-restore mappers", () => {
       userId: USER_ID,
     });
     expect(ordinaryProvision.request.nativeSubscriptionRestore).toBe(false);
+
+    type ProvisionInput = Extract<
+      EngineRemoteOrgWorkflowInput,
+      { readonly operation: "provisionOrganization" }
+    >;
+    type CombinedProvision = {
+      readonly nativeSubscriptionRestore: true;
+      readonly operation: "provisionOrganization";
+      readonly replacesOrganizationId: string;
+      readonly userId: string;
+    };
+    const combinedProvisionRejected: CombinedProvision extends ProvisionInput
+      ? false
+      : true = true;
+    expect(combinedProvisionRejected).toBe(true);
   });
 
   test("store-restore completion completes locally with zero HTTP steps", () => {
@@ -81,6 +96,16 @@ describe("Typed Protobuf RemoteOrgWorkflow store-restore mappers", () => {
             userId: USER_ID,
           },
           { kind: "local", ok: true },
+        ],
+        [
+          {
+            finalizeReplacement: true,
+            nativeSubscriptionRestore: true,
+            operation: "createOrganization",
+            organizationId: ORG_ID,
+            userId: "66666666-6666-4666-8666-666666666666",
+          },
+          { errorIncludes: "session user", kind: "local", ok: false },
         ],
       ];
       assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>

@@ -276,7 +276,7 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
             user_id,
             organization_id,
-        } => exec_complete_native_restore(storage, user_id, organization_id),
+        } => exec_complete_native_restore(storage, client, user_id, organization_id),
         OrgWorkflowSpec::ProvisionOrganization { .. } => {
             exec_provision_org(storage, client, rng, executor, spec, now_iso)
         }
@@ -408,9 +408,20 @@ fn exec_org_creation<H: EngineHostCallbacks>(
 #[inline(never)]
 fn exec_complete_native_restore<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
+    client: &AdminHttpClient<'_, StepHttpPort, FixedClock>,
     user_id: &str,
     organization_id: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
+    if client
+        .as_sync_client()
+        .session()
+        .map(|s| s.user_id.as_str())
+        != Some(user_id)
+    {
+        return Err(SyncError::Protocol(
+            "authenticated session user does not match nativeSubscriptionRestore userId".to_owned(),
+        ));
+    }
     let removed = remove_native_restore_provisioning_attempt(storage, user_id, organization_id)?;
     Ok((
         json!({

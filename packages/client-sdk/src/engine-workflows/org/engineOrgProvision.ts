@@ -46,6 +46,19 @@ export function prepareStoreRestoreOrganization(
   return provisionOrganization(client, tearleads, apiBaseUrl, options, true);
 }
 
+function isSameAuthenticatedSession(
+  tearleads: Tearleads,
+  sameSignIn: () => boolean,
+  userId: string,
+  identitySnapshot: Tearleads["identity"]["snapshot"],
+): boolean {
+  return (
+    sameSignIn() &&
+    tearleads.session.userId === userId &&
+    tearleads.identity.snapshot === identitySnapshot
+  );
+}
+
 /**
  * Forgets the attempt, so that a later restore starts a new one. Call it only
  * after the server confirmed the claim. Earlier, a failed claim would leave the
@@ -63,9 +76,7 @@ export async function completeStoreRestoreOrganization(
   const sameSignIn = tearleads.session.captureSignIn();
   await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
   if (
-    !sameSignIn() ||
-    tearleads.session.userId !== userId ||
-    tearleads.identity.snapshot !== identitySnapshot
+    !isSameAuthenticatedSession(tearleads, sameSignIn, userId, identitySnapshot)
   ) {
     return false;
   }
@@ -77,9 +88,7 @@ export async function completeStoreRestoreOrganization(
     userId,
   });
   if (
-    !sameSignIn() ||
-    tearleads.session.userId !== userId ||
-    tearleads.identity.snapshot !== identitySnapshot
+    !isSameAuthenticatedSession(tearleads, sameSignIn, userId, identitySnapshot)
   ) {
     return false;
   }
@@ -101,15 +110,16 @@ async function provisionOrganization(
   if (!userId) return null;
   const sameSignIn = tearleads.session.captureSignIn();
   await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
+  if (
+    !isSameAuthenticatedSession(tearleads, sameSignIn, userId, identitySnapshot)
+  ) {
+    return null;
+  }
   const trimmedName = options.organizationProfileName?.trim();
   const trimmedNickname = options.rosterProfileNickname?.trim();
-  const data = await runEngineRemoteOrgWorkflow(client, {
-    operation: "provisionOrganization",
-    ...(nativeSubscriptionRestore ? { nativeSubscriptionRestore } : {}),
+  const sharedFields = {
+    operation: "provisionOrganization" as const,
     ...(trimmedName ? { organizationProfileName: trimmedName } : {}),
-    ...(options.replacesOrganizationId
-      ? { replacesOrganizationId: options.replacesOrganizationId }
-      : {}),
     ...(trimmedNickname ? { rosterProfileNickname: trimmedNickname } : {}),
     systemContainers: (
       options.systemContainers ?? DEFAULT_PROVISIONED_SYSTEM_CONTAINERS
@@ -119,11 +129,20 @@ async function provisionOrganization(
       slotNamespace: spec.slotNamespace,
     })),
     userId,
-  });
+  };
+  const data = await runEngineRemoteOrgWorkflow(
+    client,
+    nativeSubscriptionRestore
+      ? { ...sharedFields, nativeSubscriptionRestore: true as const }
+      : {
+          ...sharedFields,
+          ...(options.replacesOrganizationId
+            ? { replacesOrganizationId: options.replacesOrganizationId }
+            : {}),
+        },
+  );
   if (
-    !sameSignIn() ||
-    tearleads.session.userId !== userId ||
-    tearleads.identity.snapshot !== identitySnapshot
+    !isSameAuthenticatedSession(tearleads, sameSignIn, userId, identitySnapshot)
   ) {
     return null;
   }

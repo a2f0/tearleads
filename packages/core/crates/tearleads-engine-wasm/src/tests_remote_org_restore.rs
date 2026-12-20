@@ -4,10 +4,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::org_ops::get_org_provisioning_attempt;
+use tearleads_client::repos::org_ops::{
+    OrganizationProvisioningAttempt, get_org_provisioning_attempt,
+    load_or_save_org_provisioning_attempt,
+};
 use tearleads_proto::engine::v1::{RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest};
 
 use crate::commands_remote_org_local::OrgWorkflowSpec;
+use crate::commands_remote_org_parse::parse_extended_org_workflow_spec;
 use crate::host_bridge::HostStoragePort;
 use crate::proto_remote_org::decode_remote_org_workflow_request;
 use crate::session_state::WasmEngineState;
@@ -244,4 +248,103 @@ fn remote_org_native_restore_keeps_attempt_until_explicit_completion() {
     let next_org_id = body_3["organizationId"].as_str().unwrap();
     assert_ne!(next_org_id, first_org_id);
     assert_eq!(res_3["data"]["organizationId"], next_org_id);
+}
+
+#[test]
+fn complete_native_restore_rejects_mismatched_session_user() {
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let keys = RootKeys::new();
+    let (host, mut state) = enroll_root(&mut server, &keys);
+
+    let other_user_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let other_org_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let other_attempt_key = format!("native-subscription-restore:{other_user_id}");
+    load_or_save_org_provisioning_attempt(
+        &mut HostStoragePort::new(&host),
+        &OrganizationProvisioningAttempt {
+            replaced_organization_id: other_attempt_key.clone(),
+            user_id: other_user_id.to_owned(),
+            organization_id: other_org_id.to_owned(),
+            root_container_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc".to_owned(),
+            identity_bundle_format: 1,
+            serialized_artifacts: "{}".to_owned(),
+            creation_intent: None,
+            created_at: "2026-12-20T00:00:00Z".to_owned(),
+        },
+    )
+    .unwrap();
+
+    let result = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "createOrganization",
+            "finalizeReplacement": true,
+            "nativeSubscriptionRestore": true,
+            "userId": other_user_id,
+            "organizationId": other_org_id,
+        }),
+    );
+    assert_eq!(result["effects"], json!([]));
+    assert_eq!(result["lastWorkflowResult"]["ok"], false);
+    assert!(
+        result["lastWorkflowResult"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("session user"),
+        "expected session-user mismatch error, got: {}",
+        result["lastWorkflowResult"]
+    );
+    assert!(
+        get_org_provisioning_attempt(&mut HostStoragePort::new(&host), &other_attempt_key)
+            .unwrap()
+            .is_some(),
+        "mismatched session user must not remove another user's attempt"
+    );
+}
+
+#[test]
+fn non_finalize_create_org_rejects_restore_with_replaces_org_id() {
+    let mut bad_proto = RemoteOrgWorkflowRequest::default();
+    bad_proto.set_operation(RemoteOrgWorkflowOperation::CreateOrganization);
+    bad_proto.finalize_replacement = false;
+    bad_proto.native_subscription_restore = true;
+    bad_proto.user_id = Some(TEST_USER_ID.to_owned());
+    bad_proto.organization_id = Some("org-restored".to_owned());
+    bad_proto.root_container_id = Some("root-restored".to_owned());
+    bad_proto.request_body_json = Some("{}".to_owned());
+    bad_proto.replaces_organization_id = Some("org-purged".to_owned());
+    let proto_err = decode_remote_org_workflow_request(&bad_proto)
+        .err()
+        .expect("non-finalize proto createOrganization must reject combining flags");
+    assert!(
+        proto_err
+            .message
+            .contains("nativeSubscriptionRestore cannot be combined"),
+        "unexpected proto error: {}",
+        proto_err.message
+    );
+
+    let json_err = parse_extended_org_workflow_spec(
+        "createOrganization",
+        &json!({
+            "finalizeReplacement": false,
+            "nativeSubscriptionRestore": true,
+            "userId": TEST_USER_ID,
+            "organizationId": "org-restored",
+            "rootContainerId": "root-restored",
+            "requestBody": {},
+            "replacesOrganizationId": "org-purged",
+        }),
+    )
+    .err()
+    .expect("non-finalize createOrganization must reject combining flags");
+    assert!(
+        json_err
+            .1
+            .contains("nativeSubscriptionRestore cannot be combined"),
+        "unexpected json error: {}",
+        json_err.1
+    );
 }

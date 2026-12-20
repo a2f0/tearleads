@@ -199,6 +199,13 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
         ));
     }
     let replaces_organization_id = opt_str(params, "replacesOrganizationId")?.map(str::to_owned);
+    #[cfg(feature = "billing")]
+    if native_subscription_restore && replaces_organization_id.is_some() {
+        return Err((
+            "invalid_params",
+            "nativeSubscriptionRestore cannot be combined with replacesOrganizationId".to_owned(),
+        ));
+    }
     let replacement_signer_public_key = if params
         .get("replacementSignerPublicKeyBase64")
         .is_some_and(|v| !v.is_null())
@@ -210,13 +217,6 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
     if finalize_replacement {
         #[cfg(feature = "billing")]
         if native_subscription_restore {
-            if replaces_organization_id.is_some() {
-                return Err((
-                    "invalid_params",
-                    "nativeSubscriptionRestore cannot be combined with replacesOrganizationId"
-                        .to_owned(),
-                ));
-            }
             return Ok(OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
                 user_id: req_str(params, "userId")?.to_owned(),
                 organization_id: req_str(params, "organizationId")?.to_owned(),

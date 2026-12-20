@@ -141,3 +141,62 @@ test("completeStoreRestoreOrganization removes the attempt only while signed in"
     ),
   ).toBe(false);
 });
+
+test("provisionOrganization aborts before dispatch if sign-in changes during sync setup", async () => {
+  let active = true;
+  let currentUserId = "user-1";
+  let currentSnapshot = { signingKeyPair: null };
+  spyOn(
+    engineWorkflows,
+    "ensureAuthenticatedEngineSyncSession",
+  ).mockImplementation(async () => {
+    active = false;
+  });
+  const runWorkflow = spyOn(
+    engineWorkflows,
+    "runEngineRemoteOrgWorkflow",
+  ).mockResolvedValue({
+    organizationId: "org-stale",
+    rootContainerId: "root-stale",
+  });
+  const tearleads = {
+    get identity() {
+      return { snapshot: currentSnapshot };
+    },
+    session: {
+      captureSignIn: () => () => active,
+      get userId() {
+        return currentUserId;
+      },
+    },
+  } as unknown as Tearleads;
+  const client = createMockEngineClient().client;
+
+  expect(
+    await engineWorkflows.prepareStoreRestoreOrganization(
+      client,
+      tearleads,
+      "https://api.example/v1",
+      "Restored Subscription",
+    ),
+  ).toBeNull();
+  expect(runWorkflow).not.toHaveBeenCalled();
+
+  active = true;
+  spyOn(
+    engineWorkflows,
+    "ensureAuthenticatedEngineSyncSession",
+  ).mockImplementation(async () => {
+    currentUserId = "user-2";
+    currentSnapshot = { signingKeyPair: null };
+  });
+  expect(
+    await engineWorkflows.createOrganizationViaEngine(
+      client,
+      tearleads,
+      "https://api.example/v1",
+      { organizationProfileName: "Plain" },
+    ),
+  ).toBeNull();
+  expect(runWorkflow).not.toHaveBeenCalled();
+});
