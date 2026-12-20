@@ -115,6 +115,7 @@ fn roster_vouching_two_hop_departed_and_device_signed_commits_observed_pins() {
             },
             removed_user_id: CAROL,
             remaining_member_targets: &[alice.target(), dave.target()],
+            admin_group_id: ADMIN_GRP,
         },
     )
     .unwrap();
