@@ -21,6 +21,7 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::DocumentPullFrontier;
 use super::executor_doc_adopt_move::is_superseded_doc_row;
+use super::executor_workflows::DocumentSyncPassOutcome;
 use super::false_deletions::doubtful_deletion;
 use super::peer_rebase::PeerRefusalKind;
 use super::step_doc_pull::DrainPullPagesStep;
@@ -117,7 +118,7 @@ pub struct DocumentSyncStepMachine {
     extra_prefetch_meta_containers: Vec<(String, String)>,
     pub(super) extra_pull_targets: Vec<(String, String, String)>,
     pub(super) pull_only: bool,
-    terminally_purged: bool,
+    pass_outcome: DocumentSyncPassOutcome,
     pub(super) pass_count: u32,
     pub(super) pulled_multiple_pages: bool,
     pub(super) budget: PushLoopBudget,
@@ -153,7 +154,7 @@ impl DocumentSyncStepMachine {
             extra_prefetch_meta_containers: Vec::new(),
             extra_pull_targets: Vec::new(),
             pull_only: false,
-            terminally_purged: false,
+            pass_outcome: DocumentSyncPassOutcome::Synced,
             pass_count: 0,
             pulled_multiple_pages: false,
             budget: PushLoopBudget::default(),
@@ -207,11 +208,10 @@ impl DocumentSyncStepMachine {
         self
     }
 
-    /// Returns `true` when this pass recovered and committed a verified
-    /// terminal document purge instead of syncing live content.
+    /// Returns the closed outcome of this completed sync pass.
     #[must_use]
-    pub const fn was_terminally_purged(&self) -> bool {
-        self.terminally_purged
+    pub const fn pass_outcome(&self) -> DocumentSyncPassOutcome {
+        self.pass_outcome
     }
 
     /// Advances the machine until the next HTTP boundary or completion.
@@ -301,8 +301,8 @@ impl DocumentSyncStepMachine {
                             self.phase = DocSyncPhase::RecoverPurge(sub);
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
-                        SyncStepProgress::Done(()) => {
-                            self.terminally_purged = true;
+                        SyncStepProgress::Done(outcome) => {
+                            self.pass_outcome = outcome;
                             return Ok(SyncStepProgress::Done(()));
                         }
                     }

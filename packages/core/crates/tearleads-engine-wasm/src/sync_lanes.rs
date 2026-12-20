@@ -194,24 +194,28 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
         let mut storage = HostStoragePort::new(host);
-        if self
-            .engine
-            .is_document_keys_org_blocked(&mut storage, local_id, document_id)
-            .map_err(crate::cmd_errors::sync_err)?
-        {
-            self.engine
-                .park_lane(admitted.key.clone(), admitted.kind.clone());
-            self.engine.settle_lane(&admitted.key, admitted.token);
-            return Ok(LaneStartOutcome::Settled);
-        }
-        if get_document_purge_checkpoint(&mut storage, document_id)
+        let org_blocked = if get_document_purge_checkpoint(&mut storage, document_id)
             .map_err(crate::cmd_errors::repo_err)?
             .is_some()
-            && (is_attachment
-                || doubtful_deletion(&mut storage, document_id)
-                    .map_err(crate::cmd_errors::sync_err)?
-                    .is_none())
         {
+            let known_org = if is_attachment {
+                None
+            } else {
+                doubtful_deletion(&mut storage, document_id).map_err(crate::cmd_errors::sync_err)?
+            };
+            let Some(known_org) = known_org else {
+                self.engine.settle_lane(&admitted.key, admitted.token);
+                return Ok(LaneStartOutcome::Settled);
+            };
+            self.engine.is_organization_sync_blocked(&known_org)
+        } else {
+            self.engine
+                .is_document_keys_org_blocked(&mut storage, local_id, document_id)
+                .map_err(crate::cmd_errors::sync_err)?
+        };
+        if org_blocked {
+            self.engine
+                .park_lane(admitted.key.clone(), admitted.kind.clone());
             self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }

@@ -4,6 +4,7 @@
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::watermarks::{
@@ -28,6 +29,7 @@ use super::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use super::coordinator_types::{
     SyncEngineDeps, SyncEngineLifecycle, SyncLaneExecutor, load_interest_nodes,
 };
+use super::false_deletions::doubtful_deletion;
 use super::principal_sync::{
     PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
 };
@@ -193,7 +195,14 @@ impl SyncEngine {
                 local_id,
                 document_id,
             } => {
-                if self.is_document_keys_org_blocked(deps.storage, local_id, document_id)? {
+                let blocked = if get_document_purge_checkpoint(deps.storage, document_id)?.is_some()
+                    && let Some(known_org) = doubtful_deletion(deps.storage, document_id)?
+                {
+                    self.is_organization_sync_blocked(&known_org)
+                } else {
+                    self.is_document_keys_org_blocked(deps.storage, local_id, document_id)?
+                };
+                if blocked {
                     return Ok(false);
                 }
                 let app_kind = self.config().app_kind.clone();

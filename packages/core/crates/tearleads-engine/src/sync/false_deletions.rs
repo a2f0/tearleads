@@ -54,6 +54,17 @@ fn is_worth_another_try(err: &SyncError) -> bool {
         }
 }
 
+/// Result of checking a contradicted deletion record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeletionCheckOutcome {
+    /// No verified founder answer arrived (missing own pin, refusal, or unverifiable policy).
+    Unsettled,
+    /// Verified founder was somebody else; the deletion record stays and was marked settled.
+    Kept,
+    /// Verified founder was the user; the false deletion record was taken back.
+    Reversed,
+}
+
 /// Asks one organization who founded it, for all documents that are in doubt there.
 pub(super) struct CheckDeletionsStep {
     organization_id: String,
@@ -75,18 +86,18 @@ impl CheckDeletionsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut BTreeSet<String>,
-    ) -> Result<SyncStepProgress<()>, SyncError> {
+    ) -> Result<SyncStepProgress<DeletionCheckOutcome>, SyncError> {
         let own_id = deps.exec.author().signer_user_id.clone();
         let Some(mut policy) = self.policy.take() else {
             let pin = get_trusted_user_identity_pin(deps.storage, deps.env.api_origin, &own_id)?;
             if pin.is_none_or(|pin| pin.provenance != IdentityPinProvenance::SelfPin) {
-                return Ok(SyncStepProgress::Done(()));
+                return Ok(SyncStepProgress::Done(DeletionCheckOutcome::Unsettled));
             }
             let policy = GroupPolicyWarmupStep::for_founder_of(deps, self.organization_id.clone());
             self.policy = Some(policy);
             return self.step(deps, None, warmed_users);
         };
-        match policy.advance(deps, incoming, warmed_users) {
+        let outcome = match policy.advance(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(request)) => {
                 self.policy = Some(policy);
                 return Ok(SyncStepProgress::NeedHttp(request));
@@ -96,13 +107,24 @@ impl CheckDeletionsStep {
                 if let Some(Founder::Known(founder)) =
                     read.founders.asked.get(&self.organization_id)
                 {
-                    self.settle(deps, *founder == own_id)?;
+                    let is_own = *founder == own_id;
+                    self.settle(deps, is_own)?;
+                    if is_own {
+                        DeletionCheckOutcome::Reversed
+                    } else {
+                        DeletionCheckOutcome::Kept
+                    }
+                } else {
+                    DeletionCheckOutcome::Unsettled
                 }
             }
             Err(err) if is_worth_another_try(&err) => return Err(err),
-            Err(err) => policy.record_refusal(deps, &err),
-        }
-        Ok(SyncStepProgress::Done(()))
+            Err(err) => {
+                policy.record_refusal(deps, &err);
+                DeletionCheckOutcome::Unsettled
+            }
+        };
+        Ok(SyncStepProgress::Done(outcome))
     }
 
     fn settle<P: StepPorts>(

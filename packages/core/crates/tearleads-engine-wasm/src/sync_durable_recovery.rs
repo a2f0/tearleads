@@ -2,8 +2,6 @@
 //! queued edits, pending attachments, unhydrated metadata/documents, and
 //! uncrawled containers resume cleanly across page reloads and restarts.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::container_reconcile::{
     forget_unheld_container_metadata_revalidations, list_container_metadata_revalidations,
@@ -15,7 +13,6 @@ use tearleads_client::repos::document_discovery::{
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, find_document_by_server_id, get_document, list_document_container_links,
 };
-use tearleads_client::repos::false_deletions::list_contradicted_deletions;
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, list_owed_document_lane_containers,
@@ -67,17 +64,6 @@ impl WasmSyncRuntime {
         self.enqueue_owed_document_reads(storage, &app_kind);
         self.enqueue_unhydrated_attachments(storage, &app_kind);
         self.enqueue_uncrawled_containers(storage);
-    }
-
-    /// Asks for one document per organization: its check settles all the others there.
-    fn enqueue_doubtful_deletions<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
-        let mut asked = BTreeSet::new();
-        for it in list_contradicted_deletions(storage).unwrap_or_default() {
-            if asked.insert(it.known_organization_id) {
-                self.engine
-                    .request_document_sync(it.document_id.clone(), it.document_id);
-            }
-        }
     }
 
     /// Requests a passive document sync (e.g. opening a document in Explorer)

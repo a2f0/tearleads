@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::{
@@ -62,7 +62,9 @@ struct Device {
     served: DocProjectionFixture,
     /// The note's text as an update of its own, if the server still has the note.
     update: Option<Value>,
+    advertised_update_count: i64,
     policy: (u16, Value),
+    extra_policies: BTreeMap<String, (u16, Value)>,
     asked: Vec<(String, Value)>,
 }
 
@@ -89,7 +91,9 @@ impl Device {
             stranger,
             served,
             update: Some(update),
+            advertised_update_count: 1,
             policy: (200, policy),
+            extra_policies: BTreeMap::new(),
             asked: Vec::new(),
         };
         pin_identity(&device.host, &device.actor, IdentityPinProvenance::SelfPin);
@@ -180,6 +184,11 @@ impl Device {
     }
 
     fn answer(&self, path: &str, body: &Value) -> (u16, Value) {
+        for (org_id, response) in &self.extra_policies {
+            if path.starts_with(&format!("/principals/organization/{org_id}/policy")) {
+                return response.clone();
+            }
+        }
         if path.starts_with(&format!("/principals/organization/{ORG_ID}/policy"))
             || path.starts_with(&format!("/principals/organization/{FOREIGN_ORG}/policy"))
         {
@@ -223,8 +232,8 @@ impl Device {
                 let note = json!({
                     "id": DOC_ID, "linkedContainerIds": [CTR_ID], "currentAccessEpoch": 1,
                     "currentAccessStateHash": self.served.doc_manifest_hash,
-                    "effectiveAccessLevel": "admin", "updateCount": 1, "createdAt": NOW,
-                    "updatedAt": NOW,
+                    "effectiveAccessLevel": "admin", "updateCount": self.advertised_update_count,
+                    "createdAt": NOW, "updatedAt": NOW,
                 });
                 let items = if has_note { json!([note]) } else { json!([]) };
                 let next = if is_first {

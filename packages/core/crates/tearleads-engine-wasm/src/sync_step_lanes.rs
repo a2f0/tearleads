@@ -3,19 +3,22 @@
 //! [`DocumentSyncStepMachine`] and [`AttachmentSyncStepMachine`] directly across
 //! worker `fetch()` turns with zero HTTP replay.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::documents::get_document;
+use tearleads_client::repos::false_deletions::list_contradicted_deletions;
 use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::AdmittedLane;
+use tearleads_engine::sync::false_deletions::DeletionCheckOutcome;
 use tearleads_engine::sync::step_attach::{AttachmentSyncStepMachine, MAX_HYDRATE_BLOB_BYTES};
 use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 use tearleads_engine::sync::step_http::{
     ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
 };
+use tearleads_engine::sync::{DocumentSyncPassOutcome, SyncError};
 
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
@@ -104,6 +107,29 @@ impl LiveSyncOp {
 }
 
 impl WasmSyncRuntime {
+    /// Asks for one document per organization: its check settles all the others there.
+    pub(crate) fn enqueue_doubtful_deletions<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
+        let mut by_org: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for it in list_contradicted_deletions(storage).unwrap_or_default() {
+            by_org
+                .entry(it.known_organization_id)
+                .or_default()
+                .push(it.document_id);
+        }
+        let mut used_docs = BTreeSet::new();
+        for docs in by_org.values() {
+            let chosen = docs
+                .iter()
+                .find(|id| !used_docs.contains(*id))
+                .or_else(|| docs.first());
+            if let Some(doc_id) = chosen {
+                let _ = used_docs.insert(doc_id.clone());
+                self.engine
+                    .request_document_sync(doc_id.clone(), doc_id.clone());
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_live_document_sync<H: EngineHostCallbacks>(
         &mut self,
@@ -279,31 +305,40 @@ impl WasmSyncRuntime {
                 match op {
                     LiveSyncOp::Document(ref doc_op) => {
                         let mut storage = HostStoragePort::new(host);
-                        let is_purged =
-                            get_document_purge_checkpoint(&mut storage, &doc_op.document_id)
-                                .ok()
-                                .flatten()
-                                .is_some();
-                        if !is_purged && doc_op.machine.was_terminally_purged() {
-                            // A false record was taken back, and folders wait for a listing.
-                            self.enqueue_durable_discovery_syncs(&mut storage);
-                        } else if !is_purged {
-                            let app_kind = doc_op.machine.app_kind().to_owned();
-                            record_completed_content_download(
-                                &mut self.download_history,
-                                &mut storage,
-                                &app_kind,
-                                &doc_op.local_id,
-                                doc_op.was_queued_for_download,
-                                doc_op.machine.pulled_multiple_pages(),
-                            );
-                            if app_kind != CONTAINER_METADATA_APP_KIND {
-                                self.enqueue_unhydrated_attachments_for_doc(
+                        match doc_op.machine.pass_outcome() {
+                            DocumentSyncPassOutcome::TerminallyPurged
+                            | DocumentSyncPassOutcome::DeletionChecked(
+                                DeletionCheckOutcome::Unsettled,
+                            ) => {}
+                            DocumentSyncPassOutcome::DeletionChecked(
+                                DeletionCheckOutcome::Kept,
+                            ) => {
+                                self.enqueue_doubtful_deletions(&mut storage);
+                            }
+                            DocumentSyncPassOutcome::DeletionChecked(
+                                DeletionCheckOutcome::Reversed,
+                            ) => {
+                                // A false record was taken back, and folders wait for a listing.
+                                self.enqueue_durable_discovery_syncs(&mut storage);
+                            }
+                            DocumentSyncPassOutcome::Synced => {
+                                let app_kind = doc_op.machine.app_kind().to_owned();
+                                record_completed_content_download(
+                                    &mut self.download_history,
                                     &mut storage,
                                     &app_kind,
                                     &doc_op.local_id,
-                                    &doc_op.document_id,
+                                    doc_op.was_queued_for_download,
+                                    doc_op.machine.pulled_multiple_pages(),
                                 );
+                                if app_kind != CONTAINER_METADATA_APP_KIND {
+                                    self.enqueue_unhydrated_attachments_for_doc(
+                                        &mut storage,
+                                        &app_kind,
+                                        &doc_op.local_id,
+                                        &doc_op.document_id,
+                                    );
+                                }
                             }
                         }
                     }
