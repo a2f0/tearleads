@@ -5,6 +5,7 @@ use serde_json::json;
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
 
 use crate::host_bridge::HostStoragePort;
+use crate::tests::test_blob_key_b64;
 use crate::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine, start_authed_engine,
 };
@@ -66,6 +67,18 @@ fn a_file_restored_during_the_listing_is_asked_for_after_a_restart() {
     assert!(rows.iter().all(|row| row.detached_at.is_some()), "{rows:?}");
 
     let mut state = start_authed_engine(&host, &actor, true);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "installBlobKey",
+        &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-rm" }),
+    );
+    // What the runtime does when its realtime session is acknowledged.
+    state
+        .sync
+        .as_mut()
+        .unwrap()
+        .enqueue_unhydrated_attachments(&mut HostStoragePort::new(&host), "documents");
     let (trace, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
     assert!(
         trace.seen_steps.contains(&"list_attachments"),
