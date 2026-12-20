@@ -149,6 +149,7 @@ mod sync_doc_lane;
 mod sync_download_history;
 mod sync_durable_recovery;
 mod sync_effects;
+mod sync_held_births;
 mod sync_http_slots;
 mod sync_intent_eligible;
 mod sync_intent_lanes;
@@ -199,6 +200,8 @@ mod tests_download_history;
 mod tests_foreign_doc_create;
 #[cfg(test)]
 mod tests_group_names_root;
+#[cfg(test)]
+mod tests_held_births;
 #[cfg(test)]
 mod tests_http_slot_races;
 #[cfg(test)]
