@@ -14,6 +14,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::TestRng;
 
 use super::crypto_kek::{
@@ -50,7 +51,6 @@ pub(super) fn build_signed_level(
     cid: &str,
     event_id: &str,
     parent: Option<&SignedLevel>,
-    parent_wrap_ref: Option<&SignedLevel>,
     kek_byte: u8,
 ) -> SignedLevel {
     let kek = [kek_byte; 32];
@@ -103,8 +103,7 @@ pub(super) fn build_signed_level(
         "directGrants": grants, "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [user_head],
     }))
     .unwrap();
-    let wrap_parent = parent_wrap_ref.or(parent);
-    let parent_ep_id = wrap_parent.map(|p| p.key_epoch_id.as_str());
+    let parent_ep_id = parent.map(|p| p.key_epoch_id.as_str());
     let key_epoch = build_container_key_epoch_json(
         cid,
         &key_epoch_id,
@@ -115,7 +114,7 @@ pub(super) fn build_signed_level(
     );
     let mut wraps = Vec::new();
     let mut targets = Vec::new();
-    if let Some(pw) = wrap_parent {
+    if let Some(pw) = parent {
         let (w, t) = build_container_parent_wrap(
             rng,
             &key_epoch_id,
@@ -196,6 +195,7 @@ pub(super) fn rekey_signed_level(
             group_policies: &tearleads_core::canonical::StringMap::new(),
             known_keks: &tearleads_core::canonical::StringMap::new(),
             signed_at,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();

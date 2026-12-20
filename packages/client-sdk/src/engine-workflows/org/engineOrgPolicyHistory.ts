@@ -15,7 +15,6 @@ import {
   parseGroupPolicyHistoryPage,
   parseOrganizationPolicyHistoryPage,
 } from "./engineOrgPolicyHistoryPage";
-import { projectEngineDirectoryAndGroups } from "./engineOrgReadModelAdapter";
 import {
   resolvePolicyReader,
   resolvePolicyReaderSigners,
@@ -32,7 +31,6 @@ interface PolicyHistoryReader {
   readonly organizationId: string;
   readonly readModel: EngineOrgReadModelResult;
   readonly signers: Awaited<ReturnType<typeof resolvePolicyReaderSigners>>;
-  readonly userId: string;
 }
 
 async function openPolicyHistoryReader({
@@ -40,7 +38,7 @@ async function openPolicyHistoryReader({
   client,
   tearleads,
 }: PolicyHistoryPageInput): Promise<PolicyHistoryReader | null> {
-  const reader = resolvePolicyReader(tearleads);
+  const reader = await resolvePolicyReader({ apiBaseUrl, client, tearleads });
   if (!reader) return null;
   const { organizationId, userId } = reader;
   const online = tearleads.network.online;
@@ -62,7 +60,7 @@ async function openPolicyHistoryReader({
     client,
     directoryUsers: readModel.directoryUsers,
   });
-  return { organizationId, readModel, signers, userId };
+  return { organizationId, readModel, signers };
 }
 
 /** One page of what each version of the organization's policy changed. */
@@ -93,24 +91,14 @@ export async function loadEngineGroupPolicyHistory(
 ): Promise<OrganizationGroupPolicyHistory | null> {
   const reader = await openPolicyHistoryReader(input);
   if (!reader) return null;
-  const { organizationId, readModel, signers, userId } = reader;
+  const { organizationId, readModel, signers } = reader;
   const { client, groupId } = input;
   const group = readModel.groups.find((item) => item.groupId === groupId);
-  const directory = projectEngineDirectoryAndGroups(readModel, userId);
-  if (!group?.stateHash || !directory) return null;
-  const admins = readModel.groups.find(
-    (item) => item.isBuiltin && item.groupId !== directory.memberGroupId,
-  );
-  if (!admins?.stateHash) return null;
+  if (!group?.stateHash) return null;
   const page = await runEngineRemoteOrgWorkflow(client, {
     ...(input.beforeVersion === undefined
       ? {}
       : { beforeVersion: input.beforeVersion }),
-    ...(admins.groupId === groupId
-      ? {}
-      : {
-          authority: { groupId: admins.groupId, stateHash: admins.stateHash },
-        }),
     operation: "loadPolicyHistoryPage",
     organizationId,
     pinnedStateHash: group.stateHash,

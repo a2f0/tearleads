@@ -7,6 +7,14 @@ import {
   resolveEncryptionSecretKeys,
 } from "../engineLiveSyncCredentials";
 import {
+  type GroupNameState,
+  groupNameRetryDelay,
+  isGroupNameDue,
+  nextGroupNameAttempt,
+  nextGroupNameState,
+  readGroupNames,
+} from "./engineGroupNameState";
+import {
   resolvePolicyReader,
   resolvePolicyReaderSigners,
 } from "./enginePolicyReader";
@@ -15,21 +23,16 @@ import {
   type EngineOrgMetadataContainer,
   loadEngineOrgMetadataContainer,
   loadEnginePrincipalPolicyBundle,
-  loadEnginePrincipalPolicyHistory,
   openEngineGroupName,
 } from "./enginePolicyResolution";
 
-const hydratedGroupNamesByClient = new WeakMap<
+const groupNamesByClient = new WeakMap<
   EngineClient,
-  Map<string, string | null>
+  Map<string, GroupNameState>
 >();
 const inFlightGroupHydrationByClient = new WeakMap<
   EngineClient,
   Map<string, Promise<void>>
->();
-const adminsAuthorityCacheByClient = new WeakMap<
-  EngineClient,
-  Map<string, Readonly<Record<string, unknown>>>
 >();
 const metadataContainerCacheByClient = new WeakMap<
   EngineClient,
@@ -48,8 +51,8 @@ function getClientMap<V>(
   return map;
 }
 
-function getGroupNameCache(client: EngineClient): Map<string, string | null> {
-  return getClientMap(hydratedGroupNamesByClient, client);
+function getGroupNameCache(client: EngineClient): Map<string, GroupNameState> {
+  return getClientMap(groupNamesByClient, client);
 }
 
 function groupNameCacheKey(groupId: string, stateHash: string): string {
@@ -63,13 +66,18 @@ export function cacheEngineCustomGroupName(
   name: string,
 ): void {
   if (name.length > 0 && stateHash.length > 0) {
-    getGroupNameCache(client).set(groupNameCacheKey(groupId, stateHash), name);
+    const cache = getGroupNameCache(client);
+    const key = groupNameCacheKey(groupId, stateHash);
+    cache.set(
+      key,
+      nextGroupNameState(cache.get(key), { name, type: "opened" }),
+    );
   }
 }
 
 function applyCachedGroupNames(
   directory: OrganizationDirectoryAndGroups,
-  cache: ReadonlyMap<string, string | null>,
+  cache: ReadonlyMap<string, GroupNameState>,
 ): OrganizationDirectoryAndGroups {
   return {
     ...directory,
@@ -79,27 +87,60 @@ function applyCachedGroupNames(
       const cached = hash
         ? cache.get(groupNameCacheKey(group.groupId, hash))
         : undefined;
-      return typeof cached === "string" && cached.length > 0
-        ? { ...group, name: cached, nameUnreadable: false }
+      return cached?.status === "opened" && cached.name.length > 0
+        ? { ...group, name: cached.name, nameUnreadable: false }
         : group;
     }),
   };
 }
 
-export async function hydrateEngineCustomGroupNames(input: {
-  readonly apiBaseUrl?: string | undefined;
-  readonly client: EngineClient;
-  readonly directory: OrganizationDirectoryAndGroups;
-  readonly tearleads: Tearleads;
-}): Promise<OrganizationDirectoryAndGroups> {
+/** The states of Admins and Members, who hold the key of the group names. */
+function keyStatesOf(directory: OrganizationDirectoryAndGroups): string {
+  return directory.groups
+    .filter((group) => group.isBuiltin)
+    .map((group) => group.currentState?.stateHash ?? "")
+    .join("|");
+}
+
+/**
+ * Adds the names of the groups that the caller can read. A name that could not be
+ * read yet stays empty, and `onMissed` gets the time to wait at least before the
+ * next call.
+ */
+export async function hydrateEngineCustomGroupNames(
+  input: HydrationInput & {
+    readonly onMissed?: ((delayMs: number) => void) | undefined;
+  },
+): Promise<OrganizationDirectoryAndGroups> {
+  try {
+    return await hydrateDueGroupNames(input);
+  } finally {
+    const cache = getGroupNameCache(input.client);
+    const states = input.directory.groups.map(({ currentState, groupId }) =>
+      cache.get(groupNameCacheKey(groupId, currentState?.stateHash ?? "")),
+    );
+    const delay = groupNameRetryDelay(states, Date.now());
+    if (delay !== null) input.onMissed?.(delay);
+  }
+}
+
+async function hydrateDueGroupNames(
+  input: HydrationInput,
+): Promise<OrganizationDirectoryAndGroups> {
   const cache = getGroupNameCache(input.client);
+  const keyStates = keyStatesOf(input.directory);
+  const now = Date.now();
   const unresolved = input.directory.groups.filter((group) => {
     if (group.isBuiltin || group.name.length > 0) return false;
     const hash = group.currentState?.stateHash;
     return (
       typeof hash === "string" &&
       hash.length > 0 &&
-      !cache.has(groupNameCacheKey(group.groupId, hash))
+      isGroupNameDue(
+        cache.get(groupNameCacheKey(group.groupId, hash)),
+        keyStates,
+        now,
+      )
     );
   });
   if (unresolved.length === 0) {
@@ -115,8 +156,21 @@ export async function hydrateEngineCustomGroupNames(input: {
   );
   let task = inFlightMap.get(batchKey);
   if (!task) {
+    const before = unresolved.map(({ currentState, groupId }) => {
+      const key = groupNameCacheKey(groupId, currentState?.stateHash ?? "");
+      return { key, state: cache.get(key) };
+    });
     task = runHydrateCustomGroupNames(input, cache, unresolved).finally(() => {
       inFlightMap.delete(batchKey);
+      // A run may end before it comes to the names, for example offline.
+      const left = before.filter(({ key, state }) => cache.get(key) === state);
+      const keys = left.map(({ key }) => key);
+      const attempt = nextGroupNameAttempt(cache, keys);
+      const at = Date.now();
+      for (const { key, state } of left) {
+        const event = { at, attempt, keyStates, type: "missed" } as const;
+        cache.set(key, nextGroupNameState(state, event));
+      }
     });
     inFlightMap.set(batchKey, task);
   }
@@ -135,10 +189,6 @@ interface MetadataContainerState {
   container: EngineOrgMetadataContainer;
   wasCached: boolean;
 }
-
-type OrgMetadataCallerKeys = Parameters<
-  typeof openEngineGroupName
->[0]["callerKeys"];
 
 async function loadOrGetCachedMetadataContainer(
   client: EngineClient,
@@ -161,137 +211,56 @@ async function loadOrGetCachedMetadataContainer(
   }
 }
 
-async function resolveAdminsExternalAuthority(input: {
+/**
+ * What may bring the key that a name is sealed under, if the engine lacks it. A
+ * cached container may predate the key. A device that has not synced yet opens the
+ * container only once it has read Members, which everyone here is in.
+ */
+function groupNameKeySources(input: {
   readonly client: EngineClient;
+  readonly containerState: MetadataContainerState;
   readonly directory: OrganizationDirectoryAndGroups;
   readonly organizationId: string;
   readonly signers: ReadonlyArray<EngineCollectedPolicySigner>;
-}): Promise<Readonly<Record<string, unknown>> | undefined> {
-  const { client, directory, organizationId, signers } = input;
-  const adminsGroup = directory.groups.find(
-    (group) => group.isBuiltin && group.groupId !== directory.memberGroupId,
-  );
-  if (!adminsGroup) {
-    return undefined;
-  }
-  const adminsHash = adminsGroup.currentState?.stateHash;
-  const authCache = getClientMap(adminsAuthorityCacheByClient, client);
-  const authKey = adminsHash ? `${adminsGroup.groupId}:${adminsHash}` : null;
-  const cachedAuth = authKey ? authCache.get(authKey) : undefined;
-  if (cachedAuth) {
-    return cachedAuth;
-  }
-  try {
-    const adminsHistory = await loadEnginePrincipalPolicyHistory({
-      client,
-      organizationId,
-      ...(adminsHash ? { pinnedStateHash: adminsHash } : {}),
-      principalId: adminsGroup.groupId,
-      principalType: "group",
-      signers,
+}): Array<() => Promise<unknown>> {
+  const { client, containerState, directory, organizationId, signers } = input;
+  const sources: Array<() => Promise<unknown>> = [];
+  if (containerState.wasCached) {
+    sources.push(async () => {
+      const cache = getClientMap(metadataContainerCacheByClient, client);
+      cache.delete(organizationId);
+      containerState.container = await loadEngineOrgMetadataContainer(
+        client,
+        organizationId,
+      );
+      cache.set(organizationId, containerState.container);
     });
-    const authority = adminsHistory.externalAuthority;
-    if (authKey && authority) {
-      authCache.set(authKey, authority);
-    }
-    return authority;
-  } catch {
-    // Proceed without external authority if Admins history is unavailable.
-    return undefined;
   }
-}
-
-/** A cached container may predate the key that a new name is sealed under. */
-async function openGroupNameWithContainerRefresh(input: {
-  readonly bundle: Awaited<ReturnType<typeof loadEnginePrincipalPolicyBundle>>;
-  readonly callerKeys: OrgMetadataCallerKeys;
-  readonly client: EngineClient;
-  readonly containerState: MetadataContainerState;
-  readonly organizationId: string;
-}): Promise<string> {
-  const { bundle, callerKeys, client, containerState, organizationId } = input;
-  const open = () =>
-    openEngineGroupName({
-      bundle,
-      callerKeys,
-      client,
-      container: containerState.container,
-      organizationId,
-    });
-  try {
-    return await open();
-  } catch (openError: unknown) {
-    if (!containerState.wasCached) throw openError;
-    const cache = getClientMap(metadataContainerCacheByClient, client);
-    cache.delete(organizationId);
-    containerState.container = await loadEngineOrgMetadataContainer(
-      client,
-      organizationId,
+  const { memberGroupId } = directory;
+  const members = directory.groups.find(
+    (group) => group.groupId === memberGroupId,
+  )?.currentState;
+  if (members) {
+    sources.push(() =>
+      loadEnginePrincipalPolicyBundle({
+        client,
+        organizationId,
+        pinnedStateHash: members.stateHash,
+        principalId: memberGroupId,
+        principalType: "group",
+        signers,
+      }),
     );
-    cache.set(organizationId, containerState.container);
-    containerState.wasCached = false;
-    return open();
   }
-}
-
-async function hydrateSingleGroupName(input: {
-  readonly adminsExternalAuthority:
-    | Readonly<Record<string, unknown>>
-    | undefined;
-  readonly cache: Map<string, string | null>;
-  readonly callerKeys: OrgMetadataCallerKeys;
-  readonly client: EngineClient;
-  readonly containerState: MetadataContainerState;
-  readonly group: OrganizationDirectoryAndGroups["groups"][number];
-  readonly organizationId: string;
-  readonly signers: ReadonlyArray<EngineCollectedPolicySigner>;
-}): Promise<void> {
-  const {
-    adminsExternalAuthority,
-    cache,
-    callerKeys,
-    client,
-    containerState,
-    group,
-    organizationId,
-    signers,
-  } = input;
-  const stateHash = group.currentState?.stateHash;
-  if (!stateHash) return;
-  const key = groupNameCacheKey(group.groupId, stateHash);
-  if (cache.has(key)) return;
-  try {
-    const bundle = await loadEnginePrincipalPolicyBundle({
-      client,
-      ...(adminsExternalAuthority
-        ? { externalAuthority: adminsExternalAuthority }
-        : {}),
-      organizationId,
-      pinnedStateHash: stateHash,
-      principalId: group.groupId,
-      principalType: "group",
-      signers,
-    });
-    const name = await openGroupNameWithContainerRefresh({
-      bundle,
-      callerKeys,
-      client,
-      containerState,
-      organizationId,
-    });
-    cache.set(key, name);
-  } catch {
-    getClientMap(metadataContainerCacheByClient, client).delete(organizationId);
-    cache.set(key, null);
-  }
+  return sources;
 }
 
 async function runHydrateCustomGroupNames(
   input: HydrationInput,
-  cache: Map<string, string | null>,
+  cache: Map<string, GroupNameState>,
   unresolved: ReadonlyArray<OrganizationDirectoryAndGroups["groups"][number]>,
 ): Promise<void> {
-  const auth = resolvePolicyReader(input.tearleads);
+  const auth = await resolvePolicyReader(input).catch(() => null);
   if (!auth) return;
   try {
     await ensureAuthenticatedEngineSyncSession(
@@ -305,7 +274,7 @@ async function runHydrateCustomGroupNames(
   const credentials = await buildSyncCredentialsPayload({
     encryptionKeys: resolveEncryptionSecretKeys(auth.runtime.crypto),
     organizationId: auth.organizationId,
-    signer: auth.liveSigner,
+    signer: auth.signer.credentials,
     userId: auth.userId,
   });
   const readModelRes = await input.client.dispatch({
@@ -317,36 +286,56 @@ async function runHydrateCustomGroupNames(
     return;
   }
   const callerKeys = credentials.callerKeys ?? {};
+  const { client, directory } = input;
+  const { organizationId } = auth;
   const containerState = await loadOrGetCachedMetadataContainer(
-    input.client,
-    auth.organizationId,
+    client,
+    organizationId,
   );
   if (!containerState) return;
   const signers = await resolvePolicyReaderSigners({
     apiBaseUrl: input.apiBaseUrl,
     client: input.client,
     directoryUsers: readModelRes.readModel.directoryUsers,
-    liveSigner: auth.liveSigner,
     rootSigningFingerprint: auth.rootSigningFingerprint,
     runtime: auth.runtime,
+    signer: auth.signer,
     userId: auth.userId,
   });
-  const adminsExternalAuthority = await resolveAdminsExternalAuthority({
-    client: input.client,
-    directory: input.directory,
-    organizationId: auth.organizationId,
+  const keySources = groupNameKeySources({
+    client,
+    containerState,
+    directory,
+    organizationId,
     signers,
   });
-  for (const group of unresolved) {
-    await hydrateSingleGroupName({
-      adminsExternalAuthority,
-      cache,
-      callerKeys,
-      client: input.client,
-      containerState,
-      group,
-      organizationId: auth.organizationId,
-      signers,
-    });
+  const names = unresolved.flatMap(({ currentState, groupId }) => {
+    if (!currentState) return [];
+    return {
+      key: groupNameCacheKey(groupId, currentState.stateHash),
+      load: async () => {
+        const bundle = await loadEnginePrincipalPolicyBundle({
+          client,
+          organizationId,
+          pinnedStateHash: currentState.stateHash,
+          principalId: groupId,
+          principalType: "group",
+          signers,
+        });
+        return () =>
+          openEngineGroupName({
+            bundle,
+            callerKeys,
+            client,
+            container: containerState.container,
+            organizationId,
+          });
+      },
+    };
+  });
+  const keyStates = keyStatesOf(directory);
+  await readGroupNames({ cache, keySources, keyStates, names });
+  if (names.some(({ key }) => cache.get(key)?.status !== "opened")) {
+    getClientMap(metadataContainerCacheByClient, client).delete(organizationId);
   }
 }

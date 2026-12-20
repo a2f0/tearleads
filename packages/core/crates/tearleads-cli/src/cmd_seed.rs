@@ -13,6 +13,7 @@ use tearleads_engine::seed::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
 };
 use tearleads_engine::seed::spec::load_continuity_assets;
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::keychain::KeychainBackend;
 
@@ -305,6 +306,7 @@ fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
                 params.api_origin,
                 account,
                 params.derived,
+                RecipientCheckpoints::load_with_identities(db)?,
                 params.now_iso,
             );
             seed_continuity_online_with_progress(

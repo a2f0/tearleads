@@ -6,13 +6,63 @@ use tearleads_client::repos::checkpoints::{
 };
 
 use tearleads_engine::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
+use tearleads_engine::admin::policy_snapshot::{group_policy_ref, load_cached_group_policy};
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::sync::mutations::GroupPrincipalPolicyRef;
 
 use super::*;
-use crate::tests_child_projection_fixtures::ROOT_CONTAINER_KEK;
+use crate::tests_child_projection_fixtures::{
+    ROOT_CONTAINER_KEK, Reader, build_shared_container_fixture,
+};
 
+/// The metadata container of Alice's organization.
+pub(super) const FOLDER_ID: &str = "66666666-6666-4666-8666-666666666666";
 const OTHER_ORG: &str = "other-org";
 const NOT_METADATA: &str = "only for the organization's metadata container";
+
+/// The newest policy of a group that this device has verified.
+pub(super) fn cached_group(host: &NativeCallbackHost, group_id: &str) -> GroupPrincipalPolicyRef {
+    let mut storage = HostStoragePort::new(host);
+    let held = get_current_principal_policy_bundle(&mut storage, "group", group_id)
+        .unwrap()
+        .unwrap();
+    let policy = load_cached_group_policy(&mut storage, group_id, &held.state_hash);
+    group_policy_ref(&policy.unwrap())
+}
+
+/// The first state of the metadata container, as registration signs it, shared
+/// with `more` as well.
+pub(super) fn metadata_folder(
+    host: &NativeCallbackHost,
+    signer: &LiveActor,
+    more: &[Reader<'_>],
+) -> ContainerFixture {
+    let [admins, members] = [ADMIN_GRP, MEMBER_GRP].map(|id| cached_group(host, id));
+    let mut readers = vec![
+        Reader::Group(&admins, "admin"),
+        Reader::Group(&members, "read"),
+    ];
+    readers.extend(more);
+    folder_shared_with(host, signer, &readers)
+}
+
+pub(super) fn folder_shared_with(
+    host: &NativeCallbackHost,
+    signer: &LiveActor,
+    readers: &[Reader<'_>],
+) -> ContainerFixture {
+    let slot = metadata_slot(ORG_ID);
+    let mut rng = HostRng::new(host);
+    build_shared_container_fixture(
+        &mut rng,
+        ORG_ID,
+        FOLDER_ID,
+        None,
+        Some(&slot),
+        &signer.author,
+        readers,
+    )
+}
 
 /// Asks for a new group, with `path` as the metadata container.
 pub(super) fn create(path: &[&ContainerFixture]) -> Value {
@@ -44,7 +94,7 @@ impl Groups {
     ) -> ContainerFixture {
         let mut actor = live_actor(signer, organization_id);
         actor.target = live_actor(&self.fx.alice, organization_id).target;
-        container(&self.host, CONTAINER_ID, parent, slot, &actor)
+        container(&self.host, FOLDER_ID, parent, slot, &actor)
     }
 
     /// Why the engine refuses to create a group when the server answered with
@@ -72,8 +122,8 @@ fn a_new_name_is_sealed_under_the_metadata_container_key() {
         &PureRustBulkCrypto,
         &GroupMetadataKey {
             organization_id: ORG_ID,
-            container_id: CONTAINER_ID,
-            container_key_epoch_id: &groups.container.key_epoch_id,
+            container_id: FOLDER_ID,
+            container_key_epoch_id: &groups.folder.key_epoch_id,
             key_material: &ROOT_CONTAINER_KEK,
         },
         GROUP_ID,
@@ -92,8 +142,7 @@ fn a_new_name_is_sealed_under_the_metadata_container_key() {
 #[test]
 fn a_name_is_not_sealed_under_a_key_that_no_trusted_signer_vouches_for() {
     let mut groups = Groups::new();
-    let slot = metadata_slot(ORG_ID);
-    let forged = groups.container_by(&gen_keys(0xA1), ORG_ID, None, Some(&slot));
+    let forged = metadata_folder(&groups.host, &live_actor(&gen_keys(0xA1), ORG_ID), &[]);
     let error = groups.refusal_for(&[&forged]);
     assert!(error.contains("missing trusted"), "{error}");
 }
@@ -104,15 +153,7 @@ fn a_name_is_not_sealed_under_the_key_of_a_signer_who_never_was_an_admin() {
     let mut bob = live_actor(&groups.fx.bob, ORG_ID);
     BOB_ID.clone_into(&mut bob.author.signer_user_id);
     BOB_ID.clone_into(&mut bob.target.user_id);
-    let replaced = build_container_fixture_impl(
-        &mut HostRng::new(&groups.host),
-        ORG_ID,
-        CONTAINER_ID,
-        None,
-        Some(&metadata_slot(ORG_ID)),
-        &bob,
-        Some(&live_actor(&groups.fx.alice, ORG_ID)),
-    );
+    let replaced = metadata_folder(&groups.host, &bob, &[]);
     let mut change = create(&[&replaced]);
     // Alice knows Bob's key, as she does that of anyone she shared with.
     change["signerPublicKeys"] = json!([{
@@ -122,7 +163,7 @@ fn a_name_is_not_sealed_under_the_key_of_a_signer_who_never_was_an_admin() {
         "publicKeyBase64": encode_canonical_base64(&bob.author.signer_public_key),
     }]);
     let error = groups.refusal(&change);
-    assert!(error.contains("missing trusted"), "{error}");
+    assert!(error.contains("not an admin"), "{error}");
 }
 
 #[test]
@@ -133,7 +174,7 @@ fn a_name_is_not_sealed_for_another_container_of_the_organization() {
     assert!(error.contains(NOT_METADATA), "{error}");
 
     // The metadata container is a root, which shares its key with no parent.
-    let above = Some((CONTAINER_ID, &shared));
+    let above = Some((FOLDER_ID, &shared));
     let slot = metadata_slot(ORG_ID);
     let child = groups.container_by(&gen_keys(0x81), ORG_ID, above, Some(&slot));
     let error = groups.refusal_for(&[&shared, &child]);
@@ -147,7 +188,7 @@ fn a_name_is_not_sealed_for_a_container_that_admins_do_not_list() {
     // whose signature on a new container looks no different.
     let decoy = container(
         &groups.host,
-        "66666666-6666-4666-8666-666666666666",
+        CONTAINER_ID,
         None,
         Some(&metadata_slot(ORG_ID)),
         &live_actor(&groups.fx.alice, ORG_ID),
@@ -183,20 +224,17 @@ fn a_name_is_not_sealed_under_a_key_the_container_has_moved_on_from() {
         &AccessManifestCheckpoint {
             object_kind: "container".to_owned(),
             organization_id: ORG_ID.to_owned(),
-            object_id: CONTAINER_ID.to_owned(),
+            object_id: FOLDER_ID.to_owned(),
             epoch: 2,
             manifest_hash: "b".repeat(64),
             updated_at: NOW_ISO.to_owned(),
         },
     )
     .unwrap();
-    let current = container(
-        &groups.host,
-        CONTAINER_ID,
-        None,
-        Some(&metadata_slot(ORG_ID)),
-        &live_actor(&groups.fx.alice, ORG_ID),
-    );
-    let error = groups.refusal_for(&[&current]);
+    // The page's copy may be old without the server being at fault.
+    let asked = groups.ask("createGroup", &create(&[&groups.folder]));
+    let answer = projection_batch(ORG_ID, &[&groups.folder]);
+    let (error, incidents) = groups.refusal_after_reading(&asked, &answer);
     assert!(error.contains("older than the local checkpoint"), "{error}");
+    assert_eq!(incidents, 1);
 }

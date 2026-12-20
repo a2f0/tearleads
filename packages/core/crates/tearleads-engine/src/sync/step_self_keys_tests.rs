@@ -7,6 +7,7 @@ use tearleads_client::ports::{HttpPort, RngPort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
+use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use zeroize::Zeroizing;
@@ -22,15 +23,20 @@ use crate::auth::device_enrollment::{
 use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
 use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::SyncError;
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::executor_principal_signers::ReferencedGroupTarget;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
+use crate::sync::principal_sync::ExpectedPrincipalHead;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
-use crate::sync::step_policy_warmup::GroupPolicyWarmupStep;
+use crate::sync::step_policy_warmup::{GroupPolicyWarmupStep, PolicyWarmupSubPhase};
 use crate::sync::step_self_keys::SelfKeyEpochRefreshStep;
+use crate::sync_container_test_helpers::make_group_policy;
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -117,6 +123,89 @@ fn make_epoch1_executor(
     exec
 }
 
+pub(super) type Ports =
+    ConcreteStepPorts<tearleads_sqlite::NativeSqliteConnection, PureRustBulkCrypto, TestRng>;
+
+pub(super) fn deps_of<'a>(
+    exec: &'a mut DefaultSyncLaneExecutor,
+    storage: &'a mut tearleads_sqlite::NativeSqliteConnection,
+    rng: &'a mut TestRng,
+    held_citations: &'a mut HeldProjectionCitations,
+) -> StepRuntimeDeps<'a, Ports> {
+    StepRuntimeDeps {
+        exec,
+        storage,
+        blob_store: None,
+        crypto: &PureRustBulkCrypto,
+        rng,
+        held_citations,
+        env: StepHttpEnv {
+            api_origin: ORIGIN,
+            bearer_token: Some("tok"),
+            now_ms: NOW_MS,
+            now_iso: NOW_ISO,
+        },
+    }
+}
+
+/// The group is verified, and only its old key needs a newer key of the user's.
+/// Then the server forges a link of the user's own device chain.
+#[test]
+fn a_forged_link_of_the_own_chain_is_no_incident_of_the_group() {
+    let mut rng = TestRng(52);
+    let root = gen_root_keys(&mut rng);
+    let mut chain = StatefulDeviceChainHttp::new();
+    let (dir1, dir2) = (
+        TempTestDir::new("own-chain-1"),
+        TempTestDir::new("own-chain-2"),
+    );
+    let mut db = open_chacha_db(&dir1, "d1.db", 0x11);
+    let mut other_db = open_chacha_db(&dir2, "d2.db", 0x22);
+    let (_, secrets, _) = enroll_on_chain(&mut rng, &mut db, &mut chain, &root, "dev1");
+    let _ = enroll_on_chain(&mut rng, &mut other_db, &mut chain, &root, "dev2");
+    chain.links[1]["state"]["signature"] = chain.links[0]["state"]["signature"].clone();
+
+    let (group, ..) = make_group_policy(&mut rng, GRP_ID, &[ALICE]);
+    let mut exec = make_epoch1_executor(&mut db, &root, &secrets[0]);
+    let (mut held, mut warmed) = (HeldProjectionCitations::default(), BTreeSet::new());
+    let mut deps = deps_of(&mut exec, &mut db, &mut rng, &mut held);
+    let mut step = GroupPolicyWarmupStep::for_targets(&deps, Vec::new());
+    step.checking = Some((ORG_ID.to_owned(), GRP_ID.to_owned()));
+    step.sub = PolicyWarmupSubPhase::RefreshSelfKeysHistorical {
+        target: ReferencedGroupTarget {
+            organization_id: ORG_ID.to_owned(),
+            head: ExpectedPrincipalHead {
+                principal_type: "group".to_owned(),
+                principal_id: GRP_ID.to_owned(),
+                version: group.version,
+                key_epoch: group.key_epoch,
+                key_fingerprint: group.key_fingerprint.clone(),
+                state_hash: group.state_hash.clone(),
+            },
+        },
+        ver_i64: 1,
+        head_state_hash: group.state_hash.clone(),
+        policy_ref: group,
+        epoch_id: String::new(),
+        enc_pk_b64: String::new(),
+        envelopes: Vec::new(),
+        refresh: Box::new(SelfKeyEpochRefreshStep::new()),
+    };
+    let mut incoming = None;
+    let refused = loop {
+        match step.step(&mut deps, incoming.take(), &mut warmed) {
+            Ok(SyncStepProgress::NeedHttp(request)) => incoming = Some(chain.send(&request)),
+            Ok(SyncStepProgress::Done(_)) => panic!("the chain was accepted"),
+            Err(err) => break err,
+        }
+    };
+    assert!(matches!(refused, SyncError::Keying(_)), "{refused:?}");
+    step.record_refusal(&mut deps, &refused);
+    let incidents = list_security_incidents(&mut db, 10).unwrap();
+    let reported = incidents.into_iter().map(|it| it.object_kind);
+    assert_eq!(Vec::from_iter(reported), [""; 0]);
+}
+
 #[allow(clippy::too_many_lines)]
 #[test]
 fn surviving_device_refreshes_epoch2_mid_session_while_removed_device_stays_isolated() {
@@ -189,6 +278,7 @@ fn surviving_device_refreshes_epoch2_mid_session_while_removed_device_stays_isol
             device_id: "root",
             signing_public_key: &root.signing_public_key,
             signing_secret_key: &root.signing_secret_key,
+            checkpoints: RecipientCheckpoints::none(),
         },
         &InitialGroupPolicyInput {
             group_id: GRP_ID,
@@ -247,50 +337,12 @@ fn surviving_device_refreshes_epoch2_mid_session_while_removed_device_stays_isol
     let mut held3 = HeldProjectionCitations::default();
     let mut warmed3 = BTreeSet::new();
     let mut step3 = {
-        let deps = StepRuntimeDeps::<
-            ConcreteStepPorts<
-                tearleads_sqlite::NativeSqliteConnection,
-                PureRustBulkCrypto,
-                TestRng,
-            >,
-        > {
-            exec: &mut exec3,
-            storage: &mut db3,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held3,
-            env: StepHttpEnv {
-                api_origin: ORIGIN,
-                bearer_token: Some("tok"),
-                now_ms: NOW_MS,
-                now_iso: NOW_ISO,
-            },
-        };
+        let deps = deps_of(&mut exec3, &mut db3, &mut rng, &mut held3);
         GroupPolicyWarmupStep::for_projection(&deps, &fake_projection)
     };
     let mut incoming = None;
     let staged3 = loop {
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<
-                tearleads_sqlite::NativeSqliteConnection,
-                PureRustBulkCrypto,
-                TestRng,
-            >,
-        > {
-            exec: &mut exec3,
-            storage: &mut db3,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held3,
-            env: StepHttpEnv {
-                api_origin: ORIGIN,
-                bearer_token: Some("tok"),
-                now_ms: NOW_MS,
-                now_iso: NOW_ISO,
-            },
-        };
+        let mut deps = deps_of(&mut exec3, &mut db3, &mut rng, &mut held3);
         match step3
             .step(&mut deps, incoming.take(), &mut warmed3)
             .unwrap()
@@ -333,26 +385,7 @@ fn surviving_device_refreshes_epoch2_mid_session_while_removed_device_stays_isol
     let mut inc2 = None;
     let mut saw_keys_req = false;
     let added2 = loop {
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<
-                tearleads_sqlite::NativeSqliteConnection,
-                PureRustBulkCrypto,
-                TestRng,
-            >,
-        > {
-            exec: &mut exec2,
-            storage: &mut db2,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held2,
-            env: StepHttpEnv {
-                api_origin: ORIGIN,
-                bearer_token: Some("tok"),
-                now_ms: NOW_MS,
-                now_iso: NOW_ISO,
-            },
-        };
+        let mut deps = deps_of(&mut exec2, &mut db2, &mut rng, &mut held2);
         match refresh2.step(&mut deps, inc2.take()).unwrap() {
             SyncStepProgress::Done(added) => break added,
             SyncStepProgress::NeedHttp(req) => {

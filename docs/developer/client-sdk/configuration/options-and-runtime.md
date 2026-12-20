@@ -9,7 +9,7 @@ Runtime input snapshots expose only these capability groups:
 | Group | Fields |
 | --- | --- |
 | `auth` | `userId`, `defaultOrganizationId`, `organizationId`, `rootContainerId`, `isAuthenticated`, `isRoot` |
-| `crypto` | `signingKeyPair`, `signingFingerprint`, `encapsulationKeyPair`, `artifactSigner`, `userEncryptionSecretKeys` |
+| `crypto` | `signingKeyPair`, `signingFingerprint`, `encapsulationKeyPair`, `userEncryptionSecretKeys` |
 | `infra` | `dbStatus`, `execSql`, `blobStore`, `documentProjectors` |
 | `state` | `containerId`, `domainScope`, `events`, `online`, `serverEventsConnected`, `serverEventsConnectionGeneration`, `serverEventsPendingConnectAttempt`, `peerScope` |
 | `util` | `log`, `logError`, `isRemoteSyncBlocked`, `reportSecurityIncident` |
@@ -92,10 +92,17 @@ reconciler owns remote discovery and prioritizes the active container.
 Permanently destroy with
 `tearleads.containerContents.documentLinks().purgeDocument({ note })`; remote
 purge requires one link and verifies its
-[signed proof](../../../sync/document-purge-verification.md). A container store's
-`purgeContainer` and `emptyTrash` first wait for moves queued inside their
-scope, reporting the wait through `PurgeOptions.onMoveSettlement`
-([`PurgeMoveSettlement`](../../../../packages/client-sdk/src/stores/container-contents/types.ts)).
+[signed proof](../../../sync/document-purge-verification.md). It, and a container
+store's `purgeContainer` and `emptyTrash`, delete only what is still in the
+selected folder [by its signed
+path](../../../sync/document-purge-verification.md#before-a-purge-is-signed). What
+was moved out elsewhere is kept: `purgeDocument` then resolves to `null`, and the
+other two to `false`. One call deletes everything that was selected when it was
+made, [in as many runs as that
+takes](../../../sync/document-purge-verification.md#a-deletion-in-several-runs).
+`onProgress` reports each run, and `signal` stops the call before the next one,
+which then resolves to `false`. `onUnanswered` says that a run took too long to
+wait for: it may still delete what it has begun, and no other run follows.
 See [device-first.md](../device-first.md).
 
 ## Constructor Options

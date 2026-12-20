@@ -23,10 +23,11 @@ use super::super::projections_citations::HeldProjectionCitations;
 use super::create_adoption_verify::verify_adoptable_self_authored_create;
 use super::create_adoption_verify::{park_create_intent_cas, try_adopt_existing_container_create};
 use super::wire_types::{
-    CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP,
+    CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP, is_outdated_state_error,
     park_or_propagate_intent_http_error,
 };
 use super::workflows::{CreatedContainerResult, create_container};
+use crate::sync::step_recipient_refresh::MutationPorts;
 
 const CODE_CONTAINER_ALREADY_EXISTS: &str = "container_already_exists";
 const CODE_SYSTEM_SLOT_EXISTS: &str = "container_system_slot_exists";
@@ -74,23 +75,6 @@ enum CreateReplayPrep {
         container: Box<ContainerRecord>,
         parent_org_id: String,
     },
-}
-
-struct CreateAttemptPorts<
-    'a,
-    'b,
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-> {
-    exec: &'a mut DefaultSyncLaneExecutor,
-    storage: &'a mut S,
-    client: &'a mut SyncHttpClient<'b, H, K>,
-    crypto: &'a C,
-    rng: &'a mut R,
-    held: &'a mut HeldProjectionCitations,
 }
 
 fn prepare_create_replay<S: StoragePort + ?Sized>(
@@ -143,7 +127,7 @@ fn prepare_create_replay<S: StoragePort + ?Sized>(
 }
 
 fn fetch_or_prime_parent_projection<S, H, K, C, R>(
-    ports: &mut CreateAttemptPorts<'_, '_, S, H, K, C, R>,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     target_container_id: &str,
     allow_cached: bool,
     now_iso: &str,
@@ -174,10 +158,10 @@ where
 }
 
 fn submit_container_create<S, H, K, C, R>(
-    ports: &mut CreateAttemptPorts<'_, '_, S, H, K, C, R>,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     parent_org_id: &str,
     container: &ContainerRecord,
-    parent_proj: Value,
+    parent_proj: &Value,
     now_iso: &str,
 ) -> Result<CreatedContainerResult, SyncError>
 where
@@ -187,24 +171,27 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let parent_proj = ports.folder_for_wrapping(parent_proj.clone(), now_iso)?;
     let author = ports.exec.author_for_organization(parent_org_id);
-    let (ctx, known_keks) = ports
-        .exec
-        .split_mutation_context_with_author_mut(&author, now_iso);
-    create_container(
-        ports.storage,
-        ports.client,
-        ports.crypto,
-        ports.rng,
-        ports.held,
-        parent_proj,
-        Some(&container.id),
-        None,
-        container.system_slot.as_deref(),
-        &[],
-        &ctx,
-        known_keks,
-    )
+    ports.retry_with_current(now_iso, |ports| {
+        let (ctx, known_keks) = ports
+            .exec
+            .split_mutation_context_with_author_mut(&author, now_iso);
+        create_container(
+            ports.storage,
+            ports.client,
+            ports.crypto,
+            ports.rng,
+            ports.held,
+            parent_proj.clone(),
+            Some(&container.id),
+            None,
+            container.system_slot.as_deref(),
+            &[],
+            &ctx,
+            known_keks,
+        )
+    })
 }
 
 fn settle_created_container<S: StoragePort + ?Sized>(
@@ -280,7 +267,7 @@ where
                 parent_org_id,
             } => (*container, parent_org_id),
         };
-    let mut ports = CreateAttemptPorts {
+    let mut ports = MutationPorts {
         exec,
         storage,
         client,
@@ -297,9 +284,21 @@ where
         Ok(pair) => pair,
         Err(err) => return park_or_propagate_create_error(ports.storage, intent, err, now_iso),
     };
-    let mut create_res =
-        submit_container_create(&mut ports, &parent_org_id, &container, parent_proj, now_iso);
-    if used_primed_parent && matches!(create_res, Err(SyncError::HttpStatus { status: 409, .. })) {
+    let mut create_res = submit_container_create(
+        &mut ports,
+        &parent_org_id,
+        &container,
+        &parent_proj,
+        now_iso,
+    );
+    // Without a copy of its own, a lane has just read the parent, and only a change
+    // since then is a reason to read it again.
+    let read_again = matches!(
+        &create_res,
+        Err(err @ SyncError::HttpStatus { status: 409, .. })
+            if used_primed_parent || is_outdated_state_error(err)
+    );
+    if read_again {
         ports
             .exec
             .remove_verified_container_projection(&intent.target_container_id);
@@ -318,7 +317,7 @@ where
             &mut ports,
             &parent_org_id,
             &container,
-            fresh_parent,
+            &fresh_parent,
             now_iso,
         );
     }

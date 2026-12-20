@@ -104,13 +104,15 @@ test("group creation and adding a peer have separate request budgets", async () 
       budget: {
         // Adding a peer checks the peer's current user device chain head
         // once to target its active user key epoch (#3580), on a first add
-        // too, though it enrolls the peer in Members and in the group.
+        // too, though it enrolls the peer in Members and in the group. The
+        // admin's device signs, so the peer reads the admin's chain once to
+        // verify it, and holds it for the second group.
         // Measured 15 and 4 in every run; the first add keeps the one call
         // of headroom its document projection names.
         total: group === "first" ? 16 : 4,
         byRequest: {
           "GET /principals/history": 0,
-          "GET /auth/device-states/:userId": 1,
+          "GET /auth/device-states/:userId": group === "first" ? 2 : 1,
           "POST /containers/writer-projections/query":
             group === "first" ? 2 : 1,
           // The commit's response carries the delta, on a first add too.

@@ -1,7 +1,7 @@
 //! Co-located browser Dedicated Worker WASM runtime over `tearleads-engine`,
 //! `tearleads-client`, and `tearleads-core`.
 //!
-//! Runs full 76-table SQLite migrations, Loro CRDT document editing, all 26
+//! Runs full 78-table SQLite migrations, Loro CRDT document editing, all 26
 //! document projectors, single-savepoint SQLite materialization, FTS5 hybrid
 //! search, calendar queries, and verified `.tbu` v19 backup/restore
 //! synchronously in-thread over the Dedicated Worker's co-located
@@ -28,8 +28,11 @@ mod commands_containers_summary;
 mod commands_doc_lifecycle;
 mod commands_doc_mutations;
 mod commands_doc_relink_restore;
+mod commands_document_digests;
+mod commands_document_purge;
 mod commands_document_summaries;
 mod commands_documents;
+mod commands_enrolled_signer;
 mod commands_org;
 mod commands_org_read_model;
 mod commands_params;
@@ -66,9 +69,11 @@ mod commands_remote_org_policy_persist;
 mod commands_remote_org_remat;
 mod commands_remote_org_remat_plan;
 mod commands_remote_org_remat_targets;
+mod commands_remote_org_stored_key;
 mod commands_remote_recover_attachments;
 mod commands_remote_reset;
 mod commands_remote_root;
+mod commands_remote_rotation_marker;
 mod commands_remote_tape_step;
 #[cfg(test)]
 mod commands_remote_test_json;
@@ -88,6 +93,7 @@ mod commands_thumbnails;
 mod commands_verified_device_read;
 mod commands_verified_read;
 mod db_characteristics;
+mod document_placements;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
 mod host_frame;
@@ -143,6 +149,7 @@ mod sync_doc_lane;
 mod sync_download_history;
 mod sync_durable_recovery;
 mod sync_effects;
+mod sync_held_births;
 mod sync_http_slots;
 mod sync_intent_eligible;
 mod sync_intent_lanes;
@@ -161,6 +168,7 @@ mod sync_runtime_events;
 mod sync_state;
 mod sync_step_lanes;
 mod sync_step_setup;
+mod sync_stored_device;
 mod sync_workflow_codec;
 mod sync_workflows;
 #[cfg(target_arch = "wasm32")]
@@ -181,6 +189,8 @@ mod tests_container_cleanup;
 #[cfg(test)]
 mod tests_create_adoption_recovery;
 #[cfg(test)]
+mod tests_created_note_number;
+#[cfg(test)]
 mod tests_delete_cleanup;
 #[cfg(test)]
 mod tests_document_summaries;
@@ -188,6 +198,10 @@ mod tests_document_summaries;
 mod tests_download_history;
 #[cfg(test)]
 mod tests_foreign_doc_create;
+#[cfg(test)]
+mod tests_group_names_root;
+#[cfg(test)]
+mod tests_held_births;
 #[cfg(test)]
 mod tests_http_slot_races;
 #[cfg(test)]
@@ -199,11 +213,19 @@ mod tests_intent_replay_extra;
 #[cfg(test)]
 mod tests_intent_replay_holds;
 #[cfg(test)]
+mod tests_listed_name_twice;
+#[cfg(test)]
+mod tests_listed_roles;
+#[cfg(test)]
+mod tests_listed_roles_later;
+#[cfg(test)]
 mod tests_live_sync;
 #[cfg(test)]
 mod tests_live_sync_attach;
 #[cfg(test)]
 mod tests_live_sync_fixtures;
+#[cfg(test)]
+mod tests_moved_note_place;
 #[cfg(test)]
 mod tests_mutations;
 #[cfg(test)]
@@ -239,6 +261,12 @@ mod tests_proto_org_typed;
 #[cfg(test)]
 mod tests_proto_queries;
 #[cfg(test)]
+mod tests_proto_query_contacts;
+#[cfg(test)]
+mod tests_proto_query_digests;
+#[cfg(test)]
+mod tests_proto_query_lookup;
+#[cfg(test)]
 mod tests_proto_sessions;
 #[cfg(test)]
 mod tests_proto_slices;
@@ -259,6 +287,8 @@ mod tests_query_ops_extra;
 #[cfg(test)]
 mod tests_read_transaction;
 #[cfg(test)]
+mod tests_refused_roots;
+#[cfg(test)]
 mod tests_remote;
 #[cfg(test)]
 mod tests_remote_auth_edge;
@@ -275,6 +305,8 @@ mod tests_remote_container_proto;
 #[cfg(test)]
 mod tests_remote_divergence;
 #[cfg(test)]
+mod tests_remote_enrolled_signer;
+#[cfg(test)]
 mod tests_remote_mutations;
 #[cfg(test)]
 mod tests_remote_mutations_fixtures;
@@ -285,6 +317,8 @@ mod tests_remote_org_groups;
 #[cfg(test)]
 mod tests_remote_org_history_page;
 #[cfg(test)]
+mod tests_remote_org_identities;
+#[cfg(test)]
 mod tests_remote_org_mutations;
 #[cfg(test)]
 mod tests_remote_org_ops;
@@ -293,23 +327,41 @@ mod tests_remote_org_proto;
 #[cfg(test)]
 mod tests_remote_org_proto_groups;
 #[cfg(test)]
+mod tests_remote_org_removed_device;
+#[cfg(test)]
 mod tests_remote_pairing_fixtures;
 #[cfg(test)]
 mod tests_remote_pairing_recovery;
 #[cfg(test)]
 mod tests_remote_purge;
 #[cfg(test)]
+mod tests_remote_purge_continuation;
+#[cfg(test)]
 mod tests_remote_purge_fixtures;
+#[cfg(test)]
+mod tests_remote_purge_meanwhile;
+#[cfg(test)]
+mod tests_remote_purge_placement;
+#[cfg(test)]
+mod tests_remote_purge_time;
+#[cfg(test)]
+mod tests_remote_purge_unlinks;
+#[cfg(test)]
+mod tests_remote_purge_unsent;
 #[cfg(test)]
 mod tests_remote_reset;
 #[cfg(test)]
 mod tests_remote_roster_rotation;
+#[cfg(test)]
+mod tests_remote_unanswered_rotation;
 #[cfg(test)]
 mod tests_replay_guards;
 #[cfg(test)]
 mod tests_root_membership;
 #[cfg(test)]
 mod tests_root_membership_sweep;
+#[cfg(test)]
+mod tests_root_refresh_roles;
 #[cfg(test)]
 mod tests_security;
 #[cfg(test)]
@@ -325,6 +377,8 @@ mod tests_sessions_guards;
 #[cfg(test)]
 mod tests_sessions_sync;
 #[cfg(test)]
+mod tests_sign_in_device_head;
+#[cfg(test)]
 mod tests_slices;
 #[cfg(test)]
 mod tests_sql_codec;
@@ -332,6 +386,8 @@ mod tests_sql_codec;
 mod tests_sql_codec_vectors;
 #[cfg(test)]
 mod tests_sync;
+#[cfg(test)]
+mod tests_sync_credentials_device;
 #[cfg(test)]
 mod tests_sync_recovery_regression;
 #[cfg(test)]

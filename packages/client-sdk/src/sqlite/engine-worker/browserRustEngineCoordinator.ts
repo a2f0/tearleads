@@ -9,7 +9,10 @@ import {
   createCoLocatedRustEngineCoordinator,
 } from "./coLocatedRustEngineCoordinator";
 import type { CoLocatedRustEngineResponse } from "./coLocatedRustEngineProtocol";
-import type { EngineWorkerLeaderState } from "./engineWorkerLeaderMachine";
+import {
+  createEngineWaitNotice,
+  type EngineWaitReason,
+} from "./engineWaitNotice";
 import {
   type CoLocatedIfAvailableLockManager,
   resolveOptionalIfAvailableLocks,
@@ -17,13 +20,21 @@ import {
 
 export const DEFAULT_RUST_ENGINE_WORKER_URL = "/engine-worker.js";
 const UNOPENED_DELETE_PLACEHOLDER_KEY = "0".repeat(64);
-const ELECTING_WAIT_NOTICE_DELAY_MS = 250;
 
 export interface CreateBrowserRustEngineCoordinatorOptions
-  extends Omit<CreateCoLocatedRustEngineCoordinatorOptions, "createWorker"> {
-  /** Optional callback reporting when election/failover waits behind another tab. */
-  readonly onWaitingForAnotherTab?: ((waiting: boolean) => void) | undefined;
-  /** URL of the bundled co-located Rust engine worker (default `"/engine-worker.js"`). */
+  extends Omit<
+    CreateCoLocatedRustEngineCoordinatorOptions,
+    "createWorker" | "engineId"
+  > {
+  /** Reports why the engine does not serve this tab, and `null` once it does. */
+  readonly onEngineWait?:
+    | ((reason: EngineWaitReason | null) => void)
+    | undefined;
+  /**
+   * URL of the bundled co-located Rust engine worker (default
+   * `"/engine-worker.js"`). Tabs share an engine only if their URLs match, so a
+   * host that puts the content's hash in it never mixes two releases.
+   */
   readonly workerUrl?: string | URL;
   /** Optional custom `Worker` constructor for tests or specialized browser shells. */
   readonly workerConstructor?: new (
@@ -78,56 +89,6 @@ function isDeleteWorkerResponse(
   );
 }
 
-type WaitingNoticeState =
-  | { readonly status: "not-waiting" }
-  | {
-      readonly status: "pending-notice";
-      readonly timer: ReturnType<typeof setTimeout>;
-    }
-  | { readonly status: "waiting" };
-
-function composeWaitingForAnotherTabStateHandler(
-  onStateChange: ((state: EngineWorkerLeaderState) => void) | undefined,
-  onWaitingForAnotherTab: ((waiting: boolean) => void) | undefined,
-): ((state: EngineWorkerLeaderState) => void) | undefined {
-  if (!onWaitingForAnotherTab) {
-    return onStateChange;
-  }
-  let notice: WaitingNoticeState = { status: "not-waiting" };
-  const cancelPendingTimer = () => {
-    if (notice.status === "pending-notice") {
-      clearTimeout(notice.timer);
-      notice = { status: "not-waiting" };
-    }
-  };
-  const emitWaiting = (next: boolean) => {
-    cancelPendingTimer();
-    const wasWaiting = notice.status === "waiting";
-    notice = next ? { status: "waiting" } : { status: "not-waiting" };
-    if (wasWaiting !== next) {
-      onWaitingForAnotherTab(next);
-    }
-  };
-  return (state) => {
-    onStateChange?.(state);
-    if (state.status === "follower" && state.leaderId === null) {
-      emitWaiting(true);
-      return;
-    }
-    if (state.status === "electing") {
-      if (notice.status === "not-waiting") {
-        const timer = setTimeout(() => {
-          notice = { status: "waiting" };
-          onWaitingForAnotherTab(true);
-        }, ELECTING_WAIT_NOTICE_DELAY_MS);
-        notice = { status: "pending-notice", timer };
-      }
-      return;
-    }
-    emitWaiting(false);
-  };
-}
-
 /**
  * Browser entrypoint creating a multi-tab {@link CoLocatedRustEngineCoordinator}
  * backed by the self-contained `/engine-worker.js` Dedicated Worker (co-locating
@@ -139,8 +100,7 @@ export function createBrowserRustEngineCoordinator(
   options: CreateBrowserRustEngineCoordinatorOptions,
 ): CoLocatedRustEngineCoordinator {
   const {
-    onStateChange,
-    onWaitingForAnotherTab,
+    onEngineWait,
     workerUrl = DEFAULT_RUST_ENGINE_WORKER_URL,
     workerConstructor,
     ...rest
@@ -149,16 +109,20 @@ export function createBrowserRustEngineCoordinator(
   if (rest.openOptions.persistence !== "memory") {
     evictCachedDatabasePages();
   }
-  const composedOnStateChange = composeWaitingForAnotherTabStateHandler(
-    onStateChange,
-    onWaitingForAnotherTab,
-  );
+  const notice = onEngineWait ? createEngineWaitNotice(onEngineWait) : null;
   return createCoLocatedRustEngineCoordinator({
     ...rest,
-    ...(composedOnStateChange !== undefined
-      ? { onStateChange: composedOnStateChange }
-      : {}),
     createWorker: () => new ResolvedWorker(workerUrl, { type: "module" }),
+    engineId: String(workerUrl).replace(/#.*$/u, ""),
+    onLeaderChange: (event) => {
+      // First: the host's callback may throw, and the wait is over either way.
+      notice?.onEngineReady();
+      rest.onLeaderChange?.(event);
+    },
+    onStateChange: (state) => {
+      rest.onStateChange?.(state);
+      notice?.onStateChange(state);
+    },
   });
 }
 

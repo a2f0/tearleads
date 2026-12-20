@@ -29,6 +29,7 @@ use crate::sync::mutations::{
 };
 use crate::sync::projections::verify_signed_document_content_key_bundle;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::encode_document_query_response;
 use crate::sync_container_stale_projection_helpers::assert_refused;
 use crate::sync_container_test_helpers::{
@@ -81,6 +82,7 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
             group_policies: &group_policies,
             known_keks: &known_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -123,7 +125,6 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
         &ctx,
         &known_keks,
     );
-    let older = before_the_rekey(&stale_doc_proj, &root);
     let mut push = |db_name: &str, refreshed: &Value| {
         push_again_after_409(
             &mut open_chacha_db(&dir, db_name, 7),
@@ -138,7 +139,7 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
             &mut known_keks,
         )
     };
-    let refused = push("older.db", &older).map(drop);
+    let refused = push("older.db", &before_the_rekey(&stale_doc_proj, &root)).map(drop);
     assert_refused("document", refused, KeyingVerificationCode::Rollback);
 
     let res = push("client.db", &stale_doc_proj).unwrap();
@@ -285,6 +286,7 @@ fn verify_dek_log_fallback_epoch3(
             group_policies: ctx.group_policies,
             known_keks,
             signed_at: ctx.now_iso,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();

@@ -3,6 +3,7 @@ import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import {
+  EngineRemoteWorkflowError,
   readNonEmptyString,
   readRecordField,
   runEngineRemoteOrgWorkflow,
@@ -104,6 +105,15 @@ async function provisionOrganization(
     tearleads.identity.snapshot !== identitySnapshot
   ) {
     return null;
+  }
+  // Results and not failed workflows, so that the engine keeps what it has just
+  // verified: that the device was removed, or that its key is old.
+  const errorCode = readNonEmptyString(readRecordField(data, "code"));
+  if (errorCode === "device_removed" || errorCode === "user_key_behind") {
+    throw new EngineRemoteWorkflowError(
+      readNonEmptyString(readRecordField(data, "error")) ?? errorCode,
+      { errorCode, operation: "provisionOrganization" },
+    );
   }
   const organizationId = readNonEmptyString(
     readRecordField(data, "organizationId"),

@@ -12,6 +12,7 @@ use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 use super::ack_verify::parse_and_verify_container_rotation_ack;
+use super::ancestor_repair::first_stale_kek_level_id;
 use super::plan_helpers::read_projection_leaf;
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::wire_types::{
@@ -19,6 +20,7 @@ use super::wire_types::{
     classify_container_mutation_http_error, parse_descendant_rekeys_required,
 };
 use super::workflows::ContainerMutationContext;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Re-roots `descendant` on an unaccepted speculative `rotated` ancestor
 /// projection (`rebaseContainerWriterProjection` in `rekeyProjection.ts`).
@@ -76,6 +78,32 @@ pub fn rebase_on_deepest_ancestor(served: &Value, speculative_paths: &[Value]) -
         }
     }
     best.map(|(_, proj)| proj)
+}
+
+/// The projection of the folder at `index` on the path of `descendant`.
+#[must_use]
+pub fn ancestor_projection(descendant: &Value, index: usize) -> Option<Value> {
+    let path = descendant.get("path")?.as_array()?.get(..=index)?;
+    let keks = descendant.get("containerKeks")?.as_array()?.get(..=index)?;
+    let container_id = keks.last()?.get("containerId")?.clone();
+    let mut ancestor = descendant.as_object()?.clone();
+    ancestor.insert("containerId".to_owned(), container_id);
+    ancestor.insert("path".to_owned(), Value::Array(path.to_vec()));
+    ancestor.insert("containerKeks".to_owned(), Value::Array(keks.to_vec()));
+    Some(Value::Object(ancestor))
+}
+
+/// The topmost folder above the one of `projection` that needs a new key first.
+#[must_use]
+pub fn outdated_folder_above(projection: &Value) -> Option<Value> {
+    let outdated = first_stale_kek_level_id(projection)?;
+    let keks = projection.get("containerKeks")?.as_array()?;
+    let index = keks.iter().position(|level| {
+        level.get("containerId").and_then(Value::as_str) == Some(outdated.as_str())
+    })?;
+    (index + 1 < keks.len())
+        .then(|| ancestor_projection(projection, index))
+        .flatten()
 }
 
 /// Plans carried descendant rekeys in server-named parent-first order for a
@@ -173,6 +201,37 @@ pub(in crate::sync) fn validate_descendant_ids(
     Ok(unique)
 }
 
+/// `served` on the new keys of `speculative_paths`, if it is the folder `container_id` of that
+/// organization and sits below the first of them.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if the server sent another folder.
+pub(in crate::sync) fn place_served_descendant(
+    served: &Value,
+    container_id: &str,
+    organization_id: &str,
+    speculative_paths: &[Value],
+) -> Result<Value, SyncError> {
+    let leaf = read_projection_leaf(served)?;
+    if leaf.container_id != container_id {
+        return Err(SyncError::Protocol(format!(
+            "served descendant projection containerId {} disagreed with requested {container_id}",
+            leaf.container_id
+        )));
+    }
+    if leaf.organization_id != organization_id {
+        return Err(SyncError::Protocol(format!(
+            "descendant {container_id} belongs to organization {}, expected {organization_id}",
+            leaf.organization_id
+        )));
+    }
+    rebase_on_deepest_ancestor(served, speculative_paths).ok_or_else(|| {
+        SyncError::Protocol(format!(
+            "required descendant {container_id} does not sit below the rotated container"
+        ))
+    })
+}
+
 /// Plans the rekeys of `unique_ids`, which `primary_plan` carries, from what
 /// the server sent for them.
 #[allow(clippy::too_many_arguments)]
@@ -192,6 +251,7 @@ where
     R: RngPort + ?Sized,
 {
     let primary_org_id = &primary_plan.head.organization_id;
+    let checkpoints = RecipientCheckpoints::load(storage)?;
     let mut speculative_paths: Vec<Value> = vec![primary_plan.writer_projection.clone()];
     let mut known_keks = base_known_keks.clone();
     let _ = known_keks.insert(
@@ -207,25 +267,9 @@ where
             ))
         })?;
         ctx.accept(storage, served)?;
-        let served_leaf = read_projection_leaf(served)?;
-        if served_leaf.container_id != container_id {
-            return Err(SyncError::Protocol(format!(
-                "served descendant projection containerId {} disagreed with requested {container_id}",
-                served_leaf.container_id
-            )));
-        }
-        if served_leaf.organization_id != primary_org_id {
-            return Err(SyncError::Protocol(format!(
-                "descendant {container_id} belongs to organization {}, expected {primary_org_id}",
-                served_leaf.organization_id
-            )));
-        }
-        let rebased = rebase_on_deepest_ancestor(served, &speculative_paths).ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "required descendant {container_id} does not sit below the rotated container"
-            ))
-        })?;
-        let input = ctx.rotation_input(&rebased, None, &known_keks);
+        let rebased =
+            place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
+        let input = ctx.rotation_input(&rebased, None, &checkpoints, &known_keks);
         let rekey_plan = build_container_rekey_plan(crypto, rng, &input)?;
         let _ = known_keks.insert(
             rekey_plan.container_key_epoch_id.clone(),

@@ -23,7 +23,7 @@ use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_remote_org_groups_parse::OwnedPrincipalSigner;
 #[cfg(test)]
 use crate::commands_remote_org_groups_parse::{
-    parse_group_commit_spec, parse_head_ref, parse_owned_signer, req_obj_field, req_u64_field,
+    parse_group_commit_spec, parse_owned_signer, req_obj_field, req_u64_field,
 };
 #[cfg(test)]
 use crate::commands_remote_org_local::OrgWorkflowSpec;
@@ -36,6 +36,10 @@ pub(crate) enum LeaveOrgPayload {
     Sign {
         members_head: OrganizationLeaveMembersHead,
         signer: OwnedPrincipalSigner,
+    },
+    SignWithEnrolledDevice {
+        members_head: OrganizationLeaveMembersHead,
+        user_id: String,
     },
 }
 
@@ -215,15 +219,23 @@ fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, Str
         LeaveOrgPayload::PreSigned(req_val.clone())
     } else {
         let mh = req_obj_field(params, "membersHead")?;
-        LeaveOrgPayload::Sign {
-            members_head: OrganizationLeaveMembersHead {
-                principal_id: req_str(mh, "principalId")?.to_owned(),
-                version: req_u64_field(mh, "version")?,
-                key_epoch: req_u64_field(mh, "keyEpoch")?,
-                state_hash: req_str(mh, "stateHash")?.to_owned(),
-                key_fingerprint: req_str(mh, "keyFingerprint")?.to_owned(),
-            },
-            signer: parse_owned_signer(params)?,
+        let members_head = OrganizationLeaveMembersHead {
+            principal_id: req_str(mh, "principalId")?.to_owned(),
+            version: req_u64_field(mh, "version")?,
+            key_epoch: req_u64_field(mh, "keyEpoch")?,
+            state_hash: req_str(mh, "stateHash")?.to_owned(),
+            key_fingerprint: req_str(mh, "keyFingerprint")?.to_owned(),
+        };
+        if params.get("actor").is_some() {
+            LeaveOrgPayload::SignWithEnrolledDevice {
+                members_head,
+                user_id: req_str(params, "userId")?.to_owned(),
+            }
+        } else {
+            LeaveOrgPayload::Sign {
+                members_head,
+                signer: parse_owned_signer(params)?,
+            }
         }
     };
     Ok(OrgWorkflowSpec::LeaveOrganization {
@@ -299,7 +311,6 @@ fn parse_load_policy_history_page(
                 expected_references: Vec::new(),
                 now_epoch_ms: 0,
             },
-            authority: None,
             before_version: params.get("beforeVersion").and_then(Value::as_u64),
         },
     )))
@@ -313,19 +324,6 @@ fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'stati
         .and_then(Value::as_array)
         .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'signers' array"))?;
     let signers = parse_policy_signers_array(signers_arr)?;
-    let expected_references = match params.get("expectedReferences") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .map(parse_head_ref)
-            .collect::<Result<Vec<_>, _>>()?,
-        Some(_) => {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "'expectedReferences' must be an array",
-            ));
-        }
-    };
     Ok(OrgWorkflowSpec::LoadPolicyHistory {
         organization_id: req_str(params, "organizationId")?.to_owned(),
         principal_type: req_str(params, "principalType")?.to_owned(),
@@ -337,11 +335,6 @@ fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'stati
             .filter(|v| v.is_object())
             .cloned(),
         signers,
-        external_authority: params
-            .get("externalAuthority")
-            .filter(|v| v.is_object())
-            .cloned(),
-        expected_references,
         stage_id: opt_str(params, "stageId")?.map(str::to_owned),
     })
 }

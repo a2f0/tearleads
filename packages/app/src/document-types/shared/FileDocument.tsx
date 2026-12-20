@@ -23,6 +23,11 @@ import {
   useDocumentReadOnly,
 } from "../../stores/documents/DocumentsProvider";
 import { AttachmentActionButton } from "./AttachmentActionButton";
+import {
+  FILE_DOCUMENT_ATTACHMENT_NOTICES,
+  resolveFileDocumentAttachmentNotice,
+  shouldReportMissingFile,
+} from "./fileDocumentAttachmentNotice";
 import "./FileDocument.css";
 import {
   type FileDocumentPdfPreview,
@@ -130,16 +135,6 @@ function FileDocumentNameRow(params: {
 }
 
 const FILE_DOCUMENT_DOWNLOAD_LABEL = "Download";
-/**
- * Shown when the held file bytes are a validly signed attachment whose digest
- * differs from the one the document content records (an `intent-mismatch`
- * slot): the file the user sees is not the version the document describes.
- */
-export const FILE_DOCUMENT_ATTACHMENT_DIFFERS_NOTICE =
-  "This file differs from the document's recorded version.";
-/** The held file is missing or damaged on this device (`unavailable`). */
-export const FILE_DOCUMENT_ATTACHMENT_UNAVAILABLE_NOTICE =
-  "This file is missing or damaged on this device.";
 
 export function FileDocumentFields({
   attachmentNotice = null,
@@ -259,44 +254,22 @@ export function FileDocumentFields({
   );
 }
 
-/**
- * The held file is the latest slot with local bytes; report a differing one,
- * or a later one whose held file is missing or damaged.
- */
-export function resolveFileDocumentAttachmentNotice(input: {
-  attachments: ReadonlyArray<Pick<DocumentAttachment, "slotId">>;
-  attachmentStatusBySlotId: Readonly<Record<string, DocumentAttachmentStatus>>;
-  attachmentStorageKeyBySlotId: Readonly<Record<string, string>>;
-}): string | null {
-  for (let index = input.attachments.length - 1; index >= 0; index -= 1) {
-    const attachment = input.attachments[index];
-    if (
-      input.attachmentStatusBySlotId[attachment?.slotId ?? ""] === "unavailable"
-    )
-      return FILE_DOCUMENT_ATTACHMENT_UNAVAILABLE_NOTICE;
-    if (!attachment || !input.attachmentStorageKeyBySlotId[attachment.slotId]) {
-      continue;
-    }
-    return input.attachmentStatusBySlotId[attachment.slotId] ===
-      "intent-mismatch"
-      ? FILE_DOCUMENT_ATTACHMENT_DIFFERS_NOTICE
-      : null;
-  }
-  return null;
-}
-
 // The held file (latest slot with local bytes) drives both the download
 // handler and the differs notice; an unavailable one offers a retry.
 function useFileDocumentAttachmentState(input: {
   attachments: ReadonlyArray<DocumentAttachment>;
   attachmentStatusBySlotId: Readonly<Record<string, DocumentAttachmentStatus>>;
   attachmentStorageKeyBySlotId: Readonly<Record<string, string>>;
+  canImport: boolean;
+  shouldReportMissingFile: boolean;
   requestRemoteSync: () => void;
 }) {
   const {
     attachments,
     attachmentStatusBySlotId,
     attachmentStorageKeyBySlotId,
+    canImport,
+    shouldReportMissingFile: reportMissingFile,
   } = input;
   const downloadable = useMemo(
     () =>
@@ -309,12 +282,20 @@ function useFileDocumentAttachmentState(input: {
         attachments,
         attachmentStatusBySlotId,
         attachmentStorageKeyBySlotId,
+        canImport,
+        shouldReportMissingFile: reportMissingFile,
       }),
-    [attachments, attachmentStatusBySlotId, attachmentStorageKeyBySlotId],
+    [
+      attachments,
+      attachmentStatusBySlotId,
+      attachmentStorageKeyBySlotId,
+      canImport,
+      reportMissingFile,
+    ],
   );
   // A retry fetches the recorded file again; it needs no write access.
   const retryDownload =
-    attachmentNotice === FILE_DOCUMENT_ATTACHMENT_UNAVAILABLE_NOTICE
+    attachmentNotice === FILE_DOCUMENT_ATTACHMENT_NOTICES.unavailable
       ? input.requestRemoteSync
       : undefined;
   return { attachmentNotice, downloadable, retryDownload };
@@ -352,6 +333,7 @@ function useFileDocument(params: {
   const { extraFields, initialEditing, title } = params;
   const { infra, util } = useTearleadsRuntime();
   const fileSaver = useFileSaver();
+  const document = useDocument();
   const {
     attachments,
     attachmentStatusBySlotId,
@@ -362,7 +344,7 @@ function useFileDocument(params: {
     requestRemoteSync,
     setStructuredFields,
     structuredFields,
-  } = useDocument();
+  } = document;
   const [isEditing, , toggleEditing] = useStructuredDocumentEditing(
     ready && canWrite,
     initialEditing,
@@ -380,6 +362,8 @@ function useFileDocument(params: {
       attachments,
       attachmentStatusBySlotId,
       attachmentStorageKeyBySlotId,
+      canImport: canWrite,
+      shouldReportMissingFile: shouldReportMissingFile(document),
       requestRemoteSync,
     });
   const { mediaPreview, pdfPreview } = useFileDocumentPreviews({

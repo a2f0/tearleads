@@ -140,7 +140,16 @@ where
         && row.status == DeviceEnrollmentStatus::Enrolled
     {
         return sync_existing_enrolled_device(
-            storage, client, crypto, user_id, root_keys, row, now_iso,
+            storage,
+            client,
+            crypto,
+            user_id,
+            (
+                &root_keys.signing_public_key,
+                &root_keys.recovery_public_key,
+            ),
+            row,
+            now_iso,
         );
     }
     let (device_keys, allow_recovery_replacement) = prepare_pending_enrollment(

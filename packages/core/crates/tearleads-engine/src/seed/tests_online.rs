@@ -5,8 +5,10 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::repos::identity_pins::VerifiedUserIdentity;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
 use crate::admin::http::AdminHttpClient;
@@ -19,6 +21,7 @@ use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::hex_lower;
 use crate::sync::http::SessionContext;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
@@ -112,6 +115,14 @@ pub(super) fn make_roster_ctx<'a>(
             device_id: "dev-a",
             signing_public_key: &alice.author.signer_public_key,
             signing_secret_key: &alice.author.signer_secret_key,
+            // The owner only: the seed has to remember each member that it registers.
+            checkpoints: RecipientCheckpoints::knowing(vec![VerifiedUserIdentity {
+                identity_trust_domain: "tearleads.test".to_owned(),
+                user_id: "alice".to_owned(),
+                signing_public_key: encode_canonical_base64(&alice.author.signer_public_key),
+                encapsulation_public_key: encode_canonical_base64(&alice.target.public_key),
+                device_state_hash: alice.target.user_device_state_hash.clone(),
+            }]),
         },
         admin_group_id: "grp-admins",
         admin_group_head: admin_head,

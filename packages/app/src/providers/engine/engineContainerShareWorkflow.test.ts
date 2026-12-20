@@ -35,6 +35,7 @@ describe("engineContainerShareWorkflow", () => {
       directoryUsers: [
         { signingKeyFingerprint: bob.signingFp, userId: "user-bob" },
       ],
+      enrollment: alice.enrollment,
       onWorkflow(kind, op, wfInput) {
         const uid = String(Reflect.get(wfInput, "userId") ?? "");
         const isBob = uid === "user-bob";
@@ -104,10 +105,13 @@ describe("engineContainerShareWorkflow", () => {
       shareCmd?.method === "remoteContainerMutation" &&
       shareCmd.input.operation === "share"
     ) {
-      expect(shareCmd.input.author.signerDeviceId).toBe("device-laptop-1");
-      expect(shareCmd.input.author.signerPublicKeyBase64).toBe(
-        alice.devicePublicKeyBase64 ?? "",
-      );
+      // The page names the device. Its key stays in the engine.
+      expect(shareCmd.input.author).toEqual({
+        organizationId: "org-1",
+        signerDeviceId: "laptop-1",
+        signerUserId: "user-alice",
+        useEnrolledDeviceSigner: true,
+      });
       expect(shareCmd.input.userTargets).toEqual([
         {
           keyFingerprint: aliceEpoch2Fp,
@@ -297,9 +301,11 @@ describe("engineContainerShareWorkflow", () => {
     const groupKemFp = await toFingerprint(groupKem.publicKey);
 
     let returnMalformedHead = false;
+    let groupRole = "admins";
     const importedUserIds: string[] = [];
     const harness = createShareWorkflowHarness({
       containerId: "folder-2",
+      enrollment: alice.enrollment,
       onExtraCommand(cmd) {
         if (cmd.method === "getOrgReadModel") {
           return makeOrgReadModelResult({
@@ -337,8 +343,9 @@ describe("engineContainerShareWorkflow", () => {
         if (kind === "remoteOrgWorkflow" && op === "loadPolicyHistory") {
           return {
             data: returnMalformedHead
-              ? { head: { stateHash: "d".repeat(64) } }
+              ? { groupRole, head: { stateHash: "d".repeat(64) } }
               : {
+                  groupRole,
                   head: {
                     encapsulationPublicKey: groupKemB64,
                     keyEpoch: 4,
@@ -361,6 +368,7 @@ describe("engineContainerShareWorkflow", () => {
     ) =>
       runEngineShareContainerWithGroup({
         accessLevel,
+        apiBaseUrl: "https://api.tearleads.test",
         client: harness.client,
         containerId: "folder-2",
         expectedGroupName,
@@ -369,15 +377,23 @@ describe("engineContainerShareWorkflow", () => {
         runtime: alice.runtime,
       });
 
-    expect(await invokeGroupShare("Wrong Name", "read")).toBe(false);
-    returnMalformedHead = true;
+    // The server's list calls the group "Engineering". Only the role that the
+    // organization signed counts, or else a name signed for the group.
     expect(await invokeGroupShare("Engineering", "read")).toBe(false);
+    groupRole = "members";
+    expect(await invokeGroupShare("Admins", "read")).toBe(false);
+    groupRole = "custom";
+    expect(await invokeGroupShare("Admins", "read")).toBe(false);
+    expect(await invokeGroupShare("Engineering", "read")).toBe(false);
+    groupRole = "admins";
+    returnMalformedHead = true;
+    expect(await invokeGroupShare("Admins", "read")).toBe(false);
     expect(
       harness.commands.some((c) => c.method === "remoteContainerMutation"),
     ).toBe(false);
 
     returnMalformedHead = false;
-    expect(await invokeGroupShare("Engineering", "write")).toBe(true);
+    expect(await invokeGroupShare("Admins", "write")).toBe(true);
 
     // Null-fingerprint directory user MUST NEVER be imported or added as signer!
     expect(importedUserIds).not.toContain("user-unpinned");

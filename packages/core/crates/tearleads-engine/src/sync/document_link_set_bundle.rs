@@ -1,6 +1,8 @@
 //! Content-key bundle construction (DEK rotation vs envelope carry/wrap) for
 //! [`super::document_link_set::mutate_document_link_set`].
 
+use std::fmt;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort};
 use zeroize::Zeroizing;
@@ -24,6 +26,67 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::http::SyncHttpClient;
 use super::mutations::author::ContainerMutationAuthor;
 use super::mutations::wraps::unwrap_container_kek_path_for_mutation;
+
+/// Whether a change is still called for by this device's rows, once so many
+/// requests were sent, and by a verified head.
+type StillWanted<'a, S> = &'a dyn Fn(&mut S, usize, &Value) -> Result<bool, SyncError>;
+
+/// A link change, with the condition that it is signed on.
+pub struct DocumentLinkSetChange<'a, S: ?Sized> {
+    pub(super) op: DocumentLinkSetOp,
+    still_wanted: Option<StillWanted<'a, S>>,
+}
+
+impl<S: ?Sized> fmt::Debug for DocumentLinkSetChange<'_, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DocumentLinkSetChange")
+            .field("op", &self.op)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S: ?Sized> DocumentLinkSetChange<'_, S> {
+    pub(super) fn is_wanted_for(
+        &self,
+        storage: &mut S,
+        requests: usize,
+        head: &Value,
+    ) -> Result<bool, SyncError> {
+        self.still_wanted
+            .map_or(Ok(true), |wanted| wanted(storage, requests, head))
+    }
+}
+
+impl<S: ?Sized> From<DocumentLinkSetOp> for DocumentLinkSetChange<'_, S> {
+    fn from(op: DocumentLinkSetOp) -> Self {
+        Self {
+            op,
+            still_wanted: None,
+        }
+    }
+}
+
+impl DocumentLinkSetOp {
+    /// Sends the change only for a head that `still_wanted` holds for, also after
+    /// the reads that signing it takes. A refused attempt is followed by one for a
+    /// newer head.
+    pub(super) fn only_if<S: ?Sized>(
+        self,
+        still_wanted: StillWanted<'_, S>,
+    ) -> DocumentLinkSetChange<'_, S> {
+        DocumentLinkSetChange {
+            op: self,
+            still_wanted: Some(still_wanted),
+        }
+    }
+
+    pub(super) const fn route(self) -> &'static str {
+        match self {
+            Self::Link => "link",
+            Self::Unlink => "unlink",
+        }
+    }
+}
 
 pub(super) struct ParsedDocLinkState<'a> {
     pub(super) doc_state: &'a Value,
@@ -219,7 +282,7 @@ fn carry_link_set_bundle<R: RngPort + ?Sized>(
                     container_manifest_hash: &t.manifest_hash,
                     container_key_epoch_id: &t.key_epoch_id,
                     container_key_epoch: t.key_epoch,
-                    container_public_key_b64: &t.key_public_key,
+                    container_public_key_b64: t.public_key.for_wrapping()?,
                 },
                 &current_dek,
             )?

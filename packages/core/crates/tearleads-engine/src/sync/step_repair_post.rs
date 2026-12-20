@@ -1,14 +1,22 @@
-//! Post-rekey phase dispatch for [`super::step_repair::RepairDocumentAncestorsStep`].
+//! Post-rekey phase dispatch, and reading the recipients of a rekey, for
+//! [`super::step_repair::RepairDocumentAncestorsStep`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
+use super::mutations::wire_types::classify_container_mutation_http_error;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase};
+use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
+use super::step_repair::{
+    CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
+};
+use super::step_repair_carried::{
+    decode_descendant_batch_response, people_of_descendants, rekey_error,
+};
 
 impl RepairDocumentAncestorsStep {
     pub(super) fn step_post_rekey_phase<P: StepPorts>(
@@ -28,31 +36,33 @@ impl RepairDocumentAncestorsStep {
             RepairPhase::AwaitCarriedDescendantProjections { ctx, unique_ids } => {
                 let raw = require_incoming_response(incoming, "carried_descendant_projs")?;
                 Ok(self
-                    .handle_carried_descendants_batch(deps, ctx, unique_ids, raw, warmed_users)?
+                    .handle_carried_descendants_batch(deps, ctx, unique_ids, raw)?
                     .map(SyncStepProgress::NeedHttp))
             }
-            RepairPhase::WarmCarriedDescendantPeers {
+            RepairPhase::RefreshCarriedRecipients {
                 ctx,
                 unique_ids,
                 served_by_id,
-                warmup,
+                reads,
             } => Ok(self
-                .step_warm_carried_peers(
+                .step_refresh_carried_recipients(
                     deps,
                     ctx,
                     unique_ids,
                     served_by_id,
-                    warmup,
+                    reads,
                     incoming,
-                    warmed_users,
                 )?
+                .map(SyncStepProgress::NeedHttp)),
+            RepairPhase::RefreshCitedPolicies { ctx, refresh } => Ok(self
+                .step_refresh_cited_policies(deps, ctx, refresh, incoming)?
                 .map(SyncStepProgress::NeedHttp)),
             RepairPhase::AwaitCarriedRekeyPost { ctx, carried_plans } => {
                 let raw = require_incoming_response(incoming, "carried_rekey_post")?;
-                self.handle_carried_rekey_post(deps, *ctx, &carried_plans, raw)?;
+                self.handle_carried_rekey_post(deps, ctx, &carried_plans, raw)?;
                 Ok(None)
             }
-            RepairPhase::RefreshTargetAfterRekey { target, sub } => Ok(self
+            RepairPhase::RefreshTarget { target, sub } => Ok(self
                 .step_refresh_target(deps, target, sub, incoming, warmed_users)?
                 .map(SyncStepProgress::NeedHttp)),
             RepairPhase::RefreshDocumentProjection(sub) => Ok(Some(
@@ -76,5 +86,143 @@ impl RepairDocumentAncestorsStep {
             }
             SyncStepProgress::Done(refreshed) => Ok(SyncStepProgress::Done(refreshed)),
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn step_refresh_recipients<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        target: Box<TargetRepairState>,
+        stale_level_id: String,
+        stale_proj: Value,
+        mut refresh: RecipientRefreshStep,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match refresh.step(deps, incoming) {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
+                self.phase = RepairPhase::RefreshRecipients {
+                    target,
+                    stale_level_id,
+                    stale_proj,
+                    refresh,
+                };
+                Ok(Some(req))
+            }
+            Ok(SyncStepProgress::Done(())) => {
+                self.submit_primary_rekey(deps, target, stale_level_id, stale_proj)
+            }
+            Err(err) if self.rollback.excuses(&err) => {
+                self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    pub(super) fn handle_carried_descendants_batch<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        ctx: Box<RekeyContext>,
+        unique_ids: Vec<String>,
+        raw: Result<HttpResponse, PortError>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let (served_by_id, reads) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
+        self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, reads, None)
+    }
+
+    fn step_refresh_carried_recipients<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        ctx: Box<RekeyContext>,
+        unique_ids: Vec<String>,
+        served_by_id: BTreeMap<String, Value>,
+        mut reads: CarriedReads,
+        mut incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let progress = loop {
+            let signers = match &mut reads {
+                CarriedReads::People(people) => break people.step(deps, incoming.take()),
+                CarriedReads::Signers(signers) => signers,
+            };
+            match signers.step(deps, incoming.take()) {
+                Ok(SyncStepProgress::Done(())) => {}
+                progress => break progress,
+            }
+            let held = signers.take_held();
+            match people_of_descendants(deps, &ctx.primary_plan, &served_by_id, held) {
+                Ok(people) => reads = CarriedReads::People(RecipientRefreshStep::new(people)),
+                Err(err) => break Err(err),
+            }
+        };
+        match progress {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
+                self.phase = RepairPhase::RefreshCarriedRecipients {
+                    ctx,
+                    unique_ids,
+                    served_by_id,
+                    reads,
+                };
+                Ok(Some(req))
+            }
+            Ok(SyncStepProgress::Done(())) => {
+                self.submit_carried_rekey(deps, ctx, unique_ids, &served_by_id)
+            }
+            Err(err) if self.rollback.excuses(&err) => {
+                self.query_descendants(deps, ctx, unique_ids).map(Some)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Reads the policies that the server says are newer than the cited ones, and
+    /// otherwise reports its refusal of the rekey.
+    pub(super) fn handle_rekey_refusal<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        ctx: Box<RekeyContext>,
+        err: SyncError,
+    ) -> Result<(), SyncError> {
+        let cited = OutdatedRecipients::named_by(
+            deps.storage,
+            &err,
+            deps.exec.group_policies(),
+            &mut self.policy_reads,
+        )?;
+        if cited.is_empty() {
+            let classified = classify_container_mutation_http_error(err);
+            return Err(rekey_error(classified, &ctx.stale_level_id));
+        }
+        self.rollback.query_sent();
+        self.phase = RepairPhase::RefreshCitedPolicies {
+            ctx,
+            refresh: RecipientRefreshStep::new(cited),
+        };
+        Ok(())
+    }
+
+    fn step_refresh_cited_policies<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        ctx: Box<RekeyContext>,
+        mut refresh: RecipientRefreshStep,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match refresh.step(deps, incoming) {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
+                self.phase = RepairPhase::RefreshCitedPolicies { ctx, refresh };
+                return Ok(Some(req));
+            }
+            Ok(SyncStepProgress::Done(())) => {}
+            // The rekey is planned from a fresh copy next, which reads the group again.
+            Err(err) if self.rollback.excuses(&err) => {}
+            Err(err) => return Err(err),
+        }
+        self.phase = RepairPhase::FetchStaleLevelContainer {
+            sub: Box::new(FetchVerifiedProjectionStep::container(
+                ctx.stale_level_id.clone(),
+            )),
+            target: ctx.target,
+            stale_level_id: ctx.stale_level_id,
+        };
+        Ok(None)
     }
 }

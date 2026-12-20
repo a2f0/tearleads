@@ -14,8 +14,8 @@ import {
   type EngineProviderEvent,
   type EngineProviderState,
   type EngineProviderTarget,
+  engineProviderWait,
   INITIAL_ENGINE_PROVIDER_STATE,
-  isEngineProviderWaitingForAnotherTab,
   transitionEngineProviderState,
 } from "./engineProviderMachine";
 import {
@@ -255,7 +255,7 @@ export function EngineProvider({ children }: PropsWithChildren) {
       state: store.state,
       subscribeHostState: store.subscribeHostState,
       terminateNow,
-      waitingForAnotherTab: isEngineProviderWaitingForAnotherTab(store.state),
+      engineWait: engineProviderWait(store.state),
     }),
     [
       close,

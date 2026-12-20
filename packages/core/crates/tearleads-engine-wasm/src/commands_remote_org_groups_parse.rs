@@ -6,23 +6,23 @@ use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
-use tearleads_engine::admin::policy_mutations::PrincipalSigner;
 #[cfg(test)]
-use tearleads_engine::admin::policy_mutations::{PrincipalGrantEntry, PrincipalHeadRef};
+use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
+use tearleads_engine::admin::policy_mutations::PrincipalSigner;
 use tearleads_engine::sync::WriterKeyMap;
-use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget,
-};
+use tearleads_engine::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
 #[cfg(test)]
 use crate::commands::{opt_str, req_str};
 #[cfg(test)]
 use crate::commands_remote_containers_parse::{
-    parse_author, parse_caller_keys, parse_signer_public_keys, parse_user_targets,
+    parse_caller_keys, parse_signer_public_keys, parse_user_targets,
 };
 #[cfg(test)]
 use crate::commands_remote_org_local::{OrgWorkflowSpec, parse_journal_scope};
+use crate::commands_sync_creds::SyncAuthorInputCore;
 #[cfg(test)]
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};
 
@@ -34,12 +34,13 @@ pub(crate) struct OwnedPrincipalSigner {
 }
 
 impl OwnedPrincipalSigner {
-    pub(crate) fn borrow(&self) -> PrincipalSigner<'_> {
+    pub(crate) fn borrow(&self, checkpoints: RecipientCheckpoints) -> PrincipalSigner<'_> {
         PrincipalSigner {
             user_id: &self.user_id,
             device_id: &self.device_id,
             signing_public_key: &self.signing_public_key,
             signing_secret_key: &self.signing_secret_key,
+            checkpoints,
         }
     }
 }
@@ -64,7 +65,7 @@ pub(crate) struct GroupCommitSpec {
     pub(crate) read_model_cursor: Option<String>,
     pub(crate) organization_state_hash: String,
     pub(crate) change: RequestedGroupChange,
-    pub(crate) author: ContainerMutationAuthor,
+    pub(crate) author: SyncAuthorInputCore,
     pub(crate) caller_keys: CallerUnwrapKeys,
     pub(crate) user_targets: StringMap<UserEncryptionTarget>,
     pub(crate) signer_public_keys: WriterKeyMap,
@@ -110,11 +111,6 @@ pub(crate) fn parse_owned_signer(
 }
 
 #[cfg(test)]
-pub(crate) fn parse_head_ref(val: &Value) -> Result<PrincipalHeadRef, (&'static str, String)> {
-    PrincipalHeadRef::from_json(val).map_err(|e| ("invalid_params", e.to_string()))
-}
-
-#[cfg(test)]
 pub(crate) fn parse_group_commit_spec(
     operation: &str,
     params: &Value,
@@ -149,7 +145,7 @@ pub(crate) fn parse_group_commit_spec(
         read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
         organization_state_hash: text("organizationStateHash")?,
         change,
-        author: parse_author(params)?,
+        author: crate::commands_sync_creds::parse_author_input_json(params)?,
         caller_keys: parse_caller_keys(params)?,
         user_targets: parse_user_targets(params)?,
         signer_public_keys: parse_signer_public_keys(params)?,

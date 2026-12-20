@@ -21,6 +21,108 @@ conflicting checkpoints remain integrity errors. The retained purge-time proof
 alone cannot resolve this ordering ambiguity, so deletion after a later path
 checkpoint is not guaranteed.
 
+The proof's authorizing path is normally checked against a fresh projection of
+the document's folder. Once that folder is deleted too, the server has none left
+to serve. The client then accepts the path that came with the proof only if every
+head on it is the one it last verified for that folder itself
+([`sync/step_doc_purge.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_doc_purge.rs)).
+It first loads the groups that this path names, as it does after a read of the
+folder: the signer's access can come from one of them. Otherwise it keeps its
+copy: an unsigned not-found answer never removes one. A proof that is refused
+during a deletion is recorded as a security incident under the same rule as in
+the document's own sync.
+
+## Before a purge is signed
+
+A purge is permanent, and the folder a document is shown in comes from an
+unsigned listing that may be old or false. The listing therefore only says what
+the user selected. Right before signing, the client compares that selection with
+the document's verified head, which must not be older than its own checkpoints
+([`sync/purge_placement.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs)):
+
+- The document has no signed link outside the folders being deleted.
+- The signed path runs through the selected folder, below the parent it was
+  selected in.
+- If the folder was shown in the Trash, the signed path runs through that Trash,
+  and the Trash has its slot in its own signed state.
+
+If any of this fails, or the user may no longer read the document, nothing is
+signed. The client sets the document's local
+folders to the signed ones, unless a move made on this device is still to be
+sent, counts the document as kept, and goes on with the rest. A note made on this
+device whose document somebody else created is kept too: it is freed from that
+document first, as [TLP-04](../protocol-specification/tlp-04-document-sync.md)
+describes. An unlink is checked
+the same way against the exact head that it is signed for. The API refuses a purge
+or unlink signed for an older head, so a move that commits in between also keeps
+the document. Its local folders are then corrected by the next sync.
+
+A document in several selected folders is taken out of them one by one. After
+each unlink the client shows it in a folder that the verified head still names,
+so that it does not hold back the one it has left if a later step is refused.
+
+Two things have no signed links to compare:
+
+- **A document that was never sent** goes by the signed path of the folder it is
+  in, which is read again first.
+- **An empty folder** is deleted by an unsigned request. The API refuses it if the
+  folder is no longer below the expected one. A folder inside the Trash is deleted
+  only once the Trash has been verified, by a document purged from it or by its
+  own signed path. If a folder in the Trash was selected, its path is read again
+  for this. Empty folders inside a folder selected outside the Trash, which the
+  app does not offer, are deleted without this check.
+
+If the signed path that decides cannot be read, nothing is deleted on it, also
+when the server only says that the folder is gone.
+
+The check runs for each document right before its own purge, not for all of them
+up front. If a deletion is interrupted, some documents may already be purged while
+others remain, but each of them was verified to be in the selection.
+
+### A deletion in several runs
+
+One run of the engine sends at most 24 requests, which is enough for nine
+documents. It is that short because the engine starts a run over after each
+answer and prepares every earlier step again. A run also begins nothing new after
+15 seconds, since its caller waits only 30 seconds for it. What the user selected
+is read once, when the deletion starts
+([`sync/purge_selection.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_selection.rs)):
+the documents, the folders, and where they were. A run that has no requests left
+hands back what it has not reached, and the caller starts the next run with that
+([`engineContainerPurge.ts`](../../packages/client-sdk/src/engine-workflows/containers/engineContainerPurge.ts)).
+
+- Nothing about the deletion is stored. If the app closes between two runs, what
+  was purged is gone, the rest is still in the Trash, and emptying the Trash again
+  starts a new deletion.
+- If one request alone takes so long that the caller stops waiting, the engine
+  still finishes that run and stores what it did. No other run follows, and the
+  caller learns of it through `onUnanswered`.
+- If the user stops the deletion, no further run starts, also not one that still
+  waits for its turn. A run that has started goes on to its end, because it is one
+  command of the engine.
+- What is moved into a selected folder after the start is not deleted. The folder
+  is then kept, because it is not empty.
+- What is moved out of the selection on this device after the start is kept too,
+  even if the move is not sent yet and no signed path shows it. This also holds
+  during a run, until the request that deletes the item is sent
+  ([`sync/purge_run.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_run.rs)).
+  What was never sent is deleted without a request, so it can be moved out until
+  the last answer of its run is in.
+- What the user may no longer read or change is kept, and the rest is deleted.
+- A document that is also in a folder outside the selection is only taken out of
+  the selected one, and gets a new key that is wrapped for the folder it stays in.
+  The client keeps it if the user may not write in that folder, or if that folder
+  needs a new key first and the user cannot see to it. If the client went by an
+  older head, it reads the document once more before it decides. If the other folder
+  turns out to be gone, the document still stays this time, because the client has
+  shown it there as well. The next deletion takes it.
+- An answer that contradicts a signature, a lost connection, and a missing second
+  factor still end the deletion, and the user hears of them.
+- Each item is tried once. What a run kept is not tried again by the next one, so
+  it cannot use up the requests of the items after it.
+- A document or folder that is already gone when its turn comes is skipped. A
+  document that was sent in the meantime is purged on the server as well.
+
 [Principal](../glossary/principals.md#principal) dependencies use compact
 [`policyEvidence` sources](../principals/projection-policy-evidence.md) and
 signed directory payloads. A source is capped at the exact historical citation

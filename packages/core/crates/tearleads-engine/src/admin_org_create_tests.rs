@@ -175,20 +175,8 @@ fn purged_org_replacement_signs_verifies_pins_checkpoints_and_rejects_tamper() {
     let fp = hex_lower(&sha256_bytes(&pk));
 
     let unsigned = OrganizationReplacementAuthorization {
-        replaces_organization_id: OLD_ORG_ID.to_owned(),
-        organization_id: NEW_ORG_ID.to_owned(),
-        root_container_id: ROOT_CTR_ID.to_owned(),
-        user_id: USER_ID.to_owned(),
-        organization_state_hash: h('1'),
-        admin_group_id: ADMIN_GRP_ID.to_owned(),
-        admin_group_state_hash: h('2'),
-        member_group_id: MEMBER_GRP_ID.to_owned(),
-        member_group_state_hash: h('3'),
-        root_manifest_hash: h('4'),
-        root_metadata_document_id: META_DOC_ID.to_owned(),
-        signer_device_id: "root".to_owned(),
         signer_key_fingerprint: fp,
-        signature: String::new(),
+        ..unsigned_replacement()
     };
     let signed =
         sign_organization_replacement_authorization(&mut rng, &unsigned, &pk, &sk).unwrap();
@@ -220,18 +208,11 @@ fn purged_org_replacement_signs_verifies_pins_checkpoints_and_rejects_tamper() {
     assert!(sign_organization_replacement_authorization(&mut rng, &self_rep, &pk, &sk).is_err());
 
     // Valid replacement submit pins founder + 3 genesis policy checkpoints and retains attempt until finalize.
-    let req = CreateOrganizationSubmitRequest {
-        user_id: USER_ID.to_owned(),
-        organization_id: NEW_ORG_ID.to_owned(),
-        root_container_id: ROOT_CTR_ID.to_owned(),
-        replaces_organization_id: Some(OLD_ORG_ID.to_owned()),
-        #[cfg(feature = "billing")]
-        native_subscription_restore: false,
-        creation_intent: None,
-        request_body: create_req_body(NEW_ORG_ID, ROOT_CTR_ID, Some(&signed_json)),
-        replacement_signer_public_key: Some(pk.clone()),
-        now_iso: NOW_ISO.to_owned(),
-    };
+    let req = replacement_request(
+        NEW_ORG_ID,
+        create_req_body(NEW_ORG_ID, ROOT_CTR_ID, Some(&signed_json)),
+        &pk,
+    );
     let resp_json = create_resp_body(NEW_ORG_ID, ROOT_CTR_ID, Some(&signed_json));
     let mut http = ScriptedHttp::new(vec![json_resp(200, &resp_json), json_resp(200, &resp_json)]);
     let mut client = admin_client(&mut http, &clock);
@@ -261,6 +242,112 @@ fn purged_org_replacement_signs_verifies_pins_checkpoints_and_rejects_tamper() {
         let mut client2 = admin_client(&mut http2, &clock);
         submit_organization_creation(&mut db, &mut client2, &native_req).unwrap();
         assert!(remove_native_restore_provisioning_attempt(&mut db, USER_ID, NEW_ORG_ID).unwrap());
+    }
+}
+
+/// The server committed a replacement and its answer was lost. Then the user's key
+/// changed. The server answers the new request with the organization it has linked.
+#[test]
+fn a_replacement_stored_for_an_older_key_is_dropped_and_the_linked_one_adopted() {
+    const LOST_ORG_ID: &str = "99999999-9999-4999-8999-999999999999";
+    let dir = TempTestDir::new("admin-org-replace-key-change");
+    let mut db = open_chacha_db(&dir, "replace.db", 23);
+    let clock = FixedClock(1_765_000_000_000);
+    let mut rng = TestRng(9);
+    let mut seed = [0_u8; 32];
+    rng.fill_bytes(&mut seed).unwrap();
+    let (pk, sk) = ml_dsa87_keygen(&seed).unwrap();
+    let mut replacement = |organization_id: &str, key: char| {
+        let unsigned = OrganizationReplacementAuthorization {
+            organization_id: organization_id.to_owned(),
+            signer_key_fingerprint: hex_lower(&sha256_bytes(&pk)),
+            ..unsigned_replacement()
+        };
+        let signed =
+            sign_organization_replacement_authorization(&mut rng, &unsigned, &pk, &sk).unwrap();
+        let signed = signed.to_json();
+        let mut body = create_req_body(organization_id, ROOT_CTR_ID, Some(&signed));
+        body["initialAdminGroup"] = json!({ "initialGroupPolicy": {
+            "memberEnvelopes": [{ "memberKeyFingerprint": h(key) }],
+        }});
+        let request = replacement_request(organization_id, body, &pk);
+        (
+            request,
+            create_resp_body(organization_id, ROOT_CTR_ID, Some(&signed)),
+        )
+    };
+    let (first, linked) = replacement(LOST_ORG_ID, '6');
+    let (second, _) = replacement(NEW_ORG_ID, '7');
+
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(503, &json!({ "error": "answer lost" })),
+        json_resp(200, &linked),
+        json_resp(200, &linked),
+    ]);
+    let mut client = admin_client(&mut http, &clock);
+    assert!(submit_organization_creation(&mut db, &mut client, &first).is_err());
+    let outcome = submit_organization_creation(&mut db, &mut client, &second).unwrap();
+    let CreateOrganizationOutcome::Created {
+        response,
+        adopted_replacement: true,
+    } = outcome
+    else {
+        panic!("expected the linked organization, got {outcome:?}");
+    };
+    assert_eq!(response.organization_id, LOST_ORG_ID);
+    let finalized =
+        finalize_organization_replacement(&mut db, &mut client, OLD_ORG_ID, USER_ID, &pk, NOW_ISO)
+            .unwrap();
+    assert_eq!(finalized.organization_id, LOST_ORG_ID);
+    let stored = get_org_provisioning_attempt(&mut db, OLD_ORG_ID).unwrap();
+    assert!(stored.is_none());
+
+    drop(client);
+    let sent: Vec<Value> = http
+        .seen
+        .iter()
+        .map(|request| serde_json::from_slice(&request.body).unwrap())
+        .collect();
+    let ids: Vec<_> = sent.iter().map(|body| &body["organizationId"]).collect();
+    assert_eq!(ids, [LOST_ORG_ID, NEW_ORG_ID, NEW_ORG_ID]);
+}
+
+/// Authorization to replace the old organization, before it is signed.
+fn unsigned_replacement() -> OrganizationReplacementAuthorization {
+    OrganizationReplacementAuthorization {
+        replaces_organization_id: OLD_ORG_ID.to_owned(),
+        organization_id: NEW_ORG_ID.to_owned(),
+        root_container_id: ROOT_CTR_ID.to_owned(),
+        user_id: USER_ID.to_owned(),
+        organization_state_hash: h('1'),
+        admin_group_id: ADMIN_GRP_ID.to_owned(),
+        admin_group_state_hash: h('2'),
+        member_group_id: MEMBER_GRP_ID.to_owned(),
+        member_group_state_hash: h('3'),
+        root_manifest_hash: h('4'),
+        root_metadata_document_id: META_DOC_ID.to_owned(),
+        signer_device_id: "root".to_owned(),
+        signer_key_fingerprint: String::new(),
+        signature: String::new(),
+    }
+}
+
+fn replacement_request(
+    organization_id: &str,
+    request_body: Value,
+    signer_public_key: &[u8],
+) -> CreateOrganizationSubmitRequest {
+    CreateOrganizationSubmitRequest {
+        user_id: USER_ID.to_owned(),
+        organization_id: organization_id.to_owned(),
+        root_container_id: ROOT_CTR_ID.to_owned(),
+        replaces_organization_id: Some(OLD_ORG_ID.to_owned()),
+        #[cfg(feature = "billing")]
+        native_subscription_restore: false,
+        creation_intent: None,
+        request_body,
+        replacement_signer_public_key: Some(signer_public_key.to_vec()),
+        now_iso: NOW_ISO.to_owned(),
     }
 }
 

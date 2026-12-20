@@ -12,6 +12,7 @@ import {
 
 const NO_IDENTITY = {
   databaseStatus: "idle",
+  engineWait: null,
   hasIdentity: false,
   identityRestoreSettled: true,
   identityTransitionInFlight: false,
@@ -70,6 +71,34 @@ test("a database that failed to open is still being retried, not given up on", (
 test("an open database can always be read", () => {
   expect(
     resolveSyncUnavailableReason({ ...NO_IDENTITY, databaseStatus: "ready" }),
+  ).toBeNull();
+});
+
+test("an open database whose engine is gone is never reported as synced", () => {
+  for (const [engineWait, title] of [
+    ["other-version", "Not syncing — another tab uses a different version"],
+    ["stopped", "Not syncing — the local database stopped"],
+  ] as const) {
+    const unavailableReason = resolveSyncUnavailableReason({
+      ...NO_IDENTITY,
+      databaseStatus: "ready",
+      engineWait,
+      hasIdentity: true,
+    });
+    const status = resolveSyncStatus({ ...SETTLED, unavailableReason });
+    expect(
+      describeSyncStatus({ ...DESCRIBED, status, unavailableReason }),
+    ).toBe(title);
+    expect(
+      describeSyncStatusDetails({ ...LOADING_DETAILS, unavailableReason }),
+    ).toHaveLength(1);
+  }
+  expect(
+    resolveSyncUnavailableReason({
+      ...NO_IDENTITY,
+      databaseStatus: "ready",
+      engineWait: "busy",
+    }),
   ).toBeNull();
 });
 

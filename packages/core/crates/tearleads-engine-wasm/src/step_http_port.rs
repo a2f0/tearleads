@@ -82,6 +82,14 @@ impl StepHttpPort {
         }
     }
 
+    /// How many requests of a replayed workflow were answered.
+    pub(crate) const fn answered_count(&self) -> usize {
+        match self {
+            Self::Tape { completed, .. } => completed.len(),
+            _ => 0,
+        }
+    }
+
     pub(crate) fn into_tape_parts(self) -> (Vec<RecordedHttpStep>, TapePhase) {
         match self {
             Self::Tape { completed, phase } => (completed, phase),

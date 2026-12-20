@@ -22,13 +22,14 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
-use crate::commands_remote_org_admission::{
-    exec_flush_personal_org_rotation, exec_verify_roster_recipient,
-};
+use crate::commands_remote_org_admission::exec_verify_roster_recipient;
 use crate::commands_remote_org_groups::execute_group_commit;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_org_parse::LeaveOrgPayload;
+use crate::commands_remote_org_stored_key::{keep_verified_key_state, stored_key};
+use crate::commands_remote_rotation_marker::exec_settled_personal_org_rotation;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
 
@@ -98,6 +99,7 @@ fn exec_provision_org<H: EngineHostCallbacks>(
             "expected ProvisionOrganization spec".to_owned(),
         ));
     };
+    let key_before = stored_key(storage, client, user_id)?;
     let provisioned = match provision_organization(
         storage,
         client,
@@ -141,7 +143,11 @@ fn exec_provision_org<H: EngineHostCallbacks>(
                 Vec::new(),
             ));
         }
-        Err(err) => return Err(err),
+        // `Ok` again, to keep what the client has just verified: that this device
+        // was removed, or that its key is old.
+        Err(err) => {
+            return keep_verified_key_state(storage, client, user_id, &key_before, err, now_iso);
+        }
     };
     if !provisioned.adopted_replacement
         && let Some(exec) = executor
@@ -266,7 +272,7 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         OrgWorkflowSpec::LeaveOrganization {
             organization_id,
             payload,
-        } => exec_leave_org(client, rng, organization_id, payload, now_iso),
+        } => exec_leave_org(storage, client, rng, organization_id, payload, now_iso),
         OrgWorkflowSpec::ListUserOrganizations
         | OrgWorkflowSpec::UpdateOrganizationMembership { .. }
         | OrgWorkflowSpec::UpdateOrgProfile { .. }
@@ -282,7 +288,7 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         OrgWorkflowSpec::VerifyRosterRecipient(inner) => {
             exec_verify_roster_recipient(storage, client, inner, now_iso)
         }
-        OrgWorkflowSpec::FlushPersonalOrgRotation(inner) => exec_flush_personal_org_rotation(
+        OrgWorkflowSpec::FlushPersonalOrgRotation(inner) => exec_settled_personal_org_rotation(
             storage, client, rng, held, executor, inner, now_ms, now_iso,
         ),
         _ => Err(SyncError::Protocol(
@@ -389,6 +395,7 @@ fn exec_org_creation<H: EngineHostCallbacks>(
 
 #[inline(never)]
 fn exec_leave_org<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
     organization_id: &str,
@@ -415,11 +422,14 @@ fn exec_leave_org<H: EngineHostCallbacks>(
                 vec!["org-manager", "system-monitor"],
             ))
         }
+        LeaveOrgPayload::SignWithEnrolledDevice { .. } => Err(SyncError::protocol(
+            "the enrolled device's signing key was not loaded",
+        )),
         LeaveOrgPayload::Sign {
             members_head,
             signer,
         } => {
-            let borrowed = signer.borrow();
+            let borrowed = signer.borrow(RecipientCheckpoints::load(storage)?);
             let signed = sign_organization_leave_request(
                 rng,
                 &borrowed,

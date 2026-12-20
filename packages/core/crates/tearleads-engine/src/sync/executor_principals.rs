@@ -9,6 +9,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
 };
+use tearleads_client::repos::principal_policy::PrincipalPolicyBundle;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -22,9 +23,12 @@ use super::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::principal_sync::ExpectedPrincipalHead;
+use super::root_founders::Founders;
+use crate::admin::policy_history_persist::store_verified_policy;
 
 #[derive(Debug)]
 pub(super) struct StagedPolicyCheckpoint {
+    pub(super) principal_type: &'static str,
     pub(super) principal_id: String,
     pub(super) organization_id: String,
     pub(super) version: i64,
@@ -40,7 +44,41 @@ pub(super) struct StagedGroupPolicyWarmup {
     pub(super) group_secret_keys_by_epoch_id:
         tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>,
     pub(super) checkpoints: Vec<StagedPolicyCheckpoint>,
+    /// Verified policies to store if their checkpoint is.
+    pub(super) histories: Vec<PrincipalPolicyBundle>,
     pub(super) authority_parents: BTreeMap<String, String>,
+    /// For the root folders that this device has not seen before.
+    pub(super) founders: Founders,
+}
+
+impl StagedGroupPolicyWarmup {
+    /// The organization that this pass verified the group for.
+    pub(super) fn organization_of(&self, group_id: &str) -> Option<&str> {
+        self.checkpoints
+            .iter()
+            .find(|it| it.principal_type == "group" && it.principal_id == group_id)
+            .map(|it| it.organization_id.as_str())
+    }
+
+    /// Stages only the newest state of each policy, and returns whether this is it.
+    /// One pass can read a policy twice, and the second answer can be the older one.
+    pub(super) fn stage_checkpoint(&mut self, checkpoint: StagedPolicyCheckpoint) -> bool {
+        let same = |staged: &StagedPolicyCheckpoint| {
+            staged.principal_type == checkpoint.principal_type
+                && staged.principal_id == checkpoint.principal_id
+        };
+        let mut staged = self.checkpoints.iter().filter(|it| same(it));
+        if staged.any(|it| it.version > checkpoint.version) {
+            return false;
+        }
+        // Two states of one version both stay, so that the commit refuses them.
+        self.checkpoints.retain(|it| {
+            !same(it)
+                || (it.version == checkpoint.version && it.state_hash != checkpoint.state_hash)
+        });
+        self.checkpoints.push(checkpoint);
+        true
+    }
 }
 
 impl std::fmt::Debug for StagedGroupPolicyWarmup {
@@ -67,17 +105,29 @@ pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
     if !staged.checkpoints.is_empty() {
         run_in_savepoint(storage, "commit_group_policies", |tx| {
             for cp in &staged.checkpoints {
-                let _ =
-                    pin_principal_policy_owner(tx, "group", &cp.principal_id, &cp.organization_id)?;
+                let _ = pin_principal_policy_owner(
+                    tx,
+                    cp.principal_type,
+                    &cp.principal_id,
+                    &cp.organization_id,
+                )?;
                 let _ = advance_principal_policy_checkpoint(
                     tx,
-                    "group",
+                    cp.principal_type,
                     &cp.principal_id,
                     &cp.organization_id,
                     cp.version,
                     &cp.state_hash,
                     now_iso,
                 )?;
+                let history = staged.histories.iter().find(|it| {
+                    it.principal_type == cp.principal_type
+                        && it.principal_id == cp.principal_id
+                        && it.state_hash == cp.state_hash
+                });
+                if let Some(history) = history {
+                    store_verified_policy(tx, history, cp.version)?;
+                }
             }
             Ok(())
         })?;
@@ -290,54 +340,6 @@ pub(super) fn unwrap_matching_member_envelope(
         return Ok(Some(sk));
     }
     Ok(None)
-}
-
-/// Extracts the single group `principalId` referenced as `externalAuthority`
-/// across a principal policy bundle's `currentState` and `previousStates`, if any.
-pub(super) fn extract_bundle_external_authority_id(
-    bundle: &Value,
-) -> Result<Option<String>, SyncError> {
-    let mut found: Option<String> = None;
-    let mut inspect_state = |state: &Value| -> Result<(), SyncError> {
-        let Some(ext) = state.get("externalAuthority").filter(|v| !v.is_null()) else {
-            return Ok(());
-        };
-        let ptype = ext.get("principalType").and_then(Value::as_str);
-        let pid = ext
-            .get("principalId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
-        if ptype != Some("group") {
-            return Err(SyncError::protocol(
-                "principal policy externalAuthority must reference a group",
-            ));
-        }
-        let Some(pid) = pid else {
-            return Err(SyncError::protocol(
-                "principal policy externalAuthority missing principalId",
-            ));
-        };
-        if let Some(ref existing) = found
-            && existing != pid
-        {
-            return Err(SyncError::protocol(
-                "principal policy bundle cites multiple externalAuthority principals",
-            ));
-        }
-        found = Some(pid.to_owned());
-        Ok(())
-    };
-    if let Some(prev) = bundle.get("previousStates").and_then(Value::as_array) {
-        for entry in prev {
-            if let Some(st) = entry.get("state") {
-                inspect_state(st)?;
-            }
-        }
-    }
-    if let Some(cur) = bundle.get("currentState") {
-        inspect_state(cur)?;
-    }
-    Ok(found)
 }
 
 type PolicyHeadKey = (u64, u64, String, String);

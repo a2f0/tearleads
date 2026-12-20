@@ -12,7 +12,10 @@ import "tearleads/engine/v1/org.proto";
 // notice dismissal.
 service EngineQueryService {
   rpc ListAllDocuments(ListAllDocumentsRequest) returns (ListAllDocumentsResponse);
+  rpc DigestDocuments(DigestDocumentsRequest) returns (DigestDocumentsResponse);
+  rpc DigestDocumentFolders(DigestDocumentFoldersRequest) returns (DigestDocumentFoldersResponse);
   rpc LoadDocumentSummary(LoadDocumentSummaryRequest) returns (LoadDocumentSummaryResponse);
+  rpc FindDocumentSummary(FindDocumentSummaryRequest) returns (FindDocumentSummaryResponse);
   rpc SearchDocuments(SearchDocumentsRequest) returns (SearchDocumentsResponse);
   rpc QueryCalendar(QueryCalendarRequest) returns (QueryCalendarResponse);
   rpc ListCalendarSources(ListCalendarSourcesRequest) returns (ListCalendarSourcesResponse);
@@ -104,11 +107,57 @@ message ListAllDocumentsRequest {
   ListAllDocumentsSort sort = 5;
   optional uint64 offset = 6;
   optional uint32 limit = 7;
+  // Only the documents of these shards; see DigestDocuments.
+  optional StringListFilter shards = 8;
 }
 
 message ListAllDocumentsResponse {
   repeated DocumentSummary documents = 1;
+  // How many documents match. When it is more than were returned, the caller
+  // has a page and not the whole list.
   uint64 total_count = 2;
+  // The fingerprints of the shards that the request names, as they were when
+  // these documents were read.
+  repeated DocumentShardDigest shards = 3;
+}
+
+// Fingerprints the documents that ListAllDocuments returns for the same
+// filters. A caller that holds the rows reads again only the shards whose
+// fingerprint changed.
+message DigestDocumentsRequest {
+  optional string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  optional string document_kind = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+// A document stays in one shard for good, so its shard can be read by itself
+// and no write can move a row out of it.
+message DocumentShardDigest {
+  string shard = 1;
+  uint64 document_count = 2;
+  // Changes with anything that a document summary shows.
+  string content = 3;
+}
+
+message DigestDocumentsResponse {
+  repeated DocumentShardDigest shards = 1;
+}
+
+message DigestDocumentFoldersRequest {}
+
+// A document that is linked into several containers counts in each of them.
+message DocumentFolderDigest {
+  // Absent for the documents that no container holds.
+  optional string container_id = 1;
+  uint64 document_count = 2;
+  // Changes only when a document enters or leaves.
+  string members = 3;
+  // Changes also when a document gets its remote ID, or when its own place
+  // becomes a link or the other way round.
+  string identities = 4;
+}
+
+message DigestDocumentFoldersResponse {
+  repeated DocumentFolderDigest folders = 1;
 }
 
 message LoadDocumentSummaryRequest {
@@ -117,6 +166,19 @@ message LoadDocumentSummaryRequest {
 }
 
 message LoadDocumentSummaryResponse {
+  optional DocumentSummary document = 1;
+}
+
+// Finds the local row of one remote document, of any kind. A row that does not
+// have its remote ID yet matches by local ID, and loses to one that has it.
+message FindDocumentSummaryRequest {
+  string document_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  // Only a document in this container, as its place or as a link.
+  optional string container_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  bool require_hydrated = 3;
+}
+
+message FindDocumentSummaryResponse {
   optional DocumentSummary document = 1;
 }
 
@@ -228,6 +290,7 @@ message ListCalendarSourcesResponse {
 
 message ListContactsRequest {
   optional string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  // Without a limit, every contact.
   optional uint32 limit = 2;
 }
 
@@ -243,6 +306,7 @@ message ContactSummary {
   optional string encapsulation_public_key = 9;
   bool is_self = 10;
   string updated_at = 11;
+  optional string effective_access_level = 12;
 }
 
 message ListContactsResponse {

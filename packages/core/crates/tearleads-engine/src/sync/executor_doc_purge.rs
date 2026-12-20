@@ -10,30 +10,30 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
-use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::encode_version_vector;
 use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for_doc;
 
 use super::SyncError;
 use super::document_pull::read_sendable_processed_cursor;
-use super::document_stale_heal::is_content_key_bundle_stale;
 use super::document_stale_heal_seal::extract_doc_org_id;
-use super::document_stale_heal_support::{req_field, verified_link_set_manifest_hash};
+use super::document_stale_heal_support::req_field;
 use super::document_sync_types::WriterKeyIdentity;
 use super::document_sync_wire::DocumentPullFrontier;
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
 use super::executor_doc_adopt_move::has_replayable_placement_intent;
-use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
+use super::manifest_epoch::ManifestEpoch;
 use super::mutations::author::{AccessEventSignInput, sign_access_event};
-use super::projections_citations::HeldProjectionCitations;
+use super::mutations::wire_types::is_already_purged_or_missing_doc_error;
 use super::purge::{
     CommittedDocumentPurge, fetch_document_purge_proof, submit_document_purge,
     verify_and_commit_document_purge_proof,
 };
+use super::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
 use super::tail_settlement::reconstruct_document_from_storage;
 
 /// Persists a non-terminal [`DocumentSyncFailure`] diagnostic on `(app_kind, local_id)`.
@@ -60,48 +60,38 @@ pub(super) fn record_sync_failure<S: StoragePort + ?Sized>(
 }
 
 /// Resolves `(expected_link_set_manifest_hash, expected_target_hash)` for a
-/// read-only pull against `doc_projection`. When the projection's
-/// `contentKeyBundle` is stale relative to `documentKekTargets` (e.g. a linked
-/// container rotated its KEK after the document's last write), the API permits
-/// read-only pulls bound to the latest stored bundle's verified
-/// `(linkSetManifestHash, targetHash)` pair so readers are not bricked behind
-/// key-wrapping staleness.
+/// read-only pull against `doc_projection`: the pair of the latest stored
+/// `contentKeyBundle`. It is the current pair unless a linked container rotated
+/// its KEK after the document's last write, and then the API still permits
+/// read-only pulls bound to it. Whether the key is out of date is a question
+/// for the next write, and only a writer is served what answers it.
 pub(super) fn pull_frontier_expectations(
     doc_projection: &Value,
 ) -> Result<(String, String), SyncError> {
-    if is_content_key_bundle_stale(doc_projection)? {
-        let bundle = doc_projection
-            .get("contentKeyBundle")
-            .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
-        let bundle_ls = req_field(bundle, "linkSetManifestHash", "contentKeyBundle")?;
-        let bundle_th = req_field(bundle, "targetHash", "contentKeyBundle")?;
-        let head_mh = doc_projection
-            .get("documentManifest")
-            .and_then(|m| m.get("manifestHash"))
-            .and_then(Value::as_str);
-        let in_history = doc_projection
-            .get("documentManifestHistory")
-            .and_then(Value::as_array)
-            .is_some_and(|history| {
-                history.iter().any(|entry| {
-                    entry.get("manifestHash").and_then(Value::as_str) == Some(bundle_ls)
-                })
-            });
-        if head_mh != Some(bundle_ls) && !in_history {
-            return Err(SyncError::Crypto(
-                "stale contentKeyBundle linkSetManifestHash missing from verified document manifest history"
-                    .to_owned(),
-            ));
-        }
-        return Ok((bundle_ls.to_owned(), bundle_th.to_owned()));
+    let bundle = doc_projection
+        .get("contentKeyBundle")
+        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
+    let bundle_ls = req_field(bundle, "linkSetManifestHash", "contentKeyBundle")?;
+    let bundle_th = req_field(bundle, "targetHash", "contentKeyBundle")?;
+    let head_mh = doc_projection
+        .get("documentManifest")
+        .and_then(|m| m.get("manifestHash"))
+        .and_then(Value::as_str);
+    let in_history = doc_projection
+        .get("documentManifestHistory")
+        .and_then(Value::as_array)
+        .is_some_and(|history| {
+            history
+                .iter()
+                .any(|entry| entry.get("manifestHash").and_then(Value::as_str) == Some(bundle_ls))
+        });
+    if head_mh != Some(bundle_ls) && !in_history {
+        return Err(SyncError::Crypto(
+            "contentKeyBundle linkSetManifestHash missing from verified document manifest history"
+                .to_owned(),
+        ));
     }
-    let kek_targets = doc_projection
-        .get("documentKekTargets")
-        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
-    let expected_ls = verified_link_set_manifest_hash(doc_projection, kek_targets)?.to_owned();
-    let expected_th =
-        req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?.to_owned();
-    Ok((expected_ls, expected_th))
+    Ok((bundle_ls.to_owned(), bundle_th.to_owned()))
 }
 
 /// Builds the current [`DocumentPullFrontier`] and optional sendable cursor.
@@ -155,7 +145,7 @@ pub(super) fn read_bundle_epoch(doc_projection: &Value) -> Result<u32, SyncError
     u32::try_from(ep_u64).map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))
 }
 
-/// Persists updated verified `access_epoch`, `access_state_hash`, and container links.
+/// Stores the epoch and hash of the verified access manifest, and its container links.
 pub(super) fn sync_document_access_metadata<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -164,12 +154,33 @@ pub(super) fn sync_document_access_metadata<S: StoragePort + ?Sized>(
     doc_projection: &Value,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let epoch = i64::from(read_bundle_epoch(doc_projection)?);
+    let epoch = ManifestEpoch::of_projection(doc_projection)?;
     let doc_mh = doc_projection
         .get("documentManifest")
         .and_then(|m| m.get("manifestHash"))
         .and_then(Value::as_str)
         .map(str::to_owned);
+    run_in_savepoint(storage, "sync_doc_access_meta", |tx| {
+        if let Some(mut row) = get_document(tx, app_kind, local_id)? {
+            row.access_epoch = epoch.get();
+            row.access_state_hash = doc_mh;
+            now_iso.clone_into(&mut row.updated_at);
+            let _ = upsert_document(tx, &row)?;
+        }
+        sync_document_links(tx, local_id, document_id, doc_projection, now_iso)
+    })?;
+    Ok(())
+}
+
+/// Sets a document's local folders to those of its verified head, unless a move
+/// made on this device is still to be sent.
+pub(super) fn sync_document_links<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    document_id: &str,
+    doc_projection: &Value,
+    now_iso: &str,
+) -> Result<(), RepoError> {
     let linked: Vec<String> = doc_projection
         .get("documentManifest")
         .and_then(|m| m.get("state"))
@@ -182,13 +193,7 @@ pub(super) fn sync_document_access_metadata<S: StoragePort + ?Sized>(
                 .collect()
         })
         .unwrap_or_default();
-    run_in_savepoint(storage, "sync_doc_access_meta", |tx| {
-        if let Some(mut row) = get_document(tx, app_kind, local_id)? {
-            row.access_epoch = epoch;
-            row.access_state_hash = doc_mh;
-            now_iso.clone_into(&mut row.updated_at);
-            let _ = upsert_document(tx, &row)?;
-        }
+    run_in_savepoint(storage, "sync_doc_links", |tx| {
         if !linked.is_empty() && !has_replayable_placement_intent(tx, document_id)? {
             let parked_intent =
                 get_local_intent(tx, LocalIntentLane::DocumentPlacement, document_id)?;
@@ -215,39 +220,39 @@ pub(super) fn sync_document_access_metadata<S: StoragePort + ?Sized>(
             }
         }
         Ok(())
-    })?;
-    Ok(())
+    })
 }
 
-/// Signs and submits `POST /documents/{id}/purge`, then verifies and commits the
-/// returned terminal purge proof locally.
+/// Signs and submits `POST /documents/{id}/purge` for the verified head
+/// `doc_projection`, then verifies and commits the returned terminal purge
+/// proof locally. Signs nothing, and corrects the local folders instead, unless
+/// that head still has the document only where it is `expected`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn submit_and_commit_document_purge<S, H, K, R>(
-    exec: &mut DefaultSyncLaneExecutor,
+    exec: &DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
     app_kind: &str,
+    local_id: &str,
     document_id: &str,
+    doc_projection: &Value,
+    expected: &ExpectedPurgePlacement,
     now_iso: &str,
-) -> Result<CommittedDocumentPurge, SyncError>
+) -> Result<DocumentPurgeOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let doc_projection = fetch_and_verify_document_projection(
-        exec,
-        storage,
-        client,
-        held_citations,
-        document_id,
-        now_iso,
-    )?;
+    let links = expected.split_links(doc_projection)?;
+    if links.inside.len() != 1 || !links.outside.is_empty() {
+        sync_document_links(storage, local_id, document_id, doc_projection, now_iso)?;
+        return Ok(DocumentPurgeOutcome::Kept);
+    }
     let (org_id, cid, doc_mh, auth_hashes, path_refs, matched_path_entry) =
-        extract_purge_plan_inputs(&doc_projection)?;
+        extract_purge_plan_inputs(doc_projection)?;
     let ctr_mh = auth_hashes
         .last()
         .ok_or_else(|| SyncError::protocol("empty authorizing path for purge"))?;
@@ -279,10 +284,19 @@ where
         "body": body,
         "event": signed.event,
     });
-    let proof = submit_document_purge(client, document_id, &req_body)?;
+    let proof = match submit_document_purge(client, document_id, &req_body) {
+        Ok(proof) => proof,
+        // The document or a folder above it changed after the head was read.
+        Err(ref err @ SyncError::HttpStatus { status: 409, .. })
+            if !is_already_purged_or_missing_doc_error(err) =>
+        {
+            return Ok(DocumentPurgeOutcome::Kept);
+        }
+        Err(err) => return Err(err),
+    };
     let verified_path = extract_verified_container_path_json(matched_path_entry)?;
     let policies = build_optional_policies(exec.group_policies());
-    verify_and_commit_document_purge_proof(
+    let committed = verify_and_commit_document_purge_proof(
         storage,
         &proof,
         document_id,
@@ -293,7 +307,8 @@ where
         None,
         app_kind,
         now_iso,
-    )
+    )?;
+    Ok(DocumentPurgeOutcome::Purged(Box::new(committed)))
 }
 
 #[allow(clippy::type_complexity)]

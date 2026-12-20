@@ -1,18 +1,12 @@
-export interface EngineLiveSyncConfigKey {
-  readonly apiOrigin: string;
-  readonly appKind: string;
-  readonly deviceId: string;
-  readonly userId: string;
-}
-
-export interface EngineLiveSyncTarget extends EngineLiveSyncConfigKey {
-  readonly authToken: string;
-  readonly credentialsFingerprint: string | null;
-  readonly online: boolean;
-  readonly organizationId: string;
-  /** The host app is in the background, where the OS withholds the network. */
-  readonly suspended: boolean;
-}
+import type {
+  EngineLiveSyncConfigKey,
+  EngineLiveSyncEffect,
+  EngineLiveSyncEvent,
+  EngineLiveSyncState,
+  EngineLiveSyncTarget,
+  EngineLiveSyncTransition,
+  LiveSyncCredentials,
+} from "./engineLiveSyncTypes";
 
 function canConnect(target: EngineLiveSyncTarget): boolean {
   return target.online && !target.suspended;
@@ -20,92 +14,6 @@ function canConnect(target: EngineLiveSyncTarget): boolean {
 
 export const DEFAULT_LIVE_SYNC_RETRY_BASE_DELAY_MS = 2_000;
 const MAX_LIVE_SYNC_RETRY_DELAY_MS = 30_000;
-
-export type EngineLiveSyncState =
-  | {
-      readonly generation: number;
-      readonly status: "stopped";
-    }
-  | {
-      readonly generation: number;
-      readonly pendingTarget: EngineLiveSyncTarget | null;
-      readonly retryAttempt: number;
-      readonly startedConfig: EngineLiveSyncConfigKey;
-      readonly status: "starting";
-      readonly target: EngineLiveSyncTarget;
-    }
-  | {
-      readonly generation: number;
-      readonly retryAttempt: number;
-      readonly status: "retrying";
-      readonly target: EngineLiveSyncTarget;
-    }
-  | {
-      readonly config: EngineLiveSyncConfigKey;
-      readonly generation: number;
-      readonly installedCredentialsFingerprint: string | null;
-      readonly online: boolean;
-      readonly sessionToken: string;
-      readonly status: "active";
-    };
-
-export type EngineLiveSyncEvent =
-  | { readonly type: "client-changed" }
-  | {
-      readonly target: EngineLiveSyncTarget | null;
-      readonly type: "inputs-changed";
-    }
-  | { readonly generation: number; readonly type: "start-succeeded" }
-  | {
-      readonly baseRetryDelayMs?: number | undefined;
-      readonly generation: number;
-      readonly type: "start-failed";
-    }
-  | { readonly generation: number; readonly type: "retry-start" }
-  | {
-      readonly credentialsFingerprint: string;
-      readonly generation: number;
-      readonly type: "credentials-install-failed";
-    };
-
-export type EngineLiveSyncEffect =
-  | {
-      readonly generation: number;
-      readonly target: EngineLiveSyncTarget;
-      readonly type: "start";
-    }
-  | {
-      readonly delayMs: number;
-      readonly generation: number;
-      readonly type: "schedule-retry";
-    }
-  | {
-      readonly generation: number;
-      readonly target: EngineLiveSyncTarget;
-      readonly type: "set-session";
-    }
-  | {
-      readonly generation: number;
-      readonly target: EngineLiveSyncTarget;
-      readonly type: "install-credentials";
-    }
-  | {
-      /**
-       * Let remote workflows already in flight finish first. Going offline
-       * cancels them, which a suspended app need not do: its network still
-       * works for a moment.
-       */
-      readonly afterWorkflows: boolean;
-      readonly generation: number;
-      readonly online: boolean;
-      readonly type: "set-online";
-    }
-  | { readonly generation: number; readonly type: "logout" };
-
-export interface EngineLiveSyncTransition {
-  readonly effects: ReadonlyArray<EngineLiveSyncEffect>;
-  readonly state: EngineLiveSyncState;
-}
 
 export const INITIAL_ENGINE_LIVE_SYNC_STATE: EngineLiveSyncState = {
   generation: 0,
@@ -179,6 +87,25 @@ function stopWithLogout(generation: number): EngineLiveSyncTransition {
   };
 }
 
+const NO_CREDENTIALS: LiveSyncCredentials = { status: "none" };
+
+function sentCredentials(
+  fingerprint: string | null,
+  failedAttempts = 0,
+): LiveSyncCredentials {
+  return fingerprint === null
+    ? NO_CREDENTIALS
+    : { failedAttempts, fingerprint, status: "sent" };
+}
+
+/** Whether a timer has to send something again in this state. */
+export function isLiveSyncRetryPending(state: EngineLiveSyncState): boolean {
+  return (
+    state.status === "retrying" ||
+    (state.status === "active" && state.credentials.status === "waiting")
+  );
+}
+
 function transitionActiveInputs(
   state: Extract<EngineLiveSyncState, { readonly status: "active" }>,
   target: EngineLiveSyncTarget | null,
@@ -201,12 +128,14 @@ function transitionActiveInputs(
       type: "set-session",
     });
   }
-  let nextCredentialsFp = state.installedCredentialsFingerprint;
+  let nextCredentials = state.credentials;
+  const knownFingerprint =
+    nextCredentials.status === "none" ? null : nextCredentials.fingerprint;
   if (
     target.credentialsFingerprint !== null &&
-    target.credentialsFingerprint !== state.installedCredentialsFingerprint
+    target.credentialsFingerprint !== knownFingerprint
   ) {
-    nextCredentialsFp = target.credentialsFingerprint;
+    nextCredentials = sentCredentials(target.credentialsFingerprint);
     effects.push({
       generation: state.generation,
       target,
@@ -223,7 +152,7 @@ function transitionActiveInputs(
     effects,
     state: {
       ...state,
-      installedCredentialsFingerprint: nextCredentialsFp,
+      credentials: nextCredentials,
       online: canConnect(target),
       sessionToken: nextSessionToken,
     },
@@ -299,10 +228,87 @@ function transitionStartSucceeded(
     state: {
       config: state.startedConfig,
       generation: state.generation,
-      installedCredentialsFingerprint: effective.credentialsFingerprint,
+      credentials: sentCredentials(effective.credentialsFingerprint),
       online: canConnect(effective),
       sessionToken: effective.authToken,
       status: "active",
+    },
+  };
+}
+
+function transitionCredentialsFailed(
+  state: EngineLiveSyncState,
+  event: Extract<
+    EngineLiveSyncEvent,
+    { readonly type: "credentials-install-failed" }
+  >,
+): EngineLiveSyncTransition {
+  if (
+    state.status !== "active" ||
+    state.generation !== event.generation ||
+    state.credentials.status !== "sent" ||
+    state.credentials.fingerprint !== event.credentialsFingerprint
+  ) {
+    return { effects: [], state };
+  }
+  const { generation } = state;
+  const { failedAttempts, fingerprint } = state.credentials;
+  if (event.isDeviceRemoved) {
+    return {
+      effects: [{ generation, type: "report-device-removed" }],
+      state: { ...state, credentials: { fingerprint, status: "refused" } },
+    };
+  }
+  const delayMs = retryDelayMsForAttempt(
+    failedAttempts,
+    event.baseRetryDelayMs,
+  );
+  return {
+    effects: [
+      {
+        credentialsFingerprint: fingerprint,
+        delayMs,
+        generation,
+        type: "schedule-credentials-retry",
+      },
+    ],
+    state: {
+      ...state,
+      credentials: {
+        failedAttempts: failedAttempts + 1,
+        fingerprint,
+        status: "waiting",
+      },
+    },
+  };
+}
+
+function transitionCredentialsRetryDue(
+  state: EngineLiveSyncState,
+  {
+    credentialsFingerprint,
+    generation,
+    target,
+  }: Extract<EngineLiveSyncEvent, { readonly type: "credentials-retry-due" }>,
+): EngineLiveSyncTransition {
+  if (
+    state.status !== "active" ||
+    state.generation !== generation ||
+    state.credentials.status !== "waiting" ||
+    state.credentials.fingerprint !== credentialsFingerprint
+  ) {
+    return { effects: [], state };
+  }
+  if (target?.credentialsFingerprint !== credentialsFingerprint) {
+    // They are gone for now. Forgotten, they are sent as soon as they are back.
+    return { effects: [], state: { ...state, credentials: NO_CREDENTIALS } };
+  }
+  const { failedAttempts, fingerprint } = state.credentials;
+  return {
+    effects: [{ generation, target, type: "install-credentials" }],
+    state: {
+      ...state,
+      credentials: sentCredentials(fingerprint, failedAttempts),
     },
   };
 }
@@ -323,6 +329,7 @@ export function transitionEngineLiveSyncState(
 ): EngineLiveSyncTransition {
   switch (event.type) {
     case "client-changed":
+    case "engine-restarted":
       return {
         effects: [],
         state: { generation: state.generation + 1, status: "stopped" },
@@ -379,17 +386,9 @@ export function transitionEngineLiveSyncState(
         state.retryAttempt,
       );
     case "credentials-install-failed":
-      if (
-        state.status !== "active" ||
-        state.generation !== event.generation ||
-        state.installedCredentialsFingerprint !== event.credentialsFingerprint
-      ) {
-        return { effects: [], state };
-      }
-      return {
-        effects: [],
-        state: { ...state, installedCredentialsFingerprint: null },
-      };
+      return transitionCredentialsFailed(state, event);
+    case "credentials-retry-due":
+      return transitionCredentialsRetryDue(state, event);
     default:
       return assertNever(event);
   }

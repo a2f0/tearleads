@@ -30,6 +30,7 @@ use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair_carried::commit_rotation_ack;
 use super::verified_read::is_rollback_refusal;
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_test_helpers::{UserActor, ack_from_mutation_request, make_root_plan};
 use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
 use crate::sync_transport_tests::json_resp;
@@ -216,6 +217,7 @@ fn an_acknowledged_ancestor_rekey_counts_as_a_trust_commit() {
             group_policies: &StringMap::new(),
             known_keks: &StringMap::new(),
             signed_at: "2026-04-01T00:00:00.000Z",
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap();
@@ -278,5 +280,31 @@ fn a_peer_without_a_chain_still_signs_with_the_root_key() {
         }
         let signer = WriterKeyIdentity::new(fx.user_id, "root", &root);
         assert!(fetch.exec.signer_public_keys.contains_key(&signer));
+    }
+}
+
+/// Whoever is read for one folder is all needed for it, and nobody is kept for a later pass.
+#[test]
+fn a_folder_with_many_signers_reads_all_of_them() {
+    let people = Vec::from_iter((0..100).map(|number| format!("user-{number}")));
+    let nobody = BTreeSet::new();
+    let warmups = [
+        (PeerChainWarmupStep::new(people.clone(), &nobody), 64),
+        (PeerChainWarmupStep::of_all(people, &nobody).holding(), 100),
+    ];
+    for (mut warmup, expected) in warmups {
+        let mut fetch = Fetch::new();
+        let mut asked = 0;
+        let mut attempted = BTreeSet::new();
+        loop {
+            let answer = json_resp(404, &json!({ "error": "User not found" }));
+            let incoming = (asked > 0).then_some(Ok(answer));
+            let progress = fetch.run(|deps, _, _| warmup.step(deps, incoming, &mut attempted));
+            if matches!(progress.unwrap(), SyncStepProgress::Done(())) {
+                break;
+            }
+            asked += 1;
+        }
+        assert_eq!(asked, expected);
     }
 }

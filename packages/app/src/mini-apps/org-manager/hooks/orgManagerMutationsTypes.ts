@@ -8,6 +8,7 @@ import type {
   OrganizationUserDetail,
 } from "@tearleads/client-sdk";
 import type { Dispatch, SetStateAction } from "react";
+import type { UserKeyCapabilities } from "../../../providers/engine/useUserKeyCapabilities";
 import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
 import type { OrgManagerDialogsEvent } from "../model/orgManagerDialogsMachine";
@@ -27,6 +28,7 @@ export interface OrgManagerMutationsParams {
   groups: ReadonlyArray<OrganizationGroupSummary>;
   importUserIdDraft: string;
   invalidateSelectedGroupDetails: Refreshers["invalidateSelectedGroupDetails"];
+  keyCapabilities: UserKeyCapabilities;
   memberGroupId: string | null;
   members: OrganizationGroupMembers | null;
   openGroupRoute: (groupId: string) => void;

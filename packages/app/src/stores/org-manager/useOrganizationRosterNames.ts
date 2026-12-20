@@ -1,6 +1,7 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import {
-  listEngineAllDocuments,
+  createEngineDocumentList,
+  type EngineDocumentList,
   projectEngineDirectoryAndGroups,
 } from "@tearleads/client-sdk/engine-workflows";
 import { type Dispatch, useEffect, useReducer, useRef } from "react";
@@ -54,15 +55,13 @@ async function loadLocalDirectoryForRosterNames(input: {
 }
 
 async function loadContactDocumentsForRosterNames(
-  engineClient: EngineClient | null,
+  contacts: EngineDocumentList | null,
   tearleads: ReturnType<typeof useTearleads>,
 ) {
-  if (!engineClient) {
+  if (!contacts) {
     return tearleads.documents.list({ documentKind: "contact" });
   }
-  const rows = await listEngineAllDocuments(engineClient, {
-    documentKind: "contact",
-  });
+  const rows = await contacts.read();
   return { rows, totalCount: rows.length };
 }
 
@@ -113,6 +112,9 @@ function startRosterNamesEffect(input: {
   let cancelled = false;
   let sequence = 0;
   let unsubscribe: () => void = () => undefined;
+  const contacts = engineClient
+    ? createEngineDocumentList(engineClient, { documentKind: "contact" })
+    : null;
   const reportFailure = (error: unknown, superseded = false) => {
     if (cancelled) return;
     tearleads.logError(failureMessage, error);
@@ -149,7 +151,7 @@ function startRosterNamesEffect(input: {
               ? NO_NAMES
               : getLocalRosterProfileDisplayNames({
                   documents: await loadContactDocumentsForRosterNames(
-                    engineClient,
+                    contacts,
                     tearleads,
                   ),
                   profileBindingsByLocalId: bindings,

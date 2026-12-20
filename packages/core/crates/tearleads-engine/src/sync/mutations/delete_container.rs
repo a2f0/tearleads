@@ -1,80 +1,104 @@
 //! Remote container deletion (`DELETE /containers/{id}`), subtree purge
 //! (`purgeContainer`), and Trash emptying (`emptyTrash`).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
-use tearleads_client::repos::documents::{
-    list_document_container_links, replace_document_container_links,
-};
 
 use super::super::SyncError;
-use super::super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
+use super::super::executor_doc_purge::{submit_and_commit_document_purge, sync_document_links};
+use super::super::executor_trust::fetch_and_verify_document_projection;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
-use super::super::validate_path_segment;
-use super::delete_container_local::{
-    AffectedDocumentRow, PurgeScope, collect_validated_purge_scope, teardown_container_local,
+use super::super::purge_placement::{
+    DocumentPurgeOutcome, ExpectedPurgePlacement, PlacementLinks, settle_document_reported_gone,
 };
+use super::super::purge_run::{PurgeRun, ShownDocument};
 pub use super::delete_container_local::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
     delete_local_only_container, ensure_container_locally_empty, is_trash_container,
-    purge_container_tree_local, purge_local_document_rows, purge_requires_remote_sync,
+    purge_container_tree_local, purge_local_document_rows, selection_for_remote_purge,
 };
+pub use super::delete_container_remote::delete_container_on_server;
+use super::delete_container_remote::{delete_folder_in_its_place, false_if_out_of_reach};
+use super::delete_container_unlink::{next_unlink, show_where_still_linked, take_out_of};
+use super::purge_limits::has_room;
 use super::wire_types::{
-    is_already_deleted_container_error, is_already_purged_or_missing_doc_error,
+    is_already_purged_or_missing_doc_error, is_impossible_unlink_error, keeps_one_item,
 };
 
-/// Deletes a container on the server (`DELETE /containers/{id}`) and tears down
-/// local projections + records `TombstoneReason::Deleted`.
-///
-/// # Errors
-/// Returns [`SyncError`] on HTTP refusal (other than 404 `container_not_found`) or SQLite error.
-pub fn delete_container_on_server<
+enum DocPurgeDisposition {
+    /// Deleted from the selection, by its signed path.
+    Purged,
+    /// Purged before, by its proof; that says nothing about the selection.
+    AlreadyPurged,
+    Unlinked,
+    Kept,
+    /// The run has too few requests left to go on with it, after it took it out of
+    /// this many folders.
+    NotReached(usize),
+    /// Its rows were gone before its turn was over, so nothing was kept.
+    Gone,
+}
+
+/// Purges a document that its fetched head `current` has in no folder outside the
+/// selection, or takes over the links that it has there.
+#[allow(clippy::too_many_arguments)]
+fn finish_synced_doc<S, H, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    local_id: &str,
+    document_id: &str,
+    current: &Value,
+    shown: &ShownDocument,
+    links: &PlacementLinks,
+    now_iso: &str,
+) -> Result<DocPurgeDisposition, SyncError>
+where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
->(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    container_id: &str,
-    required_ancestor_id: Option<&str>,
-    now_iso: &str,
-) -> Result<DeleteContainerOutcome, SyncError> {
-    validate_path_segment(container_id, "containerId")?;
-    let _ = ensure_container_locally_empty(storage, container_id)?;
-    let path = match required_ancestor_id.filter(|s| !s.is_empty()) {
-        Some(anc) => {
-            validate_path_segment(anc, "requiredAncestorId")?;
-            format!("/containers/{container_id}?requiredAncestorId={anc}")
-        }
-        None => format!("/containers/{container_id}"),
-    };
-    let deleted_at = match client.delete_json(&path, true) {
-        Ok(resp) => resp
-            .get("deletedAt")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(now_iso)
-            .to_owned(),
-        Err(ref err) if is_already_deleted_container_error(err) => now_iso.to_owned(),
-        Err(err) => return Err(err),
-    };
-    teardown_container_local(storage, container_id, Some(&deleted_at))?;
-    Ok(DeleteContainerOutcome {
-        container_id: container_id.to_owned(),
-        local_only: false,
-        deleted_at: Some(deleted_at),
+    R: RngPort + ?Sized,
+{
+    if links.outside.is_empty() && !shown.is_elsewhere {
+        return match submit_and_commit_document_purge(
+            exec,
+            storage,
+            client,
+            rng,
+            "documents",
+            local_id,
+            document_id,
+            current,
+            &shown.expected,
+            now_iso,
+        )? {
+            DocumentPurgeOutcome::Purged(_) => Ok(DocPurgeDisposition::Purged),
+            DocumentPurgeOutcome::Kept => Ok(DocPurgeDisposition::Kept),
+        };
+    }
+    sync_document_links(storage, local_id, document_id, current, now_iso)?;
+    Ok(if shown.is_signed_elsewhere_only(links) {
+        DocPurgeDisposition::Unlinked
+    } else {
+        DocPurgeDisposition::Kept
     })
 }
 
-enum DocPurgeDisposition {
-    Purged,
-    Unlinked,
-}
+/// How often a document's head is read before a document whose links keep
+/// changing is left alone.
+const MAX_HEAD_READS: usize = 3;
 
+/// Deletes or unlinks one synced document as its verified head allows. Only
+/// signed links that are still `expected` are removed, and the document is
+/// purged only if it has no others and this device does not show it elsewhere.
+/// One that this device takes out while the server answers is kept.
 #[allow(clippy::too_many_arguments)]
 fn purge_or_unlink_synced_doc<S, H, K, C, R>(
     exec: &mut DefaultSyncLaneExecutor,
@@ -83,9 +107,11 @@ fn purge_or_unlink_synced_doc<S, H, K, C, R>(
     crypto: &C,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
-    doc: &AffectedDocumentRow,
-    server_doc_id: &str,
-    doc_scope: &BTreeSet<String>,
+    run: &PurgeRun,
+    local_id: &str,
+    document_id: &str,
+    shown: &ShownDocument,
+    max_requests: usize,
     now_iso: &str,
 ) -> Result<DocPurgeDisposition, SyncError>
 where
@@ -95,79 +121,234 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let linked = tearleads_core::canonical::collect_btree_set(list_document_container_links(
-        storage,
-        server_doc_id,
-    )?);
-    let outside: Vec<String> = linked.difference(doc_scope).cloned().collect();
-    let inside: Vec<String> = linked.intersection(doc_scope).cloned().collect();
-    let to_unlink = if outside.is_empty() {
-        inside.get(1..).unwrap_or_default()
+    // Several links mean an unlink, which starts from a head this device holds.
+    let mut cached = if shown.has_several_links {
+        exec.cached_document_projection(storage, document_id)?
     } else {
-        inside.as_slice()
+        None
     };
-    let mut doc_already_gone = false;
-    for cid in to_unlink {
-        match mutate_document_link_set(
+    let mut unlink_count = 0;
+    let mut reads = 0;
+    loop {
+        let (current, fetched) = match cached.take() {
+            Some(known) => (known, false),
+            None if reads == MAX_HEAD_READS => return Ok(DocPurgeDisposition::Kept),
+            None => {
+                reads += 1;
+                let fresh = fetch_and_verify_document_projection(
+                    exec,
+                    storage,
+                    client,
+                    held,
+                    document_id,
+                    now_iso,
+                )?;
+                (fresh, true)
+            }
+        };
+        let note = HeldNote::new("documents", local_id, document_id);
+        if is_freed_before_purge(exec, storage, rng, client, note, &current, now_iso)? {
+            return Ok(DocPurgeDisposition::Kept);
+        }
+        // Again after every answer, since the user goes on working meanwhile.
+        let Some(shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
+            return Ok(DocPurgeDisposition::Gone);
+        };
+        let links = shown.expected.split_links(&current)?;
+        if unlink_count > 0 {
+            show_where_still_linked(
+                storage,
+                run,
+                local_id,
+                document_id,
+                &links,
+                &current,
+                now_iso,
+            )?;
+            if links.inside.is_empty() && !links.outside.is_empty() {
+                return Ok(DocPurgeDisposition::Unlinked);
+            }
+        }
+        if shown.is_taken_out {
+            return Ok(DocPurgeDisposition::Kept);
+        }
+        if (unlink_count > 0 || reads > 1) && !has_room(client.requests_sent(), max_requests) {
+            return Ok(DocPurgeDisposition::NotReached(unlink_count));
+        }
+        if let Some(folder) = next_unlink(&shown, &current)? {
+            exec.insert_verified_doc_projection(document_id.to_owned(), current);
+            let outcome = match take_out_of(
+                run,
+                exec,
+                storage,
+                client,
+                crypto,
+                rng,
+                held,
+                local_id,
+                document_id,
+                &folder,
+                now_iso,
+            ) {
+                // The folder is gone, or one that the document stays in gets no
+                // new key from here. A newer head may name neither.
+                Err(ref err) if is_impossible_unlink_error(err) => {
+                    exec.remove_verified_doc_projection(document_id);
+                    if fetched {
+                        return Ok(DocPurgeDisposition::Kept);
+                    }
+                    continue;
+                }
+                outcome => outcome?,
+            };
+            if outcome.mutated {
+                unlink_count += 1;
+                cached = exec.cached_document_projection(storage, document_id)?;
+            }
+            continue;
+        }
+        if !fetched {
+            continue;
+        }
+        return finish_synced_doc(
             exec,
             storage,
             client,
-            crypto,
             rng,
-            held,
-            server_doc_id,
-            cid,
-            DocumentLinkSetOp::Unlink,
+            local_id,
+            document_id,
+            &current,
+            &shown,
+            &links,
             now_iso,
-        ) {
-            Ok(_) => {}
-            Err(ref err) if is_already_purged_or_missing_doc_error(err) => {
-                doc_already_gone = true;
-                break;
-            }
-            Err(ref err) if is_already_deleted_container_error(err) => {
-                let rem: Vec<String> = list_document_container_links(storage, server_doc_id)?
-                    .into_iter()
-                    .filter(|c| c != cid)
-                    .collect();
-                let refs: Vec<&str> = rem.iter().map(String::as_str).collect();
-                replace_document_container_links(storage, server_doc_id, &refs, now_iso)?;
-            }
-            Err(err) => return Err(err),
-        }
+        );
     }
-    if outside.is_empty() || doc_already_gone {
-        if doc_already_gone {
-            purge_local_document_rows(storage, &doc.local_id)?;
-        } else {
-            match exec.purge_document(
-                storage,
-                client,
-                rng,
-                held,
-                "documents",
-                server_doc_id,
-                now_iso,
-            ) {
-                Ok(_) => {}
-                Err(ref err) if is_already_purged_or_missing_doc_error(err) => {
-                    purge_local_document_rows(storage, &doc.local_id)?;
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        return Ok(DocPurgeDisposition::Purged);
-    }
-    if let Some(surviving) = outside.first() {
-        repoint_unlinked_doc_primary(storage, &doc.local_id, doc_scope, surviving, now_iso)?;
-    }
-    Ok(DocPurgeDisposition::Unlinked)
 }
 
-/// Purges all documents and descendant containers inside `root_id` against the
-/// live API (`unlink` for multi-linked docs, `POST /documents/{id}/purge` for
-/// subtree-only docs, then leaf-first `DELETE /containers/{id}`), optionally
-/// keeping `root_id` itself when `keep_root == true` (`emptyTrash`).
+/// Deletes or unlinks one synced document. Keeps it if it changed meanwhile, if it
+/// is out of reach, or if the server only claims that it is gone.
+#[allow(clippy::too_many_arguments)]
+fn purge_synced_doc<S, H, K, C, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    run: &PurgeRun,
+    local_id: &str,
+    document_id: &str,
+    shown: &ShownDocument,
+    max_requests: usize,
+    now_iso: &str,
+) -> Result<DocPurgeDisposition, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let result = match purge_or_unlink_synced_doc(
+        exec,
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        run,
+        local_id,
+        document_id,
+        shown,
+        max_requests,
+        now_iso,
+    ) {
+        Err(ref err) if is_already_purged_or_missing_doc_error(err) => {
+            settle_document_reported_gone(
+                exec,
+                storage,
+                client,
+                held,
+                local_id,
+                document_id,
+                now_iso,
+            )
+            .map(|is_proven| {
+                if is_proven {
+                    DocPurgeDisposition::AlreadyPurged
+                } else {
+                    DocPurgeDisposition::Kept
+                }
+            })
+        }
+        result => result,
+    };
+    match result {
+        Err(ref err) if keeps_one_item(err) => Ok(DocPurgeDisposition::Kept),
+        result => result,
+    }
+}
+
+/// Deletes one document that was never sent, if the folder it is in is still in
+/// the selection. Reads each folder once, into `signed_places`.
+#[allow(clippy::too_many_arguments)]
+fn purge_unsent_doc<S, H, K>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    run: &PurgeRun,
+    place_now: &Arc<ExpectedPurgePlacement>,
+    local_id: &str,
+    shown: &ShownDocument,
+    signed_places: &mut BTreeMap<String, bool>,
+    now_iso: &str,
+) -> Result<DocPurgeDisposition, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let folder = shown.folder.clone().unwrap_or_default();
+    let in_place = if let Some(known) = signed_places.get(&folder) {
+        *known
+    } else {
+        let was_sent = run.was_sent_at(storage, client.requests_sent(), &folder)?;
+        let holds = shown
+            .expected
+            .holds_folder(exec, storage, client, held, &folder, was_sent, now_iso);
+        let known = false_if_out_of_reach(holds)?;
+        let _ = signed_places.insert(folder.clone(), known);
+        known
+    };
+    // Again after that answer: it can have been moved or sent meanwhile.
+    let Some(now) = run.document_at(storage, client.requests_sent(), local_id)? else {
+        return Ok(DocPurgeDisposition::Gone);
+    };
+    if !in_place || now.is_taken_out || now.document_id.is_some() {
+        return Ok(DocPurgeDisposition::Kept);
+    }
+    // Also if it is kept below: a workflow that starts over asks for the same again.
+    let _ = signed_places.insert(run.selection().root_id.clone(), true);
+    if !PurgeRun::is_unsent_in(storage, local_id, &folder, place_now)? {
+        return Ok(DocPurgeDisposition::Kept);
+    }
+    purge_local_document_rows(storage, local_id)?;
+    Ok(DocPurgeDisposition::Purged)
+}
+
+/// Purges the documents and folders of `selection` against the live API
+/// (`unlink` for multi-linked docs, `POST /documents/{id}/purge` for
+/// subtree-only docs, then leaf-first `DELETE /containers/{id}`).
+///
+/// Local rows only say what the user selected. A document or folder that has
+/// been moved out since, here or on another device, or to where the user may not
+/// go, is kept and counted, and the rest is still deleted. One whose rows are gone
+/// was settled meanwhile and counts as nothing.
+///
+/// A run that comes near `max_requests` hands back what it has not reached.
+/// What it kept is not in there, so every run gets further and the last one ends.
+/// Its selection comes from [`selection_for_remote_purge`] or from an earlier run.
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid target, HTTP refusal, crypto failure, or SQLite error.
@@ -179,8 +360,8 @@ pub fn purge_container_tree_remote<S, H, K, C, R>(
     crypto: &C,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
-    root_id: &str,
-    keep_root: bool,
+    run: &PurgeRun,
+    max_requests: usize,
     now_iso: &str,
 ) -> Result<PurgeContainerOutcome, SyncError>
 where
@@ -190,56 +371,108 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let PurgeScope {
-        to_delete,
-        doc_scope,
-        docs,
-    } = collect_validated_purge_scope(storage, root_id, keep_root)?;
-
+    let selection = run.selection();
+    let root_id = &selection.root_id;
+    let now = Arc::new(run.place_now(storage)?);
+    let mut documents_left = Vec::new();
+    let mut unlink_count = 0;
     let mut purged_document_count = 0_usize;
     let mut unlinked_document_count = 0_usize;
-    for doc in &docs {
-        let Some(ref server_doc_id) = doc.document_id else {
-            purge_local_document_rows(storage, &doc.local_id)?;
-            purged_document_count += 1;
+    let mut kept_document_count = 0_usize;
+    // Whether these folders are in the selection by their signed paths. What is
+    // purged through the selection shows that the selected folder is.
+    let mut signed_places = BTreeMap::new();
+    for local_id in &selection.documents {
+        if !has_room(client.requests_sent(), max_requests) {
+            documents_left.push(local_id.clone());
+            continue;
+        }
+        let Some(shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
             continue;
         };
-        match purge_or_unlink_synced_doc(
+        // It may have been sent since the user confirmed, so its row decides.
+        let disposition = match &shown.document_id {
+            _ if shown.is_taken_out => DocPurgeDisposition::Kept,
+            None => purge_unsent_doc(
+                exec,
+                storage,
+                client,
+                held,
+                run,
+                &now,
+                local_id,
+                &shown,
+                &mut signed_places,
+                now_iso,
+            )?,
+            Some(document_id) => purge_synced_doc(
+                exec,
+                storage,
+                client,
+                crypto,
+                rng,
+                held,
+                run,
+                local_id,
+                document_id,
+                &shown,
+                max_requests,
+                now_iso,
+            )?,
+        };
+        match disposition {
+            DocPurgeDisposition::Purged => {
+                let _ = signed_places.insert(root_id.clone(), true);
+                purged_document_count += 1;
+            }
+            DocPurgeDisposition::AlreadyPurged => purged_document_count += 1,
+            DocPurgeDisposition::Unlinked => unlinked_document_count += 1,
+            DocPurgeDisposition::Kept => kept_document_count += 1,
+            DocPurgeDisposition::Gone => {}
+            // Handed back as the first of this run, it would be the first of the
+            // next one too, and no run would get any further.
+            DocPurgeDisposition::NotReached(0) if selection.documents.first() == Some(local_id) => {
+                kept_document_count += 1;
+            }
+            DocPurgeDisposition::NotReached(unlinks) => {
+                documents_left.push(local_id.clone());
+                unlink_count += unlinks;
+            }
+        }
+    }
+
+    let mut folders_left = Vec::new();
+    let mut deleted_container_ids = Vec::new();
+    let mut kept_container_ids = Vec::new();
+    for folder in &selection.folders {
+        if !has_room(client.requests_sent(), max_requests) {
+            folders_left.push(folder.clone());
+            continue;
+        }
+        match delete_folder_in_its_place(
             exec,
             storage,
             client,
-            crypto,
-            rng,
             held,
-            doc,
-            server_doc_id,
-            &doc_scope,
+            run,
+            &now,
+            folder,
+            &mut signed_places,
             now_iso,
         )? {
-            DocPurgeDisposition::Purged => purged_document_count += 1,
-            DocPurgeDisposition::Unlinked => unlinked_document_count += 1,
+            Some(true) => deleted_container_ids.push(folder.clone()),
+            Some(false) => kept_container_ids.push(folder.clone()),
+            None => {}
         }
-    }
-
-    let mut deleted_container_ids = Vec::with_capacity(to_delete.len());
-    for ctr in &to_delete {
-        if ctr.server_created_at.is_none() {
-            teardown_container_local(storage, &ctr.id, None)?;
-        } else {
-            let req_anc = if ctr.id == root_id {
-                None
-            } else {
-                Some(root_id)
-            };
-            let _ = delete_container_on_server(storage, client, &ctr.id, req_anc, now_iso)?;
-        }
-        deleted_container_ids.push(ctr.id.clone());
     }
 
     Ok(PurgeContainerOutcome {
-        root_container_id: root_id.to_owned(),
+        root_container_id: root_id.clone(),
         purged_document_count,
         unlinked_document_count,
+        kept_document_count,
+        kept_container_ids,
         deleted_container_ids,
+        not_reached: selection.left_with(documents_left, folders_left, unlink_count),
     })
 }

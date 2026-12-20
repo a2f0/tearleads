@@ -13,16 +13,12 @@ use tearleads_client::subsystems::documents::{
 };
 use tearleads_core::canonical::StringMap;
 
-use crate::crdt::document_shape::list_document_attachments;
-use crate::crdt::encode_version_vector;
-
 use super::attachments::{
     AttachmentAccessMaterial, AttachmentEventSignInput, AttachmentEventSigner,
     BlobAttachmentSummaryWire, MAX_ACCESS_STATE_REFRESHES, is_attachment_access_state_stale,
     is_attachment_document_changed, parse_document_attachments_list,
     sign_blob_attachment_detach_event, verify_blob_attachment_detach_ack,
 };
-use super::document_pull::read_sendable_processed_cursor;
 use super::document_write::random_uuid_v4;
 use super::executor_attach_detach::persist_detach_sighting_writes;
 use super::executor_keys::build_attachment_access_material;
@@ -31,8 +27,12 @@ use super::step_http::{
     require_incoming_response,
 };
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::tail_settlement::reconstruct_document_from_storage;
 use super::{SyncError, validate_path_segment};
+
+#[path = "step_attach_detach_document.rs"]
+mod document;
+
+use document::read_document;
 
 struct DetachWorkState {
     app_kind: String,
@@ -254,7 +254,17 @@ impl DetachRemovedSlotsStep {
             }
             Ok(SyncStepProgress::Done(refreshed)) => {
                 let new_access =
-                    match build_attachment_access_material(&refreshed, &self.document_id) {
+                    match build_attachment_access_material(&refreshed, &self.document_id).and_then(
+                        |access| {
+                            (access.organization_id == state.initial_org)
+                        .then_some(access)
+                        .ok_or_else(|| {
+                            SyncError::crypto(
+                                "detach document organization changed across projection refresh",
+                            )
+                        })
+                        },
+                    ) {
                         Ok(a) => a,
                         Err(err) => {
                             deps.exec
@@ -264,8 +274,25 @@ impl DetachRemovedSlotsStep {
                     };
                 self.doc_projection = refreshed;
                 state.access = new_access;
-                let req = match self.sign_and_build_detach(deps, &mut state) {
-                    Ok(r) => r,
+                let slot_id = state.current.as_ref().map(|(slot_id, ..)| slot_id.clone());
+                let request = match slot_id {
+                    Some(slot_id) => {
+                        self.still_removed(deps, &mut state, &slot_id)
+                            .and_then(|removed| {
+                                removed
+                                    .then(|| self.sign_and_build_detach(deps, &mut state))
+                                    .transpose()
+                            })
+                    }
+                    None => Err(SyncError::protocol("missing active detach slot")),
+                };
+                let req = match request {
+                    Ok(Some(req)) => req,
+                    Ok(None) => {
+                        state.current = None;
+                        self.phase = DetachPhase::DriveSlots(state);
+                        return Ok(None);
+                    }
                     Err(err) => {
                         deps.exec
                             .restore_removed_slot_states(&self.document_id, state.slot_states);
@@ -293,33 +320,18 @@ impl DetachRemovedSlotsStep {
         if !deps.exec.has_removed_slot_states(&self.document_id) && persisted_slots.is_empty() {
             return Ok(None);
         }
-        let doc_peer_id =
-            deps.exec
-                .peer_id_for_document(deps.storage, &app_kind, &self.local_id)?;
-        let recon = reconstruct_document_from_storage(
-            deps.storage,
-            &app_kind,
-            &self.local_id,
-            doc_peer_id,
-        )?;
-        let live_slot_ids: Vec<String> = list_document_attachments(&recon.doc)
-            .into_iter()
-            .map(|s| s.slot_id)
-            .collect();
-        let vv = encode_version_vector(&recon.doc);
-        let cursor = read_sendable_processed_cursor(
-            deps.storage,
-            &app_kind,
-            &self.local_id,
-            &self.document_id,
-            &vv,
-        )?;
+        let document = read_document(deps, &app_kind, &self.local_id, &self.document_id)?;
         let mut slot_states = deps
             .exec
             .take_removed_slot_states(&self.document_id)
             .unwrap_or_default();
+        // A slot that somebody restored is not removed any more, and a settled one
+        // starts anew from its stored sighting.
+        slot_states.retain(|slot_id, state| {
+            *state != RemovedSlotDetachState::None && !document.live_slot_ids.contains(slot_id)
+        });
         for slot_id in persisted_slots {
-            if !live_slot_ids.iter().any(|s| s == &slot_id) && !slot_states.contains_key(&slot_id) {
+            if !document.live_slot_ids.contains(&slot_id) && !slot_states.contains_key(&slot_id) {
                 let _ = slot_states.insert(slot_id, RemovedSlotDetachState::Seen);
             }
         }
@@ -338,8 +350,8 @@ impl DetachRemovedSlotsStep {
         )?;
         self.phase = DetachPhase::AwaitBindings(Box::new(DetachWorkState {
             app_kind,
-            vv,
-            cursor,
+            vv: document.vv,
+            cursor: document.cursor,
             initial_org,
             access: self.access.clone(),
             slot_states,
@@ -363,6 +375,8 @@ impl DetachRemovedSlotsStep {
             if cur_state == RemovedSlotDetachState::None {
                 continue;
             }
+            // Without a binding there is nothing to detach, so a slot that came back
+            // since the document was read needs no second look: it starts anew.
             let Some(binding) = state.active_by_slot.get(&slot_id).cloned() else {
                 let (next, write, _) =
                     transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
@@ -370,6 +384,15 @@ impl DetachRemovedSlotsStep {
                 state.sighting_writes.push((slot_id, write));
                 continue;
             };
+            match self.still_removed(deps, &mut state, &slot_id) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(err) => {
+                    deps.exec
+                        .restore_removed_slot_states(&self.document_id, state.slot_states);
+                    return Err(err);
+                }
+            }
             if let RemovedSlotDetachState::Refused {
                 ref binding_id,
                 ref version_vector,
@@ -409,11 +432,6 @@ impl DetachRemovedSlotsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         state: &mut DetachWorkState,
     ) -> Result<HttpRequest, SyncError> {
-        if state.access.organization_id != state.initial_org {
-            return Err(SyncError::crypto(
-                "detach document organization changed across projection refresh",
-            ));
-        }
         let (slot_id, _, binding, _) = state
             .current
             .as_ref()
@@ -471,3 +489,10 @@ impl DetachRemovedSlotsStep {
             .build_json_request(HttpMethod::Post, &path, Some(&body_val), true)
     }
 }
+
+#[cfg(test)]
+#[path = "step_attach_detach_answer_tests.rs"]
+mod answer_tests;
+#[cfg(test)]
+#[path = "step_attach_detach_live_slot_tests.rs"]
+mod live_slot_tests;

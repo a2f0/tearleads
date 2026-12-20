@@ -15,11 +15,13 @@ use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerCreatePlan, ContainerRotationPlanInput,
-    ContainerShareRecipient, build_child_container_create_plan, build_container_rekey_plan,
-    create_container, move_container, rebase_container_writer_projection, rekey_container,
-    repair_document_ancestors_standalone, replay_move_container, revoke_container, share_container,
+    ContainerShareRecipient, GroupPrincipalPolicyRef, build_child_container_create_plan,
+    build_container_rekey_plan, create_container, move_container,
+    rebase_container_writer_projection, rekey_container, repair_document_ancestors_standalone,
+    replay_move_container, revoke_container, share_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::step_projection_checkpoints::accept_container_projection;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, share_container_at, share_container_with_writer,
@@ -49,6 +51,8 @@ pub(crate) struct World {
     /// Alice gave Bob access to it and took it away again.
     pub(crate) child_shared: Value,
     pub(crate) child_current: Value,
+    /// The group policies that an operation holds.
+    pub(crate) groups: StringMap<GroupPrincipalPolicyRef>,
     rng: TestRng,
     _dir: TempTestDir,
 }
@@ -74,6 +78,7 @@ pub(crate) fn folder_in(
             group_policies: &StringMap::new(),
             known_keks: &StringMap::new(),
             signed_at: NOW,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap()
@@ -95,6 +100,7 @@ pub(crate) fn rekeyed(projection: &Value, user: &UserActor) -> Value {
             group_policies: &StringMap::new(),
             known_keks: &StringMap::new(),
             signed_at: NOW,
+            checkpoints: &RecipientCheckpoints::none(),
         },
     )
     .unwrap()
@@ -164,6 +170,7 @@ impl World {
             other,
             child_shared,
             child_current,
+            groups: StringMap::new(),
             rng,
             _dir: dir,
         }
@@ -182,6 +189,7 @@ impl World {
             accept_container_projection(
                 &mut world.db,
                 projection,
+                &world.alice.author,
                 &signers,
                 &StringMap::new(),
                 NOW,
@@ -248,9 +256,8 @@ pub(crate) fn run(
         ("bob".to_owned(), world.bob.target.clone()),
         ("carol".to_owned(), world.carol.target.clone()),
     ]);
-    let groups = StringMap::new();
     let signers = signer_keys_for(&[&world.alice, &world.bob, &world.carol]);
-    let ctx = make_ctx(&world.alice, &keys, &targets, &groups, &signers);
+    let ctx = make_ctx(&world.alice, &keys, &targets, &world.groups, &signers);
     let mut first_write = first_write;
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -339,7 +346,16 @@ pub(crate) fn opened_by_bob(requests: &[RecordedRequest], world: &World) -> usiz
     let old =
         derive_container_kek_wrapping_key_pair("ctr-root", &world.root.container_kek).unwrap();
     let old_fp = crate::sync::hex_lower(&tearleads_core::hash::sha256_bytes(&old.public_key));
-    let bob = (&world.bob.kem_sk, &world.bob.target.key_fingerprint);
+    let bob = (
+        world.bob.kem_sk.as_slice(),
+        world.bob.target.key_fingerprint.as_str(),
+    );
+    opened_with(requests, &[bob, (&old.secret_key, &old_fp)])
+}
+
+/// How many wrapped container keys in `requests` the secret keys open, each given
+/// with its fingerprint.
+pub(crate) fn opened_with(requests: &[RecordedRequest], keys: &[(&[u8], &str)]) -> usize {
     let mut opened = 0;
     let mut stack: Vec<&Value> = requests.iter().filter_map(|r| r.body.as_ref()).collect();
     while let Some(value) = stack.pop() {
@@ -347,8 +363,8 @@ pub(crate) fn opened_by_bob(requests: &[RecordedRequest], world: &World) -> usiz
             value["kemCipherText"].as_str(),
             value["wrappedKey"].as_str(),
         ) {
-            opened += [bob, (&old.secret_key, &old_fp)]
-                .into_iter()
+            opened += keys
+                .iter()
                 .filter(|(sk, fp)| unwrap_container_kek_from_wrap(sk, fp, kem, wrapped).is_ok())
                 .count();
         }

@@ -346,9 +346,12 @@ impl WasmSyncRuntime {
                 _ => true,
             };
             if needs_meta_sync {
-                self.engine
-                    .scheduler_mut()
-                    .clear_backoff(&format!("meta:{meta_id}"));
+                let lane =
+                    tearleads_engine::sync::coordinator::SyncLaneKind::MetadataDocumentSync {
+                        container_id: cid.clone(),
+                        document_id: meta_id.clone(),
+                    };
+                self.engine.scheduler_mut().clear_backoff(&lane.key());
                 self.engine
                     .request_metadata_document_sync(cid.clone(), meta_id);
             }

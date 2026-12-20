@@ -42,6 +42,23 @@ const ENGINE_WASM_PATH = resolve(
   "../../../../core/pkg/engine/tearleads_engine_wasm.wasm",
 );
 
+const reported = new WeakSet<EventTarget>();
+
+/** Adds the listener; the first one hears that the worker runs. */
+function listenToRunningWorker(
+  target: EventTarget,
+  type: string,
+  listener: EventListener,
+): void {
+  target.addEventListener(type, listener);
+  if (type !== "message" || reported.has(target)) return;
+  reported.add(target);
+  const data = { event: "workerStarted" };
+  queueMicrotask(() =>
+    target.dispatchEvent(new MessageEvent("message", { data })),
+  );
+}
+
 class InProcessRustWorker implements CoLocatedRustDedicatedWorker {
   private readonly workerSide = new EventTarget();
   private readonly msgListeners = new Set<
@@ -164,7 +181,7 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
     let terminated = false;
     const stubWorker: CoLocatedRustDedicatedWorker = {
       addEventListener(type, listener) {
-        target.addEventListener(type, listener as EventListener);
+        listenToRunningWorker(target, type, listener as EventListener);
       },
       postMessage(req) {
         if (req.method === "open") {
@@ -224,7 +241,8 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
     client.start(() => {
       readyCount += 1;
     });
-    expect(client.getStatus()).toBe("opening");
+    expect(client.getStatus()).toBe("loading");
+    await waitUntil(() => client.getStatus() === "opening");
 
     const stopA = client.stop(false);
     const stopB = client.stop(false);
@@ -245,7 +263,7 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
       /Timed out waiting for Rust engine leader/i,
     );
     const failed = queue.enqueue({ method: "syncStatus" });
-    queue.failAll("leader closed");
+    queue.failAll(new Error("leader closed"));
     await expect(failed).rejects.toThrow("leader closed");
   });
 
@@ -324,6 +342,7 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
     const conflictingTab = createCoLocatedRustEngineCoordinator({
       createBroadcastChannel: (name) => hub.create(name),
       createWorker: () => new InProcessRustWorker(wasmBytes),
+      engineId: DEFAULT_RUST_ENGINE_WORKER_URL,
       locks,
       openOptions: optsB,
       tabId: "tab-conflict",
@@ -342,6 +361,7 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
     const tabB = createCoLocatedRustEngineCoordinator({
       createBroadcastChannel: (name) => hub.create(name),
       createWorker: () => new InProcessRustWorker(wasmBytes),
+      engineId: DEFAULT_RUST_ENGINE_WORKER_URL,
       locks,
       onInvalidateSlices: (slices) => tabBInvalidations.push([...slices]),
       onLeaderChange: (event) => tabBLeaderEvents.push(event),
@@ -400,7 +420,7 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
     const target = new EventTarget();
     const stubWorker: CoLocatedRustDedicatedWorker = {
       addEventListener(type, listener) {
-        target.addEventListener(type, listener as EventListener);
+        listenToRunningWorker(target, type, listener as EventListener);
       },
       postMessage(req) {
         if (req.method === "open") {

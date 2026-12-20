@@ -71,10 +71,51 @@ export interface EngineListAllDocumentsOptions {
   readonly offset?: number;
   readonly limit?: number;
   readonly requireHydrated?: boolean;
+  /** Only the documents of these shards, as `digestDocuments` names them. */
+  readonly shards?: ReadonlyArray<string>;
+}
+
+export interface EngineDigestDocumentsOptions {
+  readonly containerId?: string;
+  readonly documentKind?: string;
+}
+
+/** A document stays in one shard for good. */
+export interface EngineDocumentShardDigest {
+  /** Changes with anything that a document summary shows. */
+  readonly content: string;
+  readonly documentCount: number;
+  readonly shard: string;
+}
+
+/** A document linked into several containers counts in each of them. */
+export interface EngineDocumentFolderDigest {
+  /** Null for the documents that no container holds. */
+  readonly containerId: string | null;
+  readonly documentCount: number;
+  /**
+   * Changes also when a document gets its remote ID, or when its own place
+   * becomes a link or the other way round.
+   */
+  readonly identities: string;
+  /** Changes only when a document enters or leaves. */
+  readonly members: string;
+}
+
+export interface EngineFindDocumentSummaryOptions {
+  /** Only a document in this container, as its place or as a link. */
+  readonly containerId?: string;
+  readonly requireHydrated?: boolean;
 }
 
 export interface EngineListAllDocumentsResult {
   readonly documents: ReadonlyArray<EngineWasmDocumentSummary>;
+  /**
+   * The fingerprints of the shards that the caller named, as they were when
+   * `documents` were read.
+   */
+  readonly shards: ReadonlyArray<EngineDocumentShardDigest>;
+  /** How many match. More than `documents` holds means this is a page. */
   readonly totalCount: number;
 }
 
@@ -279,9 +320,18 @@ export interface EngineQueryMethods {
   listAllDocuments(
     options?: EngineListAllDocumentsOptions,
   ): EngineListAllDocumentsResult;
+  digestDocuments(
+    options?: EngineDigestDocumentsOptions,
+  ): ReadonlyArray<EngineDocumentShardDigest>;
+  digestDocumentFolders(): EngineDocumentFolderDigest[];
   loadDocumentSummary(
     localId: string,
     options?: { readonly requireHydrated?: boolean },
+  ): EngineWasmDocumentSummary | null;
+  /** The local row of one remote document, of any kind. */
+  findDocumentSummary(
+    documentId: string,
+    options?: EngineFindDocumentSummaryOptions,
   ): EngineWasmDocumentSummary | null;
   searchDocumentsDetailed(
     options: EngineSearchDocumentsDetailedInput,

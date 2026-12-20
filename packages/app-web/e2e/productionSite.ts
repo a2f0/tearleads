@@ -4,6 +4,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -28,9 +29,14 @@ const contentTypes: Record<string, string> = {
   ".wasm": "application/wasm",
 };
 
+/** The server takes a request for this file and never answers it. */
+export const LOST_REQUEST_PATH = "/lost-request.js";
+
 export interface ProductionSite {
   readonly close: () => Promise<void>;
   readonly distDir: string;
+  /** How many requests for {@link LOST_REQUEST_PATH} came in. */
+  readonly lostRequests: () => number;
   readonly origin: string;
   /** Publishes another directory, as a deploy does. */
   readonly serve: (distDir: string) => void;
@@ -59,8 +65,13 @@ export async function startProductionSite(
   const cspHeader = await readDeployCspHeader();
   const distDir = join(appDir, "dist");
   let servedDir = distDir;
+  let lostRequests = 0;
   const server = createServer((request, response) => {
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (pathname === LOST_REQUEST_PATH) {
+      lostRequests += 1;
+      return;
+    }
     // Cloudflare Static Assets redirects this filename to its canonical URL.
     if (pathname === "/index.html") {
       response.writeHead(308, { Location: "/" });
@@ -117,6 +128,7 @@ export async function startProductionSite(
     return {
       close,
       distDir,
+      lostRequests: () => lostRequests,
       origin,
       serve: (nextDir) => {
         servedDir = nextDir;
@@ -130,7 +142,8 @@ export async function startProductionSite(
 
 /**
  * Copies a build as a later release would be: the same app under another
- * script name, with a page core that has other bytes and so another name.
+ * script name, with a page core and an engine that have other bytes and so
+ * other names.
  */
 export async function createNextRelease(distDir: string) {
   const nextDir = await mkdtemp(join(tmpdir(), "tearleads-next-release-"));
@@ -145,6 +158,11 @@ export async function createNextRelease(distDir: string) {
   const core = find(/^tearleads-core-[a-z0-9]+\.wasm$/);
   const nextScript = "chunk-next0000.js";
   const nextCore = "tearleads-core-next0000.wasm";
+  const [engine, ...otherEngines] = await readdir(join(nextDir, "engine"));
+  if (!engine || otherEngines.length > 0) {
+    throw new Error("A build has exactly one engine.");
+  }
+  const nextEngine = "next0000";
   const cacheName = "tearleads-app-web-next";
 
   for (const name of ["index.html", "sw.js", script]) {
@@ -154,6 +172,7 @@ export async function createNextRelease(distDir: string) {
       text
         .replaceAll(script, nextScript)
         .replaceAll(core, nextCore)
+        .replaceAll(`/engine/${engine}/`, `/engine/${nextEngine}/`)
         .replace(/(?<=CACHE_NAME = ")[^"]+/, cacheName),
     );
   }
@@ -163,11 +182,15 @@ export async function createNextRelease(distDir: string) {
     join(nextDir, nextCore),
     Buffer.concat([await readFile(join(nextDir, core)), section]),
   );
+  const engineDir = join(nextDir, "engine", nextEngine);
+  await rename(join(nextDir, "engine", engine), engineDir);
+  const worker = join(engineDir, "engine-worker.js");
+  await writeFile(worker, `${await readFile(worker, "utf8")}\n// next\n`);
   await rm(join(nextDir, script));
   await rm(join(nextDir, core));
   return {
-    cacheName,
     distDir: nextDir,
+    enginePath: `/engine/${nextEngine}/engine-worker.js`,
     remove: () => rm(nextDir, { force: true, recursive: true }),
   };
 }

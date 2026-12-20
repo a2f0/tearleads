@@ -3,52 +3,40 @@ import type {
   EnginePolicyJournalScope,
   EngineRemotePolicyHistorySignerInput,
 } from "@tearleads/core/engine-wasm";
-import { toFingerprint } from "@tearleads/crypto";
-import { base64ToBytes } from "@tearleads/encoding";
-import {
-  type PrincipalPolicyBundleResponse,
-  PrincipalPolicyBundleResponseSchema,
-} from "@tearleads/validators/response";
-import type { ContainerContentsStoreRuntime } from "../../client";
+import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import type { EngineClient } from "../../engine";
 import {
-  type ExplicitSyncInstallCredentialsPayload,
   resolveCanonicalApiOrigin,
+  type SyncInstallCredentialsPayload,
 } from "../engineLiveSyncCredentials";
-import {
-  isPlainRecord,
-  readRecordField,
-  runEngineRemoteOrgWorkflow,
-} from "../engineRemoteWorkflow";
+import { runEngineRemoteOrgWorkflow } from "../engineRemoteWorkflow";
 import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
 import { mapRematUserTargets } from "./engineOrgContainerRemat";
 import { submitEngineGroupCommit } from "./engineOrgGroupCommit";
-import { buildEnginePolicyJournalScope } from "./engineOrgMutationEnv";
 import { loadRemainingGroupPolicies } from "./engineOrgPolicyLoading";
+import { type EngineOrgSigner, policyJournalScopeOf } from "./engineOrgSigner";
 import {
   type EngineOrgAuthorityDescriptor,
   type EngineResolvedUserTarget,
   loadEnginePrincipalPolicyBundle,
-  loadEnginePrincipalPolicyHistory,
   parseEngineOrgAuthorityDescriptor,
   resolveEngineUserEncryptionTarget,
 } from "./enginePolicyResolution";
 
 interface CommitEngineGroupContainerGrantInput {
   readonly accessLevel: "admin" | "read" | "write";
-  readonly adminsHistory?: Readonly<Record<string, unknown>> | undefined;
   readonly apiBaseUrl?: string | undefined;
   readonly callerUserId: string;
   readonly client: EngineClient;
   readonly containerId: string;
-  readonly credentials: ExplicitSyncInstallCredentialsPayload;
+  readonly credentials: SyncInstallCredentialsPayload;
   readonly expectedGroupName?: string | undefined;
   readonly groupBundle: PrincipalPolicyBundleResponse;
   readonly groupId: string;
   readonly organizationId: string;
   readonly readModel: EngineOrgReadModelResult;
   readonly rootSigningKeyFingerprint: string;
-  readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
+  readonly signer: EngineOrgSigner;
   readonly signerPublicKeys: ReadonlyArray<{
     readonly deviceId: string;
     readonly keyFingerprint: string;
@@ -58,45 +46,15 @@ interface CommitEngineGroupContainerGrantInput {
   readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
 }
 
-async function loadAdminsBundleAndAuthority(
+async function loadAdminsBundle(
   input: CommitEngineGroupContainerGrantInput,
   descriptor: EngineOrgAuthorityDescriptor,
-): Promise<{
-  readonly adminsBundle: PrincipalPolicyBundleResponse;
-  readonly adminsExternalAuthority:
-    | Readonly<Record<string, unknown>>
-    | undefined;
-}> {
-  if (input.groupId === descriptor.adminGroupId) {
-    const rawAdminsAuth = input.adminsHistory
-      ? readRecordField(input.adminsHistory, "externalAuthority")
-      : undefined;
-    return {
-      adminsBundle: input.groupBundle,
-      adminsExternalAuthority: isPlainRecord(rawAdminsAuth)
-        ? rawAdminsAuth
-        : undefined,
-    };
-  }
-  const rawAdminsBundle = input.adminsHistory
-    ? readRecordField(input.adminsHistory, "currentBundle")
-    : undefined;
-  const rawAdminsAuth = input.adminsHistory
-    ? readRecordField(input.adminsHistory, "externalAuthority")
-    : undefined;
-  if (isPlainRecord(rawAdminsBundle) && isPlainRecord(rawAdminsAuth)) {
-    return {
-      adminsBundle: PrincipalPolicyBundleResponseSchema.parse({
-        ...rawAdminsBundle,
-        previousStates: [],
-      }),
-      adminsExternalAuthority: rawAdminsAuth,
-    };
-  }
+): Promise<PrincipalPolicyBundleResponse> {
+  if (input.groupId === descriptor.adminGroupId) return input.groupBundle;
   const adminsHeadRef = descriptor.groupHeads.find(
     (h) => h.principalId === descriptor.adminGroupId,
   );
-  const adminsHist = await loadEnginePrincipalPolicyHistory({
+  return loadEnginePrincipalPolicyBundle({
     client: input.client,
     organizationId: input.organizationId,
     ...(adminsHeadRef ? { pinnedStateHash: adminsHeadRef.stateHash } : {}),
@@ -104,10 +62,6 @@ async function loadAdminsBundleAndAuthority(
     principalType: "group",
     signers: input.signers,
   });
-  return {
-    adminsBundle: adminsHist.bundle,
-    adminsExternalAuthority: adminsHist.externalAuthority,
-  };
 }
 
 async function resolveGrantCommitUserTargets(
@@ -182,12 +136,11 @@ async function submitGroupContainerGrant(
   const descriptor = parseEngineOrgAuthorityDescriptor(
     orgBundle.currentPayload.ciphertext,
   );
-  const { adminsBundle, adminsExternalAuthority } =
-    await loadAdminsBundleAndAuthority(input, descriptor);
+  const adminsBundle = await loadAdminsBundle(input, descriptor);
   const targets = await resolveGrantCommitUserTargets(input, adminsBundle);
   await loadRemainingGroupPolicies(
     input,
-    { adminsExternalAuthority, descriptor, signers: input.signers },
+    { descriptor, signers: input.signers },
     [input.groupId, descriptor.adminGroupId],
   );
   const readModelCursor =
@@ -220,13 +173,9 @@ export async function commitEngineGroupContainerGrant(
     ? resolveCanonicalApiOrigin(input.apiBaseUrl)
     : null;
   if (!identityTrustDomain) return false;
-  const scope = buildEnginePolicyJournalScope({
-    artifactSigner: input.runtime.crypto.artifactSigner,
+  const scope = policyJournalScopeOf(input.signer, {
     identityTrustDomain,
     organizationId: input.organizationId,
-    signingFingerprint: await toFingerprint(
-      base64ToBytes(input.credentials.author.signerPublicKeyBase64),
-    ),
     userId: input.callerUserId,
   });
   const { groupHead, readModelApplied } = await submitGroupContainerGrant(

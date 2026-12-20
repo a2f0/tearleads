@@ -1,0 +1,325 @@
+//! A server for the folders of [`super::fixture`].
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse};
+use tearleads_client::repos::attachments::upsert_pending_attachment;
+use tearleads_sqlite::NativeSqliteConnection;
+
+use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response,
+};
+use crate::sync_container_repair_tests::build_updated_proj_from_req;
+use crate::sync_container_stale_projection_helpers::NOW;
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, RecordedRequest, SplitMixRng, ack_from_mutation_request, authed_mock_client,
+    status_resp,
+};
+use crate::sync_device_chain_tests::DeviceChainFixture;
+use crate::sync_transport_tests::json_resp;
+use crate::test_support::{FixedClock, staged_pending_attachment};
+
+use super::super::SyncError;
+use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::executor_attach::execute_attachment_sync;
+use super::super::http::SyncHttpClient;
+use super::super::mutations::rebase_container_writer_projection;
+use super::super::projections_wire::HeldProjectionCitations;
+use super::super::step_recipient_refresh_identity_tests::introduce;
+use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, served_in};
+
+/// A server that keeps the folder keys it is sent, and answers queries with them.
+pub(super) struct Server {
+    folders: RefCell<Vec<Value>>,
+    /// A document that is in `SUB`, or in `HOME` before a link.
+    document: RefCell<Option<Value>>,
+    /// A folder that this user may not open, and the code of the refusal.
+    closed: Option<(&'static str, &'static str)>,
+    /// The status and the body that refuse each new folder key.
+    refused_rekey: Option<(u16, Value)>,
+    /// What the document has become when a file is first bound to it.
+    next_document: Option<Value>,
+    /// The only person whom it says something of.
+    person: Option<Rc<DeviceChainFixture>>,
+}
+
+impl Server {
+    pub(super) fn of(folders: &[&Value], document: Option<&Value>) -> Self {
+        Self {
+            folders: RefCell::new(folders.iter().map(|&f| f.clone()).collect()),
+            document: RefCell::new(document.cloned()),
+            closed: None,
+            refused_rekey: None,
+            next_document: None,
+            person: None,
+        }
+    }
+
+    pub(super) fn changing_to(mut self, document: Value) -> Self {
+        self.next_document = Some(document);
+        self
+    }
+
+    pub(super) fn introducing(mut self, person: &Rc<DeviceChainFixture>) -> Self {
+        self.person = Some(Rc::clone(person));
+        self
+    }
+
+    pub(super) fn closing(self, folder: &'static str) -> Self {
+        self.closing_with(folder, "forbidden")
+    }
+
+    pub(super) fn closing_with(mut self, folder: &'static str, code: &'static str) -> Self {
+        self.closed = Some((folder, code));
+        self
+    }
+
+    pub(super) fn refusing_rekeys(mut self, status: u16, body: Value) -> Self {
+        self.refused_rekey = Some((status, body));
+        self
+    }
+
+    /// The folder `id` as this server has it now.
+    pub(super) fn folder(&self, id: &Value) -> Value {
+        let folders = self.folders.borrow();
+        folders
+            .iter()
+            .find(|f| f["containerId"] == *id)
+            .unwrap()
+            .clone()
+    }
+
+    /// The document as this server has it now.
+    pub(super) fn document(&self) -> Value {
+        self.document.borrow().clone().unwrap()
+    }
+
+    fn rekey(&self, id: &Value, body: &Value) -> HttpResponse {
+        let before = self.folder(id);
+        let path = before["path"].as_array().unwrap();
+        let above = path
+            .len()
+            .checked_sub(2)
+            .map(|i| &path[i]["state"]["containerId"]);
+        let state = &path.last().unwrap()["state"];
+        let above = above.and_then(Value::as_str);
+        let ack = ack_from_mutation_request(body, Some(state), None, above, None);
+        let next = build_updated_proj_from_req(&before, body, &ack);
+        for folder in self.folders.borrow_mut().iter_mut() {
+            if folder["containerId"] == *id {
+                *folder = next.clone();
+            } else if let Some(below) = rebase_container_writer_projection(folder, &next) {
+                *folder = below;
+            }
+        }
+        let mut document = self.document.borrow_mut();
+        if let Some(inside) = document.as_mut() {
+            let home = &inside["authorizingContainerPaths"][0];
+            let mut above = home["path"].as_array().unwrap().iter();
+            if above.any(|folder| folder["state"]["containerId"] == *id) {
+                *inside = served_in(inside, &self.folder(&home["containerId"]));
+            }
+        }
+        json_resp(200, &ack)
+    }
+
+    /// That `id` is deleted, as the API says it of each folder in a query.
+    fn gone(id: &Value) -> HttpResponse {
+        let code = "container_not_found";
+        let failure = json!({ "status": 404, "code": code, "error": "Container not found" });
+        json_resp(
+            200,
+            &json!({
+                "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
+                "results": [{ "containerId": id, "failure": failure }],
+            }),
+        )
+    }
+
+    /// Takes everything else it is sent with an error, and keeps it.
+    pub(super) fn answer(&self, req: &HttpRequest) -> HttpResponse {
+        if let Some(person) = &self.person
+            && let Some(answer) = introduce(person, req)
+        {
+            return answer;
+        }
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+        if req.url.ends_with("/containers/writer-projections/query") {
+            let asked = body["containerIds"].as_array().unwrap();
+            if let Some((folder, code)) = self.closed
+                && asked.iter().any(|id| id == folder)
+            {
+                return status_resp(403, &json!({ "code": code, "error": "no access" }));
+            }
+            let is_here = |id: &&Value| {
+                let folders = self.folders.borrow();
+                folders.iter().any(|f| f["containerId"] == **id)
+            };
+            if let Some(gone) = asked.iter().find(|id| !is_here(id)) {
+                return Self::gone(gone);
+            }
+            let found: Vec<Value> = asked.iter().map(|id| self.folder(id)).collect();
+            return encode_container_query_response(&found.iter().collect::<Vec<_>>());
+        }
+        if req.url.ends_with("/documents/writer-projections/query") {
+            return encode_document_query_response(self.document.borrow().as_ref().unwrap());
+        }
+        if req.url.ends_with("/rekey")
+            && let Some((status, body)) = &self.refused_rekey
+        {
+            return status_resp(*status, body);
+        }
+        if let Some(url) = req.url.strip_suffix("/rekey") {
+            return self.rekey(&json!(url.rsplit('/').next()), &body);
+        }
+        if req.url.ends_with("/link") || req.url.ends_with("/unlink") {
+            return json_resp(200, &json!({}));
+        }
+        if req.url.ends_with("/purge") {
+            let proof = json!({
+                "documentId": DOCUMENT, "documentManifest": self.document()["documentManifest"],
+                "purgeEvent": { "event": body["event"], "body": body["body"] },
+            });
+            return json_resp(200, &proof);
+        }
+        if req.method == HttpMethod::Delete {
+            return json_resp(200, &json!({ "deletedAt": NOW }));
+        }
+        if req.url.ends_with("/attachments") {
+            return json_resp(200, &json!([]));
+        }
+        if req.url.ends_with("/attachment-bindings")
+            && let Some(next) = &self.next_document
+        {
+            *self.document.borrow_mut() = Some(next.clone());
+            let code = "attachment_document_changed";
+            return status_resp(409, &json!({ "code": code, "error": "changed" }));
+        }
+        if req.url.ends_with("/blobs/stages/multipart") {
+            return json_resp(
+                200,
+                &json!({
+                    "stageId": "stage-1", "uploadId": "upload-1", "completed": true,
+                    "organizationId": body["organizationId"], "byteLength": body["byteLength"],
+                    "sha256": body["sha256"], "expiresAt": "2026-04-02T00:00:00.000Z",
+                }),
+            );
+        }
+        if !req.url.ends_with("/sync") {
+            return status_resp(500, &json!({ "error": "kept what it was sent" }));
+        }
+        let updates = body["outgoingUpdates"].as_array().into_iter().flatten();
+        let ids: Vec<Value> = updates.map(|update| update["id"].clone()).collect();
+        json_resp(
+            200,
+            &json!({
+                "documentId": DOCUMENT, "acceptedOutgoingUpdateIds": ids,
+                "commitLsn": "0/16B3748", "commitLsnMode": "tracked", "contentKeyBundles": [],
+                "pullPage": { "hasMore": false, "nextCursor": null,
+                    "throughUpdateCount": 0, "throughUpdateId": null },
+                "updates": [],
+            }),
+        )
+    }
+}
+
+/// What was sent, and how it ended.
+pub(super) struct Sent {
+    pub(super) requests: Vec<RecordedRequest>,
+    pub(super) result: Result<(), SyncError>,
+}
+
+impl Sent {
+    /// The routes that were asked, in order.
+    pub(super) fn steps(&self) -> Vec<&str> {
+        let route = |url: &'_ str| url.find(".test/").map_or(0, |at| at + 5);
+        let urls = self.requests.iter().map(|req| req.url.as_str());
+        urls.map(|url| &url[route(url)..]).collect()
+    }
+
+    /// The bodies sent to routes that end with `route`.
+    pub(super) fn bodies(&self, route: &str) -> Vec<&Value> {
+        let sent = self.requests.iter().filter(|req| req.url.ends_with(route));
+        sent.filter_map(|req| req.body.as_ref()).collect()
+    }
+
+    /// Nothing was written, because the server's answer contradicts a signature.
+    pub(super) fn assert_refused_as_forged(&self, label: &str) {
+        let queries = ["/writer-projections/query", "/attachments"];
+        let writes: Vec<_> = self
+            .requests
+            .iter()
+            .filter(|req| !queries.iter().any(|route| req.url.ends_with(route)))
+            .map(|req| req.url.as_str())
+            .collect();
+        assert!(writes.is_empty(), "{label}: {writes:?}");
+        match &self.result {
+            Err(SyncError::Crypto(why)) => {
+                assert!(
+                    why.contains("disagrees with its signed parent"),
+                    "{label}: {why}"
+                );
+            }
+            other => panic!("{label}: {other:?}"),
+        }
+    }
+}
+
+impl Removed {
+    /// A file that the note has, and no server yet.
+    pub(super) fn attach_file(&mut self) -> MemoryBlobStore {
+        let (mut blobs, file) = (MemoryBlobStore::new(), SECRET.as_bytes());
+        blobs.write_blob("blob-file", file).unwrap();
+        let mut pending = staged_pending_attachment(NOTE, SLOT, "blob-file", file, "", "");
+        pending.upload = None;
+        upsert_pending_attachment(&mut self.world.db, &pending).unwrap();
+        blobs
+    }
+
+    /// Runs `op` with the lane of `user` against `server`.
+    pub(super) fn run(
+        &mut self,
+        mut exec: DefaultSyncLaneExecutor,
+        server: &Server,
+        op: impl FnOnce(&mut Lane<'_, '_>) -> Result<(), SyncError>,
+    ) -> Sent {
+        let mut http = DynamicMockHttp::new(|req: &HttpRequest| server.answer(req));
+        let clock = FixedClock(2_000);
+        let result = op(&mut Lane {
+            exec: &mut exec,
+            db: &mut self.world.db,
+            client: &mut authed_mock_client(&mut http as &mut dyn HttpPort, &clock),
+            rng: &mut SplitMixRng(0xC0DE),
+            held: &mut HeldProjectionCitations::default(),
+        });
+        Sent {
+            requests: http.requests,
+            result,
+        }
+    }
+}
+
+/// Uploads the file of [`Removed::attach_file`], which `blobs` has.
+pub(super) fn sync_the_file(
+    l: &mut Lane<'_, '_>,
+    blobs: &mut MemoryBlobStore,
+) -> Result<(), SyncError> {
+    let aes = &PureRustBulkCrypto;
+    execute_attachment_sync(
+        l.exec, l.db, l.client, blobs, aes, l.rng, l.held, NOTE, DOCUMENT, NOW,
+    )
+    .map(drop)
+}
+
+/// What an operation of the lane is run with.
+pub(super) struct Lane<'a, 'c> {
+    pub(super) exec: &'a mut DefaultSyncLaneExecutor,
+    pub(super) db: &'a mut NativeSqliteConnection,
+    pub(super) client: &'a mut SyncHttpClient<'c, dyn HttpPort + 'c, FixedClock>,
+    pub(super) rng: &'a mut SplitMixRng,
+    pub(super) held: &'a mut HeldProjectionCitations,
+}

@@ -19,8 +19,8 @@ use super::device_enrollment::{
 };
 use super::device_keys::{
     AuthorDeviceStateInput, AuthoredDeviceSpec, DeviceStateSigner, GeneratedDeviceKeys,
-    UserDeviceDescriptor, author_user_device_state, encode_key_epoch_secrets,
-    generate_user_device_keys,
+    UserDeviceDescriptor, author_user_device_state, decode_key_epoch_secrets,
+    encode_key_epoch_secrets, generate_user_device_keys,
 };
 use super::device_state_author::AuthoredDeviceStateBundle;
 use super::{copy_zeroized_secrets, is_stale_device_chain_head_key_error};
@@ -28,12 +28,15 @@ use crate::sync::SyncError;
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
 
+/// Brings the row of an enrolled device to the newest state of its user's chain,
+/// with the key epochs of that state, or scrubs it if the device was removed. Does
+/// not ask for the keys of a state that the row has already.
 pub(super) fn sync_existing_enrolled_device<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     user_id: &str,
-    root_keys: &RootKeyMaterial,
+    (root_signing_public_key, root_recovery_public_key): (&[u8], &[u8]),
     existing: &UserDeviceEnrollment,
     now_iso: &str,
 ) -> Result<DeviceEnrollmentOutcome, SyncError>
@@ -47,8 +50,8 @@ where
         storage,
         client,
         user_id,
-        &root_keys.signing_public_key,
-        &root_keys.recovery_public_key,
+        root_signing_public_key,
+        root_recovery_public_key,
         now_iso,
     )?
     else {
@@ -74,6 +77,19 @@ where
             enrollment: removed,
         });
     }
+    if existing.chain_version == i64::from(chain_version(&snap)?)
+        && existing.chain_state_hash == snap.checkpoint.state_hash
+    {
+        let held = decode_key_epoch_secrets(&existing.key_epoch_secrets)?;
+        if u64::try_from(held.len()).is_ok_and(|held| held >= snap.head_key_epoch) {
+            return Ok(DeviceEnrollmentOutcome::Enrolled {
+                enrollment: existing.clone(),
+                chain_version: chain_version(&snap)?,
+                chain_state_hash: existing.chain_state_hash.clone(),
+                key_epoch_secrets: held,
+            });
+        }
+    }
     let keys = decode_enrollment_keys(existing)?;
     let recovered = fetch_and_open_user_device_keys(
         client,
@@ -94,6 +110,11 @@ where
     )
 }
 
+fn chain_version(snap: &VerifiedDeviceChainSnapshot) -> Result<u32, SyncError> {
+    u32::try_from(snap.checkpoint.version)
+        .map_err(|_| SyncError::protocol("checkpoint version out of u32 range"))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn persist_enrolled_from_recovered<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -106,8 +127,7 @@ pub(super) fn persist_enrolled_from_recovered<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<DeviceEnrollmentOutcome, SyncError> {
     let raw = copy_zeroized_secrets(&key_epoch_secrets);
-    let version = u32::try_from(snap.checkpoint.version)
-        .map_err(|_| SyncError::protocol("checkpoint version out of u32 range"))?;
+    let version = chain_version(snap)?;
     let row = build_enrollment_row(
         api_origin,
         user_id,

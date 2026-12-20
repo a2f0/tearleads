@@ -19,6 +19,8 @@ audits. For routine local validation and lint gates, see
 
 - [What the engine cutover lost](engine-cutover-gaps.md): jobs of the old client
   runtime that nothing does now, and jobs the test harness does for the app.
+- [Engine functions that nothing calls](engine-uncalled-functions.md): which are
+  dead, which jobs other code does now, and which jobs were lost.
 - [Page WASM callers](page-wasm-callers.md): what still needs
   `tearleads_wasm_bg.wasm` in the browser page, and an order for removing it.
 - [Sign-in workflows](sign-in-workflows.md): what the page still does for

@@ -46,15 +46,21 @@ type IdentityOrQueryCommand = Extract<
       | "listLocalOrganizations"
       | "listAllDocuments"
       | "loadDocumentSummary"
+      | "findDocumentSummary"
       | "searchDocumentsDetailed"
       | "queryCalendarDetailed"
       | "listCalendarSources";
   }
 >;
 
+type DocumentDigestCommand = Extract<
+  LocalQueryCommand,
+  { readonly method: "digestDocumentFolders" | "digestDocuments" }
+>;
+
 type QueueOrThumbnailCommand = Exclude<
   LocalQueryCommand,
-  IdentityOrQueryCommand
+  DocumentDigestCommand | IdentityOrQueryCommand
 >;
 
 type QueryAndSyncMethods = EngineQueryMethods & EngineWasmSyncMethods;
@@ -139,6 +145,11 @@ function dispatchIdentityOrQuery<M extends DispatchMode>(
         ),
         (document) => ({ document, kind: "documentSummary" }),
       );
+    case "findDocumentSummary":
+      return finish(
+        engine.findDocumentSummary(request.documentId, request.options),
+        (document) => ({ document, kind: "documentSummary" }),
+      );
     case "searchDocumentsDetailed":
       return finish(
         engine.searchDocumentsDetailed(request.options),
@@ -156,6 +167,25 @@ function dispatchIdentityOrQuery<M extends DispatchMode>(
       return finish(engine.listCalendarSources(request.options), (result) => ({
         kind: "calendarSources",
         result,
+      }));
+  }
+}
+
+function dispatchDocumentDigest<M extends DispatchMode>(
+  engine: EngineForMode<M>,
+  request: DocumentDigestCommand,
+  finish: QueryFinisher<M>,
+): ModeValue<M, QueryOrSyncDispatchResult> {
+  switch (request.method) {
+    case "digestDocuments":
+      return finish(engine.digestDocuments(request.options), (shards) => ({
+        kind: "documentDigests",
+        shards,
+      }));
+    case "digestDocumentFolders":
+      return finish(engine.digestDocumentFolders(), (folders) => ({
+        folders,
+        kind: "documentFolderDigests",
       }));
   }
 }
@@ -234,6 +264,9 @@ function dispatchLocalQuery<M extends DispatchMode>(
     case "listBlobsNeedingThumbnails":
     case "listContactIdentityCandidates":
       return dispatchQueueOrThumbnail(engine, request, finish);
+    case "digestDocuments":
+    case "digestDocumentFolders":
+      return dispatchDocumentDigest(engine, request, finish);
     default:
       return dispatchIdentityOrQuery(engine, request, finish);
   }

@@ -151,6 +151,15 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
+      readonly operation: "leaveOrganization";
+      readonly organizationId: string;
+      readonly membersHead: EngineRemotePrincipalHeadRefInput;
+      /** The engine signs with the key of the user's enrolled device. */
+      readonly actor: { readonly kind: "enrolledDevice" };
+      readonly userId: string;
+      readonly nowIso?: string;
+    }
+  | {
       readonly operation: "listUserOrganizations";
       readonly nowIso?: string;
     }
@@ -190,8 +199,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly grant?: string;
       readonly knownCurrentState?: Readonly<Record<string, unknown>>;
       readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-      readonly externalAuthority?: Readonly<Record<string, unknown>>;
-      readonly expectedReferences?: ReadonlyArray<EngineRemotePrincipalHeadRefInput>;
       readonly stageId?: string;
       readonly nowIso?: string;
     }
@@ -204,11 +211,6 @@ export type EngineRemoteOrgWorkflowInput = {
       /** The head the page belongs to. */
       readonly pinnedStateHash: string;
       readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-      /** The newest known head of Admins, if the principal's states cite it. */
-      readonly authority?: {
-        readonly groupId: string;
-        readonly stateHash: string;
-      };
       /** The version after the newest one wanted; the newest page if omitted. */
       readonly beforeVersion?: number;
       readonly nowIso?: string;

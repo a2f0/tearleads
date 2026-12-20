@@ -5,13 +5,13 @@ import {
   type OrgMutationEnv,
   resolveTargetsForUsers,
 } from "./engineOrgMutationEnv";
+import { callerDeviceSignerOf } from "./engineOrgSigner";
 import {
   canonicalGroupNameKey,
   collectEnginePolicySigners,
   type EngineOrgAuthorityDescriptor,
   loadEngineOrgMetadataContainer,
   loadEnginePrincipalPolicyBundle,
-  loadEnginePrincipalPolicyHistory,
   openEngineGroupName,
   parseEngineOrgAuthorityDescriptor,
   resolveEngineUserEncryptionTarget,
@@ -19,9 +19,6 @@ import {
 
 export interface LoadedOrgAndAdminsBundles {
   readonly adminsBundle: PrincipalPolicyBundleResponse;
-  readonly adminsExternalAuthority:
-    | Readonly<Record<string, unknown>>
-    | undefined;
   readonly descriptor: EngineOrgAuthorityDescriptor;
   readonly orgBundle: PrincipalPolicyBundleResponse;
   readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
@@ -30,16 +27,9 @@ export interface LoadedOrgAndAdminsBundles {
 async function collectSignersForEnv(
   env: OrgMutationEnv,
 ): Promise<ReadonlyArray<EngineRemotePolicyHistorySignerInput>> {
-  const callerDeviceSigner = env.journalScope.deviceSigner
-    ? {
-        fingerprint: env.journalScope.signingFingerprint,
-        publicKeyBase64: env.credentials.author.signerPublicKeyBase64,
-        userId: env.userId,
-      }
-    : null;
   return collectEnginePolicySigners({
     apiBaseUrl: env.apiBaseUrl,
-    callerDeviceSigner,
+    callerDeviceSigner: callerDeviceSignerOf(env.signer, env.userId),
     callerRootSigner: {
       signingKeyFingerprint: env.rootSigningFingerprint,
       signingPublicKeyBase64: env.rootSigningPublicKeyBase64,
@@ -118,30 +108,20 @@ export async function loadOrgAndAdminsBundles(
   const adminHead = descriptor.groupHeads.find(
     (h) => h.principalId === descriptor.adminGroupId,
   );
-  const { bundle: adminsBundle, externalAuthority: adminsExternalAuthority } =
-    await loadEnginePrincipalPolicyHistory({
-      client: env.client,
-      organizationId: env.organizationId,
-      ...(adminHead ? { pinnedStateHash: adminHead.stateHash } : {}),
-      principalId: descriptor.adminGroupId,
-      principalType: "group",
-      signers,
-    });
-  return {
-    adminsBundle,
-    adminsExternalAuthority,
-    descriptor,
-    orgBundle,
+  const adminsBundle = await loadEnginePrincipalPolicyBundle({
+    client: env.client,
+    organizationId: env.organizationId,
+    ...(adminHead ? { pinnedStateHash: adminHead.stateHash } : {}),
+    principalId: descriptor.adminGroupId,
+    principalType: "group",
     signers,
-  };
+  });
+  return { adminsBundle, descriptor, orgBundle, signers };
 }
 
 type OrgPolicyScope = Pick<OrgMutationEnv, "client" | "organizationId">;
 
 export async function loadDescriptorGroupBundle(input: {
-  readonly adminsExternalAuthority:
-    | Readonly<Record<string, unknown>>
-    | undefined;
   readonly env: OrgPolicyScope;
   readonly pinnedStateHash?: string | undefined;
   readonly principalId: string;
@@ -149,9 +129,6 @@ export async function loadDescriptorGroupBundle(input: {
 }): Promise<PrincipalPolicyBundleResponse> {
   return loadEnginePrincipalPolicyBundle({
     client: input.env.client,
-    ...(input.adminsExternalAuthority
-      ? { externalAuthority: input.adminsExternalAuthority }
-      : {}),
     organizationId: input.env.organizationId,
     ...(input.pinnedStateHash
       ? { pinnedStateHash: input.pinnedStateHash }
@@ -166,7 +143,7 @@ export async function loadGroupPolicyBundle(
   env: OrgMutationEnv,
   orgContext: Pick<
     LoadedOrgAndAdminsBundles,
-    "adminsBundle" | "adminsExternalAuthority" | "descriptor" | "signers"
+    "adminsBundle" | "descriptor" | "signers"
   >,
   groupId: string,
 ): Promise<PrincipalPolicyBundleResponse> {
@@ -177,7 +154,6 @@ export async function loadGroupPolicyBundle(
     (h) => h.principalId === groupId,
   );
   return loadDescriptorGroupBundle({
-    adminsExternalAuthority: orgContext.adminsExternalAuthority,
     env,
     ...(head ? { pinnedStateHash: head.stateHash } : {}),
     principalId: groupId,
@@ -188,16 +164,12 @@ export async function loadGroupPolicyBundle(
 /** Verifies and caches the policy of each group not in `loadedGroupIds`. */
 export async function loadRemainingGroupPolicies(
   env: OrgPolicyScope,
-  orgContext: Pick<
-    LoadedOrgAndAdminsBundles,
-    "adminsExternalAuthority" | "descriptor" | "signers"
-  >,
+  orgContext: Pick<LoadedOrgAndAdminsBundles, "descriptor" | "signers">,
   loadedGroupIds: ReadonlyArray<string>,
 ): Promise<void> {
   for (const head of orgContext.descriptor.groupHeads) {
     if (loadedGroupIds.includes(head.principalId)) continue;
     await loadDescriptorGroupBundle({
-      adminsExternalAuthority: orgContext.adminsExternalAuthority,
       env,
       pinnedStateHash: head.stateHash,
       principalId: head.principalId,

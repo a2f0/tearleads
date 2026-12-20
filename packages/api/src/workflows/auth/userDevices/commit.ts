@@ -23,9 +23,13 @@ import {
   type UserDeviceChainHead,
 } from "./store";
 
-/** A committed state: the new head and the devices that state removed. */
+/**
+ * A committed state: the new head, the devices that state removed, and whether
+ * it gave the user a new key.
+ */
 export interface UserDeviceStateCommit {
   readonly head: UserDeviceChainHead;
+  readonly opensKeyEpoch: boolean;
   readonly removedDeviceIds: readonly string[];
 }
 
@@ -87,10 +91,14 @@ function headOf(progress: UserDeviceChainProgress): UserDeviceChainHead {
   };
 }
 
-/** The head, and the devices the head state itself removed. */
-function committed(progress: UserDeviceChainProgress): UserDeviceStateCommit {
+/** What `bundle` did, now that its state is the head of `progress`. */
+function committed(
+  progress: UserDeviceChainProgress,
+  bundle: UserDeviceStateBundle,
+): UserDeviceStateCommit {
   return {
     head: headOf(progress),
+    opensKeyEpoch: bundle.link.userEncryptionPublicKey !== null,
     removedDeviceIds: progress.devices
       .filter((device) => device.removedVersion === progress.head.version)
       .map((device) => device.deviceId),
@@ -159,7 +167,7 @@ async function commitInTransaction(
   if (progress && (await isStoredHead(tx, progress, bundle))) {
     // A retry sweeps again: the first attempt may have stored the state and
     // failed before ending the removed devices' sessions.
-    return committed(progress);
+    return committed(progress, bundle);
   }
   const verified = await verifyUserDeviceStateBundle({
     identity,
@@ -189,7 +197,7 @@ async function commitInTransaction(
     link: bundle.link,
     verified: verified.value,
   });
-  return committed(next);
+  return committed(next, bundle);
 }
 
 /**

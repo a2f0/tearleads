@@ -159,6 +159,7 @@ shared terms.
   [dependency audit policy](developer/audits/dependency-audit.md).
 - [Audits](developer/audits/README.md):
   [what the engine cutover lost](developer/audits/engine-cutover-gaps.md),
+  [engine functions that nothing calls](developer/audits/engine-uncalled-functions.md),
   [page WASM callers](developer/audits/page-wasm-callers.md),
   [sign-in workflows](developer/audits/sign-in-workflows.md),
   [test optimization findings](developer/audits/test-optimization.md),

@@ -57,20 +57,13 @@ export async function buildStaticAssets(options?: {
     "User-agent: *\nAllow: /\n",
   );
 
-  // The SDK's co-located Rust engine worker files at the web root.
-  for (const asset of [
-    "engine-worker.js",
-    "sqlite3.wasm",
-    "sqlite3-licenses.md",
-    "tearleads_engine_wasm.wasm",
-  ]) {
-    await copyFile(
-      fileURLToPath(
-        import.meta.resolve(`@tearleads/client-sdk/sqlite/${asset}`),
-      ),
-      fileURLToPath(new URL(asset, distDir)),
-    );
-  }
+  // buildApp writes the engine itself, under a name of its own (engineAsset.ts).
+  await copyFile(
+    fileURLToPath(
+      import.meta.resolve("@tearleads/client-sdk/sqlite/sqlite3-licenses.md"),
+    ),
+    fileURLToPath(new URL("sqlite3-licenses.md", distDir)),
+  );
   await mkdir(new URL(`pdfjs/${pdfjsVersion}/`, distDir), { recursive: true });
   await copyFile(
     fileURLToPath(pdfWorkerSource),

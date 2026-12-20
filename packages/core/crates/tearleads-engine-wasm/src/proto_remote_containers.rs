@@ -17,7 +17,7 @@ use crate::commands_remote_recover_attachments::MAX_RECOVER_TARGETS_PER_CALL;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty, require_opt_non_empty};
 use crate::proto_remote_auth_shared::{decode_operation_enum, opt_string};
 use crate::proto_sync_creds::{
-    decode_caller_keys_proto, decode_explicit_author_proto, decode_group_policies_proto,
+    decode_author_proto, decode_caller_keys_proto, decode_group_policies_proto,
     decode_known_keks_proto, decode_signer_public_keys_proto, decode_user_targets_proto,
 };
 
@@ -252,7 +252,7 @@ pub(crate) fn decode_remote_container_mutation_request(
             let parsed_op = decode_mutation_op(op, req)?;
             Ok(DecodedRemoteContainerMutation::Mutation(Box::new(
                 ContainerMutationSpec {
-                    author: decode_explicit_author_proto(req.author.as_ref())?,
+                    author: decode_author_proto(req.author.as_ref())?,
                     caller_keys: decode_caller_keys_proto(req.caller_keys.as_ref()),
                     user_targets: decode_user_targets_proto(&req.user_targets)?,
                     group_policies: decode_group_policies_proto(&req.group_policies)?,

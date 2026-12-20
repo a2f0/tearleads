@@ -3,9 +3,7 @@
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_engine::admin::org_usage::PendingBlobDeletionsQuery;
 use tearleads_engine::admin::policy_history::{PolicyHistoryRead, PolicyHistorySource};
-use tearleads_engine::admin::policy_history_page_step::{
-    PolicyAuthorityHead, PolicyHistoryPageRead,
-};
+use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageRead;
 use tearleads_proto::engine::v1::{
     IdentityPinProvenance as ProtoPinProvenance, RemoteOrgWorkflowOperation,
     RemoteOrgWorkflowRequest,
@@ -28,8 +26,7 @@ use crate::proto_remote_containers::{
 };
 use crate::proto_remote_org_groups::decode_group_commit;
 use crate::proto_remote_org_shared::{
-    decode_leave_members_head_proto, decode_policy_signers_proto, decode_principal_head_ref_proto,
-    decode_principal_signer_proto,
+    decode_leave_members_head_proto, decode_policy_signers_proto, decode_principal_signer_proto,
 };
 
 /// Decoded `RemoteOrgWorkflowRequest` payload routed by `commands_remote`.
@@ -146,19 +143,30 @@ fn decode_provision_org(
 fn decode_leave_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, EngineProtoError> {
     let organization_id =
         require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?.to_owned();
-    let has_sign_fields = req.members_head.is_some() || req.signer.is_some();
+    let has_sign_fields = req.members_head.is_some() || req.signer.is_some() || req.actor.is_some();
     let modes = usize::from(req.withdraw)
         + usize::from(req.leave_request_json.is_some())
         + usize::from(has_sign_fields);
     if modes != 1 {
         return Err(EngineProtoError::invalid_argument(
-            "leaveOrganization requires exactly one mode: withdraw, leaveRequest, or membersHead+signer",
+            "leaveOrganization requires exactly one mode: withdraw, leaveRequest, or membersHead with signer or actor",
         ));
     }
     let payload = if req.withdraw {
         LeaveOrgPayload::Withdraw
     } else if let Some(raw_leave) = req.leave_request_json.as_deref() {
         LeaveOrgPayload::PreSigned(decode_json_object_str(raw_leave, "leaveRequest")?)
+    } else if req.actor.is_some() {
+        let actor = decode_device_actor(req.actor.as_ref())?;
+        if req.signer.is_some() || !matches!(actor, OwnedDeviceActor::EnrolledDevice) {
+            return Err(EngineProtoError::invalid_argument(
+                "leaveOrganization takes a signer, or the enrolled device as its actor",
+            ));
+        }
+        LeaveOrgPayload::SignWithEnrolledDevice {
+            members_head: decode_leave_members_head_proto(req.members_head.as_ref())?,
+            user_id: require_opt_non_empty(req.user_id.as_deref(), "userId")?.to_owned(),
+        }
     } else {
         LeaveOrgPayload::Sign {
             members_head: decode_leave_members_head_proto(req.members_head.as_ref())?,
@@ -174,11 +182,6 @@ fn decode_leave_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, E
 fn decode_load_policy_history(
     req: &RemoteOrgWorkflowRequest,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
-    let expected_references = req
-        .expected_references
-        .iter()
-        .map(|r| decode_principal_head_ref_proto(r, "expectedReferences"))
-        .collect::<Result<Vec<_>, _>>()?;
     Ok(OrgWorkflowSpec::LoadPolicyHistory {
         organization_id: require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?
             .to_owned(),
@@ -192,11 +195,6 @@ fn decode_load_policy_history(
             "knownCurrentState",
         )?,
         signers: decode_policy_signers_proto(&req.policy_signers)?,
-        external_authority: decode_opt_json_object(
-            req.external_authority_json.as_deref(),
-            "externalAuthority",
-        )?,
-        expected_references,
         stage_id: opt_string(req.stage_id.as_deref(), "stageId")?,
     })
 }
@@ -221,22 +219,9 @@ fn decode_load_policy_history_page(
         expected_references: Vec::new(),
         now_epoch_ms: 0,
     };
-    let (group_id, state_hash) = (
-        req.authority_group_id.as_deref(),
-        req.authority_state_hash.as_deref(),
-    );
-    let authority = if group_id.is_none() && state_hash.is_none() {
-        None
-    } else {
-        Some(PolicyAuthorityHead {
-            group_id: require_opt_non_empty(group_id, "authorityGroupId")?.to_owned(),
-            state_hash: require_opt_non_empty(state_hash, "authorityStateHash")?.to_owned(),
-        })
-    };
     Ok(OrgWorkflowSpec::LoadPolicyHistoryPage(Box::new(
         PolicyHistoryPageRead {
             history,
-            authority,
             before_version: req.before_version,
         },
     )))

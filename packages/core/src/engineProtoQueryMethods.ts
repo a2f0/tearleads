@@ -14,21 +14,28 @@ import {
   mapPendingWritesResponse,
 } from "./engineProtoQueryListMappers";
 import {
+  buildDigestDocumentsRequest,
   buildListAllDocumentsRequest,
   buildListCalendarSourcesRequest,
   buildQueryCalendarRequest,
   buildSearchDocumentsRequest,
   mapCalendarItem,
+  mapDigestDocumentFoldersResponse,
+  mapDigestDocumentsResponse,
   mapListAllDocumentsResponse,
   mapListCalendarSourcesResponse,
   mapQueryCalendarResponse,
   mapSearchDocumentsResponse,
 } from "./engineProtoQueryMappers";
+import type { EngineFindDocumentSummaryOptions } from "./engineQueryTypes";
 import type { AsyncifyMethods } from "./transport";
 
 export type EngineProtoQueryMethodKey =
   | "clearDownloadHistory"
+  | "digestDocumentFolders"
+  | "digestDocuments"
   | "dismissLocalSyncNotice"
+  | "findDocumentSummary"
   | "listAllDocuments"
   | "listCalendarSources"
   | "listContactIdentityCandidates"
@@ -48,10 +55,105 @@ type SyncQueryProtoMethods = Pick<
 >;
 type AsyncQueryProtoMethods = AsyncifyMethods<SyncQueryProtoMethods>;
 
+function buildFindDocumentSummaryRequest(
+  documentId: string,
+  options: EngineFindDocumentSummaryOptions | undefined,
+) {
+  return {
+    documentId,
+    requireHydrated: options?.requireHydrated === true,
+    ...(options?.containerId !== undefined
+      ? { containerId: options.containerId }
+      : {}),
+  };
+}
+
+type DocumentSummaryMethodKey = "findDocumentSummary" | "loadDocumentSummary";
+
+function createDocumentSummaryMethods(
+  clients: EngineProtoClients,
+): Pick<SyncQueryProtoMethods, DocumentSummaryMethodKey> {
+  return {
+    findDocumentSummary(documentId, options) {
+      const res = clients.queries.findDocumentSummary(
+        buildFindDocumentSummaryRequest(documentId, options),
+      );
+      return res.document ? mapDocumentSummary(res.document) : null;
+    },
+    loadDocumentSummary(localId, options) {
+      const res = clients.queries.loadDocumentSummary({
+        localId,
+        requireHydrated: options?.requireHydrated === true,
+      });
+      return res.document ? mapDocumentSummary(res.document) : null;
+    },
+  };
+}
+
+function createAsyncDocumentSummaryMethods(
+  clients: AsyncEngineProtoClients,
+): Pick<AsyncQueryProtoMethods, DocumentSummaryMethodKey> {
+  return {
+    async findDocumentSummary(documentId, options) {
+      const res = await clients.queries.findDocumentSummary(
+        buildFindDocumentSummaryRequest(documentId, options),
+      );
+      return res.document ? mapDocumentSummary(res.document) : null;
+    },
+    async loadDocumentSummary(localId, options) {
+      const res = await clients.queries.loadDocumentSummary({
+        localId,
+        requireHydrated: options?.requireHydrated === true,
+      });
+      return res.document ? mapDocumentSummary(res.document) : null;
+    },
+  };
+}
+
+type DocumentDigestMethodKey = "digestDocumentFolders" | "digestDocuments";
+
+function createDocumentDigestMethods(
+  clients: EngineProtoClients,
+): Pick<SyncQueryProtoMethods, DocumentDigestMethodKey> {
+  return {
+    digestDocumentFolders() {
+      return mapDigestDocumentFoldersResponse(
+        clients.queries.digestDocumentFolders({}),
+      );
+    },
+    digestDocuments(options) {
+      return mapDigestDocumentsResponse(
+        clients.queries.digestDocuments(buildDigestDocumentsRequest(options)),
+      );
+    },
+  };
+}
+
+function createAsyncDocumentDigestMethods(
+  clients: AsyncEngineProtoClients,
+): Pick<AsyncQueryProtoMethods, DocumentDigestMethodKey> {
+  return {
+    async digestDocumentFolders() {
+      return mapDigestDocumentFoldersResponse(
+        await clients.queries.digestDocumentFolders({}),
+      );
+    },
+    async digestDocuments(options) {
+      return mapDigestDocumentsResponse(
+        await clients.queries.digestDocuments(
+          buildDigestDocumentsRequest(options),
+        ),
+      );
+    },
+  };
+}
+
 export function createQueryProtoMethods(
   clients: EngineProtoClients,
 ): SyncQueryProtoMethods {
   return {
+    ...createDocumentDigestMethods(clients),
+    ...createDocumentSummaryMethods(clients),
     clearDownloadHistory() {
       const res = clients.queries.clearDownloadHistory({});
       return { cleared: res.cleared };
@@ -108,13 +210,6 @@ export function createQueryProtoMethods(
         ),
       );
     },
-    loadDocumentSummary(localId, options) {
-      const res = clients.queries.loadDocumentSummary({
-        localId,
-        requireHydrated: options?.requireHydrated === true,
-      });
-      return res.document ? mapDocumentSummary(res.document) : null;
-    },
     queryCalendar(startDate, endDate) {
       return clients.queries
         .queryCalendar({ endDate, startDate })
@@ -148,6 +243,8 @@ export function createAsyncQueryProtoMethods(
   clients: AsyncEngineProtoClients,
 ): AsyncQueryProtoMethods {
   return {
+    ...createAsyncDocumentDigestMethods(clients),
+    ...createAsyncDocumentSummaryMethods(clients),
     async clearDownloadHistory() {
       const res = await clients.queries.clearDownloadHistory({});
       return { cleared: res.cleared };
@@ -201,13 +298,6 @@ export function createAsyncQueryProtoMethods(
             : {},
         ),
       );
-    },
-    async loadDocumentSummary(localId, options) {
-      const res = await clients.queries.loadDocumentSummary({
-        localId,
-        requireHydrated: options?.requireHydrated === true,
-      });
-      return res.document ? mapDocumentSummary(res.document) : null;
     },
     async queryCalendar(startDate, endDate) {
       const res = await clients.queries.queryCalendar({ endDate, startDate });

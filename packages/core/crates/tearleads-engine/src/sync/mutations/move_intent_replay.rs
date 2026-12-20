@@ -23,10 +23,11 @@ use super::super::executor_trust::{
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::wire_types::{
-    CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_PATH_TOO_DEEP,
-    park_or_propagate_intent_http_error,
+    CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_MUTATION_STATE_STALE,
+    CODE_CONTAINER_PATH_TOO_DEEP, park_or_propagate_intent_http_error,
 };
 use super::workflows_move_recite::{MovedContainerOutcome, move_container};
+use crate::sync::step_recipient_refresh::MutationPorts;
 
 /// Outcome of replaying one `container.move` local intent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,23 +45,6 @@ pub enum ContainerMoveReplayOutcome {
 enum MoveReplayPrep {
     Outcome(ContainerMoveReplayOutcome),
     Ready { organization_id: String },
-}
-
-struct MoveReplayPorts<
-    'a,
-    'b,
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-> {
-    exec: &'a mut DefaultSyncLaneExecutor,
-    storage: &'a mut S,
-    client: &'a mut SyncHttpClient<'b, H, K>,
-    crypto: &'a C,
-    rng: &'a mut R,
-    held: &'a mut HeldProjectionCitations,
 }
 
 fn prepare_move_replay<S: StoragePort + ?Sized>(
@@ -106,7 +90,7 @@ fn prepare_move_replay<S: StoragePort + ?Sized>(
 }
 
 fn load_move_projections<S, H, K, C, R>(
-    ports: &mut MoveReplayPorts<'_, '_, S, H, K, C, R>,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     intent: &LocalIntentRecord,
     allow_cached: bool,
     now_iso: &str,
@@ -147,7 +131,7 @@ where
 }
 
 fn execute_move_with_primed_retry<S, H, K, C, R>(
-    ports: &mut MoveReplayPorts<'_, '_, S, H, K, C, R>,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     organization_id: &str,
     intent: &LocalIntentRecord,
     now_iso: &str,
@@ -163,8 +147,8 @@ where
     loop {
         let (source_proj, dest_proj, used_primed) =
             load_move_projections(ports, intent, attempt == 0, now_iso)?;
-        let res = {
-            let author = ports.exec.author_for_organization(organization_id);
+        let author = ports.exec.author_for_organization(organization_id);
+        let res = ports.retry_with_current(now_iso, |ports| {
             let (ctx, known_keks) = ports
                 .exec
                 .split_mutation_context_with_author_mut(&author, now_iso);
@@ -180,14 +164,16 @@ where
                 &ctx,
                 known_keks,
             )
-        };
+        });
         match res {
             Err(SyncError::HttpStatus {
                 status: 409,
                 ref code,
                 ..
-            }) if used_primed
-                && attempt == 0
+            }) if attempt == 0
+                // Without a copy of its own, a lane has just read both folders, and
+                // only a change since then is a reason to read them again.
+                && (used_primed || code.as_deref() == Some(CODE_CONTAINER_MUTATION_STATE_STALE))
                 && !matches!(
                     code.as_deref(),
                     Some(
@@ -267,7 +253,7 @@ where
         MoveReplayPrep::Outcome(outcome) => return Ok(outcome),
         MoveReplayPrep::Ready { organization_id } => organization_id,
     };
-    let mut ports = MoveReplayPorts {
+    let mut ports = MutationPorts {
         exec,
         storage,
         client,

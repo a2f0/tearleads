@@ -41,10 +41,10 @@ All stages of [#3503](https://github.com/a2f0/tearleads/issues/3503) and
   recovery phrase or root private keys on disk) via a short-lived rendezvous
   with out-of-band QR/token commitment and 8-character SAS verification.
 - Removing a device ends its sessions, advances the user encryption key epoch,
-  and rotates personal organization `Admins`/`Members` keys immediately. The
-  engine can also retry that from a durable marker, and rotate stale shared
-  groups in `Admins -> Members -> custom` order, but [the app starts
-  neither](audits/sign-in-workflows.md#1-removed-devices-keep-their-access).
+  and rotates personal organization `Admins`/`Members` keys immediately, or
+  [as soon as it can](client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device).
+  The engine can also rotate stale shared groups, `Admins -> Members -> custom`,
+  but [nothing starts that](audits/sign-in-workflows.md#1-removed-devices-keep-their-access).
 - Verified peer device-chain checkpoints, and the chain each pins, persist in
   SQLite (`user_device_chain_checkpoints`) with a bounded in-memory LRU cache
   and head-version-keyed negative cache: rollbacks and equivocations are caught
@@ -58,7 +58,7 @@ All stages of [#3503](https://github.com/a2f0/tearleads/issues/3503) and
 | Device-signed access events, write headers, policy states, leave requests, and replacement authorizations (see [Device signers](#device-signers)) | Shipped |
 | Wraps targeting the recipient's active user encryption key epoch | Shipped |
 | Public-key pairing rendezvous, `pair-device` tray app, Devices UI, and device removal (see [Managing devices](#managing-devices)) | Shipped |
-| Automatic admin-side shared-group rotation after member device removal | Engine only; [the app starts neither this nor the personal retry](audits/sign-in-workflows.md#1-removed-devices-keep-their-access) |
+| Automatic admin-side shared-group rotation after member device removal | Engine only; [the app does not start it yet](audits/sign-in-workflows.md#1-removed-devices-keep-their-access) |
 | Persisted peer device-chain checkpoints and verified chains, bounded LRU cache, and negative cache | Shipped |
 | Protocol model ([`UserDeviceChain`](../../formal/tla/local-trust/UserDeviceChain.md)) and multi-device scenarios in [`packages/bob-and-alice`](../../packages/bob-and-alice/) | Shipped |
 
@@ -383,11 +383,11 @@ completes, or in a restored session, which on an install without the root key
 [loads its device key](user-device-pairing.md#staying-signed-in)), never after
 the server refused its device key. Cold recovery (`recoverWithSeedPhrase`)
 root-signs only the recovery device-chain state, discards the root keys, and
-opens a device-backed session. Group policy mutations and direct container
-grant revocations from Org Manager likewise sign with `artifactSigner`
-([`commands_remote_org_groups.rs`](../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_groups.rs)),
-falling back to `"root"` only when no device signer is loaded. The key is
-dropped when the session ends or the identity changes.
+opens a device-backed session. The key is dropped when the session ends or the
+identity changes.
+
+The enrolled device also signs
+[changes to organizations and shares](user-device-pairing.md#changing-organizations-and-shares).
 
 ## Managing devices
 

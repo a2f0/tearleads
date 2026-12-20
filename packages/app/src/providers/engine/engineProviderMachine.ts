@@ -1,5 +1,8 @@
 import type { EngineClient } from "@tearleads/client-sdk";
-import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
+import type {
+  DatabasePersistenceMode,
+  EngineWaitReason,
+} from "@tearleads/client-sdk/sqlite";
 
 export interface EngineProviderTarget {
   readonly dbName: string;
@@ -13,14 +16,14 @@ export type EngineProviderState =
       readonly requestId: number;
       readonly status: "opening";
       readonly target?: EngineProviderTarget;
-      readonly waitingForAnotherTab?: true;
+      readonly engineWait?: EngineWaitReason;
     }
   | {
       readonly client: EngineClient;
       readonly requestId: number;
       readonly status: "ready";
       readonly target?: EngineProviderTarget;
-      readonly waitingForAnotherTab?: true;
+      readonly engineWait?: EngineWaitReason;
     }
   | {
       readonly requestId: number;
@@ -52,8 +55,8 @@ export type EngineProviderEvent =
     }
   | {
       readonly requestId: number;
-      readonly type: "WAITING_FOR_ANOTHER_TAB_CHANGED";
-      readonly waiting: boolean;
+      readonly reason: EngineWaitReason | null;
+      readonly type: "ENGINE_WAIT_CHANGED";
     }
   | {
       readonly requestId: number;
@@ -98,12 +101,11 @@ function isMatchingOpening(
   return state.status === "opening" && state.requestId === requestId;
 }
 
-function withWaitingFlag(
+function withEngineWait(
   state: Extract<EngineProviderState, { readonly status: "opening" | "ready" }>,
-  waiting: boolean,
+  reason: EngineWaitReason | null,
 ): EngineProviderState {
-  const current = state.waitingForAnotherTab === true;
-  if (current === waiting) {
+  if (engineProviderWait(state) === reason) {
     return state;
   }
   if (state.status === "opening") {
@@ -111,7 +113,7 @@ function withWaitingFlag(
       requestId: state.requestId,
       status: "opening",
       ...optionalTarget(state.target),
-      ...(waiting ? { waitingForAnotherTab: true as const } : {}),
+      ...(reason !== null ? { engineWait: reason } : {}),
     };
   }
   return {
@@ -119,17 +121,17 @@ function withWaitingFlag(
     requestId: state.requestId,
     status: "ready",
     ...optionalTarget(state.target),
-    ...(waiting ? { waitingForAnotherTab: true as const } : {}),
+    ...(reason !== null ? { engineWait: reason } : {}),
   };
 }
 
-export function isEngineProviderWaitingForAnotherTab(
+/** Why the engine does not serve this tab, or `null` while it does. */
+export function engineProviderWait(
   state: EngineProviderState,
-): boolean {
-  return (
-    (state.status === "opening" || state.status === "ready") &&
-    state.waitingForAnotherTab === true
-  );
+): EngineWaitReason | null {
+  return state.status === "opening" || state.status === "ready"
+    ? (state.engineWait ?? null)
+    : null;
 }
 
 function assertNever(value: never): never {
@@ -167,6 +169,7 @@ export function transitionEngineProviderState(
           requestId: event.requestId,
           status: "ready",
           ...optionalTarget(state.target),
+          ...(state.engineWait ? { engineWait: state.engineWait } : {}),
         },
       };
     case "OPEN_FAILED":
@@ -182,7 +185,7 @@ export function transitionEngineProviderState(
           ...optionalTarget(state.target),
         },
       };
-    case "WAITING_FOR_ANOTHER_TAB_CHANGED":
+    case "ENGINE_WAIT_CHANGED":
       if (
         (state.status !== "opening" && state.status !== "ready") ||
         state.requestId !== event.requestId
@@ -191,7 +194,7 @@ export function transitionEngineProviderState(
       }
       return {
         closeClients: [],
-        state: withWaitingFlag(state, event.waiting),
+        state: withEngineWait(state, event.reason),
       };
     case "DELETE_STARTED":
       return {

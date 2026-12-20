@@ -12,6 +12,7 @@ use super::super::SyncError;
 use super::super::crypto_kek_wrap::derive_user_recipient_key_epoch_id;
 use super::super::document_write::random_uuid_v4;
 use super::ack_verify::req_str;
+use super::ancestor_repair::carries_direct_grant;
 use super::author::{
     AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
     DerivedAccessManifestResult, GroupPrincipalPolicyRef, SignedAccessEventResult,
@@ -27,6 +28,7 @@ use super::wraps::{
     CallerUnwrapKeys, assert_author_access_on_projection, build_container_group_wrap,
     build_container_user_wrap, unwrap_container_kek_path_for_mutation,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Recipient for a `container.grant` (`share_container`) mutation.
 #[derive(Debug, Clone)]
@@ -72,6 +74,7 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     author: &ContainerMutationAuthor,
     caller_keys: &CallerUnwrapKeys,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    checkpoints: &RecipientCheckpoints,
     known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     signed_at: &str,
 ) -> Result<ContainerSharePlan, SyncError> {
@@ -91,12 +94,18 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
             container_id: leaf.container_id.to_owned(),
         }
     })?;
+    // Whoever gets the first grant here could never rekey a folder above. Later
+    // grants find the path current, as no rotation may leave it outdated.
+    if !carries_direct_grant(projection) {
+        let _ = leaf.as_parent()?.public_key.for_wrapping()?;
+    }
 
     let spec = ShareRecipientSpec::from_recipient(recipient);
     let (body, signed, next_epoch, derived) =
         sign_and_derive_share(rng, &leaf, &spec, author, signed_at)?;
     let (new_wrap, new_user_recipient_key) = match recipient {
         ContainerShareRecipient::User { target, .. } => {
+            checkpoints.check_target(target)?;
             let (wrap, urk, _) = build_container_user_wrap(
                 rng,
                 leaf.key_epoch_id,
@@ -107,6 +116,7 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
             (wrap, Some(urk))
         }
         ContainerShareRecipient::Group { policy, .. } => {
+            checkpoints.check_group(policy)?;
             let (wrap, _) = build_container_group_wrap(
                 rng,
                 leaf.key_epoch_id,

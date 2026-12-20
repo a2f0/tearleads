@@ -17,7 +17,7 @@ use super::author::{
     build_container_key_epoch_json, derive_container_manifest_from_state, sign_access_event,
 };
 use super::plan_helpers::{
-    ProjectionLeaf, build_speculative_kek_level, collect_policy_refs_for_paths,
+    ParentTarget, ProjectionLeaf, build_speculative_kek_level, collect_policy_refs_for_paths,
     manifest_ref_from_bundle, path_refs_from_bundles, read_projection_leaf, sort_grants_and_heads,
     unique_sorted_path_hashes,
 };
@@ -29,6 +29,7 @@ use super::wire_types::ContainerMutationPlanHead;
 use super::wraps::{
     CallerUnwrapKeys, assert_author_access_on_projection, unwrap_container_kek_path_for_mutation,
 };
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Authored container rotation plan (`rekey`, `revoke`, or `move`) carrying the
 /// newly minted 32-byte KEK and speculative post-rotation projection.
@@ -73,6 +74,8 @@ pub struct ContainerRotationPlanInput<'a> {
     pub user_targets: &'a tearleads_core::canonical::StringMap<UserEncryptionTarget>,
     /// Current verified group principal policy refs indexed by `principalId`.
     pub group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    /// The newest states this device has verified. No key is wrapped for an older one.
+    pub checkpoints: &'a RecipientCheckpoints,
     /// Pre-unwrapped container KEKs indexed by `containerKeyEpochId`.
     pub known_keks: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     /// ISO-8601 UTC `signedAt` timestamp.
@@ -272,7 +275,7 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
             rotated,
             new_parent_id: leaf.parent_id,
             new_parent_manifest_hash: parent_manifest_hash,
-            parent_target: leaf.parent_manifest_bundle.zip(leaf.parent_kek),
+            parent_target: leaf.parent_target()?,
             unwrapped_keks: &unwrapped,
             dest_projection: None,
             direct_grants,
@@ -291,7 +294,7 @@ pub(super) struct RotationFinalizeInput<'a> {
     pub(super) rotated: RotatedKekArtifacts,
     pub(super) new_parent_id: Option<&'a str>,
     pub(super) new_parent_manifest_hash: Option<&'a str>,
-    pub(super) parent_target: Option<(&'a Value, &'a Value)>,
+    pub(super) parent_target: Option<ParentTarget<'a>>,
     pub(super) unwrapped_keks: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     pub(super) dest_projection: Option<&'a Value>,
     pub(super) direct_grants: Vec<Value>,
@@ -354,7 +357,8 @@ pub(super) fn finalize_rotation_plan<R: RngPort + ?Sized>(
     }))?;
     let parent_ep_id = spec
         .parent_target
-        .map(|(_, k)| req_str(k, "containerKeyEpochId", "parent KEK"))
+        .as_ref()
+        .map(|target| req_str(target.kek, "containerKeyEpochId", "parent KEK"))
         .transpose()?;
     let key_epoch = build_container_key_epoch_json(
         spec.leaf.container_id,
@@ -369,11 +373,12 @@ pub(super) fn finalize_rotation_plan<R: RngPort + ?Sized>(
         &spec.rotated.next_epoch_id,
         &derived.manifest_hash,
         &spec.rotated.next_kek,
-        spec.parent_target,
+        spec.parent_target.as_ref(),
         spec.unwrapped_keks,
         &spec.direct_grants,
         spec.input.user_targets,
         spec.input.group_policies,
+        spec.input.checkpoints,
     )?;
     build_rotation_plan_output(
         spec, &paths, dest_path, next_epoch, signed, derived, key_epoch, wraps_out,

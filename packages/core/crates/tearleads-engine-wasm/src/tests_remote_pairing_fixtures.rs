@@ -42,6 +42,9 @@ pub(crate) fn enroll_root(
     keys: &RootKeys,
 ) -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state) = setup_host(TEST_USER_ID, true);
+    // Each install makes device keys of its own.
+    host.start_rng_at(1 + server.installs * 1_000_000);
+    server.installs += 1;
     let _ = call_ok(
         &host,
         &mut state,
@@ -54,9 +57,20 @@ pub(crate) fn enroll_root(
             "provenance": "self"
         }),
     );
+    enroll_device(&host, &mut state, server, keys);
+    (host, state)
+}
+
+/// Enrolls the install with the root keys, as its first device or a new one.
+pub(crate) fn enroll_device(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    keys: &RootKeys,
+) {
     let started = call_ok(
-        &host,
-        &mut state,
+        host,
+        state,
         "remoteAuthWorkflow",
         &json!({
             "operation": "enrollDevice",
@@ -68,9 +82,8 @@ pub(crate) fn enroll_root(
             "label": "Founder Root",
         }),
     );
-    let enrolled = drive_workflow(&host, &mut state, server, started);
+    let enrolled = drive_workflow(host, state, server, started);
     assert_eq!(enrolled["lastWorkflowResult"]["ok"], true);
-    (host, state)
 }
 
 pub(crate) fn setup_host(
@@ -80,21 +93,33 @@ pub(crate) fn setup_host(
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    start_sync(&host, &mut state, user_id, "dev-test", authenticated);
+    (host, state)
+}
+
+/// Starts the sync engine as `device_id`.
+pub(crate) fn start_sync(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    user_id: &str,
+    device_id: &str,
+    authenticated: bool,
+) {
     let _ = call_ok(
-        &host,
-        &mut state,
+        host,
+        state,
         "syncInit",
         &json!({
             "apiOrigin": "https://api.tearleads.test",
             "userId": user_id,
-            "deviceId": "dev-test",
+            "deviceId": device_id,
             "runtimePeerSeed": "peer-seed-pair"
         }),
     );
     if authenticated {
         let _ = call_ok(
-            &host,
-            &mut state,
+            host,
+            state,
             "syncSetSession",
             &json!({
                 "userId": user_id,
@@ -104,14 +129,17 @@ pub(crate) fn setup_host(
             }),
         );
     }
-    (host, state)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct MockAuthServer {
     user_id: String,
-    links: Vec<Value>,
-    head: Option<Value>,
+    /// Seeds the keys of the next install that enrolls.
+    pub(crate) installs: u64,
+    pub(crate) links: Vec<Value>,
+    pub(crate) head: Option<Value>,
+    /// Bodies of the leave requests that were filed.
+    pub(crate) leave_requests: Vec<Value>,
     key_envelopes: Value,
     sealed_keyring: Value,
     pairing_seq: u32,
@@ -120,6 +148,10 @@ pub(crate) struct MockAuthServer {
     pending_pairing: Option<Value>,
     completed_pairing: Option<Value>,
     tok_seq: u32,
+    /// Bodies of `POST /organizations`.
+    pub(crate) created_organizations: Vec<Value>,
+    /// Sent in place of a device's key epochs.
+    pub(crate) key_answer: Option<(u16, Value)>,
 }
 
 impl MockAuthServer {
@@ -148,7 +180,8 @@ impl MockAuthServer {
                     "authenticated": true, "userId": self.user_id,
                     "token": format!("secret-tok-{}", self.tok_seq),
                     "wsTicket": format!("secret-ws-{}", self.tok_seq),
-                    "organizationId": "org-personal", "rootContainerId": "ctr-root", "isRoot": false
+                    "organizationId": "org-personal", "rootContainerId": "ctr-root", "isRoot": false,
+                    "userDeviceHead": self.head
                 }),
             ));
         }
@@ -172,6 +205,9 @@ impl MockAuthServer {
             return Some((200, json!({ "head": self.head, "links": slice })));
         }
         if method == "GET" && url.ends_with("/auth/device-state/keys") {
+            if self.key_answer.is_some() {
+                return self.key_answer.clone();
+            }
             return Some((
                 200,
                 json!({
@@ -199,6 +235,22 @@ impl MockAuthServer {
             return Some((200, json!({ "head": head })));
         }
         None
+    }
+
+    /// Refuses an older user key, as the API does, and is down for any other. Unlike
+    /// the API, it does not ask first whether the device was removed.
+    fn create_organization(&mut self, body: &Value) -> (u16, Value) {
+        self.created_organizations.push(body.clone());
+        let newest = &self.links.last().unwrap()["state"]["keyEpoch"];
+        let envelopes = &body["initialAdminGroup"]["initialGroupPolicy"]["memberEnvelopes"];
+        if envelopes[0]["userKeyEpoch"].as_u64() == newest.as_u64() {
+            return (503, json!({ "error": "down" }));
+        }
+        let code = "user_key_epoch_stale";
+        (
+            409,
+            json!({ "code": code, "error": "stale user key epoch" }),
+        )
     }
 
     fn handle_pairing(&mut self, method: &str, url: &str, body: &Value) -> Option<(u16, Value)> {
@@ -249,9 +301,32 @@ impl MockAuthServer {
         None
     }
 
+    fn handle_leave_request(
+        &mut self,
+        method: &str,
+        url: &str,
+        body: &Value,
+    ) -> Option<(u16, Value)> {
+        if method != "PUT" || !url.ends_with("/leave-request") {
+            return None;
+        }
+        self.leave_requests.push(body.clone());
+        Some((
+            200,
+            json!({
+                "organizationId": body["organizationId"],
+                "isPersonalOrganizationOwner": false, "syncPaused": true, "leaveRequestedAt": body["requestedAt"],
+            }),
+        ))
+    }
+
     fn handle(&mut self, method: &str, url: &str, body: &Value) -> (u16, Value) {
+        if method == "POST" && url.ends_with("/organizations") {
+            return self.create_organization(body);
+        }
         self.handle_auth_and_chain(method, url, body)
             .or_else(|| self.handle_pairing(method, url, body))
+            .or_else(|| self.handle_leave_request(method, url, body))
             .unwrap_or_else(|| panic!("unexpected HTTP route: {method} {url}"))
     }
 }
@@ -285,6 +360,16 @@ pub(crate) fn answer_request(
     status: &Value,
     req_id: u64,
 ) -> Value {
+    let (code, resp_json) = serve_request(server, status, req_id);
+    deliver_json(host, state, req_id, code, &resp_json)
+}
+
+/// Lets `server` act on a request, and returns the answer without delivering it.
+pub(crate) fn serve_request(
+    server: &mut MockAuthServer,
+    status: &Value,
+    req_id: u64,
+) -> (u16, Value) {
     let eff = status["effects"]
         .as_array()
         .unwrap()
@@ -297,6 +382,5 @@ pub(crate) fn answer_request(
         let raw = decode_canonical_base64(b).unwrap();
         serde_json::from_slice(&raw).unwrap_or(Value::Null)
     });
-    let (code, resp_json) = server.handle(method, url, &body);
-    deliver_json(host, state, req_id, code, &resp_json)
+    server.handle(method, url, &body)
 }

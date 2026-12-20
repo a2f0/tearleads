@@ -18,6 +18,7 @@ use tearleads_engine::seed::roster::{
 };
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::UserEncryptionTarget;
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
@@ -287,6 +288,7 @@ where
         api_origin,
         &collab_account,
         collab_derived,
+        RecipientCheckpoints::load_with_identities(collab_store.db_mut())?,
         now_iso,
     );
     let _ = tracer.span("admit owner to collaborator organization", || {

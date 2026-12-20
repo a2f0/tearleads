@@ -15,7 +15,10 @@ import {
   MiniAppStatePanel,
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
-import { useDatabase } from "../../../providers/db/DatabaseProvider";
+import {
+  type DatabaseContextValue,
+  useDatabase,
+} from "../../../providers/db/DatabaseProvider";
 import { useSystemBootstrap } from "../../../providers/system-bootstrap/SystemBootstrapProvider";
 
 /**
@@ -60,54 +63,100 @@ export function useSystemBootstrapBlocking(isBootstrapping: boolean): boolean {
 
 const SYSTEM_BOOTSTRAP_DESCRIPTION =
   "Creating your system folders and contact card. This takes a moment the first time.";
+const RELOAD_PANELS = {
+  "other-version": {
+    description:
+      "Another tab uses a different version. Close the other Tearleads tabs to continue here, or reload them all.",
+    title: "Tearleads was updated.",
+  },
+  stopped: {
+    description: "Reload this page to open your saved data again.",
+    title: "The local database stopped.",
+  },
+} as const;
 const WAITING_FOR_ANOTHER_TAB_TITLE = "Waiting for another tab";
 const WAITING_FOR_ANOTHER_TAB_DESCRIPTION =
   "Another tab is restoring or updating your local database. Retrying automatically.";
+
+/**
+ * What replaces the app while the database cannot serve it, or `null`. An app
+ * that is already open stays through a short wait for another tab. It does not
+ * stay without an engine of its own version: it would take edits that go
+ * nowhere.
+ */
+export function databaseBlock(
+  status: DatabaseContextValue["status"],
+  engineWait: DatabaseContextValue["engineWait"],
+): "busy" | "failed" | keyof typeof RELOAD_PANELS | null {
+  if (engineWait === "other-version") return engineWait;
+  if (status === "error") return "failed";
+  if (status === "ready" && engineWait === "busy") return null;
+  return engineWait ?? null;
+}
+
+function DatabaseBlockPanel({
+  block,
+  retry,
+}: {
+  readonly block: Exclude<ReturnType<typeof databaseBlock>, "busy" | null>;
+  readonly retry: () => void;
+}) {
+  if (block === "failed") {
+    return (
+      <MiniAppStatePanel
+        title="Couldn't open the local database."
+        description="Retry to open your saved data on this device."
+      >
+        <MiniAppButton onClick={retry}>Retry</MiniAppButton>
+      </MiniAppStatePanel>
+    );
+  }
+  return (
+    <MiniAppStatePanel {...RELOAD_PANELS[block]}>
+      <MiniAppButton onClick={() => window.location.reload()}>
+        Reload
+      </MiniAppButton>
+    </MiniAppStatePanel>
+  );
+}
 
 export function SystemBootstrapGate({
   children,
   message,
 }: PropsWithChildren<{ readonly message: string }>) {
   const { isBootstrapping } = useSystemBootstrap();
-  const { status, clearWorker, waitingForAnotherTab = false } = useDatabase();
-  const databaseFailed = status === "error";
-  const waitingForOtherTab = waitingForAnotherTab && status === "idle";
-  const errorPanel = useMemo(
-    () => (
-      <MiniAppStatePanel
-        title="Couldn't open the local database."
-        description="Retry to open your saved data on this device."
-      >
-        <MiniAppButton onClick={clearWorker}>Retry</MiniAppButton>
-      </MiniAppStatePanel>
-    ),
-    [clearWorker],
+  const { status, clearWorker, engineWait } = useDatabase();
+  const block = databaseBlock(status, engineWait);
+  const blockPanel = useMemo(
+    () =>
+      block !== null && block !== "busy" ? (
+        <DatabaseBlockPanel block={block} retry={clearWorker} />
+      ) : null,
+    [block, clearWorker],
   );
   const { setSidebar } = useWindowSidebar();
   const sidebar = useMemo(
     () => (
       <MiniAppSidebar>
-        {databaseFailed ? (
-          errorPanel
-        ) : waitingForOtherTab ? (
-          <MiniAppStatus busy>{WAITING_FOR_ANOTHER_TAB_TITLE}...</MiniAppStatus>
-        ) : (
-          <MiniAppStatus busy>{message}...</MiniAppStatus>
+        {blockPanel ?? (
+          <MiniAppStatus busy>
+            {block === "busy" ? WAITING_FOR_ANOTHER_TAB_TITLE : message}...
+          </MiniAppStatus>
         )}
       </MiniAppSidebar>
     ),
-    [message, databaseFailed, errorPanel, waitingForOtherTab],
+    [message, block, blockPanel],
   );
   const blocking = useSystemBootstrapBlocking(isBootstrapping);
 
   useRegisteredWindowSidebar({
-    enabled: blocking || databaseFailed || waitingForOtherTab,
+    enabled: blocking || block !== null,
     setSidebar,
     sidebar,
   });
 
-  if (databaseFailed) return <MiniAppRoot>{errorPanel}</MiniAppRoot>;
-  if (waitingForOtherTab) {
+  if (blockPanel) return <MiniAppRoot>{blockPanel}</MiniAppRoot>;
+  if (block === "busy") {
     return (
       <MiniAppRoot>
         <MiniAppStatePanel

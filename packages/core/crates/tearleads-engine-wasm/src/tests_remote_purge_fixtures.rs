@@ -17,6 +17,7 @@ use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 
 use crate::host_bridge::HostRng;
 use crate::test_host::NativeCallbackHost;
+use crate::tests_child_projection_fixtures::{build_container_fixture_impl, projection_batch};
 use crate::tests_live_sync_fixtures::{ContainerFixture, LiveActor, build_container_fixture};
 
 fn build_doc_event_bundle(
@@ -62,14 +63,16 @@ fn assemble_doc_projection(
     (org_id, document_id, commitment, target_hash): (&str, &str, &str, &str),
     head: (&str, &Value),
     history: &[(&str, &Value)],
+    ancestors: &[&ContainerFixture],
     all_ctrs: &[&ContainerFixture],
     active_ctrs: &[&ContainerFixture],
     target_refs: &[Value],
     wraps: &[DocumentContentKeyTargetEnvelopeWire],
     (signed_bundle, bundle_hash): (&Value, &str),
 ) -> Value {
-    let mut bundles_map: serde_json::Map<String, Value> = all_ctrs
+    let mut bundles_map: serde_json::Map<String, Value> = ancestors
         .iter()
+        .chain(all_ctrs)
         .map(|c| {
             (
                 c.manifest_hash.clone(),
@@ -93,7 +96,7 @@ fn assemble_doc_projection(
             "projection": {
                 "documentId": document_id, "organizationId": org_id, "documentManifest": head.0,
                 "documentManifestHistory": hist_mhs, "documentContainerManifestHistory": [],
-                "documentManifestContainerPaths": all_ctrs.iter().map(|c| json!([c.manifest_hash])).collect::<Vec<_>>(),
+                "documentManifestContainerPaths": all_ctrs.iter().map(|c| c.path_hashes()).collect::<Vec<_>>(),
                 "authorizingContainerPaths": active_ctrs.iter().map(|c| c.proj_wire.clone()).collect::<Vec<_>>(),
                 "linkedContainerPublicPaths": [],
                 "documentKekTargets": {
@@ -116,8 +119,16 @@ fn assemble_doc_projection(
 
 pub(crate) struct TrashPurgeProjections {
     pub(crate) shared_proj: Value,
+    pub(crate) keep_ctr_batch: Value,
     pub(crate) only_proj: Value,
+    /// The server's answers for further documents in that folder, by id.
+    pub(crate) others: Value,
     pub(crate) shared_after: Value,
+    /// The server's answer for the folder that holds both documents.
+    pub(crate) child_ctr_batch: Value,
+    pub(crate) trash_ctr_batch: Value,
+    /// The signed heads from the root down to that folder.
+    pub(crate) child_path: Vec<Value>,
 }
 
 fn wrap_dek_for_ctrs(
@@ -158,23 +169,189 @@ fn wrap_dek_for_ctrs(
     (wraps, target_refs, target_hash)
 }
 
+/// A document that `creator` created in the first folder and `mover` then moved to the
+/// second one, which lies in the first.
+pub(crate) fn build_moved_doc_projection(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    (org_id, document_id): (&str, &str),
+    folders: [(&str, &ContainerFixture); 2],
+    signers: (&LiveActor, &LiveActor),
+) -> Value {
+    sign_document_into_second(rng, (org_id, document_id), folders, signers, false)
+}
+
+/// The same before the last step, if `is_in_both`: the document lies in both folders.
+pub(crate) fn sign_document_into_second(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    (org_id, document_id): (&str, &str),
+    folders: [(&str, &ContainerFixture); 2],
+    (creator, mover): (&LiveActor, &LiveActor),
+    is_in_both: bool,
+) -> Value {
+    let [(from_id, from), (to_id, to)] = folders;
+    let mut holding = folders.to_vec();
+    holding.sort_by(|a, b| compare_canonical_strings(a.0, b.0));
+    holding.retain(|(id, _)| is_in_both || *id == to_id);
+    let heads: Vec<&ContainerFixture> = holding.iter().map(|(_, folder)| *folder).collect();
+    let dek = [0x9A_u8; 32];
+    let commitment = derive_document_content_key_commitment(document_id, 1, &dek).unwrap();
+    let (wraps, refs, target_hash) = wrap_dek_for_ctrs(rng, document_id, &dek, &holding);
+    let mut history: Vec<(String, Value)> = Vec::new();
+    for (epoch, event, folder_id, folder, linked, signer) in [
+        (1, "document.link", from_id, from, &[from_id][..], creator),
+        (2, "document.link", to_id, to, &[from_id, to_id][..], mover),
+        (3, "document.unlink", from_id, from, &[to_id][..], mover),
+    ]
+    .into_iter()
+    .take(if is_in_both { 2 } else { 3 })
+    {
+        let mut linked = linked.to_vec();
+        linked.sort_by(|a, b| compare_canonical_strings(a, b));
+        let deps = if epoch == 1 { from } else { to }.path_hashes();
+        let previous = history.last().map(|(hash, _)| hash.clone());
+        history.push(build_doc_event_bundle(
+            rng,
+            (org_id, document_id, event),
+            previous.as_deref(),
+            &deps,
+            &linked,
+            (
+                folder_id,
+                &folder.manifest_hash,
+                epoch,
+                &format!("00000000-0000-4000-8000-00000000004{epoch}"),
+                &format!("2026-04-07T00:00:0{epoch}.000Z"),
+            ),
+            signer,
+        ));
+    }
+    let (head_hash, head) = history.pop().unwrap();
+    let signed = sign_document_content_key_bundle(
+        rng,
+        &json!({
+            "version": 1, "documentId": document_id, "organizationId": org_id,
+            "linkSetManifestHash": head_hash, "openingContainerManifestHashes": folder_heads(&heads),
+            "authorizingManifestHashes": signed_paths(&heads), "contentKeyEpoch": 1,
+            "contentKeyCommitment": commitment,
+            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
+            "signerUserId": mover.author.signer_user_id,
+            "signerDeviceId": mover.author.signer_device_id,
+            "signerKeyFingerprint": mover.signer_fp, "signedAt": "2026-04-07T00:00:03.000Z",
+        }),
+        &mover.author.signer_secret_key,
+    )
+    .unwrap();
+    let earlier: Vec<_> = history.iter().map(|(h, b)| (h.as_str(), b)).collect();
+    assemble_doc_projection(
+        (org_id, document_id, &commitment, &target_hash),
+        (&head_hash, &head),
+        &earlier,
+        &[from],
+        &[from, to],
+        &heads,
+        &refs,
+        &wraps,
+        (&signed.signed_bundle, &signed.bundle_hash),
+    )
+}
+
+fn signed_paths(containers: &[&ContainerFixture]) -> Vec<String> {
+    let mut hashes: Vec<String> = containers.iter().flat_map(|c| c.path_hashes()).collect();
+    hashes.sort_by(|a, b| compare_canonical_strings(a, b));
+    hashes.dedup();
+    hashes
+}
+
+/// A key is made for the document's own folders, not for those above them.
+fn folder_heads(containers: &[&ContainerFixture]) -> Vec<String> {
+    let mut hashes: Vec<String> = containers.iter().map(|c| c.manifest_hash.clone()).collect();
+    hashes.sort_by(|a, b| compare_canonical_strings(a, b));
+    hashes
+}
+
+/// The server's answer for a document whose only signed folder is this one.
+pub(crate) fn sign_document_in(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    org_id: &str,
+    document_id: &str,
+    (folder_id, folder): (&str, &ContainerFixture),
+    ancestors: &[&ContainerFixture],
+    actor: &LiveActor,
+) -> Value {
+    let dek_only = [0x9B_u8; 32];
+    let comm_only = derive_document_content_key_commitment(document_id, 1, &dek_only).unwrap();
+    let (wraps_o, refs_o, th_o) =
+        wrap_dek_for_ctrs(rng, document_id, &dek_only, &[(folder_id, folder)]);
+    let (mho, bo) = build_doc_event_bundle(
+        rng,
+        (org_id, document_id, "document.link"),
+        None,
+        &signed_paths(&[folder]),
+        &[folder_id],
+        (
+            folder_id,
+            &folder.manifest_hash,
+            1,
+            "00000000-0000-4000-8000-000000000036",
+            "2026-04-07T00:00:00.000Z",
+        ),
+        actor,
+    );
+    let sb_o = sign_document_content_key_bundle(
+        rng,
+        &json!({
+            "version": 1, "documentId": document_id, "organizationId": org_id,
+            "linkSetManifestHash": mho, "openingContainerManifestHashes": folder_heads(&[folder]),
+            "authorizingManifestHashes": signed_paths(&[folder]), "contentKeyEpoch": 1, "contentKeyCommitment": comm_only,
+            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
+            "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
+            "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:00.000Z",
+        }),
+        &actor.author.signer_secret_key,
+    )
+    .unwrap();
+    assemble_doc_projection(
+        (org_id, document_id, &comm_only, &th_o),
+        (&mho, &bo),
+        &[],
+        ancestors,
+        &[folder],
+        &[folder],
+        &refs_o,
+        &wraps_o,
+        (&sb_o.signed_bundle, &sb_o.bundle_hash),
+    )
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn build_trash_purge_projections(
     host: &NativeCallbackHost,
     org_id: &str,
-    (child_f, keep_f): (&str, &str),
-    (doc_shared, doc_only): (&str, &str),
+    [root_id, trash_id, parent_f, child_f, keep_f]: [&str; 5],
+    (doc_shared, doc_only, others): (&str, &str, &[String]),
+    (signed_slot, keep_is_in_trash): (Option<&str>, bool),
     actor: &LiveActor,
 ) -> TrashPurgeProjections {
     let mut rng = HostRng::new(host);
-    let mut ids = [child_f, keep_f];
-    ids.sort_by(|a, b| compare_canonical_strings(a, b));
-    let c0 = build_container_fixture(&mut rng, org_id, ids[0], actor);
-    let c1 = build_container_fixture(&mut rng, org_id, ids[1], actor);
-    let (child_ctr, keep_ctr) = if ids[0] == child_f {
-        (&c0, &c1)
+    let root = build_container_fixture(&mut rng, org_id, root_id, actor);
+    let mut folder_in = |parent: (&str, &ContainerFixture), id: &str, slot: Option<&str>| {
+        build_container_fixture_impl(&mut rng, org_id, id, Some(parent), slot, actor, None)
+    };
+    let trash = folder_in((root_id, &root), trash_id, signed_slot);
+    let parent = folder_in((trash_id, &trash), parent_f, None);
+    let child = folder_in((parent_f, &parent), child_f, None);
+    let keep_parent = if keep_is_in_trash {
+        (trash_id, &trash)
     } else {
-        (&c1, &c0)
+        (root_id, &root)
+    };
+    let keep = folder_in(keep_parent, keep_f, None);
+    let ancestors = [&root, &trash, &parent];
+    let (child_ctr, keep_ctr) = (&child, &keep);
+    let (ids, c0, c1) = if compare_canonical_strings(child_f, keep_f).is_lt() {
+        ([child_f, keep_f], child_ctr, keep_ctr)
+    } else {
+        ([keep_f, child_f], keep_ctr, child_ctr)
     };
     let dek_shared = [0x9A_u8; 32];
     let comm_shared = derive_document_content_key_commitment(doc_shared, 1, &dek_shared).unwrap();
@@ -182,15 +359,14 @@ pub(crate) fn build_trash_purge_projections(
         &mut rng,
         doc_shared,
         &dek_shared,
-        &[(ids[0], &c0), (ids[1], &c1)],
+        &[(ids[0], c0), (ids[1], c1)],
     );
-    let mut sorted_mhs = vec![c0.manifest_hash.clone(), c1.manifest_hash.clone()];
-    sorted_mhs.sort_by(|a, b| compare_canonical_strings(a, b));
+    let sorted_mhs = signed_paths(&[c0, c1]);
     let (mh1, b1) = build_doc_event_bundle(
         &mut rng,
         (org_id, doc_shared, "document.link"),
         None,
-        std::slice::from_ref(&c0.manifest_hash),
+        &signed_paths(&[c0]),
         &[ids[0]],
         (
             ids[0],
@@ -220,7 +396,7 @@ pub(crate) fn build_trash_purge_projections(
         &mut rng,
         &json!({
             "version": 1, "documentId": doc_shared, "organizationId": org_id,
-            "linkSetManifestHash": mh2, "openingContainerManifestHashes": sorted_mhs,
+            "linkSetManifestHash": mh2, "openingContainerManifestHashes": folder_heads(&[c0, c1]),
             "authorizingManifestHashes": sorted_mhs, "contentKeyEpoch": 1, "contentKeyCommitment": comm_shared,
             "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
             "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
@@ -233,8 +409,9 @@ pub(crate) fn build_trash_purge_projections(
         (org_id, doc_shared, &comm_shared, &th_s),
         (&mh2, &b2),
         &[(&mh1, &b1)],
-        &[&c0, &c1],
-        &[&c0, &c1],
+        &ancestors,
+        &[c0, c1],
+        &[c0, c1],
         &refs_s,
         &wraps_s,
         (&sb_s.signed_bundle, &sb_s.bundle_hash),
@@ -260,8 +437,8 @@ pub(crate) fn build_trash_purge_projections(
         &mut rng,
         &json!({
             "version": 1, "documentId": doc_shared, "organizationId": org_id,
-            "linkSetManifestHash": mh3, "openingContainerManifestHashes": [keep_ctr.manifest_hash],
-            "authorizingManifestHashes": [keep_ctr.manifest_hash], "contentKeyEpoch": 1, "contentKeyCommitment": comm_shared,
+            "linkSetManifestHash": mh3, "openingContainerManifestHashes": folder_heads(&[keep_ctr]),
+            "authorizingManifestHashes": signed_paths(&[keep_ctr]), "contentKeyEpoch": 1, "contentKeyCommitment": comm_shared,
             "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
             "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
             "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:02.000Z",
@@ -273,57 +450,43 @@ pub(crate) fn build_trash_purge_projections(
         (org_id, doc_shared, &comm_shared, &th_a),
         (&mh3, &b3),
         &[(&mh1, &b1), (&mh2, &b2)],
-        &[&c0, &c1],
+        &ancestors,
+        &[c0, c1],
         &[keep_ctr],
         &refs_a,
         &wraps_a,
         (&sb_a.signed_bundle, &sb_a.bundle_hash),
     );
-    let dek_only = [0x9B_u8; 32];
-    let comm_only = derive_document_content_key_commitment(doc_only, 1, &dek_only).unwrap();
-    let (wraps_o, refs_o, th_o) =
-        wrap_dek_for_ctrs(&mut rng, doc_only, &dek_only, &[(child_f, child_ctr)]);
-    let (mho, bo) = build_doc_event_bundle(
-        &mut rng,
-        (org_id, doc_only, "document.link"),
-        None,
-        std::slice::from_ref(&child_ctr.manifest_hash),
-        &[child_f],
-        (
-            child_f,
-            &child_ctr.manifest_hash,
-            1,
-            "00000000-0000-4000-8000-000000000036",
-            "2026-04-07T00:00:00.000Z",
-        ),
-        actor,
-    );
-    let sb_o = sign_document_content_key_bundle(
-        &mut rng,
-        &json!({
-            "version": 1, "documentId": doc_only, "organizationId": org_id,
-            "linkSetManifestHash": mho, "openingContainerManifestHashes": [child_ctr.manifest_hash],
-            "authorizingManifestHashes": [child_ctr.manifest_hash], "contentKeyEpoch": 1, "contentKeyCommitment": comm_only,
-            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
-            "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
-            "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:00.000Z",
-        }),
-        &actor.author.signer_secret_key,
-    )
-    .unwrap();
-    let only_proj = assemble_doc_projection(
-        (org_id, doc_only, &comm_only, &th_o),
-        (&mho, &bo),
-        &[],
-        &[child_ctr],
-        &[child_ctr],
-        &refs_o,
-        &wraps_o,
-        (&sb_o.signed_bundle, &sb_o.bundle_hash),
-    );
+    let mut only_in_child = |id: &str| {
+        sign_document_in(
+            &mut rng,
+            org_id,
+            id,
+            (child_f, child_ctr),
+            &ancestors,
+            actor,
+        )
+    };
+    let only_proj = only_in_child(doc_only);
+    let others = others
+        .iter()
+        .map(|id| (id.clone(), only_in_child(id)))
+        .collect::<serde_json::Map<_, _>>();
+    let keep_path = if keep_is_in_trash {
+        vec![&root, &trash, &keep]
+    } else {
+        vec![&root, &keep]
+    };
     TrashPurgeProjections {
         shared_proj,
         only_proj,
+        others: Value::Object(others),
         shared_after,
+        child_ctr_batch: projection_batch(org_id, &[&root, &trash, &parent, &child]),
+        trash_ctr_batch: projection_batch(org_id, &[&root, &trash]),
+        keep_ctr_batch: projection_batch(org_id, &keep_path),
+        child_path: [&root, &trash, &parent, &child]
+            .map(|c| c.bundle.clone())
+            .to_vec(),
     }
 }

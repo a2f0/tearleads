@@ -4,9 +4,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::principal_policy::{
+    PrincipalPolicyBundle, save_current_principal_policy_bundle,
+};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::crypto_dek::derive_document_content_key_commitment;
 use tearleads_engine::sync::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
@@ -26,9 +30,23 @@ use tearleads_engine::sync::projections_wire::{
 use zeroize::Zeroizing;
 
 use crate::commands::dispatch_engine_command_with_state;
-use crate::host_bridge::HostRng;
+use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
+use crate::tests_live_sync::ORG_ID;
+
+/// Adds the key that `author` signs with to the trusted ones.
+pub(crate) fn trust_author(signers: &mut WriterKeyMap, author: &ContainerMutationAuthor) {
+    let fingerprint = author.signer_key_fingerprint();
+    signers.insert(
+        WriterKeyIdentity::new(
+            &author.signer_user_id,
+            &author.signer_device_id,
+            &fingerprint,
+        ),
+        author.signer_public_key.clone(),
+    );
+}
 
 pub(crate) struct LiveActor {
     pub(crate) author: ContainerMutationAuthor,
@@ -107,11 +125,25 @@ pub(crate) struct ContainerFixture {
     pub(crate) key_pk_b64: String,
     pub(crate) bundle: Value,
     pub(crate) proj_wire: Value,
+    /// The keys that signed this container and those above it.
+    pub(crate) signers: WriterKeyMap,
+}
+
+impl ContainerFixture {
+    /// The signed manifests from the root down to this container.
+    pub(crate) fn path_hashes(&self) -> Vec<String> {
+        serde_json::from_value(self.proj_wire["path"].clone()).unwrap()
+    }
 }
 
 pub(crate) use crate::tests_child_projection_fixtures::build_container_fixture;
 
-fn verify_doc_projection_fixture(document_id: &str, actor: &LiveActor, projection: &Value) {
+fn verify_doc_projection_fixture(
+    document_id: &str,
+    ctr: &ContainerFixture,
+    actor: &LiveActor,
+    projection: &Value,
+) {
     let batch = decode_document_writer_projections_batch(
         projection,
         &[document_id.to_owned()],
@@ -125,15 +157,8 @@ fn verify_doc_projection_fixture(document_id: &str, actor: &LiveActor, projectio
     else {
         panic!("unexpected fixture batch item: {:?}", batch.results[0]);
     };
-    let mut signers = tearleads_engine::sync::WriterKeyMap::new();
-    signers.insert(
-        WriterKeyIdentity::new(
-            &actor.author.signer_user_id,
-            &actor.author.signer_device_id,
-            &actor.signer_fp,
-        ),
-        actor.author.signer_public_key.clone(),
-    );
+    let mut signers = ctr.signers.clone();
+    trust_author(&mut signers, &actor.author);
     verify_document_writer_projection(
         decoded_proj,
         &signers,
@@ -323,7 +348,7 @@ pub(crate) fn build_doc_projection_for_container(
         dek_wrap_json: dek_wrap.to_json(),
     };
     let projection = assemble_doc_projection_json(ctr, parent, &parts);
-    verify_doc_projection_fixture(document_id, actor, &projection);
+    verify_doc_projection_fixture(document_id, ctr, actor, &projection);
     DocProjectionFixture {
         projection,
         document_dek,
@@ -372,6 +397,30 @@ pub(crate) fn find_http_effect(result: &Value) -> Option<(u64, String, String, V
     ))
 }
 
+/// Makes this device know that `user_id` founded `org_id`, as reading its policy does.
+/// A root folder by anyone else is refused, and by nobody known has to wait.
+pub(crate) fn know_founder(host: &NativeCallbackHost, org_id: &str, user_id: &str) {
+    let bundle = PrincipalPolicyBundle {
+        principal_type: "organization".to_owned(),
+        principal_id: org_id.to_owned(),
+        state_hash: format!("state-{org_id}"),
+        is_current: true,
+        identity_bundle_format: 1,
+        current_state_json: json!({ "version": 1, "signerUserId": user_id }).to_string(),
+        current_payload_json: "{}".to_owned(),
+        current_projection_json: "{}".to_owned(),
+        current_grants_json: "[]".to_owned(),
+        current_member_envelopes_json: "[]".to_owned(),
+        previous_states_json: "[]".to_owned(),
+        updated_at: "2026-04-01T00:00:00Z".to_owned(),
+    };
+    let mut storage = HostStoragePort::new(host);
+    let saved = save_current_principal_policy_bundle(&mut storage, &bundle, 1, None, None, &[]);
+    assert!(saved.unwrap());
+}
+
+/// `foreign` founded the organization, so that only who made a folder or a note is
+/// wrong about what it signs.
 pub(crate) fn install_credentials_with_foreign_signer(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
@@ -387,6 +436,7 @@ pub(crate) fn install_credentials_with_foreign_signer(
         "publicKeyBase64": encode_canonical_base64(&foreign.author.signer_public_key),
     }]);
     let _ = call_ok(host, state, "syncInstallCredentials", &creds);
+    know_founder(host, ORG_ID, &foreign.author.signer_user_id);
 }
 
 pub(crate) fn deliver_http_json(

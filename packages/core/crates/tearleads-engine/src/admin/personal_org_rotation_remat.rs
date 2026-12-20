@@ -244,7 +244,7 @@ where
         heads: Vec::new(),
         requests: Vec::new(),
     };
-    plan_rekeys_for_ids(crypto, rng, &ctx, &ids, &mut plan_state)?;
+    plan_rekeys_for_ids(storage, crypto, rng, &ctx, &ids, &mut plan_state)?;
 
     let response = submit_with_carried_rekeys(
         storage,
@@ -353,7 +353,7 @@ where
                 }
                 let fetched = fetch_verified_projections(storage, client, held, &missing, ctx)?;
                 plan_state.projections_by_id.extend(fetched);
-                plan_rekeys_for_ids(crypto, rng, ctx, &missing, plan_state)?;
+                plan_rekeys_for_ids(storage, crypto, rng, ctx, &missing, plan_state)?;
                 round += 1;
             }
             JournalSubmitOutcome::InitialRefusal { error }

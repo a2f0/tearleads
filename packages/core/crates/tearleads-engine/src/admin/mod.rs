@@ -10,6 +10,7 @@ pub mod group_metadata;
 /// Authenticated JSON HTTP client with `GET`/`POST`/`PUT`/`DELETE` body support,
 /// Bearer auth, API version tracking, and `202` principal-history preparation retry.
 pub mod http;
+pub mod metadata_container;
 /// Organization billing workflows (status, history, management URL, trial, native
 /// eligibility/claim, Stripe checkout/portal/cancel/plan change, presentation view).
 #[cfg(feature = "billing")]
@@ -43,18 +44,22 @@ pub mod pending_blobs;
 /// Personal-organization key rotation after device removal and surviving-device auto-flush.
 pub mod personal_org_rotation;
 mod personal_org_rotation_rekey;
+#[cfg(test)]
+mod personal_org_rotation_rekey_tests;
 mod personal_org_rotation_remat;
 mod personal_org_rotation_trust;
 /// Paged principal & projection policy history verification and Merkle index persistence.
 pub mod policy_history;
 mod policy_history_bundle;
 mod policy_history_catch_up;
+/// A group's history, read by what its organization's policy says of it.
+pub mod policy_history_directory;
 /// Organization display policy history, directory payload hash verification, and diffs.
 pub mod policy_history_org;
 mod policy_history_page;
 /// Resumable read of one page of policy history for display.
 pub mod policy_history_page_step;
-mod policy_history_persist;
+pub(crate) mod policy_history_persist;
 /// Merkle inclusion-proof resolution and entry verification against persisted history.
 pub mod policy_history_proof;
 mod policy_history_signers;
@@ -63,6 +68,8 @@ mod policy_history_walk;
 /// Durable write-ahead journal for principal policy mutations with fail-closed recovery.
 pub mod policy_journal;
 mod policy_journal_codec;
+/// Which members' keys have changed since a group's key was wrapped.
+pub mod policy_member_keys;
 /// Core principal policy authoring, ML-KEM-1024 envelope wrapping, and ML-DSA-87 signing.
 pub mod policy_mutations;
 /// Group container-grant policy mutations and organization directory successor builders.

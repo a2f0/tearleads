@@ -9,7 +9,7 @@ use tearleads_client::repos::identity_pins::{
     get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
 };
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::{
     ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_kem1024_is_valid_public_key,
 };
@@ -69,6 +69,20 @@ pub fn self_pin_root_identity<S: StoragePort + ?Sized>(
         provenance: IdentityPinProvenance::SelfPin,
     };
     Ok(upsert_trusted_user_identity_pin(storage, &pin)?)
+}
+
+/// The root public keys that this install pinned for a user: the signing key, then
+/// the recovery key.
+pub(super) fn pinned_root_keys<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    user_id: &str,
+) -> Result<(Vec<u8>, Vec<u8>), SyncError> {
+    let pin = get_trusted_user_identity_pin(storage, api_origin, user_id)?
+        .ok_or_else(|| SyncError::protocol("the user has no trusted identity pin"))?;
+    decode_canonical_base64(&pin.signing_public_key)
+        .zip(decode_canonical_base64(&pin.encapsulation_public_key))
+        .ok_or_else(|| SyncError::crypto("pinned root key is not canonical base64"))
 }
 
 /// Verifies caller-supplied root key fingerprints against

@@ -5,26 +5,29 @@ import type {
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import type { ContainerContentsStoreRuntime } from "../../client";
 import type { EngineClient } from "../../engine";
-import { readRecordField } from "../engineRemoteWorkflow";
+import {
+  readRecordField,
+  runEngineRemoteOrgWorkflow,
+} from "../engineRemoteWorkflow";
 import { runEngineRemoteContainerMutation } from "./engineContainerRemoteWorkflow";
 import {
   buildGroupShareSigners,
   buildUserShareTargetsAndSigners,
   hasMatchingDirectUserGrant,
+  isGroupNamed,
+  listedGroupStateHash,
   loadContainerProjection,
-  loadGroupSharePolicyHistory,
   type ParsedGroupPolicyHead,
   parseGroupPolicyHead,
   parsePolicyHistoryCurrentBundle,
-  resolveGroupShareTargetInfo,
   resolveShareAuthorContext,
   resolveUserShareRecipientFingerprint,
   type ShareAuthorContext,
-  verifyCustomGroupShareName,
   verifyEngineRosterRecipient,
 } from "./engineContainerShareHelpers";
 import { commitEngineGroupContainerGrant } from "./engineGroupGrantCommit";
 import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
+import { readEngineGroupRole } from "./enginePolicyHistoryHelpers";
 import {
   collectEnginePolicySigners,
   extractEngineExternalAuthorityHistoricalHeads,
@@ -33,7 +36,7 @@ import {
 
 interface ShareContainerWithGroupInput {
   readonly accessLevel: "admin" | "read" | "write";
-  readonly apiBaseUrl?: string | undefined;
+  readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
   readonly containerId: string;
   readonly expectedGroupName: string;
@@ -45,7 +48,6 @@ interface ShareContainerWithGroupInput {
 async function commitOrDispatchGroupShare(
   input: ShareContainerWithGroupInput,
   resolved: {
-    readonly adminsHistory: Readonly<Record<string, unknown>> | undefined;
     readonly ctx: ShareAuthorContext;
     readonly history: Readonly<Record<string, unknown>>;
     readonly parsedBundle: PrincipalPolicyBundleResponse | null;
@@ -63,10 +65,8 @@ async function commitOrDispatchGroupShare(
     expectedGroupName,
     groupId,
     organizationId,
-    runtime,
   } = input;
   const {
-    adminsHistory,
     ctx,
     history,
     parsedBundle,
@@ -86,7 +86,6 @@ async function commitOrDispatchGroupShare(
     if (!existingGrant || existingGrant.accessLevel !== accessLevel) {
       return commitEngineGroupContainerGrant({
         accessLevel,
-        ...(adminsHistory ? { adminsHistory } : {}),
         ...(apiBaseUrl ? { apiBaseUrl } : {}),
         callerUserId: ctx.callerUserId,
         client,
@@ -98,7 +97,7 @@ async function commitOrDispatchGroupShare(
         organizationId,
         readModel,
         rootSigningKeyFingerprint: ctx.rootSigningKeyFingerprint,
-        runtime,
+        signer: ctx.signer,
         signerPublicKeys: shareSigners,
         signers,
       });
@@ -215,15 +214,15 @@ async function dispatchUserShareWithRetries(input: {
 
 export async function runEngineShareContainerWithUser(input: {
   readonly accessLevel: "admin" | "read" | "write";
+  readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
   readonly containerId: string;
   readonly organizationId: string;
   readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
   readonly userId: string;
 }): Promise<boolean> {
-  const { accessLevel, client, containerId, organizationId, runtime, userId } =
-    input;
-  const ctx = await resolveShareAuthorContext(runtime, organizationId);
+  const { accessLevel, client, containerId, organizationId, userId } = input;
+  const ctx = await resolveShareAuthorContext(input);
   if (!ctx) return false;
   const recipientInfo = await resolveUserShareRecipientFingerprint({
     callerUserId: ctx.callerUserId,
@@ -285,19 +284,11 @@ export async function runEngineShareContainerWithUser(input: {
 async function loadGroupShareReadModelTarget(input: {
   readonly callerUserId: string;
   readonly client: EngineClient;
-  readonly expectedGroupName: string;
   readonly forceSync: boolean;
   readonly groupId: string;
   readonly organizationId: string;
 }) {
-  const {
-    callerUserId,
-    client,
-    expectedGroupName,
-    forceSync,
-    groupId,
-    organizationId,
-  } = input;
+  const { callerUserId, client, forceSync, groupId, organizationId } = input;
   const readOnce = async () => {
     const res = await client.dispatch({
       method: "getOrgReadModel",
@@ -305,12 +296,10 @@ async function loadGroupShareReadModelTarget(input: {
       requesterUserId: callerUserId,
     });
     if (res.kind !== "orgReadModel") return null;
-    const targetInfo = resolveGroupShareTargetInfo(
-      res.readModel,
-      groupId,
-      expectedGroupName,
-    );
-    return targetInfo ? { readModel: res.readModel, targetInfo } : null;
+    const pinnedStateHash = listedGroupStateHash(res.readModel, groupId);
+    return pinnedStateHash
+      ? { pinnedStateHash, readModel: res.readModel }
+      : null;
   };
   if (forceSync) {
     await syncEngineOrgReadModelOnce(
@@ -336,7 +325,7 @@ async function runGroupShareAttempt(
   >,
 ): Promise<boolean> {
   const { client, expectedGroupName, groupId, organizationId } = input;
-  const { readModel, targetInfo } = loaded;
+  const { pinnedStateHash, readModel } = loaded;
   const signers = await collectEnginePolicySigners({
     callerDeviceSigner: ctx.callerDeviceSigner,
     callerRootSigner: {
@@ -347,33 +336,27 @@ async function runGroupShareAttempt(
     client,
     directoryUsers: readModel.directoryUsers,
   });
-  const { adminsHistory, history } = await loadGroupSharePolicyHistory({
-    adminsGroup: targetInfo.adminsGroup,
-    client,
-    groupId,
+  const history = await runEngineRemoteOrgWorkflow(client, {
+    operation: "loadPolicyHistory",
     organizationId,
-    pinnedStateHash: targetInfo.pinnedStateHash,
+    pinnedStateHash,
+    principalId: groupId,
+    principalType: "group",
     signers,
   });
   const parsedBundle = parsePolicyHistoryCurrentBundle(history);
-  if (
-    targetInfo.knownPlainName === null &&
-    !(await verifyCustomGroupShareName({
-      callerKeys: ctx.credentials.callerKeys,
-      client,
-      expectedGroupName,
-      organizationId,
-      parsedBundle,
-    }))
-  ) {
-    return false;
-  }
+  const isChosenGroup = await isGroupNamed({
+    callerKeys: ctx.credentials.callerKeys,
+    client,
+    expectedGroupName,
+    organizationId,
+    parsedBundle,
+    role: readEngineGroupRole(history),
+  });
+  if (!isChosenGroup) return false;
   const parsedHead = parseGroupPolicyHead(history);
   if (!parsedHead) return false;
   return commitOrDispatchGroupShare(input, {
-    adminsHistory:
-      adminsHistory ??
-      (targetInfo.adminsGroup?.groupId === groupId ? history : undefined),
     ctx,
     history,
     parsedBundle,
@@ -387,14 +370,13 @@ async function runGroupShareAttempt(
 export async function runEngineShareContainerWithGroup(
   input: ShareContainerWithGroupInput,
 ): Promise<boolean> {
-  const { client, expectedGroupName, groupId, organizationId, runtime } = input;
-  const ctx = await resolveShareAuthorContext(runtime, organizationId);
+  const { client, groupId, organizationId } = input;
+  const ctx = await resolveShareAuthorContext(input);
   if (!ctx) return false;
 
   let loaded = await loadGroupShareReadModelTarget({
     callerUserId: ctx.callerUserId,
     client,
-    expectedGroupName,
     forceSync: false,
     groupId,
     organizationId,
@@ -407,7 +389,6 @@ export async function runEngineShareContainerWithGroup(
       loaded = await loadGroupShareReadModelTarget({
         callerUserId: ctx.callerUserId,
         client,
-        expectedGroupName,
         forceSync: true,
         groupId,
         organizationId,

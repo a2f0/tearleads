@@ -10,8 +10,12 @@ use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::{empty_parent_pages_for_request, upsert_synced_ctr};
-use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::tests_live_sync::{
+    CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, seed_synced_note, setup_authed_engine,
+};
+use crate::tests_live_sync_fixtures::{
+    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+};
 use crate::tests_mutations::{ROOT_ID, upsert_root};
 use crate::tests_proto_dispatch::ProtoHarness;
 
@@ -53,6 +57,34 @@ fn reconnect_to_lane_retry(host: &NativeCallbackHost, state: &mut WasmEngineStat
     let (_, _, url, _) = find_http_effect(&retry).expect("immediate lane retry");
     assert!(url.contains("/containers/parent-lanes/query"), "{url}");
     retry
+}
+
+/// A refused folder may be one that is not shown any more.
+#[test]
+fn a_refused_live_sync_makes_the_page_read_its_folders_again() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let mut served = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor).projection;
+    seed_synced_note(&host, &mut state, "local-doc-1", "Hello from Alice");
+    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (request_id, _, url, _) = find_http_effect(&step).expect("projection query");
+    assert!(
+        url.ends_with("/documents/writer-projections/query"),
+        "{url}"
+    );
+
+    let key = &mut served["results"][0]["projection"]["contentKeyBundle"];
+    key["signedBundle"]["contentKeyCommitment"] = json!("a".repeat(64));
+    key["contentKeyCommitment"] = json!("a".repeat(64));
+    let refused = deliver_http_json(&host, &mut state, request_id, 200, &served);
+    let incidents = call_ok(&host, &mut state, "listSecurityIncidents", &json!({}));
+    assert_eq!(
+        incidents["incidents"].as_array().unwrap().len(),
+        1,
+        "{refused}"
+    );
+    let effects = refused["effects"].as_array().unwrap();
+    let read_again = json!({ "type": "invalidateSlices", "sliceKeys": ["containers"] });
+    assert!(effects.contains(&read_again), "{refused}");
 }
 
 #[test]

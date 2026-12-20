@@ -11,8 +11,10 @@ use zeroize::Zeroizing;
 
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use super::super::executor_trust::cache_verified_container_projection;
+use super::super::group_owners::check_stored_group_owners;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
+use super::super::root_founders::{Founders, check_organization};
 use super::super::step_projection_checkpoints::{
     accept_container_projection, advance_document_manifest_checkpoint,
     container_projection_is_current,
@@ -24,7 +26,7 @@ use super::ack_persist::{
 };
 use super::ack_verify::parse_and_verify_container_mutation_ack;
 use super::ancestor_repair::{
-    fetch_single_container_projection, projection_with_current_ancestors,
+    fetch_single_container_projection, projection_for_rekey, projection_with_current_ancestors,
 };
 use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::carried_rekeys::submit_rotation_carrying_descendants;
@@ -41,6 +43,7 @@ use super::wire_types::{
 };
 pub use super::workflows_create::{CreatedContainerResult, create_container};
 use super::wraps::CallerUnwrapKeys;
+use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Shared author identity, unwrap keys, verified recipient directories, and
 /// timestamp passed into container mutation workflows.
@@ -61,10 +64,11 @@ pub struct ContainerMutationContext<'a> {
 }
 
 impl ContainerMutationContext<'_> {
-    pub(super) fn rotation_input<'b>(
+    pub(in crate::sync) fn rotation_input<'b>(
         &'b self,
         projection: &'b Value,
         keyring_entries_override: Option<&'b [ContainerKekKeyringEntryInput]>,
+        checkpoints: &'b RecipientCheckpoints,
         known_keks: &'b tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     ) -> ContainerRotationPlanInput<'b> {
         ContainerRotationPlanInput {
@@ -74,6 +78,7 @@ impl ContainerMutationContext<'_> {
             caller_keys: self.caller_keys,
             user_targets: self.user_targets,
             group_policies: self.group_policies,
+            checkpoints,
             known_keks,
             signed_at: self.now_iso,
         }
@@ -88,6 +93,7 @@ impl ContainerMutationContext<'_> {
         accept_container_projection(
             storage,
             projection,
+            self.author,
             self.signer_public_keys,
             self.group_policies,
             self.now_iso,
@@ -106,6 +112,8 @@ impl ContainerMutationContext<'_> {
             self.signer_public_keys,
             self.group_policies,
         )?;
+        check_stored_group_owners(storage, projection, self.group_policies)?;
+        check_organization(storage, &Founders::known_to(self.author, false), projection)?;
         advance_document_manifest_checkpoint(storage, projection, self.now_iso)
     }
 
@@ -231,6 +239,7 @@ where
                 "share_container target {container_id} disagrees with projection leaf {leaf_cid}"
             )));
         }
+        let checkpoints = RecipientCheckpoints::load(storage)?;
         let plan = build_container_share_plan(
             crypto,
             rng,
@@ -239,6 +248,7 @@ where
             ctx.author,
             ctx.caller_keys,
             ctx.group_policies,
+            &checkpoints,
             known_keks,
             ctx.now_iso,
         )?;
@@ -315,14 +325,31 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let projection = &*ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
-    let input = ctx.rotation_input(projection, keyring_entries_override, known_keks);
+    let accepted = ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
+    let projection = &*projection_for_rekey(
+        storage, client, crypto, rng, held, accepted, ctx, known_keks,
+    )?;
+    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let input = ctx.rotation_input(
+        projection,
+        keyring_entries_override,
+        &checkpoints,
+        known_keks,
+    );
     let plan = build_container_rekey_plan(crypto, rng, &input)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/rekey", plan.head.container_id);
     finish_rotation_workflow(
         storage, client, crypto, rng, held, &endpoint, plan, ctx, known_keks,
     )
+}
+
+fn direct_grants(projection: &Value) -> Option<&Value> {
+    projection
+        .get("path")
+        .and_then(Value::as_array)?
+        .last()?
+        .pointer("/state/directGrants")
 }
 
 /// Revokes a direct user or group grant via `POST /containers/{id}/revoke`
@@ -356,14 +383,22 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let Cow::Borrowed(projection) =
-        ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?
-    else {
-        return Err(SyncError::protocol(
-            "the container that the remaining recipients were chosen for is stale",
-        ));
+    let chosen_for = projection;
+    let outdated = || {
+        SyncError::protocol("the container that the remaining recipients were chosen for is stale")
     };
-    let input = ctx.rotation_input(projection, None, known_keks);
+    let accepted = ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
+    if matches!(accepted, Cow::Owned(_)) {
+        return Err(outdated());
+    }
+    let projection = &*projection_for_rekey(
+        storage, client, crypto, rng, held, accepted, ctx, known_keks,
+    )?;
+    if direct_grants(projection) != direct_grants(chosen_for) {
+        return Err(outdated());
+    }
+    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let input = ctx.rotation_input(projection, None, &checkpoints, known_keks);
     let plan = build_container_revoke_plan(crypto, rng, &input, subject_type, subject_id)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/revoke", plan.head.container_id);

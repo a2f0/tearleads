@@ -13,6 +13,10 @@ use crate::commands_remote_org_local::dirty_slices_for_policy_journal_command;
 #[cfg(test)]
 use crate::commands_sessions::dirty_slices_for_session_command;
 
+/// The keys for documents whose access or folders changed, beside a canonical
+/// key. `documents` is not expanded there, and a contact shows its access too.
+pub(crate) const DOCUMENT_ACCESS_SLICES: [&str; 2] = ["documents", "contacts"];
+
 fn expand_legacy_key(raw_key: &str, out: &mut Vec<SliceId>) {
     match raw_key {
         "containers" => out.extend([
