@@ -235,9 +235,11 @@ export function bindEngineSessionRoot(
   const unsubscribers = [
     tearleads.session.subscribe(onSession),
     tearleads.identity.subscribe(onSession),
-    client.subscribe(CONTAINER_TREE_ENGINE_SLICE_ID, () =>
-      dispatch({ question: currentQuestion(tearleads), type: "changed" }),
-    ),
+    client.subscribe(CONTAINER_TREE_ENGINE_SLICE_ID, () => {
+      // A document that could not be filed may fit in now.
+      publishFolder();
+      dispatch({ question: currentQuestion(tearleads), type: "changed" });
+    }),
   ];
   publishFolder();
   dispatch({ question: asked, type: "changed" });

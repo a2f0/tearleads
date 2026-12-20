@@ -230,7 +230,10 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     if let Some(retry_intent) = expired_create_retry {
         return Ok(run_intent(retry_intent));
     }
-    if let Some(root_work) = select_listed_root(runtime, &mut storage)? {
+    let now_ms = host.now_ms();
+    if let Some(root_work) =
+        select_listed_root(runtime, &mut storage, now_ms, &mut cooldown_retry_at)?
+    {
         return Ok(run(root_work));
     }
     if let Some(parent_id) = waiting_parent {

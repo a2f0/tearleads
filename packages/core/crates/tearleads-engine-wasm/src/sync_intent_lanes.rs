@@ -223,7 +223,12 @@ impl WasmSyncRuntime {
                         .and_then(Value::as_str)
                         .unwrap_or("local intent replay failed");
                     let err = replay_err.unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));
-                    self.fail_live_lane(&op.admitted_key, op.admitted_token, host.now_ms(), &err);
+                    let now_ms = host.now_ms();
+                    if self.put_off_background_root(&op.work, &err, now_ms) {
+                        self.finish_intent_replay_lane(host, &op, ReplayFollowup::Normal);
+                    } else {
+                        self.fail_live_lane(&op.admitted_key, op.admitted_token, now_ms, &err);
+                    }
                 }
                 LaneStartOutcome::Settled
             }
@@ -241,6 +246,9 @@ impl WasmSyncRuntime {
         if let Err(err) = self.note_refused_root(host, &op.work, payload, &op.now_iso) {
             self.engine
                 .record_lane_failure("local_intents:refused_root", &err);
+        }
+        if let ReplayWorkItem::VerifyOrganizationRoot { ref root_id, .. } = op.work {
+            self.clear_adoption_retry_for(root_id);
         }
         if matches!(
             op.work,

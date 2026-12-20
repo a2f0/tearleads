@@ -63,6 +63,21 @@ function createEngine(folders: Map<string, string | null>) {
       );
       await Bun.sleep(0);
     },
+    async settle() {
+      await Bun.sleep(0);
+    },
+    async stop() {
+      setUnfiledDocumentFolder(client, null, logError);
+      await Bun.sleep(0);
+    },
+    /** Says where documents go without waiting for what follows. */
+    knowNow(organizationId: string | null, containerId: string | null) {
+      setUnfiledDocumentFolder(
+        client,
+        { containerId, organizationId },
+        logError,
+      );
+    },
     async know(organizationId: string | null, containerId: string | null) {
       setUnfiledDocumentFolder(
         client,
@@ -154,6 +169,54 @@ test("a failure keeps the document and is tried again", async () => {
   await engine.know("bobs-org", "bobs-root");
   expect(folders.get("note")).toBeNull();
   expect(engine.errors).toHaveLength(1);
+  await engine.know("bobs-org", "bobs-root");
+  expect(folders.get("note")).toBe("bobs-root");
+});
+
+test("a document that cannot be filed is reported once", async () => {
+  const folders = new Map<string, string | null>();
+  const engine = createEngine(folders);
+  await engine.make("note", "bobs-org");
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    engine.failNextRelink();
+    await engine.know("bobs-org", "bobs-root");
+  }
+  expect(engine.errors).toHaveLength(1);
+  await engine.know("bobs-org", "bobs-root");
+  expect(folders.get("note")).toBe("bobs-root");
+});
+
+test("a root that is replaced during the look takes no document", async () => {
+  const folders = new Map<string, string | null>();
+  const engine = createEngine(folders);
+  await engine.make("note", "bobs-org");
+  engine.afterNextLook(() => engine.knowNow("bobs-org", null));
+  await engine.know("bobs-org", "stale-root");
+  expect(folders.get("note")).toBeNull();
+
+  engine.afterNextLook(() => engine.knowNow("bobs-org", "bobs-root"));
+  await engine.know("bobs-org", "stale-root");
+  await engine.settle();
+  expect(folders.get("note")).toBe("bobs-root");
+});
+
+test("a switch during the look still files it in its own organization", async () => {
+  const folders = new Map<string, string | null>();
+  const engine = createEngine(folders);
+  await engine.make("note", "bobs-org");
+  engine.afterNextLook(() => engine.knowNow("own-org", "own-root"));
+  await engine.know("bobs-org", "bobs-root");
+  expect(folders.get("note")).toBe("bobs-root");
+});
+
+test("a document waits again when its session ends during the look", async () => {
+  const folders = new Map<string, string | null>();
+  const engine = createEngine(folders);
+  await engine.make("note", "bobs-org");
+  engine.afterNextLook(() => void engine.stop());
+  await engine.know("bobs-org", "bobs-root");
+  expect(folders.get("note")).toBeNull();
+  expect(engine.errors).toEqual([]);
   await engine.know("bobs-org", "bobs-root");
   expect(folders.get("note")).toBe("bobs-root");
 });

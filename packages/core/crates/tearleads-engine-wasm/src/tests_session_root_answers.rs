@@ -21,7 +21,7 @@ use crate::tests_foreign_doc_create::install_credentials_with_extra_signer;
 use crate::tests_live_sync::{
     DEV_ID, ORG_ID as LIVE_ORG, USER_ID, setup_authed_engine, start_authed_engine,
 };
-use crate::tests_live_sync_fixtures::{LiveActor, find_http_effect};
+use crate::tests_live_sync_fixtures::{LiveActor, deliver_http_json, find_http_effect};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_reset::enroll_test_device;
 use crate::tests_session_root::{
@@ -255,20 +255,121 @@ fn a_listed_root_is_verified_before_the_user_switches_to_it() {
     assert_eq!(root_of_bobs_org(&host, None).as_deref(), Some(SHARED));
 }
 
-/// A check in the background shares its lane with the uploads.
+/// Ends the request in `step` without an answer, as a dead connection does.
+fn lose_connection(host: &NativeCallbackHost, state: &mut WasmEngineState, step: &Value) -> Value {
+    let (request_id, _, _, _) = find_http_effect(step).unwrap();
+    let lost = json!({ "requestId": request_id, "message": "Failed to fetch" });
+    call_ok(host, state, "syncDeliverHttpError", &lost)
+}
+
+/// Whether Bob's root is asked for without any time passing. A reconnect has
+/// other requests to make too, and all of them fail here.
+fn checks_bobs_root(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    mut step: Value,
+) -> bool {
+    for _ in 0..10 {
+        let effects = step["effects"].as_array().cloned().unwrap_or_default();
+        if effects.iter().any(|effect| {
+            find_http_effect(&json!({ "effects": [effect] }))
+                .is_some_and(|(_, _, _, asked)| asked.to_string().contains(SHARED))
+        }) {
+            return true;
+        }
+        step = match find_http_effect(&step) {
+            Some((id, _, _, _)) => {
+                deliver_http_json(host, state, id, 503, &json!({ "error": "later" }))
+            }
+            None => call_ok(host, state, "syncStep", &json!({})),
+        };
+    }
+    false
+}
+
+fn switch_to_bobs_org(host: &NativeCallbackHost, state: &mut WasmEngineState, founder: &LiveActor) {
+    let member = LiveActor::new(7, BOBS_ORG, USER_ID, DEV_ID);
+    install_credentials_with_extra_signer(host, state, &member, founder);
+}
+
 #[test]
-fn a_failing_check_in_the_background_waits_for_a_switch() {
-    for (status, body) in [(500, json!({ "error": "fault" })), (200, json!({}))] {
+fn a_root_out_of_reach_in_the_background_waits_for_a_switch() {
+    for status in [403, 404, 410] {
         let (host, mut state, founder) = engine_that_lists_bobs_root(LIVE_ORG);
-        let next = replay_answer(&host, &mut state, status, &body);
-        assert_eq!(next["lastLaneErrors"], json!({}), "{status}");
+        let _ = replay_answer(&host, &mut state, status, &json!({ "error": "gone" }));
+        host.advance_ms(600_000);
         assert_eq!(selected_root(&host, &state), None, "{status}");
 
-        let member = LiveActor::new(7, BOBS_ORG, USER_ID, DEV_ID);
-        install_credentials_with_extra_signer(&host, &mut state, &member, &founder);
+        switch_to_bobs_org(&host, &mut state, &founder);
         let again = Some((SHARED.to_owned(), false));
         assert_eq!(selected_root(&host, &state), again, "{status}");
     }
+}
+
+/// Nobody has to sign in, restart or switch after a fault has ended.
+#[test]
+fn a_check_without_a_verdict_is_repeated_by_itself() {
+    let faults = [
+        Some((500, json!({ "error": "fault" }))),
+        Some((429, json!({ "error": "slow down" }))),
+        Some((200, json!({}))),
+        None,
+    ];
+    for fault in faults {
+        let (host, mut state, founder) = engine_that_lists_bobs_root(LIVE_ORG);
+        let batch = root_batch(&host, BOBS_ORG, SHARED, &founder);
+        let mut step = replay_step(&host, &mut state);
+        // Ten minutes without a usable answer.
+        for _ in 0..10 {
+            let failed = match &fault {
+                Some((status, body)) => answer_projection(&host, &mut state, &step, *status, body),
+                None => lose_connection(&host, &mut state, &step),
+            };
+            assert_eq!(failed["lastLaneErrors"], json!({}), "{fault:?}");
+            let early = call_ok(&host, &mut state, "syncStep", &json!({}));
+            assert_eq!(find_http_effect(&early), None, "{fault:?}: it waits");
+            host.advance_ms(60_000);
+            step = call_ok(&host, &mut state, "syncStep", &json!({}));
+        }
+        let _ = answer_projection(&host, &mut state, &step, 200, &batch);
+        assert_eq!(root_of_bobs_org(&host, None).as_deref(), Some(SHARED));
+    }
+}
+
+#[test]
+fn a_reconnect_or_a_switch_repeats_a_lost_check_at_once() {
+    for reconnects in [true, false] {
+        let (host, mut state, founder) = engine_that_lists_bobs_root(LIVE_ORG);
+        let step = replay_step(&host, &mut state);
+        let _ = lose_connection(&host, &mut state, &step);
+        assert_eq!(selected_root(&host, &state), None);
+        if reconnects {
+            let offline = json!({ "online": false });
+            let _ = call_ok(&host, &mut state, "syncSetOnline", &offline);
+            let online = json!({ "online": true });
+            let back = call_ok(&host, &mut state, "syncSetOnline", &online);
+            assert!(checks_bobs_root(&host, &mut state, back));
+        } else {
+            switch_to_bobs_org(&host, &mut state, &founder);
+            let again = Some((SHARED.to_owned(), false));
+            assert_eq!(selected_root(&host, &state), again);
+        }
+    }
+}
+
+/// A check in the background shares its lane with the uploads and other checks.
+#[test]
+fn a_lost_check_does_not_hold_up_the_rest_of_its_lane() {
+    let (host, mut state, founder) = engine_that_lists_bobs_root(LIVE_ORG);
+    let other = "40000000-0000-4000-8000-000000000199";
+    let row = remote_root_row(other, "org-that-comes-later");
+    upsert_container(&mut HostStoragePort::new(&host), &row).unwrap();
+    let batch = root_batch(&host, "org-that-comes-later", other, &founder);
+    let step = replay_step(&host, &mut state);
+    let next = lose_connection(&host, &mut state, &step);
+    let _ = answer_projection(&host, &mut state, &next, 200, &batch);
+    let known = ask_root_for(&host, "org-that-comes-later", None).root_container_id;
+    assert_eq!(known.as_deref(), Some(other));
 }
 
 #[test]

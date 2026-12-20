@@ -5,6 +5,7 @@ import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShel
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { fileDocumentWhenFolderIsKnown } from "../documents/engineUnfiledDocuments";
 import { applyAuthenticatedEngineSession } from "./engineAuthSessionHelpers";
 import { buildRenewedSessionContext } from "./engineSessionRenewal";
 import { bindEngineSessionRoot } from "./engineSessionRoot";
@@ -407,6 +408,31 @@ describe("bindEngineSessionRoot", () => {
     await settle();
     expect(tab.session.documentContainerId).toBeNull();
     expect(engine.asked.length - asked).toBe(1);
+  });
+
+  test("a document that could not be filed is tried again when the folders change", async () => {
+    const engine = createRootEngine();
+    engine.verified.set("org-1", OWN_ROOT);
+    const tries: string[] = [];
+    const client = {
+      ...engine.client,
+      async dispatch(command: Command) {
+        if (command.method !== "loadDocumentSummary")
+          return engine.client.dispatch(command);
+        tries.push(command.localId);
+        throw new Error("busy");
+      },
+    } as EngineClient;
+    follow({ ...engine, client }, signedInTab());
+    await settle();
+    const note = { localId: "note", organizationId: "org-1" };
+    fileDocumentWhenFolderIsKnown(client, note, () => undefined);
+    await settle();
+    expect(tries).toEqual(["note"]);
+
+    engine.foldersChanged();
+    await settle();
+    expect(tries).toEqual(["note", "note"]);
   });
 
   test("a new engine answers for the same session", async () => {

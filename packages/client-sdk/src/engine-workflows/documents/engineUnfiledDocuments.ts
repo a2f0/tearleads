@@ -9,10 +9,15 @@ interface DocumentFolder {
 
 type LogError = (message: string, error: unknown) => void;
 
+interface WaitingDocument {
+  readonly hasFailed: boolean;
+  /** The organization it was made in. */
+  readonly organizationId: string | null;
+}
+
 interface UnfiledDocuments {
   folder: DocumentFolder | null;
-  /** The organization each document without a folder was made in. */
-  readonly organizationByLocalId: Map<string, string | null>;
+  readonly waiting: Map<string, WaitingDocument>;
 }
 
 const unfiledByClient = new WeakMap<EngineClient, UnfiledDocuments>();
@@ -20,17 +25,36 @@ const unfiledByClient = new WeakMap<EngineClient, UnfiledDocuments>();
 function unfiledDocuments(client: EngineClient): UnfiledDocuments {
   let unfiled = unfiledByClient.get(client);
   if (!unfiled) {
-    unfiled = { folder: null, organizationByLocalId: new Map() };
+    unfiled = { folder: null, waiting: new Map() };
     unfiledByClient.set(client, unfiled);
   }
   return unfiled;
 }
 
+/**
+ * Whether `containerId` stopped being where the organization's documents go. A
+ * switch to another organization does not change that.
+ */
+function isFolderReplaced(
+  client: EngineClient,
+  organizationId: string | null,
+  containerId: string,
+): boolean {
+  const { folder } = unfiledDocuments(client);
+  return (
+    folder === null ||
+    (folder.organizationId === organizationId &&
+      folder.containerId !== containerId)
+  );
+}
+
+/** Files a document, or returns false when it has to wait for a new folder. */
 async function fileDocument(
   client: EngineClient,
   localId: string,
+  organizationId: string | null,
   containerId: string,
-): Promise<void> {
+): Promise<boolean> {
   const summary = await loadEngineDocumentSummary(client, localId);
   // Deleted, or filed by somebody else meanwhile: a document without a folder is
   // never uploaded, so one with a server id has had one. Should it be filed
@@ -40,25 +64,40 @@ async function fileDocument(
     summary.containerId !== null ||
     summary.documentId !== null
   )
-    return;
+    return true;
+  if (isFolderReplaced(client, organizationId, containerId)) return false;
   await client.dispatch({
     method: "relinkDocument",
     params: { localId, targetContainerId: containerId },
   });
+  return true;
 }
 
 function fileWaitingDocuments(client: EngineClient, logError: LogError): void {
-  const { folder, organizationByLocalId } = unfiledDocuments(client);
+  const unfiled = unfiledDocuments(client);
+  const { folder, waiting } = unfiled;
   const containerId = folder?.containerId;
   if (!folder || !containerId) return;
-  for (const [localId, organizationId] of [...organizationByLocalId]) {
+  for (const [localId, document] of [...waiting]) {
+    const { hasFailed, organizationId } = document;
     if (organizationId !== folder.organizationId) continue;
-    organizationByLocalId.delete(localId);
-    void fileDocument(client, localId, containerId).catch((error: unknown) => {
-      // The next change of the session tries again.
-      organizationByLocalId.set(localId, organizationId);
-      logError("Failed to file a document that waited for its folder", error);
-    });
+    waiting.delete(localId);
+    void fileDocument(client, localId, organizationId, containerId).then(
+      (isSettled) => {
+        if (isSettled) return;
+        waiting.set(localId, document);
+        fileWaitingDocuments(client, logError);
+      },
+      (error: unknown) => {
+        // The next change of the session or of the folders tries again.
+        waiting.set(localId, { hasFailed: true, organizationId });
+        if (!hasFailed && unfiled.folder !== null)
+          logError(
+            "Failed to file a document that waited for its folder",
+            error,
+          );
+      },
+    );
   }
 }
 
@@ -85,9 +124,9 @@ export function fileDocumentWhenFolderIsKnown(
   },
   logError: LogError,
 ): void {
-  unfiledDocuments(client).organizationByLocalId.set(
-    document.localId,
-    document.organizationId,
-  );
+  unfiledDocuments(client).waiting.set(document.localId, {
+    hasFailed: false,
+    organizationId: document.organizationId,
+  });
   fileWaitingDocuments(client, logError);
 }

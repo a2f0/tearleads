@@ -180,6 +180,8 @@ fn root_creator_on_record<S: StoragePort + ?Sized>(
             && compute_access_manifest_bundle_digest(&served)
                 .is_ok_and(|digest| digest == row.bundle_digest)
             && let Ok(bundle) = complete_served_access_manifest_bundle(&served)
+            && bundle.get("manifestHash").and_then(Value::as_str)
+                == Some(row.manifest_hash.as_str())
         {
             let _ = bundles.insert(row.manifest_hash, bundle);
         }

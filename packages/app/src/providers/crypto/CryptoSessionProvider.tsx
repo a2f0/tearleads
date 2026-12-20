@@ -346,18 +346,6 @@ function useCryptoSessionPersistenceAndBootstrap(input: {
     input.ensureIdentityDatabaseReady,
     input.logError,
   );
-  useBootstrapCryptoSessionContainer(
-    input.rootBootstrap,
-    input.tearleads,
-    input.engineClient
-      ? input.sessionState.needsLocalRoot
-      : input.sessionState.containerId === null,
-    input.signingFingerprint,
-    input.dbStatus,
-    input.dbClient,
-    input.logError,
-    input.engineClient,
-  );
   const checkedFingerprint = useRestorePersistedSession({
     localPersistence: input.localSessionPersistence,
     log: input.log,
@@ -366,6 +354,21 @@ function useCryptoSessionPersistenceAndBootstrap(input: {
     signingFingerprint: input.signingFingerprint,
     tearleads: input.tearleads,
   });
+  const restoreSettled = checkedFingerprint === input.signingFingerprint;
+  useBootstrapCryptoSessionContainer(
+    input.rootBootstrap,
+    input.tearleads,
+    // The engine cannot name the root of a user it does not know yet, so a
+    // session that is still being read must not count as having none.
+    input.engineClient
+      ? restoreSettled && input.sessionState.needsLocalRoot
+      : input.sessionState.containerId === null,
+    input.signingFingerprint,
+    input.dbStatus,
+    input.dbClient,
+    input.logError,
+    input.engineClient,
+  );
   usePersistCryptoSession({
     checkedFingerprint,
     identityStored: input.localIdentities.some(
@@ -376,7 +379,7 @@ function useCryptoSessionPersistenceAndBootstrap(input: {
     sessionState: input.sessionState,
     signingFingerprint: input.signingFingerprint,
   });
-  return checkedFingerprint === input.signingFingerprint;
+  return restoreSettled;
 }
 
 export function CryptoSessionProvider({ children }: PropsWithChildren) {

@@ -140,9 +140,9 @@ or, in the user's own organization, the root made on this device until then.
 Passing a view container to `setContext` never changes it.
 
 It is null in an organization of somebody else whose root is not verified yet.
-The engine checks every listed root in the background, so this is limited to the
-first minutes of an organization on a device. A document made meanwhile has no
-folder and is not uploaded.
+The engine checks every listed root in the background and repeats a check that
+got no verdict, so this is limited to the time until the first check with a
+connection. A document made meanwhile has no folder and is not uploaded.
 [`engineUnfiledDocuments.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineUnfiledDocuments.ts)
 files it into the root as soon as that is known. It remembers such documents
 only while the page is open; after that they stay in Recovery.

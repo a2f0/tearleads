@@ -38,19 +38,6 @@ pub(crate) enum ReplayFollowup {
 pub(crate) const MAX_INTENT_SCAN: usize = 4_096;
 
 /// Replay result for a folder whose history proves that it is not the target.
-/// Whether an answer leaves a root unverified without proving it wrong. In the
-/// background, for an organization the page is not in, any answer but an expired
-/// session does: a failure would delay the uploads that share this lane.
-fn is_root_unavailable(err: &SyncError, in_background: bool) -> bool {
-    match err {
-        SyncError::HttpStatus { status, .. } => {
-            matches!(status, 403 | 404 | 410) || (in_background && *status != 401)
-        }
-        SyncError::Protocol(_) | SyncError::MetadataDocumentMissing { .. } => in_background,
-        _ => false,
-    }
-}
-
 fn refused_target(err: &SyncError, target_id: &str) -> Value {
     json!({
         "outcome": "rejected_reconcile_target",
@@ -137,16 +124,15 @@ where
         })
     }
 
-    /// Verifies the root a sign-in or the folder list named. A folder that is
-    /// unavailable is left alone until the next sign-in or a switch to its
-    /// organization, so that it cannot hold up the other work on this lane.
+    /// Verifies the root a sign-in or the folder list named. A folder that the
+    /// server does not hand out is left alone until the next sign-in or a switch
+    /// to its organization, so that it cannot hold up the other work on this lane.
     fn verify_root(
         &mut self,
         root_id: &str,
         organization_id: &str,
         own: bool,
     ) -> Result<Value, SyncError> {
-        let in_background = !own && self.exec.author().organization_id != organization_id;
         let user_id = self.exec.author().signer_user_id.clone();
         let authority = if own {
             RootAuthority::Owner(&user_id)
@@ -165,7 +151,10 @@ where
         ) {
             Ok(()) => Ok(json!({ "outcome": "verified_root" })),
             Err(err) if root_refusal_code(&err).is_some() => Ok(refused_target(&err, root_id)),
-            Err(err) if is_root_unavailable(&err, in_background) => Ok(json!({
+            Err(SyncError::HttpStatus {
+                status: 403 | 404 | 410,
+                ..
+            }) => Ok(json!({
                 "outcome": "root_unavailable",
                 "rejectedTargetId": root_id,
             })),
@@ -400,7 +389,7 @@ impl WasmSyncRuntime {
             &now_iso,
         )
         .map_err(crate::cmd_errors::repo_err)?;
-        self.clear_adoption_retry_backoff();
+        let _ = self.clear_adoption_retry_backoff();
         self.engine.scheduler_mut().retry_failed_lanes_first();
         self.engine.realtime_mut().clear_reconnect_backoff();
         if manual_retry {
@@ -413,8 +402,9 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
-    pub(crate) fn clear_adoption_retry_backoff(&mut self) {
-        self.adoption_retry_state.clear();
+    /// Clears every waiting time, and says whether anything was waiting.
+    pub(crate) fn clear_adoption_retry_backoff(&mut self) -> bool {
+        !std::mem::take(&mut self.adoption_retry_state).is_empty()
     }
 
     pub(crate) fn adoption_retry_until_ms(&self, subject_id: &str) -> Option<u64> {

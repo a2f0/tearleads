@@ -62,7 +62,8 @@ pub(crate) struct WasmSyncRuntime {
     /// Subject IDs of `409 -> 404` parked creates awaiting one-time org-wide
     /// parent widening; removed once widened.
     pub(crate) pending_deleted_create_widening: BTreeSet<String>,
-    /// Explicit per-intent completion-time backoff for recoverable adoption read refusals.
+    /// Explicit completion-time backoff by folder id, for recoverable adoption
+    /// read refusals and for root checks in the background that got no verdict.
     pub(crate) adoption_retry_state: StringMap<AdoptionRetry>,
     /// Unused login WebSocket ticket carried across pre-auth -> authenticated `syncInit`.
     pub(crate) pending_login_ws_ticket: Option<(String, String, LoginWsTicket)>,
@@ -163,7 +164,7 @@ impl WasmSyncRuntime {
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
             self.pending_deleted_create_widening.clear();
-            self.clear_adoption_retry_backoff();
+            let _ = self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();

@@ -102,10 +102,14 @@ fn select_own_root<S: StoragePort + ?Sized>(
 
 /// The root of an organization the user can work in, as the folder list shows
 /// it: first the one the page is in, then the others, so that a switch finds its
-/// root verified. Waiting uploads go first: they do not depend on it.
+/// root verified. Waiting uploads go first: they do not depend on it. A check
+/// that got no verdict in the background waits for its own time, which lowers
+/// `retry_at_ms`.
 pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
     runtime: &WasmSyncRuntime,
     storage: &mut S,
+    now_ms: u64,
+    retry_at_ms: &mut Option<u64>,
 ) -> Result<Option<ReplayWorkItem>, SyncError> {
     let Some(exec) = runtime.executor.as_ref() else {
         return Ok(None);
@@ -121,13 +125,21 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
         .filter(|c| is_remote_root(c) && Some(c.organization_id.as_str()) != own)
         .map(|c| (c.organization_id != declared, c.organization_id.as_str()))
         .collect();
-    for (_, organization_id) in organizations {
-        if let Some(root) = only_remote_root(&all, organization_id)
-            && let Some(work) =
-                select_unverified_root(runtime, storage, &root.id, organization_id, None)?
-        {
+    for (in_background, organization_id) in organizations {
+        let Some(root) = only_remote_root(&all, organization_id) else {
+            continue;
+        };
+        let Some(work) = select_unverified_root(runtime, storage, &root.id, organization_id, None)?
+        else {
+            continue;
+        };
+        let waits_until = runtime
+            .adoption_retry_until_ms(&root.id)
+            .filter(|until| in_background && now_ms < *until);
+        let Some(until) = waits_until else {
             return Ok(Some(work));
-        }
+        };
+        *retry_at_ms = Some(retry_at_ms.map_or(until, |earlier| earlier.min(until)));
     }
     Ok(None)
 }
@@ -255,6 +267,42 @@ impl WasmSyncRuntime {
         self.rejected_reconcile_targets
             .iter()
             .any(|(organization, target)| organization == organization_id && target == container_id)
+    }
+
+    /// Puts off the check of a root in the background that got no verdict, such as
+    /// after a lost connection or a server fault, and returns `true`. It is
+    /// repeated by itself. A failure of the lane would delay the uploads that share
+    /// it. An expired session stays a failure, which renews it.
+    pub(crate) fn put_off_background_root(
+        &mut self,
+        work: &ReplayWorkItem,
+        err: &SyncError,
+        now_ms: u64,
+    ) -> bool {
+        let ReplayWorkItem::VerifyOrganizationRoot {
+            root_id,
+            organization_id,
+            own: false,
+        } = work
+        else {
+            return false;
+        };
+        let in_background = self
+            .executor
+            .as_ref()
+            .is_some_and(|exec| exec.author().organization_id != *organization_id);
+        let without_verdict = match err {
+            SyncError::HttpStatus { status, .. } => *status != 401,
+            SyncError::Port(_)
+            | SyncError::Protocol(_)
+            | SyncError::MetadataDocumentMissing { .. } => true,
+            _ => false,
+        };
+        if !without_verdict || !in_background {
+            return false;
+        }
+        let _ = self.record_adoption_retry_backoff(root_id, now_ms);
+        true
     }
 
     /// Remembers a root that replay refused, so that it is not asked for again
