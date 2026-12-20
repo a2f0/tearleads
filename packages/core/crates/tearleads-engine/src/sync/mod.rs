@@ -181,6 +181,8 @@ mod organization_admins_other_org_tests;
 #[cfg(test)]
 mod organization_admins_tests;
 mod origin;
+#[cfg(test)]
+mod outdated_folder_replay_tests;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
 /// Principal policy bundle sync, signature verification, and monotonic checkpointing.
