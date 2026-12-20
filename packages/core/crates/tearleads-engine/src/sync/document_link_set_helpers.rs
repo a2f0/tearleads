@@ -32,11 +32,12 @@ use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::document_link_set_blobs::wrap_missing_blob_targets;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
 use super::folder_key_currency::FolderPublicKey;
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
-use super::mutations::wire_types::classify_parkable_intent_http_error;
+use super::mutations::wire_types::classify_parkable_move_error;
 use super::projections_citations::HeldProjectionCitations;
 
 pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
@@ -317,26 +318,21 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    match leave_foreign_document_before_move(exec, storage, rng, client, held, intent, now_iso) {
+        Ok(false) => {}
+        Ok(true) => return Ok(true),
+        Err(e) => return settle_or_propagate_placement_error(exec, storage, intent, e, now_iso),
+    }
     let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)
         .unwrap_or_default();
-    let mut links = tearleads_core::canonical::collect_btree_set(
-        targets
+    let folders = |is_unlink: bool| {
+        let wanted = targets
             .iter()
-            .filter(|t| {
-                matches!(
-                    t.operation,
-                    IntentLinkOperation::Link | IntentLinkOperation::Keep
-                )
-            })
-            .map(|t| t.container_id.clone()),
-    );
-    let mut unlinks = tearleads_core::canonical::collect_btree_set(
-        targets
-            .iter()
-            .filter(|t| t.operation == IntentLinkOperation::Unlink)
-            .map(|t| t.container_id.clone()),
-    );
+            .filter(|t| (t.operation == IntentLinkOperation::Unlink) == is_unlink);
+        tearleads_core::canonical::collect_btree_set(wanted.map(|t| t.container_id.clone()))
+    };
+    let (mut links, mut unlinks) = (folders(false), folders(true));
     if links.is_empty() && unlinks.is_empty() {
         links.insert(intent.target_container_id.clone());
         if let Some(ref src) = intent.source_container_id
@@ -344,6 +340,11 @@ where
         {
             unlinks.insert(src.clone());
         }
+    }
+    // Earlier versions could store such an entry: the note is to leave the folder that
+    // it is to be in. Nothing is sent, so it also stays where others moved it since.
+    if links.is_empty() {
+        unlinks.remove(&intent.target_container_id);
     }
 
     let mut latest_linked: Option<Vec<String>> = None;
@@ -423,7 +424,7 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
         SyncError::ContainerAuthorAccess(_) => {
             Some((LocalIntentSyncStatus::Denied, "write_access_denied"))
         }
-        _ => classify_parkable_intent_http_error(&err, "write_access_denied"),
+        _ => classify_parkable_move_error(&err, "write_access_denied"),
     };
     let Some((status, code)) = parked else {
         return Err(err);

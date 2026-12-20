@@ -21,6 +21,7 @@ use super::policy_mutations::{
     build_organization_directory_successor_policy, build_rotate_group_key_policy,
 };
 use super::policy_snapshot::parse_snapshot_from_summary;
+use super::shared_org_rotation_refusals::explain_refused_folder;
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerMutationPlanHead, ContainerRotationPlanInput,
@@ -44,6 +45,7 @@ pub(super) fn fetch_verified_projections<S, H, K>(
     held: &mut HeldProjectionCitations,
     ids: &[String],
     ctx: &ContainerMutationContext<'_>,
+    trust: &ResolvedRotationTrust,
 ) -> Result<BTreeMap<String, Value>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -62,7 +64,16 @@ where
                 projection,
                 ..
             } => {
-                ctx.accept(storage, &projection)?;
+                ctx.accept(storage, &projection).map_err(|err| {
+                    explain_refused_folder(
+                        storage,
+                        err,
+                        &projection,
+                        &ctx.author.organization_id,
+                        ctx.group_policies,
+                        &trust.unreadable_groups,
+                    )
+                })?;
                 let _ = out.insert(container_id, projection);
             }
             DecodedContainerProjectionItem::Failure { failure, .. } => {
@@ -92,7 +103,7 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = ctx.load_checkpoints(storage)?;
     let mut sorted: Vec<(usize, &str)> = Vec::with_capacity(ids.len());
     for cid in ids {
         let proj = plan_state.projections_by_id.get(cid).ok_or_else(|| {
@@ -226,7 +237,7 @@ where
         .chain(admins_snap.projection.iter())
         .map(|m| m.user_id.clone())
         .collect();
-    member_ids.sort();
+    tearleads_core::canonical::sort_stable(&mut member_ids);
     member_ids.dedup();
     ensure_member_targets_resolved(storage, client, trust, &member_ids, now_iso)?;
 

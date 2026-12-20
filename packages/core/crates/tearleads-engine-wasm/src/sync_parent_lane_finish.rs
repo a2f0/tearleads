@@ -54,6 +54,9 @@ impl WasmSyncRuntime {
         for cid in &outcome.roster_profile_admin_promoted_ids {
             self.engine.request_document_lane_crawl(cid.clone());
         }
+        if outcome.owes_restoration {
+            self.engine.request_container_restorations();
+        }
     }
 
     pub(crate) fn flush_committed_parent_lane_outcome<H: EngineHostCallbacks>(
@@ -244,6 +247,8 @@ impl WasmSyncRuntime {
         let batch_res =
             step_container_parent_lanes_batch(&mut storage, &mut client, &now_iso, &mut entries);
         drop(client);
+        // The page is stored, whatever becomes of the rest of its listing.
+        self.note_claimed_roles(host);
 
         let steps = match batch_res {
             Ok(steps) => steps,
@@ -330,11 +335,11 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         now_ms: u64,
-        next_lanes: Vec<ParentLaneAdmittedEntry>,
+        mut next_lanes: Vec<ParentLaneAdmittedEntry>,
         root_membership: Option<WasmRootMembershipState>,
         effects: &mut Vec<HostEffect>,
     ) {
-        let request = match self.capture_parent_lanes_request(host, now_ms, &next_lanes) {
+        let request = match self.capture_parent_lanes_request(host, now_ms, &mut next_lanes) {
             Ok(req) => req,
             Err((code, msg)) => {
                 let err = SyncError::Protocol(format!("{code}: {msg}"));
@@ -401,12 +406,41 @@ impl WasmSyncRuntime {
                 now_ms,
             );
         }
+        let tree_became_complete = root_crawl_id.is_some()
+            && lane.entry.outcome.lane_failure.is_none()
+            && !self.engine.is_tree_ready();
+        self.declare_tree_interest(host, now_ms, tree_became_complete, effects);
+        let mut slice_keys = vec!["containers".to_owned(), "explorer".to_owned()];
+        if lane.entry.outcome.access_changed || lane.entry.outcome.updated_document_count > 0 {
+            slice_keys.extend(DOCUMENT_ACCESS_SLICES.map(str::to_owned));
+        }
+        if !lane.entry.outcome.tombstoned_container_ids.is_empty()
+            || lane.entry.outcome.woken_create_intents
+        {
+            slice_keys.push("sync-queues".to_owned());
+        }
+        effects.push(HostEffect::InvalidateSlices { slice_keys });
+        self.on_parent_lane_completed(host, lane, now_ms);
+        self.engine.settle_lane(admitted_key, *admitted_token);
+        if lane.started_refresh_epoch < self.root_refresh_epoch
+            && self.root_listing_refresh.is_refresh_in_progress()
+        {
+            self.engine
+                .request_container_crawl(lane.entry.parent_id.clone());
+        }
+    }
+
+    /// Tells the realtime connection which folders to report on.
+    pub(crate) fn declare_tree_interest<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        tree_became_complete: bool,
+        effects: &mut Vec<HostEffect>,
+    ) {
         let mut storage = HostStoragePort::new(host);
         let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
-        let interest_res = if root_crawl_id.is_some()
-            && lane.entry.outcome.lane_failure.is_none()
-            && !self.engine.is_tree_ready()
-        {
+        let interest_res = if tree_became_complete {
             let mut http = StepHttpPort::capture();
             let mut blobs = HostBlobStore::new(host);
             let mut rng = HostRng::new(host);
@@ -436,24 +470,6 @@ impl WasmSyncRuntime {
         match interest_res {
             Ok(()) => self.engine.clear_lane_failure("realtime:interest"),
             Err(err) => self.engine.record_interest_sync_error(&err),
-        }
-        let mut slice_keys = vec!["containers".to_owned(), "explorer".to_owned()];
-        if lane.entry.outcome.access_changed || lane.entry.outcome.updated_document_count > 0 {
-            slice_keys.extend(DOCUMENT_ACCESS_SLICES.map(str::to_owned));
-        }
-        if !lane.entry.outcome.tombstoned_container_ids.is_empty()
-            || lane.entry.outcome.woken_create_intents
-        {
-            slice_keys.push("sync-queues".to_owned());
-        }
-        effects.push(HostEffect::InvalidateSlices { slice_keys });
-        self.on_parent_lane_completed(host, lane, now_ms);
-        self.engine.settle_lane(admitted_key, *admitted_token);
-        if lane.started_refresh_epoch < self.root_refresh_epoch
-            && self.root_listing_refresh.is_refresh_in_progress()
-        {
-            self.engine
-                .request_container_crawl(lane.entry.parent_id.clone());
         }
     }
 }

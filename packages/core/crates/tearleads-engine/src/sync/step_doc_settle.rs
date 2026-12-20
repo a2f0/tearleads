@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
@@ -15,6 +16,7 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::DocumentSyncConflictKind;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
+use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use super::executor_doc_pull::apply_peer_refusal_recovery;
 use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
 use super::folder_key_currency::assert_linked_folder_keys_current;
@@ -24,11 +26,12 @@ use super::step_doc::{
     PullFinishAction,
 };
 use super::step_doc_pull::DrainPullPagesStep;
+use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use super::step_doc_push::{
     PendingPushMeta, build_current_dek_push_request, build_stale_heal_push_request,
     init_stale_heal_state, settle_push_http_response,
 };
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
+use super::step_http::{StepPorts, StepRuntimeDeps, require_incoming_response};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
@@ -38,38 +41,6 @@ const MAX_PEER_REBASE_RETRIES: u32 = 3;
 const MAX_CONFLICT_RETRIES: u32 = 3;
 
 impl DocumentSyncStepMachine {
-    pub(super) fn step_hydrate_push_keks<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        mut state: Box<HydratePushKeksState>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match state.sub.step(deps, incoming)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = DocSyncPhase::HydratePushKeks(state);
-                Ok(Some(req))
-            }
-            SyncStepProgress::Done(()) => {
-                let proj = self.current_projection()?.clone();
-                let (req, meta) = build_current_dek_push_request(
-                    deps,
-                    &self.app_kind,
-                    &self.local_id,
-                    &self.document_id,
-                    &proj,
-                    self.budget.rekey_passes,
-                    &state.base_frontier,
-                    state.sent_cursor,
-                    &state.queued,
-                    state.after_409_repair,
-                    true,
-                )?;
-                self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
-                Ok(Some(req))
-            }
-        }
-    }
-
     pub(super) fn enter_push_or_pull_pass<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -84,13 +55,36 @@ impl DocumentSyncStepMachine {
                 )));
             }
             self.pass_count = self.pass_count.saturating_add(1);
+            let proj = self
+                .doc_projection
+                .as_ref()
+                .ok_or_else(|| SyncError::protocol("missing verified doc projection"))?;
+            let held = HeldNote {
+                app_kind: &self.app_kind,
+                local_id: &self.local_id,
+                document_id: &self.document_id,
+            };
+            // First, so that a note shows nothing of a stranger's document.
+            if leave_foreign_document_in_pass(deps, held, proj)? {
+                return Ok(None);
+            }
+            if !ensure_verified_document_placeholder_projection(
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                proj,
+                deps.env.now_iso,
+            )? {
+                return Ok(None);
+            }
         }
-        if self.pull_only {
+        if self.outgoing == OutgoingWrites::ReadOnly {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }
         let queued = list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-        if queued.is_empty() {
+        if queued.is_empty() || self.waits_for_move(deps.storage)? {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }

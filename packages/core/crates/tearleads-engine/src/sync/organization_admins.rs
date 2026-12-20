@@ -17,6 +17,10 @@ use super::principal_sync::{
 };
 use crate::admin::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
 
+#[cfg(test)]
+#[path = "organization_admins_page_tests.rs"]
+mod page_tests;
+
 pub(super) fn unauthorized(message: String) -> SyncError {
     SyncError::Keying(KeyingRefusal::verification(
         KeyingVerificationCode::Unauthorized,
@@ -137,6 +141,11 @@ impl OrganizationDirectory {
     /// The policy's own state.
     pub(super) const fn head(&self) -> &VerifiedPrincipalPolicyHead {
         &self.head
+    }
+
+    /// Who founded the organization.
+    pub(super) fn founder(&self) -> &str {
+        &self.founder_user_id
     }
 
     /// The Admins group's state that the directory records.

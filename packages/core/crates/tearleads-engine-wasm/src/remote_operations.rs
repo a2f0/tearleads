@@ -143,10 +143,7 @@ remote_operations! {
 
 remote_operations! {
     ContainerOperation("remoteContainerMutation") {
-        Create = "create" => EXCLUSIVE,
         Share = "share" => EXCLUSIVE,
-        Move = "move" => EXCLUSIVE,
-        Rekey = "rekey" => EXCLUSIVE,
         Revoke = "revoke" => EXCLUSIVE,
         VerifyDocumentHistory = "verifyDocumentHistory" => READ_AND_STORE,
         // Queues files for upload as it goes, which attachment sync may be doing.
@@ -239,6 +236,8 @@ impl OrgWorkflowSpec {
             Self::CreateOrganization { .. } | Self::FinalizeOrganizationReplacement { .. } => {
                 OrgOperation::CreateOrganization
             }
+            #[cfg(feature = "billing")]
+            Self::CompleteNativeSubscriptionRestore { .. } => OrgOperation::CreateOrganization,
             Self::ProvisionOrganization { .. } => OrgOperation::ProvisionOrganization,
             Self::LeaveOrganization { .. } => OrgOperation::LeaveOrganization,
             Self::ListUserOrganizations => OrgOperation::ListUserOrganizations,
@@ -269,10 +268,7 @@ impl OrgWorkflowSpec {
 impl ContainerMutationSpec {
     pub(crate) const fn operation(&self) -> ContainerOperation {
         match &self.op {
-            ContainerMutationOp::Create { .. } => ContainerOperation::Create,
             ContainerMutationOp::Share { .. } => ContainerOperation::Share,
-            ContainerMutationOp::Move { .. } => ContainerOperation::Move,
-            ContainerMutationOp::Rekey { .. } => ContainerOperation::Rekey,
             ContainerMutationOp::Revoke { .. } => ContainerOperation::Revoke,
         }
     }
@@ -282,10 +278,10 @@ impl ContainerDeletePurgeSpec {
     pub(crate) const fn operation(&self) -> DeletePurgeOperation {
         match self {
             Self::Delete { .. } => DeletePurgeOperation::DeleteContainer,
-            Self::PurgeTree {
-                keep_root: false, ..
-            } => DeletePurgeOperation::PurgeContainer,
-            Self::PurgeTree { .. } => DeletePurgeOperation::EmptyTrash,
+            Self::PurgeTree(run) if !run.selection().keeps_root() => {
+                DeletePurgeOperation::PurgeContainer
+            }
+            Self::PurgeTree(_) => DeletePurgeOperation::EmptyTrash,
             Self::PurgeDocument { .. } => DeletePurgeOperation::PurgeDocument,
         }
     }

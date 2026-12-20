@@ -16,17 +16,27 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
 use crate::editing::CONTAINER_METADATA_APP_KIND;
-use crate::sync_container_query_helpers::encode_document_query_response;
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, signer_keys_for, status_resp};
-use crate::test_support::seed_document_stub;
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response,
+};
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, signer_keys_for, status_resp,
+};
+use crate::test_support::{FixedClock, seed_document_stub};
 
 use super::content_key_signer_fixture::{DOC, ORG, SIGNED_AT};
 use super::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_loro_update};
+use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_trust::fetch_and_verify_container_projection;
 use super::hex_lower;
 use super::projections_citations::HeldProjectionCitations;
+use super::step_attach::AttachmentSyncStepMachine;
 use super::step_doc::DocumentSyncStepMachine;
-use super::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
+use super::step_http::{
+    ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking,
+};
+use super::step_projection_checkpoints::advance_document_manifest_checkpoint;
 use super::{SyncError, WriterKeyMap};
 
 const UPDATE: &str = "11111111-2222-4333-8444-555555555501";
@@ -65,12 +75,13 @@ pub(super) struct Device {
     pub(super) local_id: &'static str,
     /// The bundles of older epochs that the server answers a sync with.
     pub(super) older: Vec<Value>,
-    exec: DefaultSyncLaneExecutor,
+    pub(super) exec: DefaultSyncLaneExecutor,
+    held: HeldProjectionCitations,
 }
 
 pub(super) struct Pass {
     pub(super) result: Result<(), SyncError>,
-    /// The bodies of `POST /documents/{id}/sync` that carried edits.
+    /// The bodies of what the device sent: edits, or changes of the folders.
     pub(super) pushed: Vec<Value>,
 }
 
@@ -124,6 +135,88 @@ impl Device {
             local_id,
             older: Vec::new(),
             exec,
+            held: HeldProjectionCitations::default(),
+        }
+    }
+
+    /// Another operation of the device verifies the document as `seen`.
+    pub(super) fn records(&mut self, seen: &Value) {
+        advance_document_manifest_checkpoint(&mut self.storage, seen, None, SIGNED_AT).unwrap();
+        self.exec.note_trust_commit();
+    }
+
+    /// The sync lane reads `folder`.
+    pub(super) fn loads(&mut self, folder: &Value) {
+        let answer = |_: &HttpRequest| encode_container_query_response(&[folder]);
+        let mut http = DynamicMockHttp::new(answer);
+        let _ = fetch_and_verify_container_projection(
+            &mut self.exec,
+            &mut self.storage,
+            &mut authed_mock_client(&mut http, &FixedClock(NOW_MS)),
+            &mut self.held,
+            folder["containerId"].as_str().unwrap(),
+            SIGNED_AT,
+        )
+        .unwrap();
+    }
+
+    /// Links the document to `folder`, or takes it out of there.
+    pub(super) fn relink(
+        &mut self,
+        op: DocumentLinkSetOp,
+        folder: &Value,
+        projection: &Value,
+    ) -> Pass {
+        let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+            if request.url.ends_with("/documents/writer-projections/query") {
+                encode_document_query_response(projection)
+            } else if request
+                .url
+                .ends_with("/containers/writer-projections/query")
+            {
+                encode_container_query_response(&[folder])
+            } else {
+                status_resp(200, &json!([]))
+            }
+        });
+        let result = mutate_document_link_set(
+            &mut self.exec,
+            &mut self.storage,
+            &mut authed_mock_client(&mut http, &FixedClock(NOW_MS)),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0x11CC + op as u64),
+            &mut self.held,
+            DOC,
+            folder["containerId"].as_str().unwrap(),
+            op,
+            SIGNED_AT,
+        );
+        let sent = http.requests.into_iter();
+        let changes = sent.filter(|request| request.url.ends_with("link"));
+        Pass {
+            result: result.map(drop),
+            pushed: changes.filter_map(|request| request.body).collect(),
+        }
+    }
+
+    /// Reads the document to upload what is attached to it.
+    pub(super) fn attach(&mut self, projection: &Value) -> Pass {
+        let answer = |_: &HttpRequest| encode_document_query_response(projection);
+        let mut http = DynamicMockHttp::new(answer);
+        let mut machine = AttachmentSyncStepMachine::new(self.local_id, DOC);
+        let result = run_step_machine_blocking(
+            &mut self.exec,
+            &mut self.storage,
+            &mut authed_mock_client(&mut http, &FixedClock(NOW_MS)),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0xA77),
+            &mut self.held,
+            SIGNED_AT,
+            |deps, incoming| machine.step(deps, incoming),
+        );
+        Pass {
+            result,
+            pushed: Vec::new(),
         }
     }
 
@@ -153,18 +246,37 @@ impl Device {
     /// One document pass against a server that serves `projection` and knows
     /// the accounts `accounts`.
     pub(super) fn sync(&mut self, projection: &Value, accounts: &[&UserActor]) -> Pass {
-        self.sync_with(projection, accounts, |_| None)
+        self.sync_with(accounts, |_| projection.clone())
+    }
+
+    /// [`Self::sync`], where `served` runs while a read of the document is on its
+    /// way and says what the server answers.
+    pub(super) fn sync_with(
+        &mut self,
+        accounts: &[&UserActor],
+        mut served: impl FnMut(&mut Self) -> Value,
+    ) -> Pass {
+        self.sync_answering(accounts, |device, request| {
+            let url = request.url.as_str();
+            if url.ends_with("/documents/writer-projections/query") {
+                Some(encode_document_query_response(&served(device)))
+            } else if url.ends_with("/containers/writer-projections/query") {
+                Some(as_folder_name(&encode_document_query_response(&served(
+                    device,
+                ))))
+            } else {
+                None
+            }
+        })
     }
 
     /// [`Self::sync`] against a server that asks `answer` first.
-    pub(super) fn sync_with(
+    pub(super) fn sync_answering(
         &mut self,
-        projection: &Value,
         accounts: &[&UserActor],
-        mut answer: impl FnMut(&HttpRequest) -> Option<HttpResponse>,
+        mut answer: impl FnMut(&mut Self, &HttpRequest) -> Option<HttpResponse>,
     ) -> Pass {
         let mut rng = SplitMixRng(0x5EED);
-        let mut held = HeldProjectionCitations::default();
         let mut machine = DocumentSyncStepMachine::new(self.app_kind, self.local_id, DOC);
         let mut incoming = None;
         let mut pushed = Vec::new();
@@ -177,7 +289,7 @@ impl Device {
                 blob_store: None,
                 crypto: &PureRustBulkCrypto,
                 rng: &mut rng,
-                held_citations: &mut held,
+                held_citations: &mut self.held,
                 env: StepHttpEnv {
                     api_origin: "https://api.example",
                     bearer_token: Some("tok-1"),
@@ -201,12 +313,8 @@ impl Device {
                 }
             };
             let url = request.url.as_str();
-            incoming = Some(Ok(if let Some(found) = answer(&request) {
+            incoming = Some(Ok(if let Some(found) = answer(self, &request) {
                 found
-            } else if url.ends_with("/documents/writer-projections/query") {
-                encode_document_query_response(projection)
-            } else if url.ends_with("/containers/writer-projections/query") {
-                as_folder_name(&encode_document_query_response(projection))
             } else if let Some((_, user_id)) = url.split_once("/auth/user-identity/") {
                 accounts
                     .iter()

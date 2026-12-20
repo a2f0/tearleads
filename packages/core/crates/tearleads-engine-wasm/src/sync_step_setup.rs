@@ -2,6 +2,7 @@
 //! prefetch selection for live step-driven sync lanes on [`WasmSyncRuntime`].
 
 use tearleads_client::execution::HostEffect;
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -13,11 +14,47 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
 use crate::sync_effects::{CancelledLiveSync, EffectWebSocketPort, StepHttpPort};
+use crate::sync_false_deletions::DoubtfulAdmission;
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
+#[derive(Default)]
+pub(crate) struct DocSyncPrefetches {
+    pub(crate) pull_targets: Vec<(String, String, String)>,
+    pub(crate) meta_containers: Vec<(String, String)>,
+    pub(crate) doc_ids: Vec<String>,
+}
+
 impl WasmSyncRuntime {
+    /// Asks again for a pass that the driver gave up.
+    fn request_again(&mut self, cancelled: CancelledLiveSync) {
+        match cancelled {
+            CancelledLiveSync::Attachment {
+                local_id,
+                document_id,
+            } => {
+                self.engine.request_attachment_sync(local_id, document_id);
+            }
+            CancelledLiveSync::MetadataDocument {
+                container_id,
+                document_id,
+            } => {
+                self.engine
+                    .request_metadata_document_sync(container_id, document_id);
+            }
+            CancelledLiveSync::Document {
+                local_id,
+                document_id,
+            } => {
+                self.engine.request_document_sync(local_id, document_id);
+            }
+            CancelledLiveSync::ContainerRestorations => {
+                self.engine.request_container_restorations();
+            }
+        }
+    }
+
     pub(crate) fn install_credentials<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -27,27 +64,8 @@ impl WasmSyncRuntime {
         let cold_start = self.executor.is_none();
         // Cancel any mid-pass live sync op so it restarts cleanly under the new
         // executor instead of mixing cached KEKs/rejected bindings across swaps.
-        match self.driver.cancel_inflight_live_sync() {
-            Some(CancelledLiveSync::Attachment {
-                local_id,
-                document_id,
-            }) => {
-                self.engine.request_attachment_sync(local_id, document_id);
-            }
-            Some(CancelledLiveSync::MetadataDocument {
-                container_id,
-                document_id,
-            }) => {
-                self.engine
-                    .request_metadata_document_sync(container_id, document_id);
-            }
-            Some(CancelledLiveSync::Document {
-                local_id,
-                document_id,
-            }) => {
-                self.engine.request_document_sync(local_id, document_id);
-            }
-            None => {}
+        if let Some(cancelled) = self.driver.cancel_inflight_live_sync() {
+            self.request_again(cancelled);
         }
         if let Some(prev) = self.executor.as_ref() {
             executor.carry_over_caches_from(prev);
@@ -82,7 +100,12 @@ impl WasmSyncRuntime {
                 .transition(DriverEvent::WsStateChanged(ws_state), effects);
             effects.extend(ws_effects);
         }
+        // Without credentials, the lane was parked.
+        self.engine.request_container_restorations();
         self.sync_declared_organization((!org_id.is_empty()).then_some(org_id.as_str()), effects);
+        // Before any request: a name that waits to be sent is synced before the
+        // connection is confirmed, and settles a role as well.
+        self.note_claimed_roles(host);
         for (local_id, document_id) in
             std::mem::take(&mut self.pending_document_syncs).into_values_vec()
         {
@@ -145,6 +168,7 @@ impl WasmSyncRuntime {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
             self.engine.settle_lane(&admitted.key, admitted.token);
+            self.on_container_name_synced(host, container_id, document_id, now_ms);
             return Ok(LaneStartOutcome::Settled);
         }
         if crate::sync_intent_eligible::has_unsynced_container_create_intent(
@@ -154,8 +178,41 @@ impl WasmSyncRuntime {
         .map_err(crate::cmd_errors::sync_err)?
         {
             self.engine.settle_lane(&admitted.key, admitted.token);
+            self.on_container_name_synced(host, container_id, document_id, now_ms);
             return Ok(LaneStartOutcome::Settled);
         }
+        // A listing may have named a document that the signed head then refuted.
+        let held = get_container(&mut storage, container_id)
+            .ok()
+            .flatten()
+            .and_then(|folder| folder.metadata_document_id);
+        if held.is_some_and(|held| held != document_id) {
+            self.engine.settle_lane(&admitted.key, admitted.token);
+            self.on_container_name_synced(host, container_id, document_id, now_ms);
+            return Ok(LaneStartOutcome::Settled);
+        }
+        let doubtful_orgs = if get_document_purge_checkpoint(&mut storage, document_id)
+            .map_err(crate::cmd_errors::repo_err)?
+            .is_some()
+        {
+            match self.resolve_doubtful_deletion_orgs(&mut storage, document_id, false)? {
+                DoubtfulAdmission::NotDoubtful => {
+                    self.engine.settle_lane(&admitted.key, admitted.token);
+                    self.on_container_name_synced(host, container_id, document_id, now_ms);
+                    return Ok(LaneStartOutcome::Settled);
+                }
+                DoubtfulAdmission::AllPaused => {
+                    self.engine
+                        .park_lane(admitted.key.clone(), admitted.kind.clone());
+                    self.engine.settle_lane(&admitted.key, admitted.token);
+                    self.on_container_name_synced(host, container_id, document_id, now_ms);
+                    return Ok(LaneStartOutcome::Settled);
+                }
+                DoubtfulAdmission::Check(orgs) => Some(orgs),
+            }
+        } else {
+            None
+        };
         if self.executor.is_some() {
             return Ok(self.start_live_document_sync(
                 host,
@@ -164,6 +221,7 @@ impl WasmSyncRuntime {
                 tearleads_engine::editing::CONTAINER_METADATA_APP_KIND.to_owned(),
                 container_id,
                 document_id,
+                doubtful_orgs,
                 effects,
             ));
         }
@@ -262,6 +320,20 @@ impl WasmSyncRuntime {
         out
     }
 
+    /// Whether the folder's record names `document_id`. A folder whose name document
+    /// changed can wait for two of them, and one request may name it only once.
+    fn is_name_held<H: EngineHostCallbacks>(
+        storage: &mut HostStoragePort<'_, H>,
+        container_id: &str,
+        document_id: &str,
+    ) -> bool {
+        get_container(storage, container_id)
+            .ok()
+            .flatten()
+            .and_then(|folder| folder.metadata_document_id)
+            .is_some_and(|held| held == document_id)
+    }
+
     pub(crate) fn select_meta_prefetch_targets<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -296,8 +368,44 @@ impl WasmSyncRuntime {
                         .as_ref()
                         .is_some_and(|exec| exec.has_prefetched_doc_projection(did))
                     && Self::has_warm_ancestor(&mut storage, &warm_cids, Some(lid.as_str()))
+                    && Self::is_name_held(&mut storage, lid, did)
             })
             .map(|(_, lid, did)| (lid.clone(), did.clone()))
             .collect()
+    }
+
+    pub(crate) fn select_doc_sync_prefetches<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
+    ) -> DocSyncPrefetches {
+        let ready_lanes = self
+            .engine
+            .scheduler()
+            .peek_ready_doc_lanes(now_ms, document_id, 31);
+        let default_app_kind = self.engine.config().app_kind.clone();
+        let pull_targets: Vec<(String, String, String)> = ready_lanes
+            .iter()
+            .map(|(is_meta, lid, did)| {
+                let ak = if *is_meta {
+                    CONTAINER_METADATA_APP_KIND.to_owned()
+                } else {
+                    default_app_kind.clone()
+                };
+                (ak, lid.clone(), did.clone())
+            })
+            .collect();
+        let meta_containers =
+            self.select_meta_prefetch_targets(host, app_kind, local_id, document_id, &ready_lanes);
+        let doc_ids =
+            self.select_doc_prefetch_ids(host, app_kind, local_id, document_id, &ready_lanes);
+        DocSyncPrefetches {
+            pull_targets,
+            meta_containers,
+            doc_ids,
+        }
     }
 }

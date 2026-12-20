@@ -235,6 +235,15 @@ pub(crate) fn relink_document_core<H: EngineHostCallbacks>(
         },
     )
     .map_err(|e| map_editing_error(&e))?;
+    if (res.changed || res.intent_enqueued)
+        && let Some(did) = res.document_id.as_deref().or(placement_subject.as_deref())
+    {
+        crate::sync_refused_moves::clear_refused_move_for_state(
+            state,
+            tearleads_client::repos::intents::LocalIntentLane::DocumentPlacement,
+            did,
+        );
+    }
     if res.intent_enqueued || (res.changed && res.document_id.is_none()) {
         auto_enqueue_local_intents(state);
     } else if res.changed
@@ -310,9 +319,16 @@ pub(crate) fn restore_document_content_core<H: EngineHostCallbacks>(
     let peer_salt = existing.as_ref().and_then(|d| d.peer_salt.as_deref());
     let peer_id = derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)?;
 
+    let mut blobs = state
+        .blob_encryption
+        .as_ref()
+        .map(|encryption| encryption.open_store(host))
+        .transpose()?;
+
     let res = restore_document_content(
         &mut storage,
         &mut rng,
+        blobs.as_mut(),
         &RestoreDocumentInput {
             local_id,
             source,

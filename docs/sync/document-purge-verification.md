@@ -26,7 +26,40 @@ the document's folder. Once that folder is deleted too, the server has none left
 to serve. The client then accepts the path that came with the proof only if every
 head on it is the one it last verified for that folder itself
 ([`sync/step_doc_purge.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_doc_purge.rs)).
-Otherwise it keeps its copy: an unsigned not-found answer never removes one.
+It first loads the groups that this path names, as it does after a read of the
+folder: the signer's access can come from one of them. Otherwise it keeps its
+copy: an unsigned not-found answer never removes one. A proof that is refused
+during a deletion is recorded as a security incident under the same rule as in
+the document's own sync.
+
+## Records of earlier builds
+
+Earlier builds accepted the proof of a deletion in any organization. A server
+could make one up in an organization of its own, and the device then removed its
+copy and recorded the document as deleted for good. A document never changes its
+organization, so such a record contradicts the head that the device had verified
+before. The rows do not tell which of the two is false, because a server can
+have planted either. Only the signature under the first state of an
+organization's policy does: if the user founded the organization in which the
+device knows the document, the deletion elsewhere is false
+([`sync/false_deletions.rs`](../../packages/core/crates/tearleads-engine/src/sync/false_deletions.rs)).
+
+- Each start looks for such records with one local query. Without one, nothing
+  is requested. With some, the sync reads the policy of each organization in
+  question once, and only if the user has signed in on this device with their
+  own key.
+- If the user founded it, the record and the head of the other organization go,
+  the copy is no longer marked as deleted, and every folder of the true
+  organization is listed once from its beginning, because a deletion leaves no
+  trace of the folder. The verified head stays, so nobody can serve an older
+  state afterwards. Edits that were never sent wait until the folder is listed
+  again.
+- If somebody else founded it, nothing is taken back. The device records a
+  security incident and leaves the decision to the user.
+- Either answer is kept, so each deletion is looked into once. A refusal or an
+  answer that cannot be verified changes nothing and is asked for again at the
+  next start. After a lost connection, or while a second factor is missing, the
+  sync asks again by itself.
 
 ## Before a purge is signed
 
@@ -42,12 +75,20 @@ the document's verified head, which must not be older than its own checkpoints
 - If the folder was shown in the Trash, the signed path runs through that Trash,
   and the Trash has its slot in its own signed state.
 
-If any of this fails, nothing is signed. The client sets the document's local
+If any of this fails, or the user may no longer read the document, nothing is
+signed. The client sets the document's local
 folders to the signed ones, unless a move made on this device is still to be
-sent, counts the document as kept, and goes on with the rest. An unlink is checked
+sent, counts the document as kept, and goes on with the rest. A note made on this
+device whose document somebody else created is kept too: it is freed from that
+document first, as [TLP-04](../protocol-specification/tlp-04-document-sync.md)
+describes. An unlink is checked
 the same way against the exact head that it is signed for. The API refuses a purge
 or unlink signed for an older head, so a move that commits in between also keeps
 the document. Its local folders are then corrected by the next sync.
+
+A document in several selected folders is taken out of them one by one. After
+each unlink the client shows it in a folder that the verified head still names,
+so that it does not hold back the one it has left if a later step is refused.
 
 Two things have no signed links to compare:
 
@@ -66,6 +107,50 @@ when the server only says that the folder is gone.
 The check runs for each document right before its own purge, not for all of them
 up front. If a deletion is interrupted, some documents may already be purged while
 others remain, but each of them was verified to be in the selection.
+
+### A deletion in several runs
+
+One run of the engine sends at most 24 requests, which is enough for nine
+documents. It is that short because the engine starts a run over after each
+answer and prepares every earlier step again. A run also begins nothing new after
+15 seconds, since its caller waits only 30 seconds for it. What the user selected
+is read once, when the deletion starts
+([`sync/purge_selection.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_selection.rs)):
+the documents, the folders, and where they were. A run that has no requests left
+hands back what it has not reached, and the caller starts the next run with that
+([`engineContainerPurge.ts`](../../packages/client-sdk/src/engine-workflows/containers/engineContainerPurge.ts)).
+
+- Nothing about the deletion is stored. If the app closes between two runs, what
+  was purged is gone, the rest is still in the Trash, and emptying the Trash again
+  starts a new deletion.
+- If one request alone takes so long that the caller stops waiting, the engine
+  still finishes that run and stores what it did. No other run follows, and the
+  caller learns of it through `onUnanswered`.
+- If the user stops the deletion, no further run starts, also not one that still
+  waits for its turn. A run that has started goes on to its end, because it is one
+  command of the engine.
+- What is moved into a selected folder after the start is not deleted. The folder
+  is then kept, because it is not empty.
+- What is moved out of the selection on this device after the start is kept too,
+  even if the move is not sent yet and no signed path shows it. This also holds
+  during a run, until the request that deletes the item is sent
+  ([`sync/purge_run.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_run.rs)).
+  What was never sent is deleted without a request, so it can be moved out until
+  the last answer of its run is in.
+- What the user may no longer read or change is kept, and the rest is deleted.
+- A document that is also in a folder outside the selection is only taken out of
+  the selected one, and gets a new key that is wrapped for the folder it stays in.
+  The client keeps it if the user may not write in that folder, or if that folder
+  needs a new key first and the user cannot see to it. If the client went by an
+  older head, it reads the document once more before it decides. If the other folder
+  turns out to be gone, the document still stays this time, because the client has
+  shown it there as well. The next deletion takes it.
+- An answer that contradicts a signature, a lost connection, and a missing second
+  factor still end the deletion, and the user hears of them.
+- Each item is tried once. What a run kept is not tried again by the next one, so
+  it cannot use up the requests of the items after it.
+- A document or folder that is already gone when its turn comes is skipped. A
+  document that was sent in the meantime is purged on the server as well.
 
 [Principal](../glossary/principals.md#principal) dependencies use compact
 [`policyEvidence` sources](../principals/projection-policy-evidence.md) and

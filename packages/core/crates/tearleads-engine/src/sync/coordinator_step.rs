@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 
 use crate::blobs::BlobStorePort;
 use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame, WebSocketPort,
+    BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketFrame,
+    WebSocketPort,
 };
 use tearleads_client::repos::documents::{
     find_document_by_server_id, list_document_container_links,
@@ -14,13 +15,19 @@ use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
 
 use super::SyncError;
 use super::coordinator::{SyncEngine, SyncEngineDeps};
-use super::coordinator_lanes::SyncLaneKind;
+use super::coordinator_lanes::{HELD_BIRTHS_FAILURE_KEY, SyncLaneKind, lane_key_of_failure};
 use super::coordinator_types::{
     LaneFailure, SyncEngineLifecycle, classify_sync_error, load_interest_nodes,
 };
 use super::document_write::random_uuid_v4;
 use super::http::{SessionContext, SyncHttpClient};
 use super::realtime::RealtimeEffects;
+
+/// The documents `d` whose edits may be sent. Those that were refused wait until a
+/// listing gives their user "write" again. It is unsigned, but this only asks.
+const MAY_BE_SENT: &str = "(COALESCE(d.sync_failure_code, '') = ''
+                       OR (d.sync_failure_code = 'write_access_denied'
+                           AND d.effective_access_level IN ('write', 'admin')))";
 
 impl SyncEngine {
     /// Ensures the engine has not been permanently logged out.
@@ -124,6 +131,7 @@ impl SyncEngine {
             } => lid != local_id && server_doc_id.is_none_or(|sid| did != sid),
             SyncLaneKind::ContainerParent { .. }
             | SyncLaneKind::ContainerDocuments { .. }
+            | SyncLaneKind::ContainerRestorations
             | SyncLaneKind::LocalIntents
             | SyncLaneKind::MetadataDocumentSync { .. } => true,
         });
@@ -143,6 +151,7 @@ impl SyncEngine {
                 container_id: id, ..
             } => !deleted_ids.contains(id),
             SyncLaneKind::ContainerParent { parent_id: None }
+            | SyncLaneKind::ContainerRestorations
             | SyncLaneKind::LocalIntents
             | SyncLaneKind::DocumentSync { .. }
             | SyncLaneKind::AttachmentSync { .. } => true,
@@ -150,11 +159,15 @@ impl SyncEngine {
     }
 
     /// Drops the failures of lanes the scheduler no longer holds: they never run
-    /// again, so no success would clear them.
+    /// again, so no success would clear them. The release of held documents is not
+    /// a lane of its own and clears its failure itself.
     fn forget_cancelled_lane_failures(&mut self) {
         let lanes = &self.scheduler.lanes;
-        self.lane_failures
-            .retain(|key, _| key.starts_with("realtime:") || lanes.contains_key(key));
+        self.lane_failures.retain(|key, _| {
+            key.starts_with("realtime:")
+                || key == HELD_BIRTHS_FAILURE_KEY
+                || lanes.contains_key(&lane_key_of_failure(key))
+        });
     }
 
     /// Returns `true` when sync for a document identified by `(local_id, document_id)`
@@ -306,5 +319,98 @@ impl SyncEngine {
             hydrated_ids,
             fenced_ids,
         )
+    }
+
+    /// Enqueues durable locally authored outbound writes (queued history updates
+    /// and pending attachment uploads) without issuing read-only discovery probes.
+    pub fn enqueue_durable_outbound_syncs<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        limit: i64,
+    ) {
+        let meta_kind = crate::editing::CONTAINER_METADATA_APP_KIND;
+        if let Ok(res) = storage.exec(&SqlQuery {
+            sql: format!(
+                r#"SELECT DISTINCT u.app_kind, u.local_id,
+                           COALESCE(NULLIF(d.document_id, ''),
+                             CASE WHEN u.app_kind = ?2 THEN NULLIF(c.metadata_document_id, '') ELSE NULL END
+                           ) AS resolved_document_id
+                    FROM "document_history_updates" u
+                    LEFT JOIN "documents" d
+                      ON d.app_kind = u.app_kind AND d.local_id = u.local_id
+                    LEFT JOIN "containers" c
+                      ON u.app_kind = ?2 AND c.id = u.local_id
+                    WHERE u.update_id IS NOT NULL
+                      AND u.app_kind IN (?1, ?2)
+                      AND {MAY_BE_SENT}
+                    ORDER BY u.local_id ASC
+                    LIMIT ?3"#
+            ),
+            bindings: vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(meta_kind.to_owned()),
+                SqlValue::Integer(limit),
+            ],
+        }) {
+            for row in &res.rows {
+                let (
+                    Some(SqlValue::Text(row_kind)),
+                    Some(SqlValue::Text(local_id)),
+                    Some(SqlValue::Text(doc_id)),
+                ) = (
+                    row.columns.get("app_kind"),
+                    row.columns.get("local_id"),
+                    row.columns.get("resolved_document_id"),
+                )
+                else {
+                    continue;
+                };
+                if doc_id.is_empty() {
+                    continue;
+                }
+                if row_kind == meta_kind {
+                    self.request_metadata_document_sync(local_id.clone(), doc_id.clone());
+                } else {
+                    self.request_document_sync(local_id.clone(), doc_id.clone());
+                }
+            }
+        }
+        self.enqueue_pending_attachments(storage, app_kind, limit);
+    }
+
+    /// Enqueues durable pending attachment uploads for documents whose writes may
+    /// currently be sent.
+    pub fn enqueue_pending_attachments<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        limit: i64,
+    ) {
+        if let Ok(att_res) = storage.exec(&SqlQuery {
+            sql: format!(
+                r#"SELECT DISTINCT a.local_id, d.document_id
+                    FROM "document_pending_attachments" a
+                    INNER JOIN "documents" d
+                      ON d.app_kind = ?1 AND d.local_id = a.local_id
+                    WHERE d.document_id IS NOT NULL
+                      AND d.document_id <> ''
+                      AND {MAY_BE_SENT}
+                    ORDER BY a.local_id ASC
+                    LIMIT ?2"#
+            ),
+            bindings: vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Integer(limit),
+            ],
+        }) {
+            for row in &att_res.rows {
+                if let (Some(SqlValue::Text(local_id)), Some(SqlValue::Text(doc_id))) =
+                    (row.columns.get("local_id"), row.columns.get("document_id"))
+                {
+                    self.request_attachment_sync(local_id.clone(), doc_id.clone());
+                }
+            }
+        }
     }
 }

@@ -16,11 +16,11 @@ mod cited_paths_rollback_tests;
 #[cfg(test)]
 mod cited_paths_tests;
 mod container_path_access;
+pub mod container_restorations;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
 mod containers_apply;
 mod containers_docs;
-mod containers_fence;
 mod containers_membership;
 mod containers_root_crawl;
 mod containers_types;
@@ -134,6 +134,7 @@ mod executor_peer_warmup;
 #[cfg(test)]
 mod executor_policy_detach_tests;
 mod executor_principal_signers;
+pub(crate) use executor_principal_signers::collect_projection_group_refs;
 mod executor_principals;
 #[cfg(test)]
 mod executor_recovery_tests;
@@ -142,18 +143,38 @@ mod executor_tests;
 pub(crate) mod executor_trust;
 mod executor_types;
 mod executor_workflows;
+/// Looks into deletion records that contradict what this device verified.
+pub mod false_deletions;
 /// Whether a folder has the current key of every group it is shared with.
 pub mod folder_group_keys;
 pub mod folder_key_currency;
 mod group_owners;
+pub(crate) use group_owners::check_stored_group_owners;
 #[cfg(test)]
 mod group_owners_tests;
+#[cfg(test)]
+mod half_read_name_tests;
+mod held_people;
+#[cfg(test)]
+mod held_people_fixtures;
+#[cfg(test)]
+mod held_people_tests;
 mod hex_digest;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// When a preparation-pending answer is asked for again.
 pub mod http_preparation;
 mod http_session;
+#[cfg(test)]
+mod invented_signer_batch_tests;
+#[cfg(test)]
+mod invented_signer_policy_tests;
+#[cfg(test)]
+mod invented_signer_policy_v2_tests;
+#[cfg(test)]
+mod invented_signer_round2_tests;
+#[cfg(test)]
+mod invented_signer_tests;
 #[cfg(test)]
 mod listed_epoch_tests;
 mod listing_reads;
@@ -165,6 +186,7 @@ mod local_root_reconcile_fold;
 pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
+mod named_identity;
 mod organization_admins;
 #[cfg(test)]
 mod organization_admins_directory_tests;
@@ -173,10 +195,14 @@ mod organization_admins_folder_fixtures;
 #[cfg(test)]
 mod organization_admins_folder_tests;
 #[cfg(test)]
+mod organization_admins_held_tests;
+#[cfg(test)]
 mod organization_admins_other_org_tests;
 #[cfg(test)]
 mod organization_admins_tests;
 mod origin;
+#[cfg(test)]
+mod outdated_folder_replay_tests;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
 /// Principal policy bundle sync, signature verification, and monotonic checkpointing.
@@ -199,24 +225,33 @@ pub mod projections_wire;
 pub mod purge;
 /// Checks that a document is still where the user chose to delete it.
 pub mod purge_placement;
+#[cfg(test)]
+mod purge_placement_tests;
+/// One run of a confirmed permanent deletion.
+pub mod purge_run;
+/// What a confirmed permanent deletion covers, across all of its runs.
+pub mod purge_selection;
 /// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
 pub mod realtime;
 mod realtime_hints;
 mod realtime_interest;
 pub mod recipient_checkpoints;
 #[cfg(test)]
-mod recipient_checkpoints_tests;
+mod refused_extras_tests;
 /// Atomic local SQLite remote-sync reset and purged personal-org replacement rebind.
 pub mod remote_reset;
 mod remote_reset_clear;
 mod remote_reset_plans;
 mod remote_reset_remap;
 mod remote_reset_scope;
+mod root_founders;
 mod served_organization;
 #[cfg(test)]
 mod served_organization_link_tests;
 #[cfg(test)]
 mod served_organization_rule_tests;
+#[cfg(test)]
+mod served_organization_server;
 #[cfg(test)]
 mod served_organization_tests;
 /// Resumable step-phase state machine for `AttachmentSync`.
@@ -274,6 +309,7 @@ mod step_machine_repair_tests;
 mod step_machine_tests;
 mod step_policy_warmup;
 mod step_policy_warmup_authority;
+mod step_policy_warmup_founders;
 mod step_policy_warmup_pages;
 #[cfg(test)]
 mod step_policy_warmup_pages_tests;
@@ -284,11 +320,17 @@ pub mod step_projection_checkpoints;
 mod step_projection_codec;
 #[cfg(test)]
 mod step_projection_race_tests;
+mod step_projection_signers;
 pub(crate) mod step_recipient_refresh;
 #[cfg(test)]
 mod step_recipient_refresh_fixtures;
 #[cfg(test)]
+mod step_recipient_refresh_identity_tests;
+mod step_recipient_refresh_ports;
+#[cfg(test)]
 mod step_recipient_refresh_replay_tests;
+#[cfg(test)]
+mod step_recipient_refresh_signer_tests;
 #[cfg(test)]
 mod step_recipient_refresh_tests;
 #[cfg(test)]
@@ -306,10 +348,13 @@ pub mod step_self_keys;
 mod step_self_keys_tests;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
+#[cfg(test)]
+pub(crate) mod unread_people_tests;
 /// Resumable verified fetch and pin of a user's root identity.
 pub mod user_identity_step;
 /// Resumable verified reads shared by blocking and step-driven hosts.
 pub mod verified_read;
+mod vouched_users;
 #[cfg(test)]
 mod wave8b_more_tests;
 #[cfg(test)]
@@ -317,58 +362,42 @@ mod wave8b_policy_tests;
 #[cfg(test)]
 mod wave8b_protocol_tests;
 #[cfg(test)]
+mod wave8b_recite_tests;
+#[cfg(test)]
 mod wave8b_security_tests;
 /// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
 pub mod ws_codec;
 
 use serde_json::Value;
 use tearleads_core::canonical::canonicalize_json;
-use tearleads_core::keying::{KeyingRefusal, Obligations};
-use tearleads_core::pqc::ml_dsa87_verify;
+use tearleads_core::keying::KeyingRefusal;
 use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
 
 pub use self::error::SyncError;
+mod primitives;
 mod writer_key_map;
 pub use self::executor_authz::build_document_write_authorizations_for_updates;
 pub(crate) use self::executor_authz::{
     build_optional_policies, extract_verified_container_path_json,
 };
 pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
-pub use self::executor_doc_pull::{RecordWriter, derive_record_peer_id, resolve_record_writer};
+pub use self::executor_doc_pull::{
+    RecordWriter, derive_record_peer_id, draw_new_row_salt, new_record_writer,
+    resolve_record_writer,
+};
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;
 pub use self::hex_digest::{decode_sha256_hex, hex_lower, is_sha256_hex};
+pub use self::primitives::{
+    MAX_SAFE_JS_INTEGER, f64_to_u64, validate_path_segment, verify_obligations,
+};
 pub use self::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
 };
+pub use self::served_organization::check_known_organization;
 pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};
 pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
-
-/// Verifies every [`tearleads_core::keying::SignatureObligation`] in order
-/// using ML-DSA-87 (empty context `&[]`), returning the first failing
-/// obligation's [`KeyingRefusal`].
-///
-/// Mirrors `settleKeyingOutcome` in `@tearleads/crypto`: no verified artifact
-/// returned by a `tearleads-core` verifier may be trusted until this succeeds.
-///
-/// # Errors
-/// Returns [`SyncError::Keying`] with the exact refusal of the first invalid
-/// signature.
-pub fn verify_obligations(obligations: &Obligations) -> Result<(), SyncError> {
-    for obligation in obligations.as_slice() {
-        let valid = ml_dsa87_verify(
-            &obligation.signature,
-            &obligation.message,
-            &obligation.public_key,
-            &[],
-        );
-        if !valid {
-            return Err(SyncError::Keying(obligation.failure.clone()));
-        }
-    }
-    Ok(())
-}
 
 /// Converts a parsed `serde_json::Value` into a canonical [`ArtifactJson`] ready
 /// for [`tearleads_core::keying::read_artifact`] / `read_artifacts`.
@@ -408,48 +437,4 @@ pub(crate) fn artifact_undefined() -> ArtifactJson {
             utf16: Vec::new(),
         }],
     }
-}
-
-/// Maximum exact integer representable in JavaScript IEEE-754 `number` (`2^53 - 1`).
-pub const MAX_SAFE_JS_INTEGER: u64 = (1_u64 << 53) - 1;
-
-/// Validates that `value` is a safe, single URL path segment (non-empty,
-/// ASCII unreserved characters only, and neither `"."` nor `".."`).
-///
-/// Prevents path traversal (`..`, `/`, `\`) and query/fragment smuggling
-/// (`?`, `#`, `%`, `&`) when interpolating IDs into API route paths.
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] if `value` is empty or contains disallowed characters.
-#[inline(never)]
-pub fn validate_path_segment(value: &str, label: &str) -> Result<(), SyncError> {
-    if value.is_empty()
-        || value == "."
-        || value == ".."
-        || !value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
-    {
-        return Err(SyncError::Protocol(format!("invalid {label} path segment")));
-    }
-    Ok(())
-}
-
-/// Converts a verified JavaScript integer (`f64`) returned by `tearleads-core`
-/// into a `u64`, rejecting negative, non-finite, fractional, or `> 2^53 - 1` values.
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] if `value` is not a safe non-negative integer.
-#[inline(never)]
-pub fn f64_to_u64(value: f64) -> Result<u64, SyncError> {
-    #[allow(clippy::cast_precision_loss)]
-    let max_safe = MAX_SAFE_JS_INTEGER as f64;
-    if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value > max_safe {
-        return Err(SyncError::Protocol(format!(
-            "expected safe non-negative integer, got {}",
-            tearleads_core::canonical::format_js_number(value)
-        )));
-    }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    Ok(value as u64)
 }

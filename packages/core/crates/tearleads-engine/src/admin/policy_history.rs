@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
 pub use super::policy_history_proof::load_verified_principal_history_entry;
@@ -140,6 +141,27 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    read_principal_history(storage, client, req, false)
+}
+
+/// [`fetch_and_verify_principal_policy_history`] for a principal of any
+/// organization. In a shared one, a user whom this install has not pinned may have
+/// signed. It cannot check that, which is a protocol error and no refusal of the
+/// server.
+///
+/// # Errors
+/// Like [`fetch_and_verify_principal_policy_history`].
+pub(super) fn read_principal_history<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    req: &PrincipalHistoryFetchRequest<'_>,
+    is_shared: bool,
+) -> Result<VerifiedPrincipalHistorySummary, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     let mut step = PolicyHistoryReadStep::new(PolicyHistoryRead {
         organization_id: req.organization_id.to_owned(),
         principal_type: req.principal_type.to_owned(),
@@ -153,7 +175,17 @@ where
         expected_references: req.expected_references.to_vec(),
         now_epoch_ms: req.now_epoch_ms,
     });
-    run_verified_read(&mut step, storage, client.as_sync_client_mut(), req.now_iso)
+    let read = run_verified_read(&mut step, storage, client.as_sync_client_mut(), req.now_iso);
+    read.map_err(|err| match err {
+        SyncError::Keying(KeyingRefusal {
+            kind: KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency),
+            message,
+        }) if is_shared && step.unpinned_signers_only => SyncError::Protocol(format!(
+            "cannot verify {} {}: {message}",
+            req.principal_type, req.principal_id
+        )),
+        err => err,
+    })
 }
 
 /// Pages `GET /principals/history?grant=...&afterVersion=...[&knownStateHash=...]`,

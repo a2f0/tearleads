@@ -86,7 +86,7 @@ pub(super) fn check_group_owners<S: StoragePort + ?Sized>(
 /// the policies of its groups, so a new device may know no owner of one. That is
 /// refused only if `policies` has the group: without its policy the operation
 /// wraps no key for it, and takes nothing from a signer who has access through it.
-pub(super) fn check_stored_group_owners<S: StoragePort + ?Sized>(
+pub(crate) fn check_stored_group_owners<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
     policies: &StringMap<GroupPrincipalPolicyRef>,

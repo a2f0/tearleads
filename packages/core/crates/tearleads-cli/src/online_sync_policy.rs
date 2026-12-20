@@ -1,6 +1,8 @@
 //! Wire JSON parsing helpers for cached and fetched principal policy snapshots
 //! used by [`crate::online_sync_orgs`] and `tearleads seed --roster`.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use tearleads_engine::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, PrincipalGrantEntry, PrincipalHeadRef, PrincipalMemberEnvelope,
@@ -116,4 +118,35 @@ pub(crate) fn parse_policy_snapshot(
         grants: grant_entries,
         member_envelopes: env_entries,
     })
+}
+
+/// Collects `(signerUserId, signerDeviceId)` pairs referenced by a policy
+/// bundle's `currentState` and `previousStates`.
+#[must_use]
+pub(crate) fn collect_policy_bundle_signer_refs(bundle: &Value) -> BTreeSet<(String, String)> {
+    let mut signer_refs = BTreeSet::new();
+    let mut collect_state = |state: &Value| {
+        if let Some(uid) = state
+            .get("signerUserId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            let did = state
+                .get("signerDeviceId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let _ = signer_refs.insert((uid.to_owned(), did.to_owned()));
+        }
+    };
+    if let Some(cur) = bundle.get("currentState") {
+        collect_state(cur);
+    }
+    if let Some(prevs) = bundle.get("previousStates").and_then(Value::as_array) {
+        for prev in prevs {
+            if let Some(st) = prev.get("state") {
+                collect_state(st);
+            }
+        }
+    }
+    signer_refs
 }

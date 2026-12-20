@@ -2,7 +2,6 @@ import type {
   EngineApplyDocumentSessionEditInput,
   EngineCloseDocumentSessionResult,
   EngineContactSummary,
-  EngineContainerTombstoneResult,
   EngineDeleteDocumentResult,
   EngineDeviceEnrollmentSummary,
   EngineDocumentHistoryItem,
@@ -10,6 +9,7 @@ import type {
   EngineIndexBackfillBatchResult,
   EngineInspectDocumentHistoryInput,
   EngineInspectDocumentHistoryResult,
+  EngineListLocalIntentsOptions,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
   EngineOpenDocumentSessionInput,
@@ -53,40 +53,10 @@ export type CoLocatedRustEngineExtraRequest =
     }
   | {
       readonly id: number;
-      readonly method: "listChildContainers";
-      readonly parentId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "deleteContainers";
-      readonly ids: ReadonlyArray<string>;
-      readonly force?: boolean;
-    }
-  | {
-      readonly id: number;
-      readonly method: "searchContainers";
-      readonly query: string;
-      readonly limit?: number;
-    }
-  | {
-      readonly id: number;
-      readonly method: "recordContainerTombstone";
-      readonly containerId: string;
-      readonly reason: "deleted" | "access_revoked";
-      readonly updatedAt?: string;
-    }
-  | {
-      readonly id: number;
       readonly method: "deleteDocument";
       readonly localId: string;
       readonly force?: boolean;
       readonly purgeBlobs?: boolean;
-    }
-  | {
-      readonly id: number;
-      readonly method: "setDocumentContainerLinks";
-      readonly localId: string;
-      readonly containerIds: ReadonlyArray<string>;
     }
   | {
       readonly id: number;
@@ -120,13 +90,10 @@ export type CoLocatedRustEngineExtraRequest =
       readonly paused: boolean;
       readonly resumeNonce?: string;
     }
-  | {
+  | ({
       readonly id: number;
       readonly method: "listLocalIntents";
-      readonly lane?: string;
-      readonly status?: string;
-      readonly limit?: number;
-    }
+    } & EngineListLocalIntentsOptions)
   | { readonly id: number; readonly method: "listLocalSyncNotices" }
   | {
       readonly id: number;
@@ -189,15 +156,6 @@ export type CoLocatedRustEngineExtraResultPayload =
   | {
       readonly kind: "container";
       readonly container: EngineWasmContainerSummary | null;
-    }
-  | { readonly kind: "containersDeleted"; readonly deletedCount: number }
-  | {
-      readonly kind: "containerSearchResults";
-      readonly containerIds: ReadonlyArray<string>;
-    }
-  | {
-      readonly kind: "containerTombstone";
-      readonly tombstone: EngineContainerTombstoneResult;
     }
   | {
       readonly kind: "documentDeleted";

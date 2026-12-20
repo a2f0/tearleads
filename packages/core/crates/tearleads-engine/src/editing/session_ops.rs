@@ -247,7 +247,7 @@ pub(super) fn add_attachments_no_commit(
     Ok(true)
 }
 
-fn replace_attachment_no_commit(
+pub(super) fn replace_attachment_no_commit(
     doc: &LoroDoc,
     attachment: &DocumentAttachment,
 ) -> Result<bool, EditingError> {

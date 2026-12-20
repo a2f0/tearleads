@@ -17,11 +17,25 @@ pub(crate) const ALICE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 pub(crate) const NOW_ISO: &str = "2026-04-02T12:00:00.000Z";
 pub(crate) const NOW_MS: u64 = 1_775_100_000_000;
 
+/// One state of a policy as the server keeps it: the state, its projection,
+/// grants, payload and member envelopes.
+pub(crate) type StoredPolicy = (Value, Value, Value, Value, Value);
+
+pub(crate) fn stored_policy(out: &SignedPrincipalPolicyOutput) -> StoredPolicy {
+    (
+        wire_state(out),
+        out.request_json["projection"].clone(),
+        out.request_json["grants"].clone(),
+        out.request_json["encryptedPayload"].clone(),
+        out.request_json["memberEnvelopes"].clone(),
+    )
+}
+
 pub(crate) struct StatefulPersonalOrgHttp {
     pub(crate) chain: StatefulDeviceChainHttp,
-    pub(crate) org_entries: Vec<(Value, Value, Value, Value, Value)>,
-    pub(crate) admins_entries: Vec<(Value, Value, Value, Value, Value)>,
-    pub(crate) members_entries: Vec<(Value, Value, Value, Value, Value)>,
+    pub(crate) org_entries: Vec<StoredPolicy>,
+    pub(crate) admins_entries: Vec<StoredPolicy>,
+    pub(crate) members_entries: Vec<StoredPolicy>,
     /// The status that every commit fails with.
     pub(crate) commit_failure: Option<u16>,
     pub(crate) commit_count: usize,
@@ -36,30 +50,21 @@ impl StatefulPersonalOrgHttp {
         admins: &SignedPrincipalPolicyOutput,
         members: &SignedPrincipalPolicyOutput,
     ) -> Self {
-        let pack = |out: &SignedPrincipalPolicyOutput| {
-            (
-                wire_state(out),
-                out.request_json["projection"].clone(),
-                out.request_json["grants"].clone(),
-                out.request_json["encryptedPayload"].clone(),
-                out.request_json["memberEnvelopes"].clone(),
-            )
-        };
         Self {
             chain,
-            org_entries: vec![pack(org)],
-            admins_entries: vec![pack(admins)],
-            members_entries: vec![pack(members)],
+            org_entries: vec![stored_policy(org)],
+            admins_entries: vec![stored_policy(admins)],
+            members_entries: vec![stored_policy(members)],
             commit_failure: None,
             commit_count: 0,
             container: Value::Null,
         }
     }
 
-    fn policy_page(
+    pub(crate) fn policy_page(
         principal_type: &str,
         principal_id: &str,
-        list: &[(Value, Value, Value, Value, Value)],
+        list: &[StoredPolicy],
     ) -> Value {
         let latest = list.last().unwrap();
         let prev_entries: Vec<Value> = list[..list.len() - 1]
@@ -86,10 +91,7 @@ impl StatefulPersonalOrgHttp {
         })
     }
 
-    fn append_committed_policy(
-        list: &mut Vec<(Value, Value, Value, Value, Value)>,
-        req_pol: &Value,
-    ) -> Value {
+    pub(crate) fn append_committed_policy(list: &mut Vec<StoredPolicy>, req_pol: &Value) -> Value {
         let mut st = req_pol["state"].clone();
         let head = crate::admin::policy_mutations::compute_authored_policy_head(req_pol).unwrap();
         st.as_object_mut().unwrap().insert(

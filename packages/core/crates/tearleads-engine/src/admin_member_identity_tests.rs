@@ -6,9 +6,10 @@
 use crate::admin::group_commit::{
     AuthoredGroupCommit, GroupCommitChange, GroupCommitInput, author_group_commit,
 };
+use crate::admin::member_key_look::UnfinishedKeyLook;
 use crate::admin::personal_org_rotation::PersonalOrgRotationActor;
 use crate::admin::policy_types::PrincipalSigner;
-use crate::admin::shared_org_rotation::rotate_stale_shared_org_groups;
+use crate::admin::shared_org_rotation::{KeyLookState, rotate_stale_shared_org_groups};
 use crate::admin_group_commit_fixtures::{TEAM, request_of};
 use crate::admin_invented_identity_fixtures::{Team, opens, refuses_dave, unwrap_keys};
 use crate::admin_roster_vouching_fixtures::{
@@ -160,25 +161,42 @@ fn a_rotation_gives_no_group_key_to_an_invented_identity_pinned_earlier() {
         user_secret_keys_by_fingerprint: unwrap_keys(&team.alice).user_secret_keys_by_fingerprint,
     };
     let (db, mut client) = team.session();
-    let rotated = rotate_stale_shared_org_groups(
-        db,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut TestRng(97),
-        &mut HeldProjectionCitations::default(),
-        &actor,
-        ORG_ID,
-        1_775_100_000_000,
-        NOW_ISO,
-    );
+    let mut look = UnfinishedKeyLook::default();
+    let mut citations = HeldProjectionCitations::default();
+    let mut rng = TestRng(97);
+    let mut state = KeyLookState::Unfinished;
+    for _ in 0..8 {
+        let rotated = rotate_stale_shared_org_groups(
+            db,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut citations,
+            &mut look,
+            &actor,
+            ORG_ID,
+            1_775_100_000_000,
+            NOW_ISO,
+        )
+        .unwrap();
+        state = rotated.state;
+        if !matches!(state, KeyLookState::Unfinished) {
+            break;
+        }
+    }
     let sent = team.server.sent.iter().map(|body| &body["groupPolicy"]);
     let given: Vec<bool> = sent.map(|policy| opens(&team.invented, policy)).collect();
     assert!(
         given.is_empty(),
         "the server opens the keys sent: {given:?}"
     );
-    let err = rotated.unwrap_err();
-    assert!(refuses_dave(&err), "{err}");
+    let KeyLookState::Refused(refusals) = state else {
+        panic!("expected Dave's group to be refused, got {state:?}");
+    };
+    assert!(
+        refusals.iter().any(|r| r.user_id.as_deref() == Some(DAVE)),
+        "{refusals:?}"
+    );
 }
 
 /// Root keys: signing public, signing secret, recovery public.

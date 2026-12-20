@@ -17,7 +17,7 @@ use super::plan_helpers::{
     collect_policy_refs_for_paths, manifest_ref_from_bundle, path_refs_from_bundles,
     read_projection_leaf, sort_grants_and_heads, unique_sorted_path_hashes,
 };
-use super::plan_kek_rotate::{mint_and_seal_rotated_kek, refresh_user_device_heads};
+use super::plan_kek_rotate::{mint_and_seal_rotated_kek, refresh_user_device_heads_for_input};
 use super::plan_rekey::{
     ContainerRotationPlan, ContainerRotationPlanInput, RotationFinalizeInput,
     finalize_rotation_plan,
@@ -136,7 +136,7 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let user_heads = refresh_user_device_heads(&prev_grants, input.user_targets)?;
+    let user_heads = refresh_user_device_heads_for_input(leaf.state, &prev_grants, input)?;
     let (direct_grants, referenced_principal_heads, referenced_user_device_heads) =
         sort_grants_and_heads(prev_grants, principal_heads, user_heads);
 

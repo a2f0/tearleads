@@ -49,4 +49,12 @@ export const SYNC_LANE_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "invariant", name: "BackoffIsLocal" },
     why: "A failing document cannot make healthy document workers unavailable.",
   },
+  {
+    id: "sync-failed-structural-lane-blocks-documents",
+    module: "formal/tla/document-sync/SyncLaneConcurrency.tla",
+    config: "formal/tla/document-sync/SyncLaneConcurrency.cfg",
+    constants: { ReleaseBarrier: "FALSE" },
+    expect: { kind: "invariant", name: "BackoffIsLocal" },
+    why: "A folder change that waits after a failure cannot hold documents back.",
+  },
 ];

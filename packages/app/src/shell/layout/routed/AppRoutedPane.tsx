@@ -9,16 +9,18 @@ import type { MiniAppId } from "../../../mini-apps/types";
 import { useAppNavigationActions } from "../../../navigation/AppNavigationProvider";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { AppSystemTray } from "../../../tray-apps/AppSystemTray";
+import { GroupKeyRefusalPaneBanner } from "../GroupKeyRefusalPaneBanner";
 import { SecurityIncidentPaneBanner } from "../SecurityIncidentPaneBanner";
 import { TestSystemBanner } from "../TestSystemBanner";
 import "./AppRoutedPane.css";
 
 const LAUNCHER_PLACEMENT_STORAGE_KEY = "tearleads.launcher.placement";
 
-/** The security-incident alert, then the test-system warning, over the taskbar. */
+/** The security alerts, then the test-system warning, over the taskbar. */
 function renderAboveTaskbar({ keyboardVisible }: { keyboardVisible: boolean }) {
   return (
     <>
+      <GroupKeyRefusalPaneBanner hidden={keyboardVisible} />
       <SecurityIncidentPaneBanner hidden={keyboardVisible} />
       <TestSystemBanner hidden={keyboardVisible} />
     </>

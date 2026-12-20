@@ -380,6 +380,7 @@ export function useExplorerPanelState(params: {
     moveDocument: selectedNoteStructuralState.moveDocument,
     onDocumentLinksChanged,
     purgeDocument: selectedNoteStructuralState.purgeDocument,
+    reportBackgroundError,
   });
   return {
     activateLinkedContainer: selectedNoteStructuralState.activateLinkedDocument,

@@ -24,7 +24,8 @@ use super::document_stale_heal_support::{
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use super::folder_key_currency::assert_linked_folder_keys_current;
-use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
+use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState};
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 
 pub(super) struct PendingPushMeta {
     pub(super) push_frontier: DocumentPullFrontier,
@@ -348,5 +349,39 @@ pub(super) fn settle_push_http_response<P: StepPorts>(
             body.as_ref(),
         ),
         Err(err) => Err(err),
+    }
+}
+
+impl DocumentSyncStepMachine {
+    pub(super) fn step_hydrate_push_keks<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut state: Box<HydratePushKeksState>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match state.sub.step(deps, incoming)? {
+            SyncStepProgress::NeedHttp(req) => {
+                self.phase = DocSyncPhase::HydratePushKeks(state);
+                Ok(Some(req))
+            }
+            SyncStepProgress::Done(()) => {
+                let proj = self.current_projection()?.clone();
+                let (req, meta) = build_current_dek_push_request(
+                    deps,
+                    &self.app_kind,
+                    &self.local_id,
+                    &self.document_id,
+                    &proj,
+                    self.budget.rekey_passes,
+                    &state.base_frontier,
+                    state.sent_cursor,
+                    &state.queued,
+                    state.after_409_repair,
+                    true,
+                )?;
+                self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
+                Ok(Some(req))
+            }
+        }
     }
 }

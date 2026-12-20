@@ -5,17 +5,17 @@
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::AdmittedLane;
+use tearleads_engine::sync::false_deletions::DeletionCheckOutcome;
 use tearleads_engine::sync::step_attach::{AttachmentSyncStepMachine, MAX_HYDRATE_BLOB_BYTES};
 use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 use tearleads_engine::sync::step_http::{
     ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
 };
+use tearleads_engine::sync::{DocumentSyncPassOutcome, SyncError};
 
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
@@ -30,11 +30,13 @@ use crate::sync_effects::{
     StepHttpPort,
 };
 use crate::sync_lanes::LaneStartOutcome;
+use crate::sync_requeue::HeldWrites;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
-const LIVE_SYNC_INVALIDATION_SLICES: [&str; 6] = [
+const LIVE_SYNC_INVALIDATION_SLICES: [&str; 7] = [
     "explorer",
+    "favorites",
     "document-session",
     "document-history",
     "calendar",
@@ -48,6 +50,16 @@ fn live_sync_invalidation_effect() -> HostEffect {
             .iter()
             .map(|&s| s.to_owned())
             .collect(),
+    }
+}
+
+/// Tells the page about a refusal: a refused root folder was shown until now, and
+/// System Monitor lists the incident.
+pub(crate) fn push_refusal_effect(err: &SyncError, effects: &mut Vec<HostEffect>) {
+    if matches!(err, SyncError::Keying(_)) {
+        effects.push(HostEffect::InvalidateSlices {
+            slice_keys: vec!["containers".to_owned()],
+        });
     }
 }
 
@@ -102,28 +114,19 @@ impl WasmSyncRuntime {
         app_kind: String,
         local_id: &str,
         document_id: &str,
+        doubtful_orgs: Option<Vec<String>>,
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
-        let ready_lanes = self
-            .engine
-            .scheduler()
-            .peek_ready_doc_lanes(now_ms, document_id, 31);
-        let default_app_kind = self.engine.config().app_kind.clone();
-        let extra_pull_targets: Vec<(String, String, String)> = ready_lanes
-            .iter()
-            .map(|(is_meta, lid, did)| {
-                let ak = if *is_meta {
-                    CONTAINER_METADATA_APP_KIND.to_owned()
-                } else {
-                    default_app_kind.clone()
-                };
-                (ak, lid.clone(), did.clone())
-            })
-            .collect();
-        let extra_prefetch_meta =
-            self.select_meta_prefetch_targets(host, &app_kind, local_id, document_id, &ready_lanes);
-        let extra_prefetch_ids =
-            self.select_doc_prefetch_ids(host, &app_kind, local_id, document_id, &ready_lanes);
+        let prefetches = if doubtful_orgs.is_some() {
+            crate::sync_step_setup::DocSyncPrefetches::default()
+        } else {
+            self.select_doc_sync_prefetches(host, now_ms, &app_kind, local_id, document_id)
+        };
+        let (extra_pull_targets, extra_prefetch_meta, extra_prefetch_ids) = (
+            prefetches.pull_targets,
+            prefetches.meta_containers,
+            prefetches.doc_ids,
+        );
         let (was_queued_for_download, was_refused) = {
             let mut storage = HostStoragePort::new(host);
             match get_document(&mut storage, &app_kind, local_id)
@@ -137,6 +140,13 @@ impl WasmSyncRuntime {
                 None => (app_kind == CONTAINER_METADATA_APP_KIND, false),
             }
         };
+        let mut machine = DocumentSyncStepMachine::new(app_kind, local_id, document_id)
+            .with_prefetch_doc_ids(extra_prefetch_ids)
+            .with_prefetch_meta_containers(extra_prefetch_meta)
+            .with_prefetch_pull_targets(extra_pull_targets);
+        if let Some(orgs) = doubtful_orgs {
+            machine = machine.with_doubtful_deletion_orgs(orgs);
+        }
         let op = LiveSyncOp::Document(DocumentSyncOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),
@@ -145,10 +155,7 @@ impl WasmSyncRuntime {
             document_id: document_id.to_owned(),
             was_queued_for_download,
             was_refused,
-            machine: DocumentSyncStepMachine::new(app_kind, local_id, document_id)
-                .with_prefetch_doc_ids(extra_prefetch_ids)
-                .with_prefetch_meta_containers(extra_prefetch_meta)
-                .with_prefetch_pull_targets(extra_pull_targets),
+            machine,
             cancelled: false,
         });
         self.advance_live_sync(host, None, now_ms, op, None, effects)
@@ -251,7 +258,20 @@ impl WasmSyncRuntime {
             return LaneStartOutcome::Settled;
         }
         let step_res = self.step_live_machine(host, blob_encryption, now_ms, &mut op, incoming);
-        match step_res {
+        let read_name = match op {
+            LiveSyncOp::Document(ref doc_op)
+                if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND
+                    && !matches!(step_res, Ok(SyncStepProgress::NeedHttp(_)))
+                    && !matches!(
+                        doc_op.machine.pass_outcome(),
+                        DocumentSyncPassOutcome::DeletionChecked(DeletionCheckOutcome::Reversed)
+                    ) =>
+            {
+                Some((doc_op.local_id.clone(), doc_op.document_id.clone()))
+            }
+            _ => None,
+        };
+        let outcome = match step_res {
             Ok(SyncStepProgress::NeedHttp(request)) => {
                 let request_id = self.driver.alloc_request_id();
                 self.driver.transition(
@@ -269,38 +289,11 @@ impl WasmSyncRuntime {
                 self.engine
                     .settle_lane(op.admitted_key(), op.admitted_token());
                 match op {
-                    LiveSyncOp::Document(ref doc_op) => {
-                        let mut storage = HostStoragePort::new(host);
-                        let is_purged =
-                            get_document_purge_checkpoint(&mut storage, &doc_op.document_id)
-                                .ok()
-                                .flatten()
-                                .is_some();
-                        if !is_purged {
-                            let app_kind = doc_op.machine.app_kind().to_owned();
-                            record_completed_content_download(
-                                &mut self.download_history,
-                                &mut storage,
-                                &app_kind,
-                                &doc_op.local_id,
-                                doc_op.was_queued_for_download,
-                                doc_op.machine.pulled_multiple_pages(),
-                            );
-                            if app_kind != CONTAINER_METADATA_APP_KIND {
-                                self.enqueue_unhydrated_attachments_for_doc(
-                                    &mut storage,
-                                    &app_kind,
-                                    &doc_op.local_id,
-                                    &doc_op.document_id,
-                                );
-                                if doc_op.was_refused {
-                                    // Its own files may be sent again too.
-                                    self.enqueue_pending_attachments(&mut storage, &app_kind);
-                                }
-                            }
-                        }
+                    LiveSyncOp::Document(ref mut doc_op) => {
+                        self.finish_completed_document_sync(host, doc_op, effects);
                     }
                     LiveSyncOp::Attachment(ref mut att_op) => {
+                        self.note_held_writes(HeldWrites::of_attachments(att_op));
                         let downloads = att_op.machine.take_completed_downloads();
                         if !downloads.is_empty() {
                             let mut storage = HostStoragePort::new(host);
@@ -317,11 +310,72 @@ impl WasmSyncRuntime {
                 LaneStartOutcome::Settled
             }
             Err(err) => {
+                if let LiveSyncOp::Document(ref mut doc_op) = op {
+                    self.unsettled_deletion_orgs
+                        .extend(doc_op.machine.take_unsettled_deletion_orgs());
+                    if doc_op.machine.checked_doubtful_deletion() {
+                        effects.push(HostEffect::InvalidateSlices {
+                            slice_keys: vec!["system-monitor".to_owned()],
+                        });
+                    }
+                }
                 if matches!(err, SyncError::Keying(_)) {
                     self.record_live_lane_keying_incident(host, &op, now_ms, &err);
                 }
+                push_refusal_effect(&err, effects);
                 self.fail_live_lane(op.admitted_key(), op.admitted_token(), now_ms, &err);
                 LaneStartOutcome::Settled
+            }
+        };
+        if let Some((container_id, document_id)) = read_name {
+            self.on_container_name_synced(host, &container_id, &document_id, now_ms);
+        }
+        outcome
+    }
+
+    fn finish_completed_document_sync<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        doc_op: &mut DocumentSyncOpState,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        self.note_held_writes(HeldWrites::of_document(doc_op));
+        let mut storage = HostStoragePort::new(host);
+        match doc_op.machine.pass_outcome() {
+            DocumentSyncPassOutcome::TerminallyPurged => {}
+            DocumentSyncPassOutcome::DeletionChecked(outcome) => {
+                effects.push(HostEffect::InvalidateSlices {
+                    slice_keys: vec!["system-monitor".to_owned()],
+                });
+                self.finish_deletion_check(&mut storage, doc_op, outcome);
+            }
+            DocumentSyncPassOutcome::Synced => {
+                let app_kind = doc_op.machine.app_kind().to_owned();
+                record_completed_content_download(
+                    &mut self.download_history,
+                    &mut storage,
+                    &app_kind,
+                    &doc_op.local_id,
+                    doc_op.was_queued_for_download,
+                    doc_op.machine.pulled_multiple_pages(),
+                );
+                if app_kind != CONTAINER_METADATA_APP_KIND {
+                    self.enqueue_unhydrated_attachments_for_doc(
+                        &mut storage,
+                        &app_kind,
+                        &doc_op.local_id,
+                        &doc_op.document_id,
+                    );
+                    if doc_op.was_refused
+                        && get_document(&mut storage, &app_kind, &doc_op.local_id)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|rec| !rec.sync_failure.is_write_access_denied())
+                    {
+                        // Its own files may be sent again too.
+                        self.enqueue_pending_attachments(&mut storage, &app_kind);
+                    }
+                }
             }
         }
     }

@@ -12,6 +12,8 @@ mod json_exec;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod migration_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repair_hidden_folder_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repair_manifest_epoch_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_calendar_tests;
@@ -27,6 +29,8 @@ mod repo_device_chain_tests;
 mod repo_discovery_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_docs_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_enrollment_precommit_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_manifest_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -45,6 +49,8 @@ mod repo_security_tests;
 mod repo_unchanged_writes_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_verdicts_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_waiting_moves_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod row_layout_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]

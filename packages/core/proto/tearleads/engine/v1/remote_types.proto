@@ -160,13 +160,15 @@ message RemoteGroupCommit {
 }
 
 message RemoteOrgWorkflowRequest {
-  reserved 1, 28 to 46, 65 to 67;
+  reserved 1, 28 to 46, 56, 57, 65 to 67, 77, 78;
   reserved "params_json", "journal", "request_json", "name", "payload_ciphertext", "initial_projection";
   reserved "member_targets", "initial_grants", "external_authority_head", "organization_policy_json";
   reserved "current", "target_member", "target_encryption", "signer_encryption_secret_key";
   reserved "container_mutations_json", "has_container_mutations", "removed_user_id", "rematerialize";
   reserved "container_id", "retirement_pin", "current_member_envelopes";
   reserved "expected_encapsulation_public_key", "caller_keys";
+  reserved "external_authority_json", "authority_group_id", "authority_state_hash";
+  reserved "expected_references";
   RemoteOrgWorkflowOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
@@ -225,12 +227,6 @@ message RemoteOrgWorkflowRequest {
     (tearleads.core.v1.zeroize) = true
   ];
   repeated RemotePolicyHistorySigner policy_signers = 55;
-  // Opaque `PrincipalPolicyExternalAuthority` wire JSON object for `loadPolicyHistory` (zeroized on drop).
-  optional string external_authority_json = 56 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
-  repeated RemotePrincipalHeadRef expected_references = 57;
   optional string stage_id = 58 [(tearleads.core.v1.require_well_formed) = true];
   IdentityPinProvenance provenance = 59;
   optional string expected_signing_key_fingerprint = 60 [(tearleads.core.v1.require_well_formed) = true];
@@ -252,10 +248,6 @@ message RemoteOrgWorkflowRequest {
   optional RemoteGroupCommit group_commit = 75;
   // `loadPolicyHistoryPage`: the version after the newest one wanted.
   optional uint64 before_version = 76;
-  // `loadPolicyHistoryPage`: the Admins group that the principal's states cite,
-  // and the state hash of its newest known state. Set both or neither.
-  optional string authority_group_id = 77 [(tearleads.core.v1.require_well_formed) = true];
-  optional string authority_state_hash = 78 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteOrgWorkflowResponse {

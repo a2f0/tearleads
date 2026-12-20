@@ -109,7 +109,9 @@ restate the table locally with `unsafe_code = "deny"`:
     (default `2408000` bytes, covering Loro CRDT, 26 projectors, `.tbu` v19
     streaming backups, PQC `fips203`/`fips204` + `tearleads-core::keying`,
     live step-driven `DocumentSync` & `AttachmentSync` verification, and
-    container/auth/org/root remote workflows) after `wasm-opt -Oz --converge`.
+    container/auth/org/root remote workflows) on `pkg/engine/` and
+    `TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES` (default `2475000` bytes, adding
+    `dev-services`) on `pkg/engine-dev/` after `wasm-opt -Oz --converge`.
     [wasmFunctionOrder.ts](../../packages/core/scripts/wasmFunctionOrder.ts)
     then names each function by the position it should have, so that `wasm-opt`
     lays functions with similar bodies out together and gzip finds their shared

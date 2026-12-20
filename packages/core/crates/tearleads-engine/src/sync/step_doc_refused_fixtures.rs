@@ -105,7 +105,7 @@ impl Note {
     pub(super) fn sync(&mut self, states: &[&Value], refuses: bool) -> Outcome {
         let newer = self.newer.as_ref();
         let (mut sent, mut folder_reads) = (Vec::new(), 0);
-        let pass = self.device.sync_with(states[0], &[&self.alice], |request| {
+        let pass = self.device.sync_answering(&[&self.alice], |_, request| {
             if request.url.ends_with("/documents/writer-projections/query") {
                 let state = states[folder_reads.min(states.len() - 1)];
                 folder_reads += 1;

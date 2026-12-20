@@ -7,6 +7,7 @@ import type {
   EngineSecurityIncidentSummary,
   EngineWasmHostBase,
 } from "./engineCommandTypes";
+import type { EngineListLocalIntentsOptions } from "./engineLocalIntents";
 import type {
   EngineWasmRealtimeState,
   EngineWasmSyncLifecycle,
@@ -20,6 +21,7 @@ import type {
 } from "./engineWasmTypes";
 
 export const CONTAINER_TREE_ENGINE_SLICE_ID: "explorer" = "explorer";
+export const ORGANIZATION_ENGINE_SLICE_ID: "org-manager" = "org-manager";
 
 export const ENGINE_SLICE_IDS = [
   "runtime",
@@ -28,7 +30,7 @@ export const ENGINE_SLICE_IDS = [
   "document-history",
   "calendar",
   "sync-queues",
-  "org-manager",
+  ORGANIZATION_ENGINE_SLICE_ID,
   "favorites",
   "contacts",
   "system-monitor",
@@ -107,11 +109,8 @@ export interface EngineCalendarSliceState {
   readonly items: ReadonlyArray<EngineWasmCalendarItem>;
 }
 
-export interface EngineSyncQueuesSliceParams {
-  readonly lane?: string;
-  readonly status?: string;
-  readonly limit?: number;
-}
+/** Selects `intents`, as `listLocalIntents` does. */
+export type EngineSyncQueuesSliceParams = EngineListLocalIntentsOptions;
 
 export interface EngineSyncQueuesSliceState {
   readonly syncStatus: EngineWasmSyncStatus | null;

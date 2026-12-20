@@ -12,10 +12,11 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_client::repos::org_ops::{
     ORGANIZATION_DATA_USAGE_PROJECTION_VERSION, OrganizationDataUsageSnapshot,
     OrganizationProvisioningAttempt, delete_matching_org_resume_resets,
-    delete_org_provisioning_attempt, get_org_provisioning_attempt,
+    delete_ordinary_org_provisioning_attempt_by_organization_id, delete_org_provisioning_attempt,
+    get_org_provisioning_attempt, get_org_provisioning_attempt_by_organization_id,
     load_or_save_org_provisioning_attempt, load_org_data_usage_snapshot,
     purge_org_data_usage_snapshots, read_org_sync_pause_state, save_org_data_usage_snapshot,
-    write_org_sync_pause_change,
+    upsert_org_provisioning_attempt, write_org_sync_pause_change,
 };
 use tearleads_client::repos::org_read_model::{
     OrgPresentationProjection, has_org_presentation_denial, record_org_presentation_denials,
@@ -24,13 +25,13 @@ use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
 
-fn open_db() -> NativeSqliteConnection {
+pub(super) fn open_db() -> NativeSqliteConnection {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
     conn
 }
 
-fn sample_enrollment(
+pub(super) fn sample_enrollment(
     device_id: &str,
     status: DeviceEnrollmentStatus,
     chain_version: i64,
@@ -181,16 +182,14 @@ fn pending_personal_org_rotations_keep_max_and_clear_conditionally() {
 #[test]
 fn org_provisioning_pauses_and_data_usage_snapshots() {
     let mut db = open_db();
-    let attempt = OrganizationProvisioningAttempt {
-        replaced_organization_id: "org-old".to_owned(),
-        user_id: "user-1".to_owned(),
-        organization_id: "org-new".to_owned(),
-        root_container_id: "root-1".to_owned(),
-        identity_bundle_format: 1,
-        serialized_artifacts: r#"{"ok":true}"#.to_owned(),
-        creation_intent: Some("intent-a".to_owned()),
-        created_at: "2026-04-01T00:00:00Z".to_owned(),
-    };
+    let attempt = sample_provisioning_attempt(
+        "org-old",
+        "user-1",
+        "org-new",
+        "root-1",
+        r#"{"ok":true}"#,
+        Some("intent-a"),
+    );
     let saved = load_or_save_org_provisioning_attempt(&mut db, &attempt).unwrap();
     assert_eq!(saved, attempt);
 
@@ -255,6 +254,142 @@ fn org_provisioning_pauses_and_data_usage_snapshots() {
         delete_matching_org_resume_resets(&mut db, &[("org-c".to_owned(), "nonce-1".to_owned())])
             .unwrap(),
         1
+    );
+}
+
+pub(crate) fn sample_provisioning_attempt(
+    key: &str,
+    user_id: &str,
+    org_id: &str,
+    root_id: &str,
+    artifacts: &str,
+    intent: Option<&str>,
+) -> OrganizationProvisioningAttempt {
+    OrganizationProvisioningAttempt {
+        replaced_organization_id: key.to_owned(),
+        user_id: user_id.to_owned(),
+        organization_id: org_id.to_owned(),
+        root_container_id: root_id.to_owned(),
+        identity_bundle_format: 1,
+        serialized_artifacts: artifacts.to_owned(),
+        creation_intent: intent.map(str::to_owned),
+        created_at: "2026-04-01T00:00:00Z".to_owned(),
+    }
+}
+
+fn u1_attempt(key: &str, org: &str, intent: Option<&str>) -> OrganizationProvisioningAttempt {
+    sample_provisioning_attempt(key, "user-1", org, "root-1", r#"{"e":1}"#, intent)
+}
+
+#[test]
+fn org_provisioning_attempt_upsert_and_ordinary_cleanup() {
+    let mut db = open_db();
+    let v1 = u1_attempt("org-v1", "org-v1", Some("intent-a"));
+    assert_eq!(upsert_org_provisioning_attempt(&mut db, &v1).unwrap(), None);
+    assert_eq!(
+        get_org_provisioning_attempt_by_organization_id(&mut db, "user-1", "org-v1").unwrap(),
+        Some(v1.clone())
+    );
+    let v2 = u1_attempt("org-v2", "org-v2", Some("intent-a"));
+    assert_eq!(
+        upsert_org_provisioning_attempt(&mut db, &v2).unwrap(),
+        Some(v1)
+    );
+    assert!(
+        get_org_provisioning_attempt_by_organization_id(&mut db, "user-1", "org-v1")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        get_org_provisioning_attempt_by_organization_id(&mut db, "user-1", "org-v2").unwrap(),
+        Some(v2)
+    );
+    assert!(
+        !delete_ordinary_org_provisioning_attempt_by_organization_id(&mut db, "user-2", "org-v2")
+            .unwrap()
+    );
+    assert!(
+        delete_ordinary_org_provisioning_attempt_by_organization_id(&mut db, "user-1", "org-v2")
+            .unwrap()
+    );
+    assert!(
+        get_org_provisioning_attempt_by_organization_id(&mut db, "user-1", "org-v2")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn org_provisioning_attempt_upsert_preserves_replacement_and_guards_cross_user() {
+    let mut db = open_db();
+    let rep = u1_attempt("org-purged", "org-rep-1", None);
+    assert_eq!(
+        upsert_org_provisioning_attempt(&mut db, &rep).unwrap(),
+        None
+    );
+    assert!(
+        !delete_ordinary_org_provisioning_attempt_by_organization_id(
+            &mut db,
+            "user-1",
+            "org-rep-1"
+        )
+        .unwrap()
+    );
+    assert!(
+        get_org_provisioning_attempt(&mut db, "org-purged")
+            .unwrap()
+            .is_some()
+    );
+    let rep_v2 = u1_attempt("org-purged", "org-rep-2", None);
+    assert_eq!(
+        upsert_org_provisioning_attempt(&mut db, &rep_v2).unwrap(),
+        Some(rep)
+    );
+    assert_eq!(
+        get_org_provisioning_attempt(&mut db, "org-purged").unwrap(),
+        Some(rep_v2)
+    );
+    let mut hijack = u1_attempt("org-purged", "org-hijack", None);
+    hijack.user_id = "user-2".to_owned();
+    assert!(upsert_org_provisioning_attempt(&mut db, &hijack).is_err());
+    assert!(
+        delete_org_provisioning_attempt(&mut db, "org-purged", "user-1", Some("org-rep-2"))
+            .unwrap()
+    );
+}
+
+#[test]
+fn org_provisioning_attempt_upsert_rejects_ambiguous_dual_match() {
+    let mut db = open_db();
+    let row_a = u1_attempt("org-a", "org-a", Some("intent-a"));
+    let row_b = u1_attempt("org-purged-b", "org-b", None);
+    assert_eq!(
+        upsert_org_provisioning_attempt(&mut db, &row_a).unwrap(),
+        None
+    );
+    assert_eq!(
+        upsert_org_provisioning_attempt(&mut db, &row_b).unwrap(),
+        None
+    );
+
+    let dual = u1_attempt("org-purged-b", "org-new", Some("intent-a"));
+    assert!(matches!(
+        upsert_org_provisioning_attempt(&mut db, &dual),
+        Err(RepoError::Conflict(_))
+    ));
+    assert_eq!(
+        get_org_provisioning_attempt(&mut db, "org-a").unwrap(),
+        Some(row_a.clone())
+    );
+    assert_eq!(
+        get_org_provisioning_attempt(&mut db, "org-purged-b").unwrap(),
+        Some(row_b)
+    );
+    let mut updated_a = row_a.clone();
+    updated_a.serialized_artifacts = r#"{"a":2}"#.to_owned();
+    assert_eq!(
+        upsert_org_provisioning_attempt(&mut db, &updated_a).unwrap(),
+        Some(row_a)
     );
 }
 

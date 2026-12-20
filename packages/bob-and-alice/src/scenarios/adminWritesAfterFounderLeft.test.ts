@@ -17,8 +17,9 @@ function deviceOf(user: User) {
 
 // Removing somebody from Admins renews the key of the root folder. The folders below
 // hang on the older key until somebody renews them too, and the one who removed her
-// must be able to go on writing there.
-test("an admin writes into both folders after removing the founder from Admins", async () => {
+// must be able to go on writing there. She is also the only admin that Members ever
+// had, and must be able to leave that group all the same.
+test("an admin removes the founder from Admins, then from Members, and goes on writing", async () => {
   const current = await World.create();
   world = current;
   const alice = await current.register("alice");
@@ -71,5 +72,22 @@ test("an admin writes into both folders after removing the founder from Admins",
     expect(await read(forMembers)).toBe("for Members");
     expect(await read(forAdmins)).toBeNull();
   }
+
+  const keyEpoch = await current.keyEpoch(bob, shared);
+  await current.removeFromGroup(bob, members, alice);
+  const afterwards = await current.createDocument(bob, shared, "she is gone");
+  // The folder has a new key, so she is kept out by more than the server's refusal.
+  expect(await current.keyEpoch(bob, shared)).toBeGreaterThan(keyEpoch);
+  const now = await device.sdk.organizations.loadDirectoryAndGroups();
+  const active = now?.directory.users.filter(
+    ({ status }) => status === "active",
+  );
+  expect(active?.map(({ userId }) => userId)).toEqual([bob.userId]);
+
+  const ref = current.documentRef(afterwards);
+  expect(await readText(device, ref)).toBe("she is gone");
+  for (const reader of [founding, fresh]) {
+    expect(await readText(reader, ref)).toBeNull();
+  }
   expectNoSecurityIncidents(current);
-}, 180_000);
+}, 240_000);

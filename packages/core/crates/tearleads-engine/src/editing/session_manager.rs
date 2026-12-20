@@ -1,14 +1,12 @@
 //! Registry and lifecycle coordinator for open interactive CRDT document
 //! sessions keyed by `local_id` ([`DocumentSessionManager`]).
 
-use std::collections::BTreeSet;
-
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_pending_attachments,
 };
 use tearleads_client::repos::document_runtime::record_attachment_slots;
-use tearleads_client::repos::documents::{get_document, get_document_projection};
+use tearleads_client::repos::documents::get_document;
 use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::list_document_attachments;
@@ -138,67 +136,6 @@ impl DocumentSessionManager {
         });
         for local_id in to_close {
             self.sessions.remove(&local_id);
-        }
-        failures
-    }
-
-    /// Reconciles open sessions after `deleted_container_ids` were removed:
-    /// sessions in unrelated containers stay open untouched; sessions whose
-    /// `container_id` was deleted refresh from storage, reload their updated
-    /// placement, flush any staged edits, and close ONLY when those steps
-    /// succeed (leaving a session open on flush failure or read-only/relinked
-    /// refusal so staged edits are never silently dropped).
-    pub fn reconcile_deleted_containers<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        rng: &mut R,
-        deleted_container_ids: &BTreeSet<String>,
-        now_iso: &str,
-    ) -> Vec<(String, EditingError)> {
-        let affected: Vec<String> = self
-            .sessions
-            .iter()
-            .filter(|(_, s)| {
-                s.container_id()
-                    .is_some_and(|cid| deleted_container_ids.contains(cid))
-            })
-            .map(|(lid, _)| lid.clone())
-            .collect();
-        let mut failures = Vec::new();
-        for local_id in affected {
-            let mut should_close = true;
-            if let Some(session) = self.sessions.get_mut(&local_id) {
-                match session.refresh_from_storage(storage) {
-                    Ok(false) => {}
-                    Err(err) => {
-                        failures.push((local_id.clone(), err));
-                        should_close = false;
-                    }
-                    Ok(true) => match get_document_projection(storage, &local_id) {
-                        Err(err) => {
-                            failures.push((local_id.clone(), EditingError::Repo(err)));
-                            should_close = false;
-                        }
-                        Ok(proj) => {
-                            session.container_id = proj.and_then(|p| p.container_id);
-                            if session.unsaved_local_edits() {
-                                let flush_res = session.check_writable().and_then(|()| {
-                                    session
-                                        .persist_dirty_delta(storage, rng, false, now_iso)
-                                        .map(|_| ())
-                                });
-                                if let Err(err) = flush_res {
-                                    failures.push((local_id.clone(), err));
-                                    should_close = false;
-                                }
-                            }
-                        }
-                    },
-                }
-            }
-            if should_close {
-                self.sessions.remove(&local_id);
-            }
         }
         failures
     }

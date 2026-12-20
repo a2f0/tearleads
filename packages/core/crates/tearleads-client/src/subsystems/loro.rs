@@ -301,7 +301,9 @@ pub fn transition_loro_isolation(
         if document_id != event_document_id || pull_completed {
             return LoroIsolation::Free;
         }
-        let passed: BTreeSet<&str> = event_update_ids.iter().map(String::as_str).collect();
+        let passed: BTreeSet<&str> = tearleads_core::canonical::collect_btree_set(
+            event_update_ids.iter().map(String::as_str),
+        );
         let remaining: Vec<String> = suspects
             .into_iter()
             .filter(|id| !passed.contains(id.as_str()))

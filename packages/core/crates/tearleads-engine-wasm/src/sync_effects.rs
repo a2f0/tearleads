@@ -11,6 +11,7 @@ use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
 use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
 #[cfg(test)]
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_engine::sync::container_restorations::ContainerRestorationStep;
 use tearleads_engine::sync::containers::DocumentLaneBatchEntry;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
@@ -106,6 +107,16 @@ pub(crate) struct AttachmentSyncOpState {
     pub(crate) cancelled: bool,
 }
 
+/// In-flight state for a step-driven read of removed folders that were listed again.
+#[derive(Debug)]
+pub(crate) struct ContainerRestorationOpState {
+    pub(crate) request_id: u64,
+    pub(crate) admitted_key: String,
+    pub(crate) admitted_token: u64,
+    pub(crate) machine: ContainerRestorationStep,
+    pub(crate) cancelled: bool,
+}
+
 /// In-flight state for a tape-driven local-intent replay pass.
 #[derive(Debug)]
 pub(crate) struct IntentReplayOpState {
@@ -136,6 +147,7 @@ pub(crate) enum PendingHttpOp {
     IntentReplay(Box<IntentReplayOpState>),
     DocumentSync(Box<DocumentSyncOpState>),
     AttachmentSync(Box<AttachmentSyncOpState>),
+    ContainerRestorations(Box<ContainerRestorationOpState>),
     DocumentPullPage(Box<DocumentPullOpState>),
     PurgeProofFetch(Box<PurgeProofOpState>),
     ContainerProjectionsQuery(Box<ContainerProjectionsOpState>),
@@ -161,6 +173,7 @@ impl PendingHttpOp {
             Self::IntentReplay(i) => i.request_id,
             Self::DocumentSync(d) => d.request_id,
             Self::AttachmentSync(a) => a.request_id,
+            Self::ContainerRestorations(r) => r.request_id,
             Self::DocumentPullPage(p) => p.request_id,
             Self::PurgeProofFetch(p) => p.request_id,
             Self::ContainerProjectionsQuery(q) => q.request_id,
@@ -390,7 +403,7 @@ pub(crate) fn decode_http_response(
 }
 
 /// Lane-typed target returned when credential replacement cancels an in-flight
-/// document, container-metadata, or attachment sync pass.
+/// document, container-metadata, attachment, or folder restoration pass.
 pub(crate) enum CancelledLiveSync {
     Document {
         local_id: String,
@@ -404,6 +417,7 @@ pub(crate) enum CancelledLiveSync {
         local_id: String,
         document_id: String,
     },
+    ContainerRestorations,
 }
 
 impl PendingHttpOp {
@@ -431,6 +445,10 @@ impl PendingHttpOp {
                     local_id: att_op.local_id.clone(),
                     document_id: att_op.document_id.clone(),
                 })
+            }
+            Self::ContainerRestorations(op) if !op.cancelled => {
+                op.cancelled = true;
+                Some(CancelledLiveSync::ContainerRestorations)
             }
             _ => None,
         }

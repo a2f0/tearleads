@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./appTest";
@@ -187,6 +187,21 @@ function testPageCoreDownload(site: () => ProductionSite): void {
   });
 }
 
+function testSilentServer(site: () => ProductionSite): void {
+  test("the app starts while the server never answers", async ({ page }) => {
+    await page.goto(site().origin);
+    await expect(menuButton(page)).toBeVisible();
+    await waitForServiceWorker(page);
+    site().setSilent(true);
+    try {
+      await page.reload();
+      await expect(menuButton(page)).toBeVisible();
+    } finally {
+      site().setSilent(false);
+    }
+  });
+}
+
 for (const variant of ["app", "demo"]) {
   test.describe(`production ${variant}`, () => {
     let site: ProductionSite;
@@ -197,6 +212,19 @@ for (const variant of ["app", "demo"]) {
     });
 
     test.afterAll(() => site?.close());
+
+    test("ships the engine file of its variant", async () => {
+      const name = "tearleads_engine_wasm.wasm";
+      const engines = join(site.distDir, "engine");
+      const [release = "", ...others] = await readdir(engines);
+      expect(others).toEqual([]);
+      const shipped = await readFile(join(engines, release, name));
+      const directory = variant === "demo" ? "engine-dev" : "engine";
+      const built = await readFile(
+        new URL(`../../core/pkg/${directory}/${name}`, import.meta.url),
+      );
+      expect(shipped.equals(built)).toBe(true);
+    });
 
     test("starts and reloads offline", async ({ context, page }) => {
       test.setTimeout(90_000);
@@ -258,6 +286,7 @@ for (const variant of ["app", "demo"]) {
     if (variant === "app") {
       testPageCoreDownload(() => site);
       testReleaseUpdate(() => site);
+      testSilentServer(() => site);
     }
   });
 }

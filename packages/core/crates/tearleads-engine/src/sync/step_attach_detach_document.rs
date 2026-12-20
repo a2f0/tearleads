@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
+
 use crate::crdt::document_shape::list_recorded_attachment_slot_ids;
 use crate::crdt::encode_version_vector;
 
@@ -34,15 +36,28 @@ pub(super) fn read_document<P: StepPorts>(
     let cursor =
         read_sendable_processed_cursor(deps.storage, app_kind, local_id, document_id, &vv)?;
     Ok(DocumentRead {
-        live_slot_ids: list_recorded_attachment_slot_ids(&recon.doc)
-            .into_iter()
-            .collect(),
+        live_slot_ids: tearleads_core::canonical::collect_btree_set(
+            list_recorded_attachment_slot_ids(&recon.doc),
+        ),
         vv,
         cursor,
     })
 }
 
 impl DetachRemovedSlotsStep {
+    /// Asked after the uploads, since the files are read again after them.
+    pub(super) fn removals_wait_for_move<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<bool, SyncError> {
+        self.outgoing = OutgoingWrites::Send.after_document_moves(
+            deps.storage,
+            &self.local_id,
+            &self.document_id,
+        )?;
+        Ok(self.outgoing != OutgoingWrites::Send)
+    }
+
     /// Reads the document again just before a detach goes out. Returns `false`,
     /// and drops the removal, when the slot was restored in the meantime.
     pub(super) fn still_removed<P: StepPorts>(

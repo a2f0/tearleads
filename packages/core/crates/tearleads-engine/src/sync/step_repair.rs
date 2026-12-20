@@ -18,7 +18,9 @@ use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::container_projection_is_current;
-use super::step_recipient_refresh::{OutdatedRecipients, RecipientReads, RecipientRefreshStep};
+use super::step_recipient_refresh::{
+    DeferredSignerRefreshStep, OutdatedRecipients, RecipientReads, RecipientRefreshStep,
+};
 use super::step_repair_carried::build_primary_rekey_request;
 use super::verified_read::RollbackCheck;
 
@@ -29,6 +31,17 @@ pub(super) struct TargetRepairState {
     pub(super) iterations: usize,
 }
 
+impl TargetRepairState {
+    const fn new(container_id: String, projection: Value) -> Self {
+        Self {
+            container_id,
+            projection,
+            repaired_set: BTreeSet::new(),
+            iterations: 0,
+        }
+    }
+}
+
 pub(super) struct RekeyContext {
     pub(super) target: Box<TargetRepairState>,
     pub(super) stale_level_id: String,
@@ -36,6 +49,15 @@ pub(super) struct RekeyContext {
     pub(super) stale_proj: Value,
     pub(super) endpoint: String,
     pub(super) primary_plan: Box<ContainerRotationPlan>,
+}
+
+/// What is read for the folders that a rekey carries, in this order.
+pub(super) enum CarriedReads {
+    /// Whoever signed them, and the groups that they are shared with.
+    Signers(DeferredSignerRefreshStep),
+    /// The people that they are shared with. The folders are verified by then, so they
+    /// say which devices are whose.
+    People(RecipientRefreshStep),
 }
 
 pub(super) enum RepairPhase {
@@ -65,7 +87,7 @@ pub(super) enum RepairPhase {
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
         served_by_id: BTreeMap<String, Value>,
-        refresh: RecipientRefreshStep,
+        reads: CarriedReads,
     },
     /// The server refused the rekey because it cites an older group policy.
     RefreshCitedPolicies {
@@ -85,9 +107,12 @@ pub(super) enum RepairPhase {
 
 /// Resumable step sub-machine repairing stale container KEK paths named by a
 /// document projection and returning the refreshed verified document projection.
+/// [`Self::of_folder`] does so for one folder, and returns that one.
 pub(super) struct RepairDocumentAncestorsStep {
-    document_id: String,
-    initial_projection: Option<Value>,
+    /// `None` for a folder.
+    document_id: Option<String>,
+    /// What it ends with, unless the document has to be read again.
+    result: Option<Value>,
     was_stale: bool,
     targets: VecDeque<String>,
     visited_targets: BTreeSet<String>,
@@ -112,20 +137,36 @@ impl fmt::Debug for RepairDocumentAncestorsStep {
 impl RepairDocumentAncestorsStep {
     #[must_use]
     pub(super) fn new(document_id: String, doc_projection: Value) -> Self {
-        let was_stale = first_stale_document_container(&doc_projection).is_some();
-        let targets = collect_document_folders_to_renew(&doc_projection, None)
-            .into_iter()
-            .collect();
         Self {
-            document_id,
-            initial_projection: Some(doc_projection),
-            was_stale,
-            targets,
+            document_id: Some(document_id),
+            was_stale: first_stale_document_container(&doc_projection).is_some(),
+            targets: collect_document_folders_to_renew(&doc_projection, None)
+                .into_iter()
+                .collect(),
+            result: Some(doc_projection),
+            ..Self::at(RepairPhase::NextTarget)
+        }
+    }
+
+    /// Starts with the verified `projection` of `container_id`.
+    #[must_use]
+    pub(super) fn of_folder(container_id: String, projection: Value) -> Self {
+        Self::at(RepairPhase::InspectTarget(Box::new(
+            TargetRepairState::new(container_id, projection),
+        )))
+    }
+
+    fn at(phase: RepairPhase) -> Self {
+        Self {
+            document_id: None,
+            result: None,
+            was_stale: false,
+            targets: VecDeque::new(),
             visited_targets: BTreeSet::new(),
             repaired_containers: Vec::new(),
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
-            phase: RepairPhase::NextTarget,
+            phase,
         }
     }
 
@@ -244,17 +285,17 @@ impl RepairDocumentAncestorsStep {
 
     fn enter_next_target(&mut self) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         let Some(cid) = self.targets.pop_front() else {
-            if self.repaired_containers.is_empty() && !self.was_stale {
-                let proj = self
-                    .initial_projection
-                    .take()
-                    .ok_or_else(|| SyncError::protocol("missing initial doc projection"))?;
-                return Ok(Some(SyncStepProgress::Done(proj)));
+            let is_changed = self.was_stale || !self.repaired_containers.is_empty();
+            if let Some(document_id) = self.document_id.as_ref().filter(|_| is_changed) {
+                self.phase = RepairPhase::RefreshDocumentProjection(Box::new(
+                    FetchVerifiedProjectionStep::document(document_id.clone()),
+                ));
+                return Ok(None);
             }
-            self.phase = RepairPhase::RefreshDocumentProjection(Box::new(
-                FetchVerifiedProjectionStep::document(self.document_id.clone()),
-            ));
-            return Ok(None);
+            let result = self.result.take();
+            return result
+                .map(|result| Some(SyncStepProgress::Done(result)))
+                .ok_or_else(|| SyncError::protocol("repair ended without a projection"));
         };
         if self.visited_targets.insert(cid.clone()) {
             self.phase = RepairPhase::FetchTargetContainer {
@@ -280,12 +321,10 @@ impl RepairDocumentAncestorsStep {
             }
             Ok(SyncStepProgress::Done(proj)) => {
                 if first_stale_kek_level_id(&proj).is_some() {
-                    self.phase = RepairPhase::InspectTarget(Box::new(TargetRepairState {
+                    self.phase = RepairPhase::InspectTarget(Box::new(TargetRepairState::new(
                         container_id,
-                        projection: proj,
-                        repaired_set: BTreeSet::new(),
-                        iterations: 0,
-                    }));
+                        proj,
+                    )));
                 }
                 Ok(None)
             }
@@ -334,6 +373,9 @@ impl RepairDocumentAncestorsStep {
         mut target: Box<TargetRepairState>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let Some(stale_level_id) = first_stale_kek_level_id(&target.projection) else {
+            if self.document_id.is_none() {
+                self.result = Some(target.projection);
+            }
             return Ok(None);
         };
         self.rollback.settle();

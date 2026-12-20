@@ -2,10 +2,11 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Workers, EnforceBound, EnforceBarrier, EnforceExclusivity,
-          PreserveTrailing, IsolateBackoff, ExpireBackoff
+          PreserveTrailing, IsolateBackoff, ExpireBackoff, ReleaseBarrier
 ASSUME Workers \in Nat \ {0}
 ASSUME {EnforceBound, EnforceBarrier, EnforceExclusivity,
-        PreserveTrailing, IsolateBackoff, ExpireBackoff} \subseteq BOOLEAN
+        PreserveTrailing, IsolateBackoff, ExpireBackoff,
+        ReleaseBarrier} \subseteq BOOLEAN
 
 Documents == {"a", "b", "c"}
 Lanes == Documents \cup {"structure"}
@@ -26,10 +27,13 @@ Init ==
   /\ overlap = FALSE
   /\ badStart = FALSE
 
+(* A structural lane that waits after a failure cannot start, so it must not
+   hold documents back either. *)
 BarrierAllows(lane) ==
   IF lane = "structure" THEN running = {}
   ELSE "structure" \notin running
-       /\ ~("structure" \in requested /\ "structure" \notin occupied)
+       /\ ~("structure" \in requested /\ "structure" \notin occupied
+            /\ (~ReleaseBarrier \/ "structure" \notin cooldown))
 
 CanStart(lane) ==
   /\ lane \in requested \ cooldown
@@ -71,13 +75,13 @@ Watchdog(lane) ==
   /\ UNCHANGED <<requested, occupied, cooldown, completed, rearmed,
                   failed, overlap, badStart>>
 
-Fail ==
-  /\ "a" \in running
+Fail(lane) ==
+  /\ lane \in running
   /\ ~failed
-  /\ running' = running \ {"a"}
-  /\ occupied' = occupied \ {"a"}
-  /\ requested' = requested \cup {"a"}
-  /\ cooldown' = {"a"}
+  /\ running' = running \ {lane}
+  /\ occupied' = occupied \ {lane}
+  /\ requested' = requested \cup {lane}
+  /\ cooldown' = {lane}
   /\ failed' = TRUE
   /\ UNCHANGED <<completed, rearmed, timedOut, overlap, badStart>>
 
@@ -90,7 +94,8 @@ BackoffExpires ==
 
 Next == (\E lane \in Lanes : Start(lane) \/ RequestOnce(lane)
                            \/ Finish(lane) \/ Watchdog(lane))
-        \/ Fail \/ BackoffExpires \/ UNCHANGED vars
+        \/ Fail("a") \/ Fail("structure")
+        \/ BackoffExpires \/ UNCHANGED vars
 Spec == Init /\ [][Next]_vars /\ WF_vars(BackoffExpires)
         /\ (\A lane \in Lanes : WF_vars(Start(lane)) /\ WF_vars(Finish(lane)))
 
@@ -103,9 +108,10 @@ BoundedWorkers == Cardinality(running) <= Workers
 ExclusiveLane == ~overlap
 StructuralBarrier == ~badStart
 BackoffIsLocal ==
-  \A lane \in Documents :
-    (lane \in requested \ (occupied \cup cooldown)
-      /\ Cardinality(running) < Workers /\ BarrierAllows(lane)) => CanStart(lane)
+  LET waiting == requested \ (occupied \cup cooldown)
+  IN \A lane \in Documents :
+       (lane \in waiting /\ Cardinality(running) < Workers
+         /\ "structure" \notin running \cup waiting) => CanStart(lane)
 TrailingRequestSurvives ==
   [][\A lane \in Lanes :
        (lane \in occupied /\ lane \notin occupied' /\ lane \in requested)

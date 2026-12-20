@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::containers::list_all_containers;
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::container_roles::list_claimed_child_roles;
+use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_client::repos::intent_ops::{
     RecordIntentErrorCas, record_local_intent_error_cas, record_local_intent_hold_cas,
 };
@@ -14,12 +16,44 @@ use tearleads_client::repos::intents::{
 };
 
 use crate::sync_intent_select::MAX_INTENT_SCAN;
+use crate::sync_root_refresh_runtime::is_group_names_folder;
+
+/// Roots that are listed as the folder of an organization's group names, and whose
+/// signed head was not read yet. None of them is the account's own root.
+pub(crate) fn listed_group_names_roots<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<BTreeSet<String>, RepoError> {
+    let claims = list_claimed_child_roles(storage, None)?;
+    let folders = claims.into_iter().filter(is_group_names_folder);
+    Ok(tearleads_core::canonical::collect_btree_set(
+        folders.map(|claim| claim.container_id),
+    ))
+}
+
+/// Whether a listed folder under `parent_id` claims the role of `folder`, which
+/// this device has not uploaded yet, and no signed head settled that claim.
+/// The sync of the listed folder's name asks for a replay once it did.
+pub(crate) fn waits_for_listed_role<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    folder: &ContainerRecord,
+    parent_id: &str,
+) -> Result<bool, RepoError> {
+    let Some(slot) = folder.system_slot.as_deref() else {
+        return Ok(false);
+    };
+    Ok(folder.server_created_at.is_none()
+        && list_claimed_child_roles(storage, Some(parent_id))?
+            .iter()
+            .any(|claim| claim.system_slot == slot))
+}
 
 /// Reconciles `container.create` intents held with `slot_taken` under `parent_id`
 /// after `parent_id`'s remote child listing finishes:
 /// - If a synced sibling now owns the same `system_slot`, transitions the local
 ///   duplicate intent to `Blocked` (`system_slot_taken`) so it is visible and
 ///   discardable instead of silently stuck `Pending`.
+/// - If a listed sibling claims the slot and its signed head was not read yet,
+///   leaves the hold in place: the sync of that folder's name comes back here.
 /// - Otherwise clears the `slot_taken` hold so replay can retry cleanly,
 ///   returning `true` when at least one intent became retry-eligible.
 pub(crate) fn reconcile_slot_taken_intents_for_parent<S: StoragePort + ?Sized>(
@@ -51,12 +85,18 @@ pub(crate) fn reconcile_slot_taken_intents_for_parent<S: StoragePort + ?Sized>(
     let Ok(all) = list_all_containers(storage) else {
         return false;
     };
+    let Ok(claims) = list_claimed_child_roles(storage, Some(parent_id)) else {
+        return false;
+    };
     let mut should_replay = false;
     for intent in held_for_parent {
         let slot = all
             .iter()
             .find(|c| c.id == intent.subject_id)
             .and_then(|c| c.system_slot.as_deref());
+        if slot.is_some_and(|want| claims.iter().any(|claim| claim.system_slot == want)) {
+            continue;
+        }
         let remote_owns_slot = slot.is_some_and(|want| {
             all.iter().any(|c| {
                 c.id != intent.subject_id

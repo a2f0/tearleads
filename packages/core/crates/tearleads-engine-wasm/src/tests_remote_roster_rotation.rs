@@ -9,10 +9,18 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
-use tearleads_engine::sync::hex_lower;
+use tearleads_engine::admin::personal_org_rotation::PersonalOrgRotationEffects;
+use tearleads_engine::admin::shared_org_rotation::{KeyLookState, SharedOrgRotationOutcome};
+use tearleads_engine::admin::shared_org_rotation_refusals::KeyRefusal;
+use tearleads_engine::sync::{SyncError, hex_lower};
 
+use crate::commands_remote_org_admission::encode_shared_rotation;
 use crate::host_bridge::HostStoragePort;
+use crate::tests_live_sync::{USER_ID, setup_authed_engine};
 use crate::tests_remote_auth_ops::{call_ok, call_raw, deliver_json, first_http, setup_sync};
+use crate::tests_remote_pairing_fixtures::{
+    MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow, enroll_root,
+};
 
 const ORIGIN: &str = "https://api.example";
 const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -152,4 +160,129 @@ fn flush_personal_org_rotation_validates_params_and_noop_at_epoch_one() {
     assert_eq!(noop["lastWorkflowResult"]["data"]["status"], "none");
     assert_eq!(noop["lastWorkflowResult"]["data"]["rotatedAdmins"], false);
     assert_eq!(noop["lastWorkflowResult"]["data"]["rotatedMembers"], false);
+}
+
+/// Nobody waits for the answer of a rotation. So whoever shows the incidents has
+/// to hear of the one that it recorded.
+#[test]
+fn a_rotation_that_is_refused_announces_its_incident() {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let (host, mut state) = enroll_root(&mut server, &keys);
+    // The server shows another history of this user's devices from now on.
+    let mut fork = MockAuthServer::new(TEST_USER_ID);
+    fork.installs = 1;
+    let _ = enroll_root(&mut fork, &keys);
+    server.links = fork.links;
+    server.head = fork.head;
+    let started = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "flushPersonalOrgRotation",
+            "organizationId": ORG_ID,
+            "userId": TEST_USER_ID,
+            "rootSigningPublicKeyBase64": keys.verify,
+            "rootRecoveryPublicKeyBase64": keys.encap,
+            "currentKeyEpoch": 2,
+        }),
+    );
+    let done = drive_workflow(&host, &mut state, &mut server, started);
+    assert_eq!(done["lastWorkflowResult"]["ok"], false, "{done}");
+    let incidents = list_security_incidents(&mut HostStoragePort::new(&host), 20).unwrap();
+    assert_eq!(incidents.len(), 1, "{done}");
+    assert_eq!(incidents[0].operation, "principal.group.rotate");
+    let effects = done["effects"].as_array().unwrap();
+    let is_announced = |effect: &serde_json::Value| {
+        effect["type"] == "invalidateSlices" && effect.to_string().contains("\"system-monitor\"")
+    };
+    assert!(effects.iter().any(is_announced), "{done}");
+}
+
+/// An install that never read the organization's directory cannot know that its
+/// user is an administrator. Asking must cost no request then, and must not need
+/// the keys of a device that is not enrolled.
+#[test]
+fn a_shared_rotation_that_is_not_due_sends_nothing() {
+    let (host, mut state, _) = setup_authed_engine(true);
+    let (sign_pub, _) = ml_dsa87_keygen(&[21_u8; 32]).unwrap();
+    let (rec_pub, _) = ml_kem1024_keygen(&[22_u8; 64]).unwrap();
+    let asked = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "flushPersonalOrgRotation",
+            "organizationId": ORG_ID,
+            "userId": USER_ID,
+            "rootSigningPublicKeyBase64": encode_canonical_base64(&sign_pub),
+            "rootRecoveryPublicKeyBase64": encode_canonical_base64(&rec_pub),
+            "actor": { "kind": "enrolledDevice" },
+            "includeAllMembers": true,
+        }),
+    );
+    let result = &asked["lastWorkflowResult"];
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["data"]["status"], "idle");
+    assert_eq!(asked["pendingHttpRequestId"], json!(null));
+}
+
+#[test]
+fn the_answer_to_a_shared_rotation_says_whether_to_run_it_again() {
+    const ROTATED: &[&str] = &["org-manager", "explorer", "system-monitor"];
+    const REFUSED: &[&str] = &["system-monitor"];
+    let answer = |rotated: &[&str], state: KeyLookState, refused_now: bool| {
+        encode_shared_rotation(&SharedOrgRotationOutcome {
+            rotated_group_ids: rotated.iter().map(|id| (*id).to_owned()).collect(),
+            state,
+            refused_now,
+            effects: PersonalOrgRotationEffects::default(),
+        })
+    };
+    let refused = || {
+        KeyLookState::Refused(vec![KeyRefusal {
+            group_id: "team".to_owned(),
+            user_id: Some(DAVE.to_owned()),
+            error: SyncError::protocol("nobody vouches").into(),
+        }])
+    };
+    let members = &["members"][..];
+    for (rotated, state, refused_now, status, announced) in [
+        (&[][..], KeyLookState::Finished, false, "none", &[][..]),
+        (members, KeyLookState::Finished, false, "rotated", ROTATED),
+        (
+            &[][..],
+            KeyLookState::Unfinished,
+            false,
+            "continue",
+            &[][..],
+        ),
+        (&[][..], KeyLookState::Unfinished, true, "continue", REFUSED),
+        (
+            members,
+            KeyLookState::Unfinished,
+            false,
+            "continue",
+            ROTATED,
+        ),
+        (&[][..], refused(), true, "refused", REFUSED),
+        (members, refused(), true, "refused", ROTATED),
+    ] {
+        let (data, slices) = answer(rotated, state, refused_now);
+        assert_eq!(data["status"], status);
+        assert_eq!(data["rotatedGroupIds"], json!(rotated));
+        // Whoever shows a group or an incident hears of it, also between two runs.
+        assert_eq!(slices, announced, "{status}");
+    }
+    let (data, _) = answer(&[], refused(), true);
+    let refusal = &data["refusals"][0];
+    assert_eq!(refusal["groupId"], "team");
+    assert_eq!(refusal["userId"], DAVE);
+    assert!(
+        refusal["reason"]
+            .as_str()
+            .unwrap()
+            .contains("nobody vouches")
+    );
 }

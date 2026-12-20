@@ -44,7 +44,8 @@ fn refused_device() -> (
 ) {
     let (host, mut state, actor) = setup_authed_engine(true);
     let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
-    let _ = seed_pending_attachment_doc(&host, &mut state, b"Bob's file", "att-refused-1");
+    let _ =
+        seed_pending_attachment_doc(&host, &mut state, LOCAL_ID, b"Bob's file", "att-refused-1");
     set_level(&host, "read");
     let mut state = start_authed_engine(&host, &actor, true);
     let _ = call_ok(

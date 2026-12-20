@@ -20,6 +20,7 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let now_ms = host.now_ms();
+        self.settle_abandoned_roles(host, now_ms);
         if !self.online
             || self.engine.lifecycle() != SyncEngineLifecycle::Active
             || self.engine.session().is_none()

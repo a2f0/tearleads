@@ -21,6 +21,7 @@ use super::step_doc_purge::is_authoritative_doc_not_found;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::RecipientRefreshStep;
+use super::step_repair::RepairDocumentAncestorsStep;
 
 /// Finds out whether the user may still write to a document.
 pub(super) struct WriteAccessCheck {
@@ -88,6 +89,37 @@ impl DocumentSyncStepMachine {
                 Ok(None)
             }
             sent => sent.map(Some),
+        }
+    }
+
+    pub(super) fn step_repair_ancestors<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        after_409_repair: bool,
+        mut sub: Box<RepairDocumentAncestorsStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let repaired = sub.step(deps, incoming, &mut self.warmed_users);
+        let Some(progress) = self.unless_refused(repaired)? else {
+            return Ok(None);
+        };
+        match progress {
+            SyncStepProgress::NeedHttp(req) => {
+                self.phase = DocSyncPhase::RepairAncestors {
+                    after_409_repair,
+                    sub,
+                };
+                Ok(Some(req))
+            }
+            SyncStepProgress::Done(refreshed) => {
+                self.doc_projection = Some(refreshed);
+                self.phase = DocSyncPhase::StartPass(if after_409_repair {
+                    PassEntry::After409Repair
+                } else {
+                    PassEntry::AfterRepair
+                });
+                Ok(None)
+            }
         }
     }
 

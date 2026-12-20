@@ -20,10 +20,10 @@ use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{NativeCallbackHost, save_test_device_enrollment};
-use crate::tests_intent_replay_and_seed::{install_blob_key, minimal_continuity_assets};
 use crate::tests_live_sync::{ORG_ID, USER_ID};
 use crate::tests_live_sync_fixtures::{LiveActor, call_cmd, call_ok};
 use crate::tests_mutations::{ROOT_ID, upsert_root};
+use crate::tests_seed_local::{install_blob_key, minimal_continuity_assets};
 
 const TRUST_DOMAIN: &str = "https://api.example.test";
 

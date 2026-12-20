@@ -85,26 +85,11 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       for (const item of request?.signerPublicKeys ?? []) {
         assertWellFormedString("signer public keys.key fingerprint", item?.keyFingerprint);
       }
-      assertWellFormedString("parent projection json", request?.parentProjectionJson);
       assertWellFormedString("projection json", request?.projectionJson);
-      assertWellFormedString("source projection json", request?.sourceProjectionJson);
-      assertWellFormedString("dest projection json", request?.destProjectionJson);
       assertWellFormedString("container id", request?.containerId);
-      assertWellFormedString("metadata document id", request?.metadataDocumentId);
-      assertWellFormedString("system slot", request?.systemSlot);
-      for (const item of request?.initialGroupGrants ?? []) {
-        assertWellFormedString("initial group grants.principal id", item?.principalId);
-      }
-      for (const item of request?.initialGroupGrants ?? []) {
-        assertWellFormedString("initial group grants.access level", item?.accessLevel);
-      }
       assertWellFormedString("recipient.subject id", request?.recipient?.subjectId);
       assertWellFormedString("recipient.access level", request?.recipient?.accessLevel);
       assertWellFormedString("read model cursor", request?.readModelCursor);
-      assertWellFormedString("destination parent id", request?.destinationParentId);
-      for (const item of request?.keyringEntriesOverride ?? []) {
-        assertWellFormedString("keyring entries override.container key epoch id", item?.containerKeyEpochId);
-      }
       assertWellFormedString("subject type", request?.subjectType);
       assertWellFormedString("subject id", request?.subjectId);
       assertWellFormedString("local id", request?.localId);
@@ -208,19 +193,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       for (const item of request?.policySigners ?? []) {
         assertWellFormedString("policy signers.signing key fingerprint", item?.signingKeyFingerprint);
       }
-      assertWellFormedString("external authority json", request?.externalAuthorityJson);
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.principal type", item?.principalType);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.principal id", item?.principalId);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.state hash", item?.stateHash);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.key fingerprint", item?.keyFingerprint);
-      }
       assertWellFormedString("stage id", request?.stageId);
       assertWellFormedString("expected signing key fingerprint", request?.expectedSigningKeyFingerprint);
       assertWellFormedString("expected encapsulation key fingerprint", request?.expectedEncapsulationKeyFingerprint);
@@ -264,8 +236,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);
       assertWellFormedString("group commit.metadata projection json", request?.groupCommit?.metadataProjectionJson);
-      assertWellFormedString("authority group id", request?.authorityGroupId);
-      assertWellFormedString("authority state hash", request?.authorityStateHash);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     remoteRootAdmin(request) {
@@ -386,26 +356,11 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       for (const item of request?.signerPublicKeys ?? []) {
         assertWellFormedString("signer public keys.key fingerprint", item?.keyFingerprint);
       }
-      assertWellFormedString("parent projection json", request?.parentProjectionJson);
       assertWellFormedString("projection json", request?.projectionJson);
-      assertWellFormedString("source projection json", request?.sourceProjectionJson);
-      assertWellFormedString("dest projection json", request?.destProjectionJson);
       assertWellFormedString("container id", request?.containerId);
-      assertWellFormedString("metadata document id", request?.metadataDocumentId);
-      assertWellFormedString("system slot", request?.systemSlot);
-      for (const item of request?.initialGroupGrants ?? []) {
-        assertWellFormedString("initial group grants.principal id", item?.principalId);
-      }
-      for (const item of request?.initialGroupGrants ?? []) {
-        assertWellFormedString("initial group grants.access level", item?.accessLevel);
-      }
       assertWellFormedString("recipient.subject id", request?.recipient?.subjectId);
       assertWellFormedString("recipient.access level", request?.recipient?.accessLevel);
       assertWellFormedString("read model cursor", request?.readModelCursor);
-      assertWellFormedString("destination parent id", request?.destinationParentId);
-      for (const item of request?.keyringEntriesOverride ?? []) {
-        assertWellFormedString("keyring entries override.container key epoch id", item?.containerKeyEpochId);
-      }
       assertWellFormedString("subject type", request?.subjectType);
       assertWellFormedString("subject id", request?.subjectId);
       assertWellFormedString("local id", request?.localId);
@@ -509,19 +464,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       for (const item of request?.policySigners ?? []) {
         assertWellFormedString("policy signers.signing key fingerprint", item?.signingKeyFingerprint);
       }
-      assertWellFormedString("external authority json", request?.externalAuthorityJson);
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.principal type", item?.principalType);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.principal id", item?.principalId);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.state hash", item?.stateHash);
-      }
-      for (const item of request?.expectedReferences ?? []) {
-        assertWellFormedString("expected references.key fingerprint", item?.keyFingerprint);
-      }
       assertWellFormedString("stage id", request?.stageId);
       assertWellFormedString("expected signing key fingerprint", request?.expectedSigningKeyFingerprint);
       assertWellFormedString("expected encapsulation key fingerprint", request?.expectedEncapsulationKeyFingerprint);
@@ -565,8 +507,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);
       assertWellFormedString("group commit.metadata projection json", request?.groupCommit?.metadataProjectionJson);
-      assertWellFormedString("authority group id", request?.authorityGroupId);
-      assertWellFormedString("authority state hash", request?.authorityStateHash);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     async remoteRootAdmin(request) {

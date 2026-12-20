@@ -7,6 +7,7 @@ use std::fmt;
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use tearleads_client::subsystems::documents::{
     RemovedSlotDetachEvent, RemovedSlotDetachState, RemovedSlotSightingWrite,
     transition_removed_slot_detach,
@@ -70,6 +71,8 @@ pub(super) struct DetachRemovedSlotsStep {
     document_id: String,
     doc_projection: Value,
     access: AttachmentAccessMaterial,
+    /// Whether a move that began during the uploads holds the removals back.
+    pub(super) outgoing: OutgoingWrites,
     phase: DetachPhase,
 }
 
@@ -95,6 +98,7 @@ impl DetachRemovedSlotsStep {
             document_id,
             doc_projection,
             access,
+            outgoing: OutgoingWrites::Send,
             phase: DetachPhase::Init,
         }
     }
@@ -118,15 +122,9 @@ impl DetachRemovedSlotsStep {
                 }
                 DetachPhase::AwaitBindings(mut state) => {
                     let raw = require_incoming_response(incoming.take(), "detach_list_bindings")?;
-                    let resp = match decode_step_json_response(raw) {
-                        Ok(val) => val,
-                        Err(err) => {
-                            deps.exec
-                                .restore_removed_slot_states(&self.document_id, state.slot_states);
-                            return Err(err);
-                        }
-                    };
-                    let bindings = match parse_document_attachments_list(&resp) {
+                    let bindings = match decode_step_json_response(raw)
+                        .and_then(|resp| parse_document_attachments_list(&resp))
+                    {
                         Ok(list) => list,
                         Err(err) => {
                             deps.exec
@@ -335,7 +333,7 @@ impl DetachRemovedSlotsStep {
                 let _ = slot_states.insert(slot_id, RemovedSlotDetachState::Seen);
             }
         }
-        if slot_states.is_empty() {
+        if slot_states.is_empty() || self.removals_wait_for_move(deps)? {
             deps.exec
                 .restore_removed_slot_states(&self.document_id, slot_states);
             return Ok(None);
@@ -375,6 +373,8 @@ impl DetachRemovedSlotsStep {
             if cur_state == RemovedSlotDetachState::None {
                 continue;
             }
+            // Without a binding there is nothing to detach, so a slot that came back
+            // since the document was read needs no second look: it starts anew.
             let Some(binding) = state.active_by_slot.get(&slot_id).cloned() else {
                 let (next, write, _) =
                     transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);

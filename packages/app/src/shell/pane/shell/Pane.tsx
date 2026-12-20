@@ -34,6 +34,7 @@ import { useAppNavigationActions } from "../../../navigation/AppNavigationProvid
 import { useStartScreen } from "../../../navigation/StartScreenProvider";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import { AppSystemTray } from "../../../tray-apps/AppSystemTray";
+import { GroupKeyRefusalPaneBanner } from "../../layout/GroupKeyRefusalPaneBanner";
 import { AppRoutedPane } from "../../layout/routed/AppRoutedPane";
 import { SecurityIncidentPaneBanner } from "../../layout/SecurityIncidentPaneBanner";
 import { TestSystemBanner } from "../../layout/TestSystemBanner";
@@ -95,6 +96,7 @@ function PaneInner({
           />
         ))}
       </div>
+      <GroupKeyRefusalPaneBanner />
       <SecurityIncidentPaneBanner />
       <TestSystemBanner />
       <PaneFooter

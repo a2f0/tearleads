@@ -1,5 +1,5 @@
 //! Field-level and negative decoder assertions for typed
-//! `RemoteContainerMutationRequest` (all 7 operations).
+//! `RemoteContainerMutationRequest` (all 4 operations).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -7,9 +7,9 @@ use std::collections::HashMap;
 
 use tearleads_proto::engine::v1::{
     RemoteContainerMutationOperation, RemoteContainerMutationRequest,
-    RemoteDetachedAttachmentTarget, RemoteInitialGroupGrant, RemoteKekKeyringEntry,
-    RemoteShareRecipient, RemoteShareRecipientKind, SyncAuthorCredentials, SyncCallerUnwrapKeys,
-    SyncGroupPrincipalPolicy, SyncTrustedSignerPublicKey, SyncUserEncryptionTarget,
+    RemoteDetachedAttachmentTarget, RemoteShareRecipient, RemoteShareRecipientKind,
+    SyncAuthorCredentials, SyncCallerUnwrapKeys, SyncGroupPrincipalPolicy,
+    SyncTrustedSignerPublicKey, SyncUserEncryptionTarget,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -75,36 +75,7 @@ fn attach_base_container_creds(r: &mut RemoteContainerMutationRequest) {
 }
 
 #[test]
-fn container_mutation_decoder_preserves_create_share_and_move_fields() {
-    let create = decode_remote_container_mutation_request(&cm_req(
-        RemoteContainerMutationOperation::Create,
-        |r| {
-            attach_base_container_creds(r);
-            r.parent_projection_json = Some(r#"{"id":"root"}"#.to_owned());
-            r.container_id = Some("c-new".to_owned());
-            r.metadata_document_id = Some("doc-meta".to_owned());
-            r.system_slot = Some("contacts".to_owned());
-            r.initial_group_grants = vec![RemoteInitialGroupGrant {
-                principal_id: "grp-1".to_owned(),
-                access_level: "admin".to_owned(),
-            }];
-        },
-    ))
-    .unwrap();
-    let DecodedRemoteContainerMutation::Mutation(spec) = create else {
-        panic!("expected create mutation");
-    };
-    assert_eq!(spec.known_keks.get("ep-1").map(|k| k[0]), Some(0xaa));
-    assert!(matches!(
-        spec.op,
-        ContainerMutationOp::Create {
-            container_id: Some(ref cid),
-            system_slot: Some(ref slot),
-            ref initial_group_grants,
-            ..
-        } if cid == "c-new" && slot == "contacts" && initial_group_grants.len() == 1
-    ));
-
+fn container_mutation_decoder_preserves_share_fields() {
     let share = decode_remote_container_mutation_request(&cm_req(
         RemoteContainerMutationOperation::Share,
         |r| {
@@ -120,83 +91,23 @@ fn container_mutation_decoder_preserves_create_share_and_move_fields() {
         },
     ))
     .unwrap();
+    let DecodedRemoteContainerMutation::Mutation(spec) = share else {
+        panic!("expected share mutation");
+    };
+    assert_eq!(spec.known_keks.get("ep-1").map(|k| k[0]), Some(0xaa));
     assert!(matches!(
-        share,
-        DecodedRemoteContainerMutation::Mutation(ref s)
-            if matches!(
-                s.op,
-                ContainerMutationOp::Share {
-                    recipient: OwnedShareRecipient::Group { ref principal_id, ref access_level },
-                    read_model_cursor: Some(ref c),
-                    ..
-                } if principal_id == "grp-1" && access_level == "read" && c == "cur-9"
-            )
-    ));
-
-    let mv = decode_remote_container_mutation_request(&cm_req(
-        RemoteContainerMutationOperation::Move,
-        |r| {
-            attach_base_container_creds(r);
-            r.container_id = Some("c-1".to_owned());
-            r.destination_parent_id = Some("c-dest".to_owned());
-            r.adopt_applied_move = true;
-        },
-    ))
-    .unwrap();
-    assert!(matches!(
-        mv,
-        DecodedRemoteContainerMutation::Mutation(ref s)
-            if matches!(s.op, ContainerMutationOp::Move { adopt_applied_move: true, .. })
+        spec.op,
+        ContainerMutationOp::Share {
+            ref container_id,
+            recipient: OwnedShareRecipient::Group { ref principal_id, ref access_level },
+            read_model_cursor: Some(ref c),
+            ..
+        } if container_id == "c-1" && principal_id == "grp-1" && access_level == "read" && c == "cur-9"
     ));
 }
 
 #[test]
-fn container_mutation_decoder_preserves_rekey_revoke_verify_and_recover_fields() {
-    let rekey_empty_override = decode_remote_container_mutation_request(&cm_req(
-        RemoteContainerMutationOperation::Rekey,
-        |r| {
-            attach_base_container_creds(r);
-            r.projection_json = Some("{}".to_owned());
-            r.has_keyring_entries_override = true;
-        },
-    ))
-    .unwrap();
-    assert!(matches!(
-        rekey_empty_override,
-        DecodedRemoteContainerMutation::Mutation(ref s)
-            if matches!(
-                s.op,
-                ContainerMutationOp::Rekey {
-                    keyring_entries_override: Some(ref list),
-                    ..
-                } if list.is_empty()
-            )
-    ));
-
-    let rekey_with_entry = decode_remote_container_mutation_request(&cm_req(
-        RemoteContainerMutationOperation::Rekey,
-        |r| {
-            attach_base_container_creds(r);
-            r.projection_json = Some("{}".to_owned());
-            r.keyring_entries_override = vec![RemoteKekKeyringEntry {
-                container_key_epoch_id: "ep-old".to_owned(),
-                key_material: vec![0xbb; 32],
-            }];
-        },
-    ))
-    .unwrap();
-    assert!(matches!(
-        rekey_with_entry,
-        DecodedRemoteContainerMutation::Mutation(ref s)
-            if matches!(
-                s.op,
-                ContainerMutationOp::Rekey {
-                    keyring_entries_override: Some(ref list),
-                    ..
-                } if list.len() == 1 && list[0].key_material[0] == 0xbb
-            )
-    ));
-
+fn container_mutation_decoder_preserves_revoke_verify_and_recover_fields() {
     let revoke = decode_remote_container_mutation_request(&cm_req(
         RemoteContainerMutationOperation::Revoke,
         |r| {
@@ -262,7 +173,7 @@ fn container_mutation_decoder_rejects_invalid_inputs() {
     for bad_cm in [
         RemoteContainerMutationRequest::default(),
         cm_req(
-            RemoteContainerMutationOperation::Move,
+            RemoteContainerMutationOperation::Revoke,
             attach_base_container_creds,
         ),
         cm_req(RemoteContainerMutationOperation::Share, |r| {
@@ -275,13 +186,12 @@ fn container_mutation_decoder_rejects_invalid_inputs() {
                 access_level: "read".to_owned(),
             });
         }),
-        cm_req(RemoteContainerMutationOperation::Rekey, |r| {
+        cm_req(RemoteContainerMutationOperation::Revoke, |r| {
             attach_base_container_creds(r);
             r.projection_json = Some("{}".to_owned());
-            r.keyring_entries_override = vec![RemoteKekKeyringEntry {
-                container_key_epoch_id: "ep-1".to_owned(),
-                key_material: vec![1, 2, 3],
-            }];
+            r.subject_type = Some("user".to_owned());
+            r.subject_id = Some("u-2".to_owned());
+            r.known_keks = HashMap::from([("ep-1".to_owned(), vec![1, 2, 3])]);
         }),
         cm_req(
             RemoteContainerMutationOperation::RecoverDetachedAttachments,

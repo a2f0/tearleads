@@ -12,6 +12,7 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::history::{DocumentHistoryUpdate, has_queued_history_updates};
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
@@ -21,6 +22,8 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::DocumentPullFrontier;
 use super::executor_doc_adopt_move::is_superseded_doc_row;
+use super::executor_workflows::DocumentSyncPassOutcome;
+use super::false_deletions::DoubtfulDeletionState;
 use super::peer_rebase::PeerRefusalKind;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_purge::{RecoverDocumentPurgeStep, is_authoritative_doc_not_found};
@@ -122,8 +125,9 @@ pub struct DocumentSyncStepMachine {
     extra_prefetch_doc_ids: Vec<String>,
     extra_prefetch_meta_containers: Vec<(String, String)>,
     pub(super) extra_pull_targets: Vec<(String, String, String)>,
-    pub(super) pull_only: bool,
-    terminally_purged: bool,
+    pub(super) outgoing: OutgoingWrites,
+    pub(super) doubtful_deletions: DoubtfulDeletionState,
+    pub(super) pass_outcome: DocumentSyncPassOutcome,
     pub(super) pass_count: u32,
     pub(super) pulled_multiple_pages: bool,
     pub(super) budget: PushLoopBudget,
@@ -158,8 +162,9 @@ impl DocumentSyncStepMachine {
             extra_prefetch_doc_ids: Vec::new(),
             extra_prefetch_meta_containers: Vec::new(),
             extra_pull_targets: Vec::new(),
-            pull_only: false,
-            terminally_purged: false,
+            outgoing: OutgoingWrites::Send,
+            doubtful_deletions: DoubtfulDeletionState::default(),
+            pass_outcome: DocumentSyncPassOutcome::Synced,
             pass_count: 0,
             pulled_multiple_pages: false,
             budget: PushLoopBudget::default(),
@@ -171,6 +176,12 @@ impl DocumentSyncStepMachine {
     #[must_use]
     pub const fn pulled_multiple_pages(&self) -> bool {
         self.pulled_multiple_pages
+    }
+
+    /// Whether this pass left edits unsent because of a waiting move.
+    #[must_use]
+    pub fn is_held_by_move(&self) -> bool {
+        self.outgoing == OutgoingWrites::HeldByMove
     }
 
     /// Returns the document's `app_kind` (`"documents"` or `"container-metadata"`).
@@ -209,15 +220,14 @@ impl DocumentSyncStepMachine {
     /// never mutate remote state or abort on unpushable local edits.
     #[must_use]
     pub const fn with_pull_only(mut self, pull_only: bool) -> Self {
-        self.pull_only = pull_only;
+        self.outgoing = OutgoingWrites::read_only(pull_only);
         self
     }
 
-    /// Returns `true` when this pass recovered and committed a verified
-    /// terminal document purge instead of syncing live content.
+    /// Returns the closed outcome of this completed sync pass.
     #[must_use]
-    pub const fn was_terminally_purged(&self) -> bool {
-        self.terminally_purged
+    pub const fn pass_outcome(&self) -> DocumentSyncPassOutcome {
+        self.pass_outcome
     }
 
     /// Advances the machine until the next HTTP boundary or completion.
@@ -240,16 +250,6 @@ impl DocumentSyncStepMachine {
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
                         Ok(SyncStepProgress::Done(proj)) => {
-                            if !super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
-                                deps.storage,
-                                &self.app_kind,
-                                &self.local_id,
-                                &self.document_id,
-                                &proj,
-                                deps.env.now_iso,
-                            )? {
-                                return Ok(SyncStepProgress::Done(()));
-                            }
                             self.doc_projection = Some(proj);
                             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         }
@@ -315,17 +315,8 @@ impl DocumentSyncStepMachine {
                         return Ok(progress);
                     }
                 }
-                DocSyncPhase::RecoverPurge(mut sub) => {
-                    match sub.step(deps, incoming.take(), &mut self.warmed_users)? {
-                        SyncStepProgress::NeedHttp(req) => {
-                            self.phase = DocSyncPhase::RecoverPurge(sub);
-                            return Ok(SyncStepProgress::NeedHttp(req));
-                        }
-                        SyncStepProgress::Done(()) => {
-                            self.terminally_purged = true;
-                            return Ok(SyncStepProgress::Done(()));
-                        }
-                    }
+                DocSyncPhase::RecoverPurge(sub) => {
+                    return self.step_recover_purge(deps, sub, incoming.take());
                 }
                 DocSyncPhase::Done => return Ok(SyncStepProgress::Done(())),
             }
@@ -337,6 +328,15 @@ impl DocumentSyncStepMachine {
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<(), SyncError> {
         if get_document_purge_checkpoint(deps.storage, &self.document_id)?.is_some() {
+            let orgs = self
+                .doubtful_deletions
+                .resolve(deps.storage, &self.document_id)?;
+            if !orgs.is_empty() {
+                self.doubtful_deletions.checked = true;
+                let step = Box::new(self.purge_recovery().checking(orgs));
+                self.phase = DocSyncPhase::RecoverPurge(step);
+                return Ok(());
+            }
             return Err(SyncError::Protocol(format!(
                 "refusing document sync for terminally purged document {}",
                 self.document_id
@@ -350,7 +350,7 @@ impl DocumentSyncStepMachine {
         )? {
             return Ok(());
         }
-        let has_queued_local = !self.pull_only
+        let has_queued_local = self.outgoing != OutgoingWrites::ReadOnly
             && has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
         let mut held = deps
             .exec
@@ -360,23 +360,21 @@ impl DocumentSyncStepMachine {
                 .exec
                 .cached_document_projection(deps.storage, &self.document_id)?;
         }
-        if let Some(proj) = held {
-            let _ = super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
+        if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+            held = super::containers::container_roles::accept_held_name(
                 deps.storage,
-                &self.app_kind,
+                held,
                 &self.local_id,
                 &self.document_id,
-                &proj,
-                deps.env.now_iso,
             )?;
+        }
+        if let Some(proj) = held {
             self.doc_projection = Some(proj);
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
         } else {
             let extra = std::mem::take(&mut self.extra_prefetch_doc_ids);
             let extra_meta = std::mem::take(&mut self.extra_prefetch_meta_containers);
-            let step = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND
-                && extra.is_empty()
-            {
+            let step = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
                 FetchVerifiedProjectionStep::container_metadata_batch(
                     self.local_id.clone(),
                     self.document_id.clone(),
@@ -459,11 +457,12 @@ impl DocumentSyncStepMachine {
     }
 
     pub(super) fn enter_purge_recovery(&mut self) {
-        self.phase = DocSyncPhase::RecoverPurge(Box::new(RecoverDocumentPurgeStep::new(
-            self.app_kind.clone(),
-            self.local_id.clone(),
-            self.document_id.clone(),
-        )));
+        self.phase = DocSyncPhase::RecoverPurge(Box::new(self.purge_recovery()));
+    }
+
+    fn purge_recovery(&self) -> RecoverDocumentPurgeStep {
+        let (app_kind, local_id) = (self.app_kind.clone(), self.local_id.clone());
+        RecoverDocumentPurgeStep::new(app_kind, local_id, self.document_id.clone())
     }
 
     pub(super) fn current_projection(&self) -> Result<&Value, SyncError> {

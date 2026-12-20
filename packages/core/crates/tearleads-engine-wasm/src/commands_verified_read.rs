@@ -14,6 +14,7 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::admin::policy_history::PolicyHistoryReadStep;
+use tearleads_engine::admin::policy_history_directory::{GroupHistory, GroupHistoryReadStep};
 use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageReadStep;
 use tearleads_engine::auth::{DeviceChainReadStep, DeviceListReadStep};
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -63,11 +64,9 @@ pub(crate) enum PreparedRead {
 /// One read and its position in it.
 pub(crate) enum VerifiedRead {
     UserIdentity(UserIdentityReadStep),
-    PolicyHistory {
-        step: Box<PolicyHistoryReadStep>,
-        /// Whether the sync executor should learn the group's keys.
-        is_group: bool,
-    },
+    PolicyHistory(Box<PolicyHistoryReadStep>),
+    /// The sync executor learns the group's keys.
+    GroupHistory(Box<GroupHistoryReadStep>),
     PolicyHistoryPage(Box<PolicyHistoryPageReadStep>),
     DeviceState(Box<DeviceChainReadStep>),
     DeviceList(Box<DeviceListReadStep<'static, PureRustBulkCrypto>>),
@@ -339,9 +338,7 @@ impl WasmSyncRuntime {
                 Ok(VerifiedReadProgress::Done(output.encode()))
             }
             Err(err) => {
-                if matches!(err, SyncError::Keying(_)) {
-                    record_read_incident(&mut storage, &api_origin, st, &err);
-                }
+                record_read_incident(&mut storage, &api_origin, st, &err);
                 Err(err)
             }
         }
@@ -371,12 +368,9 @@ impl WasmSyncRuntime {
         output: &VerifiedReadResult,
     ) {
         if let Some(executor) = self.executor.as_mut()
-            && let (
-                VerifiedRead::PolicyHistory { is_group: true, .. },
-                VerifiedReadResult::PolicyHistory(summary),
-            ) = (read, output)
+            && let VerifiedReadResult::GroupHistory(group) = output
         {
-            warm_executor_group(executor, None, summary);
+            warm_executor_group(executor, None, &group.summary);
         }
         if matches!(read, VerifiedRead::DeviceState(_)) {
             crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
@@ -391,9 +385,9 @@ fn record_read_incident<H: EngineHostCallbacks>(
     err: &SyncError,
 ) {
     let operation = match st.read {
-        VerifiedRead::PolicyHistory { .. } | VerifiedRead::PolicyHistoryPage(_) => {
-            "principal.policy.recover"
-        }
+        VerifiedRead::PolicyHistory(_)
+        | VerifiedRead::GroupHistory(_)
+        | VerifiedRead::PolicyHistoryPage(_) => "principal.policy.recover",
         _ => st.names.operation,
     };
     tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
@@ -412,6 +406,7 @@ fn record_read_incident<H: EngineHostCallbacks>(
 enum VerifiedReadResult {
     UserIdentity(Box<TrustedUserIdentityPin>),
     PolicyHistory(Box<tearleads_engine::admin::policy_history::VerifiedPrincipalHistorySummary>),
+    GroupHistory(Box<GroupHistory>),
     /// Only for display, and already encoded.
     PolicyHistoryPage(Value),
     DeviceState(
@@ -425,7 +420,11 @@ impl VerifiedReadResult {
         match self {
             Self::UserIdentity(pin) => encode_imported_user(&pin),
             Self::PolicyHistory(summary) => (
-                encode_policy_history(*summary),
+                encode_policy_history(*summary, None),
+                vec!["org-manager", "system-monitor"],
+            ),
+            Self::GroupHistory(group) => (
+                encode_policy_history(group.summary, Some(group.role)),
                 vec!["org-manager", "system-monitor"],
             ),
             // Invalidating the view that asked would make it ask again.
@@ -462,9 +461,14 @@ impl VerifiedRead {
                     VerifiedReadResult::UserIdentity(Box::new(pin))
                 })
             }
-            Self::PolicyHistory { step, .. } => {
+            Self::PolicyHistory(step) => {
                 done(step.step(storage, api_origin, now_iso, body)?, |summary| {
                     VerifiedReadResult::PolicyHistory(Box::new(summary))
+                })
+            }
+            Self::GroupHistory(step) => {
+                done(step.step(storage, api_origin, now_iso, body)?, |group| {
+                    VerifiedReadResult::GroupHistory(Box::new(group))
                 })
             }
             Self::PolicyHistoryPage(step) => done(

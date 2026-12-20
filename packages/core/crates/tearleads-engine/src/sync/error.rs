@@ -1,5 +1,7 @@
 //! Error types for the Rust imperative sync engine.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
@@ -7,6 +9,7 @@ use tearleads_core::CoreError;
 use tearleads_core::keying::KeyingRefusal;
 use thiserror::Error;
 
+use super::http::json_body::parse_json_body;
 use super::recipient_checkpoints::Recipient;
 use crate::blobs::BlobError;
 use crate::crdt::EngineCrdtError;
@@ -120,6 +123,19 @@ pub enum SyncError {
     /// A key was about to be wrapped for a state this device has moved past.
     #[error("the state held for {0} is stale")]
     RecipientBehind(Recipient),
+    /// A folder about to get a new key is shared with people whose key this device lacks, or
+    /// holds only an older one of than the folder names. Each comes with the device states
+    /// that the verified folder names.
+    #[error("the keys of the people {0:?} have to be read first")]
+    PeopleUnread(BTreeMap<String, Vec<String>>),
+    /// Folders that get a new key with another one are signed by somebody whose key this
+    /// device lacks.
+    #[error("the signers of the folders {0:?} have to be read first")]
+    SignersUnread(Vec<String>),
+    /// The signed state of a folder that a listing has named again could not be
+    /// read or used yet. The user has not seen the folder, so it is no refusal.
+    #[error("a listed folder is read again later: {0}")]
+    RestorationDeferred(String),
     /// Container path exceeds `MAX_CONTAINER_PATH_LENGTH` (`container_path_too_deep`).
     #[error("container path exceeds maximum depth")]
     ContainerPathTooDeep,
@@ -170,8 +186,8 @@ impl SyncError {
     }
 
     /// Returns `true` when the failure is temporary (no answer, rate limit, `5xx`,
-    /// `202` preparation pending, expired session, a recipient to read again, or a
-    /// folder to rekey first), so the engine retries it without raising a
+    /// `202` preparation pending, expired session, a recipient or a listed folder to
+    /// read again, or a folder to rekey first), so the engine retries it without a
     /// user-facing refusal code.
     #[must_use]
     pub const fn is_transient_failure(&self) -> bool {
@@ -181,6 +197,9 @@ impl SyncError {
                 | Self::PreparationExhausted { .. }
                 | Self::AmbiguousPreparationOutcome(_)
                 | Self::RecipientBehind(_)
+                | Self::PeopleUnread(_)
+                | Self::SignersUnread(_)
+                | Self::RestorationDeferred(_)
                 | Self::ContainerKekRepairRequired { .. }
                 | Self::HttpStatus {
                     status: 401 | 408 | 429 | 500..=599,
@@ -266,11 +285,6 @@ pub(super) fn parse_retry_after_ms(headers: &[HttpHeader]) -> Option<u64> {
     find_header(headers, "retry-after")
         .and_then(|raw| raw.trim().parse::<u64>().ok())
         .map(|secs| secs.saturating_mul(1_000))
-}
-
-pub(super) fn parse_json_body(body: &[u8]) -> Result<Value, SyncError> {
-    serde_json::from_slice(body)
-        .map_err(|err| SyncError::Protocol(format!("invalid JSON response body: {err}")))
 }
 
 fn non_json_content_type(headers: &[HttpHeader]) -> Option<&str> {

@@ -11,10 +11,16 @@ attempt atomically with bootstrap; a later identical create is then a new operat
 
 Discovery can expose the root before acknowledgement. That does not complete
 or abandon the attempt: the next identical create is still a retry and must
-preserve newer local state. A later HTTP rejection cannot disprove an earlier
-commit, so attempts do not expire automatically. Generic 400/409 failures,
-disabled or removed membership, missing billing and scheduled deletion retain
-the attempt: those states do not prove irreversible loss.
+preserve newer local state. Once an explicit membership listing
+(`GET /organization-memberships`) or an applied organization read model
+(`GET /organizations/{id}/read-model`) reports the organization locally, its
+ordinary intent-keyed attempt is removed so a later deliberate create with the
+same inputs mints a new organization instead of reusing the completed one;
+replacement and native-restore attempts (`creation_intent IS NULL`) remain
+until their finalization or claim completes. A later HTTP rejection cannot
+disprove an earlier commit, so attempts do not expire automatically. Generic
+400/409 failures, disabled or removed membership, missing billing and scheduled
+deletion retain the attempt: those states do not prove irreversible loss.
 
 Of the server's answers, only a validated `410 organization_creation_purged` or
 a post-replay `409 user_key_epoch_stale` releases the exact pending attempt. For
