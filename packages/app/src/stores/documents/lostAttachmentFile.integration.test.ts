@@ -60,6 +60,23 @@ async function bringFileBack(): Promise<void> {
   });
 }
 
+/** The same engine, whose answers record another local file for the note. */
+function engineRecording(
+  recorded: () => { readonly storageKey?: string },
+): EngineClient {
+  return engineWithDispatch(vault.client, async (command, send) => {
+    const answer = await send(command);
+    if (answer.kind !== "documentSessionSnapshot") return answer;
+    const attachments = answer.snapshot.attachments.map(
+      ({ storageKey, ...attachment }) => ({
+        ...attachment,
+        ...(storageKey === STORAGE_KEY ? recorded() : { storageKey }),
+      }),
+    );
+    return { ...answer, snapshot: { ...answer.snapshot, attachments } };
+  });
+}
+
 /** Opens the note after its file was lost, and finds that out. */
 async function openWithLostFile(engine: EngineClient): Promise<Note> {
   await loseFile();
@@ -180,18 +197,51 @@ test("a failed read does not mark a file", async () => {
   });
 });
 
+test("another file that the engine records is not marked", async () => {
+  let recorded = { storageKey: STORAGE_KEY };
+  const note = await openWithLostFile(engineRecording(() => recorded));
+
+  // A download may store the file under another key.
+  recorded = { storageKey: "blob-downloaded" };
+  await note.setText("The file was downloaded");
+  expect(shownFile(note)).toMatchObject({
+    status: undefined,
+    storageKey: "blob-downloaded",
+  });
+});
+
+test("a file that is replaced during the check is not marked", async () => {
+  await loseFile();
+  const bytes = new TextEncoder().encode("a newer file");
+  let replace: (() => Promise<void>) | undefined;
+  const racing = engineWithDispatch(vault.client, async (command, send) => {
+    const answer = await send(command);
+    if (command.method === "readBlob" && replace) {
+      const run = replace;
+      replace = undefined;
+      await run();
+    }
+    return answer;
+  });
+  const note = await openNote(racing);
+  const { slotId } = shownFile(note);
+  replace = async () => {
+    await note.replaceAttachment(slotId, { ...UPLOAD, bytes });
+  };
+
+  await note.checkHeldAttachments();
+  expect(replace).toBeUndefined();
+  expect(shownFile(note)).toEqual({
+    slotId,
+    status: undefined,
+    storageKey: localAttachmentStorageKey(sha256Hex(bytes)),
+  });
+});
+
 test("a file that was never downloaded is not marked", async () => {
   await loseFile();
   // On a new device the engine records no file until the first download is done.
-  const newDevice = engineWithDispatch(vault.client, async (command, send) => {
-    const answer = await send(command);
-    if (answer.kind !== "documentSessionSnapshot") return answer;
-    const attachments = answer.snapshot.attachments.map(
-      ({ storageKey: _, ...attachment }) => attachment,
-    );
-    return { ...answer, snapshot: { ...answer.snapshot, attachments } };
-  });
-  const note = await openNote(newDevice);
+  const note = await openNote(engineRecording(() => ({})));
   await note.checkHeldAttachments();
   expect(shownFile(note)).toMatchObject({
     status: undefined,
