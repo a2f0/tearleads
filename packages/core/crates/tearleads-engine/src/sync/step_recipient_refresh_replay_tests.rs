@@ -277,7 +277,9 @@ fn a_folder_that_changes_between_two_tries_is_compared_again() {
             return stop(&Value::Null);
         }
         let mut tab = Shared(&storage);
-        accept_container_projection(&mut tab, &needs_key, &signers, &groups, SIGNED_AT).unwrap();
+        let author = &team.alice.author;
+        accept_container_projection(&mut tab, &needs_key, author, &signers, &groups, SIGNED_AT)
+            .unwrap();
         cites_an_older_group(newer)
     });
     let result = replay_container_create_intent(

@@ -28,7 +28,7 @@ use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use super::executor::DefaultSyncLaneExecutor;
-use super::held_people_fixtures::introduce_signer;
+use super::held_people_fixtures::{rekeyed_by, two_danas};
 use super::mutations::{
     ContainerShareRecipient, UserEncryptionTarget, rebase_container_writer_projection,
 };
@@ -61,6 +61,17 @@ pub(super) fn identity(user_id: &str, signing: &[u8], recovery: &[u8]) -> Value 
         "encapsulationPublicKey": encode_canonical_base64(recovery),
         "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(recovery)),
     })
+}
+
+/// Says who `person` is, and that they have no devices.
+pub(super) fn introduce_signer(person: &UserActor, request: &HttpRequest) -> Option<HttpResponse> {
+    let id = &person.author.signer_user_id;
+    if request.url.ends_with(&format!("/auth/user-identity/{id}")) {
+        let (signing, recovery) = (&person.author.signer_public_key, &person.target.public_key);
+        return Some(json_resp(200, &identity(id, signing, recovery)));
+    }
+    let devices = request.url.contains(&format!("/auth/device-states/{id}"));
+    devices.then(|| json_resp(404, &json!({ "error": "User not found" })))
 }
 
 fn asks_who(request: &HttpRequest) -> bool {
@@ -243,33 +254,28 @@ fn an_identity_whose_devices_cannot_be_stored_is_not_stored() {
     assert_eq!(here.stored_key(dana.user_id), Some(root_key_of(&dana)));
 }
 
-/// Erin made the folder and shared it with Alice, whose device does not know her.
+/// Dana gave Alice's folder a new key, and Alice's device does not know her.
 #[test]
 fn a_folder_whose_signer_cannot_be_stored_is_not_accepted() {
-    let erin = UserActor::new(&mut TestRng(51), ORG, "erin", "root");
+    let [dana, _] = two_danas(ORG);
     let mut here = Here::new();
-    let root = make_root_plan(&mut TestRng(5), ORG, "ctr-folder", &erin).writer_projection;
-    let recipient = ContainerShareRecipient::User {
-        target: &here.alice.target,
-        access_level: "write",
-    };
-    let rng = &mut SplitMixRng(9);
-    let (folder, _) = share_container_to(rng, &root, &erin, &recipient, SIGNED_AT);
+    let folder = here.folder_shared_with(&dana.actor);
+    let folder = rekeyed_by(&dana.actor, &folder, [&here.alice, &dana.actor]);
     let accepted = |here: &mut Here| {
         get_access_manifest_checkpoint(&mut here.org.storage, "container", ORG, "ctr-folder")
             .unwrap()
             .is_some()
     };
 
-    let says = |request: &HttpRequest| introduce_signer(&erin, request);
+    let says = |request: &HttpRequest| dana.introduce(request);
     here.without_room_in("trusted_user_identity_pins", |here| {
         here.read(&folder, says)
     });
-    here.assert_knows_nothing_of("erin", "no room");
+    here.assert_knows_nothing_of(dana.id(), "no room");
     assert!(!accepted(&mut here));
 
     here.read(&folder, says).unwrap();
-    assert!(here.stored_key("erin").is_some());
+    assert!(here.stored_key(dana.id()).is_some());
     assert!(accepted(&mut here));
 }
 

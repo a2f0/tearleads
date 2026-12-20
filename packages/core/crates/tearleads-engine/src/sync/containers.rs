@@ -22,6 +22,10 @@
 //!   (`UnappliedLaneIsOwed`), and document lanes settle their revalidation
 //!   revision atomically with the final page (`SettledLaneIsApplied`).
 
+/// What a listing may say about a folder's role and name.
+#[path = "container_roles.rs"]
+pub(super) mod container_roles;
+
 use std::collections::BTreeSet;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};

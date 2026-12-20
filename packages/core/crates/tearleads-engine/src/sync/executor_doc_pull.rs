@@ -61,6 +61,23 @@ pub struct RecordWriter {
     pub new_row_salt: Option<String>,
 }
 
+/// Returns a number that was never used, for an edit that starts a new history.
+///
+/// # Errors
+/// Returns [`SyncError`] if there are no random bytes.
+pub fn new_record_writer<R: RngPort + ?Sized>(
+    rng: &mut R,
+    local_id: &str,
+    runtime_seed: &str,
+    user_id: Option<&str>,
+) -> Result<RecordWriter, SyncError> {
+    let salt = random_uuid_v4(rng)?;
+    Ok(RecordWriter {
+        peer_id: derive_record_peer_id(runtime_seed, user_id, local_id, Some(&salt))?,
+        new_row_salt: Some(salt),
+    })
+}
+
 /// Returns the number under which this device edits a record.
 ///
 /// A record without a row may have had an earlier local copy, whose changes the
@@ -76,20 +93,31 @@ pub fn resolve_record_writer<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     runtime_seed: &str,
     user_id: Option<&str>,
 ) -> Result<RecordWriter, SyncError> {
-    let row = get_document(storage, app_kind, local_id)?;
-    let new_row_salt = if row.is_none() {
-        Some(random_uuid_v4(rng)?)
-    } else {
-        None
+    let Some(row) = get_document(storage, app_kind, local_id)? else {
+        return new_record_writer(rng, local_id, runtime_seed, user_id);
     };
-    let salt = row
-        .as_ref()
-        .and_then(|row| row.peer_salt.as_deref())
-        .or(new_row_salt.as_deref());
+    let salt = row.peer_salt.as_deref();
     Ok(RecordWriter {
         peer_id: derive_record_peer_id(runtime_seed, user_id, local_id, salt)?,
-        new_row_salt,
+        new_row_salt: None,
     })
+}
+
+/// Draws the salt for the row that the first page of a pull creates. `None` if the
+/// record has a row, which keeps its salt or goes on without one.
+///
+/// # Errors
+/// Returns [`SyncError`] if the row cannot be read or there are no random bytes.
+pub fn draw_new_row_salt<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+    storage: &mut S,
+    rng: &mut R,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<Option<String>, SyncError> {
+    if get_document(storage, app_kind, local_id)?.is_some() {
+        return Ok(None);
+    }
+    random_uuid_v4(rng).map(Some)
 }
 
 /// Derives the deterministic per-document Loro peer ID.

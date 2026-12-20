@@ -20,15 +20,14 @@ use crate::test_support::TestRng;
 use super::SyncError;
 use super::device_chain::FetchedDeviceChainPages;
 use super::held_people::HeldPeople;
-use super::held_people_fixtures::{
-    FOLDER, introduce_signer, public_folder, rekeyed_by, shared_by, two_danas,
-};
+use super::held_people_fixtures::{FOLDER, public_folder, rekeyed_by, shared_by, two_danas};
 use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
 use super::named_identity::UnstoredIdentity;
 use super::served_organization_tests::{DOCUMENT, document_in};
 use super::step_recipient_refresh_fixtures::{Folder, stop};
 use super::step_recipient_refresh_identity_tests::{
-    Here, above_and_below_before, above_and_below_of, identity, introduce, root_key_of,
+    Here, above_and_below_before, above_and_below_of, identity, introduce, introduce_signer,
+    root_key_of,
 };
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
@@ -196,9 +195,6 @@ fn a_real_folder_that_is_not_below_introduces_nobody() {
 fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
     let [dana, invented] = two_danas(ORG);
     let forger = &invented.actor;
-    let unrelated = make_root_plan(&mut TestRng(6), ORG, "ctr-unrelated", forger);
-    let unrelated = unrelated.writer_projection;
-    let public = public_folder("ctr-unrelated", &unrelated);
     // The document's own folder with a higher number, which does not come after the real one.
     let first = make_root_plan(&mut TestRng(6), ORG, FOLDER, forger).writer_projection;
     let second = rekeyed_by(forger, &first, [forger, forger]);
@@ -216,17 +212,30 @@ fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
         let mut here = Here::new();
         let folder = here.folder_shared_with(&dana.actor);
         assert_eq!(folder["path"][0]["state"]["epoch"], 2);
+        // Alice made this one too.
+        let shared = shared_by(&here.alice, "ctr-unrelated", forger);
+        let mut before = shared["containerKeks"][0]["containerManifestHistory"].clone();
+        before
+            .as_array_mut()
+            .unwrap()
+            .push(shared["path"][0].clone());
+        let unrelated = rekeyed_by(forger, &shared, [&here.alice, forger]);
+        let public = public_folder("ctr-unrelated", &unrelated);
         // It does come after the real one, but it is not the folder's present state.
         let fork = rekeyed_by(forger, &folder, [&here.alice, forger]);
         let (field, sent, earlier) = match case {
-            "unrelated" => ("documentManifestContainerPaths", &unrelated["path"], &none),
+            "unrelated" => (
+                "documentManifestContainerPaths",
+                &unrelated["path"],
+                &before,
+            ),
             "higher number" => (
                 "documentManifestContainerPaths",
                 &third["path"],
                 &before_third,
             ),
             "fork" => ("documentManifestContainerPaths", &fork["path"], &none),
-            "public" => ("linkedContainerPublicPaths", &public, &none),
+            "public" => ("linkedContainerPublicPaths", &public, &before),
             _ => ("authorizingContainerPaths", &unrelated, &none),
         };
         let mut document = document_in(&here.alice, &folder);

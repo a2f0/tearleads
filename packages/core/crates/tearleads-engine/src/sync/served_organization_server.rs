@@ -5,9 +5,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{
-    encode_container_query_response, encode_document_query_response,
-};
+use crate::sync_container_query_helpers::encode_document_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, status_resp,
 };
@@ -16,7 +14,8 @@ use crate::sync_transport_tests::json_resp;
 use super::SyncError;
 use super::executor_workflows::DocumentSyncPrefetchOptions;
 use super::projections_wire::HeldProjectionCitations;
-use super::served_organization_tests::{DOCUMENT, FOLDER, NOTE, NOW, World};
+use super::served_organization_tests::fixtures::{NOW, answer_for_stranger};
+use super::served_organization_tests::{DOCUMENT, FOLDER, NOTE, World};
 use super::step_recipient_refresh_fixtures::CLOCK;
 
 /// Answers queries with what is foreign and takes whatever it is sent.
@@ -26,14 +25,8 @@ pub(super) fn dishonest_server(
     document: Option<&Value>,
     req: &HttpRequest,
 ) -> HttpResponse {
-    if req.url.ends_with("/auth/user-identity/stranger") {
-        return json_resp(200, identity);
-    }
-    if req.url.contains("/auth/device-states/stranger") {
-        return status_resp(404, &json!({ "error": "no devices" }));
-    }
-    if req.url.ends_with("/containers/writer-projections/query") {
-        return encode_container_query_response(&[folder]);
+    if let Some(answer) = answer_for_stranger(identity, folder, req) {
+        return answer;
     }
     if req.url.ends_with("/documents/writer-projections/query") {
         return encode_document_query_response(document.unwrap());

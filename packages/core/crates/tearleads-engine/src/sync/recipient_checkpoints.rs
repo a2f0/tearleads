@@ -28,6 +28,8 @@ pub enum Recipient {
     Group(String),
     /// An organization, by `principalId`.
     Organization(String),
+    /// A folder, by `containerId`, that this device has not verified yet.
+    Folder(String),
 }
 
 impl fmt::Display for Recipient {
@@ -36,6 +38,7 @@ impl fmt::Display for Recipient {
             Self::User(id) => ("user", id),
             Self::Group(id) => ("group", id),
             Self::Organization(id) => ("organization", id),
+            Self::Folder(id) => ("folder", id),
         };
         write!(f, "{kind} {id}")
     }
@@ -288,3 +291,7 @@ fn bundle_fingerprint(identity: &VerifiedUserIdentity) -> Option<String> {
 fn principal_key(principal_type: &str, principal_id: &str) -> String {
     format!("{principal_type}:{principal_id}")
 }
+
+#[cfg(test)]
+#[path = "recipient_checkpoints_tests.rs"]
+mod recipient_checkpoints_tests;

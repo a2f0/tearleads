@@ -27,7 +27,7 @@ use super::document_link_set_authority_tests::policies_served;
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::held_people::HeldPeople;
 use super::held_people_fixtures::{
-    FOLDER, Person, Policies, introduce_signer, rekeyed_by, rekeyed_in, shared_by, two_danas,
+    FOLDER, Person, Policies, rekeyed_by, rekeyed_in, shared_by, two_danas,
 };
 use super::mutations::projection_signers::Signatures;
 use super::mutations::{
@@ -39,7 +39,7 @@ use super::served_organization_server::{dishonest_server, promote, sync};
 use super::served_organization_tests::{DOCUMENT, FOLDER as ROOT, HOME, World, document_in};
 use super::step_recipient_refresh_fixtures::{CLOCK, policy_answer, remove, team_of};
 use super::step_recipient_refresh_identity_tests::{
-    Here, above_and_below_before, identity, root_key_of,
+    Here, above_and_below_before, identity, introduce_signer, root_key_of,
 };
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_recipient_refresh_user_tests::answer;

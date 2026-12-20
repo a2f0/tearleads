@@ -18,7 +18,6 @@ use crate::sync_container_test_helpers::{
 use crate::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
 };
-use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use super::SyncError;
@@ -35,7 +34,7 @@ use super::recipient_checkpoints::RecipientCheckpoints;
 use super::served_organization_tests::{DOCUMENT, document_named};
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::CLOCK;
-use super::step_recipient_refresh_identity_tests::{Here, identity, introduce};
+use super::step_recipient_refresh_identity_tests::{Here, introduce};
 use super::step_recipient_refresh_user_tests::target_of;
 
 pub(super) const FOLDER: &str = "ctr-folder";
@@ -85,17 +84,6 @@ pub(super) fn two_danas(organization: &str) -> [Person; 2] {
         build_device_chain_fixture_of(0x50),
     ];
     both.map(|who| Person::of(who, organization))
-}
-
-/// Says who `person` is, and that they have no devices.
-pub(super) fn introduce_signer(person: &UserActor, request: &HttpRequest) -> Option<HttpResponse> {
-    let id = &person.author.signer_user_id;
-    if request.url.ends_with(&format!("/auth/user-identity/{id}")) {
-        let (signing, recovery) = (&person.author.signer_public_key, &person.target.public_key);
-        return Some(json_resp(200, &identity(id, signing, recovery)));
-    }
-    let devices = request.url.contains(&format!("/auth/device-states/{id}"));
-    devices.then(|| json_resp(404, &json!({ "error": "User not found" })))
 }
 
 /// The folder `id` of `alice`, which she has shared with `person`.
@@ -225,7 +213,7 @@ impl Here {
     /// This device accepts `folder`, which Alice has signed.
     pub(super) fn has_verified(&mut self, folder: &Value) {
         let (signers, none) = (signer_keys_for(&[&self.alice]), StringMap::new());
-        accept_container_projection(&mut self.org.storage, folder, &signers, &none, SIGNED_AT)
-            .unwrap();
+        let (storage, author) = (&mut self.org.storage, &self.alice.author);
+        accept_container_projection(storage, folder, author, &signers, &none, SIGNED_AT).unwrap();
     }
 }

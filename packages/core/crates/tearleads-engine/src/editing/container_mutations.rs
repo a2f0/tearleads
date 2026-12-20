@@ -4,6 +4,7 @@
 //! documents, and `local_intents`.
 
 use tearleads_client::ports::{RngPort, StoragePort};
+use tearleads_client::repos::container_roles::is_container_role_claimed;
 use tearleads_client::repos::containers::{
     ContainerRecord, get_container, list_all_containers, upsert_container,
 };
@@ -24,7 +25,7 @@ use crate::crdt::{
 };
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
-use crate::sync::{RecordWriter, resolve_record_writer};
+use crate::sync::{RecordWriter, new_record_writer, resolve_record_writer};
 
 use super::container_metadata_ops::{
     MetadataEditSpec, build_next_meta_record, persist_container_metadata_edit,
@@ -38,6 +39,7 @@ use super::local_projection_queries::{
 use super::session_types::{
     CONTAINER_METADATA_APP_KIND, can_write_effective_access_level, normalize_icon_id,
 };
+use super::system_container_lookup::find_existing_system_container;
 
 /// Input for [`create_child_container`].
 #[derive(Debug, Clone)]
@@ -185,39 +187,6 @@ fn build_initial_container_meta_rows<R: RngPort + ?Sized>(
     })
 }
 
-fn find_existing_system_container(
-    all: &[ContainerRecord],
-    organization_id: &str,
-    parent_id: &str,
-    slot: &str,
-    derived_id: &str,
-) -> Option<ContainerRecord> {
-    let mut matches: Vec<&ContainerRecord> = all
-        .iter()
-        .filter(|c| {
-            c.organization_id == organization_id
-                && c.parent_id.as_deref() == Some(parent_id)
-                && c.system_slot.as_deref() == Some(slot)
-        })
-        .collect();
-    tearleads_core::canonical::sort_stable_by(&mut matches, |a, b| {
-        b.server_created_at
-            .is_some()
-            .cmp(&a.server_created_at.is_some())
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    matches.first().copied().cloned().or_else(|| {
-        all.iter()
-            .find(|c| {
-                c.id == derived_id
-                    && c.organization_id == organization_id
-                    && c.parent_id.as_deref() == Some(parent_id)
-                    && (c.system_slot.is_none() || c.system_slot.as_deref() == Some(slot))
-            })
-            .cloned()
-    })
-}
-
 fn validate_child_parent<'a>(
     by_id: &'a tearleads_core::canonical::StringMap<ContainerRecord>,
     parent_id: &str,
@@ -303,10 +272,9 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         local_created_at: input.now_iso.to_owned(),
         local_updated_at: input.now_iso.to_owned(),
     };
-    let kind = CONTAINER_METADATA_APP_KIND;
-    let (seed, user) = (input.runtime_seed, input.user_id);
-    let writer = resolve_record_writer(storage, rng, kind, &container_id, seed, user)?;
-    let meta_rows = build_initial_container_meta_rows(
+    // A row can be left of an earlier folder with this id, but not its history.
+    let writer = new_record_writer(rng, &container_id, input.runtime_seed, input.user_id)?;
+    let mut meta_rows = build_initial_container_meta_rows(
         rng,
         &record,
         trimmed_name,
@@ -328,6 +296,9 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
 
     run_in_savepoint(storage, "create_child_container", |tx| {
         upsert_container(tx, &record)?;
+        if let Some(left) = get_document(tx, CONTAINER_METADATA_APP_KIND, &container_id)? {
+            meta_rows.meta_doc_row.recovery_generation = left.recovery_generation;
+        }
         let _ = upsert_document(tx, &meta_rows.meta_doc_row)?;
         if !save_history_checkpoint_cas(tx, &meta_rows.checkpoint, None)? {
             return Err(RepoError::Conflict(format!(
@@ -439,6 +410,11 @@ pub fn ensure_system_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         slot,
         &derived_id,
     ) else {
+        if is_container_role_claimed(storage, input.organization_id, input.parent_id, slot)? {
+            return Err(EditingError::InvalidInput(
+                "the listed folder for this role is not verified yet".to_owned(),
+            ));
+        }
         let created = create_child_container(
             storage,
             rng,

@@ -25,6 +25,8 @@ pub mod container_hierarchy;
 pub mod container_organization;
 /// Container tombstone holds, metadata revalidations, and dormant metadata sweeps.
 pub mod container_reconcile;
+/// Roles that listings claim for folders, and their proof by signed heads.
+pub mod container_roles;
 /// Containers, hydration tombstones, verified session roots, superseded
 /// bindings, and container delete/quarantine cascades.
 pub mod containers;
@@ -78,6 +80,8 @@ mod principal_key_archive;
 pub mod principal_policy;
 mod principal_policy_checkpoints;
 mod principal_policy_journal;
+/// Root folders that this device refused, and the folder lists without them.
+pub mod refused_roots;
 /// External-content FTS5 hybrid search repositories (documents & containers).
 pub mod search;
 /// Document sync void verdicts, peer preemptions, and processed-cursor progress.

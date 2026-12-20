@@ -24,6 +24,7 @@ use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipal
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::principal_sync::ExpectedPrincipalHead;
 use super::recipient_checkpoints::extract_member_identities;
+use super::root_founders::Founders;
 use crate::admin::policy_history_persist::store_verified_policy;
 
 #[derive(Debug)]
@@ -47,6 +48,8 @@ pub(super) struct StagedGroupPolicyWarmup {
     /// Verified policies to store if their checkpoint is.
     pub(super) histories: Vec<PrincipalPolicyBundle>,
     pub(super) authority_parents: BTreeMap<String, String>,
+    /// For the root folders that this device has not seen before.
+    pub(super) founders: Founders,
 }
 
 impl StagedGroupPolicyWarmup {

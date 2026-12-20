@@ -22,11 +22,14 @@ use super::mutations::projection_signers::Signatures;
 use super::named_identity::have_had;
 use super::recipient_checkpoints::Recipient;
 use super::remote_reset::run_sync_savepoint;
+use super::root_founders::{Founders, check_organization};
 use super::step_http::StepHttpEnv;
-use super::step_projection::{ProjectionTarget, is_checkpoint_conflict};
+use super::step_projection::{
+    ProjectionTarget, is_checkpoint_conflict, record_projection_incident,
+};
 use super::step_projection_checkpoints::{
     accept_extra_projection, enforce_and_advance_projection_checkpoints,
-    enforce_container_projection_checkpoint, record_projection_incident,
+    enforce_container_projection_checkpoint,
 };
 use super::step_projection_codec::is_served_document;
 use super::{SyncError, WriterKeyMap};
@@ -94,6 +97,7 @@ impl VouchedUsers {
 /// does. Returns the signatures that it rests on.
 pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
     storage: &mut S,
+    founders: &Founders,
     projection: &Value,
     signer_public_keys: &WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
@@ -101,6 +105,7 @@ pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
 ) -> Result<Signatures, SyncError> {
     let signatures = Signatures::of_container(projection, signer_public_keys, group_policies)?;
     check_stored_group_owners(storage, projection, group_policies)?;
+    check_organization(storage, founders, projection)?;
     enforce_container_projection_checkpoint(storage, projection, now_iso)?;
     Ok(signatures)
 }

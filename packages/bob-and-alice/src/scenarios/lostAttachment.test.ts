@@ -1,11 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import type { DocumentStore } from "@tearleads/client-sdk";
-import { attachAndBind, readAttachmentText } from "../harness/attachments";
+import {
+  attachAndBind,
+  openNote,
+  readAttachmentText,
+} from "../harness/attachments";
 import type { Device } from "../harness/device";
-import { readDocument } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
-import { type SharedDocument, World } from "../harness/world";
+import { World } from "../harness/world";
 import { originalDevice } from "../harness/worldTypes";
 
 let world: World | null = null;
@@ -21,16 +24,6 @@ const isDownload = ({ method, path }: { method: string; path: string }) =>
 
 const downloads = (device: Device) =>
   device.transport.history.filter(isDownload).length;
-
-async function openNote(
-  current: World,
-  device: Device,
-  document: SharedDocument,
-): Promise<DocumentStore> {
-  const store = await readDocument(device, current.documentRef(document));
-  if (!store) throw device.failure("cannot open the document");
-  return store;
-}
 
 /** The note's only file as its page shows it. */
 function shownFile(store: DocumentStore) {

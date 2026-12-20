@@ -310,9 +310,16 @@ pub(crate) fn restore_document_content_core<H: EngineHostCallbacks>(
     let peer_salt = existing.as_ref().and_then(|d| d.peer_salt.as_deref());
     let peer_id = derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)?;
 
+    let mut blobs = state
+        .blob_encryption
+        .as_ref()
+        .map(|encryption| encryption.open_store(host))
+        .transpose()?;
+
     let res = restore_document_content(
         &mut storage,
         &mut rng,
+        blobs.as_mut(),
         &RestoreDocumentInput {
             local_id,
             source,

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { readDocument } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { World } from "../harness/world";
+import { openPrivateAndSharedFolder } from "./privateAndSharedFolder.testUtils";
 
 let world: World | null = null;
 afterEach(() => {
@@ -32,17 +33,17 @@ async function pendingWriteFor(
 // when the colliding remote document is later discovered in its own folder.
 test("a foreign document-id collision parks terminally, lets sibling creates sync, and stays parked across crawl and discovery", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const root = world.root(alice);
-  const shared = await world.createFolder(alice, root, "Shared");
-  const drafts = await world.createFolder(alice, root, "Drafts");
-  await world.shareWithUser(alice, shared, bob);
-
-  const [aliceDevice] = alice.devices;
-  const [bobDevice] = bob.devices;
-  if (!aliceDevice || !bobDevice) throw new Error("Expected initial devices");
+  const {
+    alice,
+    aliceDevice,
+    peerDevice: bobDevice,
+    privateFolder: drafts,
+    sharedFolder: shared,
+  } = await openPrivateAndSharedFolder(world, {
+    peerName: "bob",
+    privateName: "Drafts",
+    sharedName: "Shared",
+  });
   await bobDevice.holdFolder(shared.id);
 
   const sharedLocalId = crypto.randomUUID();

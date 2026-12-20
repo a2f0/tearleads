@@ -53,8 +53,16 @@ impl Here {
                 if incoming.is_some()
                     && let Some(folder) = newer.take()
                 {
-                    let (signers, none) = (deps.exec.signer_public_keys(), StringMap::new());
-                    accept_container_projection(deps.storage, folder, signers, &none, SIGNED_AT)?;
+                    let (author, none) = (deps.exec.author(), StringMap::new());
+                    let signers = deps.exec.signer_public_keys();
+                    accept_container_projection(
+                        deps.storage,
+                        folder,
+                        author,
+                        signers,
+                        &none,
+                        SIGNED_AT,
+                    )?;
                     deps.exec.note_trust_commit();
                 }
                 step.step(deps, incoming, &mut warmed)

@@ -2,8 +2,6 @@
 //! the server to get at a folder of the first.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest};
 use tearleads_core::canonical::StringMap;
@@ -14,14 +12,16 @@ use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, MEMBER_GRP, MockRosterHttp, ORG_ID, add_member, init_group,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, share_container_at, share_container_to,
+};
+use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan,
 };
 use crate::test_support::{TestRng, open_chacha_db};
 
 use super::SyncError;
-use super::executor_trust::NoopRng;
 use super::mutations::{
     ContainerShareRecipient, GroupPrincipalPolicyRef, recite_container, recite_held_descendants,
     rekey_container, verify_container_writer_projection,
@@ -32,10 +32,8 @@ use super::organization_admins_tests::{
     FOLDER, FOREIGN, Install, actor, founded_by, group_ref, opens, signed_from_outside,
 };
 use super::projections_wire::HeldProjectionCitations;
-use super::step_http::run_step_machine_blocking;
 use super::step_policy_warmup::GroupPolicyWarmupStep;
-use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_recipient_refresh_fixtures::{CLOCK, Repaired, stop};
+use super::step_recipient_refresh_fixtures::{CLOCK, Repaired, read_folders, stop};
 use super::step_self_keys_tests::deps_of;
 
 const EVES: &str = "ctr-eves";
@@ -79,12 +77,18 @@ pub(super) fn two_organizations(name: &str) -> (Install, Value) {
     (install, eves)
 }
 
-/// A folder of Eve's organization that names `states` of Members.
+/// A folder of Eve's organization that names `states` of Members. It is in the root
+/// folder of Alice, as only the founder of an organization makes one.
 fn eves_folder(install: &Install, states: &[&GroupPrincipalPolicyRef]) -> Value {
-    let mut signer = actor(&install.eve);
-    signer.author.organization_id = OTHER_ORG.to_owned();
+    let [founder, signer] = [&install.founder, &install.eve].map(|user| {
+        let mut user = actor(user);
+        user.author.organization_id = OTHER_ORG.to_owned();
+        user
+    });
     let mut rng = SplitMixRng(7);
-    let mut shared = make_root_plan(&mut TestRng(5), OTHER_ORG, EVES, &signer).writer_projection;
+    let root = make_root_plan(&mut TestRng(5), OTHER_ORG, "ctr-other", &founder).writer_projection;
+    let (root, _) = share_container_at(&mut rng, &root, &founder, &signer, "admin", SIGNED_AT);
+    let mut shared = folder_in(&mut rng, &root, EVES, &signer);
     for (policy, access_level) in states.iter().zip(["read", "write"]) {
         let recipient = ContainerShareRecipient::Group {
             policy,
@@ -142,22 +146,7 @@ fn read_together_while(
         meanwhile(server, &request.url);
         server.send(request).unwrap()
     });
-    let mut ids = folders
-        .iter()
-        .map(|it| it["containerId"].as_str().unwrap().to_owned());
-    let mut step = FetchVerifiedProjectionStep::container_batch(ids.next().unwrap(), ids.collect());
-    let mut warmed = BTreeSet::new();
-    run_step_machine_blocking(
-        &mut install.lane,
-        &mut install.db,
-        &mut authed_mock_client(&mut http, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut NoopRng,
-        &mut HeldProjectionCitations::default(),
-        SIGNED_AT,
-        |deps, incoming| step.step(deps, incoming, &mut warmed),
-    )
-    .map(drop)
+    read_folders(&mut install.lane, &mut install.db, &mut http, folders)
 }
 
 /// The folder that `folder` is in. It is shared with no group.

@@ -10,10 +10,12 @@ use tearleads_client::repos::attachments::{
 };
 use tearleads_client::repos::documents::is_storage_key_referenced_by_any_attachment;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
+use zeroize::Zeroizing;
 
 use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::DocumentAttachment;
-use crate::sync::SyncError;
+use crate::sync::{SyncError, hex_lower};
 
 /// Deletes the local file `storage_key` unless an attachment row, settled or
 /// waiting for its upload, still names it. Call it after the row that gave the
@@ -69,6 +71,17 @@ where
     }))
 }
 
+/// The length of the local file `storage_key` if it is there and undamaged.
+pub(crate) fn intact_file_length<B: BlobStorePort + ?Sized>(
+    blob_store: &mut B,
+    storage_key: &str,
+    content_sha256: &str,
+) -> Option<u64> {
+    let bytes = Zeroizing::new(blob_store.read_blob(storage_key).ok()??);
+    (hex_lower(&sha256_bytes(&bytes)) == content_sha256)
+        .then(|| u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+}
+
 /// The attachments of one document that this device holds.
 #[derive(Debug, Default)]
 pub(crate) struct HeldSlots {
@@ -78,12 +91,27 @@ pub(crate) struct HeldSlots {
     /// which a pass remembers that it fetched the file again. They are missing
     /// in `by_slot_id`, so they are downloaded like an empty slot.
     pub(crate) lost: StringMap<String>,
+    /// Storage key of each slot whose row is marked as removed. If the document
+    /// names the slot again, it is downloaded, but unlike an empty slot it takes
+    /// only the file that the document names.
+    pub(crate) removed: StringMap<String>,
 }
 
 impl HeldSlots {
-    /// Whether the device recorded a file for the slot, held or lost.
+    /// Whether the device recorded a file for the slot: held, lost, or removed.
     pub(crate) fn has_row(&self, slot_id: &str) -> bool {
-        self.by_slot_id.contains_key(slot_id) || self.lost.contains_key(slot_id)
+        self.by_slot_id.contains_key(slot_id)
+            || self.lost.contains_key(slot_id)
+            || self.removed.contains_key(slot_id)
+    }
+
+    /// The local file that a download into the slot replaces.
+    pub(crate) fn file_key(&self, slot_id: &str) -> Option<&str> {
+        self.by_slot_id
+            .get(slot_id)
+            .map(|(key, _)| key)
+            .or_else(|| self.removed.get(slot_id))
+            .map(String::as_str)
     }
 }
 
@@ -100,7 +128,8 @@ pub(crate) fn forget_fetched_again(fetched_again: &mut BTreeSet<String>, local_i
 
 /// Lists the attachments that this device holds. A row counts only if its file is
 /// there. A row in `fetched_again` counts anyway: a file that the server does
-/// not have or this device cannot keep is fetched once per session.
+/// not have or this device cannot keep is fetched once per session. A row that is
+/// marked as removed never counts.
 ///
 /// # Errors
 /// Returns [`SyncError`] when the rows cannot be read.
@@ -117,6 +146,10 @@ where
     let mut held = HeldSlots::default();
     let prefix = lost_file_prefix(local_id);
     for row in list_attachment_blob_projections(storage, local_id)? {
+        if row.detached_at.is_some() {
+            let _ = held.removed.insert(row.slot_id, row.storage_key);
+            continue;
+        }
         let key = format!("{prefix}{}\0{}", row.slot_id, row.storage_key);
         let lost = row.blob_id.is_some()
             && !fetched_again.contains(&key)
