@@ -253,6 +253,7 @@ fn assert_remove_rotate_and_org_directory(
             },
             removed_user_id: BOB,
             remaining_member_targets: &[alice.target(1)],
+            admin_group_id: ADMIN_GRP,
         },
     )
     .unwrap();
@@ -271,6 +272,7 @@ fn assert_remove_rotate_and_org_directory(
                 },
                 removed_user_id: ALICE,
                 remaining_member_targets: &[],
+                admin_group_id: ADMIN_GRP,
             },
         )
         .is_err()
@@ -423,6 +425,7 @@ fn policy_mutations_fail_closed_when_targets_mismatch_projection() {
                 context: ctx.clone(),
                 removed_user_id: BOB,
                 remaining_member_targets: &[alice.target(1), bob.target(1)],
+                admin_group_id: ADMIN_GRP,
             },
         ),
         Err(SyncError::Protocol(_))
@@ -436,6 +439,7 @@ fn policy_mutations_fail_closed_when_targets_mismatch_projection() {
                 context: ctx.clone(),
                 removed_user_id: BOB,
                 remaining_member_targets: &[],
+                admin_group_id: ADMIN_GRP,
             },
         ),
         Err(SyncError::Protocol(_))

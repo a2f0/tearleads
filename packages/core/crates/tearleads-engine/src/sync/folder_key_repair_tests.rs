@@ -38,7 +38,7 @@ const QUERY: &str = "/containers/writer-projections/query";
 const DEEP: &str = "ctr-deep";
 const SECOND_FACTOR: &str = "organization_two_factor_required";
 
-fn create_the_note(l: &mut Lane<'_, '_>, folder: &str) -> Result<(), SyncError> {
+pub(super) fn create_the_note(l: &mut Lane<'_, '_>, folder: &str) -> Result<(), SyncError> {
     let exec = &mut *l.exec;
     exec.promote_local_document(
         l.db,
