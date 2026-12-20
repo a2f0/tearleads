@@ -4,8 +4,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::documents::{
-    get_document_projection, list_document_container_links, update_document_projection_container,
+    get_document_projection, list_document_container_links, replace_document_container_links,
+    update_document_projection_container,
 };
 use tearleads_client::repos::intent_ops::{get_local_intent, reset_local_intent_to_pending_cas};
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
@@ -21,6 +23,7 @@ use crate::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
 use crate::tests_mutations::ROOT_ID;
+use crate::tests_query_ops::exec_sql;
 
 const NOTE: &str = "moved-note";
 const DOC_ID: &str = "30000000-0000-4000-8000-0000000000a1";
@@ -37,6 +40,8 @@ struct Device {
     is_moved: bool,
     /// How the server answers a request that moves the note.
     move_status: u16,
+    moves: usize,
+    sent_updates: usize,
     reads: usize,
 }
 
@@ -54,6 +59,8 @@ impl Device {
             state,
             is_moved: false,
             move_status: 200,
+            moves: 0,
+            sent_updates: 0,
             reads: 0,
         };
         device.put_archive(archive_since);
@@ -72,6 +79,22 @@ impl Device {
         });
         let moved = device.call("relinkDocument", &to_archive);
         assert_eq!(moved["intentEnqueued"], json!(true), "{moved}");
+        device
+    }
+
+    /// What an earlier version could store after the move had failed, a read had put the
+    /// note back and the user had moved it back: leave Drafts, to be in Drafts.
+    fn with_wrong_entry() -> Self {
+        let device = Self::with_moved_note(Some(SINCE));
+        let mut storage = HostStoragePort::new(&device.host);
+        update_document_projection_container(&mut storage, NOTE, Some(DRAFTS), SINCE).unwrap();
+        replace_document_container_links(&mut storage, DOC_ID, &[DRAFTS], SINCE).unwrap();
+        let rest = r#"DELETE FROM "document_intent_link_targets" WHERE operation <> 'unlink'"#;
+        exec_sql(&device.host, rest, Vec::new());
+        let swap = r#"UPDATE "local_intents" SET target_container_id = ?1, source_container_id = ?2
+                      WHERE lane = 'document.placement'"#;
+        let places = [DRAFTS, ARCHIVE].map(|id| SqlValue::Text(id.to_owned()));
+        exec_sql(&device.host, swap, places.to_vec());
         device
     }
 
@@ -135,12 +158,14 @@ impl Device {
             return (200, json!({ "results": lanes.collect::<Vec<_>>() }));
         }
         if path.ends_with("/link") || path.ends_with("/unlink") {
+            self.moves += 1;
             self.is_moved |= self.move_status == 200;
             return (self.move_status, json!({ "ok": self.move_status == 200 }));
         }
         self.reads += 1;
         let sent = body["outgoingUpdates"].as_array().cloned();
         let sent = sent.unwrap_or_default();
+        self.sent_updates += sent.len();
         let ids: Vec<_> = sent.iter().map(|update| update["id"].clone()).collect();
         let synced = json!({
             "documentId": DOC_ID, "commitLsn": "0/0", "commitLsnMode": "untracked",
@@ -237,4 +262,25 @@ fn a_note_is_shown_in_its_signed_folder_after_its_move_was_refused_for_good() {
     device.read();
     assert_eq!(device.shown_in().as_deref(), Some(DRAFTS));
     assert_eq!(device.linked_to(), [DRAFTS]);
+}
+
+#[test]
+fn an_entry_that_takes_a_note_out_of_its_own_folder_is_closed_and_the_text_goes_out() {
+    let mut device = Device::with_wrong_entry();
+    device.read();
+    assert_eq!(device.moves, 0);
+    assert_no_placement_intent(&device.host, DOC_ID);
+    assert!(device.sent_updates > 0);
+    assert_eq!(device.shown_in().as_deref(), Some(DRAFTS));
+}
+
+#[test]
+fn such_an_entry_does_not_pull_back_a_note_that_somebody_else_moved() {
+    let mut device = Device::with_wrong_entry();
+    device.is_moved = true;
+    device.read();
+    assert_eq!(device.moves, 0);
+    assert_no_placement_intent(&device.host, DOC_ID);
+    assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
+    assert_eq!(device.linked_to(), [ARCHIVE]);
 }
