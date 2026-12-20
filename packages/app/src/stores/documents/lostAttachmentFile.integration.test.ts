@@ -316,17 +316,23 @@ test("a sync that was ready before another sign-in is no reason to ask", async (
   const { engine, requests } = engineWithRequests();
   const answer = Promise.withResolvers<void>();
   const reached = Promise.withResolvers<void>();
+  // The note asks for the status when it is shown, and again in its check.
+  let statuses = 0;
   const late = engineWithDispatch(engine, async (command, send) => {
     const status = await send(command);
     if (command.method !== "syncStatus") return status;
-    reached.resolve();
+    statuses += 1;
+    if (statuses === 2) reached.resolve();
     await answer.promise;
     return status;
   });
   signIn("alice");
   await loseFile();
-  const check = checkFiles(late);
+  const note = await openNote(late, DOCUMENT_ID);
+  const unsubscribe = note.subscribe(() => {});
+  const check = note.checkHeldAttachments();
   await reached.promise;
+  expect(shownFile(note).status).toBe("unavailable");
   vault.tearleads.session.logout();
   signIn("alice");
   // The note learns of the sign-in when the page opens it again.
@@ -334,6 +340,7 @@ test("a sync that was ready before another sign-in is no reason to ask", async (
   answer.resolve();
   await check;
   expect(requests()).toBe(0);
+  unsubscribe();
 });
 
 test("a note from an earlier sign-in does not make requests repeat", async () => {

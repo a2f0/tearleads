@@ -140,8 +140,9 @@ async function checkFile(ctx: HeldFilesContext, slotId: string): Promise<void> {
   }
 }
 
-/** The document's lost files that were not asked for yet. */
+/** The lost files to ask for now: none while offline or signed out. */
 function unaskedLostFiles(ctx: HeldFilesContext): ReadonlyArray<string> {
+  if (!ctx.isOnline() || !ctx.isSignedIn()) return [];
   const statuses = ctx.getStatusBySlot();
   const asked = askedFor(ctx);
   return ctx
@@ -164,7 +165,7 @@ function unaskedLostFiles(ctx: HeldFilesContext): ReadonlyArray<string> {
  */
 export async function requestLostFiles(ctx: HeldFilesContext): Promise<void> {
   const documentId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
-  if (!documentId || !ctx.isOnline() || !ctx.isSignedIn()) return;
+  if (!documentId) return;
   const files = unaskedLostFiles(ctx);
   if (files.length === 0) return;
   const asked = askedFor(ctx);
