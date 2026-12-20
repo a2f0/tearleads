@@ -144,17 +144,22 @@ function canCancelMove(item: PendingWriteQueueItem): boolean {
   return caps.canCancelDocumentMove || caps.canCancelContainerMove;
 }
 
-/** The open question. One about a move closes when that move has ended. */
+/**
+ * The open question. One about a move shows the entry as it is now, and closes
+ * when that move has ended.
+ */
 function useOutgoingConfirmRequest(
   writes: ReadonlyArray<PendingWriteQueueItem>,
 ) {
   const [request, setRequest] = useState<ConfirmRequest | null>(null);
-  if (request?.mode === "cancel-move") {
-    const key = getWriteQueueItemKey(request.item);
-    const item = writes.find((write) => getWriteQueueItemKey(write) === key);
-    if (!item || !canCancelMove(item)) setRequest(null);
+  if (request?.mode !== "cancel-move") return [request, setRequest] as const;
+  const key = getWriteQueueItemKey(request.item);
+  const item = writes.find((write) => getWriteQueueItemKey(write) === key);
+  if (item && canCancelMove(item)) {
+    return [{ ...request, item }, setRequest] as const;
   }
-  return [request, setRequest] as const;
+  setRequest(null);
+  return [null, setRequest] as const;
 }
 
 function useOutgoingConfirmExecution(params: ExplorerOutgoingViewProps) {

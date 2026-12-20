@@ -7,6 +7,7 @@ import {
   rowFor,
 } from "../../../../../test/helpers/explorer/outgoingViewFixtures";
 import {
+  ARCHIVE_NODE,
   item,
   operation,
   upload,
@@ -207,13 +208,14 @@ test("the question before cancelling a move closes when the move has ended", () 
     },
     writes,
   });
-  const refusedMove = () =>
+  const refusedMove = (returnContainerId: string | null) =>
     item({
       operations: [
         operation({
           category: "access-lost",
           kind: "move",
           refusalCode: "move_access_denied",
+          returnContainerId,
           status: "blocked",
           targetContainerId: "refused-folder",
         }),
@@ -221,7 +223,7 @@ test("the question before cancelling a move closes when the move has ended", () 
       primaryRefusalCode: "move_access_denied",
       status: "error",
     });
-  const view = renderOutgoingView(shown([refusedMove()]));
+  const view = renderOutgoingView(shown([refusedMove(null)]));
   fireEvent.click(
     view.getByRole("button", {
       name: `${EXPLORER_LABELS.writeQueueRowActionsLabel}: Offline note`,
@@ -232,11 +234,12 @@ test("the question before cancelling a move closes when the move has ended", () 
       name: EXPLORER_LABELS.writeQueueCancelMoveAction,
     }),
   );
-  expect(view.getByRole("dialog")).toBeTruthy();
+  const inArchive = `It is then in "${ARCHIVE_NODE.name}" again.`;
+  expect(view.getByRole("dialog").textContent).not.toContain(inArchive);
 
-  // Reading the list again leaves the question open.
-  view.rerender(outgoingView(shown([refusedMove()])));
-  expect(view.getByRole("dialog")).toBeTruthy();
+  // Reading the list again leaves the question open, with the folder known now.
+  view.rerender(outgoingView(shown([refusedMove(ARCHIVE_NODE.id)])));
+  expect(view.getByRole("dialog").textContent).toContain(inArchive);
 
   // The note has edits left, but no move to cancel.
   view.rerender(outgoingView(shown([item()])));
