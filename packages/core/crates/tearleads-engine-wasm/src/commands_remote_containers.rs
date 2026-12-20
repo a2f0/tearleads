@@ -134,22 +134,7 @@ pub(crate) struct MutationCacheUpdate {
     pub(crate) prime_projection: Option<(String, Value)>,
 }
 
-pub(crate) fn path_container_ids(projection: &Value) -> Vec<String> {
-    projection
-        .get("path")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|b| {
-                    b.get("state")
-                        .and_then(|s| s.get("containerId"))
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
+pub(crate) use tearleads_engine::sync::mutations::path_container_ids;
 
 /// Executes a tape-driven container mutation against concrete ports. If it fails
 /// because a user or a group is out of date, reads that one and plans it again.

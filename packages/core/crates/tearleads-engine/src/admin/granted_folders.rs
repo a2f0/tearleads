@@ -12,16 +12,20 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::list_synced_containers_below;
 use tearleads_client::repos::local_sync_notices::record_folders_left_out;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::canonical::StringMap;
+use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::GroupPrincipalPolicyRef;
-use crate::sync::mutations::stale_levels::report_older_group_keys;
+use crate::sync::mutations::stale_levels::{StaleLevels, report_older_group_keys};
+use crate::sync::mutations::{
+    ContainerMutationContext, GroupPrincipalPolicyRef, ancestor_projection, is_forbidden_error,
+    path_container_ids, projection_with_current_ancestors,
+};
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations, ProjectionBatchFailure,
@@ -188,4 +192,62 @@ fn ids_in<'a>(policy: &'a Value, list: &str, id: &str) -> Vec<&'a str> {
     let entries = policy.get(list).and_then(Value::as_array);
     let ids = entries.into_iter().flatten().map(|entry| entry.pointer(id));
     ids.filter_map(|id| id?.as_str()).collect()
+}
+
+/// Renews the folder at `index` on `folder`'s path (and any outdated ancestors above it)
+/// if it still cites an older key of any group in `before_ctx.group_policies`.
+///
+/// Returns `Ok(true)` if at least one folder got a new key (so callers should evict cached
+/// projections on the path and re-read downstream folders), or `Ok(false)` if nothing
+/// needed a new key or an ancestor strictly above the leaf was inaccessible without
+/// changing anything. A missing second factor always propagates.
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP, crypto, verification, or storage failure.
+#[allow(clippy::too_many_arguments)]
+pub fn renew_returned_ancestor<S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    folder: &Value,
+    index: usize,
+    before_ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let path = path_container_ids(folder);
+    let (Some(id), Some(target)) = (path.get(index), ancestor_projection(folder, index)) else {
+        return Ok(false);
+    };
+    if StaleLevels::of(storage, &target, before_ctx.group_policies)?
+        .container_ids
+        .is_empty()
+    {
+        return Ok(false);
+    }
+    let keks_before = known_keks.len();
+    let repaired = projection_with_current_ancestors(
+        storage, client, crypto, rng, held, id, target, before_ctx, known_keks,
+    );
+    match repaired {
+        Err(ref err)
+            if index + 1 < path.len()
+                && (matches!(err, SyncError::ContainerKekRepairInaccessible { .. })
+                    || is_forbidden_error(err)) =>
+        {
+            Ok(known_keks.len() > keks_before)
+        }
+        repaired => {
+            let _ = repaired?;
+            Ok(true)
+        }
+    }
 }

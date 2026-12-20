@@ -207,3 +207,93 @@ fn a_rotation_rekeys_a_folder_whose_member_advanced_within_the_same_key_epoch() 
     assert_eq!(state.requests.len(), 1);
     assert!(state.requests[0].to_string().contains(&h2));
 }
+
+/// A rotation renews an accessible returned ancestor behind another group's newer key
+/// before planning a rekey for a granted folder below it, so the child wraps under the
+/// ancestor's renewed KEK rather than its outdated one.
+#[test]
+fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
+    use std::collections::BTreeSet;
+
+    use crate::admin::http::AdminHttpClient;
+    use crate::admin::personal_org_rotation_rekey::renew_returned_ancestors;
+    use crate::admin_group_commit_fixtures::SIGNED_AT;
+    use crate::sync::projections_wire::HeldProjectionCitations;
+    use crate::sync::step_left_out_folder_fixtures::{FOLDER, LeftOut, key_epoch_id};
+    use crate::sync_container_test_helpers::authed_mock_client;
+    use crate::test_support::FixedClock;
+
+    let mut left_out = LeftOut::new();
+    let alice = &left_out.team.alice;
+    let below = folder_in(&mut SplitMixRng(3), &left_out.old, "ctr-below", alice);
+    let old_parent_epoch = key_epoch_id(&left_out.old).to_owned();
+    left_out.folders.borrow_mut().push(below.clone());
+
+    let ids = ["ctr-below".to_owned()];
+    let may_be_deleted = BTreeSet::from(["ctr-below".to_owned()]);
+    let mut served = BTreeMap::from([("ctr-below".to_owned(), below)]);
+    let mut known_keks = StringMap::new();
+    let mut evicted = BTreeSet::new();
+    let clock = FixedClock(1_780_358_400_000);
+
+    left_out
+        .run(|team, http| {
+            let ctx = team.lane.mutation_context(SIGNED_AT);
+            let before_policies = ctx.group_policies.clone();
+            let mut admin_client =
+                AdminHttpClient::from_sync_client(authed_mock_client(http, &clock));
+            renew_returned_ancestors(
+                &mut team.here.storage,
+                &mut admin_client,
+                &PureRustBulkCrypto,
+                &mut SplitMixRng(0xB10C),
+                &mut HeldProjectionCitations::default(),
+                &ids,
+                &may_be_deleted,
+                &ctx,
+                &before_policies,
+                &mut served,
+                &mut known_keks,
+                &mut evicted,
+            )
+        })
+        .unwrap();
+
+    let writes = left_out.writes();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert_eq!(writes[0].0, "rekey");
+    assert_eq!(writes[0].1["event"]["objectId"], FOLDER);
+    assert_eq!(left_out.team.opened_by_bob(&left_out.requests), 0);
+    assert!(evicted.contains(FOLDER));
+    assert!(evicted.contains("ctr-below"));
+
+    let refreshed_below = served.get("ctr-below").unwrap();
+    let new_parent_epoch = refreshed_below["containerKeks"][0]["containerKeyEpochId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(new_parent_epoch, old_parent_epoch);
+
+    let ctx = left_out.team.lane.mutation_context(SIGNED_AT);
+    let mut plan_state = RekeyPlanState {
+        projections_by_id: served,
+        authored_paths: Vec::new(),
+        temp_keks: known_keks,
+        heads: Vec::new(),
+        requests: Vec::new(),
+    };
+    plan_rekeys_for_ids(
+        &mut left_out.team.here.storage,
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(0xB10D),
+        &ctx,
+        &ids,
+        &mut plan_state,
+    )
+    .unwrap();
+    assert_eq!(plan_state.requests.len(), 1);
+    assert_eq!(
+        plan_state.requests[0]["keyEpoch"]["parentContainerKeyEpochId"],
+        new_parent_epoch
+    );
+}

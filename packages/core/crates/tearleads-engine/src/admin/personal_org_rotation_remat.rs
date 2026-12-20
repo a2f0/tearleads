@@ -13,7 +13,7 @@ use super::granted_folders::report_returned_folders;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_rekey::{
-    RekeyPlanState, fetch_verified_projections, plan_rekeys_for_ids,
+    RekeyPlanState, fetch_verified_projections, plan_rekeys_for_ids, renew_returned_ancestors,
 };
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, load_group_summary,
@@ -211,6 +211,7 @@ pub(super) fn commit_rotated_group_with_rekeys<S, H, K, R, C>(
     org_policy_req: &Value,
     caller_keys: &CallerUnwrapKeys,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    target_policy_before: &GroupPrincipalPolicyRef,
     trust: &ResolvedRotationTrust,
     now_iso: &str,
     effects: &mut PersonalOrgRotationEffects,
@@ -240,7 +241,7 @@ where
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
     let granted = collect_btree_set(ids.iter().cloned());
-    let served = fetch_verified_projections(storage, client, held, &ids, &granted, &ctx)?;
+    let mut served = fetch_verified_projections(storage, client, held, &ids, &granted, &ctx)?;
     report_returned_folders(
         storage,
         served.values(),
@@ -249,11 +250,31 @@ where
         client.as_sync_client().api_origin(),
         now_iso,
     );
+    let mut before_policies = group_policies.clone();
+    let _ = before_policies.insert(
+        target_policy_before.principal_id.clone(),
+        target_policy_before.clone(),
+    );
+    let mut temp_keks = StringMap::new();
+    renew_returned_ancestors(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        &ids,
+        &granted,
+        &ctx,
+        &before_policies,
+        &mut served,
+        &mut temp_keks,
+        &mut effects.evicted_container_ids,
+    )?;
     let ids: Vec<String> = served.keys().cloned().collect();
     let mut plan_state = RekeyPlanState {
         projections_by_id: served,
         authored_paths: Vec::new(),
-        temp_keks: StringMap::new(),
+        temp_keks,
         heads: Vec::new(),
         requests: Vec::new(),
     };

@@ -273,7 +273,7 @@ mod step_left_out_folder_above_tests;
 #[cfg(test)]
 mod step_left_out_folder_attach_tests;
 #[cfg(test)]
-mod step_left_out_folder_fixtures;
+pub(crate) mod step_left_out_folder_fixtures;
 #[cfg(test)]
 mod step_left_out_folder_move_tests;
 #[cfg(test)]
@@ -312,7 +312,7 @@ mod step_projection_race_tests;
 mod step_projection_signers;
 pub(crate) mod step_recipient_refresh;
 #[cfg(test)]
-mod step_recipient_refresh_fixtures;
+pub(crate) mod step_recipient_refresh_fixtures;
 #[cfg(test)]
 mod step_recipient_refresh_identity_tests;
 #[cfg(test)]

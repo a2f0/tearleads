@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
-use tearleads_engine::admin::granted_folders::report_returned_folders;
+use tearleads_engine::admin::granted_folders::{renew_returned_ancestor, report_returned_folders};
 use tearleads_engine::admin::group_commit::GrantedContainers;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
@@ -13,10 +13,9 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::mutations::stale_levels::StaleLevels;
 use tearleads_engine::sync::mutations::{
-    ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead, ancestor_projection,
+    ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
     parse_and_verify_container_mutation_ack, parse_descendant_rekeys_required,
-    persist_acknowledged_container_mutations_atomically, projection_with_current_ancestors,
-    recite_held_pinned_descendants,
+    persist_acknowledged_container_mutations_atomically, recite_held_pinned_descendants,
 };
 use zeroize::Zeroizing;
 
@@ -154,35 +153,24 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
         let Some(index) = index else {
             continue;
         };
-        let (Some(id), Some(folder)) = (path.get(index), ancestor_projection(folder, index)) else {
-            continue;
+        let before_ctx = ContainerMutationContext {
+            group_policies: &before,
+            ..inputs.as_ctx(ports.signers)
         };
-        let stale = StaleLevels::of(ports.storage, &folder, &before)?;
-        if stale.container_ids.is_empty() {
-            continue;
-        }
-        renewed.extend(path.iter().cloned());
-        let repaired = projection_with_current_ancestors(
+        if !renew_returned_ancestor(
             ports.storage,
             ports.client.as_sync_client_mut(),
             &PureRustBulkCrypto,
             ports.rng,
             ports.held,
-            id,
             folder,
-            &ContainerMutationContext {
-                group_policies: &before,
-                ..inputs.as_ctx(ports.signers)
-            },
+            index,
+            &before_ctx,
             known_keks,
-        );
-        match repaired {
-            Err(
-                SyncError::ContainerKekRepairInaccessible { .. }
-                | SyncError::HttpStatus { status: 403, .. },
-            ) if index + 1 < path.len() => {}
-            repaired => drop(repaired?),
+        )? {
+            continue;
         }
+        renewed.extend(path.iter().cloned());
         // The folders below it have changed as well.
         folders = read(ports)?;
     }

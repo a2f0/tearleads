@@ -84,6 +84,16 @@ pub fn rebase_on_deepest_ancestor(served: &Value, speculative_paths: &[Value]) -
     best.map(|(_, proj)| proj)
 }
 
+/// The folder IDs on `projection`'s path from root to leaf.
+#[must_use]
+pub fn path_container_ids(projection: &Value) -> Vec<String> {
+    let levels = projection["path"].as_array().into_iter().flatten();
+    levels
+        .filter_map(|b| b.pointer("/state/containerId").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The projection of the folder at `index` on the path of `descendant`.
 #[must_use]
 pub fn ancestor_projection(descendant: &Value, index: usize) -> Option<Value> {

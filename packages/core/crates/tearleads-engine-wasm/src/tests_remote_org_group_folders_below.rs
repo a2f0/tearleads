@@ -224,12 +224,14 @@ fn a_folder_above_that_is_not_hers_stops_a_grant_but_no_removal() {
             "groupId": MEMBER_GRP, "containerId": BELOW_ID, "accessLevel": level,
         });
         let mut step = shared.groups.ask(operation, &grant);
+        let mut queries = 0_usize;
         while step["activeHttpRequestIds"] != json!([]) {
             let (id, _, url, body) = first_http(&step);
             if url.ends_with("/policy-commit") {
                 break;
             }
             assert!(url.ends_with("/writer-projections/query"), "{url}");
+            queries += 1;
             let answer = shared.read(&body["containerIds"]);
             let Groups { host, state, .. } = &mut shared.groups;
             step = deliver_json(host, state, id, 200, &answer);
@@ -240,8 +242,41 @@ fn a_folder_above_that_is_not_hers_stops_a_grant_but_no_removal() {
             is_removal,
             "{step}"
         );
-        if !is_removal {
+        if is_removal {
+            // One query for the folder below, one for the inaccessible folder above,
+            // and no wasted re-read when nothing above was renewed.
+            assert_eq!(queries, 2);
+        } else {
             assert_eq!(step["lastWorkflowResult"]["ok"], false, "{step}");
         }
     }
+}
+
+/// A missing second factor stops the whole removal rather than leaving the folder above
+/// behind.
+#[test]
+fn two_factor_required_on_the_folder_above_stops_the_removal() {
+    let (mut shared, _) = SharedFolder::with_a_folder_below();
+    let grant = json!({
+        "groupId": MEMBER_GRP, "containerId": BELOW_ID, "accessLevel": "read",
+    });
+    let mut step = shared.groups.ask("revokeGrant", &grant);
+    let mut saw_rekey = false;
+    while step["activeHttpRequestIds"] != json!([]) {
+        let (id, _, url, body) = first_http(&step);
+        if url.ends_with("/rekey") {
+            saw_rekey = true;
+            let refusal = json!({ "error": "2fa", "code": "organization_two_factor_required" });
+            let Groups { host, state, .. } = &mut shared.groups;
+            step = deliver_json(host, state, id, 403, &refusal);
+            break;
+        }
+        assert!(url.ends_with("/writer-projections/query"), "{url}");
+        let answer = shared.read(&body["containerIds"]);
+        let Groups { host, state, .. } = &mut shared.groups;
+        step = deliver_json(host, state, id, 200, &answer);
+    }
+    assert!(saw_rekey);
+    assert_eq!(step["activeHttpRequestIds"], json!([]), "{step}");
+    assert_eq!(step["lastWorkflowResult"]["ok"], false, "{step}");
 }

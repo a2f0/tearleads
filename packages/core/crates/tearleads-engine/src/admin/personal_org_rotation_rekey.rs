@@ -8,7 +8,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::{StringMap, collect_btree_map};
 use zeroize::Zeroizing;
 
-use super::granted_folders::query_folders_to_rewrite;
+use super::granted_folders::{query_folders_to_rewrite, renew_returned_ancestor};
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_remat::{
@@ -21,11 +21,12 @@ use super::policy_mutations::{
     PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalSigner,
     build_organization_directory_successor_policy, build_rotate_group_key_policy,
 };
-use super::policy_snapshot::parse_snapshot_from_summary;
+use super::policy_snapshot::{build_group_policy_ref, parse_snapshot_from_summary};
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerMutationPlanHead, ContainerRotationPlanInput,
-    build_container_rekey_plan, outdated_folder_above, rebase_on_deepest_ancestor,
+    GroupPrincipalPolicyRef, build_container_rekey_plan, outdated_folder_above, path_container_ids,
+    rebase_on_deepest_ancestor,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -64,6 +65,64 @@ where
         ctx.accept(storage, projection)?;
     }
     Ok(collect_btree_map(served))
+}
+
+/// Renews any accessible ancestor above the granted folders in `served` that still cites
+/// an older key of another group, before the granted folders wrap their new keys under it.
+///
+/// Only groups as they stand before this commit (`before_policies`) are used. If this user
+/// may not give the ancestor a new key, the rotation goes on without it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn renew_returned_ancestors<S, H, K, R, C>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    ids: &[String],
+    may_be_deleted: &BTreeSet<String>,
+    ctx: &ContainerMutationContext<'_>,
+    before_policies: &StringMap<GroupPrincipalPolicyRef>,
+    served: &mut BTreeMap<String, Value>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+    evicted: &mut BTreeSet<String>,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let before_ctx = ContainerMutationContext {
+        group_policies: before_policies,
+        ..*ctx
+    };
+    for id in ids {
+        let Some(folder) = served.get(id) else {
+            continue;
+        };
+        let path = path_container_ids(folder);
+        let Some(index) = path.iter().rposition(|cid| !may_be_deleted.contains(cid)) else {
+            continue;
+        };
+        if !renew_returned_ancestor(
+            storage,
+            client.as_sync_client_mut(),
+            crypto,
+            rng,
+            held,
+            folder,
+            index,
+            &before_ctx,
+            known_keks,
+        )? {
+            continue;
+        }
+        evicted.extend(path.iter().cloned());
+        *served = fetch_verified_projections(storage, client, held, ids, may_be_deleted, ctx)?;
+    }
+    Ok(())
 }
 
 pub(super) fn plan_rekeys_for_ids<S, R, C>(
@@ -283,6 +342,7 @@ where
         now_iso,
         now_epoch_ms,
     )?;
+    let target_policy_before = build_group_policy_ref(target_summary, None);
     let _ = commit_rotated_group_with_rekeys(
         storage,
         client,
@@ -297,6 +357,7 @@ where
         &org_policy.request_json,
         &caller_keys,
         &group_policies,
+        &target_policy_before,
         trust,
         now_iso,
         effects,

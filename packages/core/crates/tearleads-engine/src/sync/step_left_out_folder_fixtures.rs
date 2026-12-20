@@ -38,34 +38,34 @@ use super::step_recipient_refresh_fixtures::{
 };
 use super::step_repair::RepairDocumentAncestorsStep;
 
-pub(super) const FOLDER: &str = "ctr-left-out";
+pub(crate) const FOLDER: &str = "ctr-left-out";
 
 type LanePorts = ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, SplitMixRng>;
 
 /// The folder with a document in it, and a server that takes what is sent. An ordinary
 /// folder looks the same if the server keeps its newer state back.
-pub(super) struct LeftOut {
-    pub(super) team: Team,
+pub(crate) struct LeftOut {
+    pub(crate) team: Team,
     /// How Alice made the folder.
     made: ContainerCreatePlan,
     /// The folder with the key that Bob has.
-    pub(super) old: Value,
+    pub(crate) old: Value,
     /// Every folder that the server has, from the root down.
-    pub(super) folders: RefCell<Vec<Value>>,
+    pub(crate) folders: RefCell<Vec<Value>>,
     /// Served instead of the document that Alice made with the folder.
     pub(super) document: Option<Value>,
     /// Somebody gives the topmost folder a new key whenever the document is asked for.
     pub(super) is_restless: bool,
     /// The server's answer about a group breaks off in the middle.
     pub(super) cuts_groups_off: bool,
-    pub(super) requests: Vec<RecordedRequest>,
+    pub(crate) requests: Vec<RecordedRequest>,
     /// How often [`Self::rng`] was asked for.
     passes: u64,
 }
 
 impl LeftOut {
     /// This device has heard of the group's new key.
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut left_out = Self::unheard_of();
         left_out.hear_of_the_key();
         left_out
@@ -161,7 +161,7 @@ impl LeftOut {
     }
 
     /// Runs `act` against the server, which knows the group's new key.
-    pub(super) fn run<T>(
+    pub(crate) fn run<T>(
         &mut self,
         act: impl FnOnce(&mut Team, &mut dyn HttpPort) -> Result<T, SyncError>,
     ) -> Result<T, SyncError> {
@@ -232,7 +232,7 @@ impl LeftOut {
     }
 
     /// The writes, by the last part of their path.
-    pub(super) fn writes(&self) -> Vec<(&str, &Value)> {
+    pub(crate) fn writes(&self) -> Vec<(&str, &Value)> {
         let written = self.requests.iter().filter_map(|request| {
             let (_, name) = request.url.rsplit_once('/')?;
             Some((name, request.body.as_ref()?))
@@ -297,7 +297,7 @@ pub(super) fn keep(folders: &mut [Value], next: &Value) {
     }
 }
 
-pub(super) fn key_epoch_id(folder: &Value) -> &str {
+pub(crate) fn key_epoch_id(folder: &Value) -> &str {
     let keks = folder["containerKeks"].as_array().unwrap();
     keks.last().unwrap()["containerKeyEpochId"]
         .as_str()

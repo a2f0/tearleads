@@ -116,9 +116,9 @@ fn policies_of(org: &mut Organization) -> StringMap<Value> {
 
 /// Alice's organization with a group that Bob was in. Another device of hers has
 /// removed him, and this one has not heard of it yet.
-pub(super) struct Team {
-    pub(super) here: Organization,
-    pub(super) alice: UserActor,
+pub(crate) struct Team {
+    pub(crate) here: Organization,
+    pub(crate) alice: UserActor,
     /// The group with Bob, and after his removal.
     pub(super) states: [GroupPrincipalPolicyRef; 2],
     pub(super) served: [StringMap<Value>; 2],
@@ -127,7 +127,7 @@ pub(super) struct Team {
     /// The secret key of the group while Bob was in it.
     pub(super) bobs_group_key: Zeroizing<Vec<u8>>,
     /// The lane of this device, which has read the group with Bob in it.
-    pub(super) lane: DefaultSyncLaneExecutor,
+    pub(crate) lane: DefaultSyncLaneExecutor,
 }
 
 impl Team {
@@ -271,7 +271,7 @@ impl Team {
     }
 
     /// How many container keys in `writes` open with the group key that Bob has.
-    pub(super) fn opened_by_bob(&self, writes: &[RecordedRequest]) -> usize {
+    pub(crate) fn opened_by_bob(&self, writes: &[RecordedRequest]) -> usize {
         let key = (
             self.bobs_group_key.as_slice(),
             self.states[BEFORE].key_fingerprint.as_str(),
