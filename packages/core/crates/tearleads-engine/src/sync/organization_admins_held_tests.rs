@@ -36,7 +36,8 @@ fn a_device_that_is_behind_finds_who_has_joined_since() {
     let asked = install.server.requests.iter();
     let about = |path: &&String| path.starts_with("/principals/organization/");
     assert_eq!(asked.filter(about).count(), 0);
-    assert!(install.reported().is_empty());
+    let reported = install.reported();
+    assert!(reported.is_empty(), "{reported:?}");
 }
 
 /// An earlier version stored a group that Eve founded herself. It cites nobody, and
