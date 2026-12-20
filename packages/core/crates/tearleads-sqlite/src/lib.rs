@@ -30,6 +30,8 @@ mod repo_discovery_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_docs_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_enrollment_precommit_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_manifest_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_org_read_model_tests;
