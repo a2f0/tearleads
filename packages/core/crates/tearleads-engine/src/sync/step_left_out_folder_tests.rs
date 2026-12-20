@@ -54,7 +54,8 @@ const FOLDER: &str = "ctr-left-out";
 
 type LanePorts = ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, SplitMixRng>;
 
-/// The folder with a document in it, and a server that takes what is sent.
+/// The folder with a document in it, and a server that takes what is sent. An ordinary
+/// folder looks the same if the server keeps its newer state back.
 pub(super) struct LeftOut {
     pub(super) team: Team,
     /// How Alice made the folder.

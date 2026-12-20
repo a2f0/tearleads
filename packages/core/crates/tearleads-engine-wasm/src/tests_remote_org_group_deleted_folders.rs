@@ -20,6 +20,8 @@ struct SharedFolder {
     groups: Groups,
     /// The folder as the server has it. First with the first key of the group.
     folder: Value,
+    /// The folder [`OTHER_ID`], which the group does not have yet.
+    other: ContainerFixture,
     /// The server says that the folder was deleted.
     is_gone: bool,
 }
@@ -41,6 +43,7 @@ impl SharedFolder {
         cache_policy(&groups.host, &commit["groupPolicy"]);
         let actor = live_actor(&groups.fx.alice, ORG_ID);
         let folder = groups.shared_with(&cached_group(&groups.host, GROUP_ID), &actor);
+        let other = container(&groups.host, OTHER_ID, None, None, &actor);
         let mut storage = HostStoragePort::new(&groups.host);
         let row = ContainerRecord {
             id: CONTAINER_ID.to_owned(),
@@ -61,6 +64,7 @@ impl SharedFolder {
         let mut shared = Self {
             groups,
             folder,
+            other,
             is_gone: false,
         };
         shared.follow(&commit);
@@ -99,9 +103,7 @@ impl SharedFolder {
 
     /// What the server has of the folders `ids`.
     fn read(&self, ids: &Value) -> Value {
-        let actor = live_actor(&self.groups.fx.alice, ORG_ID);
-        let other = container(&self.groups.host, OTHER_ID, None, None, &actor);
-        let mut answer = projection_batch(ORG_ID, &[&other]);
+        let mut answer = projection_batch(ORG_ID, &[&self.other]);
         let first = if self.is_gone {
             failed(404, "container_not_found")
         } else {
@@ -140,14 +142,7 @@ impl SharedFolder {
 
     /// The states of both folders.
     fn states(&self) -> [Value; 2] {
-        let ids = json!([CONTAINER_ID, OTHER_ID]);
-        let bundles = self.read(&ids)["bundles"].take();
-        [CONTAINER_ID, OTHER_ID].map(|id| {
-            let mut states = bundles.as_object().unwrap().values().map(|it| &it["state"]);
-            let newest = states.by_ref().filter(|state| state["containerId"] == *id);
-            let newest = newest.max_by_key(|state| state["epoch"].as_u64());
-            newest.cloned().unwrap_or_default()
-        })
+        [&self.folder["path"][0], &self.other.bundle].map(|newest| newest["state"].clone())
     }
 
     /// The server accepts `commit`, which rewrites folders that were in the states
@@ -241,11 +236,10 @@ fn a_folder_that_the_server_only_refuses_to_show_stops_the_change() {
 #[test]
 fn a_commit_that_was_only_recovered_reports_its_folders_as_well() {
     let mut shared = SharedFolder::new();
-    let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
     shared.is_gone = true;
-    let asked = shared
-        .groups
-        .ask("removeUserFromGroup", &json!({ "userId": BOB_ID }));
+    // Adding the first person makes a new key. Alice made the group as an admin of the
+    // organization and is not in it, so she cannot open its key to hand it to Bob.
+    let asked = shared.groups.ask("addUserToGroup", &add_bob());
     let commit = shared.next_change(asked);
     let lost = json!({ "error": "unavailable" });
     let Groups { host, state, .. } = &mut shared.groups;
@@ -260,7 +254,7 @@ fn a_commit_that_was_only_recovered_reports_its_folders_as_well() {
     let (id, _, _, again) = first_http(&asked);
     assert_eq!(again, commit.body);
     let mut answer = json!({});
-    for name in ["organizationPolicy", "groupPolicy"] {
+    for name in ["organizationPolicy", "memberPolicy", "groupPolicy"] {
         answer[name] = receipt(&again[name]);
     }
     let Groups { host, state, .. } = &mut shared.groups;

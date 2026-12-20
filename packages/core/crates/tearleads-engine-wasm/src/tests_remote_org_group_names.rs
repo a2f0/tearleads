@@ -84,7 +84,7 @@ impl Groups {
     }
 }
 
-fn keys_of(actor: &LiveActor) -> CallerUnwrapKeys {
+pub(super) fn keys_of(actor: &LiveActor) -> CallerUnwrapKeys {
     let key = (actor.target.key_fingerprint.clone(), actor.kem_sk.clone());
     CallerUnwrapKeys {
         user_secret_keys_by_fingerprint: StringMap::from([key]),

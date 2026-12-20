@@ -88,12 +88,19 @@ export async function hideFolder({ id }: Folder): Promise<() => Promise<void>> {
 
 /**
  * Bob is removed from a group while the server says that one of its folders was
- * deleted. Then the folder is back, with the key that Bob still has.
+ * deleted. Then the folder is back, with the key that Bob still has. The people
+ * called `others` stay in the group.
  */
-export async function folderWithBobsKey(world: World) {
+export async function folderWithBobsKey(
+  world: World,
+  others: readonly string[] = [],
+) {
   const alice = await world.register("alice");
   const bob = await memberOf(world, alice, "bob");
   const { folder, team } = await folderOfGroup(world, alice, bob, "Hidden");
+  for (const name of others) {
+    await world.addToGroup(alice, team, await memberOf(world, alice, name));
+  }
   const document = await world.createDocument(alice, folder, "before");
   await expectAccess(world, document);
 

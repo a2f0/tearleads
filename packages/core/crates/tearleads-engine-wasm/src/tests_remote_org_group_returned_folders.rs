@@ -2,6 +2,10 @@
 //! a new key in a request of its own before anything else is done with it: the server
 //! takes one change of each folder in a commit.
 
+use tearleads_engine::admin::policy_snapshot::{load_cached_group_policy, opened_group_keys};
+use tearleads_engine::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
+
+use super::super::names::keys_of;
 use super::super::recipients::{cited, pin_identity};
 use super::*;
 use crate::tests_remote_mutations_fixtures::bundle_after;
@@ -44,12 +48,28 @@ impl SharedFolder {
             kek[field] = body[field].clone();
         }
         kek["accessManifestHash"] = next["manifestHash"].clone();
+        // They were those of the old key, and the server need not send them.
+        kek["recipientTargets"] = Value::Null;
         let history = kek["containerManifestHistory"].as_array_mut().unwrap();
         history.insert(0, before);
         self.folder["path"][0] = next;
         let Groups { host, state, .. } = &mut self.groups;
         let step = deliver_json(host, state, *id, 200, &ack);
         self.next_change(step)
+    }
+
+    /// The keys that Bob has while he is in the group, by fingerprint: the group's, and
+    /// his own.
+    fn keys_of_bob(&self) -> [(String, Zeroizing<Vec<u8>>); 2] {
+        let group = cached_group(&self.groups.host, GROUP_ID);
+        let mut storage = HostStoragePort::new(&self.groups.host);
+        let policy = load_cached_group_policy(&mut storage, GROUP_ID, &group.state_hash).unwrap();
+        let bob = live_actor(&self.groups.fx.bob, ORG_ID);
+        let (_, secret) = opened_group_keys(&policy, &keys_of(&bob)).remove(0);
+        [
+            (group.key_fingerprint, secret),
+            (bob.target.key_fingerprint, bob.kem_sk),
+        ]
     }
 
     /// What `commit` does to the folder.
@@ -148,6 +168,45 @@ fn a_removal_needs_no_request_of_its_own_for_the_folder() {
     let [folder, _] = shared.states();
     let _ = shared.accept(&commit, &[&folder]);
     assert_eq!(shared.incidents(), 1);
+}
+
+/// Taking the folder away from the group makes a new key in the commit as well. It is
+/// for Alice alone, and nothing that Bob has opens it.
+#[test]
+fn a_revoked_folder_needs_no_request_of_its_own() {
+    let mut shared = SharedFolder::new();
+    let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
+    // The group had the folder while he was in it.
+    let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
+    let group = cached_group(&shared.groups.host, GROUP_ID);
+    shared.folder = shared.groups.shared_with(&group, &alice);
+    let keys = shared.keys_of_bob();
+    let _ = shared.commit_without_the_folder("removeUserFromGroup", &remove_bob());
+    let opened_by_bob = |wraps: &Value| {
+        let opens = |wrap: &Value, (fingerprint, secret): &(String, Zeroizing<Vec<u8>>)| {
+            let [kem, key] = ["kemCipherText", "wrappedKey"].map(|name| wrap[name].as_str());
+            unwrap_container_kek_from_wrap(secret, fingerprint, kem.unwrap(), key.unwrap()).is_ok()
+        };
+        let wraps = wraps.as_array().unwrap().iter();
+        wraps
+            .filter(|wrap| keys.iter().any(|key| opens(wrap, key)))
+            .count()
+    };
+    let before = &shared.folder["containerKeks"][0]["wraps"];
+    assert_eq!(opened_by_bob(before), 1);
+
+    let revoked = json!({ "containerId": CONTAINER_ID });
+    let asked = shared.groups.ask("revokeGrant", &revoked);
+    let commit = shared.next_change(asked);
+    assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
+    let change = shared.change_in(&commit, "groupPolicy");
+    assert_eq!(change["event"]["eventType"], "container.revoke");
+    let old_key = &shared.folder["containerKeks"][0]["containerKeyEpochId"];
+    assert_ne!(change["keyEpoch"]["id"], *old_key);
+    let recipients = change["wraps"].as_array().unwrap().iter();
+    let recipients: Vec<_> = recipients.map(|wrap| &wrap["recipientId"]).collect();
+    assert_eq!(recipients, [USER_ID]);
+    assert_eq!(opened_by_bob(&change["wraps"]), 0);
 }
 
 /// The folder has its new key, but the server refuses the commit.

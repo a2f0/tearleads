@@ -150,3 +150,22 @@ test("a hidden folder that is moved needs one more new key, not one per move", a
   expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch + 4);
   await expectAccess(world, document);
 }, 300_000);
+
+test("a group that loses a hidden folder cannot read what is written later", async () => {
+  world = await World.create();
+  const { alice, document, folder, keyEpoch, team } = await folderWithBobsKey(
+    world,
+    ["carol"],
+  );
+  await expectAccess(world, document);
+
+  const current = world;
+  const writes = await writesOf(firstDevice(alice), () =>
+    current.revoke(alice, folder, team),
+  );
+  // The new key comes with the revocation, not in a request before it.
+  expect(writes).toEqual([]);
+  expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch + 1);
+  await world.editDocument(alice, document, "after the group lost it");
+  await expectAccess(world, document);
+}, 300_000);

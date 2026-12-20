@@ -271,8 +271,8 @@ impl Team {
     /// The document in a state of a folder that [`Self::folder_shared_with`] made.
     pub(super) fn document_in(&self, folder: &Value) -> (String, Value) {
         let id = folder["containerId"].as_str().unwrap();
-        let made = self.folder_shared_with(BEFORE, id).made;
-        document_in(&self.alice, &made, folder)
+        let made = self.folder_shared_with(BEFORE, id);
+        made.document_in(&self.alice, folder)
     }
 
     /// `folder` once another device has given it a new key, after Bob's removal.
@@ -378,6 +378,11 @@ impl Folder {
             current,
             made,
         }
+    }
+
+    /// The document that was made with the folder, with the folder as `state` has it.
+    pub(super) fn document_in(&self, alice: &UserActor, state: &Value) -> (String, Value) {
+        document_in(alice, &self.made, state)
     }
 }
 

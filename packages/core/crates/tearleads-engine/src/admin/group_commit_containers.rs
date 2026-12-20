@@ -74,6 +74,7 @@ impl GrantedContainers {
         };
         match &self.member {
             Some(member) if lists(&member.grants) => member.key_rotated,
+            _ if self.revoked_container_id.as_deref() == Some(container_id) => true,
             _ => self.key_rotated && lists(&self.grants),
         }
     }

@@ -16,18 +16,18 @@ use super::mutations::{
 use super::recipient_checkpoints::RecipientCheckpoints;
 use super::step_recipient_refresh_fixtures::{AFTER, BEFORE, Team};
 
-/// `folder` after Alice has moved it into a new folder `shelf`.
+/// `folder` after Alice has moved it into a new folder. `seed` makes both keys.
 fn moved(
     team: &Team,
     folder: &Value,
-    shelf: &str,
+    seed: u8,
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Value {
     let alice = &team.alice;
-    let shelf = make_root_plan(&mut TestRng(9), ORG, shelf, alice);
+    let shelf = make_root_plan(&mut TestRng(seed), ORG, &format!("ctr-shelf-{seed}"), alice);
     let outcome = build_container_move_plan(
         &PureRustBulkCrypto,
-        &mut SplitMixRng(11),
+        &mut SplitMixRng(u64::from(seed)),
         &ContainerRotationPlanInput {
             projection: folder,
             keyring_entries_override: None,
@@ -59,7 +59,7 @@ fn a_moved_folder_gets_one_more_key_and_later_moves_need_none() {
 
     let old = team.folder_shared_with(BEFORE, "ctr-moved").current;
     assert!(is_behind(&old));
-    let first = moved(&team, &old, "ctr-shelf-1", &groups);
+    let first = moved(&team, &old, 11, &groups);
     assert!(is_behind(&first));
     // Bob has none of the keys that the folder's new key is wrapped for.
     let wraps = first["containerKeks"].as_array().unwrap().last().unwrap()["wraps"].clone();
@@ -70,8 +70,8 @@ fn a_moved_folder_gets_one_more_key_and_later_moves_need_none() {
 
     let mut folder = team.renewed(&first);
     assert!(!is_behind(&folder));
-    for shelf in ["ctr-shelf-2", "ctr-shelf-3"] {
-        folder = moved(&team, &folder, shelf, &groups);
-        assert!(!is_behind(&folder), "{shelf}");
+    for seed in [12, 13] {
+        folder = moved(&team, &folder, seed, &groups);
+        assert!(!is_behind(&folder), "{seed}");
     }
 }
