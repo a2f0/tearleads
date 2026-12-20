@@ -103,9 +103,11 @@ names the [containers](../glossary/access.md#container) linked to the document.
   clients bound records from listings, so before each push and each queued move
   the client frees such a record from that document, queues its whole text and
   its attachments again, as a part may already have gone to that document,
-  keeps them parked as `foreign_document_create` until the user moves the
-  record, and records a security incident
+  parks them as `foreign_document_create`, and records a security incident
   ([`leave_foreign_document`](../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_cleanup.rs)).
+  If the user moves such a record, its create is refused and parked again while
+  the server holds the other document under that id. A copy of the record gets an
+  id of its own and syncs.
   Profiles of an organization, which any of its admins may create, are exempt.
   A read of
   the committed document that the server refuses (`403`) **MUST** be recorded on

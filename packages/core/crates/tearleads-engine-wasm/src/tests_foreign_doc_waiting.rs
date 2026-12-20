@@ -167,29 +167,42 @@ fn a_freed_note_waits_with_all_it_holds_once_also_after_a_restart() {
             install_credentials_with_extra_signer(&host, &mut state, &actor, &stranger());
             ask_for_sync(&host, &mut state, LOCAL_ID, &doc_id);
             server.serve(&host, &mut state);
-            assert_waits_once(&host, was_sent);
+            assert_waits_once(&host, &mut state);
             assert_eq!(server.creates, 0, "the user has not seen it yet");
         }
 
-        // The user moves it. The server has somebody else's document under that id.
+        // The user moves it. The server still has the stranger's document under its id, so
+        // the note is refused, listed again, and not sent once more by itself.
         let _ = move_to_archive(&host, &mut state, &since());
         server.create_status = already_exists();
-        server.serve(&host, &mut state);
-        assert_eq!(server.creates, 1, "{:?}", server.urls);
-        assert_waits_once(&host, was_sent);
+        for listed_again in [None, Some(ARCHIVE_ID), Some(ROOT_ID)] {
+            if let Some(folder) = listed_again {
+                let crawl = json!({ "containerId": folder });
+                let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+            }
+            server.serve(&host, &mut state);
+            assert_eq!(server.creates, 1, "{:?}", server.urls);
+            assert_waits_once(&host, &mut state);
+        }
         assert_eq!(server.read_sent(), Vec::<String>::new());
     }
 }
 
-/// The note is parked, named by one incident, and waits with its text and its file.
-fn assert_waits_once(host: &NativeCallbackHost, was_sent: bool) {
+/// The note is refused, named by one incident, and waits with its text and its file. The
+/// list of unsent changes shows it with its refusal.
+fn assert_waits_once(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     assert_parked_foreign_doc(host, LOCAL_ID);
-    assert_eq!(incidents(host).len(), 1, "sent before: {was_sent}");
+    assert_eq!(incidents(host).len(), 1);
     let waiting = waiting_updates(host);
-    assert_eq!(waiting.len(), 1, "sent before: {was_sent}");
-    assert_eq!(text_on_a_device(9, &[&waiting]), TEXT, "{was_sent}");
-    let (waiting, _) = waiting_files(host);
-    assert_eq!(waiting, ["blob-1"], "sent before: {was_sent}");
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(text_on_a_device(9, &[&waiting]), TEXT);
+    assert_eq!(waiting_files(host).0, ["blob-1"]);
+    let unsent = call_ok(host, state, "listPendingWrites", &json!({}));
+    let mut text = unsent["queuedUpdates"].as_array().unwrap().iter();
+    let note = text.find(|row| row["localId"] == LOCAL_ID).unwrap();
+    assert_eq!(note["syncFailureCode"], "foreign_document_create", "{note}");
+    let files = unsent["pendingAttachments"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{unsent}");
 }
 
 /// The note's text on another device that gets these updates, one after the other.
@@ -212,7 +225,9 @@ fn another_device_reads_a_freed_note_whole_and_what_was_typed_afterwards() {
     assert_parked_foreign_doc(&host, LOCAL_ID);
 
     // The note goes on with its history, and so under the writer number that it has.
-    let text = format!("{TEXT}, typed afterwards");
+    state = WasmEngineState::new();
+    start_authed_session(&host, &mut state);
+    let text = format!("Typed afterwards, before {TEXT}");
     let typed = json!({
         "localId": LOCAL_ID, "containerId": ROOT_ID, "organizationId": ORG_ID,
         "documentKind": "note", "title": TEXT, "text": text, "userId": USER_ID,
@@ -220,10 +235,9 @@ fn another_device_reads_a_freed_note_whole_and_what_was_typed_afterwards() {
     });
     let _ = call_ok(&host, &mut state, "saveDocument", &typed);
     let sent = waiting_updates(&host);
-    assert!(sent.len() > 1, "all that it held, and the edit");
-    assert_eq!(text_on_a_device(9, &[&sent]), text);
-    // A device that knows the number from the stranger's document loses nothing either.
+    // A device that knows the number from the stranger's document drops nothing as known.
     assert_eq!(text_on_a_device(10, &[&sent_before, &sent]), text);
+    assert_eq!(text_on_a_device(9, &[&sent]), text);
 }
 
 #[test]
