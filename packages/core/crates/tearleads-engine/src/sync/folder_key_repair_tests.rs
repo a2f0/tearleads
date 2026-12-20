@@ -21,7 +21,8 @@ use crate::sync_container_test_helpers::{SplitMixRng, signer_keys_for};
 use crate::test_support::TestRng;
 
 use super::super::SyncError;
-use super::super::coordinator_types::classify_sync_error;
+use super::super::coordinator::SyncEngine;
+use super::super::coordinator_types::{SyncEngineConfig, classify_sync_error};
 use super::super::executor_doc_ops::build_document_create_plan_with_id;
 use super::super::executor_workflows::DocumentSyncPrefetchOptions;
 use super::super::hex_lower;
@@ -35,6 +36,7 @@ use super::server_fixture::{Lane, Sent, Server};
 
 const QUERY: &str = "/containers/writer-projections/query";
 const DEEP: &str = "ctr-deep";
+const SECOND_FACTOR: &str = "organization_two_factor_required";
 
 pub(super) fn create_the_note(l: &mut Lane<'_, '_>, folder: &str) -> Result<(), SyncError> {
     let exec = &mut *l.exec;
@@ -156,6 +158,50 @@ fn a_writer_renews_the_folder_that_is_open_to_them() {
     let sent = case.run(lane, &server, |l| create_the_note(l, DEEP));
     let rekey = "/containers/ctr-deep/rekey";
     assert_eq!(sent.steps(), [QUERY, rekey, QUERY, "/documents"]);
+}
+
+/// An organization that wants a second factor refuses a folder key like everything
+/// else. The person hears of that, and the edit goes out by itself afterwards.
+#[test]
+fn an_edit_in_an_outdated_folder_waits_for_a_second_factor() {
+    for at_the_rekey in [false, true] {
+        let mut case = Removed::new();
+        let document = served_in(&case.document_in(&case.made_in), &case.stale);
+        case.write_note(Some(DOCUMENT), SUB);
+        let server = || Server::of(&[&case.stale], Some(&document));
+        let refusal = json!({ "code": SECOND_FACTOR, "error": "Turn it on" });
+        let refusing = if at_the_rekey {
+            server().refusing_rekeys(403, refusal)
+        } else {
+            server().closing_with(SUB, SECOND_FACTOR)
+        };
+        let later = server();
+
+        let mut engine = SyncEngine::new(SyncEngineConfig {
+            api_origin: "https://api.test".to_owned(),
+            app_kind: "documents".to_owned(),
+            user_id: "user-alice".to_owned(),
+            device_id: "device-alice".to_owned(),
+        });
+        engine.request_document_sync(NOTE.to_owned(), DOCUMENT.to_owned());
+        let waits = Some(SyncRefusalCode::TwoFactorRequired);
+        let mut now_ms = 1_000;
+        for (server, shown, sent_updates) in [(refusing, waits, 0), (later, None, 1)] {
+            let admitted = engine.scheduler_mut().admit_next(now_ms).unwrap();
+            let sent = case.run(case.lane(), &server, sync_the_note);
+            let (key, token) = (&admitted.key, admitted.token);
+            match &sent.result {
+                Ok(()) => engine.settle_lane(key, token),
+                Err(err) => engine.settle_failed_lane(key, token, now_ms, err),
+            }
+            assert_eq!(engine.primary_attention_code(), shown, "{:?}", sent.result);
+            let bodies = sent.bodies("/sync");
+            let updates = bodies.iter().map(|body| &body["outgoingUpdates"]);
+            let updates: usize = updates.map(|list| list.as_array().unwrap().len()).sum();
+            assert_eq!(updates, sent_updates, "{:?}", sent.steps());
+            now_ms = engine.scheduler_mut().next_wakeup_ms().unwrap_or(now_ms);
+        }
+    }
 }
 
 #[test]
@@ -358,4 +404,32 @@ fn only_the_first_grant_needs_a_current_path() {
     let shared = &sent.bodies("/share")[0]["keyEpoch"]["id"];
     let now = epoch_id(last_kek(&server.folder(&json!(SUB))));
     assert!(shared.is_null() || *shared == json!(now));
+}
+
+/// Whoever shares a folder that somebody was given directly may not open the one above:
+/// then the server decides. A missing second factor is no such case, and it would
+/// refuse the share as well.
+#[test]
+fn a_further_grant_below_a_closed_folder_is_sent_unless_a_second_factor_is_missing() {
+    let share = "/containers/ctr-deep/share";
+    for at_the_rekey in [false, true] {
+        for code in ["forbidden", SECOND_FACTOR] {
+            let mut case = Removed::new();
+            let (deep, _) = below_a_closed_folder(&mut case);
+            let server = Server::of(&[&deep, &case.stale], None);
+            let server = if at_the_rekey {
+                server.refusing_rekeys(403, json!({ "code": code, "error": "refused" }))
+            } else {
+                server.closing_with(SUB, code)
+            };
+            let bob = case.world.bob.target.clone();
+            let sent = case.run(case.lane(), &server, |l| share_with(l, DEEP, deep, &bob));
+            let was_sent = sent.steps().contains(&share);
+            assert_eq!(was_sent, code == "forbidden", "{code}: {:?}", sent.steps());
+            let err = sent.result.as_ref().unwrap_err();
+            let shown = classify_sync_error(err);
+            let is_second_factor = shown == Some(SyncRefusalCode::TwoFactorRequired);
+            assert_eq!(is_second_factor, code == SECOND_FACTOR, "{err:?}");
+        }
+    }
 }
