@@ -94,18 +94,6 @@ export type EngineRemoteContainerMutationInput =
   | (EngineRemoteContainerMutationBaseInput &
       (
         | {
-            readonly operation: "create";
-            readonly claimToken: string;
-            readonly parentProjection: Readonly<Record<string, unknown>>;
-            readonly containerId?: string;
-            readonly metadataDocumentId?: string;
-            readonly systemSlot?: string;
-            readonly initialGroupGrants?: ReadonlyArray<{
-              readonly principalId: string;
-              readonly accessLevel: string;
-            }>;
-          }
-        | {
             readonly operation: "share";
             readonly containerId: string;
             readonly projection: Readonly<Record<string, unknown>>;
@@ -121,24 +109,6 @@ export type EngineRemoteContainerMutationInput =
                   readonly accessLevel: string;
                 };
             readonly readModelCursor?: string;
-          }
-        | {
-            readonly operation: "move";
-            readonly claimToken: string;
-            readonly sourceProjection?: Readonly<Record<string, unknown>>;
-            readonly destProjection?: Readonly<Record<string, unknown>>;
-            readonly containerId?: string;
-            readonly destinationParentId?: string;
-            readonly adoptAppliedMove?: boolean;
-          }
-        | {
-            readonly operation: "rekey";
-            readonly claimToken: string;
-            readonly projection: Readonly<Record<string, unknown>>;
-            readonly keyringEntriesOverride?: ReadonlyArray<{
-              readonly containerKeyEpochId: string;
-              readonly keyMaterialBase64: string;
-            }>;
           }
         | {
             readonly operation: "revoke";

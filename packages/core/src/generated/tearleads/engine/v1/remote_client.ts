@@ -85,26 +85,11 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       for (const item of request?.signerPublicKeys ?? []) {
         assertWellFormedString("signer public keys.key fingerprint", item?.keyFingerprint);
       }
-      assertWellFormedString("parent projection json", request?.parentProjectionJson);
       assertWellFormedString("projection json", request?.projectionJson);
-      assertWellFormedString("source projection json", request?.sourceProjectionJson);
-      assertWellFormedString("dest projection json", request?.destProjectionJson);
       assertWellFormedString("container id", request?.containerId);
-      assertWellFormedString("metadata document id", request?.metadataDocumentId);
-      assertWellFormedString("system slot", request?.systemSlot);
-      for (const item of request?.initialGroupGrants ?? []) {
-        assertWellFormedString("initial group grants.principal id", item?.principalId);
-      }
-      for (const item of request?.initialGroupGrants ?? []) {
-        assertWellFormedString("initial group grants.access level", item?.accessLevel);
-      }
       assertWellFormedString("recipient.subject id", request?.recipient?.subjectId);
       assertWellFormedString("recipient.access level", request?.recipient?.accessLevel);
       assertWellFormedString("read model cursor", request?.readModelCursor);
-      assertWellFormedString("destination parent id", request?.destinationParentId);
-      for (const item of request?.keyringEntriesOverride ?? []) {
-        assertWellFormedString("keyring entries override.container key epoch id", item?.containerKeyEpochId);
-      }
       assertWellFormedString("subject type", request?.subjectType);
       assertWellFormedString("subject id", request?.subjectId);
       assertWellFormedString("local id", request?.localId);
@@ -371,26 +356,11 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       for (const item of request?.signerPublicKeys ?? []) {
         assertWellFormedString("signer public keys.key fingerprint", item?.keyFingerprint);
       }
-      assertWellFormedString("parent projection json", request?.parentProjectionJson);
       assertWellFormedString("projection json", request?.projectionJson);
-      assertWellFormedString("source projection json", request?.sourceProjectionJson);
-      assertWellFormedString("dest projection json", request?.destProjectionJson);
       assertWellFormedString("container id", request?.containerId);
-      assertWellFormedString("metadata document id", request?.metadataDocumentId);
-      assertWellFormedString("system slot", request?.systemSlot);
-      for (const item of request?.initialGroupGrants ?? []) {
-        assertWellFormedString("initial group grants.principal id", item?.principalId);
-      }
-      for (const item of request?.initialGroupGrants ?? []) {
-        assertWellFormedString("initial group grants.access level", item?.accessLevel);
-      }
       assertWellFormedString("recipient.subject id", request?.recipient?.subjectId);
       assertWellFormedString("recipient.access level", request?.recipient?.accessLevel);
       assertWellFormedString("read model cursor", request?.readModelCursor);
-      assertWellFormedString("destination parent id", request?.destinationParentId);
-      for (const item of request?.keyringEntriesOverride ?? []) {
-        assertWellFormedString("keyring entries override.container key epoch id", item?.containerKeyEpochId);
-      }
       assertWellFormedString("subject type", request?.subjectType);
       assertWellFormedString("subject id", request?.subjectId);
       assertWellFormedString("local id", request?.localId);

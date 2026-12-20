@@ -355,6 +355,10 @@ fn pending_replace_placement_preserves_server_links_across_trash_keep_and_chains
 #[test]
 fn rehydration_clears_dormant_metadata_for_revoked_create() {
     use tearleads_client::repos::container_reconcile::list_dormant_container_metadata_by_org;
+    use tearleads_client::repos::container_restorations::list_owed_container_restorations;
+
+    use super::super::container_restorations::containers_fence::listed_container;
+    use super::super::container_restorations::containers_restore::show_restored_container;
 
     use super::super::mutations::create_adoption::tests::{
         crawl_parent_page_once, seed_local_pending_create,
@@ -399,7 +403,6 @@ fn rehydration_clears_dormant_metadata_for_revoked_create() {
     let mut live = full_item("revoked-f", "admin", None);
     live["parentId"] = json!("root-1");
     live["updatedAt"] = json!(T2);
-    live["restorationId"] = json!("a".repeat(64));
     crawl_parent_page_once(
         &mut db,
         &clock,
@@ -409,6 +412,19 @@ fn rehydration_clears_dormant_metadata_for_revoked_create() {
         "r2",
         T2,
     );
+    let dormant = list_dormant_container_metadata_by_org(&mut db, "org-1").unwrap();
+    assert_eq!(dormant.len(), 1, "a listing alone shows no removed folder");
+    let owed = list_owed_container_restorations(&mut db).unwrap().remove(0);
+    let shown = show_restored_container(
+        &mut db,
+        &owed,
+        &listed_container(&owed).unwrap(),
+        &std::collections::BTreeSet::new(),
+        "r2",
+        T2,
+        &mut crate::sync::containers::ParentLaneCrawlOutcome::default(),
+    );
+    assert!(shown.unwrap());
     assert_eq!(
         list_dormant_container_metadata_by_org(&mut db, "org-1").unwrap(),
         Vec::new()

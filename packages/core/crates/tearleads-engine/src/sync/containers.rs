@@ -5,18 +5,13 @@
 //! Enforces:
 //! - `ContainerTombstoneRecovery.tla`: unsigned parent-lane listing tombstones
 //!   quarantine the root and every cached descendant with `AccessRevoked`
-//!   fences while strictly preserving `local_intents`, `documents` metadata,
-//!   and `container_restoration` receipts; explicit `Deleted` tombstones never
-//!   resurrect; standalone `404 container_not_found` lane failures never tear
-//!   down local containers without an explicit parent-lane tombstone (matching
-//!   TS discovery semantics so billing-purged local folders survive until
-//!   replacement recovery); `AccessRevoked` fences clear via generation-checked `clear_container_tombstone_if_generation` when an
-//!   item carries a `restorationId` distinct from its last applied receipt, or
-//!   when a pure descendant's single-use generation-bound `QuarantineParent`
-//!   marker matches a now-cleared parent quarantine generation.
-//!   Single-watermark deduplication matches TS `restorationReceipt.ts`;
-//!   multi-generation freshness across arbitrary historical IDs requires signed
-//!   writer-projection destination verification in the coordinator.
+//!   fences while strictly preserving `local_intents` and `documents` metadata;
+//!   explicit `Deleted` tombstones never resurrect; standalone
+//!   `404 container_not_found` lane failures never tear down local containers
+//!   without an explicit parent-lane tombstone (matching TS discovery semantics
+//!   so billing-purged local folders survive until replacement recovery); a
+//!   listing that names a folder behind an `AccessRevoked` fence only asks for
+//!   its signed state (`step_container_restore`), which alone lifts the fence.
 //! - `DiscoveryLaneResumption.tla`: discovered containers record owed
 //!   `document_lane_revalidations` BEFORE advancing the parent watermark
 //!   (`UnappliedLaneIsOwed`), and document lanes settle their revalidation
@@ -29,10 +24,14 @@ pub(super) mod container_roles;
 use std::collections::BTreeSet;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::container_restorations::count_container_removals;
 use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 
 use super::SyncError;
+use super::container_restorations::containers_batch_entry::LatePages;
+pub use super::container_restorations::containers_batch_entry::ParentLaneBatchEntry;
+use super::containers_apply::PageApplication;
 use super::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
 pub use super::containers_docs::{
     DocumentLaneBatchEntry, crawl_container_document_lane, step_container_document_lane_page,
@@ -67,7 +66,7 @@ use super::http::SyncHttpClient;
 /// [`step_container_document_lane_page`] for step-driven async hosts (`wasm32`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerLanePageStep {
-    /// Whether the page was applied without a terminal lane failure or tombstone abort.
+    /// Whether the crawl may go on, which a lane failure or a removed parent ends.
     pub applied: bool,
     /// Whether the server advertised additional pages beyond `next_watermark`.
     pub has_more: bool,
@@ -160,12 +159,15 @@ where
                     skip_watermark_write: false,
                     paused_org_ids: &empty_paused,
                     extra_preserved_root_ids: &empty_paused,
+                    // Nothing else runs here while the answer is on its way.
+                    removals_at_request: None,
+                    late_pages: LatePages::AskAgain(0),
                 },
                 &items,
                 &tombstones,
                 outcome,
                 &mut ignored_root_items,
-            )?;
+            )? == PageApplication::Applied;
             if applied && has_more {
                 let Some(ref next) = next_watermark else {
                     return Err(SyncError::protocol(
@@ -242,57 +244,6 @@ where
     )))
 }
 
-/// Input state for one container parent lane in [`step_container_parent_lanes_batch`].
-#[derive(Debug, Clone)]
-pub struct ParentLaneBatchEntry {
-    /// Parent container ID (`None` for root lane).
-    pub parent_id: Option<String>,
-    /// Stable wire `laneId` (`"root"`, `"root:membership"`, or `"parent:<id>"`).
-    pub lane_id: String,
-    /// Current persisted watermark, if any.
-    pub watermark: Option<SyncWatermarkWire>,
-    /// Active revalidation revision recorded for discovered children.
-    pub revalidation_revision: String,
-    /// Closed execution mode (`Delta`, `MembershipIds`, or `MembershipFull`).
-    pub mode: ParentLaneMode,
-    /// Organizations currently paused locally (excluded from access propagation).
-    pub paused_org_ids: BTreeSet<String>,
-    /// Live root IDs already observed by a paired membership sweep across earlier
-    /// rounds (preserved when an ancestor tombstone lands on a later `"root"` page).
-    pub preserved_root_ids: BTreeSet<String>,
-    /// Compact root items observed on the most recent applied root-lane page.
-    pub last_page_root_items: Vec<ContainerParentIdItemWire>,
-    /// Container IDs tombstoned on the most recent applied parent-lane page.
-    pub last_page_tombstoned_ids: Vec<String>,
-    /// Accumulated crawl outcome across pages.
-    pub outcome: ParentLaneCrawlOutcome,
-}
-
-impl ParentLaneBatchEntry {
-    /// Creates a standard full-page parent-lane batch entry.
-    #[must_use]
-    pub fn new(
-        parent_id: Option<String>,
-        lane_id: String,
-        watermark: Option<SyncWatermarkWire>,
-        revalidation_revision: String,
-        paused_org_ids: BTreeSet<String>,
-    ) -> Self {
-        Self {
-            parent_id,
-            lane_id,
-            watermark,
-            revalidation_revision,
-            mode: ParentLaneMode::Delta,
-            paused_org_ids,
-            preserved_root_ids: BTreeSet::new(),
-            last_page_root_items: Vec::new(),
-            last_page_tombstoned_ids: Vec::new(),
-            outcome: ParentLaneCrawlOutcome::default(),
-        }
-    }
-}
-
 fn check_parent_lane_next_step(
     applied: bool,
     has_more: bool,
@@ -332,6 +283,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
     entry.outcome.pages_fetched += 1;
     entry.last_page_root_items.clear();
     entry.last_page_tombstoned_ids.clear();
+    let removals_at_request = entry.removals_at_request.take();
     let lane_key = ContainerSyncLane::Parent(entry.parent_id.clone());
     match res {
         ContainerParentLaneResult::Failure { failure, .. } => {
@@ -381,12 +333,20 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
                     skip_watermark_write: entry.mode.skips_watermark_write(),
                     paused_org_ids: &entry.paused_org_ids,
                     extra_preserved_root_ids,
+                    removals_at_request,
+                    late_pages: entry.late_pages,
                 },
                 &items,
                 &tombstones,
                 &mut entry.outcome,
                 &mut entry.last_page_root_items,
             )?;
+            match applied {
+                PageApplication::Overtaken => return Ok(entry.ask_again()),
+                PageApplication::LeftOut => entry.late_pages = LatePages::LeftOut,
+                PageApplication::Applied | PageApplication::ParentRemoved => {}
+            }
+            let applied = applied != PageApplication::ParentRemoved;
             if applied {
                 entry.last_page_tombstoned_ids = entry
                     .outcome
@@ -429,6 +389,12 @@ where
             ids_only: entry.mode.is_ids_only(),
         })
         .collect();
+    if entries.iter().any(|e| e.removals_at_request.is_none()) {
+        let removals = count_container_removals(storage)?;
+        for entry in entries.iter_mut() {
+            let _ = entry.removals_at_request.get_or_insert(removals);
+        }
+    }
     let results = query_container_parent_lanes(client, &requests)?;
     let mut by_lane = tearleads_core::canonical::StringMap::new();
     let mut batch_live_root_ids = BTreeSet::new();

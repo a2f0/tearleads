@@ -76,7 +76,7 @@ pub(super) fn collect_projection_group_refs(
     }
 }
 
-fn collect_bundle_group_refs(bundle: &Value, out: &mut Vec<ReferencedGroupTarget>) {
+pub(super) fn collect_bundle_group_refs(bundle: &Value, out: &mut Vec<ReferencedGroupTarget>) {
     // Only use organizationId carried inside the signed bundle itself (never
     // fall back to an unsigned outer projection wrapper field).
     let org_id = bundle

@@ -138,12 +138,7 @@ type ContainerDocExtraCommand = Extract<
   {
     readonly method:
       | "getContainer"
-      | "listChildContainers"
-      | "deleteContainers"
-      | "searchContainers"
-      | "recordContainerTombstone"
       | "deleteDocument"
-      | "setDocumentContainerLinks"
       | "listDocumentContainerLinks"
       | "listDocumentHistory"
       | "listContacts";
@@ -169,38 +164,6 @@ async function dispatchContainerDocExtra(
         container: await engine.getContainer(command.containerId),
         kind: "container",
       };
-    case "listChildContainers":
-      return {
-        containers: await engine.listChildContainers(command.parentId),
-        kind: "containers",
-      };
-    case "deleteContainers":
-      return {
-        deletedCount: (
-          await engine.deleteContainers(
-            command.ids,
-            command.force !== undefined ? { force: command.force } : undefined,
-          )
-        ).deletedCount,
-        kind: "containersDeleted",
-      };
-    case "searchContainers":
-      return {
-        containerIds: await engine.searchContainers(
-          command.query,
-          command.limit,
-        ),
-        kind: "containerSearchResults",
-      };
-    case "recordContainerTombstone":
-      return {
-        kind: "containerTombstone",
-        tombstone: await engine.recordContainerTombstone(
-          command.containerId,
-          command.reason,
-          command.updatedAt,
-        ),
-      };
     case "deleteDocument":
       return {
         kind: "documentDeleted",
@@ -210,14 +173,6 @@ async function dispatchContainerDocExtra(
             ? { purgeBlobs: command.purgeBlobs }
             : {}),
         }),
-      };
-    case "setDocumentContainerLinks":
-      return {
-        containerIds: await engine.setDocumentContainerLinks(
-          command.localId,
-          command.containerIds,
-        ),
-        kind: "documentContainerLinks",
       };
     case "listDocumentContainerLinks":
       return {
@@ -327,12 +282,7 @@ function dispatchExtraCommand(
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "getContainer":
-    case "listChildContainers":
-    case "deleteContainers":
-    case "searchContainers":
-    case "recordContainerTombstone":
     case "deleteDocument":
-    case "setDocumentContainerLinks":
     case "listDocumentContainerLinks":
     case "listDocumentHistory":
     case "listContacts":

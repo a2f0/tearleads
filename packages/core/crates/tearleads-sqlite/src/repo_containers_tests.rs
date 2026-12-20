@@ -2,6 +2,9 @@
 
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::container_restorations::{
+    ContainerRestoration, list_owed_container_restorations, owe_container_restoration,
+};
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, VerifiedSessionRoot, clear_container_tombstone_if_generation,
     delete_containers_cascade, get_container, is_container_binding_superseded,
@@ -347,6 +350,26 @@ fn delete_containers_cascade_clears_container_tables_and_intents() {
         })
         .unwrap();
     assert_eq!(remaining_links.rows.len(), 0);
+}
+
+#[test]
+fn a_folder_that_is_removed_is_no_longer_asked_for() {
+    let mut conn = open_migrated_db();
+    seed_root_and_child_containers(&mut conn);
+    let asked = ContainerRestoration {
+        container_id: "child-1".to_owned(),
+        generation: 1,
+        listed_row: "{}".to_owned(),
+        listed_at: "2026-01-06".to_owned(),
+        root_lane: false,
+    };
+    owe_container_restoration(&mut conn, &asked).unwrap();
+    let owed = list_owed_container_restorations(&mut conn).unwrap();
+    assert_eq!(owed.len(), 1);
+
+    delete_containers_cascade(&mut conn, &["child-1"]).unwrap();
+
+    assert_eq!(list_owed_container_restorations(&mut conn).unwrap(), []);
 }
 
 #[test]

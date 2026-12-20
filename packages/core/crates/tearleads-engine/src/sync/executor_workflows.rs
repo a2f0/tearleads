@@ -8,6 +8,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use crate::blobs::BlobStorePort;
 
 use super::SyncError;
+use super::container_restorations::{ContainerRestorationOutcome, ContainerRestorationStep};
 use super::coordinator_types::SyncLaneExecutor;
 use super::document_sync_types::DocumentWriteAuthorizationEvidence;
 use super::executor::{
@@ -428,6 +429,28 @@ where
             local_id,
             document_id,
             now_iso,
+        )
+    }
+
+    fn restore_containers(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        step: &mut ContainerRestorationStep,
+        now_iso: &str,
+    ) -> Result<ContainerRestorationOutcome, SyncError> {
+        run_step_machine_blocking(
+            self,
+            storage,
+            client,
+            crypto,
+            rng,
+            held_citations,
+            now_iso,
+            |deps, incoming| step.step(deps, incoming),
         )
     }
 

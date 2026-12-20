@@ -69,8 +69,7 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) claimed_role_ids: BTreeSet<String>,
     /// Explicit per-intent completion-time backoff for recoverable adoption read refusals.
     pub(crate) adoption_retry_state: StringMap<AdoptionRetry>,
-    /// Per-(lane, subject) backoff for refused moves, carrying the active intent id
-    /// so replaced moves retry immediately and stale entries never clamp adoption backoffs.
+    /// Per-(lane, subject) backoff for refused moves, tagged with active intent id.
     pub(crate) refused_move_retry_state: StringMap<(String, AdoptionRetry)>,
     /// Unused login WebSocket ticket carried across pre-auth -> authenticated `syncInit`.
     pub(crate) pending_login_ws_ticket: Option<(String, String, LoginWsTicket)>,
@@ -408,6 +407,10 @@ impl WasmSyncRuntime {
             }
             PendingHttpOp::AttachmentSync(att_op) => {
                 self.finish_live_attachment_sync(host, blob_encryption, *att_op, response, effects);
+                None
+            }
+            PendingHttpOp::ContainerRestorations(op) => {
+                self.finish_container_restorations(host, *op, response, effects);
                 None
             }
             PendingHttpOp::DocumentPullPage(op) => {

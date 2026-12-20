@@ -22,10 +22,6 @@ import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 type ExtraDispatchResult =
   | CoLocatedRustEngineExtraResultPayload
-  | {
-      readonly kind: "containers";
-      readonly containers: ReturnType<EngineDomainMethods["listContainers"]>;
-    }
   | { readonly kind: "syncStatus"; readonly status: EngineWasmSyncStatus };
 
 type ContainerDocExtraRequest = Extract<
@@ -33,12 +29,7 @@ type ContainerDocExtraRequest = Extract<
   {
     readonly method:
       | "getContainer"
-      | "listChildContainers"
-      | "deleteContainers"
-      | "searchContainers"
-      | "recordContainerTombstone"
       | "deleteDocument"
-      | "setDocumentContainerLinks"
       | "listDocumentContainerLinks"
       | "listDocumentHistory"
       | "listContacts";
@@ -172,33 +163,6 @@ function dispatchContainerDocExtra(
         container: engine.getContainer(request.containerId),
         kind: "container",
       };
-    case "listChildContainers":
-      return {
-        containers: engine.listChildContainers(request.parentId),
-        kind: "containers",
-      };
-    case "deleteContainers":
-      return {
-        deletedCount: engine.deleteContainers(
-          request.ids,
-          request.force !== undefined ? { force: request.force } : undefined,
-        ).deletedCount,
-        kind: "containersDeleted",
-      };
-    case "searchContainers":
-      return {
-        containerIds: engine.searchContainers(request.query, request.limit),
-        kind: "containerSearchResults",
-      };
-    case "recordContainerTombstone":
-      return {
-        kind: "containerTombstone",
-        tombstone: engine.recordContainerTombstone(
-          request.containerId,
-          request.reason,
-          request.updatedAt,
-        ),
-      };
     case "deleteDocument":
       return {
         kind: "documentDeleted",
@@ -208,14 +172,6 @@ function dispatchContainerDocExtra(
             ? { purgeBlobs: request.purgeBlobs }
             : {}),
         }),
-      };
-    case "setDocumentContainerLinks":
-      return {
-        containerIds: engine.setDocumentContainerLinks(
-          request.localId,
-          request.containerIds,
-        ),
-        kind: "documentContainerLinks",
       };
     case "listDocumentContainerLinks":
       return {
@@ -329,12 +285,7 @@ export function dispatchExtraEngineCommand(
   }
   switch (request.method) {
     case "getContainer":
-    case "listChildContainers":
-    case "deleteContainers":
-    case "searchContainers":
-    case "recordContainerTombstone":
     case "deleteDocument":
-    case "setDocumentContainerLinks":
     case "listDocumentContainerLinks":
     case "listDocumentHistory":
     case "listContacts":

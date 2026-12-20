@@ -1,29 +1,30 @@
-//! End-to-end Rust tests for stateful `EngineContainerService` CRUD, search,
-//! tombstones, primary document, device-first mutations, and recovery folders.
+//! End-to-end Rust tests for stateful `EngineContainerService` CRUD, folder
+//! search, primary document, device-first mutations, and recovery folders.
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_proto::engine::v1::{
     BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse,
     CancelContainerMoveRequest, CancelContainerMoveResponse, ContainerSyncState,
-    ContainerTombstoneReason, CreateChildContainerRequest, CreateChildContainerResponse,
-    DeleteContainersRequest, DeleteContainersResponse, DiscardBlockedContainerCreateRequest,
-    DiscardBlockedContainerCreateResponse, DiscardRecoveryFolderRequest,
-    DiscardRecoveryFolderResponse, EnsureSystemContainerRequest, EnsureSystemContainerResponse,
-    GetContainerRequest, GetContainerResponse, ListChildContainersRequest,
-    ListChildContainersResponse, ListContainersRequest, ListContainersResponse,
-    ListRecoveryFoldersRequest, ListRecoveryFoldersResponse, MoveContainerRequest,
-    MoveContainerResponse, OrganizationIdFilter, RecordContainerTombstoneRequest,
-    RecordContainerTombstoneResponse, RenameContainerRequest, RenameContainerResponse,
-    SearchContainersRequest, SearchContainersResponse, SetContainerIconRequest,
-    SetContainerIconResponse, SetContainerPrimaryDocumentRequest,
-    SetContainerPrimaryDocumentResponse, UpsertContainerRequest, UpsertContainerResponse,
+    CreateChildContainerRequest, CreateChildContainerResponse,
+    DiscardBlockedContainerCreateRequest, DiscardBlockedContainerCreateResponse,
+    DiscardRecoveryFolderRequest, DiscardRecoveryFolderResponse, EnsureSystemContainerRequest,
+    EnsureSystemContainerResponse, ExplorerSliceParams, GetContainerRequest, GetContainerResponse,
+    GetSliceSnapshotRequest, GetSliceSnapshotResponse, ListContainersRequest,
+    ListContainersResponse, ListRecoveryFoldersRequest, ListRecoveryFoldersResponse,
+    MoveContainerRequest, MoveContainerResponse, OrganizationIdFilter, RenameContainerRequest,
+    RenameContainerResponse, SetContainerIconRequest, SetContainerIconResponse,
+    SetContainerPrimaryDocumentRequest, SetContainerPrimaryDocumentResponse,
+    UpsertContainerRequest, UpsertContainerResponse, get_slice_snapshot_request,
+    get_slice_snapshot_response,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::tests_proto_dispatch::ProtoHarness;
+
+const GET_SLICE: &str = "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot";
 
 pub(crate) type TestRes<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -145,83 +146,23 @@ fn proto_containers_crud_and_search() -> TestRes {
         ErrorCode::InvalidArgument,
     )?;
 
-    let children: ListChildContainersResponse = h.call(
-        &ctr_rpc("ListChildContainers"),
-        &ListChildContainersRequest {
-            parent_id: "root-p1".to_owned(),
-        },
-    )?;
-    assert_eq!(children.containers.len(), 1);
-
-    let search: SearchContainersResponse = h.call(
-        &ctr_rpc("SearchContainers"),
-        &SearchContainersRequest {
-            query: "Engineering".to_owned(),
-            limit: Some(10),
-        },
-    )?;
-    assert_eq!(search.container_ids, vec!["child-p1"]);
-    h.expect_err(
-        &ctr_rpc("SearchContainers"),
-        &SearchContainersRequest {
-            query: "Engineering".to_owned(),
-            limit: Some(0),
-        },
-        ErrorCode::InvalidArgument,
-    )?;
-    Ok(())
-}
-
-#[test]
-fn proto_containers_tombstone_and_delete_pause_guard() -> TestRes {
-    let mut h = ProtoHarness::open_migrated()?;
-    let _ = boot_root(&mut h, "root-t1", "org-t1")?;
-    let _ = create_child(&mut h, "root-t1", "org-t1", "child-t1", "Child", true)?;
-
-    let tomb: RecordContainerTombstoneResponse = h.call(
-        &ctr_rpc("RecordContainerTombstone"),
-        &RecordContainerTombstoneRequest {
-            container_id: "child-t1".to_owned(),
-            reason: ContainerTombstoneReason::Deleted.into(),
-            updated_at: Some("2026-12-16T00:00:00.000Z".to_owned()),
-        },
-    )?;
-    assert_eq!(tomb.generation, 1);
-    assert_eq!(tomb.reason, i32::from(ContainerTombstoneReason::Deleted));
-    h.expect_err(
-        &ctr_rpc("RecordContainerTombstone"),
-        &RecordContainerTombstoneRequest {
-            container_id: "child-t1".to_owned(),
-            reason: ContainerTombstoneReason::Unspecified.into(),
-            updated_at: None,
-        },
-        ErrorCode::InvalidArgument,
-    )?;
-
-    run_json_cmd(
-        &mut h,
-        "setOrgSyncPause",
-        &json!({ "organizationId": "org-t1", "paused": true }),
-    )?;
-    let pause_msg = h.expect_err_message(
-        &ctr_rpc("DeleteContainers"),
-        &DeleteContainersRequest {
-            ids: vec!["child-t1".to_owned()],
-            force: false,
-        },
-        ErrorCode::InvalidArgument,
-    )?;
-    assert!(pause_msg.contains("org_sync_paused"), "got: {pause_msg}");
-
-    let forced: DeleteContainersResponse = h.call(
-        &ctr_rpc("DeleteContainers"),
-        &DeleteContainersRequest {
-            ids: vec!["child-t1".to_owned()],
-            force: true,
-        },
-    )?;
-    assert_eq!(forced.deleted_count, 1);
-    assert_eq!(forced.retained_session_ids.len(), 0);
+    let explorer = |limit| {
+        let params = ExplorerSliceParams {
+            organization_id: None,
+            container_id: None,
+            search_query: Some("Engineering".to_owned()),
+            limit: Some(limit),
+        };
+        GetSliceSnapshotRequest {
+            params: Some(get_slice_snapshot_request::Params::Explorer(params)),
+        }
+    };
+    let found: GetSliceSnapshotResponse = h.call(GET_SLICE, &explorer(10))?;
+    let Some(get_slice_snapshot_response::State::Explorer(found)) = found.state else {
+        return Err("expected the explorer".into());
+    };
+    assert_eq!(found.search_container_ids, vec!["child-p1"]);
+    h.expect_err(GET_SLICE, &explorer(0), ErrorCode::InvalidArgument)?;
     Ok(())
 }
 

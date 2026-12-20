@@ -18,10 +18,7 @@ use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{create_document_with_peer_id, export_all_updates};
 use crate::sync::SyncError;
-use crate::sync::coordinator::{
-    ContainerRestorationVerification, SyncEngine, SyncEngineConfig, SyncEngineDeps,
-    SyncLaneExecutor,
-};
+use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps, SyncLaneExecutor};
 use crate::sync::coordinator_lanes::{SyncLaneKind, SyncLaneScheduler};
 use crate::sync::http::{LoginWsTicket, SessionContext, SyncHttpClient};
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -402,23 +399,4 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
         )
         .unwrap();
     assert!(engine.held_citations().bundles.is_empty());
-
-    // verify_container_restoration_destination refuses unavailable/403 destination projections.
-    let rest_err = engine
-        .verify_container_restoration_destination(
-            &mut deps,
-            "ctr-revoked",
-            &ContainerRestorationVerification {
-                signer_public_key: &[0_u8; 32],
-                previous_manifest: None,
-                previous_container_path: None,
-                parent_container_path: None,
-                destination_parent_container_path: None,
-                principal_policies: None,
-                persist_checkpoint: false,
-                now_iso: "2026-04-01T00:00:07.000Z",
-            },
-        )
-        .unwrap_err();
-    assert!(matches!(rest_err, SyncError::Crypto(_)));
 }

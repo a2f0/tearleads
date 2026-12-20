@@ -16,16 +16,9 @@ import {
   WORKFLOW_ENGINE_METHODS,
 } from "./coLocatedRustEngineWorkflowValidators";
 
-const MAX_EXTRA_ID_LIST_ITEMS = 10_000;
-
 export const EXTRA_ENGINE_METHODS = new Set<string>([
   "getContainer",
-  "listChildContainers",
-  "deleteContainers",
-  "searchContainers",
-  "recordContainerTombstone",
   "deleteDocument",
-  "setDocumentContainerLinks",
   "listDocumentContainerLinks",
   "listDocumentHistory",
   "listContacts",
@@ -73,14 +66,6 @@ function isOptPosInt(value: unknown): boolean {
   return (
     value === undefined ||
     (typeof value === "number" && Number.isInteger(value) && value > 0)
-  );
-}
-
-function isBoundedStringIdList(value: unknown): boolean {
-  return (
-    Array.isArray(value) &&
-    value.length <= MAX_EXTRA_ID_LIST_ITEMS &&
-    value.every(isNonEmptyString)
   );
 }
 
@@ -211,11 +196,6 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
       isOptBool(prop(obj, "discardUnsaved")),
   ],
   [
-    "deleteContainers",
-    (obj) =>
-      isBoundedStringIdList(prop(obj, "ids")) && isOptBool(prop(obj, "force")),
-  ],
-  [
     "deleteDocument",
     (obj) =>
       isNonEmptyString(prop(obj, "localId")) &&
@@ -249,7 +229,6 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
     "inspectDocumentHistory",
     (obj) => isValidInspectHistoryParams(prop(obj, "params")),
   ],
-  ["listChildContainers", (obj) => isNonEmptyString(prop(obj, "parentId"))],
   [
     "listContacts",
     (obj) =>
@@ -316,33 +295,11 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
     (obj) => isValidOpenSessionParams(prop(obj, "params")),
   ],
   [
-    "recordContainerTombstone",
-    (obj) => {
-      const reason = prop(obj, "reason");
-      return (
-        isNonEmptyString(prop(obj, "containerId")) &&
-        (reason === "deleted" || reason === "access_revoked") &&
-        isOptStr(prop(obj, "updatedAt"))
-      );
-    },
-  ],
-  [
     "runIndexBackfillBatch",
     (obj) =>
       isOptPosInt(prop(obj, "batchLimit")) &&
       isOptBool(prop(obj, "readOnly")) &&
       isOptStr(prop(obj, "afterDocumentLocalId")),
-  ],
-  [
-    "searchContainers",
-    (obj) =>
-      typeof prop(obj, "query") === "string" && isOptPosInt(prop(obj, "limit")),
-  ],
-  [
-    "setDocumentContainerLinks",
-    (obj) =>
-      isNonEmptyString(prop(obj, "localId")) &&
-      isBoundedStringIdList(prop(obj, "containerIds")),
   ],
   [
     "setOrgSyncPause",

@@ -88,7 +88,8 @@ impl Colleague {
             target: &alice.target,
             access_level: "admin",
         };
-        let folder = groups.shared_to(&for_alice, &bob);
+        let folder = create(&[&groups.container])["metadataProjection"].clone();
+        let folder = groups.share(&folder, &for_alice, &StringMap::new(), &bob);
         let signers = [(&alice, &groups.fx.alice), (&bob, &groups.fx.bob)].map(|(actor, keys)| {
             json!({
                 "userId": actor.author.signer_user_id,
@@ -141,11 +142,11 @@ fn a_new_device_changes_a_folder_of_an_organization_that_somebody_else_founded()
         let mut colleague = Colleague::new(bob_founded_it);
         colleague.groups.install_credentials();
 
-        let (asked, next) = colleague.ask("rekey");
+        let (asked, next) = colleague.ask("share");
         let of_the_policy = format!("/principals/organization/{OTHER_ORG}/policy");
         let reads = asked.iter().filter(|url| url.ends_with(&of_the_policy));
         assert_eq!(reads.count(), 1, "{asked:?}");
-        let is_sent = asked.last().unwrap().ends_with("/rekey");
+        let is_sent = asked.last().unwrap().ends_with("/share");
         assert_eq!(is_sent, bob_founded_it, "{asked:?} {next}");
         if !is_sent {
             let error = next["lastWorkflowResult"]["error"].as_str().unwrap();
