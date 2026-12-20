@@ -8,8 +8,10 @@
 use std::borrow::Cow;
 
 use tearleads_client::ports::StoragePort;
+use tearleads_core::canonical::StringMap;
 
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_chains::TrustedUserChainHistory;
 use super::named_identity::UnstoredIdentity;
 use super::remote_reset::run_sync_savepoint;
 use super::step_http::{StepPorts, StepRuntimeDeps};
@@ -26,6 +28,10 @@ impl HeldPeople {
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &UnstoredIdentity> {
         self.0.iter()
+    }
+
+    pub(super) fn contains(&self, user_id: &str) -> bool {
+        self.0.iter().any(|person| person.user_id() == user_id)
     }
 
     pub(super) fn of(person: UnstoredIdentity) -> Self {
@@ -46,6 +52,21 @@ impl HeldPeople {
             signers.extend(person.signers.clone());
         }
         Cow::Owned(signers)
+    }
+
+    /// The device chains in `known` and those of everyone here.
+    pub(super) fn histories<'h>(
+        &self,
+        known: &'h StringMap<TrustedUserChainHistory>,
+    ) -> Cow<'h, StringMap<TrustedUserChainHistory>> {
+        if self.is_empty() {
+            return Cow::Borrowed(known);
+        }
+        let mut histories = known.clone();
+        for person in &self.0 {
+            histories.extend(person.histories.clone());
+        }
+        Cow::Owned(histories)
     }
 
     /// Stores those whom `vouched` names, inside a transaction of the caller. The others are

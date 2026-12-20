@@ -20,6 +20,7 @@ use zeroize::Zeroizing;
 
 use super::SyncError;
 use super::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
+use super::held_people::HeldPeople;
 use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::principal_sync::ExpectedPrincipalHead;
@@ -93,6 +94,54 @@ impl std::fmt::Debug for StagedGroupPolicyWarmup {
     }
 }
 
+/// Persists staged policy checkpoints, organization ownership pins, and verified
+/// policy bundles inside a transaction of the caller.
+pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    staged: &StagedGroupPolicyWarmup,
+    now_iso: &str,
+) -> Result<(), tearleads_client::repos::RepoError> {
+    for cp in &staged.checkpoints {
+        let _ = pin_principal_policy_owner(
+            tx,
+            cp.principal_type,
+            &cp.principal_id,
+            &cp.organization_id,
+        )?;
+        let _ = advance_principal_policy_checkpoint(
+            tx,
+            cp.principal_type,
+            &cp.principal_id,
+            &cp.organization_id,
+            cp.version,
+            &cp.state_hash,
+            now_iso,
+        )?;
+        let history = staged.histories.iter().find(|it| {
+            it.principal_type == cp.principal_type
+                && it.principal_id == cp.principal_id
+                && it.state_hash == cp.state_hash
+        });
+        if let Some(history) = history {
+            store_verified_policy(tx, history, cp.version)?;
+        }
+    }
+    Ok(())
+}
+
+/// Merges verified group policies and unwrapped KEM keys into executor memory
+/// once their checkpoints have committed.
+pub(super) fn apply_warmed_group_policies(
+    staged: StagedGroupPolicyWarmup,
+    group_policies: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    caller_keys: &mut CallerUnwrapKeys,
+) {
+    group_policies.extend(staged.policies);
+    for (k, v) in staged.group_secret_keys_by_epoch_id.into_sorted_vec() {
+        let _ = caller_keys.group_secret_keys_by_epoch_id.insert(k, v);
+    }
+}
+
 /// Atomically commits staged group policy checkpoints (pinning organization
 /// ownership ONLY after the citing projection has been cryptographically
 /// verified) and merges verified group policies & KEM keys into the executor.
@@ -105,38 +154,10 @@ pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
 ) -> Result<(), SyncError> {
     if !staged.checkpoints.is_empty() {
         run_in_savepoint(storage, "commit_group_policies", |tx| {
-            for cp in &staged.checkpoints {
-                let _ = pin_principal_policy_owner(
-                    tx,
-                    cp.principal_type,
-                    &cp.principal_id,
-                    &cp.organization_id,
-                )?;
-                let _ = advance_principal_policy_checkpoint(
-                    tx,
-                    cp.principal_type,
-                    &cp.principal_id,
-                    &cp.organization_id,
-                    cp.version,
-                    &cp.state_hash,
-                    now_iso,
-                )?;
-                let history = staged.histories.iter().find(|it| {
-                    it.principal_type == cp.principal_type
-                        && it.principal_id == cp.principal_id
-                        && it.state_hash == cp.state_hash
-                });
-                if let Some(history) = history {
-                    store_verified_policy(tx, history, cp.version)?;
-                }
-            }
-            Ok(())
+            persist_warmed_group_policies(tx, &staged, now_iso)
         })?;
     }
-    group_policies.extend(staged.policies);
-    for (k, v) in staged.group_secret_keys_by_epoch_id.into_sorted_vec() {
-        let _ = caller_keys.group_secret_keys_by_epoch_id.insert(k, v);
-    }
+    apply_warmed_group_policies(staged, group_policies, caller_keys);
     Ok(())
 }
 
@@ -144,16 +165,28 @@ pub(super) fn group_epoch_id(pid: &str, key_epoch: u64, state_hash: &str) -> Str
     derive_principal_recipient_key_epoch_id("group", pid, key_epoch, state_hash)
 }
 
+fn missing_held_identities(
+    member_user_ids: &[String],
+    member_identities: &BTreeMap<String, String>,
+    held: &HeldPeople,
+) -> bool {
+    held.iter().any(|person| {
+        let uid = person.user_id();
+        member_user_ids.iter().any(|member| member == uid) && !member_identities.contains_key(uid)
+    })
+}
+
 pub(super) fn policy_satisfies_target(
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     caller_keys: &CallerUnwrapKeys,
     target: &ExpectedPrincipalHead,
     author_user_id: &str,
+    held: &HeldPeople,
 ) -> bool {
     let Some(existing) = group_policies.get(&target.principal_id) else {
         return false;
     };
-    let (matched, caller_is_member) = if existing.version == target.version
+    let (matched, caller_is_member, needs_identities) = if existing.version == target.version
         && existing.key_epoch == target.key_epoch
         && existing.state_hash == target.state_hash
         && existing.key_fingerprint == target.key_fingerprint
@@ -161,6 +194,7 @@ pub(super) fn policy_satisfies_target(
         (
             true,
             existing.member_user_ids.iter().any(|u| u == author_user_id),
+            missing_held_identities(&existing.member_user_ids, &existing.member_identities, held),
         )
     } else if let Some(hist) = existing.historical_heads.iter().find(|h| {
         h.version == target.version
@@ -171,11 +205,12 @@ pub(super) fn policy_satisfies_target(
         (
             true,
             hist.member_user_ids.iter().any(|u| u == author_user_id),
+            missing_held_identities(&hist.member_user_ids, &hist.member_identities, held),
         )
     } else {
-        (false, false)
+        (false, false, false)
     };
-    if !matched {
+    if !matched || needs_identities {
         return false;
     }
     if !caller_is_member {

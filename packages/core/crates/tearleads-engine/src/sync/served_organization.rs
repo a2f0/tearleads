@@ -27,6 +27,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use super::SyncError;
 use super::containers_types::iso_timestamp_is_strictly_newer;
 use super::document_stale_heal_support::req_field;
+use super::mutations::projection_signers::Signatures;
 
 /// The operation of an incident about a false organization that this device once
 /// accepted. Edits may have gone there.
@@ -70,18 +71,42 @@ pub(super) fn hold_to_known_organization<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
 ) -> Result<BTreeSet<FalseRecord>, SyncError> {
+    hold_to_known_organization_for(storage, projection, None)
+}
+
+/// Like [`hold_to_known_organization`], but when `signatures` is supplied, any
+/// unreferenced `authorizingContainerPaths` entry is treated like a public path
+/// (still refused on cross-organization conflict, never mutating local records).
+pub(super) fn hold_to_known_organization_for<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+    signatures: Option<&Signatures>,
+) -> Result<BTreeSet<FalseRecord>, SyncError> {
     let mut false_records = BTreeSet::new();
     let mut held = BTreeSet::new();
     if let Some(manifest) = projection.get("documentManifest") {
         let (_, id, organization_id) = served_identity(manifest, "documentId")?;
         false_records.extend(hold_document(storage, id, organization_id)?);
         let folders = |paths| projection.get(paths).and_then(Value::as_array);
+        let mut outdated = BTreeSet::new();
         for container in folders("authorizingContainerPaths").into_iter().flatten() {
-            hold_path(storage, container, &mut held, &mut false_records)?;
+            let leaf_mh = container
+                .get("path")
+                .and_then(Value::as_array)
+                .and_then(|p| p.last())
+                .and_then(|b| b.get("manifestHash"))
+                .and_then(Value::as_str);
+            let is_referenced =
+                signatures.is_none_or(|sigs| leaf_mh.is_some_and(|mh| sigs.contains_folder(mh)));
+            let target = if is_referenced {
+                &mut false_records
+            } else {
+                &mut outdated
+            };
+            hold_path(storage, container, &mut held, target)?;
         }
         // No checkpoint is compared with these, so they may be outdated and must set
         // nothing right.
-        let mut outdated = BTreeSet::new();
         for container in folders("linkedContainerPublicPaths").into_iter().flatten() {
             hold_path(storage, container, &mut held, &mut outdated)?;
         }

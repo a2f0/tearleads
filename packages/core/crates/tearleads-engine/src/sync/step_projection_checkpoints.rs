@@ -16,10 +16,12 @@ use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificatio
 
 use super::containers::container_roles::confirm_signed_container;
 use super::document_stale_heal_support::req_field;
+use super::mutations::projection_signers::Signatures;
 use super::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::root_founders::{Founders, refused_root};
 use super::served_organization::{
-    hold_to_known_organization, incident_operation, settle_false_records,
+    hold_to_known_organization, hold_to_known_organization_for, incident_operation,
+    settle_false_records,
 };
 use super::step_projection::ProjectionTarget;
 use super::{SyncError, WriterKeyMap};
@@ -166,10 +168,14 @@ fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: &[Value],
     links: &StringMap<(Option<String>, i64)>,
+    only_folders: Option<&Signatures>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     for bundle in path {
         let mh = req_field(bundle, "manifestHash", "container path bundle")?;
+        if only_folders.is_some_and(|sigs| !sigs.contains_folder(mh)) {
+            continue;
+        }
         let state = bundle
             .get("state")
             .ok_or_else(|| SyncError::protocol("container path bundle missing state"))?;
@@ -198,6 +204,7 @@ fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
 pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc_projection: &Value,
+    only_folders: Option<&Signatures>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let manifest = doc_projection
@@ -237,7 +244,7 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
         }
     }
     run_checkpoint_savepoint(storage, "proj_doc_cp", |tx| {
-        let false_records = hold_to_known_organization(tx, doc_projection)?;
+        let false_records = hold_to_known_organization_for(tx, doc_projection, only_folders)?;
         advance_checked_checkpoint(
             tx,
             &AccessManifestCheckpoint {
@@ -256,7 +263,13 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
         {
             for entry in auth_paths {
                 if let Some(path) = entry.get("path").and_then(Value::as_array) {
-                    advance_container_path_checkpoints(tx, path, &ctr_links, now_iso)?;
+                    advance_container_path_checkpoints(
+                        tx,
+                        path,
+                        &ctr_links,
+                        only_folders,
+                        now_iso,
+                    )?;
                 }
             }
         }
@@ -354,6 +367,7 @@ fn manifest_is_current<S: StoragePort + ?Sized>(
 /// Compares the projections that the server sent along with the one it was asked
 /// for, and leaves out those it refuses. Asking for one of them by itself then
 /// refuses it again and records why.
+#[cfg(test)]
 pub(super) fn accept_extra_projections<S: StoragePort + ?Sized>(
     storage: &mut S,
     extras: Vec<(String, Value)>,
@@ -361,7 +375,7 @@ pub(super) fn accept_extra_projections<S: StoragePort + ?Sized>(
 ) -> Result<Vec<(String, Value)>, SyncError> {
     let mut accepted = Vec::with_capacity(extras.len());
     for (id, projection) in extras {
-        match accept_extra_projection(storage, &projection, now_iso) {
+        match accept_extra_projection(storage, &projection, None, now_iso) {
             Ok(()) => accepted.push((id, projection)),
             Err(SyncError::Keying(_)) => {}
             Err(err) => return Err(err),
@@ -377,10 +391,11 @@ pub(super) fn accept_extra_projections<S: StoragePort + ?Sized>(
 pub(super) fn accept_extra_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
+    only_folders: Option<&Signatures>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if projection.get("documentManifest").is_some() {
-        advance_document_manifest_checkpoint(storage, projection, now_iso)
+        advance_document_manifest_checkpoint(storage, projection, only_folders, now_iso)
     } else {
         enforce_container_projection_checkpoint(storage, projection, now_iso)
     }
@@ -398,7 +413,7 @@ pub(super) fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
         collect_container_projection_links(projection, &mut links);
         run_checkpoint_savepoint(storage, "proj_ctr_cp", |tx| {
             let false_records = hold_to_known_organization(tx, projection)?;
-            advance_container_path_checkpoints(tx, path, &links, now_iso)?;
+            advance_container_path_checkpoints(tx, path, &links, None, now_iso)?;
             settle_false_records(tx, false_records, now_iso)
         })?;
     }
@@ -411,6 +426,7 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
     storage: &mut S,
     target: &ProjectionTarget,
     projection: &Value,
+    only_folders: Option<&Signatures>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     match target {
@@ -420,7 +436,7 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
         ProjectionTarget::Document(_)
         | ProjectionTarget::DocumentBatch { .. }
         | ProjectionTarget::ContainerMetadata { .. } => {
-            advance_document_manifest_checkpoint(storage, projection, now_iso)?;
+            advance_document_manifest_checkpoint(storage, projection, only_folders, now_iso)?;
         }
     }
     Ok(())

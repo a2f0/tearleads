@@ -144,11 +144,11 @@ impl GroupPolicyWarmupStep {
         bundle: &Value,
     ) -> Result<Option<HttpRequest>, SyncError> {
         self.checking = Some((organization_id.clone(), organization_id.clone()));
-        let signers = resolve_policy_signers_for_bundle(
-            bundle,
-            deps.exec.signer_public_keys(),
-            deps.exec.trusted_chain_histories(),
-        )?;
+        let signers = {
+            let keys = self.held.signers(deps.exec.signer_public_keys());
+            let histories = self.held.histories(deps.exec.trusted_chain_histories());
+            resolve_policy_signers_for_bundle(bundle, &keys, &histories)?
+        };
         match OrganizationDirectory::verify(bundle, &organization_id, &signers, existing_cp) {
             Ok(directory) => {
                 self.keep_if_needed_again(bundle, deps.env.now_iso);
@@ -186,7 +186,7 @@ impl GroupPolicyWarmupStep {
         self.checking = Some((organization_id.clone(), admins_id.clone()));
         let verified = verify_group_bundle_core(
             bundle,
-            deps.exec,
+            (deps.exec, &self.held),
             None,
             Some(directory.admins_head()),
             existing_cp,

@@ -13,7 +13,6 @@ use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::executor::DefaultSyncLaneExecutor;
 use super::executor_chains::TrustedUserChainHistory;
 use super::group_owners::check_stored_group_owners;
 use super::held_people::HeldPeople;
@@ -31,11 +30,8 @@ use super::step_projection_checkpoints::{
     accept_extra_projection, enforce_and_advance_projection_checkpoints,
     enforce_container_projection_checkpoint,
 };
-use super::step_projection_codec::is_served_document;
+use super::step_projection_codec::{VerifiedServedBatch, is_served_document};
 use super::{SyncError, WriterKeyMap};
-
-/// What the server sent along without being asked for it, by ID.
-type Extras = Vec<(String, Value)>;
 
 /// The IDs of users whom something that this device has accepted vouches for.
 #[must_use]
@@ -61,6 +57,7 @@ impl VouchedUsers {
     ///
     /// # Errors
     /// Returns [`SyncError::Keying`] if nobody names one of them, or names somebody else.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn compared(
         signatures: &[Signatures],
         held: &HeldPeople,
@@ -68,28 +65,36 @@ impl VouchedUsers {
     ) -> Result<Self, SyncError> {
         let mut vouched = BTreeSet::new();
         for signed in signatures {
-            let signers = signed.signers();
-            for person in held.iter().filter(|it| signers.contains(it.user_id())) {
-                let user_id = person.user_id();
-                let named = signed.named_by_others(user_id, groups);
-                let is_expected = !named.is_empty() || signed.made_a_root(user_id);
-                if !is_expected || !named.into_iter().all(|it| person.matches(it)) {
-                    return Err(SyncError::Keying(KeyingRefusal::verification(
-                        KeyingVerificationCode::HashMismatch,
-                        format!(
-                            "the identity served for user {user_id} is not the one that folders name"
-                        ),
-                    )));
-                }
-                let _ = vouched.insert(user_id.to_owned());
-            }
+            vouched.extend(Self::compared_one(signed, held, groups)?.0);
         }
         Ok(Self(vouched))
     }
 
-    /// The one exception: the signers of a group's policy are stored before it is verified.
-    pub(super) fn signers_of_unverified_policy(user_ids: &[String]) -> Self {
-        Self(user_ids.iter().cloned().collect())
+    pub(super) fn compared_one(
+        signed: &Signatures,
+        held: &HeldPeople,
+        groups: &StringMap<GroupPrincipalPolicyRef>,
+    ) -> Result<Self, SyncError> {
+        let mut vouched = BTreeSet::new();
+        if held.is_empty() {
+            return Ok(Self(vouched));
+        }
+        let signers = signed.signers();
+        for person in held.iter().filter(|it| signers.contains(it.user_id())) {
+            let user_id = person.user_id();
+            let named = signed.named_by_others(user_id, groups);
+            let is_expected = !named.is_empty() || signed.made_a_root(user_id);
+            if !is_expected || !named.into_iter().all(|it| person.matches(it)) {
+                return Err(SyncError::Keying(KeyingRefusal::verification(
+                    KeyingVerificationCode::HashMismatch,
+                    format!(
+                        "the identity served for user {user_id} is not the one that folders name"
+                    ),
+                )));
+            }
+            let _ = vouched.insert(user_id.to_owned());
+        }
+        Ok(Self(vouched))
     }
 }
 
@@ -110,8 +115,16 @@ pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
     Ok(signatures)
 }
 
-/// Accepts the verified `projection` and those of `extras` that hold up. Returns these
-/// extras, and whom of `held` all of them vouch for.
+/// Outcome of accepting a verified primary projection and its batch extras.
+pub(super) struct AcceptedServed {
+    pub(super) extras: Vec<(String, Value)>,
+    pub(super) vouched: VouchedUsers,
+    pub(super) any_extra_rejected: bool,
+}
+
+/// Accepts the verified `projection` and those of `verified.extras` that hold up.
+/// Returns accepted extras, vouched newcomers from `held`, and whether any extra
+/// was rejected.
 ///
 /// Each one is judged as if it had been read alone, so neither the others nor their order
 /// matter. An extra that does not hold up is left out and read alone later. If it is only
@@ -124,39 +137,41 @@ pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
 /// somebody else than others say.
 pub(super) fn accept_served<S: StoragePort + ?Sized>(
     storage: &mut S,
-    exec: &DefaultSyncLaneExecutor,
     env: &StepHttpEnv<'_>,
     target: &ProjectionTarget,
     projection: &Value,
-    extras: Extras,
+    verified: VerifiedServedBatch,
     held: &HeldPeople,
-) -> Result<(Extras, VouchedUsers), SyncError> {
-    let signers = held.signers(exec.signer_public_keys());
-    let groups = exec.group_policies();
-    let compare = |storage: &mut S, is_extra: bool, served: &Value| {
-        let of_this = if is_served_document(target, is_extra, served) {
-            Signatures::of_document(served, &signers, groups)?
-        } else {
-            Signatures::of_container(served, &signers, groups)?
-        };
-        check_public_folders(storage, &of_this)?;
-        VouchedUsers::compared(&[of_this], held, groups)
-    };
-    enforce_and_advance_projection_checkpoints(storage, target, projection, env.now_iso)?;
-    let mut vouched = compare(storage, false, projection)?;
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+) -> Result<AcceptedServed, SyncError> {
+    let VerifiedServedBatch { primary, extras } = verified;
+    let mut any_extra_rejected = false;
+    enforce_and_advance_projection_checkpoints(
+        storage,
+        target,
+        projection,
+        Some(&primary),
+        env.now_iso,
+    )?;
+    check_public_folders(storage, &primary)?;
+    let mut vouched = VouchedUsers::compared_one(&primary, held, groups)?;
     let mut accepted = Vec::new();
-    for (id, extra) in extras {
+    for (id, extra, signatures) in extras {
         let compared = run_sync_savepoint(storage, "accept_extra", |tx| {
-            accept_extra_projection(tx, &extra, env.now_iso)?;
-            compare(tx, true, &extra)
+            accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
+            check_public_folders(tx, &signatures)?;
+            VouchedUsers::compared_one(&signatures, held, groups)
         });
         match compared {
             Ok(more) => {
                 vouched.0.extend(more.0);
                 accepted.push((id, extra));
             }
-            Err(err) if is_checkpoint_conflict(&err) => {}
+            Err(err) if is_checkpoint_conflict(&err) => {
+                any_extra_rejected = true;
+            }
             Err(err @ SyncError::Keying(_)) => {
+                any_extra_rejected = true;
                 let of_this = if is_served_document(target, true, &extra) {
                     ProjectionTarget::Document(id)
                 } else {
@@ -167,7 +182,11 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
             Err(err) => return Err(err),
         }
     }
-    Ok((accepted, vouched))
+    Ok(AcceptedServed {
+        extras: accepted,
+        vouched,
+        any_extra_rejected,
+    })
 }
 
 /// Compares the folders that a document comes with only in public, because this device cannot
@@ -177,12 +196,26 @@ fn check_public_folders<S: StoragePort + ?Sized>(
     storage: &mut S,
     signatures: &Signatures,
 ) -> Result<(), SyncError> {
-    for (organization_id, id, present) in signatures.public_folders() {
-        let known = get_access_manifest_checkpoint(storage, "container", organization_id, id)?;
-        if known.is_some_and(|known| !signatures.has_had(present, &known.manifest_hash)) {
+    for (organization_id, id, present, epoch) in signatures.public_folders() {
+        let Some(known) =
+            get_access_manifest_checkpoint(storage, "container", organization_id, id)?
+        else {
+            continue;
+        };
+        if !signatures.has_had(present, &known.manifest_hash) {
+            let (code, message) = if epoch < known.epoch {
+                (
+                    KeyingVerificationCode::Rollback,
+                    "a public folder is older than the state that this device has verified",
+                )
+            } else {
+                (
+                    KeyingVerificationCode::Equivocation,
+                    "a public folder conflicts with the state that this device has verified",
+                )
+            };
             return Err(SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::Rollback,
-                "a public folder does not come after the state that this device has verified",
+                code, message,
             )));
         }
     }

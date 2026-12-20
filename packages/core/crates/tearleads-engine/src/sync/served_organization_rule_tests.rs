@@ -466,7 +466,7 @@ fn an_answer_that_is_refused_sets_nothing_right() {
             let target = ProjectionTarget::Container(FOLDER.to_owned());
             (target, json!({ "path": [bundle] }))
         };
-        enforce_and_advance_projection_checkpoints(db, &target, &projection, AFTER)
+        enforce_and_advance_projection_checkpoints(db, &target, &projection, None, AFTER)
     };
     for document in [false, true] {
         let before = (

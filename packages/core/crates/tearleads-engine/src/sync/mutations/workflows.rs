@@ -114,7 +114,7 @@ impl ContainerMutationContext<'_> {
         )?;
         check_stored_group_owners(storage, projection, self.group_policies)?;
         check_organization(storage, &Founders::known_to(self.author, false), projection)?;
-        advance_document_manifest_checkpoint(storage, projection, self.now_iso)
+        advance_document_manifest_checkpoint(storage, projection, None, self.now_iso)
     }
 
     /// Accepts a projection the caller already held. If this device has moved

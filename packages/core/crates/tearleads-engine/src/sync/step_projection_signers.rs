@@ -3,18 +3,21 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
+use tearleads_client::ports::StoragePort;
 
 use super::executor_peer_collect::{
     collect_missing_projection_device_chain_users, collect_missing_projection_signer_users,
 };
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
+use super::executor_principal_signers::collect_projection_group_refs;
+use super::executor_principals::{
+    StagedGroupPolicyWarmup, apply_warmed_group_policies, persist_warmed_group_policies,
+};
 use super::held_people::HeldPeople;
 use super::remote_reset::run_sync_savepoint;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::ProjectionTarget;
-use super::step_projection_checkpoints::{
-    accept_extra_projections, enforce_and_advance_projection_checkpoints,
-};
+use super::step_projection_codec::VerifiedServedBatch;
 use super::vouched_users::accept_served;
 use super::{SyncError, WriterKeyMap};
 
@@ -45,28 +48,81 @@ pub(super) fn read_missing_signers<P: StepPorts>(
         .with_device_chain_filter(device_users))
 }
 
-/// Accepts the verified `projection` and those of `extras` that this device has not seen in a
-/// newer state. Stores the people of `held` whose signatures these have, in the same
-/// transaction: nobody stays behind for a refused projection, and none is accepted from
-/// somebody else than the person whom this device has stored meanwhile.
-pub(super) fn accept_and_store_signers<P: StepPorts>(
+/// Accepts the verified `projection` and those of `verified.extras` that hold up,
+/// then atomically commits staged group policies and vouched newcomers in one
+/// savepoint so a refused projection or extra leaves behind no checkpoints,
+/// ownership pins, or identity pins.
+pub(super) fn accept_and_commit_projection<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     target: &ProjectionTarget,
     projection: &Value,
-    extras: Vec<(String, Value)>,
+    verified: VerifiedServedBatch,
+    mut staged: StagedGroupPolicyWarmup,
     held: HeldPeople,
 ) -> Result<Vec<(String, Value)>, SyncError> {
-    let now_iso = deps.env.now_iso;
-    if held.is_empty() {
-        enforce_and_advance_projection_checkpoints(deps.storage, target, projection, now_iso)?;
-        return accept_extra_projections(deps.storage, extras, now_iso);
-    }
-    let (exec, env) = (&*deps.exec, &deps.env);
+    let mut merged_groups = deps.exec.group_policies().clone();
+    merged_groups.extend(staged.policies.clone());
+    let env = &deps.env;
     let (accepted, stored) = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
-        let (accepted, vouched) = accept_served(tx, exec, env, target, projection, extras, &held)?;
-        Ok((accepted, held.store_in(tx, &vouched)?))
+        let outcome = accept_served(tx, env, target, projection, verified, &held, &merged_groups)?;
+        if outcome.any_extra_rejected {
+            let kept: Vec<&Value> = outcome.extras.iter().map(|(_, p)| p).collect();
+            retain_staged_for_accepted(tx, projection, &kept, &mut staged)?;
+        }
+        persist_warmed_group_policies(tx, &staged, env.now_iso)?;
+        Ok((outcome.extras, held.store_in(tx, &outcome.vouched)?))
     })?;
-    deps.exec.note_trust_commit();
+    let (_, _, _, groups, caller_keys) = deps.exec.split_trust_mut();
+    apply_warmed_group_policies(staged, groups, caller_keys);
     stored.register(deps.exec)?;
+    deps.exec.note_trust_commit();
     Ok(accepted)
+}
+
+pub(super) fn retain_staged_for_accepted<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+    accepted_extras: &[&Value],
+    staged: &mut StagedGroupPolicyWarmup,
+) -> Result<(), SyncError> {
+    let mut refs = Vec::new();
+    collect_projection_group_refs(projection, &mut refs);
+    for eproj in accepted_extras {
+        collect_projection_group_refs(eproj, &mut refs);
+    }
+    // An organization's policy counts only if a group or the root of an accepted
+    // projection needed it. Otherwise the server could serve a made-up one for the rest.
+    let mut organizations = tearleads_core::canonical::collect_btree_set(
+        refs.iter()
+            .filter(|r| staged.authority_parents.contains_key(&r.head.principal_id))
+            .map(|r| r.organization_id.clone()),
+    );
+    for accepted in accepted_extras.iter().copied().chain([projection]) {
+        organizations.extend(staged.founders.relied_on(storage, accepted)?);
+    }
+    // An accepted projection names only groups of its own organization, so the
+    // ID is enough here.
+    let mut allowed =
+        tearleads_core::canonical::collect_btree_set(refs.into_iter().map(|r| r.head.principal_id));
+    let parents: Vec<String> = allowed
+        .iter()
+        .filter_map(|pid| staged.authority_parents.get(pid).cloned())
+        .collect();
+    allowed.extend(parents);
+    staged.checkpoints.retain(|cp| {
+        let kept = if cp.principal_type == "organization" {
+            &organizations
+        } else {
+            &allowed
+        };
+        kept.contains(&cp.principal_id)
+    });
+    let mut kept_policies = tearleads_core::canonical::StringMap::new();
+    for (pid, pol) in std::mem::take(&mut staged.policies) {
+        if allowed.contains(&pid) {
+            let _ = kept_policies.insert(pid, pol);
+        }
+    }
+    staged.policies = kept_policies;
+    Ok(())
 }

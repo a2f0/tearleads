@@ -164,6 +164,8 @@ mod http_session;
 #[cfg(test)]
 mod invented_signer_batch_tests;
 #[cfg(test)]
+mod invented_signer_policy_tests;
+#[cfg(test)]
 mod invented_signer_tests;
 #[cfg(test)]
 mod listed_epoch_tests;

@@ -56,8 +56,8 @@ pub(super) fn two_bobs() -> [UserActor; 2] {
 
 /// The group as it is now, and what the server answers if it is asked for it.
 pub(super) struct Group {
-    policy: GroupPrincipalPolicyRef,
-    served: StringMap<Value>,
+    pub(super) policy: GroupPrincipalPolicyRef,
+    pub(super) served: StringMap<Value>,
 }
 
 impl Group {

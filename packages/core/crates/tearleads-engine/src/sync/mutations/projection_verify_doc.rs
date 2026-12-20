@@ -39,6 +39,15 @@ pub fn verify_document_writer_projection(
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
+    verify_document_writer_projection_with_memo(doc_projection, signer_public_keys, group_policies)
+        .map(drop)
+}
+
+pub(super) fn verify_document_writer_projection_with_memo(
+    doc_projection: &Value,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+) -> Result<(BTreeSet<String>, VerificationMemo), SyncError> {
     let document_id = req_str(doc_projection, "documentId", "document projection")?;
     let doc_manifest = doc_projection
         .get("documentManifest")
@@ -138,7 +147,8 @@ pub fn verify_document_writer_projection(
         citations: collect_container_event_dependencies(&history_by_hash),
         organization_id: &doc_org_id,
     };
-    verify_content_key_bundle_authority(bundle, &evidence, group_policies)
+    verify_content_key_bundle_authority(bundle, &evidence, group_policies)?;
+    Ok((verified_doc_hashes, memo))
 }
 
 #[allow(clippy::type_complexity)]

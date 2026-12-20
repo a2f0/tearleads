@@ -26,7 +26,6 @@ use super::step_policy_warmup::{
 use super::step_policy_warmup_authority::OrganizationAuthority;
 use super::step_policy_warmup_pages::{PolicyPage, PolicyRead};
 use super::step_self_keys::SelfKeyEpochRefreshStep;
-use super::vouched_users::VouchedUsers;
 use super::{SyncError, is_sha256_hex};
 
 impl GroupPolicyWarmupStep {
@@ -68,20 +67,20 @@ impl GroupPolicyWarmupStep {
         let PolicyRead {
             kind, existing_cp, ..
         } = *read;
-        let mut missing = collect_missing_policy_bundle_signer_users(
-            &bundle,
-            deps.exec.signer_public_keys(),
-            deps.exec.trusted_chain_histories(),
-        );
+        let collect_missing =
+            |held: &super::held_people::HeldPeople,
+             exec: &super::executor::DefaultSyncLaneExecutor| {
+                let signers = held.signers(exec.signer_public_keys());
+                let histories = held.histories(exec.trusted_chain_histories());
+                let mut users =
+                    collect_missing_policy_bundle_signer_users(&bundle, &signers, &histories);
+                users.retain(|uid| !held.contains(uid));
+                users
+            };
+        let mut missing = collect_missing(&self.held, deps.exec);
         if !missing.is_empty() {
-            let signers = VouchedUsers::signers_of_unverified_policy(&missing);
-            self.held.store_vouched(deps, &signers)?;
             warm_pinned_root_signers_from_storage(deps, &missing)?;
-            missing = collect_missing_policy_bundle_signer_users(
-                &bundle,
-                deps.exec.signer_public_keys(),
-                deps.exec.trusted_chain_histories(),
-            );
+            missing = collect_missing(&self.held, deps.exec);
         }
         let warmup = PeerChainWarmupStep::new(missing, warmed_users);
         if !warmup.is_empty() {
@@ -170,7 +169,7 @@ impl GroupPolicyWarmupStep {
         };
         let (ver_i64, head_state_hash, policy_ref) = verify_group_bundle_core(
             &bundle,
-            deps.exec,
+            (deps.exec, &self.held),
             admins,
             Some(&target.head),
             &existing_cp,

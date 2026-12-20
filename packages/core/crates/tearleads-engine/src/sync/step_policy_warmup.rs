@@ -124,18 +124,17 @@ impl fmt::Debug for GroupPolicyWarmupStep {
 #[inline(never)]
 pub(super) fn verify_group_bundle_core(
     bundle: &Value,
-    exec: &DefaultSyncLaneExecutor,
+    signers_src: (&DefaultSyncLaneExecutor, &HeldPeople),
     admins: Option<&OrganizationAdmins>,
     expected_head: Option<&ExpectedPrincipalHead>,
     existing_cp: &PrincipalPolicyCheckpoint,
     author_uid: &str,
     working_caller: &mut CallerUnwrapKeys,
 ) -> Result<(i64, String, GroupPrincipalPolicyRef), SyncError> {
-    let signers = resolve_policy_signers_for_bundle(
-        bundle,
-        exec.signer_public_keys(),
-        exec.trusted_chain_histories(),
-    )?;
+    let (exec, newcomers) = signers_src;
+    let keys = newcomers.signers(exec.signer_public_keys());
+    let histories = newcomers.histories(exec.trusted_chain_histories());
+    let signers = resolve_policy_signers_for_bundle(bundle, &keys, &histories)?;
     let head =
         verify_principal_policy_bundle_json(bundle, &signers, admins, expected_head, existing_cp)?;
     let ver_i64 = i64::try_from(head.version)
@@ -417,6 +416,7 @@ impl GroupPolicyWarmupStep {
                 &self.working_caller,
                 &target.head,
                 author_uid,
+                &self.held,
             ),
         };
         if usable {
@@ -430,7 +430,7 @@ impl GroupPolicyWarmupStep {
             let existing_cp = Self::load_checkpoint(deps, "group", &pid, &org_id)?;
             if let Ok((ver_i64, head_state_hash, policy_ref)) = verify_group_bundle_core(
                 &local_bundle,
-                deps.exec,
+                (deps.exec, &self.held),
                 None,
                 Some(&target.head),
                 &existing_cp,
