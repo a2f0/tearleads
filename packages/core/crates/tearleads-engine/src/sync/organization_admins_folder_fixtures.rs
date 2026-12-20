@@ -273,7 +273,7 @@ pub(super) fn served(document: &SignedDocumentCreatePlan, folder: &Value) -> Val
     })
 }
 
-fn accepted(document: &SignedDocumentCreatePlan, request: &HttpRequest) -> Value {
+pub(super) fn accepted(document: &SignedDocumentCreatePlan, request: &HttpRequest) -> Value {
     let body: Value = serde_json::from_slice(&request.body).unwrap();
     let sent = body["outgoingUpdates"].as_array().into_iter().flatten();
     json!({

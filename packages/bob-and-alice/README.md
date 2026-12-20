@@ -99,6 +99,7 @@ the file:
 
 | Scenario file | Why it keeps the WASM host |
 | --- | --- |
+| `interruptedImport` | It moves the clock with `setSystemTime` past the time that a document waits for its file. |
 | `falseSpanAttribution` | It moves the clock with `setSystemTime` and checks what the engine then dates. The WASM host reads `Date.now()`; the native host reads the operating system's clock, which Bun's test clock does not move. |
 
 [`engineDeviceStorage.test.ts`](src/harness/engineDeviceStorage.test.ts)
@@ -153,14 +154,18 @@ request the API refuses with its error body.
 | `falseSpanMetadata` | A forged false-span rename in folder metadata is voided once per reader and reported once without blocking later metadata sync. |
 | `falseSpanMetadataRotation` | A folder whose metadata holds a voided false-span rename still heals its stale content-key bundle cleanly after a revoke via a content-key rotation. |
 | `oversizedCreate` | A first write too large for one sync request stays queued with its reason and is refused by the harness rather than treated as a committed create. |
+| `interruptedImport` | A document whose import was cut short, outlasted the wait, or could not read its file reaches the user's other device with everything typed into it since. A slow import's file follows, also after a restart. An ordinary import still sends one update, with its file. |
 | `rosterVouchedShare` | A member shares a folder or adds a group member using roster-vouched identities without a direct identity link, while rejecting unvouched users. |
 | `attachmentAccess` | Multi-party encrypted attachment upload, byte-accurate download and `downloadHistory` recording, confidentiality after revocation and content-key rotation, removal propagation, and a concurrent attachment bind racing a peer edit (`409 attachment_document_changed`). |
 | `documentPurge` | A signed remote document purge removes a peer's clean copy and detaches a copy with unsent offline edits read-only, while a bare `404` removes nothing; a lost purge response completes teardown from the signed purge proof after restart; purging one folder of a multi-link document preserves the surviving link. |
 | `containerMoveReplay` | A committed folder move whose response is dropped (`after-response`) survives restart, settles via writer-projection replay with zero duplicate move requests or extra key rotations, and keeps the revoked peer excluded. |
+| `folderChangedMeanwhile` | A second device changes a folder's group between the first device's read and its request. The server refuses the move or the new folder as built on an outdated state, and the device reads again and sends it once more. A move that gets this answer every time is given up and holds up no later move. |
 | `organizationSyncPause` | Pausing sync on a joined organization holds uploads and downloads across devices while personal organization sync continues normally, then drains held edits and merges peer edits on resume. |
 | `twoFactorEnforcement` | Admin 2FA enforcement returns `403 organization_two_factor_required` while holding queued edits; RFC 6238 TOTP setup with `rememberDevice` resumes sync and survives restart; a fresh install requires a second factor (`TwoFactorLoginError`) and signs in with a recovery code. |
 | `deviceFirstCatchUp` | A settled device-first reload issues zero document syncs or writer-projection reads; after a peer edit it pulls only the edited document; a cut-short boot leaves a shared folder lane durably owed across reload; without an acknowledged connection, a restart still finds a peer's new document and edit, and lists no documents for a quiet folder. |
 | `listingAfterKeyRenewal` | Removing a member renews a note's key under an unchanged access manifest: a restart still reads the edit a peer made meanwhile, once, and follows a peer's move after three renewals. |
+| `firstSightOfFolders` | Fresh installs see every folder of their own and of a joined organization, also after a revoke renewed a key, and write to one seen only just now. A folder whose organization's policy read fails with 403 or 503 waits and then appears by itself, with no incident. So does one whose organization wants two factors, once the member has turned them on. |
+| `firstSightAfterFounderChanges` | Fresh installs take a joined organization's folders after its founder lost a device, renewed their key, and handed the organization over; a note made then reaches other installs, and a restored backup reads it all. |
 | `realtimeHints` | Real WebSocket `/events` ticket auth and `known_containers` authorization (rejecting unreadable folders), live `document_update_created` driving device-first sync, `resync_required` and hint cessation after subtree move or revoke, `shared_with_you` on grant, and socket closure (`1008 Session revoked`) on session destruction. |
 | `billingPurgeRecovery` | Scheduled billing purge with owner multi-device convergence onto fresh deterministic replacement ids via `recoverPurgedOrganization` (including stale-offline plus fresh owner devices), re-invited members hydrating recreated folders as fresh shares without local SQLite collision or CRDT rebinding, and re-invited members syncing live via realtime without parking on pre-purge peers. |
 

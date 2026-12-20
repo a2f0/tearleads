@@ -2,9 +2,12 @@
 //! matching `packages/client-sdk/src/data/documents/documentRestore.ts`.
 //!
 //! Restores text, structured fields, rows (assigning fresh UUIDs to re-added
-//! rows so concurrent restores merge cleanly), optional icon, and missing
-//! attachment references from either a historical `DocumentHistoryViewer` stop
-//! or an explicit content payload.
+//! rows so concurrent restores merge cleanly), optional icon, and missing or
+//! replaced attachment references from either a historical
+//! `DocumentHistoryViewer` stop or an explicit content payload.
+
+#[path = "document_restore_files.rs"]
+mod files;
 
 use std::collections::BTreeMap;
 
@@ -15,6 +18,7 @@ use tearleads_client::repos::documents::{get_document, get_document_projection, 
 use tearleads_client::repos::history::append_history_updates;
 use tearleads_client::repos::run_in_savepoint;
 
+use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::{
     DEFAULT_DOCUMENT_KIND, DOCUMENT_TEXT_KEY, DocumentAttachment, DocumentRowAttribution,
     list_document_attachments, list_document_rows, read_document_kind, read_document_text,
@@ -34,6 +38,7 @@ use super::session_ops::{
     upsert_row_no_commit,
 };
 use super::session_persist::{HistoryRowSpec, build_history_row};
+use super::session_refresh::persist_attachment_projections_in_tx;
 use super::session_types::{
     DOCUMENTS_APP_KIND, can_write_effective_access_level, normalize_icon_id,
     read_stored_document_icon, write_stored_document_icon_no_commit,
@@ -59,7 +64,8 @@ pub struct RestoreDocumentPayload {
     pub rows: Vec<RestoreDocumentRow>,
     /// Optional icon update (`Some(None)` clears icon, `Some(Some(slug))` sets it, `None` leaves unchanged).
     pub icon: Option<Option<String>>,
-    /// Optional attachment metadata entries to re-attach if absent in the live doc.
+    /// Optional attachment metadata entries to re-attach if absent in the live
+    /// doc, or to put back if their file was replaced and this device holds it.
     pub attachments: Option<Vec<DocumentAttachment>>,
 }
 
@@ -105,7 +111,7 @@ pub struct RestoreDocumentResult {
     pub version_vector: String,
     /// Materialized projection slice changes (FTS/calendar/contacts).
     pub slice_changes: ProjectionSliceChanges,
-    /// Whether attachment slots were added during restore.
+    /// Whether attachment entries were added or put back during restore.
     pub attachments_changed: bool,
     /// Current live attachment slot ids after restore.
     pub live_slot_ids: Vec<String>,
@@ -143,12 +149,20 @@ fn resolve_payload<S: StoragePort + ?Sized>(
     }
 }
 
-fn apply_restore_payload<R: RngPort + ?Sized>(
+/// What a restore changed in the document.
+struct AppliedRestore {
+    changed: bool,
+    attachments_changed: bool,
+    replaced_files: Vec<DocumentAttachment>,
+}
+
+fn apply_restore_payload<R: RngPort + ?Sized, B: BlobStorePort + ?Sized>(
     doc: &loro::LoroDoc,
     rng: &mut R,
+    blobs: Option<&mut B>,
     payload: &RestoreDocumentPayload,
     attribution: &DocumentRowAttribution,
-) -> Result<(bool, bool), EditingError> {
+) -> Result<AppliedRestore, EditingError> {
     let mut changed = false;
 
     if read_document_text(doc) != payload.text {
@@ -214,7 +228,13 @@ fn apply_restore_payload<R: RngPort + ?Sized>(
     }
 
     let mut attachments_changed = false;
+    let mut replaced_files = Vec::new();
     if let Some(ref target_attachments) = payload.attachments {
+        replaced_files = files::restore_replaced_entries(doc, blobs, target_attachments)?;
+        if !replaced_files.is_empty() {
+            changed = true;
+            attachments_changed = true;
+        }
         let live_slots = tearleads_core::canonical::collect_btree_set(
             list_document_attachments(doc)
                 .into_iter()
@@ -231,21 +251,32 @@ fn apply_restore_payload<R: RngPort + ?Sized>(
         }
     }
 
-    Ok((changed, attachments_changed))
+    Ok(AppliedRestore {
+        changed,
+        attachments_changed,
+        replaced_files,
+    })
 }
 
 /// Restores a live document's content forward-only (preserving full history and
 /// assigning fresh UUIDs to re-added rows), updates local projections/FTS5/
-/// calendar/contacts, and queues a local sync update atomically.
+/// calendar/contacts, and queues a local sync update atomically. A replaced file
+/// comes back only if `blobs` holds it; its upload is queued in the same step.
 ///
 /// # Errors
 /// Returns [`EditingError`] on missing/read-only/purged document, out-of-range
 /// history stop, CRDT failure, or SQLite error.
-pub fn restore_document_content<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub fn restore_document_content<S, R, B>(
     storage: &mut S,
     rng: &mut R,
+    blobs: Option<&mut B>,
     input: &RestoreDocumentInput<'_>,
-) -> Result<RestoreDocumentResult, EditingError> {
+) -> Result<RestoreDocumentResult, EditingError>
+where
+    S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+{
     let mut doc_row = get_document(storage, DOCUMENTS_APP_KIND, input.local_id)?
         .ok_or_else(|| EditingError::DocumentNotFound(input.local_id.to_owned()))?;
     if let Some(ref sid) = doc_row.document_id
@@ -270,7 +301,11 @@ pub fn restore_document_content<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         user_id: input.author_user_id.to_owned(),
         at: input.now_iso.to_owned(),
     };
-    let (changed, attachments_changed) = apply_restore_payload(&doc, rng, &payload, &attribution)?;
+    let AppliedRestore {
+        changed,
+        attachments_changed,
+        replaced_files,
+    } = apply_restore_payload(&doc, rng, blobs, &payload, &attribution)?;
 
     if !changed {
         return Ok(RestoreDocumentResult {
@@ -324,6 +359,10 @@ pub fn restore_document_content<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
                 updated_at: input.now_iso,
             },
         )?;
+        if !replaced_files.is_empty() {
+            let rows = files::restored_file_rows(input.local_id, &replaced_files, input.now_iso);
+            persist_attachment_projections_in_tx(tx, &doc, input.local_id, &rows, input.now_iso)?;
+        }
         Ok(mat.slice_changes)
     })?;
 

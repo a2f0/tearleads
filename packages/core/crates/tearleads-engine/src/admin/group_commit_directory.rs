@@ -85,7 +85,9 @@ pub fn directory_group_policies<S: StoragePort + ?Sized>(
         member_group_id: descriptor.member_group_id,
         policies,
         administrators,
-        admins_containers: listed.map(|grant| grant.container_id).collect(),
+        admins_containers: tearleads_core::canonical::collect_btree_set(
+            listed.map(|grant| grant.container_id),
+        ),
     })
 }
 

@@ -233,6 +233,7 @@ fn assert_expected_doc_sync_slices(step: &Value) {
         .collect();
     for expected in [
         "explorer",
+        "favorites",
         "document-session",
         "document-history",
         "calendar",

@@ -121,6 +121,27 @@ fn insert_held_bundle(state: &mut WasmEngineState, hash: &str) {
         .insert(hash.to_owned(), json!({ "manifestHash": hash }));
 }
 
+/// The page shows a folder until a change of it finds that it is refused.
+#[test]
+fn a_refused_folder_change_makes_the_page_read_its_folders_again() {
+    let (host, mut state) = setup_authed_sync();
+    let known = json!({
+        "id": "ctr-root", "organizationId": "org-2", "displayName": "Root",
+        "serverCreatedAt": "2026-04-01T00:00:00.000Z",
+    });
+    let _ = call_ok(&host, &mut state, "upsertContainer", &known);
+    let alice = ActorFixture::new(0x11, "org-1", "alice", "dev-a");
+    let bob = ActorFixture::new(0x33, "org-1", "bob", "dev-b");
+    let (elsewhere, _, _) = build_root_projection(&host, "org-1", "ctr-root", &alice);
+    let params = build_share_command_params(&alice, &bob, &elsewhere);
+    let refused = call_ok(&host, &mut state, "remoteContainerMutation", &params);
+    let refused = &refused["result"];
+    assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
+    let effects = refused["effects"].as_array().unwrap();
+    let read_again = json!({ "type": "invalidateSlices", "sliceKeys": ["containers"] });
+    assert!(effects.contains(&read_again), "{refused}");
+}
+
 #[test]
 fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citations() {
     let (host, mut state) = setup_authed_sync();

@@ -122,15 +122,9 @@ impl DetachRemovedSlotsStep {
                 }
                 DetachPhase::AwaitBindings(mut state) => {
                     let raw = require_incoming_response(incoming.take(), "detach_list_bindings")?;
-                    let resp = match decode_step_json_response(raw) {
-                        Ok(val) => val,
-                        Err(err) => {
-                            deps.exec
-                                .restore_removed_slot_states(&self.document_id, state.slot_states);
-                            return Err(err);
-                        }
-                    };
-                    let bindings = match parse_document_attachments_list(&resp) {
+                    let bindings = match decode_step_json_response(raw)
+                        .and_then(|resp| parse_document_attachments_list(&resp))
+                    {
                         Ok(list) => list,
                         Err(err) => {
                             deps.exec
@@ -379,6 +373,8 @@ impl DetachRemovedSlotsStep {
             if cur_state == RemovedSlotDetachState::None {
                 continue;
             }
+            // Without a binding there is nothing to detach, so a slot that came back
+            // since the document was read needs no second look: it starts anew.
             let Some(binding) = state.active_by_slot.get(&slot_id).cloned() else {
                 let (next, write, _) =
                     transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);

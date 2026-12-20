@@ -13,6 +13,7 @@ import type {
 } from "../../workflows/container-contents/documentQueries/types";
 import {
   type ContainerDocumentObjectSyncState,
+  createContainerDocumentObjectSyncState,
   syncedContainerDocumentObjectSyncState,
 } from "../../workflows/container-contents/syncState";
 import {
@@ -250,7 +251,11 @@ async function loadEngineDocumentSyncState(
         };
       }
     }
-    return syncedContainerDocumentObjectSyncState;
+    // Nothing is queued while an import holds its document back for the file.
+    const summary = await loadEngineDocumentSummary(client, localId);
+    return createContainerDocumentObjectSyncState({
+      localOnly: summary !== null && !summary.documentId,
+    });
   }
   const refusalCode = leadingRefusalCode(
     parseSyncRefusalCode(

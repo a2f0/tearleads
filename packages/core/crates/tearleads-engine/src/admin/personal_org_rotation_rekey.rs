@@ -226,7 +226,7 @@ where
         .chain(admins_snap.projection.iter())
         .map(|m| m.user_id.clone())
         .collect();
-    member_ids.sort();
+    tearleads_core::canonical::sort_stable(&mut member_ids);
     member_ids.dedup();
     ensure_member_targets_resolved(storage, client, trust, &member_ids, now_iso)?;
 

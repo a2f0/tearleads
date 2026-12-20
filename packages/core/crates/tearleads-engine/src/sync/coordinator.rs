@@ -24,7 +24,8 @@ use crate::crdt::{encode_base64, get_import_blob_metadata};
 
 use super::SyncError;
 pub use super::coordinator_lanes::{
-    AdmittedLane, SyncLaneKind, SyncLaneScheduler, claimed_roles_failure_key,
+    AdmittedLane, HELD_BIRTHS_FAILURE_KEY, SyncLaneKind, SyncLaneScheduler,
+    claimed_roles_failure_key,
 };
 pub use super::coordinator_types::{
     ContainerRestorationVerification, SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle,
