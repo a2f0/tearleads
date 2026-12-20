@@ -235,29 +235,55 @@ pub fn find_document_by_server_id<S: StoragePort + ?Sized>(
     res.rows.first().map(decode_document).transpose()
 }
 
-/// Lists `(app_kind, local_id)` scopes with an unsettled deferred tail using
-/// `documents_deferred_tail_idx`.
+/// A local document whose first edits are held back from sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldBirth {
+    /// Local document id.
+    pub local_id: String,
+    /// ISO-8601 time of its oldest edit.
+    pub held_since: String,
+}
+
+/// Lists the documents that were never sent and have no edit queued, longest
+/// held first, using `documents_deferred_tail_idx`. `nothing_sent` is
+/// the encoded empty version vector that such a document has as its base.
+///
+/// The user's own contact is left out. It waits for the sign-in, not for a
+/// file, and goes out once the account's fields are filled in.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_deferred_tail_document_scopes<S: StoragePort + ?Sized>(
+pub fn list_held_births<S: StoragePort + ?Sized>(
     storage: &mut S,
-) -> Result<Vec<(String, String)>, RepoError> {
+    app_kind: &str,
+    nothing_sent: &str,
+) -> Result<Vec<HeldBirth>, RepoError> {
     let res = exec_sql(
         storage,
-        r#"SELECT app_kind, local_id FROM "documents"
-           WHERE snapshot_end_version <> ''
-             AND pending_base_version IS NOT snapshot_end_version
-           ORDER BY app_kind ASC, local_id ASC"#,
-        Vec::new(),
+        r#"SELECT d.local_id, MIN(u.created_at) AS held_since FROM "documents" d
+           JOIN "document_history_updates" u
+             ON u.app_kind = d.app_kind AND u.local_id = d.local_id
+           WHERE d.app_kind = ?1
+             AND d.snapshot_end_version <> ''
+             AND d.pending_base_version IS NOT d.snapshot_end_version
+             AND d.pending_base_version = ?2
+             AND d.document_id IS NULL
+             AND d.local_id NOT LIKE 'self\_contact\_v1\_%' ESCAPE '\'
+           GROUP BY d.local_id
+           HAVING COUNT(u.update_id) = 0
+           ORDER BY held_since ASC, d.local_id ASC"#,
+        vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(nothing_sent.to_owned()),
+        ],
     )?;
     res.rows
         .iter()
         .map(|row| {
-            Ok((
-                req_text(row, "documents", "app_kind")?,
-                req_text(row, "documents", "local_id")?,
-            ))
+            Ok(HeldBirth {
+                local_id: req_text(row, "documents", "local_id")?,
+                held_since: req_text(row, "document_history_updates", "held_since")?,
+            })
         })
         .collect()
 }
