@@ -48,15 +48,15 @@ pub(crate) struct NewestStates {
     pub(crate) others: Vec<PrincipalHeadRef>,
 }
 
-/// Cuts a whole history to the page that `query` asks for, as the API does.
-pub(crate) fn one_page(mut history: Value, query: &str) -> Value {
+/// Cuts a whole history to pages of `page_size` states each.
+pub(crate) fn one_page_of(mut history: Value, query: &str, page_size: usize) -> Value {
     let after: usize = query
         .split('&')
         .find_map(|part| part.strip_prefix("afterVersion="))
         .map_or(0, |version| version.parse().unwrap());
     let mut earlier = history["previousStates"].as_array().unwrap()[after..].to_vec();
-    let next = (earlier.len() > STATES_PER_PAGE).then_some(after + STATES_PER_PAGE);
-    earlier.truncate(STATES_PER_PAGE);
+    let next = (earlier.len() > page_size).then_some(after + page_size);
+    earlier.truncate(page_size);
     history["previousStates"] = Value::Array(earlier);
     history["historyPage"] = json!({ "afterVersion": after, "nextAfterVersion": next });
     history

@@ -75,6 +75,8 @@ pub struct UnfinishedKeyLook {
     refused_now: bool,
     /// Another administrator committed first, and the look started again.
     pub(super) lost_a_race: bool,
+    /// The previous run hit the request limit before making any look progress.
+    pub(super) stalled_last_run: bool,
 }
 
 impl UnfinishedKeyLook {
@@ -124,6 +126,7 @@ impl UnfinishedKeyLook {
                     if prev.organization_id == members.organization_id =>
                 {
                     self.lost_a_race = before.lost_a_race;
+                    self.stalled_last_run = before.stalled_last_run;
                     self.refused_groups = before.refused_groups;
                     self.unreadable_groups = before.unreadable_groups;
                     self.verified = before.verified;
@@ -204,6 +207,42 @@ impl UnfinishedKeyLook {
     pub(super) fn refuse_group(&mut self, state_hash: &str, refusal: KeyRefusal) {
         let _ = self.refused_groups.insert(state_hash.to_owned(), refusal);
         self.refused_now = true;
+    }
+
+    /// Snapshot of progress counters used to detect zero-progress runs.
+    pub(super) fn progress_counts(&self) -> (usize, usize, usize, usize, usize, usize) {
+        (
+            self.groups.len(),
+            self.chains.len(),
+            self.admitted.len(),
+            self.refused.len(),
+            self.refused_groups.len(),
+            self.unreadable_groups.len(),
+        )
+    }
+
+    /// Rejects two consecutive `OutOfRequests` runs that make zero look progress.
+    pub(super) fn check_stall(
+        &mut self,
+        progress_before: (usize, usize, usize, usize, usize, usize),
+        requests_before: usize,
+        requests_after: usize,
+        out_of_requests: bool,
+    ) -> Result<(), SyncError> {
+        let made_progress =
+            self.progress_counts() != progress_before || requests_after > requests_before;
+        if out_of_requests && !made_progress {
+            if self.stalled_last_run {
+                *self = Self::default();
+                return Err(SyncError::protocol(
+                    "shared organization key look reached the per-run request limit without making progress",
+                ));
+            }
+            self.stalled_last_run = true;
+        } else {
+            self.stalled_last_run = false;
+        }
+        Ok(())
     }
 
     /// Ends a run, and returns whether it refused a member or a group.

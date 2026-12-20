@@ -304,20 +304,23 @@ describe("shared organizations", () => {
         changes += 1;
       }),
     );
-    const teamRefusals = [{ groupId: "g1", reason: "no", userId: "carol" }];
-    const clubRefusals = [{ groupId: "g2", reason: "no", userId: "dave" }];
+    const refusal = [{ groupId: "g1", reason: "no", userId: "carol" }];
     engine.looks.push(
-      { refusals: teamRefusals, status: "refused" },
-      { refusals: clubRefusals, status: "refused" },
+      { refusals: refusal, status: "refused" },
+      { refusals: refusal, status: "refused" },
     );
     engine.emit(memberOf([TEAM, CLUB]));
     await until(() => known.getSnapshot().length === 2);
     const firstOrder = known.getSnapshot();
+    expect(firstOrder.map(({ organizationId }) => organizationId)).toEqual([
+      CLUB,
+      TEAM,
+    ]);
     const changesAfterFirst = changes;
 
     engine.looks.push(
-      { refusals: teamRefusals, status: "idle" },
-      { refusals: clubRefusals, status: "idle" },
+      { refusals: refusal, status: "idle" },
+      { refusals: refusal, status: "idle" },
     );
     engine.changeFeed();
     await until(() => engine.rotations().length === 4);
@@ -338,6 +341,28 @@ describe("shared organizations", () => {
     engine.changeFeed();
     await until(() => engine.rotations().length === 2);
     await settle();
+    expect(known.getSnapshot()).toEqual([
+      { groupId: "g1", organizationId: TEAM, reason: "no", userId: "carol" },
+    ]);
+  });
+
+  test("a look that keeps returning continue stops at the run limit and keeps existing refusals", async () => {
+    const { engine, tearleads } = follow();
+    const errors: unknown[] = [];
+    tearleads.logError = (message) => void errors.push(message);
+    const known = getGroupKeyRefusals(engine.client);
+    const refusals = [{ groupId: "g1", reason: "no", userId: "carol" }];
+    engine.looks.push({ refusals, status: "refused" });
+    engine.emit(memberOf([TEAM]));
+    await until(() => known.getSnapshot().length === 1);
+
+    for (let i = 0; i < 200; i += 1) {
+      engine.looks.push({ status: "continue" });
+    }
+    engine.changeFeed();
+    await until(() => errors.length === 1);
+    await settle();
+    expect(engine.rotations()).toHaveLength(129);
     expect(known.getSnapshot()).toEqual([
       { groupId: "g1", organizationId: TEAM, reason: "no", userId: "carol" },
     ]);

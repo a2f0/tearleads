@@ -303,3 +303,30 @@ fn a_run_that_hits_the_request_limit_on_the_last_member_yields_before_rotating()
     assert_eq!(second.rotated_group_ids, [MEMBER_GRP]);
     assert!(matches!(second.state, KeyLookState::Finished));
 }
+
+/// When `load_organization` consumes `>= MAX_REQUESTS_PER_RUN` (48) requests
+/// on two consecutive runs without making any look progress, the second run
+/// returns a protocol error instead of yielding `Unfinished` forever.
+#[test]
+fn a_stalled_look_at_the_request_limit_returns_an_error() {
+    let mut rng = TestRng(102);
+    let mut many = ManyRng(102);
+    let mut org = SharedOrg::create(&mut rng, &[]);
+    org.http.states_per_page = 1;
+    // Run 1: 48 new org states at 1 state/page exhausts the 48-request cap
+    // during `load_organization`, yielding `Unfinished` once so the history
+    // commits to SQLite.
+    org.renew_members_key(&mut many, &[], 48);
+    let first = org.rotate(&mut rng).unwrap();
+    assert!(matches!(first.state, KeyLookState::Unfinished));
+    assert!(org.http.requests.len() >= 48);
+
+    // Run 2: another 48 pages during `load_organization` again leaves zero
+    // budget for `look_for_outdated_groups`, so the stalled look fails cleanly.
+    org.renew_members_key(&mut many, &[], 48);
+    let err = org.rotate(&mut rng).unwrap_err();
+    assert!(
+        err.to_string().contains("without making progress"),
+        "unexpected error: {err}"
+    );
+}

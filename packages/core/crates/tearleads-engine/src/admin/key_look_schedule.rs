@@ -149,8 +149,10 @@ pub fn begin_key_look<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] if local state cannot be written.
+#[allow(clippy::too_many_arguments)]
 pub fn record_finished_key_look<S: StoragePort + ?Sized>(
     storage: &mut S,
+    executor: &DefaultSyncLaneExecutor,
     api_origin: &str,
     organization_id: &str,
     user_id: &str,
@@ -173,6 +175,10 @@ pub fn record_finished_key_look<S: StoragePort + ?Sized>(
     };
     let mut reasons = facts.reasons;
     if !refusals.is_empty() {
+        let groups = load_org_groups(storage, organization_id)?;
+        reasons.extend(known_newer_keys(
+            storage, executor, api_origin, user_id, &groups,
+        )?);
         let members = load_org_directory_users(storage, organization_id)?;
         add_verified_members(storage, api_origin, &members, &mut reasons)?;
     }

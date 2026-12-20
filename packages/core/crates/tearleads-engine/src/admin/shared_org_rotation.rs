@@ -200,31 +200,44 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let descriptor = &organization.descriptor;
-    if read_groups(storage, client, trust, look, run, organization)? == Progress::OutOfRequests {
-        return Ok(None);
-    }
-    let mut member_ids = BTreeSet::new();
-    for head in &descriptor.group_heads {
-        for wrap in look.wraps_of(&head.state_hash).unwrap_or_default() {
-            let _ = member_ids.insert(wrap.user_id.clone());
+    let progress_before = look.progress_counts();
+    let requests_before = client.as_sync_client().requests_sent();
+    let result = (|| -> Result<Option<Vec<String>>, SyncError> {
+        let descriptor = &organization.descriptor;
+        if read_groups(storage, client, trust, look, run, organization)? == Progress::OutOfRequests
+        {
+            return Ok(None);
         }
-    }
-    if read_member_keys(storage, client, trust, look, run, &member_ids)? == Progress::OutOfRequests
-    {
-        return Ok(None);
-    }
-    if groups_to_rotate(look, trust, descriptor).is_empty() {
-        return Ok(Some(Vec::new()));
-    }
-    if admit_recipients(storage, client, trust, look, run)? == Progress::OutOfRequests {
-        return Ok(None);
-    }
-    let groups = groups_to_rotate(look, trust, descriptor);
-    if !groups.is_empty() && client.as_sync_client().requests_sent() >= run.stop_at {
-        return Ok(None);
-    }
-    Ok(Some(groups))
+        let mut member_ids = BTreeSet::new();
+        for head in &descriptor.group_heads {
+            for wrap in look.wraps_of(&head.state_hash).unwrap_or_default() {
+                let _ = member_ids.insert(wrap.user_id.clone());
+            }
+        }
+        if read_member_keys(storage, client, trust, look, run, &member_ids)?
+            == Progress::OutOfRequests
+        {
+            return Ok(None);
+        }
+        if groups_to_rotate(look, trust, descriptor).is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        if admit_recipients(storage, client, trust, look, run)? == Progress::OutOfRequests {
+            return Ok(None);
+        }
+        let groups = groups_to_rotate(look, trust, descriptor);
+        if !groups.is_empty() && client.as_sync_client().requests_sent() >= run.stop_at {
+            return Ok(None);
+        }
+        Ok(Some(groups))
+    })()?;
+    look.check_stall(
+        progress_before,
+        requests_before,
+        client.as_sync_client().requests_sent(),
+        result.is_none(),
+    )?;
+    Ok(result)
 }
 
 /// Whether another administrator changed the organization since it was read.

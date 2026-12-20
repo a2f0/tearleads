@@ -180,6 +180,7 @@ impl Install {
         let facts = self.begin(now_ms).unwrap();
         record_finished_key_look(
             &mut self.db,
+            &self.session,
             ORIGIN,
             ORG,
             "alice",
@@ -331,8 +332,17 @@ fn an_unfinished_look_does_not_count() {
         (KeyLookState::Finished, false),
     ] {
         let facts = install.begin(NOW_MS).expect("the look is due");
-        record_finished_key_look(&mut install.db, ORIGIN, ORG, "alice", facts, &state, NOW_MS)
-            .unwrap();
+        record_finished_key_look(
+            &mut install.db,
+            &install.session,
+            ORIGIN,
+            ORG,
+            "alice",
+            facts,
+            &state,
+            NOW_MS,
+        )
+        .unwrap();
         assert_eq!(install.begin(NOW_MS + 1).is_some(), is_due);
     }
 }
@@ -351,6 +361,7 @@ fn a_refused_member_is_tried_again_once_somebody_is_verified_who_can_end_it() {
         let facts = install.begin(NOW_MS).expect("the look is due");
         record_finished_key_look(
             &mut install.db,
+            &install.session,
             ORIGIN,
             ORG,
             "alice",
@@ -387,6 +398,7 @@ fn a_refused_group_is_remembered_and_tried_again() {
         let facts = install.begin(now_ms).expect("the look is due");
         record_finished_key_look(
             &mut install.db,
+            &install.session,
             ORIGIN,
             ORG,
             "alice",
@@ -407,4 +419,53 @@ fn a_refused_group_is_remembered_and_tried_again() {
         refusals: Vec::new(),
     };
     assert_eq!(install.start(ORG, now_ms + 40 * MINUTE_MS), nothing);
+}
+
+/// If a first look caches a previously uncached group bundle while ending in
+/// `Refused` with a newer own key epoch, recording the refusal must capture
+/// that newer key so the next poll honors refusal backoff instead of bypassing
+/// it once.
+#[test]
+fn a_refused_first_look_records_newly_cached_newer_keys_before_backing_off() {
+    let mut install = Install::new(&["alice", "bob"], &["alice"]);
+    // Simulate a fresh group read model entry whose bundle is not cached yet.
+    let mut dir = directory(&["alice", "bob"], &["alice"]);
+    dir.groups.as_mut().unwrap().push(OrgGroupRow {
+        organization_id: ORG.to_owned(),
+        group_id: "design".to_owned(),
+        sort_order: 2,
+        name: "Design".to_owned(),
+        created_at: NOW_ISO.to_owned(),
+        is_builtin: false,
+        verified_state: None,
+        members_state_hash: None,
+    });
+    let _ = apply_org_read_model_response(&mut install.db, &dir).unwrap();
+    install.hold_own_keys(2);
+
+    // Pre-look facts see `alice:2` only from already-cached groups; suppose the
+    // look also caches `design` (wrapped at epoch 1) and Bob's chain at epoch 2
+    // before ending in `Refused`.
+    let facts = install.begin(NOW_MS).expect("first look is due");
+    install.cache_group("design", &["alice", "bob"], 1);
+    install.verify_chain_of_bob(2);
+    let refused = KeyLookState::Refused(vec![KeyRefusal {
+        group_id: "design".to_owned(),
+        user_id: Some("bob".to_owned()),
+        error: SyncError::protocol("nobody vouches").into(),
+    }]);
+    record_finished_key_look(
+        &mut install.db,
+        &install.session,
+        ORIGIN,
+        ORG,
+        "alice",
+        facts,
+        &refused,
+        NOW_MS,
+    )
+    .unwrap();
+
+    // Immediately afterwards, neither `alice:2` nor `bob:2` should bypass backoff.
+    assert_eq!(install.begin(NOW_MS + 1), None);
 }

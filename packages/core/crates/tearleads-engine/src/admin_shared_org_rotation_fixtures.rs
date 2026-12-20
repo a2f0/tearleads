@@ -28,7 +28,7 @@ pub(crate) use crate::admin_roster_vouching_fixtures::{
 };
 use crate::admin_roster_vouching_fixtures::{RosterDevice, RosterUser, add_member, init_group};
 use crate::admin_shared_org_rotation_history_fixtures::{
-    NewestStates, member_states, one_page, organization_states,
+    NewestStates, STATES_PER_PAGE, member_states, one_page_of, organization_states,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SessionContext;
@@ -86,6 +86,8 @@ pub(crate) struct SharedOrgHttp {
     /// After its first answer about the organization, the server hides the
     /// newest state of everything.
     pub(crate) shows_old_lists: bool,
+    /// States returned per history page (defaults to [`STATES_PER_PAGE`]).
+    pub(crate) states_per_page: usize,
 }
 
 impl SharedOrgHttp {
@@ -143,7 +145,7 @@ impl SharedOrgHttp {
         {
             let shown = &states[..states.len() - 1];
             let page = StatefulPersonalOrgHttp::policy_page(kind, id, shown);
-            return Some(one_page(page, query));
+            return Some(one_page_of(page, query, self.states_per_page));
         }
         let named = query
             .split('&')
@@ -158,7 +160,7 @@ impl SharedOrgHttp {
             None => states.len(),
         };
         let page = StatefulPersonalOrgHttp::policy_page(kind, id, &states[..end]);
-        Some(one_page(page, query))
+        Some(one_page_of(page, query, self.states_per_page))
     }
 
     fn envelopes(&self, id: &str, query: &str) -> Option<Value> {
@@ -343,6 +345,7 @@ impl SharedOrg {
             fates: Vec::new(),
             last_commit: None,
             shows_old_lists: false,
+            states_per_page: STATES_PER_PAGE,
         };
         let stored = |states: &[SignedPrincipalPolicyOutput]| -> Vec<StoredPolicy> {
             states.iter().map(stored_policy).collect()

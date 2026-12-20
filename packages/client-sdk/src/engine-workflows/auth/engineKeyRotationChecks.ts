@@ -142,6 +142,7 @@ function reportRefusals(
 }
 
 const enqueueLook = createClientQueue();
+const MAX_SHARED_KEY_LOOK_RUNS = 128;
 
 /**
  * Returns the function that checks one shared organization. The engine decides
@@ -161,7 +162,7 @@ export function createSharedKeyRotationChecker(
     signal: AbortSignal,
   ): Promise<KeyRotationOutcome> => {
     if (!resolveRootPublicKeys(tearleads.identity)) return "skipped";
-    while (true) {
+    for (let attempt = 0; attempt < MAX_SHARED_KEY_LOOK_RUNS; attempt += 1) {
       const run = await lookAtSharedOrganizationKeys(client, tearleads, {
         apiBaseUrl,
         organizationId,
@@ -174,6 +175,11 @@ export function createSharedKeyRotationChecker(
       reportRefusals(context, organizationId, run);
       return "checked";
     }
+    tearleads.logError(
+      `Shared organization ${organizationId} key look exceeded ${MAX_SHARED_KEY_LOOK_RUNS} runs`,
+      new Error("shared organization key look did not finish"),
+    );
+    return "skipped";
   };
   return async ({ organizationId, userId }, left) => {
     const released = AbortSignal.any([context.released, left]);

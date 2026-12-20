@@ -358,7 +358,7 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
     held: &mut HeldProjectionCitations,
-    mut executor: Option<&mut DefaultSyncLaneExecutor>,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &FlushPersonalOrgRotationSpec,
     now_ms: u64,
     now_iso: &str,
@@ -366,7 +366,6 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
     let api_origin = client.as_sync_client().api_origin().to_owned();
     let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let session = executor
-        .as_deref_mut()
         .ok_or_else(|| SyncError::protocol("a shared rotation needs a signed-in session"))?;
     let start = begin_key_look(
         storage,
@@ -401,7 +400,7 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
     )?;
     apply_rotation_effects(
         storage,
-        executor,
+        Some(&mut *session),
         &spec.organization_id,
         &signer.user_secret_keys_by_fingerprint,
         &outcome.effects,
@@ -409,6 +408,7 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
     );
     record_finished_key_look(
         storage,
+        session,
         &api_origin,
         &spec.organization_id,
         &spec.user_id,
