@@ -130,7 +130,7 @@ impl Device {
 
     fn folders_asked_for(&self, body: &Value) -> Value {
         let asked = body["containerIds"].as_array().unwrap().iter();
-        let mut answers = asked.map(|id| self.folders[id.as_str().unwrap()].clone());
+        let mut answers = asked.map(|id| self.folders.get(id.as_str().unwrap()).unwrap().clone());
         let mut all = answers.next().unwrap();
         for mut one in answers {
             let results = one["results"].as_array_mut().unwrap();
@@ -244,19 +244,19 @@ fn such_a_folder_move_names_its_reason_until_it_is_cancelled() {
     );
     let _ = device.sync();
     let named = [json!(STUCK), json!("pending"), json!(REASON)];
-    assert_eq!(device.moves(), [named.clone()]);
+    assert_eq!(device.moves(), std::slice::from_ref(&named));
     device.host.advance_ms(60_000);
     assert_eq!(device.sync(), [path("containers", TEAM, "rekey")]);
     assert_eq!(device.moves(), [named]);
 
     let cancelled = device.call("cancelContainerMove", &json!({ "containerId": STUCK }));
     assert_eq!(cancelled["cancelled"], true);
-    assert!(device.moves().is_empty());
+    assert_eq!(device.moves(), Vec::<[Value; 3]>::new());
     let mut storage = HostStoragePort::new(&device.host);
     let folder = get_container(&mut storage, STUCK).unwrap().unwrap();
     assert_eq!(folder.parent_id.as_deref(), Some(ROOT_ID));
     device.host.advance_ms(60_000);
-    assert!(device.sync().is_empty());
+    assert_eq!(device.sync(), [""; 0]);
 }
 
 #[test]
@@ -365,7 +365,7 @@ fn text_below_such_a_move_waits_until_the_move_is_cancelled() {
     let cancelled = device.call("cancelContainerMove", &json!({ "containerId": CTR_ID }));
     assert_eq!(cancelled["cancelled"], true);
     device.host.advance_ms(60_000);
-    assert!(device.sync().is_empty());
+    assert_eq!(device.sync(), [""; 0]);
     assert_eq!(device.sent_texts, 1);
 }
 
@@ -389,7 +389,7 @@ fn nothing_is_put_into_such_a_folder_until_its_move_is_cancelled() {
         device.call("relinkDocument", &linked)["intentEnqueued"],
         true
     );
-    assert!(device.sync().is_empty());
+    assert_eq!(device.sync(), [""; 0]);
     device.host.advance_ms(60_000);
     assert_eq!(device.sync(), [stuck]);
 

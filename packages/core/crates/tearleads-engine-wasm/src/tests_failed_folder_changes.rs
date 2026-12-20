@@ -292,7 +292,7 @@ fn a_moved_note_is_only_read_until_its_move_is_settled() {
 
     // Taken back: the next try finds the note where the server has it.
     device.move_note(ARCHIVE, CTR_ID);
-    assert!(device.sync().is_empty());
+    assert_eq!(device.sync(), [""; 0]);
     device.host.advance_ms(UNTIL_NEXT_TRY_MS);
     assert_eq!(device.sync(), ["send"]);
     assert!(!device.has_unsent_edits());

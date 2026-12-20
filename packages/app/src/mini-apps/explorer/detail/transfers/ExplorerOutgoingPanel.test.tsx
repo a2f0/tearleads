@@ -187,24 +187,29 @@ test("discard runs only after an explicit confirmation", () => {
   ).toBeNull();
 });
 
+const ignored = async () => true;
+const RECOVERY_ACTIONS = {
+  cancelContainerMove: ignored,
+  cancelDocumentMove: ignored,
+  copyDocument: async () => null,
+  discardBlockedContainerCreate: ignored,
+  discardDocumentEdits: ignored,
+  discardLocalDocument: ignored,
+  openBillingSettings: () => undefined,
+  openRecovery: () => undefined,
+  openTwoFactorSettings: () => undefined,
+  retryDocumentSync: async () => undefined,
+};
+
 test("the question before cancelling a move closes when the move has ended", () => {
   const cancelled: string[] = [];
-  const ignored = async () => true;
   const shown = (writes: OutgoingViewProps["writes"]) => ({
     recoveryActions: {
-      cancelContainerMove: ignored,
+      ...RECOVERY_ACTIONS,
       cancelDocumentMove: async (id: string) => {
         cancelled.push(id);
         return true;
       },
-      copyDocument: async () => null,
-      discardBlockedContainerCreate: ignored,
-      discardDocumentEdits: ignored,
-      discardLocalDocument: ignored,
-      openBillingSettings: () => undefined,
-      openRecovery: () => undefined,
-      openTwoFactorSettings: () => undefined,
-      retryDocumentSync: async () => undefined,
     },
     writes,
   });
@@ -258,6 +263,7 @@ for (const objectKind of ["container", "document"] as const) {
       targetContainerId: "refused-folder",
     });
     const view = renderOutgoingView({
+      recoveryActions: RECOVERY_ACTIONS,
       writes: [
         item({
           objectKind,
