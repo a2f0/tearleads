@@ -31,24 +31,33 @@ impl StaleLevels {
     ///
     /// # Errors
     /// Returns [`SyncError::RecipientBehind`] if this device has verified a newer state
-    /// of a group than the one in `groups`, and [`SyncError::Protocol`] if a folder does
-    /// not say which group keys it has.
+    /// of a group than the one in `groups`, or than the one that a folder cites if
+    /// `groups` does not have it: after a restart nothing has been read yet. Returns
+    /// [`SyncError::Protocol`] if a folder does not say which group keys it has.
     pub fn of<S: StoragePort + ?Sized>(
         storage: &mut S,
         projection: &Value,
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        let mut cited: Vec<&GroupPrincipalPolicyRef> = Vec::new();
-        for (id, _) in path_states(projection).flat_map(cited_keys) {
-            if let Some(group) = groups.get(id)
-                && !cited.iter().any(|seen| seen.principal_id == id)
-            {
-                cited.push(group);
+        let cited = || path_states(projection).flat_map(cited_heads);
+        let ids = cited().filter_map(principal_id).collect();
+        let verified = RecipientCheckpoints::of_groups(storage, &ids)?;
+        for head in cited() {
+            let Some(id) = principal_id(head) else {
+                continue;
+            };
+            if let Some(group) = groups.get(id) {
+                verified.check_group(group)?;
+            } else {
+                let version = head.get("version").and_then(Value::as_u64);
+                let state_hash = head.get("stateHash").and_then(Value::as_str);
+                verified.check_principal(
+                    "group",
+                    id,
+                    version.unwrap_or_default(),
+                    state_hash.unwrap_or_default(),
+                )?;
             }
-        }
-        let verified = RecipientCheckpoints::of_groups(storage, &cited)?;
-        for group in cited {
-            verified.check_group(group)?;
         }
         Self::compared_with(projection, groups)
     }
@@ -99,15 +108,14 @@ fn path_states(projection: &Value) -> impl Iterator<Item = &Value> {
     path.map(|bundle| bundle.get("state").unwrap_or(&Value::Null))
 }
 
-/// The groups that `state` cites, each with the epoch of the key it was wrapped for.
-fn cited_keys(state: &Value) -> impl Iterator<Item = (&str, Option<u64>)> {
-    let cited = state
-        .get("referencedPrincipalHeads")
-        .and_then(Value::as_array);
-    cited.into_iter().flatten().filter_map(|head| {
-        let key_epoch = head.get("keyEpoch").and_then(Value::as_u64);
-        Some((head.get("principalId")?.as_str()?, key_epoch))
-    })
+/// The groups that `state` cites, in the states that it was wrapped for.
+fn cited_heads(state: &Value) -> impl Iterator<Item = &Value> {
+    let cited = state.get("referencedPrincipalHeads");
+    cited.and_then(Value::as_array).into_iter().flatten()
+}
+
+fn principal_id(head: &Value) -> Option<&str> {
+    head.get("principalId").and_then(Value::as_str)
 }
 
 /// Records a security incident for every folder of `projection` whose key is older than
@@ -124,7 +132,11 @@ pub(crate) fn report_older_group_keys<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) {
     for state in path_states(projection) {
-        if !cited_keys(state).any(|(id, epoch)| known.get(id).copied() > epoch) {
+        let is_older = |head: &Value| {
+            let known = principal_id(head).and_then(|id| known.get(id)).copied();
+            known > head.get("keyEpoch").and_then(Value::as_u64)
+        };
+        if !cited_heads(state).any(is_older) {
             continue;
         }
         let container_id = container_id(state).unwrap_or_default();

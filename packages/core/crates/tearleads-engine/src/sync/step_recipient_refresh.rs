@@ -9,6 +9,7 @@ use tearleads_client::ports::{
 };
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
+use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -92,7 +93,10 @@ impl OutdatedRecipients {
                         && checkpoints.check_group(held).is_err()
                         && let Some(org) = projection.get("organizationId").and_then(Value::as_str)
                     {
-                        self.groups.push(held_group(held, org));
+                        self.groups.push(ReferencedGroupTarget {
+                            organization_id: org.to_owned(),
+                            head: head_of(held),
+                        });
                     }
                 }
                 _ => {}
@@ -150,13 +154,17 @@ impl OutdatedRecipients {
             },
             SyncError::RecipientBehind(Recipient::Group(id)) => {
                 let known = get_principal_policy_checkpoint(storage, "group", id)?;
-                let group = held.get(id).zip(known);
+                let head = match held.get(id) {
+                    Some(policy) => Some(head_of(policy)),
+                    None => stored_head(storage, id)?,
+                };
+                let target = known.zip(head).map(|(known, head)| ReferencedGroupTarget {
+                    organization_id: known.organization_id,
+                    head,
+                });
                 Self {
                     users: Vec::new(),
-                    groups: group
-                        .map(|(policy, known)| held_group(policy, &known.organization_id))
-                        .into_iter()
-                        .collect(),
+                    groups: target.into_iter().collect(),
                 }
             }
             other => Self::cited_by_refusal(storage, other)?,
@@ -171,18 +179,25 @@ impl OutdatedRecipients {
     }
 }
 
-fn held_group(held: &GroupPrincipalPolicyRef, organization_id: &str) -> ReferencedGroupTarget {
-    ReferencedGroupTarget {
-        organization_id: organization_id.to_owned(),
-        head: ExpectedPrincipalHead {
-            principal_type: "group".to_owned(),
-            principal_id: held.principal_id.clone(),
-            version: held.version,
-            key_epoch: held.key_epoch,
-            key_fingerprint: held.key_fingerprint.clone(),
-            state_hash: held.state_hash.clone(),
-        },
+fn head_of(held: &GroupPrincipalPolicyRef) -> ExpectedPrincipalHead {
+    ExpectedPrincipalHead {
+        principal_type: "group".to_owned(),
+        principal_id: held.principal_id.clone(),
+        version: held.version,
+        key_epoch: held.key_epoch,
+        key_fingerprint: held.key_fingerprint.clone(),
+        state_hash: held.state_hash.clone(),
     }
+}
+
+/// The newest state that this device has stored of a group the executor does not hold.
+fn stored_head<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    group_id: &str,
+) -> Result<Option<ExpectedPrincipalHead>, SyncError> {
+    let stored = get_current_principal_policy_bundle(storage, "group", group_id)?;
+    let state = stored.and_then(|it| serde_json::from_str(&it.current_state_json).ok());
+    Ok(state.as_ref().and_then(parse_group_head))
 }
 
 fn parse_group_head(head: &Value) -> Option<ExpectedPrincipalHead> {

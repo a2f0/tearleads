@@ -6,8 +6,11 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::local_sync_notices::list_local_sync_notices;
 
 use super::names::cached_group;
-use super::recipients::served;
+use super::recipients::{policy_of, served};
 use super::*;
+
+#[path = "tests_remote_org_group_returned_folders.rs"]
+mod returned;
 
 /// Another folder of Alice's.
 const OTHER_ID: &str = "99999999-9999-4999-8999-999999999999";
@@ -15,8 +18,17 @@ const OTHER_ID: &str = "99999999-9999-4999-8999-999999999999";
 /// A group that Alice shared a folder with. This device knows the folder by name.
 struct SharedFolder {
     groups: Groups,
-    /// The folder as it was shared, with the first key of the group.
+    /// The folder as the server has it. First with the first key of the group.
     folder: Value,
+    /// The server says that the folder was deleted.
+    is_gone: bool,
+}
+
+/// A change that the engine asks the server for.
+struct Change {
+    id: u64,
+    url: String,
+    body: Value,
 }
 
 impl SharedFolder {
@@ -46,7 +58,11 @@ impl SharedFolder {
             server_updated_at: Some(NOW_ISO.to_owned()),
         };
         upsert_container(&mut storage, &row).unwrap();
-        let mut shared = Self { groups, folder };
+        let mut shared = Self {
+            groups,
+            folder,
+            is_gone: false,
+        };
         shared.follow(&commit);
         shared
     }
@@ -73,42 +89,71 @@ impl SharedFolder {
     /// Returns the epoch of the group's key.
     fn commit_without_the_folder(&mut self, operation: &str, change: &Value) -> u64 {
         let asked = self.ask(operation, change, &failed(404, "container_not_found"));
-        let policy = &self.accept(&asked, &[])["groupPolicy"];
+        let change = self.next_change(asked);
+        let policy = &self.accept(&change, &[])["groupPolicy"];
         assert_eq!(policy["containerMutations"], json!([]), "{operation}");
         // The server refuses a policy that drops a grant on the side.
         assert_eq!(policy["grants"], json!([write_grant()]), "{operation}");
         policy["state"]["keyEpoch"].as_u64().unwrap()
     }
 
-    /// Shares another folder with the group, whose key stays as it is. `first` is the
-    /// server's answer for the folder that the group has already. Returns the commit.
-    fn share_another(&mut self, first: &Value) -> Value {
-        let groups = &mut self.groups;
-        let actor = live_actor(&groups.fx.alice, ORG_ID);
-        let other = container(&groups.host, OTHER_ID, None, None, &actor);
-        let change = json!({ "containerId": OTHER_ID, "accessLevel": "read" });
-        let (id, _, url, body) = first_http(&groups.ask("setGrant", &change));
-        assert!(url.ends_with("/writer-projections/query"), "{url}");
-
+    /// What the server has of the folders `ids`.
+    fn read(&self, ids: &Value) -> Value {
+        let actor = live_actor(&self.groups.fx.alice, ORG_ID);
+        let other = container(&self.groups.host, OTHER_ID, None, None, &actor);
         let mut answer = projection_batch(ORG_ID, &[&other]);
+        let first = if self.is_gone {
+            failed(404, "container_not_found")
+        } else {
+            served(&self.folder)
+        };
         let bundles = first["bundles"].as_object().unwrap().clone();
         answer["bundles"].as_object_mut().unwrap().extend(bundles);
         let both = [&answer["results"][0], &first["results"][0]];
-        let asked = body["containerIds"].as_array().unwrap().iter();
+        let asked = ids.as_array().unwrap().iter();
         let in_order = asked.map(|id| both.iter().find(|one| one["containerId"] == *id).unwrap());
         answer["results"] = in_order.map(|&one| one.clone()).collect();
-        let asked = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
-        let before = [
-            &other.bundle["state"],
-            &self.folder["path"][0]["state"].clone(),
-        ];
-        self.accept(&asked, &before)
+        answer
     }
 
-    /// The server accepts the commit that `asked` sends, which rewrites folders that were
-    /// in the states `before`. Returns the commit.
-    fn accept(&mut self, asked: &Value, before: &[&Value]) -> Value {
-        let (id, _, url, body) = first_http(asked);
+    /// Answers what the engine reads from `step` on, until it asks for a change.
+    fn next_change(&mut self, mut step: Value) -> Change {
+        loop {
+            let (id, method, url, body) = first_http(&step);
+            let answer = if url.ends_with("/writer-projections/query") {
+                self.read(&body["containerIds"])
+            } else if method == "GET" {
+                policy_of(&self.groups.host, url.rsplit('/').nth(1).unwrap())
+            } else {
+                return Change { id, url, body };
+            };
+            step = deliver_json(&self.groups.host, &mut self.groups.state, id, 200, &answer);
+        }
+    }
+
+    /// Shares another folder with the group, whose key stays as it is.
+    fn share_another(&mut self) -> Change {
+        let change = json!({ "containerId": OTHER_ID, "accessLevel": "read" });
+        let asked = self.groups.ask("setGrant", &change);
+        self.next_change(asked)
+    }
+
+    /// The states of both folders.
+    fn states(&self) -> [Value; 2] {
+        let ids = json!([CONTAINER_ID, OTHER_ID]);
+        let bundles = self.read(&ids)["bundles"].take();
+        [CONTAINER_ID, OTHER_ID].map(|id| {
+            let mut states = bundles.as_object().unwrap().values().map(|it| &it["state"]);
+            let newest = states.by_ref().filter(|state| state["containerId"] == *id);
+            let newest = newest.max_by_key(|state| state["epoch"].as_u64());
+            newest.cloned().unwrap_or_default()
+        })
+    }
+
+    /// The server accepts `commit`, which rewrites folders that were in the states
+    /// `before`. Returns what was sent.
+    fn accept(&mut self, commit: &Change, before: &[&Value]) -> Value {
+        let Change { id, url, body } = commit;
         assert!(url.ends_with("/policy-commit"), "{url}");
         let mut answer = json!({ "organizationPolicy": receipt(&body["organizationPolicy"]) });
         for name in ["memberPolicy", "groupPolicy"] {
@@ -123,11 +168,11 @@ impl SharedFolder {
             build_share_ack(change, state.unwrap())
         });
         answer["groupPolicy"]["containerMutations"] = acknowledged.collect();
-        let done = deliver_json(&self.groups.host, &mut self.groups.state, id, 200, &answer);
+        let done = deliver_json(&self.groups.host, &mut self.groups.state, *id, 200, &answer);
         let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
         assert_eq!(outcome, "committed", "{done}");
-        self.follow(&body);
-        body
+        self.follow(body);
+        body.clone()
     }
 
     fn notices(&self) -> Vec<String> {
@@ -173,7 +218,10 @@ fn people_join_and_leave_a_group_whose_folder_was_deleted() {
 #[test]
 fn a_change_without_a_new_key_reports_no_folder() {
     let mut shared = SharedFolder::new();
-    let commit = shared.share_another(&failed(404, "container_not_found"));
+    shared.is_gone = true;
+    let commit = shared.share_another();
+    let [_, other] = shared.states();
+    let commit = shared.accept(&commit, &[&other]);
     let rewritten = commit["groupPolicy"]["containerMutations"].as_array();
     assert_eq!(rewritten.unwrap().len(), 1, "{commit}");
     assert_eq!(shared.notices(), [""; 0]);
@@ -189,31 +237,35 @@ fn a_folder_that_the_server_only_refuses_to_show_stops_the_change() {
     }
 }
 
-/// Every other change of the group would have written the group's new head into it,
-/// after which nobody could tell that its key is the old one.
+/// The answer to a commit can be lost. The next attempt only learns that it stands.
 #[test]
-fn a_folder_that_is_back_gets_a_new_key_with_the_next_change_of_the_group() {
-    for left_out in [false, true] {
-        let mut shared = SharedFolder::new();
-        if left_out {
-            let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
-            let _ = shared.commit_without_the_folder("removeUserFromGroup", &remove_bob());
-        }
-        let folder = served(&shared.folder);
-        let commit = shared.share_another(&folder);
-        let rewritten = commit["groupPolicy"]["containerMutations"].as_array();
-        let mut events = rewritten.unwrap().iter().map(|change| &change["event"]);
-        let event = events
-            .find(|event| event["objectId"] == CONTAINER_ID)
-            .unwrap();
-        let expected = if left_out {
-            "container.rekey"
-        } else {
-            "container.grant"
-        };
-        assert_eq!(event["eventType"], expected, "{event}");
-        assert_eq!(shared.incidents(), usize::from(left_out));
-        // It has the group's key now.
-        assert_eq!(shared.notices(), [""; 0]);
+fn a_commit_that_was_only_recovered_reports_its_folders_as_well() {
+    let mut shared = SharedFolder::new();
+    let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
+    shared.is_gone = true;
+    let asked = shared
+        .groups
+        .ask("removeUserFromGroup", &json!({ "userId": BOB_ID }));
+    let commit = shared.next_change(asked);
+    let lost = json!({ "error": "unavailable" });
+    let Groups { host, state, .. } = &mut shared.groups;
+    let unknown = deliver_json(host, state, commit.id, 503, &lost);
+    let outcome = &unknown["lastWorkflowResult"]["data"]["outcome"];
+    assert_eq!(outcome, "outcome_unknown", "{unknown}");
+    assert_eq!(shared.notices(), [""; 0]);
+
+    let key = encode_canonical_base64(&shared.groups.fx.alice.verify_key);
+    let recover = json!({ "signingPublicKeyBase64": key });
+    let asked = shared.groups.ask("policyJournalRecover", &recover);
+    let (id, _, _, again) = first_http(&asked);
+    assert_eq!(again, commit.body);
+    let mut answer = json!({});
+    for name in ["organizationPolicy", "groupPolicy"] {
+        answer[name] = receipt(&again[name]);
     }
+    let Groups { host, state, .. } = &mut shared.groups;
+    let done = deliver_json(host, state, id, 200, &answer);
+    let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
+    assert_eq!(outcome, "recovered", "{done}");
+    assert_eq!(shared.notices().len(), 1);
 }

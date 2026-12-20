@@ -164,10 +164,10 @@ fn entries_after(body: &Value, state: &Value, name: &str, added: &str, id: &str)
     entries
 }
 
-/// The server's acknowledgement of a share or a rekey of a container in `prev_state`,
-/// which has no parent and no earlier keys.
-pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
-    let (body, event, key_epoch) = (&req["body"], &req["event"], &req["keyEpoch"]);
+/// The state of a container, which has no parent, after a share or a rekey of it in
+/// `prev_state`.
+pub(crate) fn bundle_after(req: &Value, prev_state: &Value) -> Value {
+    let (body, event) = (&req["body"], &req["event"]);
     let ev_hash = hex_lower(&keying_domain_hash(
         KeyingHashDomain::AccessEvent,
         &parse_canonical_json(&serde_json::to_string(event).unwrap()).unwrap(),
@@ -185,9 +185,6 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
         "userId",
     );
     let epoch = prev_state["epoch"].as_u64().unwrap() + 1;
-    let keyring = &req["keyring"];
-    let keyring_hash =
-        (!keyring.is_null()).then(|| compute_container_kek_keyring_hash(keyring).unwrap());
     let derived = derive_container_manifest_from_state(&json!({
         "version": 1, "containerId": event["objectId"], "organizationId": event["organizationId"],
         "epoch": epoch, "previousManifestHash": event["previousManifestHash"], "eventHash": ev_hash,
@@ -199,10 +196,19 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
         "referencedUserDeviceHeads": uh,
     }))
     .unwrap();
-    let full = json!({
+    json!({
         "event": { "body": body, "event": event, "eventHash": ev_hash },
         "manifest": derived.manifest, "manifestHash": derived.manifest_hash, "state": derived.state,
-    });
+    })
+}
+
+/// The server's acknowledgement of a share or a rekey of a container in `prev_state`,
+/// which has no parent and no earlier keys.
+pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
+    let (event, key_epoch, keyring) = (&req["event"], &req["keyEpoch"], &req["keyring"]);
+    let full = bundle_after(req, prev_state);
+    let keyring_hash =
+        (!keyring.is_null()).then(|| compute_container_kek_keyring_hash(keyring).unwrap());
     let targets: Vec<Value> = req["wraps"]
         .as_array()
         .unwrap()
@@ -219,8 +225,8 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
         "bundleDigest": compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap()).unwrap(),
         "containerId": event["objectId"], "organizationId": event["organizationId"],
         "parentId": Value::Null, "systemSlot": prev_state["systemSlot"],
-        "manifestHead": { "epoch": epoch, "manifestHash": derived.manifest_hash },
-        "eventHash": ev_hash, "createdAt": "2026-04-01T00:00:00.000Z", "updatedAt": "2026-04-01T00:00:00.000Z",
+        "manifestHead": { "epoch": full["state"]["epoch"], "manifestHash": full["manifestHash"] },
+        "eventHash": full["event"]["eventHash"], "createdAt": "2026-04-01T00:00:00.000Z", "updatedAt": "2026-04-01T00:00:00.000Z",
         "containerKek": {
             "containerKeyEpoch": key_epoch["keyEpoch"], "containerKeyEpochId": key_epoch["id"],
             "keyEpochHash": compute_container_key_epoch_hash(key_epoch).unwrap(),

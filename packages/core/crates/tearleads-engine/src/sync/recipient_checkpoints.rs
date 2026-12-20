@@ -1,6 +1,7 @@
 //! The newest state this device has verified of each user, group and
 //! organization, compared right before a key is wrapped for one.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use tearleads_client::ports::StoragePort;
@@ -70,15 +71,14 @@ impl RecipientCheckpoints {
         Ok(loaded)
     }
 
-    /// Loads the checkpoints of `groups` and of nobody else.
+    /// Loads the checkpoints of the groups `ids` and of nobody else.
     pub(crate) fn of_groups<S: StoragePort + ?Sized>(
         storage: &mut S,
-        groups: &[&GroupPrincipalPolicyRef],
+        ids: &BTreeSet<&str>,
     ) -> Result<Self, SyncError> {
         let mut loaded = Self::empty();
-        for group in groups {
-            let row = get_principal_policy_checkpoint(storage, "group", &group.principal_id)?;
-            if let Some(row) = row {
+        for id in ids {
+            if let Some(row) = get_principal_policy_checkpoint(storage, "group", id)? {
                 loaded.add_principal(row);
             }
         }

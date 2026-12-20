@@ -3,8 +3,7 @@ import { expectAccess } from "../harness/expectations";
 import { World } from "../harness/world";
 import {
   firstDevice,
-  folderOfGroup,
-  hideFolder,
+  folderWithBobsKey,
   memberOf,
   writesOf,
 } from "./deletedFolder.testUtils";
@@ -14,25 +13,6 @@ afterEach(() => {
   world?.dispose();
   world = null;
 });
-
-/**
- * Bob is removed from a group while the server says that one of its folders was
- * deleted. Then the folder is back, with the key that Bob still has.
- */
-async function folderWithBobsKey(world: World) {
-  const alice = await world.register("alice");
-  const bob = await memberOf(world, alice, "bob");
-  const { folder, team } = await folderOfGroup(world, alice, bob, "Hidden");
-  const document = await world.createDocument(alice, folder, "before");
-  await expectAccess(world, document);
-
-  const keyEpoch = await world.keyEpoch(alice, folder);
-  const showAgain = await hideFolder(folder);
-  await world.removeFromGroup(alice, team, bob);
-  await showAgain();
-  expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch);
-  return { alice, document, folder, keyEpoch };
-}
 
 const incidentOf = (incident: unknown) => {
   if (typeof incident !== "object" || incident === null) return null;

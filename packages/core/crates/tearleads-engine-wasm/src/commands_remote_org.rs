@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_engine::admin::granted_folders::record_folders_without_new_key;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, OrgReadModelReconciler, OrgReadModelSnapshot, OrgReadModelStep,
@@ -15,7 +16,7 @@ use tearleads_engine::admin::org_usage::{
     sync_organization_data_usage,
 };
 use tearleads_engine::admin::policy_journal::{
-    JournalRecoveryOutcome, recover_journaled_principal_mutation,
+    AuthoredPrincipalMutation, JournalRecoveryOutcome, recover_journaled_principal_mutation,
 };
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
@@ -330,6 +331,14 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
                     (json!({ "outcome": "nothing_pending" }), Vec::new())
                 }
                 JournalRecoveryOutcome::Recovered { mutation, response } => {
+                    if let AuthoredPrincipalMutation::Compound { request, .. } = &mutation {
+                        record_folders_without_new_key(
+                            storage,
+                            &scope.organization_id,
+                            request,
+                            now_iso,
+                        )?;
+                    }
                     if let (Some(cursor), Some(rm)) = (
                         read_model_cursor.as_deref(),
                         response.get("readModel").filter(|v| !v.is_null()),

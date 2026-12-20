@@ -129,8 +129,6 @@ fn persist_single_committed_group_policy<S: StoragePort + ?Sized>(
 ) -> Option<(String, String)> {
     let fields = extract_committed_group_policy_fields(req_pol, resp_pol, now_iso)?;
     let previous_states = load_previous_policy_states(storage, fields.pid, fields.version)?;
-    let previous = previous_states.last();
-    let previous_key_epoch = previous.and_then(|p| p.pointer("/state/keyEpoch")?.as_u64());
 
     let payload_val = json!({
         "principalType": "group",
@@ -189,14 +187,6 @@ fn persist_single_committed_group_policy<S: StoragePort + ?Sized>(
         &[],
     )
     .ok()?;
-    // The commit stands, whether or not its notice can be stored.
-    let _ = record_folders_without_new_key(
-        storage,
-        organization_id,
-        req_pol,
-        previous_key_epoch,
-        now_iso,
-    );
     Some((bundle.principal_id, bundle.state_hash))
 }
 
@@ -227,5 +217,7 @@ pub(crate) fn persist_committed_group_policy_bundles<S: StoragePort + ?Sized>(
             ));
         }
     }
+    // The commit stands, whether or not its notice can be stored.
+    let _ = record_folders_without_new_key(storage, organization_id, request, now_iso);
     stored
 }

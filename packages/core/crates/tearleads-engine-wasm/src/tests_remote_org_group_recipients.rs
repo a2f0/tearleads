@@ -147,19 +147,29 @@ impl Groups {
     /// The organization, with the live executor that a signed-in app has.
     fn live() -> Self {
         let mut groups = Self::new();
-        let mut credentials = live_actor(&groups.fx.alice, ORG_ID).credentials_json("seed");
-        credentials["author"]["signerDeviceId"] = json!("dev-1");
-        let _ = call_ok(
-            &groups.host,
-            &mut groups.state,
-            "syncInstallCredentials",
-            &credentials,
-        );
+        groups.sign_in();
         groups
     }
 
+    /// Starts the live executor, which has read nothing yet.
+    pub(super) fn sign_in(&mut self) {
+        let mut credentials = live_actor(&self.fx.alice, ORG_ID).credentials_json("seed");
+        credentials["author"]["signerDeviceId"] = json!("dev-1");
+        let _ = call_ok(
+            &self.host,
+            &mut self.state,
+            "syncInstallCredentials",
+            &credentials,
+        );
+    }
+
     /// Asks for a change of the container that `projection` describes.
-    fn ask_container(&mut self, operation: &str, projection: &Value, change: &Value) -> Value {
+    pub(super) fn ask_container(
+        &mut self,
+        operation: &str,
+        projection: &Value,
+        change: &Value,
+    ) -> Value {
         let alice = &self.fx.alice;
         let actor = live_actor(alice, ORG_ID);
         let mut params = actor.credentials_json("seed");
@@ -244,8 +254,13 @@ impl Groups {
     }
 }
 
+/// The server's answer to a request for a policy that this device has cached.
+pub(super) fn policy_of(host: &NativeCallbackHost, id: &str) -> Value {
+    served_group(host, id)
+}
+
 /// The version of the group that a container request cites.
-fn cited(request: &Value) -> &Value {
+pub(super) fn cited(request: &Value) -> &Value {
     &request["principalPolicyRefs"][0]["version"]
 }
 

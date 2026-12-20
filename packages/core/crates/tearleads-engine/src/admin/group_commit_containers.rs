@@ -29,9 +29,8 @@ pub struct MemberEnrolment {
     pub grants: Vec<PrincipalGrantEntry>,
     /// Whether enrolling the user rotated the Members key.
     pub key_rotated: bool,
-    /// The committed group as it stands before the commit. The server applies
-    /// the enrolment first, so its containers still name this head.
-    pub group_before_commit: GroupPrincipalPolicyRef,
+    /// Members as it stands before the commit.
+    pub before_commit: GroupPrincipalPolicyRef,
 }
 
 /// How a commit changes the containers its groups can open.
@@ -46,6 +45,9 @@ pub struct GrantedContainers {
     /// The containers that the commit leaves out if they were deleted: those that a
     /// group could open before it, except the one it is about.
     pub may_be_deleted: BTreeSet<String>,
+    /// The committed group as it stands before the commit. The server applies the
+    /// enrolment first, so its containers still name this head.
+    pub group_before_commit: GroupPrincipalPolicyRef,
     /// The Members enrolment, if the commit has one.
     pub member: Option<MemberEnrolment>,
     /// Every group in the directory as it stands after the commit.
@@ -58,6 +60,23 @@ pub struct GrantedContainers {
 pub(super) struct GroupSuccessor {
     pub(super) current: CachedPolicy,
     pub(super) next: SignedPrincipalPolicyOutput,
+}
+
+impl GrantedContainers {
+    /// Whether the first change that the commit makes to the folder gives it a new key.
+    /// The enrolment is applied first.
+    #[must_use]
+    pub fn rotates(&self, container_id: &str) -> bool {
+        let lists = |grants: &[PrincipalGrantEntry]| {
+            grants
+                .iter()
+                .any(|grant| grant.container_id == container_id)
+        };
+        match &self.member {
+            Some(member) if lists(&member.grants) => member.key_rotated,
+            _ => self.key_rotated && lists(&self.grants),
+        }
+    }
 }
 
 impl GroupSuccessor {
@@ -136,11 +155,12 @@ pub(super) fn granted_containers<S: StoragePort + ?Sized>(
             _ => None,
         },
         may_be_deleted,
+        group_before_commit: build_group_policy_ref(&group.current.summary, None),
         member: enrolled.map(|members| MemberEnrolment {
             group_id: members.next.head.principal_id.clone(),
             grants: members.current.snapshot.grants.clone(),
             key_rotated: members.key_rotated(),
-            group_before_commit: build_group_policy_ref(&group.current.summary, None),
+            before_commit: build_group_policy_ref(&members.current.summary, None),
         }),
         group_policies,
         caller_keys,

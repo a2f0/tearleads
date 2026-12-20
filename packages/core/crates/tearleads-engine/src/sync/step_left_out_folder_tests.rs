@@ -34,7 +34,7 @@ use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::executor_doc_ops::create_document_in_container;
 use super::mutations::{
     ContainerCreatePlan, ContainerShareRecipient, build_container_share_plan, move_container,
-    projection_with_current_ancestors,
+    projection_with_current_ancestors, share_container,
 };
 use super::projection_cache_stale_tests::document_in;
 use super::projections_wire::HeldProjectionCitations;
@@ -44,6 +44,7 @@ use super::step_http::{
     ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking,
 };
 use super::step_machine_repair_tests::seed_queued_doc;
+use super::step_recipient_refresh::MutationPorts;
 use super::step_recipient_refresh_fixtures::{
     AFTER, BEFORE, CLOCK, Team, cited_version, policy_answer, stop,
 };
@@ -280,6 +281,47 @@ fn a_group_that_is_behind_is_read_before_its_folders_are_judged() {
     assert_eq!(left_out.writes().len(), 1);
     assert_eq!(left_out.team.opened_by_bob(&left_out.requests), 0);
     left_out.assert_incidents(1);
+}
+
+/// The app was restarted, and the lane has read no group yet.
+#[test]
+fn a_folder_is_compared_with_groups_that_the_lane_does_not_hold() {
+    let mut left_out = LeftOut::unheard_of();
+    left_out.team.read_history_on_the_page();
+    left_out.team.restart_lane();
+    let old = left_out.old.clone();
+    let refused = left_out.run(|team, http| {
+        let carol = team.here.carol.actor();
+        let recipient = ContainerShareRecipient::User {
+            target: &carol.target,
+            access_level: "read",
+        };
+        let mut ports = MutationPorts {
+            exec: &mut team.lane,
+            storage: &mut team.here.storage,
+            client: &mut authed_mock_client(http, &CLOCK),
+            crypto: &PureRustBulkCrypto,
+            rng: &mut SplitMixRng(0xF0DE),
+            held: &mut HeldProjectionCitations::default(),
+        };
+        ports.retry_with_current(SIGNED_AT, |ports| {
+            share_container(
+                ports.storage,
+                ports.client,
+                ports.crypto,
+                ports.rng,
+                ports.held,
+                FOLDER,
+                old.clone(),
+                &recipient,
+                None,
+                &ports.exec.mutation_context(SIGNED_AT),
+                &mut StringMap::new(),
+            )
+        })
+    });
+    assert!(refused.is_err(), "the server takes no share");
+    left_out.assert_new_key_before("share");
 }
 
 /// The server decides whether a write is allowed below a folder with an old key from

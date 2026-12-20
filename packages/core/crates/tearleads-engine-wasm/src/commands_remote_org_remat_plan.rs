@@ -11,7 +11,6 @@ use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::device_chain::SyncedUserDeviceChain;
-use tearleads_engine::sync::folder_group_keys::lacks_a_newer_group_key;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
@@ -190,12 +189,8 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
         let proj =
             rebase_on_deepest_ancestor(&base_proj, &state.authored_paths).unwrap_or(base_proj);
         let is_revoked = target.revoked_container_id == Some(cid.as_str());
-        // A folder that an earlier key change left out, and that the server has again.
-        let was_left_out = lacks_a_newer_group_key(&proj, ctx.group_policies)?;
-        let should_rotate = matches!(op, GrantTargetOp::IntermediateRekey)
-            || is_revoked
-            || target.key_rotated
-            || was_left_out;
+        let should_rotate =
+            matches!(op, GrantTargetOp::IntermediateRekey) || is_revoked || target.key_rotated;
         if should_rotate {
             let rot_input = ContainerRotationPlanInput {
                 projection: &proj,
@@ -255,13 +250,13 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
     ctx: &ContainerMutationContext<'_>,
     checkpoints: &RecipientCheckpoints,
     state: &mut RematBatchState,
+    before: &GroupPrincipalPolicyRef,
     member: &MemberEnrolment,
     grants: &[PrincipalGrantEntry],
 ) -> Result<PlannedGroupBatch, SyncError> {
     // The server applies `memberPolicy` and its `containerMutations` before
     // `groupPolicy`, so they name the committed group by its head before the
     // commit.
-    let before = &member.group_before_commit;
     let mut member_policies = ctx.group_policies.clone();
     let _ = member_policies.insert(before.principal_id.clone(), before.clone());
     let member_ctx = ContainerMutationContext {

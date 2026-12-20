@@ -408,10 +408,11 @@ fn an_added_user_changes_the_containers_of_both_groups() {
     assert!(member.key_rotated);
     // The server enrolls first, while Team still has its old head.
     assert_eq!(
-        member.group_before_commit.state_hash,
+        containers.group_before_commit.state_hash,
         team.historical_heads[0].state_hash
     );
-    assert_eq!(member.group_before_commit.member_user_ids, [BOB]);
+    assert_eq!(containers.group_before_commit.member_user_ids, [BOB]);
+    assert_eq!(member.before_commit.member_user_ids, [ALICE, BOB]);
     // Alice opens the Admins and Members keys, but is not in Team.
     let keys = &containers.caller_keys;
     let old = &team.historical_heads[0];

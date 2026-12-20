@@ -1,5 +1,7 @@
+import { expect } from "bun:test";
 import { db } from "@tearleads/api/test-runtime";
 import type { Device } from "../harness/device";
+import { expectAccess } from "../harness/expectations";
 import type { Folder, User, World } from "../harness/world";
 
 export function firstDevice(user: User): Device {
@@ -82,6 +84,25 @@ export async function hideFolder({ id }: Folder): Promise<() => Promise<void>> {
     await run(`INSERT INTO public.containers SELECT * FROM ${copy}`);
     await db.execute(`DROP TABLE ${copy}`);
   };
+}
+
+/**
+ * Bob is removed from a group while the server says that one of its folders was
+ * deleted. Then the folder is back, with the key that Bob still has.
+ */
+export async function folderWithBobsKey(world: World) {
+  const alice = await world.register("alice");
+  const bob = await memberOf(world, alice, "bob");
+  const { folder, team } = await folderOfGroup(world, alice, bob, "Hidden");
+  const document = await world.createDocument(alice, folder, "before");
+  await expectAccess(world, document);
+
+  const keyEpoch = await world.keyEpoch(alice, folder);
+  const showAgain = await hideFolder(folder);
+  await world.removeFromGroup(alice, team, bob);
+  await showAgain();
+  expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch);
+  return { alice, document, folder, keyEpoch, team };
 }
 
 const KEY_CHANGE = /^\/containers\/[0-9a-f-]{36}\/rekey$/;

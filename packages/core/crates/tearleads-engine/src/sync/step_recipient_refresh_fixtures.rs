@@ -123,9 +123,15 @@ impl Team {
             directories,
             bobs_group_key,
         };
-        team.lane.register_user_target(team.alice.target.clone());
+        team.restart_lane();
         team.read_folder_shared_with(BEFORE, "ctr-before").unwrap();
         team
+    }
+
+    /// The lane as it is after the app was restarted.
+    pub(super) fn restart_lane(&mut self) {
+        self.lane = lane_of(&self.alice);
+        self.lane.register_user_target(self.alice.target.clone());
     }
 
     pub(super) fn folder_shared_with(&self, state: usize, id: &str) -> Folder {

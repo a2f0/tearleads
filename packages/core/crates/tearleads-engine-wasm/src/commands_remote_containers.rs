@@ -139,7 +139,7 @@ pub(crate) struct MutationCacheUpdate {
     pub(crate) prime_projection: Option<(String, Value)>,
 }
 
-fn path_container_ids(projection: &Value) -> Vec<String> {
+pub(crate) fn path_container_ids(projection: &Value) -> Vec<String> {
     projection
         .get("path")
         .and_then(Value::as_array)
