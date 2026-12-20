@@ -253,26 +253,25 @@ impl DetachRemovedSlotsStep {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(refreshed)) => {
-                let new_access = match build_attachment_access_material(
-                    &refreshed,
-                    &self.document_id,
-                )
-                .and_then(|access| {
-                    (access.organization_id == state.initial_org)
+                let new_access =
+                    match build_attachment_access_material(&refreshed, &self.document_id).and_then(
+                        |access| {
+                            (access.organization_id == state.initial_org)
                         .then_some(access)
                         .ok_or_else(|| {
                             SyncError::crypto(
                                 "detach document organization changed across projection refresh",
                             )
                         })
-                }) {
-                    Ok(a) => a,
-                    Err(err) => {
-                        deps.exec
-                            .restore_removed_slot_states(&self.document_id, state.slot_states);
-                        return Err(err);
-                    }
-                };
+                        },
+                    ) {
+                        Ok(a) => a,
+                        Err(err) => {
+                            deps.exec
+                                .restore_removed_slot_states(&self.document_id, state.slot_states);
+                            return Err(err);
+                        }
+                    };
                 self.doc_projection = refreshed;
                 state.access = new_access;
                 let slot_id = state.current.as_ref().map(|(slot_id, ..)| slot_id.clone());
