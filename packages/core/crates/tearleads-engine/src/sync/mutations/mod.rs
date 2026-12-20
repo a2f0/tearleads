@@ -108,8 +108,6 @@ pub(crate) use self::projection_verify::verify_container_manifest_path_bundles;
 // `step_projection_checkpoints::accept_container_projection` instead.
 #[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
-#[cfg(not(test))]
-pub(super) use self::projection_verify::verify_container_writer_projection;
 pub use self::projection_verify::verify_document_writer_projection;
 pub use self::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED,

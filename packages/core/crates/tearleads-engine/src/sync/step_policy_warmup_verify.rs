@@ -26,6 +26,7 @@ use super::step_policy_warmup::{
 use super::step_policy_warmup_authority::OrganizationAuthority;
 use super::step_policy_warmup_pages::{PolicyPage, PolicyRead};
 use super::step_self_keys::SelfKeyEpochRefreshStep;
+use super::vouched_users::VouchedUsers;
 use super::{SyncError, is_sha256_hex};
 
 impl GroupPolicyWarmupStep {
@@ -73,8 +74,8 @@ impl GroupPolicyWarmupStep {
             deps.exec.trusted_chain_histories(),
         );
         if !missing.is_empty() {
-            // The signers of a policy are stored before it is verified.
-            self.held.store_those(&missing, deps)?;
+            let signers = VouchedUsers::signers_of_unverified_policy(&missing);
+            self.held.store_vouched(deps, &signers)?;
             warm_pinned_root_signers_from_storage(deps, &missing)?;
             missing = collect_missing_policy_bundle_signer_users(
                 &bundle,

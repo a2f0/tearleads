@@ -82,7 +82,7 @@ fn name_dana_as_a_signer(folder: &Value, below: Option<&Value>, dana: &DeviceCha
     let honest = repair_of(&mut here, folder, below, dana);
     assert_eq!(honest.writes.len(), before + 1, "{:?}", honest.result);
     assert_eq!(opened(&honest.writes[before..], &dana.ep1_secret), 1);
-    assert_eq!(here.stored_key(dana.user_id), root_key_of(dana));
+    assert_eq!(here.stored_key(dana.user_id), Some(root_key_of(dana)));
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn a_folder_that_is_not_valid_leaves_nobody_behind() {
 
     let honest = repair_of(&mut here, &folder, None, &dana);
     assert_eq!(honest.writes.len(), 1, "{:?}", honest.result);
-    assert_eq!(here.stored_key(dana.user_id), root_key_of(&dana));
+    assert_eq!(here.stored_key(dana.user_id), Some(root_key_of(&dana)));
 }
 
 /// Dana with the key and the devices from after she removed one.
@@ -166,6 +166,37 @@ fn an_identity_stored_earlier_is_compared_with_the_folder() {
     let refused = here.repair(&folder, |request| introduce(&invented, request), stop);
     assert_eq!(refused.writes.len(), 0, "{:?}", refused.result);
     assert!(matches!(refused.result, Err(SyncError::Keying(_))));
+}
+
+/// The server gives somebody whom this device knows devices that they have not signed.
+#[test]
+fn devices_of_somebody_else_are_refused_and_reported() {
+    let dana = build_device_chain_fixture();
+    let invented = build_device_chain_fixture_of(0x50);
+    let mut here = Here::new();
+    pin_fixture_root_identity(&mut here.org.storage, &dana);
+    let folder = shared_with(&dana, &here.alice);
+
+    // A list that cannot be read says nothing about anybody.
+    for status in [403, 500] {
+        let unread = |_: &HttpRequest| Some(json_resp(status, &json!({ "error": "no answer" })));
+        let stopped = here.repair(&folder, unread, stop);
+        assert_eq!(stopped.writes.len(), 0, "{status}: {:?}", stopped.result);
+        assert!(stopped.result.is_err(), "{status}");
+        assert_eq!(here.incidents(), [], "{status}");
+    }
+    // One incident for the person, however often the device tries.
+    for tries in 1..=3 {
+        let refused = here.repair(&folder, |request| answer(&invented, false, request), stop);
+        assert_eq!(refused.writes.len(), 0, "{:?}", refused.result);
+        assert!(matches!(refused.result, Err(SyncError::Keying(_))));
+        let incidents = here.incidents();
+        assert_eq!(incidents.len(), 1, "{incidents:?}");
+        let (_, person, count) = &incidents[0];
+        assert_eq!((person.as_deref(), *count), (Some(dana.user_id), tries));
+    }
+    let done = here.repair(&folder, |request| answer(&dana, false, request), stop);
+    assert_eq!(done.writes.len(), 1, "{:?}", done.result);
 }
 
 /// The server has nothing only if it says so at once. Later on an answer is missing.

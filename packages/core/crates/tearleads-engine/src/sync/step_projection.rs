@@ -26,12 +26,11 @@ use super::step_http::{
 use super::step_policy_warmup::GroupPolicyWarmupStep;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::step_projection_checkpoints::{
-    accept_extra_projections, enforce_and_advance_projection_checkpoints,
-    record_projection_incident,
+use super::step_projection_checkpoints::record_projection_incident;
+use super::step_projection_codec::{
+    build_projection_query_body, decode_projection_query_result, verify_and_filter_staged_batch,
 };
-use super::step_projection_codec::{build_projection_query_body, decode_projection_query_result};
-use super::step_projection_signers::{read_missing_signers, verify_and_store_signers};
+use super::step_projection_signers::{accept_and_store_signers, read_missing_signers};
 use super::verified_read::RollbackCheck;
 
 /// Target of [`FetchVerifiedProjectionStep`].
@@ -416,19 +415,20 @@ impl FetchVerifiedProjectionStep {
         mut staged: StagedGroupPolicyWarmup,
         held: HeldPeople,
     ) -> Result<(), SyncError> {
-        let verified_extras =
-            verify_and_store_signers(deps, &self.target, projection, extras, &mut staged, held)?;
-        let (_, _, _, groups, caller_keys) = deps.exec.split_trust_mut();
-        commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, deps.env.now_iso)?;
-        deps.exec.note_trust_commit();
-        enforce_and_advance_projection_checkpoints(
+        let (_, known, _, groups, caller_keys) = deps.exec.split_trust_mut();
+        let verified_extras = verify_and_filter_staged_batch(
             deps.storage,
             &self.target,
             projection,
-            deps.env.now_iso,
+            extras,
+            &mut staged,
+            &held.signers(known),
+            groups,
         )?;
+        commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, deps.env.now_iso)?;
+        deps.exec.note_trust_commit();
         let verified_extras =
-            accept_extra_projections(deps.storage, verified_extras, deps.env.now_iso)?;
+            accept_and_store_signers(deps, &self.target, projection, verified_extras, held)?;
         match &self.target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
                 cache_verified_document_projection(deps.held_citations, projection);

@@ -157,7 +157,8 @@ impl RepairDocumentAncestorsStep {
                 Ok(SyncStepProgress::Done(())) => {}
                 progress => break progress,
             }
-            match people_of_descendants(deps, &served_by_id, signers.take_held()) {
+            let held = signers.take_held();
+            match people_of_descendants(deps, &ctx.primary_plan, &served_by_id, held) {
                 Ok(people) => reads = CarriedReads::People(RecipientRefreshStep::new(people)),
                 Err(err) => break Err(err),
             }

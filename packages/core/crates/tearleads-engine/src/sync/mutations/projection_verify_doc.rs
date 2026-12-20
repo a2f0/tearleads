@@ -14,7 +14,7 @@ use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::{VerificationMemo, path_entry_json};
 use super::projection_verify::{
-    collect_history_by_hash, resolve_signer_pk, verify_container_manifest_path,
+    collect_history_by_hash, container_signers, resolve_signer_pk, verify_container_manifest_path,
     verify_container_writer_projection_with_memo,
 };
 use super::projection_verify_doc_chain::{
@@ -39,6 +39,16 @@ pub fn verify_document_writer_projection(
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
+    signers_of_document_projection(doc_projection, signer_public_keys, group_policies).map(drop)
+}
+
+/// Verifies `doc_projection` as [`verify_document_writer_projection`] does. Returns the IDs
+/// of the users whose signatures that took.
+pub(in crate::sync) fn signers_of_document_projection(
+    doc_projection: &Value,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+) -> Result<BTreeSet<String>, SyncError> {
     let document_id = req_str(doc_projection, "documentId", "document projection")?;
     let doc_manifest = doc_projection
         .get("documentManifest")
@@ -129,6 +139,14 @@ pub fn verify_document_writer_projection(
         group_policies,
         &mut memo,
     )?;
+    let mut signers = container_signers(&memo);
+    let signed = documents.iter().map(|(_, manifest)| *manifest);
+    for signed in signed.filter_map(|it| it.pointer("/event/event")) {
+        let _ = signers.insert(req_str(signed, "signerUserId", "document event")?.to_owned());
+    }
+    if let Some(signed) = bundle.get("signedBundle") {
+        let _ = signers.insert(req_str(signed, "signerUserId", "signedBundle")?.to_owned());
+    }
     let evidence = KeyBundleEvidence {
         documents,
         folders: memo
@@ -138,7 +156,8 @@ pub fn verify_document_writer_projection(
         citations: collect_container_event_dependencies(&history_by_hash),
         organization_id: &doc_org_id,
     };
-    verify_content_key_bundle_authority(bundle, &evidence, group_policies)
+    verify_content_key_bundle_authority(bundle, &evidence, group_policies)?;
+    Ok(signers)
 }
 
 #[allow(clippy::type_complexity)]

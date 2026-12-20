@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, collect_btree_set, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::container::access::{AccessEventBody, verify_signed_access_event};
 use tearleads_core::keying::{Obligations, read_artifacts};
@@ -51,6 +51,28 @@ pub(crate) fn verify_container_writer_projection(
         group_policies,
         &mut memo,
     )
+}
+
+/// Verifies `projection` as [`verify_container_writer_projection`] does. Returns the IDs of
+/// the users whose signatures that took: the server can send changes that nothing refers to.
+pub(in crate::sync) fn signers_of_container_projection(
+    projection: &Value,
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+) -> Result<BTreeSet<String>, SyncError> {
+    let mut memo = VerificationMemo::new();
+    verify_container_writer_projection_with_memo(
+        projection,
+        &[],
+        signer_public_keys,
+        group_policies,
+        &mut memo,
+    )?;
+    Ok(container_signers(&memo))
+}
+
+pub(super) fn container_signers(memo: &VerificationMemo) -> BTreeSet<String> {
+    collect_btree_set(memo.iter().map(|(_, node)| node.signer_user_id.clone()))
 }
 
 pub(super) fn verify_container_writer_projection_with_memo(

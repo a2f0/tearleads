@@ -27,7 +27,9 @@ use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use super::executor::DefaultSyncLaneExecutor;
-use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
+use super::mutations::{
+    ContainerShareRecipient, UserEncryptionTarget, rebase_container_writer_projection,
+};
 use super::step_recipient_refresh_fixtures::{Repaired, repair, repair_while, stop};
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_recipient_refresh_user_tests::{answer, opened, shared_with, target_of};
@@ -42,17 +44,21 @@ pub(super) fn introduce(
     request: &HttpRequest,
 ) -> Option<HttpResponse> {
     if asks_who(request) {
-        let [signing, recovery] = [&person.root_sign_pk, &person.root_rec_pk];
-        let identity = json!({
-            "userId": person.user_id,
-            "signingPublicKey": encode_canonical_base64(signing),
-            "signingKeyFingerprint": hex_lower(&sha256_bytes(signing)),
-            "encapsulationPublicKey": encode_canonical_base64(recovery),
-            "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(recovery)),
-        });
+        let identity = identity(person.user_id, &person.root_sign_pk, &person.root_rec_pk);
         return Some(json_resp(200, &identity));
     }
     answer(person, false, request)
+}
+
+/// The identity of `user_id`, as the server sends it.
+pub(super) fn identity(user_id: &str, signing: &[u8], recovery: &[u8]) -> Value {
+    json!({
+        "userId": user_id,
+        "signingPublicKey": encode_canonical_base64(signing),
+        "signingKeyFingerprint": hex_lower(&sha256_bytes(signing)),
+        "encapsulationPublicKey": encode_canonical_base64(recovery),
+        "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(recovery)),
+    })
 }
 
 fn asks_who(request: &HttpRequest) -> bool {
@@ -63,7 +69,7 @@ fn asks_who(request: &HttpRequest) -> bool {
 pub(super) struct Here {
     pub(super) org: Organization,
     pub(super) alice: UserActor,
-    lane: DefaultSyncLaneExecutor,
+    pub(super) lane: DefaultSyncLaneExecutor,
 }
 
 impl Here {
@@ -99,7 +105,7 @@ impl Here {
     }
 
     /// Code, person and count of each security incident.
-    fn incidents(&mut self) -> Vec<(String, Option<String>, i64)> {
+    pub(super) fn incidents(&mut self) -> Vec<(String, Option<String>, i64)> {
         let found = list_security_incidents(&mut self.org.storage, 10).unwrap();
         found
             .into_iter()
@@ -108,8 +114,8 @@ impl Here {
     }
 }
 
-pub(super) fn root_key_of(person: &DeviceChainFixture) -> Option<String> {
-    Some(hex_lower(&sha256_bytes(&person.root_sign_pk)))
+pub(super) fn root_key_of(person: &DeviceChainFixture) -> String {
+    hex_lower(&sha256_bytes(&person.root_sign_pk))
 }
 
 #[test]
@@ -142,7 +148,7 @@ fn an_identity_without_the_devices_that_the_folder_names_is_not_stored() {
         honest.result
     );
     assert_eq!(opened(&honest.writes, &dana.ep1_secret), 1);
-    assert_eq!(here.stored_key(dana.user_id), root_key_of(&dana));
+    assert_eq!(here.stored_key(dana.user_id), Some(root_key_of(&dana)));
 }
 
 /// Nothing is stored between the two reads, and the next pass starts from the beginning.
@@ -183,7 +189,11 @@ fn an_identity_is_not_stored_without_its_devices() {
 
         let next = here.repair(&folder, |request| introduce(&dana, request), stop);
         assert_eq!((next.reads.len(), next.writes.len()), (2, 1), "{case}");
-        assert_eq!(here.stored_key(dana.user_id), root_key_of(&dana), "{case}");
+        assert_eq!(
+            here.stored_key(dana.user_id),
+            Some(root_key_of(&dana)),
+            "{case}"
+        );
     }
 }
 
@@ -213,19 +223,26 @@ fn an_identity_that_is_stored_meanwhile_stays() {
             "{:?}",
             done.result
         );
-        assert_eq!(here.stored_key(dana.user_id), root_key_of(&dana));
+        assert_eq!(here.stored_key(dana.user_id), Some(root_key_of(&dana)));
     }
 }
 
 /// A folder that needs a new key, and one below it that Dana may open.
 pub(super) fn above_and_below(dana: &DeviceChainFixture, alice: &UserActor) -> (Value, Value) {
+    above_and_below_of(&target_of(dana), alice)
+}
+
+/// A folder that needs a new key, and one below it that is shared with `target`.
+pub(super) fn above_and_below_of(
+    target: &UserEncryptionTarget,
+    alice: &UserActor,
+) -> (Value, Value) {
     let rng = &mut SplitMixRng(6);
     let root = make_root_plan(&mut TestRng(5), ORG, "ctr-root", alice).writer_projection;
     let above = folder_in(rng, &root, "ctr-above", alice);
     let below = folder_in(rng, &above, "ctr-below", alice);
-    let target = target_of(dana);
     let recipient = ContainerShareRecipient::User {
-        target: &target,
+        target,
         access_level: "write",
     };
     let (below, _) = share_container_to(rng, &below, alice, &recipient, SIGNED_AT);
@@ -268,7 +285,7 @@ fn a_folder_below_is_verified_before_anyone_is_read_for_it() {
         );
         if case == "honest" {
             assert_eq!(opened(&done.writes[1..], &dana.ep1_secret), 1);
-            assert_eq!(here.stored_key(dana.user_id), root_key_of(&dana));
+            assert_eq!(here.stored_key(dana.user_id), Some(root_key_of(&dana)));
         } else {
             assert!(matches!(done.result, Err(SyncError::Keying(_))), "{case}");
             here.assert_knows_nothing_of(dana.user_id, case);

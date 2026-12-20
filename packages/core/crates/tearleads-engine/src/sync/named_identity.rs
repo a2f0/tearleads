@@ -10,6 +10,7 @@
 //! holds for an identity that was stored earlier as well.
 
 use serde_json::Value;
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, advance_user_device_chain_checkpoint,
@@ -17,7 +18,6 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_unpinned};
 use super::device_chain::{
@@ -25,11 +25,10 @@ use super::device_chain::{
     SyncedUserDeviceChain, verify_device_chain_pages,
 };
 use super::document_sync_types::WriterKeyIdentity;
+use super::executor::DefaultSyncLaneExecutor;
 use super::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
 use super::executor_peer_warmup::decode_pin_public_keys;
-use super::recipient_checkpoints::Recipient;
-use super::remote_reset::run_sync_savepoint;
-use super::step_http::{StepPorts, StepRuntimeDeps};
+use super::vouched_users::VouchedUsers;
 use super::{SyncError, WriterKeyMap, hex_lower};
 
 /// An identity as the server gave it, with its devices if they are read.
@@ -112,34 +111,45 @@ impl UnstoredIdentity {
         Ok(())
     }
 
-    /// Stores the identity with its devices, and hands them to the executor.
+    /// Stores the identity with its devices, inside a transaction of the caller. Returns
+    /// `false` and stores nothing if `vouched` does not name them.
     ///
     /// # Errors
     /// Returns [`SyncError`] if this device has stored another identity meanwhile.
-    pub(super) fn store<P: StepPorts>(
+    pub(super) fn store_in<S: StoragePort + ?Sized>(
         &self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-    ) -> Result<(), SyncError> {
-        run_sync_savepoint(deps.storage, "store_identity", |tx| {
-            let _ = upsert_trusted_user_identity_pin(tx, &self.pin)?;
-            let Some(devices) = &self.devices else {
-                return Ok(());
-            };
-            match advance_user_device_chain_checkpoint(tx, &devices.checkpoint) {
-                // The app has read them further meanwhile.
-                Ok(_) | Err(RepoError::RollbackDetected { .. }) => Ok(()),
-                Err(err) => Err(err.into()),
-            }
-        })?;
-        deps.exec.note_trust_commit();
+        tx: &mut S,
+        vouched: &VouchedUsers,
+    ) -> Result<bool, SyncError> {
+        if !vouched.contains(self.user_id()) {
+            return Ok(false);
+        }
+        let _ = upsert_trusted_user_identity_pin(tx, &self.pin)?;
+        let Some(devices) = &self.devices else {
+            return Ok(true);
+        };
+        match advance_user_device_chain_checkpoint(tx, &devices.checkpoint) {
+            // The app has read them further meanwhile.
+            Ok(_) | Err(RepoError::RollbackDetected { .. }) => Ok(true),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Hands the stored identity and its devices to the executor.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if the executor has other ones.
+    pub(super) fn register(&self, exec: &mut DefaultSyncLaneExecutor) -> Result<(), SyncError> {
         if let Some(devices) = &self.devices {
-            return deps
-                .exec
-                .register_synced_user_chain(&self.root_signing_pk, devices);
+            let read = exec.trusted_chain_histories().get(self.user_id());
+            if read.is_some_and(|read| read.has_state_hash(&devices.checkpoint.state_hash)) {
+                // The executor has read them as far meanwhile, or further.
+                return Ok(());
+            }
+            return exec.register_synced_user_chain(&self.root_signing_pk, devices);
         }
         for (id, key) in &self.signers {
-            deps.exec
-                .register_trusted_signer_key(id.clone(), key.clone())?;
+            exec.register_trusted_signer_key(id.clone(), key.clone())?;
         }
         Ok(())
     }
@@ -181,28 +191,4 @@ pub(super) fn have_had(
             let mut named = named_states.iter();
             named.all(|state| history.has_state_hash(state))
         })
-}
-
-/// # Errors
-/// Returns [`SyncError::Keying`] if the devices of `user_id` in `histories` have not had
-/// every state that folders name, and [`SyncError::RecipientBehind`] if there are none.
-pub(super) fn check_named_devices(
-    histories: &StringMap<TrustedUserChainHistory>,
-    user_id: &str,
-    named_states: &[String],
-) -> Result<(), SyncError> {
-    if have_had(histories, user_id, named_states) {
-        return Ok(());
-    }
-    if !histories.contains_key(user_id) {
-        return Err(SyncError::RecipientBehind(Recipient::User(
-            user_id.to_owned(),
-        )));
-    }
-    Err(SyncError::Keying(KeyingRefusal::verification(
-        KeyingVerificationCode::HashMismatch,
-        format!(
-            "the devices served for user {user_id} are not the ones that a folder is shared with"
-        ),
-    )))
 }

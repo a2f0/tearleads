@@ -107,8 +107,10 @@ transparency log.
   lookups, and members of verified policies, pin on first sight (`observed`),
   which cannot authenticate a stranger's keys. Policy signers are resolved
   before signatures are checked, so a refused policy pins none of them. The
-  sync also pins the signers of a folder or document projection only after it has
-  verified, and only those whose keys that took.
+  sync also pins the signers of a folder or document projection only once it has
+  accepted the projection, and only those whose signatures that took. An
+  exception remains: if the projection cites a group whose policy the sync has to
+  read first, it pins that policy's signers before it verifies the policy.
 - **Identity links & roster vouching:** An independently exchanged
   [identity link](../developer/client-sdk/trusted-user-identity.md#identity-links)
   binds the service, user ID, algorithms, and both keys. Adding a contact,

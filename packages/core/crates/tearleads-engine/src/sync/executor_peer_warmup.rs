@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
-use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
@@ -18,12 +18,14 @@ use super::device_chain_step::{
 };
 use super::executor::DefaultSyncLaneExecutor;
 use super::held_people::HeldPeople;
-use super::named_identity::{UnstoredIdentity, check_named_devices, have_had, root_signers};
+use super::named_identity::{UnstoredIdentity, have_had, root_signers};
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
 use super::step_projection_checkpoints::record_keying_security_incident;
+use super::verified_read::is_rollback_refusal;
+use super::vouched_users::check_named_devices;
 use super::{SyncError, validate_path_segment};
 
 /// Maximum distinct collaborator user chains warmed during a single sync pass.
@@ -197,26 +199,9 @@ impl PeerChainWarmupStep {
                     }
                     self.phase = self.sync_devices(deps.exec, user_id, root_sig, root_rec);
                 }
-                PeerWarmupPhase::SyncDeviceChain(mut state) => {
-                    match state.chain.step_with_deps(deps, incoming.take())? {
-                        ChainSyncProgress::NeedHttp(req) => {
-                            self.phase = PeerWarmupPhase::SyncDeviceChain(state);
-                            return Ok(SyncStepProgress::NeedHttp(req));
-                        }
-                        ChainSyncProgress::NoChain => register_root_signer_keys(
-                            deps.exec,
-                            &state.user_id,
-                            &state.root_signing_pk,
-                        )?,
-                        ChainSyncProgress::Synced(_) => {}
-                    }
-                    let user_id = &state.user_id;
-                    if let Some(named) = self.named_states.get(user_id)
-                        && *user_id != deps.exec.author().signer_user_id
-                    {
-                        let histories = deps.exec.trusted_chain_histories();
-                        let checked = check_named_devices(histories, user_id, named);
-                        checked.inspect_err(|err| record_refusal(deps, user_id, err))?;
+                PeerWarmupPhase::SyncDeviceChain(state) => {
+                    if let Some(req) = self.step_known_devices(deps, state, incoming.take())? {
+                        return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
                 PeerWarmupPhase::AwaitDevices(mut read) => {
@@ -250,6 +235,42 @@ impl PeerChainWarmupStep {
         }
     }
 
+    /// Reads the devices of somebody whose identity is stored, and compares them with the
+    /// ones that folders name.
+    fn step_known_devices<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut state: Box<DeviceChainFetchState>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let named = self.named_states.get(&state.user_id);
+        let read = state.chain.step_with_deps(deps, incoming);
+        match read.inspect_err(|err| {
+            // Another operation may have read them further meanwhile.
+            if named.is_some() && !is_rollback_refusal(err) {
+                record_refusal(deps, &state.user_id, err);
+            }
+        })? {
+            ChainSyncProgress::NeedHttp(req) => {
+                self.phase = PeerWarmupPhase::SyncDeviceChain(state);
+                return Ok(Some(req));
+            }
+            ChainSyncProgress::NoChain => {
+                register_root_signer_keys(deps.exec, &state.user_id, &state.root_signing_pk)?;
+            }
+            ChainSyncProgress::Synced(_) => {}
+        }
+        let user_id = &state.user_id;
+        if let Some(named) = named
+            && *user_id != deps.exec.author().signer_user_id
+        {
+            let histories = deps.exec.trusted_chain_histories();
+            let _ = check_named_devices(histories, user_id, named)
+                .inspect_err(|err| record_refusal(deps, user_id, err))?;
+        }
+        Ok(None)
+    }
+
     fn needs_devices(&self, user_id: &str) -> bool {
         let needed = self.device_chain_users.as_ref();
         needed.is_none_or(|needed| needed.contains(user_id))
@@ -267,10 +288,10 @@ impl PeerChainWarmupStep {
         let added = person.add_devices(pages.fetched);
         let user_id = person.user_id();
         if let Some(named) = self.named_states.get(user_id) {
-            added
+            let vouched = added
                 .and_then(|()| check_named_devices(&person.histories, user_id, named))
                 .inspect_err(|err| record_refusal(deps, user_id, err))?;
-            return person.store(deps);
+            return HeldPeople::of(person).store_vouched(deps, &vouched);
         }
         added?;
         let _ = attempted_users.remove(user_id);

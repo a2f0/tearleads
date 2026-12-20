@@ -7,8 +7,13 @@
 
 use std::borrow::Cow;
 
+use tearleads_client::ports::StoragePort;
+
+use super::executor::DefaultSyncLaneExecutor;
 use super::named_identity::UnstoredIdentity;
+use super::remote_reset::run_sync_savepoint;
 use super::step_http::{StepPorts, StepRuntimeDeps};
+use super::vouched_users::VouchedUsers;
 use super::{SyncError, WriterKeyMap};
 
 #[derive(Default)]
@@ -17,6 +22,10 @@ pub(super) struct HeldPeople(Vec<UnstoredIdentity>);
 impl HeldPeople {
     pub(super) const fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub(super) fn of(person: UnstoredIdentity) -> Self {
+        Self(vec![person])
     }
 
     pub(super) fn add(&mut self, person: UnstoredIdentity) {
@@ -28,55 +37,62 @@ impl HeldPeople {
         if self.is_empty() {
             return Cow::Borrowed(known);
         }
-        Cow::Owned(self.signers_without(known, None))
-    }
-
-    fn signers_without(&self, known: &WriterKeyMap, left_out: Option<&str>) -> WriterKeyMap {
         let mut signers = known.clone();
         for person in &self.0 {
-            if left_out != Some(person.user_id()) {
-                signers.extend(person.signers.clone());
-            }
+            signers.extend(person.signers.clone());
         }
-        signers
+        Cow::Owned(signers)
     }
 
-    /// Keeps only those without whose keys `verify` fails. With all of them it succeeds.
-    pub(super) fn keep_needed(
-        &mut self,
-        known: &WriterKeyMap,
-        verify: impl Fn(&WriterKeyMap) -> Result<(), SyncError>,
-    ) {
-        let is_needed = |person: &UnstoredIdentity| {
-            verify(&self.signers_without(known, Some(person.user_id()))).is_err()
-        };
-        let mut needed = Vec::from_iter(self.0.iter().map(is_needed)).into_iter();
-        self.0.retain(|_| needed.next().unwrap_or_default());
-    }
-
-    /// Stores everyone here.
+    /// Stores those whom `vouched` names, inside a transaction of the caller. The others are
+    /// forgotten.
     ///
     /// # Errors
     /// Returns [`SyncError`] if this device has stored another identity meanwhile.
-    pub(super) fn store<P: StepPorts>(
+    pub(super) fn store_in<S: StoragePort + ?Sized>(
         self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-    ) -> Result<(), SyncError> {
-        self.0.iter().try_for_each(|person| person.store(deps))
+        tx: &mut S,
+        vouched: &VouchedUsers,
+    ) -> Result<StoredPeople, SyncError> {
+        let mut stored = Vec::new();
+        for person in self.0 {
+            if person.store_in(tx, vouched)? {
+                stored.push(person);
+            }
+        }
+        Ok(StoredPeople(stored))
     }
 
-    /// Stores those of `user_ids` who are here.
+    /// Stores those whom `vouched` names and hands them to the executor. The others stay here.
     ///
     /// # Errors
-    /// As for [`Self::store`].
-    pub(super) fn store_those<P: StepPorts>(
+    /// As for [`Self::store_in`] and [`StoredPeople::register`].
+    pub(super) fn store_vouched<P: StepPorts>(
         &mut self,
-        user_ids: &[String],
         deps: &mut StepRuntimeDeps<'_, P>,
+        vouched: &VouchedUsers,
     ) -> Result<(), SyncError> {
-        let is_one = |person: &UnstoredIdentity| user_ids.iter().any(|id| id == person.user_id());
+        let is_one = |person: &UnstoredIdentity| vouched.contains(person.user_id());
         let (those, rest) = std::mem::take(&mut self.0).into_iter().partition(is_one);
         self.0 = rest;
-        Self(those).store(deps)
+        let stored = run_sync_savepoint(deps.storage, "store_identity", |tx| {
+            Self(those).store_in(tx, vouched)
+        })?;
+        deps.exec.note_trust_commit();
+        stored.register(deps.exec)
+    }
+}
+
+/// People whom this device has stored, and whom the executor has yet to learn of.
+#[must_use]
+pub(super) struct StoredPeople(Vec<UnstoredIdentity>);
+
+impl StoredPeople {
+    /// Hands them to the executor, once the transaction has ended.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if the executor has read other devices of somebody.
+    pub(super) fn register(&self, exec: &mut DefaultSyncLaneExecutor) -> Result<(), SyncError> {
+        self.0.iter().try_for_each(|person| person.register(exec))
     }
 }

@@ -148,7 +148,9 @@ mod group_owners;
 #[cfg(test)]
 mod group_owners_tests;
 mod held_people;
-pub(crate) mod hex_digest;
+#[cfg(test)]
+mod held_people_tests;
+mod hex_digest;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// When a preparation-pending answer is asked for again.
@@ -309,6 +311,7 @@ pub mod tail_settlement;
 pub mod user_identity_step;
 /// Resumable verified reads shared by blocking and step-driven hosts.
 pub mod verified_read;
+mod vouched_users;
 #[cfg(test)]
 mod wave8b_more_tests;
 #[cfg(test)]
@@ -336,6 +339,7 @@ pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_s
 pub use self::executor_doc_pull::derive_record_peer_id;
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
+pub(crate) use self::hex_digest::hex_nibble;
 pub use self::hex_digest::{decode_sha256_hex, hex_lower, is_sha256_hex};
 pub use self::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,

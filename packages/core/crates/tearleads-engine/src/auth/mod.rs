@@ -61,9 +61,8 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
 
 use crate::sync::error::find_header;
-use crate::sync::hex_digest::hex_nibble;
 use crate::sync::http::canonical_auth_origin;
-use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError, hex_lower};
+use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError, hex_lower, hex_nibble};
 
 /// Namespace UUID used by `deriveRegistrationOrganizationId` (`bootstrapRootContainer.ts`).
 pub(crate) const PERSONAL_ORG_NAMESPACE: [u8; 16] = [

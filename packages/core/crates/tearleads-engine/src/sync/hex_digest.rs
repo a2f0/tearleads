@@ -1,4 +1,4 @@
-//! Lowercase hexadecimal digests.
+//! Bytes and SHA-256 digests as lowercase hexadecimal text.
 
 use super::SyncError;
 
