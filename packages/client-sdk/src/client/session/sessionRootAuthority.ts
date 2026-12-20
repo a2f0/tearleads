@@ -1,5 +1,5 @@
 import { KeyingVerificationError } from "@tearleads/crypto";
-import type { SessionSnapshot } from "./sessionTypes";
+import type { SessionContext, SessionSnapshot } from "./sessionTypes";
 
 type RootAcknowledgments = SessionSnapshot["rootAcknowledgments"];
 type RootAcknowledgment = RootAcknowledgments[number];
@@ -12,7 +12,9 @@ export function restoreSessionRoots(
   userId: string | null,
 ): RootAcknowledgments {
   const matches = (entry: RootAcknowledgment) =>
-    entry.signingFingerprint === signingFingerprint && entry.userId === userId;
+    userId !== null &&
+    signingFingerprint !== null &&
+    sameActor(entry, { signingFingerprint, userId });
   if (restored) {
     if (
       !restored.every(matches) ||
@@ -29,6 +31,16 @@ export function restoreSessionRoots(
   return known.every(matches) ? known : known.filter(matches);
 }
 
+function sameActor(
+  left: Pick<RootAcknowledgment, "signingFingerprint" | "userId">,
+  right: Pick<RootAcknowledgment, "signingFingerprint" | "userId">,
+): boolean {
+  return (
+    left.signingFingerprint === right.signingFingerprint &&
+    left.userId === right.userId
+  );
+}
+
 /**
  * Records the root the engine verified for an organization. The engine's
  * answer always wins; `contradicted` names a stored root that differs from it.
@@ -42,16 +54,20 @@ export function acknowledgeSessionRoot(
   readonly contradicted: string | null;
   readonly rootAcknowledgments: RootAcknowledgments;
 } {
-  const previous = known.find(
+  // The identity can change before the session does.
+  const own = known.every((entry) => sameActor(entry, verified))
+    ? known
+    : known.filter((entry) => sameActor(entry, verified));
+  const previous = own.find(
     (entry) => entry.organizationId === verified.organizationId,
   );
-  const unchanged = { contradicted: null, rootAcknowledgments: known };
+  const unchanged = { contradicted: null, rootAcknowledgments: own };
   if (verified.rootContainerId === null) {
     if (!previous?.confirmed) return unchanged;
     const { confirmed: _, ...unconfirmed } = previous;
     return {
       contradicted: null,
-      rootAcknowledgments: known.map((entry) =>
+      rootAcknowledgments: own.map((entry) =>
         entry === previous ? unconfirmed : entry,
       ),
     };
@@ -61,7 +77,7 @@ export function acknowledgeSessionRoot(
   return {
     contradicted: same ? null : (previous?.rootContainerId ?? null),
     rootAcknowledgments: [
-      ...known.filter((entry) => entry !== previous),
+      ...own.filter((entry) => entry !== previous),
       { ...verified, confirmed: true },
     ],
   };
@@ -118,6 +134,24 @@ export function sessionDocumentContainerId(
       ? localSessionRoot(snapshot, signingFingerprint)
       : null)
   );
+}
+
+/**
+ * The session with `roots` in it. It shows the root that documents go to: the
+ * selected folder is always a root of the selected organization.
+ */
+export function sessionRootsContext(
+  snapshot: SessionSnapshot,
+  roots: {
+    readonly localRoot: NonNullable<SessionSnapshot["localRoot"]>;
+    readonly rootAcknowledgments?: RootAcknowledgments;
+  },
+): SessionContext {
+  const selected = sessionDocumentContainerId(
+    { ...snapshot, ...roots },
+    roots.localRoot.signingFingerprint,
+  );
+  return selected === null ? roots : { ...roots, containerId: selected };
 }
 
 /**

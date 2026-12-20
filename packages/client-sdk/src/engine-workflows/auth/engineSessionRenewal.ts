@@ -38,14 +38,15 @@ export function buildRenewedSessionContext(
   );
   return {
     authToken: token,
-    defaultOrganizationId: serverDefault ?? previous.defaultOrganizationId,
+    defaultOrganizationId: previous.defaultOrganizationId ?? serverDefault,
     isAuthenticated: true,
     isRoot: readRecordField(data, "isRoot") === true,
-    // A renewal never moves the user to another organization or folder.
+    // A renewal never moves the user to another organization or folder, nor
+    // says which organization is the user's own: nobody signs its answer.
     organizationId:
       previous.organizationId ??
-      serverDefault ??
-      previous.defaultOrganizationId,
+      previous.defaultOrganizationId ??
+      serverDefault,
     pendingInitialSignIn: false,
     ...(twoFactorDeviceToken !== null ? { twoFactorDeviceToken } : {}),
     userId,

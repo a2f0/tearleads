@@ -34,6 +34,15 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         method: "setIdentityAccountBinding",
       },
       { id: 4, method: "getDatabaseCharacteristics" },
+      {
+        id: 41,
+        input: {
+          identityTrustDomain: "https://api.example",
+          organizationId: null,
+          ownerUserId: null,
+        },
+        method: "getOrganizationRoot",
+      },
       { id: 5, method: "listLocalOrganizations", requesterUserId: "u-1" },
       {
         id: 6,
@@ -229,6 +238,15 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         method: "setIdentityAccountBinding",
       },
       { id: 103, method: "dismissLocalSyncNotice", noticeId: "" },
+      {
+        id: 117,
+        input: {
+          identityTrustDomain: "https://api.example",
+          organizationId: "",
+          ownerUserId: "u-1",
+        },
+        method: "getOrganizationRoot",
+      },
       {
         id: 104,
         method: "recordBlobThumbnail",

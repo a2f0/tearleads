@@ -177,7 +177,7 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
     "contacts",
     "documents",
   ],
-  setIdentityAccountBinding: ["runtime", "system-monitor"],
+  setIdentityAccountBinding: ["runtime", "explorer", "system-monitor"],
   setOrgSyncPause: ["runtime", "org-manager", "sync-queues", "system-monitor"],
   syncFetchPurgeProof: SYNC_RUNTIME_SLICES,
   syncInstallCredentials: SYNC_RUNTIME_SLICES,

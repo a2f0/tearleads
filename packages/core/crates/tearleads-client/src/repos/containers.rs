@@ -398,7 +398,7 @@ pub fn upsert_verified_session_root<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Reads the verified root of `organization_id`: the one that
+/// The folder id of the verified root of `organization_id`: the one that
 /// `create_signer_user_id` signed, or the first one verified when it is `None`.
 ///
 /// # Errors
@@ -407,10 +407,10 @@ pub fn get_verified_organization_root<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     create_signer_user_id: Option<&str>,
-) -> Result<Option<VerifiedSessionRoot>, RepoError> {
+) -> Result<Option<String>, RepoError> {
     let res = exec_sql(
         storage,
-        r#"SELECT container_id, create_signer_user_id FROM "verified_session_roots"
+        r#"SELECT container_id FROM "verified_session_roots"
            WHERE organization_id = ?1 AND parent_id IS NULL AND system_slot IS NULL
              AND (?2 IS NULL OR create_signer_user_id = ?2)
            ORDER BY rowid LIMIT 1"#,
@@ -419,20 +419,36 @@ pub fn get_verified_organization_root<S: StoragePort + ?Sized>(
             opt_text_bind(create_signer_user_id),
         ],
     )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let container_id = req_text(row, "verified_session_roots", "container_id")?;
-    let signer = req_text(row, "verified_session_roots", "create_signer_user_id")?;
-    Ok(Some(VerifiedSessionRoot {
-        organization_id: organization_id.to_owned(),
-        root_container_id: container_id.clone(),
-        container_id,
-        create_signer_user_id: signer.clone(),
-        root_create_signer_user_id: signer,
-        parent_id: None,
-        system_slot: None,
-    }))
+    res.rows
+        .first()
+        .map(|row| req_text(row, "verified_session_roots", "container_id"))
+        .transpose()
+}
+
+/// Who signed the creation of `container_id`, when this install has verified it
+/// as a root of `organization_id`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn get_verified_root_signer<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    container_id: &str,
+) -> Result<Option<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT create_signer_user_id FROM "verified_session_roots"
+           WHERE organization_id = ?1 AND container_id = ?2
+             AND parent_id IS NULL AND system_slot IS NULL"#,
+        vec![
+            SqlValue::Text(organization_id.to_owned()),
+            SqlValue::Text(container_id.to_owned()),
+        ],
+    )?;
+    res.rows
+        .first()
+        .map(|row| req_text(row, "verified_session_roots", "create_signer_user_id"))
+        .transpose()
 }
 
 /// Records an immutable `superseded_container_bindings` replay fence.

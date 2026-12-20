@@ -251,6 +251,7 @@ function useSdkBackedCryptoSessionState(
       defaultOrganizationId: null,
       isAuthenticated: false,
       isRoot: false,
+      localRoot: null,
       organizationId: null,
       pendingInitialSignIn: false,
       twoFactorDeviceToken: null,

@@ -10,6 +10,7 @@ import type {
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { SessionTwoFactorCode } from "../../client";
+import { sessionRootsContext } from "../../client/session/sessionRootAuthority";
 import {
   createDocumentSignerDeviceId,
   DOCUMENTS_APP_KIND,
@@ -266,13 +267,11 @@ export async function bootstrapEngineLocalRootContainer(
     tearleads.log("Root container created");
   }
   if (signingFingerprint) {
-    tearleads.session.setContext({
-      localRoot: { containerId, signingFingerprint },
-    });
-  }
-  const selected = tearleads.session.documentContainerId;
-  if (selected && selected !== tearleads.session.containerId) {
-    tearleads.session.setContext({ containerId: selected });
+    tearleads.session.setContext(
+      sessionRootsContext(tearleads.session.snapshot, {
+        localRoot: { containerId, signingFingerprint },
+      }),
+    );
   }
   return containerId;
 }

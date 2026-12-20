@@ -405,7 +405,7 @@ fn an_organization_created_after_a_refusal_is_kept_and_its_request_dropped() {
     // Its root takes new documents at once: this device has just signed it.
     let root = get_verified_organization_root(&mut devices.db, &first.organization_id, Some(USER));
     let signed = &devices.server.created[1].body.as_ref().unwrap()["rootContainerId"];
-    assert_eq!(signed, root.unwrap().unwrap().container_id.as_str());
+    assert_eq!(signed, root.unwrap().unwrap().as_str());
 
     let second = devices.create_organization().unwrap();
     assert_eq!(devices.server.created.len(), 3);

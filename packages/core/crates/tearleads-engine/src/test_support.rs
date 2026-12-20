@@ -411,5 +411,5 @@ pub(crate) fn build_signed_attachment_summary_json(
 pub fn assert_own_root<S: StoragePort + ?Sized>(db: &mut S, registered: &RegisteredIdentity) {
     let (organization, user) = (&registered.organization_id, &registered.user_id);
     let root = get_verified_organization_root(db, organization, Some(user)).unwrap();
-    assert_eq!(root.unwrap().container_id, registered.root_container_id);
+    assert_eq!(root.unwrap(), registered.root_container_id);
 }

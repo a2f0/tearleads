@@ -318,6 +318,9 @@ fn a_row_by_another_signer_neither_counts_nor_blocks_the_users_root() {
     assert_eq!(own_root(&host), None);
     upsert_verified_session_root(&mut storage, &verified_root(ORG_ID, ROOT_ID, USER_ID)).unwrap();
     assert_eq!(own_root(&host).as_deref(), Some(ROOT_ID));
+    upsert_container(&mut storage, &remote_root_row(ROOT_ID, ORG_ID)).unwrap();
+    let without_session = ask_root(&host, "", None).local_root_container_id;
+    assert_eq!(without_session.as_deref(), Some(ROOT_ID));
 }
 
 /// An install of an earlier version: it opened the key of the root that

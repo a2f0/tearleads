@@ -103,8 +103,9 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
             // A served root waits for this pin.
             sync.engine.request_local_intents_replay();
         }
+        // The pin may also be what a root verified earlier has waited for.
         self.state
-            .bump_slices(&[SliceId::Runtime, SliceId::SystemMonitor]);
+            .bump_slices(&[SliceId::Runtime, SliceId::Explorer, SliceId::SystemMonitor]);
         Ok(SetIdentityAccountBindingResponse {
             identity_trust_domain: saved.identity_trust_domain,
             user_id: saved.user_id,

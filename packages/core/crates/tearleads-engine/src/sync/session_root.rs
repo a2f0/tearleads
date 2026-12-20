@@ -12,7 +12,8 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::{
-    get_verified_organization_root, list_all_containers, upsert_verified_session_root,
+    get_verified_organization_root, get_verified_root_signer, list_all_containers,
+    upsert_verified_session_root,
 };
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
@@ -101,7 +102,7 @@ pub fn known_organization_root<S: StoragePort + ?Sized>(
         RootAuthority::FirstVerified => None,
     };
     if let Some(root) = get_verified_organization_root(storage, organization_id, owner)? {
-        return Ok(Some(root.container_id));
+        return Ok(Some(root));
     }
     for container in list_all_containers(storage)? {
         if container.organization_id == organization_id
@@ -133,13 +134,11 @@ pub fn own_root_on_record<S: StoragePort + ?Sized>(
         {
             continue;
         }
-        let verified = get_verified_organization_root(storage, &container.organization_id, None)?
-            .filter(|root| root.container_id == container.id)
-            .map(|root| root.create_signer_user_id);
-        let creator = match verified {
-            Some(creator) => Some(creator),
-            None => root_creator_on_record(storage, &container.organization_id, &container.id)?,
-        };
+        let creator =
+            match get_verified_root_signer(storage, &container.organization_id, &container.id)? {
+                Some(creator) => Some(creator),
+                None => root_creator_on_record(storage, &container.organization_id, &container.id)?,
+            };
         if let Some(creator) = creator
             && own_identity_is_pinned(storage, trust_domain, &creator)?
         {

@@ -327,8 +327,8 @@ test("a renewal leaves the user in the organization and folder they work in", ()
   const { tab, unsubscribe } = followEngine("stale-token");
   tab.session.setContext({ containerId: "root-2", organizationId: "org-2" });
   const renewed = buildRenewedSessionContext(tab.session.snapshot, {
-    organizationId: "org-1",
-    rootContainerId: "personal-root",
+    organizationId: "org-named-by-the-answer",
+    rootContainerId: "folder-named-by-the-answer",
     token: "renewed-token",
     userId: "user-1",
   });
@@ -337,6 +337,7 @@ test("a renewal leaves the user in the organization and folder they work in", ()
   expect(tab.session.snapshot).toMatchObject({
     authToken: "renewed-token",
     containerId: "root-2",
+    defaultOrganizationId: "org-1",
     organizationId: "org-2",
   });
   unsubscribe();

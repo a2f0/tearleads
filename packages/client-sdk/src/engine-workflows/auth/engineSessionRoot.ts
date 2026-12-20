@@ -1,8 +1,8 @@
 import { CONTAINER_TREE_ENGINE_SLICE_ID } from "@tearleads/core/engine-wasm";
-import type { SessionContext } from "../../client";
 import {
   acknowledgeSessionRoot,
   localSessionRoot,
+  sessionRootsContext,
 } from "../../client/session/sessionRootAuthority";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
@@ -115,15 +115,11 @@ function commitAnswer(
 ): void {
   const { session } = tearleads;
   const { organizationId, signingFingerprint, userId } = question;
-  const context: SessionContext = {
-    localRoot: {
-      containerId: answer.localRootContainerId,
-      signingFingerprint,
-    },
-  };
+  const known = session.snapshot.rootAcknowledgments;
+  let acknowledged = known;
   if (organizationId !== null && userId !== null) {
     const { contradicted, rootAcknowledgments } = acknowledgeSessionRoot(
-      session.snapshot.rootAcknowledgments,
+      known,
       {
         organizationId,
         rootContainerId: answer.rootContainerId,
@@ -131,8 +127,7 @@ function commitAnswer(
         userId,
       },
     );
-    if (rootAcknowledgments !== session.snapshot.rootAcknowledgments)
-      context.rootAcknowledgments = rootAcknowledgments;
+    acknowledged = rootAcknowledgments;
     if (contradicted)
       reportContradictedRoot(
         client,
@@ -142,11 +137,22 @@ function commitAnswer(
         contradicted,
       );
   }
-  session.setContext(context);
-  // The selected folder is always a root of the selected organization.
-  const selected = session.documentContainerId;
-  if (selected !== null && selected !== session.containerId)
-    session.setContext({ containerId: selected });
+  session.setContext(
+    sessionRootsContext(session.snapshot, {
+      localRoot: {
+        containerId: answer.localRootContainerId,
+        signingFingerprint,
+      },
+      ...(acknowledged === known ? {} : { rootAcknowledgments: acknowledged }),
+    }),
+  );
+}
+
+/** An answer without any root, which lets the page make a local one. */
+function namesNoRoot(answer: SessionRootAnswer): boolean {
+  return (
+    answer.rootContainerId === null && answer.localRootContainerId === null
+  );
 }
 
 /**
@@ -169,7 +175,10 @@ export function bindEngineSessionRoot(
     const isCurrent =
       state.status === "reading" &&
       state.question === question &&
-      sameQuestion(question, currentQuestion(tearleads));
+      sameQuestion(question, currentQuestion(tearleads)) &&
+      // The folders changed meanwhile, so "none" may be out of date. A root that
+      // was found stays one, and a long sync must not hold it back.
+      !(state.stale && answer !== null && namesNoRoot(answer));
     dispatch({ next: currentQuestion(tearleads), question, type: "read" });
     if (answer && isCurrent)
       commitAnswer(client, tearleads, trustDomain, question, answer);
@@ -186,7 +195,16 @@ export function bindEngineSessionRoot(
   let asked = currentQuestion(tearleads);
   const onSession = () => {
     const question = currentQuestion(tearleads);
-    if (asked ? sameQuestion(asked, question) : question === null) return;
+    const unanswered =
+      question !== null &&
+      state.status === "idle" &&
+      tearleads.session.snapshot.localRoot?.signingFingerprint !==
+        question.signingFingerprint;
+    if (
+      !unanswered &&
+      (asked ? sameQuestion(asked, question) : question === null)
+    )
+      return;
     asked = question;
     dispatch({ question, type: "changed" });
   };
