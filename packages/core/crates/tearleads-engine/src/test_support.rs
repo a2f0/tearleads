@@ -27,6 +27,7 @@ use crate::sync::attachments::{
     sign_blob_attachment_write_header, wrap_blob_content_key_targets,
 };
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
+use crate::sync::folder_key_currency::FolderPublicKey;
 use crate::sync::hex_lower;
 
 pub(crate) struct FixedClock(pub(crate) u64);
@@ -133,7 +134,15 @@ impl AttachmentTestFixture {
         ctr_manifest_hash: &str,
     ) -> AttachmentAccessMaterial {
         let mut pks = tearleads_core::canonical::StringMap::new();
-        pks.insert("cke-1".to_owned(), self.kem_pk.clone());
+        let public_key = FolderPublicKey::of_path(
+            &[json!({ "state": {
+                "containerKeyEpochId": "cke-1",
+                "containerKeyPublicKey": encode_canonical_base64(&self.kem_pk),
+            } })],
+            &[json!({ "containerKeyEpochId": "cke-1" })],
+        )
+        .unwrap();
+        pks.insert("cke-1".to_owned(), public_key);
         AttachmentAccessMaterial {
             organization_id: "org-1".to_owned(),
             document_manifest_hash: doc_manifest_hash.to_owned(),

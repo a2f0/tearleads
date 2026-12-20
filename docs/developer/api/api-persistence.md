@@ -253,6 +253,10 @@ concurrency lane runs them against a real server:
 bun run test:postgres-concurrency
 ```
 
+That script names its files. `bun run lint:postgres-tests`, in `check:fast`,
+fails on a tracked `*.pg.test.ts` file that it does not name, because such a
+test would skip itself everywhere, and on a name without a file.
+
 ## Blob Object Store
 
 Use `BLOB_OBJECT_STORE` to select blob storage:
