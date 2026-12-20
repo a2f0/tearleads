@@ -35,6 +35,7 @@ const STUCK: &str = "20000000-0000-4000-8000-0000000000b4";
 const OTHER: &str = "20000000-0000-4000-8000-0000000000b5";
 const EMPTY: &str = "20000000-0000-4000-8000-0000000000b6";
 const REASON: &str = "ancestor_repair_inaccessible";
+const NEW_FOLDER: &str = "/containers/with-metadata-document";
 
 /// A device with a few folders and a note, and its server, which refuses every change that
 /// has no other status in `answers`.
@@ -95,7 +96,7 @@ impl Device {
             answers: StringMap::new(),
             sent_texts: 0,
         };
-        device.save_note(NOTE, Some(DOC_ID));
+        device.save_note(NOTE, Some(DOC_ID), CTR_ID);
         device
     }
 
@@ -103,9 +104,9 @@ impl Device {
         call_ok(&self.host, &mut self.state, method, params)
     }
 
-    fn save_note(&mut self, local_id: &str, document_id: Option<&str>) {
+    fn save_note(&mut self, local_id: &str, document_id: Option<&str>, folder_id: &str) {
         let note = json!({
-            "localId": local_id, "documentId": document_id, "containerId": CTR_ID,
+            "localId": local_id, "documentId": document_id, "containerId": folder_id,
             "organizationId": ORG_ID, "documentKind": "note", "title": "note", "text": "note",
             "runtimePeerSeed": RUNTIME_SEED,
         });
@@ -190,7 +191,8 @@ impl Device {
 
 fn is_change(path: &str) -> bool {
     let changes = ["/rekey", "/move", "/link", "/unlink"];
-    path == "/documents" || changes.iter().any(|change| path.ends_with(change))
+    [NEW_FOLDER, "/documents"].contains(&path)
+        || changes.iter().any(|change| path.ends_with(change))
 }
 
 fn path(kind: &str, id: &str, change: &str) -> String {
@@ -203,7 +205,7 @@ fn others_go_out_past_a_move_that_needs_a_key_from_somebody_else() {
     device.move_folder(STUCK, TEAM);
     device.move_folder(OTHER, ARCHIVE);
     device.move_note(ARCHIVE);
-    device.save_note("new-note", None);
+    device.save_note("new-note", None, CTR_ID);
     let stuck = path("containers", TEAM, "rekey");
     let others = [
         path("containers", OTHER, "move"),
@@ -352,7 +354,7 @@ fn text_below_such_a_move_waits_until_the_move_is_cancelled() {
     let mut device = Device::new();
     device.move_folder(CTR_ID, TEAM);
     let _ = device.sync();
-    device.save_note(NOTE, Some(DOC_ID));
+    device.save_note(NOTE, Some(DOC_ID), CTR_ID);
     device.host.advance_ms(60_000);
     assert_eq!(device.sync(), [path("containers", TEAM, "rekey")]);
     assert_eq!(device.sent_texts, 0);
@@ -365,6 +367,41 @@ fn text_below_such_a_move_waits_until_the_move_is_cancelled() {
     device.host.advance_ms(60_000);
     assert!(device.sync().is_empty());
     assert_eq!(device.sent_texts, 1);
+}
+
+/// On the server the folder is still in its old place, whose members could read all of it.
+#[test]
+fn nothing_is_put_into_such_a_folder_until_its_move_is_cancelled() {
+    let mut device = Device::new();
+    device.move_folder(STUCK, TEAM);
+    let stuck = path("containers", TEAM, "rekey");
+    assert_eq!(device.sync(), [stuck.as_str()]);
+
+    device.save_note("new-note", None, STUCK);
+    let folder = json!({
+        "parentId": STUCK, "organizationId": ORG_ID, "name": "New",
+        "runtimePeerSeed": RUNTIME_SEED,
+    });
+    let _ = device.call("createChildContainer", &folder);
+    device.move_folder(OTHER, STUCK);
+    let linked = json!({ "localId": NOTE, "addContainerIds": [STUCK] });
+    assert_eq!(
+        device.call("relinkDocument", &linked)["intentEnqueued"],
+        true
+    );
+    assert!(device.sync().is_empty());
+    device.host.advance_ms(60_000);
+    assert_eq!(device.sync(), [stuck]);
+
+    let cancelled = device.call("cancelContainerMove", &json!({ "containerId": STUCK }));
+    assert_eq!(cancelled["cancelled"], true);
+    let expected = [
+        NEW_FOLDER.to_owned(),
+        path("containers", OTHER, "move"),
+        path("documents", DOC_ID, "link"),
+        "/documents".to_owned(),
+    ];
+    assert_eq!(device.sync(), expected);
 }
 
 #[test]
