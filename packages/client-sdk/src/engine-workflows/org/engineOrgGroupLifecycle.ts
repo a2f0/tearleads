@@ -45,7 +45,6 @@ async function assertSignedGroupNameAvailable(input: {
       head.principalId === orgContext.descriptor.adminGroupId
         ? orgContext.adminsBundle
         : await loadDescriptorGroupBundle({
-            adminsExternalAuthority: orgContext.adminsExternalAuthority,
             env,
             pinnedStateHash: head.stateHash,
             principalId: head.principalId,

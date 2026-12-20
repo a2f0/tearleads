@@ -158,6 +158,8 @@ export interface DocumentSnapshot {
    * had it open. The view keeps its own record, read-only, until it reopens.
    */
   readonly relinkedElsewhere?: true | undefined;
+  /** The document waits for its first file and is not sent yet. */
+  readonly waitsForFile?: true | undefined;
   /**
    * Text or field values shown here could not be stored: the engine refused
    * them, the document was deleted, or it can no longer be edited here.

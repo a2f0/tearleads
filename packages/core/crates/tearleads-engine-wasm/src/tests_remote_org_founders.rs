@@ -140,7 +140,7 @@ impl Colleague {
 fn a_new_device_changes_a_folder_of_an_organization_that_somebody_else_founded() {
     for bob_founded_it in [true, false] {
         let mut colleague = Colleague::new(bob_founded_it);
-        colleague.groups.go_live();
+        colleague.groups.install_credentials();
 
         let (asked, next) = colleague.ask("share");
         let of_the_policy = format!("/principals/organization/{OTHER_ORG}/policy");
@@ -167,7 +167,7 @@ fn a_share_of_a_folder_that_is_new_here_waits_for_live_sync() {
     let mut storage = HostStoragePort::new(&colleague.groups.host);
     assert_eq!(list_security_incidents(&mut storage, 10).unwrap().len(), 0);
 
-    colleague.groups.go_live();
+    colleague.groups.install_credentials();
     let (asked, next) = colleague.ask("share");
     let is_sent = asked.last().is_some_and(|url| url.ends_with("/share"));
     assert!(is_sent, "{asked:?} {next}");

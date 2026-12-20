@@ -6,9 +6,8 @@ use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::StringMap;
 
 use super::group_commit::GroupCommitInput;
-use super::policy_mutations::{
-    OrganizationAuthorityDescriptor, PrincipalHeadRef, parse_organization_authority_descriptor,
-};
+use super::policy_history_directory::directory_in;
+use super::policy_mutations::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
 use super::policy_snapshot::{
     CachedPolicy, build_group_policy_ref, file_group_keys, load_cached_policy,
 };
@@ -28,13 +27,7 @@ fn load_descriptor<S: StoragePort + ?Sized>(
     state_hash: &str,
 ) -> Result<(CachedPolicy, OrganizationAuthorityDescriptor), SyncError> {
     let organization = load_cached_policy(storage, "organization", organization_id, state_hash)?;
-    let descriptor =
-        parse_organization_authority_descriptor(&organization.snapshot.payload_ciphertext)?;
-    if descriptor.organization_id != organization_id {
-        return Err(SyncError::protocol(
-            "organization directory names another organization",
-        ));
-    }
+    let descriptor = directory_in(&organization.snapshot.payload_ciphertext, organization_id)?;
     Ok((organization, descriptor))
 }
 

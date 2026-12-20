@@ -81,10 +81,13 @@ export function shouldKickSyncAfterSessionOpen(
   params: Parameters<EngineDomainMethods["openDocumentSession"]>[0],
   snapshot: ReturnType<EngineDomainMethods["openDocumentSession"]>,
 ): boolean {
+  if (params.deferInitialUpdate === true) {
+    // Nothing is sent yet, but the engine has planned when the document goes
+    // out without its file, and only a step lets the host set its timer.
+    return snapshot.deferInitialUpdate;
+  }
   return (
-    params.deferInitialUpdate !== true &&
-    snapshot.queuedUpdateId !== null &&
-    snapshot.queuedUpdateId !== undefined
+    snapshot.queuedUpdateId !== null && snapshot.queuedUpdateId !== undefined
   );
 }
 
