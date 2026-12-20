@@ -27,7 +27,8 @@ use super::step_doc_purge::{RecoverDocumentPurgeStep, is_authoritative_doc_not_f
 use super::step_doc_push::{
     PendingPushMeta, StaleHealDekFetchState, build_stale_heal_push_request,
 };
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
+use super::step_doc_refused::WriteAccessCheck;
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
@@ -39,9 +40,10 @@ pub(super) struct PushLoopBudget {
     pub(super) epoch_ahead_retried: bool,
     pub(super) rebase_retries: u32,
     pub(super) conflict_retries: u32,
+    pub(super) write_access_checked: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(super) enum PullFinishAction {
     ContinuePass,
     FinalizeSync,
@@ -50,6 +52,10 @@ pub(super) enum PullFinishAction {
         sent_meta: Vec<SentUpdateMeta>,
         total_queued: usize,
     },
+    /// The user may no longer send the queued edits.
+    KeepRefusedEdits,
+    /// The edits could not be sent for this reason, which held up nothing else.
+    Fail(Box<SyncError>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -93,6 +99,7 @@ pub(super) enum DocSyncPhase {
         sub: Box<KeyLogFetchStep>,
     },
     AwaitPushResponse(Box<PendingPushMeta>),
+    CheckWriteAccess(Box<WriteAccessCheck>),
     RefreshProjection {
         kind: ProjectionRefreshKind,
         sub: Box<FetchVerifiedProjectionStep>,
@@ -287,8 +294,12 @@ impl DocumentSyncStepMachine {
                     }
                 }
                 DocSyncPhase::AwaitPushResponse(meta) => {
-                    let raw = require_incoming_response(incoming.take(), "doc_push_response")?;
-                    self.handle_push_response(deps, *meta, raw)?;
+                    self.handle_push_response(deps, *meta, incoming.take())?;
+                }
+                DocSyncPhase::CheckWriteAccess(check) => {
+                    if let Some(req) = self.step_check_write_access(deps, check, incoming.take())? {
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
                 }
                 DocSyncPhase::RefreshProjection { kind, sub } => {
                     if let Some(req) =
@@ -377,33 +388,6 @@ impl DocumentSyncStepMachine {
             self.phase = DocSyncPhase::FetchInitialProjection(Box::new(step));
         }
         Ok(())
-    }
-
-    fn step_repair_ancestors<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        after_409_repair: bool,
-        mut sub: Box<RepairDocumentAncestorsStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match sub.step(deps, incoming, &mut self.warmed_users)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = DocSyncPhase::RepairAncestors {
-                    after_409_repair,
-                    sub,
-                };
-                Ok(Some(req))
-            }
-            SyncStepProgress::Done(refreshed) => {
-                self.doc_projection = Some(refreshed);
-                self.phase = DocSyncPhase::StartPass(if after_409_repair {
-                    PassEntry::After409Repair
-                } else {
-                    PassEntry::AfterRepair
-                });
-                Ok(None)
-            }
-        }
     }
 
     fn step_hydrate_stale_heal_keks<P: StepPorts>(

@@ -275,6 +275,8 @@ mod tests_query_ops_extra;
 #[cfg(test)]
 mod tests_read_transaction;
 #[cfg(test)]
+mod tests_refused_edits;
+#[cfg(test)]
 mod tests_remote;
 #[cfg(test)]
 mod tests_remote_auth_edge;

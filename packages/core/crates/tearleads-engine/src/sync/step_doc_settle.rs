@@ -28,7 +28,7 @@ use super::step_doc_push::{
     PendingPushMeta, build_current_dek_push_request, build_stale_heal_push_request,
     init_stale_heal_state, settle_push_http_response,
 };
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
@@ -95,6 +95,9 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let proj = self.current_projection()?.clone();
+        if self.must_check_write_access(deps.exec, &proj) {
+            return Ok(None);
+        }
         if matches!(entry, PassEntry::Fresh) && first_stale_document_container(&proj).is_some() {
             self.doc_projection = None;
             self.phase = DocSyncPhase::RepairAncestors {
@@ -279,16 +282,20 @@ impl DocumentSyncStepMachine {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         meta: PendingPushMeta,
-        raw: Result<HttpResponse, PortError>,
+        incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<(), SyncError> {
-        let outcome = settle_push_http_response(
+        let raw = require_incoming_response(incoming, "doc_push_response")?;
+        let settled = settle_push_http_response(
             deps,
             &self.app_kind,
             &self.local_id,
             self.budget.rekey_passes,
             &meta,
             raw,
-        )?;
+        );
+        let Some(outcome) = self.unless_refused(settled)? else {
+            return Ok(());
+        };
         if let Some(ref healed) = meta.healed
             && matches!(outcome, DocumentPushOutcome::Synced { .. })
         {
@@ -442,7 +449,7 @@ impl DocumentSyncStepMachine {
             .ok_or_else(|| SyncError::protocol("document sync missing verified projection"))
     }
 
-    fn enter_pull_all(&mut self, after: PullFinishAction) -> Result<(), SyncError> {
+    pub(super) fn enter_pull_all(&mut self, after: PullFinishAction) -> Result<(), SyncError> {
         let proj = self.take_projection()?;
         let extra_targets = if matches!(after, PullFinishAction::FinalizeSync) {
             std::mem::take(&mut self.extra_pull_targets)

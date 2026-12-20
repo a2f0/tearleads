@@ -245,6 +245,13 @@ mod step_doc_pull_apply;
 mod step_doc_pull_dek;
 mod step_doc_purge;
 mod step_doc_push;
+mod step_doc_refused;
+#[cfg(test)]
+mod step_doc_refused_fixtures;
+#[cfg(test)]
+mod step_doc_refused_group_tests;
+#[cfg(test)]
+mod step_doc_refused_tests;
 mod step_doc_settle;
 /// Resumable read-only raw signed-history verification step machine.
 pub mod step_doc_verify;

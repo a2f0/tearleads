@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpResponse, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates, list_queued_history_updates,
 };
@@ -33,6 +33,20 @@ const UPDATE: &str = "11111111-2222-4333-8444-555555555501";
 const EDIT: &str = "Written after the key was replaced";
 const NOW_MS: u64 = 1_775_044_800_000;
 
+/// What somebody wrote into a document.
+pub(super) struct Edit {
+    pub(super) update_id: &'static str,
+    pub(super) text: &'static str,
+    /// The number of the writer's device.
+    pub(super) peer_id: u64,
+}
+
+const OWN_EDIT: Edit = Edit {
+    update_id: UPDATE,
+    text: EDIT,
+    peer_id: 77,
+};
+
 /// An account as `GET /auth/user-identity/{userId}` answers for it.
 fn identity_response(account: &UserActor) -> Value {
     json!({
@@ -62,7 +76,11 @@ pub(super) struct Pass {
 
 impl Device {
     pub(super) fn new(user: &UserActor, known: &[&UserActor]) -> Self {
-        Self::with("documents", "local-doc", user, known)
+        Self::writing(user, known, &OWN_EDIT)
+    }
+
+    pub(super) fn writing(user: &UserActor, known: &[&UserActor], edit: &Edit) -> Self {
+        Self::with("documents", "local-doc", user, known, edit)
     }
 
     /// A device whose edit is to the name of the folder `container_id`.
@@ -71,7 +89,13 @@ impl Device {
         user: &UserActor,
         known: &[&UserActor],
     ) -> Self {
-        Self::with(CONTAINER_METADATA_APP_KIND, container_id, user, known)
+        Self::with(
+            CONTAINER_METADATA_APP_KIND,
+            container_id,
+            user,
+            known,
+            &OWN_EDIT,
+        )
     }
 
     fn with(
@@ -79,12 +103,17 @@ impl Device {
         local_id: &'static str,
         user: &UserActor,
         known: &[&UserActor],
+        edit: &Edit,
     ) -> Self {
         let mut storage = NativeSqliteConnection::open_memory().unwrap();
         ensure_full_database_schema(&mut storage, NOW_MS.try_into().unwrap()).unwrap();
-        queue_edit(&mut storage, app_kind, local_id);
-        let mut exec =
-            DefaultSyncLaneExecutor::new(user.author.clone(), user.caller_keys(), app_kind, 77);
+        queue_edit(&mut storage, app_kind, local_id, edit);
+        let mut exec = DefaultSyncLaneExecutor::new(
+            user.author.clone(),
+            user.caller_keys(),
+            app_kind,
+            edit.peer_id,
+        );
         let signers: WriterKeyMap = signer_keys_for(known);
         for (identity, key) in signers {
             exec.register_trusted_signer_key(identity, key).unwrap();
@@ -124,6 +153,16 @@ impl Device {
     /// One document pass against a server that serves `projection` and knows
     /// the accounts `accounts`.
     pub(super) fn sync(&mut self, projection: &Value, accounts: &[&UserActor]) -> Pass {
+        self.sync_with(projection, accounts, |_| None)
+    }
+
+    /// [`Self::sync`] against a server that asks `answer` first.
+    pub(super) fn sync_with(
+        &mut self,
+        projection: &Value,
+        accounts: &[&UserActor],
+        mut answer: impl FnMut(&HttpRequest) -> Option<HttpResponse>,
+    ) -> Pass {
         let mut rng = SplitMixRng(0x5EED);
         let mut held = HeldProjectionCitations::default();
         let mut machine = DocumentSyncStepMachine::new(self.app_kind, self.local_id, DOC);
@@ -162,34 +201,34 @@ impl Device {
                 }
             };
             let url = request.url.as_str();
-            incoming = Some(Ok(
-                if url.ends_with("/documents/writer-projections/query") {
-                    encode_document_query_response(projection)
-                } else if url.ends_with("/containers/writer-projections/query") {
-                    as_folder_name(&encode_document_query_response(projection))
-                } else if let Some((_, user_id)) = url.split_once("/auth/user-identity/") {
-                    accounts
-                        .iter()
-                        .find(|account| account.author.signer_user_id == user_id)
-                        .map_or_else(not_found, |account| {
-                            status_resp(200, &identity_response(account))
-                        })
-                } else if url.contains("/auth/device-states/") {
-                    not_found()
-                } else if url.ends_with(&format!("/documents/{DOC}/sync")) {
-                    let body: Value = serde_json::from_slice(&request.body).unwrap();
-                    let answer = accept_push(&body, &self.older);
-                    if body["outgoingUpdates"]
-                        .as_array()
-                        .is_some_and(|updates| !updates.is_empty())
-                    {
-                        pushed.push(body);
-                    }
-                    answer
-                } else {
-                    panic!("unexpected request: {url}")
-                },
-            ));
+            incoming = Some(Ok(if let Some(found) = answer(&request) {
+                found
+            } else if url.ends_with("/documents/writer-projections/query") {
+                encode_document_query_response(projection)
+            } else if url.ends_with("/containers/writer-projections/query") {
+                as_folder_name(&encode_document_query_response(projection))
+            } else if let Some((_, user_id)) = url.split_once("/auth/user-identity/") {
+                accounts
+                    .iter()
+                    .find(|account| account.author.signer_user_id == user_id)
+                    .map_or_else(not_found, |account| {
+                        status_resp(200, &identity_response(account))
+                    })
+            } else if url.contains("/auth/device-states/") {
+                not_found()
+            } else if url.ends_with(&format!("/documents/{DOC}/sync")) {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                let answer = accept_push(&body, &self.older);
+                if body["outgoingUpdates"]
+                    .as_array()
+                    .is_some_and(|updates| !updates.is_empty())
+                {
+                    pushed.push(body);
+                }
+                answer
+            } else {
+                panic!("unexpected request: {url}")
+            }));
         }
         panic!("the pass did not end");
     }
@@ -264,22 +303,22 @@ fn accept_push(body: &Value, older: &[Value]) -> HttpResponse {
     )
 }
 
-fn queue_edit(storage: &mut NativeSqliteConnection, app_kind: &str, local_id: &str) {
-    let doc = create_document_with_peer_id(77).unwrap();
+fn queue_edit(storage: &mut NativeSqliteConnection, app_kind: &str, local_id: &str, edit: &Edit) {
+    let doc = create_document_with_peer_id(edit.peer_id).unwrap();
     initialize_document_kind(&doc, "note").unwrap();
-    set_document_text(&doc, EDIT).unwrap();
+    set_document_text(&doc, edit.text).unwrap();
     let update = export_updates_since(&doc, None).unwrap();
     seed_document_stub(storage, app_kind, local_id, DOC);
     append_history_updates(
         storage,
         &[DocumentHistoryUpdate {
-            id: format!("queued:{UPDATE}"),
+            id: format!("queued:{}", edit.update_id),
             app_kind: app_kind.to_owned(),
             local_id: local_id.to_owned(),
             update_data: encode_base64(&update),
             created_at: SIGNED_AT.to_owned(),
             state: HistoryUpdateState::QueuedLocal {
-                update_id: UPDATE.to_owned(),
+                update_id: edit.update_id.to_owned(),
                 rekey_count: 0,
                 partial: None,
             },

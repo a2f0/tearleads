@@ -27,6 +27,9 @@ pub const REMOTELY_PURGED_REFUSAL_CODE: &str = "remotely_purged";
 /// Parked create-conflict refusal code; cleared only on relink or reset.
 pub const FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE: &str = "foreign_document_create";
 
+/// `sync_failure_code` of a document with edits that its user may no longer send.
+pub const WRITE_ACCESS_DENIED_REFUSAL_CODE: &str = "write_access_denied";
+
 /// Sync-failure state stored in `documents.sync_failure_*`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentSyncFailure {
@@ -60,6 +63,15 @@ pub(super) struct EncodedSyncFailure<'a> {
 }
 
 impl DocumentSyncFailure {
+    /// Whether only the user's own edits are held up, because they may not be sent.
+    #[must_use]
+    pub fn is_write_access_denied(&self) -> bool {
+        let Self::Failed { code, .. } = self else {
+            return false;
+        };
+        code.as_deref() == Some(WRITE_ACCESS_DENIED_REFUSAL_CODE)
+    }
+
     pub(super) fn encode(&self) -> Result<EncodedSyncFailure<'_>, RepoError> {
         match self {
             Self::None => Ok(EncodedSyncFailure {

@@ -131,6 +131,37 @@ impl DocumentSyncStepMachine {
         }
     }
 
+    pub(super) fn step_repair_ancestors<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        after_409_repair: bool,
+        mut sub: Box<RepairDocumentAncestorsStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let repaired = sub.step(deps, incoming, &mut self.warmed_users);
+        let Some(progress) = self.unless_refused(repaired)? else {
+            return Ok(None);
+        };
+        match progress {
+            SyncStepProgress::NeedHttp(req) => {
+                self.phase = DocSyncPhase::RepairAncestors {
+                    after_409_repair,
+                    sub,
+                };
+                Ok(Some(req))
+            }
+            SyncStepProgress::Done(refreshed) => {
+                self.doc_projection = Some(refreshed);
+                self.phase = DocSyncPhase::StartPass(if after_409_repair {
+                    PassEntry::After409Repair
+                } else {
+                    PassEntry::AfterRepair
+                });
+                Ok(None)
+            }
+        }
+    }
+
     #[inline(never)]
     pub(super) fn finalize_sync<P: StepPorts>(
         &self,
@@ -295,6 +326,11 @@ impl DocumentSyncStepMachine {
                         sent_meta,
                         total_queued,
                     } => self.finish_update_id_conflict_recovery(deps, &sent_meta, total_queued),
+                    PullFinishAction::KeepRefusedEdits => {
+                        self.keep_refused_edits(deps)?;
+                        Ok(Some(SyncStepProgress::Done(())))
+                    }
+                    PullFinishAction::Fail(reason) => Err(*reason),
                 }
             }
             Err(err) if is_authoritative_doc_not_found(&err) => {
