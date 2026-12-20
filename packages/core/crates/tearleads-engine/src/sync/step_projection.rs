@@ -271,16 +271,17 @@ impl FetchVerifiedProjectionStep {
                                 self.phase = ProjectionStepPhase::StartQuery;
                             }
                             Err(err) => {
-                                if let Err(err) = self.refetch_if_overtaken(err, warmed_users) {
-                                    record_projection_incident(
-                                        deps.storage,
-                                        &self.target,
-                                        deps.env.api_origin,
-                                        &err,
-                                        deps.env.now_iso,
-                                    );
-                                    return Err(err);
-                                }
+                                self.refetch_if_overtaken(err, warmed_users).inspect_err(
+                                    |err| {
+                                        record_projection_incident(
+                                            deps.storage,
+                                            &self.target,
+                                            deps.env.api_origin,
+                                            err,
+                                            deps.env.now_iso,
+                                        );
+                                    },
+                                )?;
                             }
                         }
                     }
@@ -289,7 +290,9 @@ impl FetchVerifiedProjectionStep {
                         self.attempt = 1;
                         self.phase = ProjectionStepPhase::StartQuery;
                     }
-                    Err(err) => self.refetch_if_overtaken(err, warmed_users)?,
+                    Err(err) => self
+                        .refetch_if_overtaken(err, warmed_users)
+                        .inspect_err(|err| sub.record_refusal(deps, err))?,
                 },
             }
         }

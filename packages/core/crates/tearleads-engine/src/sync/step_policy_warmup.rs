@@ -24,8 +24,10 @@ use super::executor_principals::{
 };
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::wraps::CallerUnwrapKeys;
+use super::organization_admins::{OrganizationAdmins, OrganizationDirectory};
 use super::principal_sync::{ExpectedPrincipalHead, verify_principal_policy_bundle_json};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
+use super::step_policy_warmup_authority::OrganizationAuthority;
 use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, validate_path_segment};
 
@@ -33,13 +35,16 @@ pub(super) struct PendingChildPolicy {
     pub(super) target: ReferencedGroupTarget,
     pub(super) existing_cp: PrincipalPolicyCheckpoint,
     pub(super) bundle: Value,
-    pub(super) ext_pid: String,
 }
 
 pub(super) enum BundleTargetKind {
     Referenced(ReferencedGroupTarget),
-    ExternalAuthority {
-        principal_id: String,
+    /// The organization's policy, which names its Admins group.
+    Organization {
+        organization_id: String,
+    },
+    Admins {
+        directory: OrganizationDirectory,
         organization_id: String,
     },
 }
@@ -90,7 +95,11 @@ pub(super) struct GroupPolicyWarmupStep {
     seen: BTreeSet<String>,
     pub(super) working_policies: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     pub(super) working_caller: CallerUnwrapKeys,
-    pub(super) external_authorities: BTreeMap<String, Value>,
+    /// By organization.
+    pub(super) authorities: BTreeMap<String, OrganizationAuthority>,
+    pub(super) authority_restarts: u8,
+    /// The organization and the ID of the policy that is being verified.
+    pub(super) checking: Option<(String, String)>,
     pub(super) pending_child: Option<Box<PendingChildPolicy>>,
     pub(super) staged: StagedGroupPolicyWarmup,
     pub(super) refreshed_self_keys: bool,
@@ -109,7 +118,7 @@ impl fmt::Debug for GroupPolicyWarmupStep {
 pub(super) fn verify_group_bundle_core(
     bundle: &Value,
     exec: &DefaultSyncLaneExecutor,
-    ext_auth: Option<&Value>,
+    admins: Option<&OrganizationAdmins>,
     expected_head: Option<&ExpectedPrincipalHead>,
     existing_cp: &PrincipalPolicyCheckpoint,
     author_uid: &str,
@@ -120,13 +129,8 @@ pub(super) fn verify_group_bundle_core(
         exec.signer_public_keys(),
         exec.trusted_chain_histories(),
     )?;
-    let head = verify_principal_policy_bundle_json(
-        bundle,
-        &signers,
-        ext_auth,
-        expected_head,
-        existing_cp,
-    )?;
+    let head =
+        verify_principal_policy_bundle_json(bundle, &signers, admins, expected_head, existing_cp)?;
     let ver_i64 = i64::try_from(head.version)
         .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
     let policy_ref = parse_verified_group_policy_ref(bundle, &head.principal_id)?;
@@ -164,7 +168,9 @@ impl GroupPolicyWarmupStep {
             seen: BTreeSet::new(),
             working_policies: deps.exec.group_policies().clone(),
             working_caller: deps.exec.caller_keys().clone(),
-            external_authorities: BTreeMap::new(),
+            authorities: BTreeMap::new(),
+            authority_restarts: 0,
+            checking: None,
             pending_child: None,
             staged: StagedGroupPolicyWarmup::default(),
             refreshed_self_keys: false,
@@ -353,26 +359,23 @@ impl GroupPolicyWarmupStep {
         std::mem::take(&mut self.staged)
     }
 
-    fn load_group_checkpoint<P: StepPorts>(
+    fn load_checkpoint<P: StepPorts>(
         deps: &mut StepRuntimeDeps<'_, P>,
+        principal_type: &str,
         pid: &str,
         org_id: &str,
     ) -> Result<PrincipalPolicyCheckpoint, SyncError> {
         validate_path_segment(pid, "principalId")?;
-        match get_principal_policy_checkpoint(deps.storage, "group", pid)? {
-            Some(cp) => {
-                if cp.organization_id != org_id {
-                    return Err(RepoError::OwnershipMismatch {
-                        scope: format!("principal_policy:group/{pid}"),
-                        expected_org: cp.organization_id,
-                        actual_org: org_id.to_owned(),
-                    }
-                    .into());
-                }
-                Ok(cp)
+        match get_principal_policy_checkpoint(deps.storage, principal_type, pid)? {
+            Some(cp) if cp.organization_id != org_id => Err(RepoError::OwnershipMismatch {
+                scope: format!("principal_policy:{principal_type}/{pid}"),
+                expected_org: cp.organization_id,
+                actual_org: org_id.to_owned(),
             }
+            .into()),
+            Some(cp) => Ok(cp),
             None => Ok(PrincipalPolicyCheckpoint {
-                principal_type: "group".to_owned(),
+                principal_type: principal_type.to_owned(),
                 principal_id: pid.to_owned(),
                 organization_id: org_id.to_owned(),
                 pin: PrincipalPolicyPin::OwnerOnly,
@@ -380,17 +383,18 @@ impl GroupPolicyWarmupStep {
         }
     }
 
-    pub(super) fn begin_group_fetch<P: StepPorts>(
+    pub(super) fn begin_policy_fetch<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
+        principal_type: &str,
         pid: &str,
         org_id: &str,
         kind: BundleTargetKind,
     ) -> Result<HttpRequest, SyncError> {
-        let existing_cp = Self::load_group_checkpoint(deps, pid, org_id)?;
+        let existing_cp = Self::load_checkpoint(deps, principal_type, pid, org_id)?;
         let req = deps.env.build_json_request(
             HttpMethod::Get,
-            &format!("/principals/group/{pid}/policy"),
+            &format!("/principals/{principal_type}/{pid}/policy"),
             None,
             true,
         )?;
@@ -423,7 +427,7 @@ impl GroupPolicyWarmupStep {
         if let Some(local_bundle) =
             Self::try_load_local_group_bundle(deps, &pid, &target.head.state_hash)?
         {
-            let existing_cp = Self::load_group_checkpoint(deps, &pid, &org_id)?;
+            let existing_cp = Self::load_checkpoint(deps, "group", &pid, &org_id)?;
             if let Ok((ver_i64, head_state_hash, policy_ref)) = verify_group_bundle_core(
                 &local_bundle,
                 deps.exec,
@@ -449,12 +453,8 @@ impl GroupPolicyWarmupStep {
                 return Ok(None);
             }
         }
-        Ok(Some(self.begin_group_fetch(
-            deps,
-            &pid,
-            &org_id,
-            BundleTargetKind::Referenced(target),
-        )?))
+        self.fetch_authority(deps, BundleTargetKind::Referenced(target))
+            .map(Some)
     }
 
     fn try_load_local_group_bundle<P: StepPorts>(

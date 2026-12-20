@@ -58,7 +58,10 @@ current signed state contract:
   device's cache or write.
 - **Authoritative group selection:** The signed organization descriptor selects
   `Admins`; display and read-model projections never authorize policy or
-  keying. Root and metadata repairs use verified grants.
+  keying. Root and metadata repairs use verified grants. Sync reads that
+  descriptor before it accepts a group that cites an authority, and refuses a
+  citation of any other group or of a newer `Admins` head than it names. The
+  first state of such a group cites `Admins` or is the organization founder's.
 
 > **Compromised-server residual:** A removed admin colluding with a compromised
 > server can append using historical authority until a current admin's

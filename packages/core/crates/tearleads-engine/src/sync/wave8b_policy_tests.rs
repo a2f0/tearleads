@@ -1,6 +1,6 @@
 //! Targeted Wave 8B group-policy warmup tests: local SQLite cache zero-HTTP
-//! warmup, self-referential `externalAuthority` refusal, and non-self
-//! `externalAuthority` automatic chase with parent recording.
+//! warmup, self-referential `externalAuthority` refusal, and a custom group whose
+//! signer is an admin of the group that the organization's policy names.
 
 #![allow(
     clippy::unwrap_used,
@@ -28,11 +28,19 @@ use tearleads_core::keying::read_artifact;
 use tearleads_core::pqc::{ml_dsa87_sign, ml_kem1024_keygen};
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::admin::policy_mutations_ops::{
+    InitialOrgPolicyInput, build_initial_organization_policy,
+};
+use crate::admin::policy_types::{
+    MemberEncryptionTarget, PrincipalHeadRef, PrincipalProjectionEntry, PrincipalSigner,
+};
+use crate::admin_roster_vouching_fixtures::MockRosterHttp;
 use crate::test_support::TestRng;
 
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor::DefaultSyncLaneExecutor;
 use super::projections_citations::HeldProjectionCitations;
+use super::recipient_checkpoints::RecipientCheckpoints;
 use super::step_http::SyncStepProgress;
 use super::step_machine_attach_security_tests::{SEC_ENV, sec_deps, sec_json_resp};
 use super::step_machine_repair_fixture::TestActor;
@@ -233,7 +241,7 @@ fn policy_warmup_uses_sqlite_cache_and_enforces_external_authority() {
 }
 
 #[test]
-fn policy_warmup_chases_non_self_external_authority_and_records_parent() {
+fn policy_warmup_reads_the_authority_that_the_organization_names() {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, 1_775_044_800_000).unwrap();
     let mut rng = TestRng(0x91);
@@ -281,6 +289,49 @@ fn policy_warmup_chases_non_self_external_authority_and_records_parent() {
             }],
         }}],
     });
+    let head = |principal_id: &str, state_hash: &str, key_fingerprint: &str| PrincipalHeadRef {
+        principal_type: "group".to_owned(),
+        principal_id: principal_id.to_owned(),
+        version: 1,
+        key_epoch: 1,
+        state_hash: state_hash.to_owned(),
+        key_fingerprint: key_fingerprint.to_owned(),
+    };
+    let organization = build_initial_organization_policy(
+        &mut rng,
+        &PrincipalSigner {
+            user_id: "alice",
+            device_id: "root",
+            signing_public_key: &actor.author.signer_public_key,
+            signing_secret_key: &actor.author.signer_secret_key,
+            checkpoints: RecipientCheckpoints::none(),
+        },
+        &InitialOrgPolicyInput {
+            organization_id: "org-1",
+            admin_group_id: "grp-auth",
+            member_group_id: "grp-members",
+            group_heads: &[
+                head("grp-auth", &sh_auth, &fp_auth),
+                head("grp-members", &"c".repeat(64), &"d".repeat(64)),
+            ],
+            founder_projection: &PrincipalProjectionEntry {
+                user_id: "alice".to_owned(),
+                role: "admin".to_owned(),
+                identity_bundle_fingerprint: "a".repeat(64),
+            },
+            founder_target: &MemberEncryptionTarget {
+                user_id: "alice".to_owned(),
+                user_device_state_hash: actor.target.user_device_state_hash.clone(),
+                user_key_epoch: u64::from(actor.target.user_key_epoch),
+                public_key: actor.target.public_key.clone(),
+            },
+            signed_at: "2026-04-07T00:00:00.000Z",
+        },
+    )
+    .unwrap();
+    let mut server = MockRosterHttp::new();
+    server.register_policy("organization", "org-1", &[&organization]);
+    let org_bundle = &server.policies["/principals/organization/org-1/policy"];
     let mut held = HeldProjectionCitations::default();
     let mut warmed = BTreeSet::new();
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
@@ -299,9 +350,21 @@ fn policy_warmup_chases_non_self_external_authority_and_records_parent() {
         )
         .unwrap()
     else {
-        panic!("expected automatic chase fetch for externalAuthority grp-auth");
+        panic!("expected fetch for the organization's policy");
     };
-    assert!(req2.url.contains("/principals/group/grp-auth/policy"));
+    assert!(req2.url.contains("/principals/organization/org-1/policy"));
+
+    let SyncStepProgress::NeedHttp(req3) = step
+        .step(
+            &mut deps,
+            Some(Ok(sec_json_resp(200, org_bundle))),
+            &mut warmed,
+        )
+        .unwrap()
+    else {
+        panic!("expected fetch for the Admins group that the policy names");
+    };
+    assert!(req3.url.contains("/principals/group/grp-auth/policy"));
 
     let SyncStepProgress::Done(staged) = step
         .step(
@@ -311,7 +374,7 @@ fn policy_warmup_chases_non_self_external_authority_and_records_parent() {
         )
         .unwrap()
     else {
-        panic!("expected warmup completion after chasing externalAuthority");
+        panic!("expected warmup completion after reading the Admins group");
     };
     assert!(staged.policies.contains_key("grp-auth"));
     assert!(staged.policies.contains_key("grp-custom"));

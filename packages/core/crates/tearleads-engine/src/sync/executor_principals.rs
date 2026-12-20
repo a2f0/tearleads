@@ -292,54 +292,6 @@ pub(super) fn unwrap_matching_member_envelope(
     Ok(None)
 }
 
-/// Extracts the single group `principalId` referenced as `externalAuthority`
-/// across a principal policy bundle's `currentState` and `previousStates`, if any.
-pub(super) fn extract_bundle_external_authority_id(
-    bundle: &Value,
-) -> Result<Option<String>, SyncError> {
-    let mut found: Option<String> = None;
-    let mut inspect_state = |state: &Value| -> Result<(), SyncError> {
-        let Some(ext) = state.get("externalAuthority").filter(|v| !v.is_null()) else {
-            return Ok(());
-        };
-        let ptype = ext.get("principalType").and_then(Value::as_str);
-        let pid = ext
-            .get("principalId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
-        if ptype != Some("group") {
-            return Err(SyncError::protocol(
-                "principal policy externalAuthority must reference a group",
-            ));
-        }
-        let Some(pid) = pid else {
-            return Err(SyncError::protocol(
-                "principal policy externalAuthority missing principalId",
-            ));
-        };
-        if let Some(ref existing) = found
-            && existing != pid
-        {
-            return Err(SyncError::protocol(
-                "principal policy bundle cites multiple externalAuthority principals",
-            ));
-        }
-        found = Some(pid.to_owned());
-        Ok(())
-    };
-    if let Some(prev) = bundle.get("previousStates").and_then(Value::as_array) {
-        for entry in prev {
-            if let Some(st) = entry.get("state") {
-                inspect_state(st)?;
-            }
-        }
-    }
-    if let Some(cur) = bundle.get("currentState") {
-        inspect_state(cur)?;
-    }
-    Ok(found)
-}
-
 type PolicyHeadKey = (u64, u64, String, String);
 
 fn head_json_from_policy_state(

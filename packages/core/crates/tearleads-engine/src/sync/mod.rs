@@ -139,6 +139,15 @@ pub mod local_root_reconcile;
 mod local_root_reconcile_fold;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
+mod organization_admins;
+#[cfg(test)]
+mod organization_admins_directory_tests;
+#[cfg(test)]
+mod organization_admins_folder_fixtures;
+#[cfg(test)]
+mod organization_admins_folder_tests;
+#[cfg(test)]
+mod organization_admins_tests;
 mod origin;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
@@ -219,6 +228,7 @@ mod step_machine_repair_tests;
 #[cfg(test)]
 mod step_machine_tests;
 mod step_policy_warmup;
+mod step_policy_warmup_authority;
 mod step_policy_warmup_verify;
 mod step_projection;
 /// Monotonic projection checkpoint enforcement and security incident recording.

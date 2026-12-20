@@ -1,0 +1,225 @@
+//! Who may sign for a group without being one of its admins: an admin of the
+//! organization's Admins group.
+//!
+//! Only the organization's own signed policy says which group that is. A state
+//! of another group merely cites one, and the server picks the states it serves,
+//! so a citation is compared with the policy and never followed.
+
+use serde_json::Value;
+use tearleads_client::repos::checkpoints::PrincipalPolicyCheckpoint;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+
+use super::SyncError;
+use super::executor_principals::build_external_authority_json;
+use super::principal_sync::{
+    ExpectedPrincipalHead, PrincipalPolicySignerKey, verify_principal_policy_bundle_json,
+};
+use crate::admin::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
+
+fn unauthorized(message: String) -> SyncError {
+    SyncError::Keying(KeyingRefusal::verification(
+        KeyingVerificationCode::Unauthorized,
+        message,
+    ))
+}
+
+/// The states of a policy, oldest first.
+fn states(bundle: &Value) -> impl Iterator<Item = &Value> {
+    let previous = bundle.get("previousStates").and_then(Value::as_array);
+    previous
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("state"))
+        .chain(bundle.get("currentState"))
+}
+
+fn citation(state: &Value) -> Option<&Value> {
+    state.get("externalAuthority").filter(|it| !it.is_null())
+}
+
+fn first_signer(bundle: &Value) -> Option<&str> {
+    states(bundle).next()?.get("signerUserId")?.as_str()
+}
+
+/// The group that a policy's states cite for signers from outside it.
+pub(super) struct CitedAuthority {
+    group_id: String,
+    newest_version: u64,
+}
+
+impl CitedAuthority {
+    /// Reads what the states of `group_id` cite, if any of them cites a group.
+    pub(super) fn of(group_id: &str, bundle: &Value) -> Result<Option<Self>, SyncError> {
+        let mut cited: Option<Self> = None;
+        for reference in states(bundle).filter_map(citation) {
+            let text = |field: &str| reference.get(field).and_then(Value::as_str);
+            let (Some("group"), Some(id), Some(version)) = (
+                text("principalType"),
+                text("principalId").filter(|id| !id.is_empty()),
+                reference.get("version").and_then(Value::as_u64),
+            ) else {
+                return Err(unauthorized(format!(
+                    "group {group_id}: externalAuthority must reference a group"
+                )));
+            };
+            if id == group_id {
+                return Err(unauthorized(format!(
+                    "group {group_id} cannot reference itself as externalAuthority"
+                )));
+            }
+            let newest = cited.get_or_insert_with(|| Self {
+                group_id: id.to_owned(),
+                newest_version: version,
+            });
+            if newest.group_id != id {
+                return Err(unauthorized(format!(
+                    "group {group_id} cites multiple externalAuthority principals"
+                )));
+            }
+            newest.newest_version = newest.newest_version.max(version);
+        }
+        Ok(cited)
+    }
+}
+
+/// What an organization's verified policy says about its Admins group.
+#[derive(Debug, Clone)]
+pub(super) struct OrganizationDirectory {
+    /// Signer of the policy's first state.
+    founder_user_id: String,
+    admins: ExpectedPrincipalHead,
+}
+
+impl OrganizationDirectory {
+    /// Verifies `bundle` as the policy of `organization_id` and reads it.
+    ///
+    /// Only the policy's own admins can sign it, so it cites no group either.
+    pub(super) fn verify(
+        bundle: &Value,
+        organization_id: &str,
+        signers: &[PrincipalPolicySignerKey],
+        existing_cp: &PrincipalPolicyCheckpoint,
+    ) -> Result<Self, SyncError> {
+        let head = verify_principal_policy_bundle_json(bundle, signers, None, None, existing_cp)?;
+        let payload = bundle
+            .pointer("/currentPayload/ciphertext")
+            .and_then(Value::as_str)
+            .ok_or_else(|| SyncError::protocol("organization policy missing its directory"))?;
+        let descriptor = parse_organization_authority_descriptor(payload)?;
+        if head.principal_type != "organization"
+            || head.principal_id != organization_id
+            || descriptor.organization_id != organization_id
+        {
+            return Err(unauthorized(format!(
+                "the policy served for organization {organization_id} is of another principal"
+            )));
+        }
+        let admins = descriptor
+            .group_heads
+            .into_iter()
+            .find(|head| head.principal_id == descriptor.admin_group_id)
+            .ok_or_else(|| SyncError::protocol("organization policy names no Admins head"))?;
+        let founder_user_id = first_signer(bundle)
+            .ok_or_else(|| SyncError::protocol("organization policy names no founder"))?
+            .to_owned();
+        Ok(Self {
+            founder_user_id,
+            admins: expected(admins),
+        })
+    }
+
+    /// The Admins group's state that the directory records.
+    pub(super) const fn admins_head(&self) -> &ExpectedPrincipalHead {
+        &self.admins
+    }
+
+    /// Refuses a citation of any group but Admins. No group can cite itself, so
+    /// this leaves Admins with no group to cite.
+    pub(super) fn check_citation(
+        &self,
+        group_id: &str,
+        cited: &CitedAuthority,
+        bundle: &Value,
+    ) -> Result<(), SyncError> {
+        if cited.group_id != self.admins.principal_id {
+            return Err(unauthorized(format!(
+                "group {group_id} cites group {}, but the organization's Admins group is {}",
+                cited.group_id, self.admins.principal_id
+            )));
+        }
+        // A group starts with a citation of Admins, or is the founder's own. A
+        // policy that someone else founded is not that of the group's organization.
+        match states(bundle).next() {
+            Some(first) if citation(first).is_some() => Ok(()),
+            _ => self.check_founder(group_id, bundle),
+        }
+    }
+
+    fn check_founder(&self, group_id: &str, bundle: &Value) -> Result<(), SyncError> {
+        if first_signer(bundle) == Some(self.founder_user_id.as_str()) {
+            return Ok(());
+        }
+        Err(unauthorized(format!(
+            "group {group_id} was not founded by the organization's founder"
+        )))
+    }
+
+    /// Refuses a citation of a newer Admins state than the directory records.
+    pub(super) fn check_current(
+        &self,
+        group_id: &str,
+        cited: &CitedAuthority,
+    ) -> Result<(), SyncError> {
+        if cited.newest_version <= self.admins.version {
+            return Ok(());
+        }
+        Err(unauthorized(format!(
+            "group {group_id} cites version {} of Admins, but the organization records version {}",
+            cited.newest_version, self.admins.version
+        )))
+    }
+}
+
+/// An organization's Admins group, verified against the organization's policy.
+///
+/// Nothing else can vouch for a signer from outside a group.
+#[derive(Debug)]
+pub(super) struct OrganizationAdmins {
+    directory: OrganizationDirectory,
+    history: Value,
+}
+
+impl OrganizationAdmins {
+    /// Takes `bundle`, the Admins policy, once it is verified without an authority
+    /// and as one that holds [`OrganizationDirectory::admins_head`].
+    pub(super) fn of_verified(
+        directory: OrganizationDirectory,
+        bundle: &Value,
+    ) -> Result<Self, SyncError> {
+        let admins = &directory.admins;
+        directory.check_founder(&admins.principal_id, bundle)?;
+        let history = build_external_authority_json(bundle, &admins.principal_id)?;
+        Ok(Self { directory, history })
+    }
+
+    /// The directory that names the group.
+    pub(super) const fn directory(&self) -> &OrganizationDirectory {
+        &self.directory
+    }
+
+    /// The group's states, as core's verifier takes them.
+    pub(super) const fn history(&self) -> &Value {
+        &self.history
+    }
+}
+
+fn expected(head: PrincipalHeadRef) -> ExpectedPrincipalHead {
+    ExpectedPrincipalHead {
+        principal_type: head.principal_type,
+        principal_id: head.principal_id,
+        version: head.version,
+        key_epoch: head.key_epoch,
+        key_fingerprint: head.key_fingerprint,
+        state_hash: head.state_hash,
+    }
+}

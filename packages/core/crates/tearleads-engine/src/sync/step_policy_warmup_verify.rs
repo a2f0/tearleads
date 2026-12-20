@@ -1,5 +1,4 @@
-//! Policy bundle response handling, signature verification, external-authority
-//! chasing, and historical member-envelope target resolution for
+//! Policy bundle response handling, signature verification, and historical member-envelope target resolution for
 //! [`super::step_policy_warmup::GroupPolicyWarmupStep`].
 
 use std::collections::BTreeSet;
@@ -12,16 +11,18 @@ use super::executor_peer_collect::collect_missing_policy_bundle_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::executor_principal_signers::ReferencedGroupTarget;
 use super::executor_principals::{
-    StagedPolicyCheckpoint, build_external_authority_json, extract_bundle_external_authority_id,
-    extract_projection_user_ids, group_epoch_id, unwrap_matching_member_envelope,
+    StagedPolicyCheckpoint, extract_projection_user_ids, group_epoch_id,
+    unwrap_matching_member_envelope,
 };
 use super::mutations::author::GroupPrincipalPolicyRef;
+use super::organization_admins::CitedAuthority;
 use super::principal_sync::verify_principal_member_envelopes_response;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 use super::step_policy_warmup::{
     BundleTargetKind, GroupPolicyWarmupStep, PendingChildPolicy, PolicyWarmupSubPhase,
     verify_group_bundle_core,
 };
+use super::step_policy_warmup_authority::OrganizationAuthority;
 use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, is_sha256_hex};
 
@@ -48,6 +49,7 @@ impl GroupPolicyWarmupStep {
         raw: Result<HttpResponse, PortError>,
         warmed_users: &BTreeSet<String>,
     ) -> Result<Option<HttpRequest>, SyncError> {
+        self.checking = None;
         let bundle = decode_step_json_response(raw)?;
         if bundle.get("unchanged").and_then(Value::as_bool) == Some(true) {
             return Err(SyncError::protocol(
@@ -90,6 +92,7 @@ impl GroupPolicyWarmupStep {
         bundle: Value,
     ) -> Result<Option<HttpRequest>, SyncError> {
         if !self.refreshed_self_keys
+            && !matches!(kind, BundleTargetKind::Organization { .. })
             && bundle_needs_self_key_refresh(&bundle, author_uid, &self.working_caller)
         {
             self.refreshed_self_keys = true;
@@ -102,14 +105,21 @@ impl GroupPolicyWarmupStep {
             return Ok(None);
         }
         match kind {
-            BundleTargetKind::ExternalAuthority {
-                principal_id,
-                organization_id,
-            } => self.finish_external_authority_verify(
+            BundleTargetKind::Organization { organization_id } => self.finish_organization_verify(
                 deps,
                 author_uid,
-                principal_id,
-                &organization_id,
+                organization_id,
+                &existing_cp,
+                &bundle,
+            ),
+            BundleTargetKind::Admins {
+                directory,
+                organization_id,
+            } => self.finish_admins_verify(
+                deps,
+                author_uid,
+                directory,
+                organization_id,
                 &existing_cp,
                 &bundle,
             ),
@@ -119,50 +129,7 @@ impl GroupPolicyWarmupStep {
         }
     }
 
-    fn finish_external_authority_verify<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        author_uid: &str,
-        principal_id: String,
-        organization_id: &str,
-        existing_cp: &PrincipalPolicyCheckpoint,
-        bundle: &Value,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        let (ver_i64, head_state_hash, policy_ref) = verify_group_bundle_core(
-            bundle,
-            deps.exec,
-            None,
-            None,
-            existing_cp,
-            author_uid,
-            &mut self.working_caller,
-        )?;
-        let ext_auth = build_external_authority_json(bundle, &principal_id)?;
-        self.record_staged_group(
-            &principal_id,
-            organization_id,
-            ver_i64,
-            head_state_hash,
-            policy_ref,
-        );
-        let _ = self.external_authorities.insert(principal_id, ext_auth);
-        if let Some(child) = self.pending_child.take() {
-            let _ = self
-                .staged
-                .authority_parents
-                .insert(child.target.head.principal_id.clone(), child.ext_pid);
-            return self.finish_referenced_group_verify(
-                deps,
-                author_uid,
-                child.target,
-                child.existing_cp,
-                child.bundle,
-            );
-        }
-        Ok(None)
-    }
-
-    fn finish_referenced_group_verify<P: StepPorts>(
+    pub(super) fn finish_referenced_group_verify<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         author_uid: &str,
@@ -170,43 +137,38 @@ impl GroupPolicyWarmupStep {
         existing_cp: PrincipalPolicyCheckpoint,
         bundle: Value,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let ext_auth = if let Some(parent_pid) = extract_bundle_external_authority_id(&bundle)? {
-            if parent_pid == target.head.principal_id {
-                return Err(SyncError::protocol(
-                    "group policy cannot reference itself as externalAuthority",
-                ));
-            }
-            if !self.external_authorities.contains_key(&parent_pid) {
-                let org_id = target.organization_id.clone();
-                self.pending_child = Some(Box::new(PendingChildPolicy {
-                    target,
-                    existing_cp,
-                    bundle,
-                    ext_pid: parent_pid.clone(),
-                }));
-                return Ok(Some(self.begin_group_fetch(
-                    deps,
-                    &parent_pid,
-                    &org_id,
-                    BundleTargetKind::ExternalAuthority {
-                        principal_id: parent_pid.clone(),
-                        organization_id: org_id.clone(),
-                    },
-                )?));
-            }
-            self.external_authorities.get(&parent_pid)
-        } else {
-            None
+        let group_id = &target.head.principal_id;
+        self.checking = Some((target.organization_id.clone(), group_id.clone()));
+        let cited = CitedAuthority::of(group_id, &bundle)?;
+        if let Some(cited) = &cited
+            && let Some(missing) = self.missing_authority(&target, cited, &bundle)?
+        {
+            self.pending_child = Some(Box::new(PendingChildPolicy {
+                target,
+                existing_cp,
+                bundle,
+            }));
+            return self.fetch_authority(deps, missing).map(Some);
+        }
+        let admins = match self.authorities.get(&target.organization_id) {
+            Some(OrganizationAuthority::Verified(admins)) if cited.is_some() => Some(admins),
+            _ => None,
         };
         let (ver_i64, head_state_hash, policy_ref) = verify_group_bundle_core(
             &bundle,
             deps.exec,
-            ext_auth,
+            admins,
             Some(&target.head),
             &existing_cp,
             author_uid,
             &mut self.working_caller,
         )?;
+        if let Some(admins) = admins {
+            let _ = self.staged.authority_parents.insert(
+                group_id.clone(),
+                admins.directory().admins_head().principal_id.clone(),
+            );
+        }
         self.finish_or_request_historical_envelopes(
             deps,
             author_uid,

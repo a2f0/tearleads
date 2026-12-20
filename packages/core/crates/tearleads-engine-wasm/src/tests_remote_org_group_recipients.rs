@@ -24,24 +24,30 @@ use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
 const API: &str = "https://api.example";
 const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
 
-/// The cached policy of a group, as the server answers a request for it.
-fn served_group(host: &NativeCallbackHost, group_id: &str) -> Value {
+/// The cached policy of a group or of the organization, as the server answers a
+/// request for it.
+fn served_policy(host: &NativeCallbackHost, id: &str) -> Value {
+    let kind = if id == ORG_ID {
+        "organization"
+    } else {
+        "group"
+    };
     let mut storage = HostStoragePort::new(host);
-    let held = get_current_principal_policy_bundle(&mut storage, "group", group_id)
+    let held = get_current_principal_policy_bundle(&mut storage, kind, id)
         .unwrap()
         .unwrap();
     let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
     let state = parse(&held.current_state_json);
     json!({
-        "principalType": "group",
-        "principalId": group_id,
+        "principalType": kind,
+        "principalId": id,
         "currentState": state,
         "currentPayload": parse(&held.current_payload_json),
         "currentProjection": parse(&held.current_projection_json),
         "currentGrants": parse(&held.current_grants_json),
         "currentMemberEnvelopes": {
-            "principalType": "group",
-            "principalId": group_id,
+            "principalType": kind,
+            "principalId": id,
             "epoch": state["keyEpoch"],
             "stateHash": state["stateHash"],
             "envelopes": parse(&held.current_member_envelopes_json),
@@ -73,7 +79,7 @@ struct Shared {
     groups: Groups,
     /// The container, shared with the group while only Alice was in it.
     projection: Value,
-    /// What the server says of the group and of Admins.
+    /// What the server says of the group, of Admins and of the organization.
     served: StringMap<Value>,
     /// The group with Bob.
     newer: PrincipalHeadRef,
@@ -91,10 +97,12 @@ impl Shared {
         let _ = deliver_json(&groups.host, &mut groups.state, id, 403, &refused);
 
         let (elsewhere, _) = setup_sync(true);
-        for policy in [&groups.fx.admins, &created, &added["groupPolicy"]] {
+        let fx = &groups.fx;
+        for policy in [&fx.admins, &fx.directory, &created, &added["groupPolicy"]] {
             cache_policy(&elsewhere, policy);
         }
-        let served = [ADMIN_GRP, GROUP_ID].map(|id| (id.to_owned(), served_group(&elsewhere, id)));
+        let served =
+            [ORG_ID, ADMIN_GRP, GROUP_ID].map(|id| (id.to_owned(), served_policy(&elsewhere, id)));
         let older = compute_authored_policy_head(&created).unwrap().state_hash;
         let mut storage = HostStoragePort::new(&groups.host);
         let older = load_cached_group_policy(&mut storage, GROUP_ID, &older).unwrap();
@@ -132,11 +140,12 @@ impl Shared {
             "principalHeads": [self.newer.to_json()],
         });
         let mut next = deliver_json(&self.groups.host, &mut self.groups.state, id, 409, &refusal);
-        for _ in 0..2 {
+        // The group, the organization that says who may sign for it, and Admins.
+        for asked in [GROUP_ID, ORG_ID, ADMIN_GRP] {
             let (id, method, url, _) = first_http(&next);
-            let path = url.split_once("/principals/group/").expect(&url).1;
+            assert!(url.ends_with(&format!("/{asked}/policy")), "{url}");
             assert_eq!(method, "GET");
-            let answer = self.served.get(path.split_once('/').unwrap().0).unwrap();
+            let answer = self.served.get(asked).unwrap();
             next = deliver_json(&self.groups.host, &mut self.groups.state, id, 200, answer);
         }
         next

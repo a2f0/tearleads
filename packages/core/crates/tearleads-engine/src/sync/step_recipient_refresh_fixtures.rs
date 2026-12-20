@@ -53,14 +53,15 @@ pub(super) fn team_of(org: &mut Organization) -> GroupPrincipalPolicyRef {
     group_policy_ref(&summary)
 }
 
-/// The server's answer if `request` asks for a group.
+/// The server's answer if `request` asks for a group or the organization.
 pub(super) fn policy_answer(
-    groups: &StringMap<Value>,
+    policies: &StringMap<Value>,
     request: &HttpRequest,
 ) -> Option<HttpResponse> {
-    let (_, path) = request.url.split_once("/principals/group/")?;
-    let (id, _) = path.split_once("/policy")?;
-    Some(json_resp(200, groups.get(id).unwrap()))
+    let (_, path) = request.url.split_once("/principals/")?;
+    let (principal, _) = path.split_once("/policy")?;
+    let (_, id) = principal.split_once('/')?;
+    Some(json_resp(200, policies.get(id).unwrap()))
 }
 
 /// Alice's organization with a group that Bob was in. Another device of hers has
@@ -101,7 +102,11 @@ impl Team {
 
         let states = [team_of(&mut here), team_of(&mut elsewhere)];
         let served = [&mut here, &mut elsewhere].map(|org| {
-            StringMap::from([ADMINS, TEAM].map(|id| (id.to_owned(), org.served_group(id))))
+            StringMap::from([
+                (ORG.to_owned(), org.served("organization", ORG)),
+                (ADMINS.to_owned(), org.served_group(ADMINS)),
+                (TEAM.to_owned(), org.served_group(TEAM)),
+            ])
         });
         let directories = [&mut here, &mut elsewhere].map(|org| org.served("organization", ORG));
         let summary =
