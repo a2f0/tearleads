@@ -72,17 +72,20 @@ user's own devices again:
 - The devices cannot be read: the marker stays, and the check stays due.
 
 An install knows of a new key if it removed the device itself, or if it has
-signed in with its root keys since. Others do not look yet, and the
-[sign-in audit](../audits/sign-in-workflows.md#1-removed-devices-keep-their-access)
-lists them.
+signed in since. The answer to a sign-in names the newest state of the user's
+devices. If that is not the state the install has stored, the engine reads the
+devices in the same workflow, verifies them, and stores the new key. This
+includes the sign-in that the engine does by itself when a session expires, so an
+install that stays open hears of the key within 24 hours. A sign-in stands even
+if this read fails, and the next one looks again.
 
 A check waits until sync is quiet, for at most 10 seconds, and checks are at
 least 30 seconds apart. A failed one stays due; its retries start at 30 seconds
 and grow to 30 minutes. What a check costs is in the
 [request budgets](../../sync/request-budgets.md#checks-for-stale-keys).
 
-Nothing does this for shared organizations yet, for the reasons in the same
-audit.
+Nothing does this for shared organizations yet, for the reasons in the
+[sign-in audit](../audits/sign-in-workflows.md#1-removed-devices-keep-their-access).
 
 ## Request scope
 

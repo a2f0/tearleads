@@ -20,19 +20,19 @@ use crate::tests_remote_pairing_fixtures::{
 const ORIGIN: &str = "https://api.tearleads.test";
 
 /// An app on one device, which can be closed and opened again.
-struct Install {
-    host: NativeCallbackHost,
-    state: WasmEngineState,
+pub(crate) struct Install {
+    pub(crate) host: NativeCallbackHost,
+    pub(crate) state: WasmEngineState,
 }
 
-struct Request {
-    id: u64,
-    method: String,
-    url: String,
+pub(crate) struct Request {
+    pub(crate) id: u64,
+    pub(crate) method: String,
+    pub(crate) url: String,
 }
 
 /// The request that `status` waits for.
-fn pending(status: &Value) -> Option<Request> {
+pub(crate) fn pending(status: &Value) -> Option<Request> {
     let id = status["pendingHttpRequestId"].as_u64()?;
     let sent = status["effects"]
         .as_array()?
@@ -46,12 +46,12 @@ fn pending(status: &Value) -> Option<Request> {
 }
 
 impl Install {
-    fn enroll(server: &mut MockAuthServer, keys: &RootKeys) -> Self {
+    pub(crate) fn enroll(server: &mut MockAuthServer, keys: &RootKeys) -> Self {
         let (host, state) = enroll_root(server, keys);
         Self { host, state }
     }
 
-    fn row(&self) -> UserDeviceEnrollment {
+    pub(crate) fn row(&self) -> UserDeviceEnrollment {
         let mut storage = HostStoragePort::new(&self.host);
         get_user_device_enrollment(&mut storage, ORIGIN, TEST_USER_ID)
             .unwrap()
@@ -63,13 +63,13 @@ impl Install {
         get_pending_personal_org_rotation(&mut storage, ORIGIN, TEST_USER_ID).unwrap()
     }
 
-    fn held_key_epochs(&self) -> usize {
+    pub(crate) fn held_key_epochs(&self) -> usize {
         decode_key_epoch_secrets(&self.row().key_epoch_secrets)
             .unwrap()
             .len()
     }
 
-    fn start_removal(&mut self, keys: &RootKeys, device_id: &str) -> Value {
+    pub(crate) fn start_removal(&mut self, keys: &RootKeys, device_id: &str) -> Value {
         call_ok(
             &self.host,
             &mut self.state,
