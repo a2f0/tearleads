@@ -84,6 +84,8 @@ export type EngineLiveSyncEvent =
       readonly type: "credentials-install-failed";
     }
   | {
+      /** The credentials that this retry was set up for. */
+      readonly credentialsFingerprint: string;
       readonly generation: number;
       readonly target: EngineLiveSyncTarget | null;
       readonly type: "credentials-retry-due";
@@ -101,6 +103,7 @@ export type EngineLiveSyncEffect =
       readonly type: "schedule-retry";
     }
   | {
+      readonly credentialsFingerprint: string;
       readonly delayMs: number;
       readonly generation: number;
       readonly type: "schedule-credentials-retry";

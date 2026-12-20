@@ -281,6 +281,7 @@ async function runLiveSyncEffect(
     case "schedule-credentials-retry":
       scheduleRetry(client, refs, effect, () =>
         dispatchLiveSyncEvent(client, refs, {
+          credentialsFingerprint: effect.credentialsFingerprint,
           generation: effect.generation,
           target: currentTarget(refs),
           type: "credentials-retry-due",

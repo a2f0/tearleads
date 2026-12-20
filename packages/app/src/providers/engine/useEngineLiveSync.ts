@@ -36,7 +36,10 @@ export interface UseEngineLiveSyncInput {
   readonly isAuthenticated: boolean;
   readonly log?: ((message: string) => void) | undefined;
   readonly logError: (message: string | Error, cause?: unknown) => void;
-  /** The engine takes no keys, because this device was removed. */
+  /**
+   * The engine refused the keys, because this device was removed. A stored record
+   * that says so is not enough: an install that signs out removes itself first.
+   */
   readonly onDeviceRemoved?: (() => void) | undefined;
   readonly online: boolean;
   readonly organizationId: string | null;

@@ -264,7 +264,14 @@ function transitionCredentialsFailed(
     event.baseRetryDelayMs,
   );
   return {
-    effects: [{ delayMs, generation, type: "schedule-credentials-retry" }],
+    effects: [
+      {
+        credentialsFingerprint: fingerprint,
+        delayMs,
+        generation,
+        type: "schedule-credentials-retry",
+      },
+    ],
     state: {
       ...state,
       credentials: {
@@ -278,17 +285,23 @@ function transitionCredentialsFailed(
 
 function transitionCredentialsRetryDue(
   state: EngineLiveSyncState,
-  generation: number,
-  target: EngineLiveSyncTarget | null,
+  {
+    credentialsFingerprint,
+    generation,
+    target,
+  }: Extract<EngineLiveSyncEvent, { readonly type: "credentials-retry-due" }>,
 ): EngineLiveSyncTransition {
   if (
-    !target ||
     state.status !== "active" ||
     state.generation !== generation ||
     state.credentials.status !== "waiting" ||
-    state.credentials.fingerprint !== target.credentialsFingerprint
+    state.credentials.fingerprint !== credentialsFingerprint
   ) {
     return { effects: [], state };
+  }
+  if (target?.credentialsFingerprint !== credentialsFingerprint) {
+    // They are gone for now. Forgotten, they are sent as soon as they are back.
+    return { effects: [], state: { ...state, credentials: NO_CREDENTIALS } };
   }
   const { failedAttempts, fingerprint } = state.credentials;
   return {
@@ -375,11 +388,7 @@ export function transitionEngineLiveSyncState(
     case "credentials-install-failed":
       return transitionCredentialsFailed(state, event);
     case "credentials-retry-due":
-      return transitionCredentialsRetryDue(
-        state,
-        event.generation,
-        event.target,
-      );
+      return transitionCredentialsRetryDue(state, event);
     default:
       return assertNever(event);
   }

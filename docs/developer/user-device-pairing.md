@@ -120,8 +120,11 @@ progress.
 Live sync gets no key at all, not even the root key of an install that has one,
 while the install's own record of its device says `removed` or cannot be read
 ([`sync_stored_device.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_stored_device.rs)).
-A removed install is signed out with that reason. An unreadable record is read
-again until it answers.
+If the page offers a key all the same, a removed install is signed out with that
+reason at once. If the page already knows, it offers none, and the next request
+signs the install out, because the API has ended its sessions. Nothing else does:
+a paired install that signs out removes itself first, and is not to be told that
+it was removed. An unreadable record is read again until it answers.
 
 ## Changing organizations and shares
 
