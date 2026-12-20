@@ -88,6 +88,33 @@ function readGroupCreatedAt(
   return createdAt ?? new Date().toISOString();
 }
 
+async function commitNewGroup(env: OrgMutationEnv, name: string) {
+  const orgContext = await loadOrgAndAdminsBundles(env);
+  const container = await loadEngineOrgMetadataContainer(
+    env.client,
+    env.organizationId,
+  );
+  await assertSignedGroupNameAvailable({ container, env, name, orgContext });
+  // The engine verifies the metadata container against every group in the
+  // directory, which the check above has loaded.
+  const groupId = crypto.randomUUID();
+  await resolveAdminTargets(env, orgContext);
+  const committed = await commitEngineGroupChange({
+    change: {
+      metadataProjection: container.projection,
+      name,
+      operation: "createGroup",
+    },
+    env,
+    failureMessage: "Group could not be created",
+    groupId,
+    loadedGroupIds: [],
+    orgContext,
+    rewritesContainers: false,
+  });
+  return { ...committed, groupId };
+}
+
 export async function createEngineOrganizationGroup(input: {
   readonly apiBaseUrl: string;
   readonly client: EngineClient;
@@ -103,34 +130,14 @@ export async function createEngineOrganizationGroup(input: {
     input.tearleads,
     input.apiBaseUrl,
   );
-  const orgContext = await loadOrgAndAdminsBundles(env);
-  const container = await loadEngineOrgMetadataContainer(
-    env.client,
-    env.organizationId,
-  );
-  await assertSignedGroupNameAvailable({
-    container,
-    env,
-    name: input.name,
-    orgContext,
-  });
-  // The engine verifies the metadata container against every group in the
-  // directory, which the check above has loaded.
-  const groupId = crypto.randomUUID();
-  await resolveAdminTargets(env, orgContext);
-  const { groupHead, readModelApplied, response } =
-    await commitEngineGroupChange({
-      change: {
-        metadataProjection: container.projection,
-        name: input.name,
-        operation: "createGroup",
-      },
-      env,
-      failureMessage: "Group could not be created",
-      groupId,
-      loadedGroupIds: [],
-      orgContext,
-      rewritesContainers: false,
+  const { groupHead, groupId, readModelApplied, response } =
+    await commitNewGroup(env, input.name).catch((error: unknown) => {
+      // Another device changed the organization after this one read it.
+      if (!(error instanceof Error && /\bstale\b/iu.test(error.message))) {
+        throw error;
+      }
+      env.targetCache.clear();
+      return commitNewGroup(env, input.name);
     });
   if (!groupHead) {
     throw new Error("Group could not be created");

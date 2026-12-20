@@ -19,7 +19,8 @@ use super::http::SyncHttpClient;
 use super::{SyncError, WriterKeyMap};
 
 /// Lazily fetches and verifies device chains for any pinned user whose enrolled
-/// device signer appears in `projections` and is not yet present in `signers`.
+/// device signer appears in `projections` and is not yet present in `signers`,
+/// or for those in `only` if the caller trusts nobody else's signature.
 ///
 /// Performs zero I/O when every cited device signer is already known. Any newly
 /// synced `(root_signing_public_key, SyncedUserDeviceChain)` pairs are appended
@@ -34,6 +35,7 @@ pub fn warm_missing_projection_device_signers<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     projections: &[&Value],
+    only: Option<&BTreeSet<String>>,
     signers: &mut WriterKeyMap,
     warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
     now_iso: &str,
@@ -46,6 +48,9 @@ where
     let mut missing = BTreeSet::new();
     for proj in projections {
         missing.extend(collect_missing_projection_device_chain_users(proj, signers));
+    }
+    if let Some(trusted) = only {
+        missing.retain(|user_id| trusted.contains(user_id));
     }
     if missing.is_empty() {
         return Ok(());

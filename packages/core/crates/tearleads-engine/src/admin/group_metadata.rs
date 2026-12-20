@@ -9,10 +9,8 @@ use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::hkdf_sha256;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
-use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use zeroize::Zeroizing;
 
-use super::group_commit::DirectoryGroups;
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_snapshot::parse_snapshot_from_summary;
 use crate::sync::SyncError;
@@ -337,36 +335,9 @@ pub(crate) fn current_group_metadata_key<'a>(
         .ok_or_else(|| SyncError::protocol("Group metadata container key is unavailable"))
 }
 
-/// Refuses a `projection` of any container but the one that `organization_id`
-/// keeps its group names in: a root with the slot for them, which the signed
-/// policy of Admins lists. The server might offer one that others can read.
-///
-/// # Errors
-/// Returns [`SyncError`] if `projection` is of any other container.
-pub fn assert_metadata_container(
-    projection: &Value,
-    organization_id: &str,
-    directory: &DirectoryGroups,
-) -> Result<(), SyncError> {
-    let slot = derive_organization_metadata_container_system_slot(organization_id)?;
-    let path = projection.get("path").and_then(Value::as_array);
-    if let Some([container]) = path.map(Vec::as_slice) {
-        let signed = |field| container.get("state")?.get(field)?.as_str();
-        if signed("systemSlot") == Some(&*slot)
-            && signed("organizationId") == Some(organization_id)
-            && signed("containerId").is_some_and(|id| directory.admins_containers.contains(id))
-        {
-            return Ok(());
-        }
-    }
-    Err(SyncError::protocol(
-        "group names are sealed only for the organization's metadata container",
-    ))
-}
-
 /// Seals a new group's name under the current key of the container that
-/// `projection` ends at and `caller_keys` open. The caller has verified the
-/// projection, and [`assert_metadata_container`] has accepted it.
+/// `projection` ends at and `caller_keys` open. The caller has it from
+/// [`current_metadata_container`](super::metadata_container::current_metadata_container).
 ///
 /// # Errors
 /// Returns [`SyncError`] if the keys do not open the container, or the name is

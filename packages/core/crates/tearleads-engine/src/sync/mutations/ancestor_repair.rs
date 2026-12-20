@@ -364,6 +364,21 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let projection = query_single_container_projection(client, held, container_id)?;
+    ctx.accept(storage, &projection)?;
+    Ok(projection)
+}
+
+/// Fetches one container. Nothing has verified the answer.
+pub(crate) fn query_single_container_projection<H, K>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    container_id: &str,
+) -> Result<Value, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     let ids = vec![container_id.to_owned()];
     let batch = query_container_writer_projections(client, &ids, false, held)?;
     for item in batch.results {
@@ -372,10 +387,7 @@ where
                 container_id: cid,
                 projection,
                 ..
-            } if cid == container_id => {
-                ctx.accept(storage, &projection)?;
-                return Ok(projection);
-            }
+            } if cid == container_id => return Ok(projection),
             DecodedContainerProjectionItem::Failure {
                 container_id: cid,
                 failure,
