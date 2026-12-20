@@ -22,13 +22,17 @@ use super::attachments::{
 use super::document_write::random_uuid_v4;
 use super::executor_attach_detach::persist_detach_sighting_writes;
 use super::executor_keys::build_attachment_access_material;
-use super::step_attach_detach_document::read_document;
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::{SyncError, validate_path_segment};
+
+#[path = "step_attach_detach_document.rs"]
+mod document;
+
+use document::read_document;
 
 struct DetachWorkState {
     app_kind: String,
@@ -349,24 +353,6 @@ impl DetachRemovedSlotsStep {
         Ok(Some(req))
     }
 
-    /// Reads the document again just before a detach goes out. Returns `false`,
-    /// and forgets the removal, when the slot was restored in the meantime.
-    fn still_removed<P: StepPorts>(
-        &self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        state: &mut DetachWorkState,
-        slot_id: &str,
-    ) -> Result<bool, SyncError> {
-        let document = read_document(deps, &state.app_kind, &self.local_id, &self.document_id)?;
-        state.vv = document.vv;
-        state.cursor = document.cursor;
-        if document.live_slot_ids.contains(slot_id) {
-            let _ = state.slot_states.remove(slot_id);
-            return Ok(false);
-        }
-        Ok(true)
-    }
-
     fn drive_slots<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -496,3 +482,10 @@ impl DetachRemovedSlotsStep {
             .build_json_request(HttpMethod::Post, &path, Some(&body_val), true)
     }
 }
+
+#[cfg(test)]
+#[path = "step_attach_detach_answer_tests.rs"]
+mod answer_tests;
+#[cfg(test)]
+#[path = "step_attach_detach_live_slot_tests.rs"]
+mod live_slot_tests;

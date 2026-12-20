@@ -1,14 +1,16 @@
-//! The document as a detach sees it ([`super::step_attach_detach`]).
+//! The document as the detach step ([`super::DetachRemovedSlotsStep`]) sees it.
 
 use std::collections::BTreeSet;
 
 use crate::crdt::document_shape::list_recorded_attachment_slot_ids;
 use crate::crdt::encode_version_vector;
 
-use super::SyncError;
-use super::document_pull::read_sendable_processed_cursor;
-use super::step_http::{StepPorts, StepRuntimeDeps};
-use super::tail_settlement::reconstruct_document_from_storage;
+use crate::sync::SyncError;
+use crate::sync::document_pull::read_sendable_processed_cursor;
+use crate::sync::step_http::{StepPorts, StepRuntimeDeps};
+use crate::sync::tail_settlement::reconstruct_document_from_storage;
+
+use super::{DetachRemovedSlotsStep, DetachWorkState};
 
 /// One read of the document. The check that a slot is still removed and the
 /// version that the request carries come from the same read.
@@ -38,4 +40,24 @@ pub(super) fn read_document<P: StepPorts>(
         vv,
         cursor,
     })
+}
+
+impl DetachRemovedSlotsStep {
+    /// Reads the document again just before a detach goes out. Returns `false`,
+    /// and forgets the removal, when the slot was restored in the meantime.
+    pub(super) fn still_removed<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        state: &mut DetachWorkState,
+        slot_id: &str,
+    ) -> Result<bool, SyncError> {
+        let document = read_document(deps, &state.app_kind, &self.local_id, &self.document_id)?;
+        state.vv = document.vv;
+        state.cursor = document.cursor;
+        if document.live_slot_ids.contains(slot_id) {
+            let _ = state.slot_states.remove(slot_id);
+            return Ok(false);
+        }
+        Ok(true)
+    }
 }

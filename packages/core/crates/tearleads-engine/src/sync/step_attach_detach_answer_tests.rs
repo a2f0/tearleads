@@ -22,14 +22,17 @@ use crate::crdt::document_shape::{
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
 use crate::test_support::{AttachmentTestFixture, TestRng};
 
-use super::SyncError;
-use super::document_sync_types::WriterKeyIdentity;
-use super::executor::DefaultSyncLaneExecutor;
-use super::projections_citations::HeldProjectionCitations;
-use super::step_attach_detach::DetachRemovedSlotsStep;
-use super::step_http::SyncStepProgress;
-use super::step_machine_attach_security_tests::{SEC_ENV, sec_deps, sec_json_resp, seed_loro_doc};
-use super::step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture};
+use crate::sync::SyncError;
+use crate::sync::document_sync_types::WriterKeyIdentity;
+use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::projections_citations::HeldProjectionCitations;
+use crate::sync::step_http::SyncStepProgress;
+use crate::sync::step_machine_attach_security_tests::{
+    SEC_ENV, sec_deps, sec_json_resp, seed_loro_doc,
+};
+use crate::sync::step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture};
+
+use super::DetachRemovedSlotsStep;
 
 const LOCAL_ID: &str = "loc-det";
 const DOCUMENT_ID: &str = "33333333-4444-4555-8666-777777777777";

@@ -16,12 +16,13 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::crdt::document_shape::DocumentAttachment;
 use crate::test_support::{AttachmentTestFixture, TestRng};
 
-use super::projections_citations::HeldProjectionCitations;
-use super::step_attach_detach::DetachRemovedSlotsStep;
-use super::step_http::SyncStepProgress;
-use super::step_machine_attach_security_tests::{
+use crate::sync::projections_citations::HeldProjectionCitations;
+use crate::sync::step_http::SyncStepProgress;
+use crate::sync::step_machine_attach_security_tests::{
     SEC_ENV, fixture_exec, sec_deps, sec_json_resp, seed_loro_doc,
 };
+
+use super::DetachRemovedSlotsStep;
 
 const LOCAL_ID: &str = "loc-det";
 const DOCUMENT_ID: &str = "33333333-4444-4555-8666-777777777777";
