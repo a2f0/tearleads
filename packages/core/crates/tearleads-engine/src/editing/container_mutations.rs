@@ -313,9 +313,6 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         writer,
         input.now_iso,
     )?;
-    if let Some(left) = get_document(storage, CONTAINER_METADATA_APP_KIND, &container_id)? {
-        meta_rows.meta_doc_row.recovery_generation = left.recovery_generation;
-    }
     let intent = (!input.defer_remote_sync)
         .then(|| {
             Ok::<_, EditingError>(build_create_intent(
@@ -330,6 +327,9 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
 
     run_in_savepoint(storage, "create_child_container", |tx| {
         upsert_container(tx, &record)?;
+        if let Some(left) = get_document(tx, CONTAINER_METADATA_APP_KIND, &container_id)? {
+            meta_rows.meta_doc_row.recovery_generation = left.recovery_generation;
+        }
         let _ = upsert_document(tx, &meta_rows.meta_doc_row)?;
         if !save_history_checkpoint_cas(tx, &meta_rows.checkpoint, None)? {
             return Err(RepoError::Conflict(format!(
