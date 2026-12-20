@@ -240,16 +240,6 @@ impl DocumentSyncStepMachine {
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
                         Ok(SyncStepProgress::Done(proj)) => {
-                            if !super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
-                                deps.storage,
-                                &self.app_kind,
-                                &self.local_id,
-                                &self.document_id,
-                                &proj,
-                                deps.env.now_iso,
-                            )? {
-                                return Ok(SyncStepProgress::Done(()));
-                            }
                             self.doc_projection = Some(proj);
                             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         }
@@ -356,23 +346,21 @@ impl DocumentSyncStepMachine {
                 .exec
                 .cached_document_projection(deps.storage, &self.document_id)?;
         }
-        if let Some(proj) = held {
-            let _ = super::step_doc_pull_dek::ensure_verified_document_placeholder_projection(
+        if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+            held = super::containers::container_roles::accept_held_name(
                 deps.storage,
-                &self.app_kind,
+                held,
                 &self.local_id,
                 &self.document_id,
-                &proj,
-                deps.env.now_iso,
             )?;
+        }
+        if let Some(proj) = held {
             self.doc_projection = Some(proj);
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
         } else {
             let extra = std::mem::take(&mut self.extra_prefetch_doc_ids);
             let extra_meta = std::mem::take(&mut self.extra_prefetch_meta_containers);
-            let step = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND
-                && extra.is_empty()
-            {
+            let step = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
                 FetchVerifiedProjectionStep::container_metadata_batch(
                     self.local_id.clone(),
                     self.document_id.clone(),

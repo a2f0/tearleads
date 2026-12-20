@@ -273,7 +273,7 @@ impl FetchVerifiedProjectionStep {
                                     |err| {
                                         record_projection_incident(
                                             deps.storage,
-                                            &self.target,
+                                            &self.target.answered_by(&projection),
                                             deps.env.api_origin,
                                             err,
                                             deps.env.now_iso,
@@ -415,21 +415,23 @@ impl FetchVerifiedProjectionStep {
         mut staged: StagedGroupPolicyWarmup,
         held: HeldPeople,
     ) -> Result<(), SyncError> {
+        let target = self.target.answered_by(projection);
+        let now = deps.env.now_iso;
         let (_, known, _, groups, caller_keys) = deps.exec.split_trust_mut();
         let verified_extras = verify_and_filter_staged_batch(
             deps.storage,
-            &self.target,
+            &target,
             projection,
             extras,
             &mut staged,
             &held.signers(known),
             groups,
         )?;
-        commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, deps.env.now_iso)?;
+        commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, now)?;
         deps.exec.note_trust_commit();
         let verified_extras =
-            accept_and_store_signers(deps, &self.target, projection, verified_extras, held)?;
-        match &self.target {
+            accept_and_store_signers(deps, &target, projection, verified_extras, held)?;
+        match &*target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
                 cache_verified_document_projection(deps.held_citations, projection);
                 for (eid, eproj) in verified_extras {

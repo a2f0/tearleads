@@ -178,17 +178,17 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
     assert_eq!(req_list.method, HttpMethod::Get);
     assert!(req_list.url.ends_with("/documents/doc-up/attachments"));
 
-    // Each round asks again, so a move of the folder made since counts.
+    // Each round asks again for a move.
     let now = SEC_ENV.now_iso;
     replace_document_container_links(deps.storage, "doc-up", &["ctr-1"], now).unwrap();
-    let (id, at) = ("move".to_owned(), now.to_owned());
+    let (id, at) = ("m".to_owned(), now.to_owned());
     let waiting =
         new_container_move_intent(id, "ctr-1", "ctr-2", "ctr-0".to_owned(), false, at, now);
     upsert_local_intent(deps.storage, &waiting).unwrap();
     fresh_step.phase = UploadPhase::StartRound;
     let SyncStepProgress::Done(held) = fresh_step.step(&mut deps, None, &mut warmed).unwrap()
     else {
-        panic!("expected no request while the move waits");
+        panic!("sent while a move waits");
     };
     assert_eq!(held.outgoing, OutgoingWrites::HeldByMove);
 }
@@ -198,7 +198,8 @@ fn projection_batch_targets_verify_container_batch_and_container_metadata() {
     let org_id = "11111111-2222-4333-8444-555555555555";
     let uid = "44444444-5555-4666-8777-888888888888";
     let did = "55555555-6666-4777-8888-999999999999";
-    let doc_id = "33333333-4444-4555-8666-777777777777";
+    // The document that the signed head of the leaf folder names.
+    let doc_id = "meta-ctr-leaf-direct";
     let actor = TestActor::new(95, org_id, uid, did);
     let mut rng = TestRng(0x95);
     let (doc_batch, _, _) =

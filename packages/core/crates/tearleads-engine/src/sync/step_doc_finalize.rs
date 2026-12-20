@@ -1,7 +1,7 @@
 //! Stale-heal DEK log settlement, projection refresh transitions, and final
 //! post-sync tail compaction for [`super::step_doc::DocumentSyncStepMachine`].
 
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
 use tearleads_client::repos::history::{
     HistoryUpdateState, has_queued_history_updates, list_queued_history_updates,
@@ -30,6 +30,21 @@ use super::step_repair::RepairDocumentAncestorsStep;
 use super::tail_settlement::compact_deferred_tail_cas;
 
 impl DocumentSyncStepMachine {
+    /// Whether queued edits have to wait for a move of the note or of a folder above it.
+    pub(super) fn waits_for_move<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+    ) -> Result<bool, SyncError> {
+        let local_id = self.local_id.as_str();
+        self.outgoing = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+            self.outgoing.after_container_moves(storage, local_id)?
+        } else {
+            self.outgoing
+                .after_document_moves(storage, local_id, &self.document_id)?
+        };
+        Ok(self.outgoing != OutgoingWrites::Send)
+    }
+
     pub(super) fn step_fetch_stale_heal_dek_log<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,

@@ -9,6 +9,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 
 use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
 use super::super::executor_doc_purge::{submit_and_commit_document_purge, sync_document_links};
 use super::super::executor_trust::fetch_and_verify_document_projection;
 use super::super::http::SyncHttpClient;
@@ -145,6 +146,10 @@ where
                 (fresh, true)
             }
         };
+        let note = HeldNote::new("documents", local_id, document_id);
+        if is_freed_before_purge(exec, storage, rng, client, note, &current, now_iso)? {
+            return Ok(DocPurgeDisposition::Kept);
+        }
         // Again after every answer, since the user goes on working meanwhile.
         let Some(shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
             return Ok(DocPurgeDisposition::Gone);

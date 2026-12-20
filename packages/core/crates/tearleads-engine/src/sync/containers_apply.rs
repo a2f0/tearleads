@@ -29,6 +29,7 @@ use tearleads_client::repos::watermarks::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
+use super::containers::container_roles::accept_listed_container;
 use super::containers_fence::{
     ParentLaneGate, apply_container_fence_transition, load_parent_lane_state,
 };
@@ -129,7 +130,6 @@ fn upsert_hydrated_container_in_tx<S: StoragePort + ?Sized>(
     }
     if has_unsynced_create && let Some(prev) = existing {
         record.organization_id.clone_from(&prev.organization_id);
-        record.system_slot.clone_from(&prev.system_slot);
     }
     if opts.paused_org_ids.contains(&item.organization_id)
         && let Some(prev) = existing
@@ -152,25 +152,27 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
     let mut owed = Vec::new();
     let mut changed_existing: Vec<(String, String)> = Vec::new();
 
-    for item in items {
-        if !apply_container_fence_transition(tx, item, cleared_parent, opts.now_iso)? {
-            buf.fenced.push(item.id.clone());
+    for listed in items {
+        if !apply_container_fence_transition(tx, listed, cleared_parent, opts.now_iso)? {
+            buf.fenced.push(listed.id.clone());
             continue;
         }
         if is_root_lane {
             buf.observed_roots.push(ContainerParentIdItemWire {
-                id: item.id.clone(),
-                organization_id: item.organization_id.clone(),
-                parent_id: item.parent_id.clone(),
-                effective_access_level: item.effective_access_level.clone(),
-                system_slot: item.system_slot.clone(),
+                id: listed.id.clone(),
+                organization_id: listed.organization_id.clone(),
+                parent_id: listed.parent_id.clone(),
+                effective_access_level: listed.effective_access_level.clone(),
+                system_slot: listed.system_slot.clone(),
             });
         }
-        let existing = get_container(tx, &item.id)?;
-        let is_paused_org = opts.paused_org_ids.contains(&item.organization_id);
+        let existing = get_container(tx, &listed.id)?;
         let has_unsynced_create = existing.is_some()
-            && get_local_intent(tx, LocalIntentLane::ContainerCreate, &item.id)?
+            && get_local_intent(tx, LocalIntentLane::ContainerCreate, &listed.id)?
                 .is_some_and(|i| !matches!(i.sync_status, LocalIntentSyncStatus::Synced));
+        let accepted = accept_listed_container(tx, listed, existing.as_ref(), has_unsynced_create)?;
+        let (item, is_role_unproven) = (&accepted.item, accepted.is_role_unproven);
+        let is_paused_org = opts.paused_org_ids.contains(&item.organization_id);
         let has_pending_structural = has_unsynced_create
             || (existing.is_some() && has_unsynced_container_structural_intent(tx, &item.id)?);
         let move_source_changed = has_pending_structural
@@ -183,11 +185,11 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             }
         });
         let was_held_and_synced = existing.as_ref().is_some_and(|e| {
-            e.server_created_at.is_some()
+            !is_role_unproven
+                && e.server_created_at.is_some()
                 && e.metadata_document_id.is_some()
                 && e.organization_id == item.organization_id
                 && effective_parent_matches
-                && e.system_slot == item.system_slot
         });
         let access_changed = !is_paused_org
             && existing.as_ref().is_some_and(|e| {
@@ -238,7 +240,7 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             buf.child_crawls.push(item.id.clone());
         }
         if !item.metadata_document_id.is_empty()
-            && owe_listed_metadata_read(tx, item, opts.now_iso)?
+            && (owe_listed_metadata_read(tx, item, opts.now_iso)? || is_role_unproven)
         {
             buf.metadata_syncs
                 .push((item.id.clone(), item.metadata_document_id.clone()));
