@@ -6,7 +6,11 @@ import type {
 import type { EngineClient, EngineWorkflowPolicy } from "../engine";
 import { dispatchAndAwaitWorkflowResult } from "./engineRemoteWorkflow";
 import {
+  EngineRemoteWorkflowError,
+  isOutdatedOrganizationError,
   WorkflowTimeoutError,
+} from "./engineRemoteWorkflowError";
+import {
   waitForHttpSlotFree,
   wasDroppedWhileStarting,
 } from "./engineRemoteWorkflowMatch";
@@ -282,4 +286,18 @@ describe("dispatchAndAwaitWorkflowResult", () => {
     await Promise.all(callers);
     expect(taken).toEqual([queryResult(5, true), queryResult(6, true)]);
   });
+});
+
+test("a change is sent again only if it was certainly not made", () => {
+  const refused = (message: string, serverMayHaveCommitted: boolean) =>
+    isOutdatedOrganizationError(
+      new EngineRemoteWorkflowError(message, {
+        operation: "createGroup",
+        serverMayHaveCommitted,
+      }),
+    );
+  const behind = "the state held for organization org-1 is stale";
+  expect(refused(behind, false)).toBe(true);
+  expect(refused(behind, true)).toBe(false);
+  expect(refused("the server refused the session", false)).toBe(false);
 });

@@ -1,5 +1,5 @@
 import type { PurgeOptions } from "../../stores/container-contents/types";
-import { WorkflowTimeoutError } from "../engineRemoteWorkflowMatch";
+import { WorkflowTimeoutError } from "../engineRemoteWorkflowError";
 import {
   type ContainerPurgeCommand,
   type LocalDeletePurgeResult,

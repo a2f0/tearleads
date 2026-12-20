@@ -176,6 +176,13 @@ fn signed_paths(containers: &[&ContainerFixture]) -> Vec<String> {
     hashes
 }
 
+/// A key is made for the document's own folders, not for those above them.
+fn folder_heads(containers: &[&ContainerFixture]) -> Vec<String> {
+    let mut hashes: Vec<String> = containers.iter().map(|c| c.manifest_hash.clone()).collect();
+    hashes.sort_by(|a, b| compare_canonical_strings(a, b));
+    hashes
+}
+
 /// The server's answer for a document whose only signed folder is this one.
 fn sign_document_in(
     rng: &mut HostRng<'_, NativeCallbackHost>,
@@ -208,7 +215,7 @@ fn sign_document_in(
         rng,
         &json!({
             "version": 1, "documentId": document_id, "organizationId": org_id,
-            "linkSetManifestHash": mho, "openingContainerManifestHashes": signed_paths(&[folder]),
+            "linkSetManifestHash": mho, "openingContainerManifestHashes": folder_heads(&[folder]),
             "authorizingManifestHashes": signed_paths(&[folder]), "contentKeyEpoch": 1, "contentKeyCommitment": comm_only,
             "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
             "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
@@ -303,7 +310,7 @@ pub(crate) fn build_trash_purge_projections(
         &mut rng,
         &json!({
             "version": 1, "documentId": doc_shared, "organizationId": org_id,
-            "linkSetManifestHash": mh2, "openingContainerManifestHashes": sorted_mhs,
+            "linkSetManifestHash": mh2, "openingContainerManifestHashes": folder_heads(&[c0, c1]),
             "authorizingManifestHashes": sorted_mhs, "contentKeyEpoch": 1, "contentKeyCommitment": comm_shared,
             "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
             "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
@@ -344,7 +351,7 @@ pub(crate) fn build_trash_purge_projections(
         &mut rng,
         &json!({
             "version": 1, "documentId": doc_shared, "organizationId": org_id,
-            "linkSetManifestHash": mh3, "openingContainerManifestHashes": signed_paths(&[keep_ctr]),
+            "linkSetManifestHash": mh3, "openingContainerManifestHashes": folder_heads(&[keep_ctr]),
             "authorizingManifestHashes": signed_paths(&[keep_ctr]), "contentKeyEpoch": 1, "contentKeyCommitment": comm_shared,
             "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
             "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,

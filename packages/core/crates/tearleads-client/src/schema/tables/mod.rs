@@ -13,6 +13,7 @@ mod document_sync;
 mod documents;
 mod identities_and_devices;
 mod keying_checkpoints;
+mod local_repairs;
 mod local_schema_migrations;
 mod local_sync;
 mod organization_read_models;
@@ -21,6 +22,8 @@ mod principal_history;
 mod principal_policies;
 
 use super::TableDefinition;
+
+pub(in crate::schema) use local_repairs::LOCAL_REPAIRS;
 
 pub(in crate::schema) const TABLE_GROUPS: &[&[TableDefinition]] = &[
     contact_projection::TABLES,
@@ -36,6 +39,7 @@ pub(in crate::schema) const TABLE_GROUPS: &[&[TableDefinition]] = &[
     documents::TABLES,
     identities_and_devices::TABLES,
     keying_checkpoints::TABLES,
+    local_repairs::TABLES,
     local_schema_migrations::TABLES,
     local_sync::TABLES,
     organization_read_models::TABLES,

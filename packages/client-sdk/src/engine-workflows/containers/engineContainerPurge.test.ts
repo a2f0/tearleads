@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { EngineClient, EngineClientCommand } from "../../engine";
 import type { PurgeProgress } from "../../stores/container-contents/types";
-import { WorkflowTimeoutError } from "../engineRemoteWorkflowMatch";
+import { WorkflowTimeoutError } from "../engineRemoteWorkflowError";
 import { fakeWorkflowEngine } from "../engineWorkflowFake.testFixtures";
 import { runEngineContainerPurge } from "./engineContainerPurge";
 

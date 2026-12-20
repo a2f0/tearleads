@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import { DocumentRelinkedNotice } from "../../components/shared/DocumentRelinkedNotice";
+import { DocumentUnsavedNotice } from "../../components/shared/DocumentUnsavedNotice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   defineFacadeKeys,
@@ -310,7 +311,7 @@ function DocumentsProviderSession({
       <DocumentEngineSliceContext.Provider value={engineSlice}>
         <DocumentWriteScopeContext.Provider value={writeScope}>
           <DocumentReadOnlyContext.Provider value={readOnly}>
-            <RelinkedDocumentNotice onReopen={onReopen} store={store} />
+            <DocumentNotices onReopen={onReopen} store={store} />
             {historyView === null ? (
               children
             ) : (
@@ -325,14 +326,21 @@ function DocumentsProviderSession({
   );
 }
 
-function RelinkedDocumentNotice(params: {
+function DocumentNotices(params: {
   onReopen: () => void;
   store: DocumentStore;
 }) {
-  const snapshot = useTearleadsExternalStoreSnapshot(params.store);
-  return snapshot.relinkedElsewhere ? (
-    <DocumentRelinkedNotice onReopen={params.onReopen} />
-  ) : null;
+  const { relinkedElsewhere, unsaved } = useTearleadsExternalStoreSnapshot(
+    params.store,
+  );
+  return (
+    <>
+      {relinkedElsewhere ? (
+        <DocumentRelinkedNotice onReopen={params.onReopen} />
+      ) : null}
+      {unsaved ? <DocumentUnsavedNotice reason={unsaved} /> : null}
+    </>
+  );
 }
 
 // Serves the children a past version of the live document above them. The
