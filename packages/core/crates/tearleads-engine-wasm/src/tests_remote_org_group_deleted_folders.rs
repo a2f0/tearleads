@@ -187,7 +187,15 @@ impl SharedFolder {
             build_share_ack(&change, state.unwrap())
         });
         answer["groupPolicy"]["containerMutations"] = acknowledged.collect();
-        let done = deliver_json(&self.groups.host, &mut self.groups.state, *id, 200, &answer);
+        let Groups { host, state, .. } = &mut self.groups;
+        let mut done = deliver_json(host, state, *id, 200, &answer);
+        if done["activeHttpRequestIds"] != json!([]) {
+            // The device signs a folder below again. The server keeps it as it was.
+            let (id, _, url, _) = first_http(&done);
+            assert!(url.ends_with(&format!("/{BELOW_ID}/recite")), "{url}");
+            let refusal = json!({ "error": "kept as it was", "code": "forbidden" });
+            done = deliver_json(host, state, id, 403, &refusal);
+        }
         let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
         assert_eq!(outcome, "committed", "{done}");
         self.follow(body);
