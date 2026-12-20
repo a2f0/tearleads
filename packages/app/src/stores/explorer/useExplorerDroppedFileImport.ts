@@ -216,7 +216,7 @@ async function importExplorerDroppedFile(input: {
   } catch (error) {
     // The store above may already hold a durable birth that waits for this
     // attach. An empty attach releases it, so the document still syncs
-    // (without its file) instead of waiting for a restart or a later edit.
+    // (without its file) at once instead of after the longest wait.
     if (attachmentFollows) await releaseDeferredBirth(store);
     throw error;
   }

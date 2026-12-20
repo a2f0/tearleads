@@ -260,6 +260,7 @@ where
                 is_first_page: true,
                 sent_processed_cursor: cursor.as_deref(),
                 rebuild_budget_bytes: None,
+                new_row_salt: None,
                 projection_metadata: Some(&proj_meta),
                 now_iso,
             },

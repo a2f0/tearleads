@@ -47,6 +47,29 @@ fn is_birth_manifest(entry: &serde_json::Value) -> bool {
     is_create_event || is_epoch_1
 }
 
+fn birth_manifest(doc_proj: &Value) -> Option<&Value> {
+    let current = doc_proj.get("documentManifest");
+    doc_proj
+        .get("documentManifestHistory")
+        .and_then(Value::as_array)
+        .and_then(|hist| hist.iter().find(|entry| is_birth_manifest(entry)))
+        .or_else(|| current.filter(|m| is_birth_manifest(m)))
+}
+
+fn birth_signer(birth: &Value) -> Option<&str> {
+    birth
+        .get("event")
+        .and_then(|e| e.get("event").or(Some(e)))
+        .and_then(|ev| ev.get("signerUserId"))
+        .and_then(Value::as_str)
+}
+
+/// The user who signed the creation of the document of a verified projection.
+#[must_use]
+pub fn document_creator(doc_proj: &Value) -> Option<&str> {
+    birth_manifest(doc_proj).and_then(birth_signer)
+}
+
 /// Classifies whether a verified document projection's birth manifest belongs
 /// to this device's pending create (either for `container_id` or for one of
 /// `prior_targets` recorded before a local move).
@@ -67,24 +90,16 @@ pub fn classify_birth_manifest_match(
     if current_org != Some(expected_org_id) {
         return BirthManifestMatch::Foreign;
     }
-    let birth = doc_proj
-        .get("documentManifestHistory")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|hist| hist.iter().find(|entry| is_birth_manifest(entry)))
-        .or_else(|| current.filter(|m| is_birth_manifest(m)));
-    let Some(birth) = birth else {
+    let Some(birth) = birth_manifest(doc_proj) else {
         return BirthManifestMatch::Foreign;
     };
     let birth_state = birth.get("state");
     let birth_org = birth_state
         .and_then(|s| s.get("organizationId"))
         .and_then(serde_json::Value::as_str);
-    let birth_signer = birth
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .and_then(|ev| ev.get("signerUserId"))
-        .and_then(serde_json::Value::as_str);
-    if birth_org != Some(expected_org_id) || birth_signer.is_some_and(|uid| uid != author_user_id) {
+    if birth_org != Some(expected_org_id)
+        || birth_signer(birth).is_some_and(|uid| uid != author_user_id)
+    {
         return BirthManifestMatch::Foreign;
     }
     let Some(linked) = birth_state

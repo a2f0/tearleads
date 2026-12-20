@@ -25,6 +25,7 @@ use super::projections_wire::{
     decode_container_writer_projections_batch,
 };
 use super::remote_reset::run_sync_savepoint;
+use super::root_founders::Founders;
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::container_projection_is_current;
@@ -227,6 +228,7 @@ pub(super) fn people_of_descendants<P: StepPorts>(
     let now_iso = deps.env.now_iso;
     let organization_id = &primary_plan.head.organization_id;
     let above = std::slice::from_ref(&primary_plan.writer_projection);
+    let founders = Founders::known_to(deps.exec.author(), false);
     let (_, known, _, groups, _) = deps.exec.split_trust_mut();
     let signers = held.signers(known);
     let stored = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
@@ -234,7 +236,7 @@ pub(super) fn people_of_descendants<P: StepPorts>(
         for (id, served) in served_by_id {
             let _ = place_served_descendant(served, id, organization_id, above)?;
             vouched.extend(accept_signed_container(
-                tx, served, &signers, groups, now_iso,
+                tx, &founders, served, &signers, groups, now_iso,
             )?);
         }
         held.store_in(tx, &vouched)
@@ -370,3 +372,7 @@ impl RepairDocumentAncestorsStep {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "step_repair_carried_founder_tests.rs"]
+mod step_repair_carried_founder_tests;

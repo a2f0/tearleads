@@ -244,6 +244,8 @@ impl WasmSyncRuntime {
         let batch_res =
             step_container_parent_lanes_batch(&mut storage, &mut client, &now_iso, &mut entries);
         drop(client);
+        // The page is stored, whatever becomes of the rest of its listing.
+        self.note_claimed_roles(host);
 
         let steps = match batch_res {
             Ok(steps) => steps,

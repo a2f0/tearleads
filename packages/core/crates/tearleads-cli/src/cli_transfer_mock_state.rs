@@ -43,6 +43,8 @@ pub(crate) struct TransferState {
     pub(crate) created_doc_count: usize,
     pub(crate) logout_calls: usize,
     pub(crate) omit_device_chain: bool,
+    /// Folders that the listing gives another name document than their signed head.
+    pub(crate) misnamed: BTreeMap<String, String>,
 }
 
 impl TransferState {
@@ -100,7 +102,8 @@ impl TransferState {
                     .map(|c| {
                         json!({
                             "id": c.id, "organizationId": c.org_id, "parentId": c.parent_id,
-                            "systemSlot": c.system_slot, "metadataDocumentId": c.meta_doc_id,
+                            "systemSlot": c.system_slot,
+                            "metadataDocumentId": self.misnamed.get(&c.id).unwrap_or(&c.meta_doc_id),
                             "effectiveAccessLevel": "admin", "restorationId": Value::Null,
                             "createdAt": NOW, "updatedAt": NOW,
                         })
