@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort};
 use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 use zeroize::Zeroizing;
@@ -94,6 +94,60 @@ pub(super) fn resolve_verified_wrap_targets(
         compare_canonical_strings(&a.id, &b.id)
     });
     Ok(out)
+}
+
+/// The document's linked folders, each at its verified head, as key targets.
+pub(super) fn verified_targets(doc_projection: &Value) -> Result<Vec<Value>, SyncError> {
+    let heads = collect_verified_container_heads(doc_projection)?;
+    let linked = doc_projection
+        .pointer("/documentManifest/state/linkedContainerIds")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::protocol("documentManifest missing linkedContainerIds"))?;
+    let mut targets = Vec::with_capacity(linked.len());
+    for folder in linked {
+        let folder = folder
+            .as_str()
+            .ok_or_else(|| SyncError::protocol("linkedContainerIds entry must be a string"))?;
+        let (manifest_hash, key_epoch_id, key_epoch, _) = heads.get(folder).ok_or_else(|| {
+            SyncError::Protocol(format!(
+                "missing verified container head for linked {folder}"
+            ))
+        })?;
+        targets.push(json!({
+            "containerId": folder,
+            "containerManifestHash": manifest_hash,
+            "containerKeyEpochId": key_epoch_id,
+            "containerKeyEpoch": key_epoch,
+        }));
+    }
+    Ok(targets)
+}
+
+/// Whether the targets of `bundle` are the document's linked folders, each at
+/// its verified head.
+pub(super) fn is_wrapped_to_verified_heads(
+    bundle: &Value,
+    doc_projection: &Value,
+) -> Result<bool, SyncError> {
+    let folders = verified_targets(doc_projection)?;
+    let targets = bundle
+        .get("targets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing targets"))?;
+    let same = |folder: &Value, target: &Value| {
+        [
+            "containerId",
+            "containerManifestHash",
+            "containerKeyEpochId",
+            "containerKeyEpoch",
+        ]
+        .iter()
+        .all(|field| target.get(field) == folder.get(field))
+    };
+    Ok(targets.len() == folders.len()
+        && folders
+            .iter()
+            .all(|folder| targets.iter().any(|target| same(folder, target))))
 }
 
 fn collect_verified_container_heads(doc_projection: &Value) -> Result<VerifiedHeadMap, SyncError> {

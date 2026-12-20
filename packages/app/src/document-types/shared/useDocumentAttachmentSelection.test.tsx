@@ -4,10 +4,14 @@ import {
   expandAttachmentSlots,
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import { toolDocumentProjectorDefinition } from "@tearleads/app-domain/document-types/tool/toolDocumentDefinition";
+import { type BlobInfo, createMemoryBlobStore } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { LogProvider } from "../../providers/logging/LogProvider";
-import { useDocumentAttachmentSelection } from "./useDocumentAttachmentSelection";
+import {
+  useDocumentAttachmentSelection,
+  useDocumentBlobAttachmentSelection,
+} from "./useDocumentAttachmentSelection";
 
 afterEach(cleanup);
 
@@ -26,6 +30,7 @@ test("multi-file selection appends independent images and replacing one keeps it
     () =>
       useDocumentAttachmentSelection({
         errorMessage: "photo failed",
+        onFailed: () => undefined,
         slots: toolDocumentProjectorDefinition.slots,
         replaceAttachment: async (slotId, upload) => {
           writes.push({ slotId, upload });
@@ -53,6 +58,7 @@ test("single-image receipts still replace and consume just one selected file", a
     () =>
       useDocumentAttachmentSelection({
         errorMessage: "receipt failed",
+        onFailed: () => undefined,
         slots: toolDocumentProjectorDefinition.slots,
         replaceAttachment: async (slotId) => {
           slots.push(slotId);
@@ -88,6 +94,7 @@ test("an existing photo replaces in place while the collection slot appends", as
     () =>
       useDocumentAttachmentSelection({
         errorMessage: "photo failed",
+        onFailed: () => undefined,
         slots,
         replaceAttachment: async (slotId) => {
           writes.push(slotId);
@@ -102,4 +109,24 @@ test("an existing photo replaces in place while the collection slot appends", as
   expect(new Set(writes).size).toBe(3);
   for (const slotId of writes.slice(1))
     expect(slotId).toMatch(/^equipment-photos:[0-9a-f-]{36}$/);
+});
+
+test("a picked blob that cannot be read is reported and leaves no unhandled error", async () => {
+  let failures = 0;
+  const blobStore = createMemoryBlobStore();
+  const { result } = renderHook(
+    () =>
+      useDocumentBlobAttachmentSelection({
+        blobStore,
+        errorMessage: "photo failed",
+        onFailed: () => {
+          failures += 1;
+        },
+        replaceAttachment: () => undefined,
+      }),
+    { wrapper },
+  );
+  const gone = { name: "gone.jpg", storageKey: "gone" } as BlobInfo;
+  await act(() => result.current("equipment-photos", gone));
+  expect(failures).toBe(1);
 });

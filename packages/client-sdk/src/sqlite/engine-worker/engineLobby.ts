@@ -58,10 +58,12 @@ export class EngineLobby {
       this.options.onLeaderPing();
       return;
     }
+    const engineId = prop(data, "engineId");
     const isOther =
       type === "leader-ready" ||
       (type === "engine-leader" &&
-        prop(data, "engineId") !== this.options.engineId);
+        typeof engineId === "string" &&
+        engineId !== this.options.engineId);
     const epoch = prop(data, "epoch");
     const scopeKey = prop(data, "scopeKey");
     if (isOther && typeof epoch === "number" && typeof scopeKey === "string") {

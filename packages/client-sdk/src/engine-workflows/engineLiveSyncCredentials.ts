@@ -13,7 +13,7 @@ import {
 } from "../data/documents/documentConstants";
 import type { EngineClient, EngineClientCommand } from "../engine";
 import type { WorkflowRuntimeInput as RuntimeSnapshot } from "../workflows/shared/shellRuntimeTypes";
-import type { EngineLiveSyncTarget } from "./engineLiveSyncMachine";
+import type { EngineLiveSyncTarget } from "./engineLiveSyncTypes";
 
 /** ML-KEM-1024 secret key layout: dk_pke (1536 bytes) || ek_pke (1568 bytes) || H(ek) || z */
 const ML_KEM1024_PK_OFFSET = 1536;

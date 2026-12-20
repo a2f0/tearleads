@@ -118,12 +118,12 @@ const RECOVERY_GUIDANCE: Readonly<
 > = {
   report: {
     description:
-      "This device refused the data and kept the copy it had verified. The server's storage may be damaged or tampered with, so report it to whoever runs your server. Once the data is repaired there, this device continues on its own.",
+      "This device refused the data and kept the copy it had verified. The server's storage may be damaged or tampered with, so report it to whoever runs your server. Once the data is repaired there, this device continues on its own. If it reports that the server state went backwards instead, it had accepted the false data earlier: follow the steps shown for that.",
     title: "Data failed verification",
   },
   restore: {
     description:
-      "An honest server serves this only after it was restored from a backup, so ask whoever runs your server whether that happened. This device will not write over what it verified, so edits to the affected items stay here. If they confirm a restore, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key. That clears this device's checkpoints, unsent edits, and incident history. If they did not restore, report it as possible tampering and keep this device as it is: its checkpoints are what detected it.",
+      "An honest server serves this only after it was restored from a backup, or if this device accepted false data earlier that has since been repaired, so ask whoever runs your server whether either happened. This device will not write over what it verified, so edits to the affected items stay here. If they confirm one, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key. That clears this device's checkpoints, unsent edits, and incident history. If they confirm neither, report it as possible tampering and keep this device as it is: its checkpoints are what detected it.",
     title: "Server state went backwards",
   },
   update: {

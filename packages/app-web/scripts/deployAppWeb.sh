@@ -76,8 +76,9 @@ build_app_web() {
 
 # Stage one build for Wrangler. Builds recreate dist/, so each variant is
 # copied aside before the next build. Source maps stay out of the upload, and
-# the header file sets the cache policy: the entry document and the runtime
-# workers revalidate on every load, while hashed chunks are immutable. Staging
+# the header file sets the cache policy: the entry document and the service
+# worker revalidate on every load, while the hashed chunks, page core and engine
+# are immutable. Staging
 # also sends noindex with every response. The build's tier tags must match the
 # tier being published: a robots tag and no canonical URL on staging, and the
 # reverse on production.
@@ -162,7 +163,7 @@ keep_live_wasm() {
       continue
     fi
     mkdir -p "$(dirname "$kept")"
-    if ! curl -fsS --max-time 120 -o "$kept" "https://$hostname$name" ||
+    if ! curl -fsS --max-time 120 -o "$kept" "https://$hostname$name" || [[ ! -s "$kept" ]] ||
       { [[ "$name" == *.wasm ]] && [[ "$(head -c 4 "$kept" | od -An -tx1 | tr -d ' \n')" != 0061736d ]]; }; then
       rm -f "$kept"
       echo "WARNING: Could not download $name from $hostname; not keeping it." >&2

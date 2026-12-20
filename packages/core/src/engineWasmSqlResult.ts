@@ -40,7 +40,7 @@ export function writeNumberCell(writer: FrameWriter, raw: number): void {
   }
   // `oo1.DB.exec()` surfaces both SQLite INTEGER and whole-number REAL cells
   // as JS `number`; normalizing safe integers to the integer tag matches
-  // Tearleads' 76-table schema (which has zero REAL/FLOAT/NUMERIC columns)
+  // Tearleads' 77-table schema (which has zero REAL/FLOAT/NUMERIC columns)
   // and `.tbu` JSON semantics. Ad-hoc floating-point expressions (e.g.
   // AVG/julianday) returning whole numbers also normalize to integers and
   // are unsupported here.

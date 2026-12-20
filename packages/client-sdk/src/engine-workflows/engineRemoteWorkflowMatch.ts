@@ -22,38 +22,6 @@ export interface EngineRemoteWorkflowOptions {
   readonly timeoutMs?: number | undefined;
 }
 
-export class EngineRemoteWorkflowError extends Error {
-  readonly errorCode: string | null;
-  readonly operation: string;
-  readonly serverMayHaveCommitted: boolean;
-  readonly status: number | null;
-
-  constructor(
-    message: string,
-    details: {
-      readonly errorCode?: string | null | undefined;
-      readonly operation: string;
-      readonly serverMayHaveCommitted?: boolean | undefined;
-      readonly status?: number | null | undefined;
-    },
-  ) {
-    super(message);
-    this.name = "EngineRemoteWorkflowError";
-    this.errorCode = details.errorCode ?? null;
-    this.operation = details.operation;
-    this.serverMayHaveCommitted = details.serverMayHaveCommitted ?? false;
-    this.status = details.status ?? null;
-  }
-}
-
-export function isEngineSyncHttpBusyError(error: unknown): boolean {
-  const message = unknownErrorMessage(error);
-  return (
-    message.includes("sync_http_busy") ||
-    message.includes("another sync HTTP operation is already in flight")
-  );
-}
-
 /**
  * Whether the engine ended a workflow without its answer because the server
  * refused the session, and nothing it sent can have changed the server. The
@@ -309,19 +277,6 @@ export function wasDroppedWhileStarting(
   return (
     seen >= 0 &&
     statuses.slice(seen + 1).some((s) => wasDroppedByLogout(s, workflowId))
-  );
-}
-
-export function workflowDroppedError(
-  operation: string,
-): EngineRemoteWorkflowError {
-  return new EngineRemoteWorkflowError(
-    "sync logged out while request was in flight",
-    {
-      errorCode: "logout_cancelled_outcome_unknown",
-      operation,
-      serverMayHaveCommitted: true,
-    },
   );
 }
 

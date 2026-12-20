@@ -40,6 +40,7 @@ import {
   CoLocatedRustWorkerClient,
   type CoLocatedRustWorkerPushHandlers,
 } from "./coLocatedRustWorkerClient";
+import { coordinatorFailed, noEngineError } from "./engineLostError";
 import {
   type EngineWorkerLeaderEffect,
   type EngineWorkerLeaderEvent,
@@ -220,11 +221,7 @@ class CoLocatedRustEngineCoordinatorImpl
       );
     }
     if (this.state.status === "failed") {
-      return Promise.reject(
-        new Error(
-          `Co-located Rust engine coordinator failed: ${this.state.reason}`,
-        ),
-      );
+      return Promise.reject(coordinatorFailed(this.state));
     }
     if (this.state.status === "idle") this.start();
     if (this.state.status === "leader" && this.workerClient.isReady()) {
@@ -402,7 +399,7 @@ class CoLocatedRustEngineCoordinatorImpl
       failForwarded: (reason) => this.crossTab.failAll(reason),
       failPending: (reason) => {
         this.crossTab.failAll(reason);
-        this.queue.failAll(reason);
+        this.queue.failAll(noEngineError(this.state, reason));
         this.roleWaiters.failAll(reason);
       },
       pingLeader: () =>
@@ -467,10 +464,12 @@ class CoLocatedRustEngineCoordinatorImpl
   ): void {
     this.lastKnownLeader = recordAndEmitLeaderChange(
       this.lastKnownLeader,
-      role,
-      epoch,
-      leaderId,
+      { epoch, leaderId, role },
       this.options.onLeaderChange,
+      () => {
+        this.queue.failSessionCommands();
+        this.pushHub.emitEngineRestart();
+      },
     );
   }
 

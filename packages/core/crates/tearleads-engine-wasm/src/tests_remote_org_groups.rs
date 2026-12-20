@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
     save_current_principal_policy_bundle,
@@ -35,9 +36,11 @@ use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
 mod checkpoints;
 #[path = "tests_remote_org_group_names.rs"]
 mod names;
+#[path = "tests_remote_org_group_names_readers.rs"]
+mod names_readers;
 #[path = "tests_remote_org_group_recipients.rs"]
 mod recipients;
-use names::create;
+use names::{FOLDER_ID, create};
 
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
@@ -85,9 +88,11 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
         .unwrap()
     };
     let names = PrincipalGrantEntry {
-        container_id: CONTAINER_ID.to_owned(),
+        container_id: FOLDER_ID.to_owned(),
         access_level: "admin".to_owned(),
     };
+    // Registration lists it for Members too. Left out here, so that enrolling
+    // somebody changes no container.
     let adm = make_grp(&mut rng, ADMIN_GRP, &[names]);
     let mem = make_grp(&mut rng, MEMBER_GRP, &[]);
     let group_heads = [&adm, &mem].map(|group| group.head.clone());
@@ -120,6 +125,7 @@ pub(crate) fn cache_policy(host: &NativeCallbackHost, policy: &Value) {
     let mut storage = HostStoragePort::new(host);
     let (kind, id) = (head.principal_type.as_str(), head.principal_id.as_str());
     let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+    let _ = pin_principal_policy_owner(&mut storage, kind, id, ORG_ID).unwrap();
     let mut previous = json!([]);
     if let Some(held) = get_current_principal_policy_bundle(&mut storage, kind, id).unwrap() {
         previous = parse(&held.previous_states_json);
@@ -224,9 +230,10 @@ struct Groups {
     state: WasmEngineState,
     fx: GroupFixture,
     directory_hash: String,
-    /// The metadata container, whose key seals group names. Only Alice holds a
-    /// grant to it.
+    /// A container that only Alice holds a grant to.
     container: ContainerFixture,
+    /// The metadata container, whose key seals group names.
+    folder: ContainerFixture,
 }
 
 impl Groups {
@@ -239,15 +246,16 @@ impl Groups {
         let directory_hash = compute_authored_policy_head(&fx.directory)
             .unwrap()
             .state_hash;
-        let slot = metadata_slot(ORG_ID);
         let actor = live_actor(&fx.alice, ORG_ID);
-        let container = container(&host, CONTAINER_ID, None, Some(&slot), &actor);
+        let container = container(&host, CONTAINER_ID, None, None, &actor);
+        let folder = names::metadata_folder(&host, &actor, &[]);
         Self {
             host,
             state,
             fx,
             directory_hash,
             container,
+            folder,
         }
     }
 
@@ -297,7 +305,7 @@ impl Groups {
     }
 
     fn create(&mut self) -> Committed {
-        let change = create(&[&self.container]);
+        let change = create(&[&self.folder]);
         self.commit("createGroup", &change)
     }
 
@@ -484,7 +492,7 @@ fn a_grant_needs_the_server_to_acknowledge_its_container() {
 fn a_group_change_needs_the_directory_it_was_asked_for() {
     let mut groups = Groups::new();
     groups.directory_hash = "a".repeat(64);
-    let refused = groups.ask("createGroup", &create(&[&groups.container]));
+    let refused = groups.ask("createGroup", &create(&[&groups.folder]));
     assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
     assert_eq!(refused["effects"], json!([]), "{refused}");
 }

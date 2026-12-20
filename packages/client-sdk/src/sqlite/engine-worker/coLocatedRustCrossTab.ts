@@ -9,6 +9,7 @@ import {
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
 import { EngineLobby } from "./engineLobby";
+import { EngineLostError, isEngineLostError } from "./engineLostError";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
 
 export function defaultRustChannelName(
@@ -176,31 +177,31 @@ export class CoLocatedRustCrossTabChannel {
   forward(
     command: CoLocatedRustEngineCommand,
   ): Promise<CoLocatedRustEngineResultPayload> {
-    this.ensureOpen();
-    const requestId = `${this.tabId}:${this.nextForwardId}`;
-    this.nextForwardId += 1;
-    return new Promise<CoLocatedRustEngineResultPayload>((resolve, reject) => {
-      const timeoutId = setTimeout(() => {
-        this.forwarded.delete(requestId);
-        reject(
-          new Error(
-            `Forwarded Rust engine command "${command.method}" timed out after ${this.commandTimeoutMs}ms.`,
-          ),
-        );
-      }, this.commandTimeoutMs);
-      this.forwarded.set(requestId, { reject, resolve, timeoutId });
-      this.post({
-        command,
-        requestId,
-        senderId: this.tabId,
-        type: "command",
-      });
-    });
+    return this.askLeader(`command "${command.method}"`, (requestId) => ({
+      command,
+      requestId,
+      senderId: this.tabId,
+      type: "command",
+    }));
   }
 
   forwardDeleteDatabase(
     scopeKey: string,
     epoch: number,
+  ): Promise<CoLocatedRustEngineResultPayload> {
+    return this.askLeader("deleteDatabase", (requestId) => ({
+      epoch,
+      requestId,
+      scopeKey,
+      senderId: this.tabId,
+      type: "delete-database",
+    }));
+  }
+
+  /** Posts a request to the leading tab and waits for its answer. */
+  private askLeader(
+    what: string,
+    message: (requestId: string) => CoLocatedRustCrossTabMessage,
   ): Promise<CoLocatedRustEngineResultPayload> {
     this.ensureOpen();
     const requestId = `${this.tabId}:${this.nextForwardId}`;
@@ -209,19 +210,13 @@ export class CoLocatedRustCrossTabChannel {
       const timeoutId = setTimeout(() => {
         this.forwarded.delete(requestId);
         reject(
-          new Error(
-            `Forwarded Rust engine deleteDatabase timed out after ${this.commandTimeoutMs}ms.`,
+          new EngineLostError(
+            `Forwarded Rust engine ${what} timed out after ${this.commandTimeoutMs}ms.`,
           ),
         );
       }, this.commandTimeoutMs);
       this.forwarded.set(requestId, { reject, resolve, timeoutId });
-      this.post({
-        epoch,
-        requestId,
-        scopeKey,
-        senderId: this.tabId,
-        type: "delete-database",
-      });
+      this.post(message(requestId));
     });
   }
 
@@ -233,7 +228,11 @@ export class CoLocatedRustCrossTabChannel {
           readonly ok: true;
           readonly payload: CoLocatedRustEngineResultPayload;
         }
-      | { readonly ok: false; readonly error: string },
+      | {
+          readonly ok: false;
+          readonly error: string;
+          readonly isEngineLost?: boolean;
+        },
   ): void {
     if (result.ok) {
       this.post({
@@ -246,6 +245,7 @@ export class CoLocatedRustCrossTabChannel {
     } else {
       this.post({
         error: result.error,
+        ...(result.isEngineLost ? { isEngineLost: true } : {}),
         ok: false,
         requestId,
         targetId,
@@ -264,6 +264,7 @@ export class CoLocatedRustCrossTabChannel {
       (error: unknown) =>
         this.postReply(requestId, targetId, {
           error: describeRustCoordinatorError(error),
+          isEngineLost: isEngineLostError(error),
           ok: false,
         }),
     );
@@ -272,7 +273,7 @@ export class CoLocatedRustCrossTabChannel {
   failAll(reason: string): void {
     for (const pending of this.forwarded.values()) {
       clearTimeout(pending.timeoutId);
-      pending.reject(new Error(reason));
+      pending.reject(new EngineLostError(reason));
     }
     this.forwarded.clear();
   }
@@ -348,7 +349,11 @@ export class CoLocatedRustCrossTabChannel {
         if (message.ok) {
           pending.resolve(message.payload);
         } else {
-          pending.reject(new Error(message.error));
+          pending.reject(
+            message.isEngineLost === true
+              ? new EngineLostError(message.error)
+              : new Error(message.error),
+          );
         }
       }
     }

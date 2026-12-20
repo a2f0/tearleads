@@ -5,9 +5,6 @@
 #[cfg(test)]
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
-};
 use tearleads_client::repos::identity_pins::{
     TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
@@ -15,8 +12,7 @@ use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SECRET_KEY_BYTES};
-use tearleads_engine::auth::device_enrollment::{decode_enrollment_keys, decode_key_epoch_secrets};
-use tearleads_engine::auth::device_keys::GeneratedDeviceKeys;
+use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::coordinator::{SyncEngineConfig, SyncEngineLifecycle};
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
@@ -39,6 +35,7 @@ use crate::commands_remote_containers_parse::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
+use crate::sync_stored_device::{EnrolledDevice, StoredDevice, read_stored_device};
 
 pub(crate) enum SyncAuthorInputCore {
     Explicit(ContainerMutationAuthor),
@@ -69,8 +66,6 @@ pub(crate) struct SyncInstallCredentialsCoreInput {
     pub(crate) known_keks: StringMap<Zeroizing<[u8; 32]>>,
     pub(crate) runtime_peer_seed: String,
 }
-
-type EnrolledDevice = (UserDeviceEnrollment, GeneratedDeviceKeys);
 
 struct SelfEnrolledChainSeed {
     device_id: String,
@@ -293,15 +288,20 @@ pub(crate) fn install_credentials_core<H: EngineHostCallbacks>(
     }
     let cfg = runtime.engine.config().clone();
     let mut storage = HostStoragePort::new(host);
-    let enrolled = match get_user_device_enrollment(&mut storage, &cfg.api_origin, &cfg.user_id) {
-        Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Enrolled => {
-            decode_enrollment_keys(&row).ok().map(|keys| (row, keys))
+    let enrolled = match read_stored_device(&mut storage, &cfg)? {
+        StoredDevice::Enrolled(device) => Some(*device),
+        // Until a device is enrolled here, the page signs with its own key.
+        StoredDevice::Absent | StoredDevice::Pending => None,
+        StoredDevice::Removed => {
+            runtime.executor = None;
+            return Err((
+                "device_removed",
+                "this device was removed from the account".to_owned(),
+            ));
         }
-        _ => None,
     };
     let root_pin = get_trusted_user_identity_pin(&mut storage, &cfg.api_origin, &cfg.user_id)
-        .ok()
-        .flatten();
+        .map_err(crate::cmd_errors::repo_err)?;
 
     let (author, use_enrolled_author) = resolve_author_core(input.author, enrolled.as_ref())?;
     validate_sync_author(&author, &cfg, use_enrolled_author, enrolled.as_ref())?;
@@ -407,20 +407,16 @@ pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
 ) {
     let cfg = runtime.engine.config().clone();
     let mut storage = HostStoragePort::new(host);
-    let stored = get_user_device_enrollment(&mut storage, &cfg.api_origin, &cfg.user_id);
-    if matches!(&stored, Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Removed) {
-        runtime.executor = None;
-    }
-    let Some(executor) = runtime.executor.as_mut() else {
-        return;
-    };
-    let enrolled = match stored {
-        Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Enrolled => {
-            decode_enrollment_keys(&row).ok().map(|keys| (row, keys))
+    let (row, keys) = match read_stored_device(&mut storage, &cfg) {
+        Ok(StoredDevice::Enrolled(device)) => *device,
+        Ok(StoredDevice::Removed) => {
+            runtime.executor = None;
+            return;
         }
-        _ => None,
+        // There are no newer keys to take over.
+        Ok(StoredDevice::Absent | StoredDevice::Pending) | Err(_) => return,
     };
-    let Some((row, keys)) = enrolled else {
+    let Some(executor) = runtime.executor.as_mut() else {
         return;
     };
     let root_pin = get_trusted_user_identity_pin(&mut storage, &cfg.api_origin, &cfg.user_id)
