@@ -1,5 +1,6 @@
 import type { DocumentAttachmentStatus } from "../../client";
 import type { DocumentAttachment } from "../../data/documents/documentAttachment";
+import type { DomainScope } from "../../data/shared/domainScope";
 import type { EngineClient } from "../../engine";
 import type { DocumentSnapshot } from "../../stores/documents/types";
 import { isEngineSyncReady } from "../engineSyncStatus";
@@ -13,6 +14,8 @@ export interface HeldFilesContext {
   readonly client: EngineClient;
   readonly ensureInitialized: () => Promise<boolean>;
   readonly getDocumentId: () => string | null;
+  /** A new one after every sign-out and every later sign-in. */
+  readonly getDomainScope: () => DomainScope;
   /** The file that the engine records for a slot, also when it is lost. */
   readonly getRecordedStorageKey: (slotId: string) => string | undefined;
   readonly getSnapshot: () => DocumentSnapshot;
@@ -21,8 +24,8 @@ export interface HeldFilesContext {
   >;
   /** A new object after every edit, attached file, and answer of the engine. */
   readonly getStorageKeysBySlot: () => Readonly<Record<string, string>>;
-  readonly getUserId: () => string | null;
   readonly isOnline: () => boolean;
+  readonly isSignedIn: () => boolean;
   readonly localId: string;
   readonly setAttachmentMeta: (
     storageKeys: Readonly<Record<string, string>>,
@@ -30,13 +33,26 @@ export interface HeldFilesContext {
   ) => void;
 }
 
-/** Lost files that were asked for since the engine's client was made. */
-const lostFilesAskedFor = new WeakMap<EngineClient, Set<string>>();
+/** The lost files that were asked for under each sign-in of a client. */
+const lostFilesAskedFor = new WeakMap<
+  EngineClient,
+  WeakMap<DomainScope, Set<string>>
+>();
 
-function askedFor(client: EngineClient): Set<string> {
-  const asked = lostFilesAskedFor.get(client) ?? new Set<string>();
-  lostFilesAskedFor.set(client, asked);
-  return asked;
+/**
+ * A client can outlive a sign-out, which drops the requests that the engine has
+ * not worked on yet. So they count only for the sign-in they were made under.
+ * Every sign-in keeps its own files, because a note that is not on screen can
+ * still have the scope of an earlier one.
+ */
+function askedFor(ctx: HeldFilesContext): Set<string> {
+  const scope = ctx.getDomainScope();
+  const byScope =
+    lostFilesAskedFor.get(ctx.client) ??
+    new WeakMap<DomainScope, Set<string>>();
+  const files = byScope.get(scope) ?? new Set<string>();
+  lostFilesAskedFor.set(ctx.client, byScope.set(scope, files));
+  return files;
 }
 
 function recordedKeyOf(
@@ -124,20 +140,17 @@ async function checkFile(ctx: HeldFilesContext, slotId: string): Promise<void> {
   }
 }
 
-/**
- * The document's lost files that were not asked for yet. A client can outlive a
- * sign-out, so a request of one user does not count for the next one.
- */
+/** The lost files to ask for now: none while offline or signed out. */
 function unaskedLostFiles(ctx: HeldFilesContext): ReadonlyArray<string> {
-  const userId = ctx.getUserId();
+  if (!ctx.isOnline() || !ctx.isSignedIn()) return [];
   const statuses = ctx.getStatusBySlot();
-  const asked = askedFor(ctx.client);
+  const asked = askedFor(ctx);
   return ctx
     .getSnapshot()
     .attachments.filter(({ slotId }) => statuses[slotId] === "unavailable")
     .map(
       ({ contentSha256, slotId }) =>
-        `${userId}:${ctx.localId}:${slotId}:${contentSha256}`,
+        `${ctx.localId}:${slotId}:${contentSha256}`,
     )
     .filter((file) => !asked.has(file));
 }
@@ -147,14 +160,15 @@ function unaskedLostFiles(ctx: HeldFilesContext): ReadonlyArray<string> {
  * may not have it either. A request that fails does not count. The engine queues
  * a download by itself only for an attachment without a row.
  *
- * Only for a sync that runs for the user: before that, nothing works on it.
+ * Only for a sync that runs for the user: before that, nothing works on it. For
+ * a moment after a sign-out the engine still reports such a sync.
  */
 export async function requestLostFiles(ctx: HeldFilesContext): Promise<void> {
   const documentId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
-  if (!documentId || !ctx.isOnline()) return;
+  if (!documentId) return;
   const files = unaskedLostFiles(ctx);
   if (files.length === 0) return;
-  const asked = askedFor(ctx.client);
+  const asked = askedFor(ctx);
   for (const file of files) asked.add(file);
   if (await requestEngineAttachmentSync(ctx, documentId)) return;
   for (const file of files) asked.delete(file);
@@ -173,12 +187,14 @@ export async function runEngineCheckHeldAttachments(
     await checkFile(ctx, slotId);
   }
   if (unaskedLostFiles(ctx).length === 0) return;
+  const scope = ctx.getDomainScope();
   const isReady = await ctx.client.dispatch({ method: "syncStatus" }).then(
     (answer) =>
       answer.kind === "syncStatus" && isEngineSyncReady(answer.status),
     () => false,
   );
-  if (isReady) await requestLostFiles(ctx);
+  // An answer from before another sign-in says nothing about its sync.
+  if (isReady && ctx.getDomainScope() === scope) await requestLostFiles(ctx);
 }
 
 /** After a sync: looks again for the files that were lost, and only for them. */

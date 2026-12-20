@@ -189,6 +189,7 @@ impl World {
             accept_container_projection(
                 &mut world.db,
                 projection,
+                &world.alice.author,
                 &signers,
                 &StringMap::new(),
                 NOW,

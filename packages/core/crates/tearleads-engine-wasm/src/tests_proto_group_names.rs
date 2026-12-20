@@ -81,24 +81,91 @@ fn cache_group(h: &ProtoHarness, payload_ciphertext: &str) -> TestRes<String> {
     Ok(policy.head.state_hash)
 }
 
+/// "Family", sealed with `key` as the container key of the epoch `epoch_id`.
+fn seal_name(h: &ProtoHarness, fx: &KekFixture, epoch_id: &str, key: &[u8]) -> TestRes<String> {
+    assert_eq!(fx.kek.len(), key.len());
+    Ok(encrypt_group_metadata(
+        &PureRustBulkCrypto,
+        &mut HostRng::new(&h.host),
+        &GroupMetadataKey {
+            organization_id: ORG_ID,
+            container_id: CONTAINER_ID,
+            container_key_epoch_id: epoch_id,
+            key_material: key.try_into()?,
+        },
+        GROUP_ID,
+        "Family",
+    )?)
+}
+
+/// The page keeps "unreadable" for good, so a key that may still come must not
+/// look like a name that does not open with it.
+#[test]
+fn a_missing_key_is_told_apart_from_a_name_that_does_not_open() -> TestRes<()> {
+    let unreadable = "[group_name_unreadable]";
+    for (epoch, key, has_key, reason) in [
+        (None, [9; 32], true, unreadable),
+        (None, [9; 32], false, "KEK target unreachable"),
+        (
+            Some("a-later-epoch"),
+            [9; 32],
+            true,
+            "KEK target unreachable",
+        ),
+    ] {
+        let mut h = ProtoHarness::open_migrated()?;
+        init_sync(&mut h)?;
+        let fx = build_kek_fixture(&h.host)?;
+        let sealed = seal_name(&h, &fx, epoch.unwrap_or(&fx.epoch_id), &key)?;
+        let request = OpenGroupNameRequest {
+            organization_id: ORG_ID.to_owned(),
+            group_id: GROUP_ID.to_owned(),
+            state_hash: cache_group(&h, &sealed)?,
+            projection_json: Some(fx.projection.to_string()),
+            caller_keys: has_key.then(|| fx.by_user()),
+        };
+        let rpc = sync_rpc("OpenGroupName");
+        let message = h.expect_err_message(&rpc, &request, ErrorCode::Internal)?;
+        assert!(message.contains(reason), "{message}");
+        assert_eq!(message.contains(unreadable), reason == unreadable);
+    }
+    Ok(())
+}
+
+/// A container that came damaged says nothing about the name, so the page reads it again.
+#[test]
+fn a_name_opens_after_a_container_that_did_not() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    init_sync(&mut h)?;
+    let fx = build_kek_fixture(&h.host)?;
+    let sealed = seal_name(&h, &fx, &fx.epoch_id, &fx.kek)?;
+    let mut damaged = fx.projection.clone();
+    damaged["path"] = serde_json::json!([]);
+    let mut request = OpenGroupNameRequest {
+        organization_id: ORG_ID.to_owned(),
+        group_id: GROUP_ID.to_owned(),
+        state_hash: cache_group(&h, &sealed)?,
+        projection_json: Some(damaged.to_string()),
+        caller_keys: Some(fx.by_user()),
+    };
+    let rpc = sync_rpc("OpenGroupName");
+    let message = h.expect_err_message(&rpc, &request, ErrorCode::Internal)?;
+    assert!(message.contains("must match containerKeks"), "{message}");
+    assert!(!message.contains("[group_name_unreadable]"), "{message}");
+
+    request.projection_json = Some(fx.projection.to_string());
+    let opened: OpenGroupNameResponse = h.call(&rpc, &request)?;
+    assert_eq!(opened.name, "Family");
+    Ok(())
+}
+
 #[test]
 fn a_group_name_opens_from_the_policy_the_engine_verified() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     init_sync(&mut h)?;
     let fx = build_kek_fixture(&h.host)?;
     let rpc = sync_rpc("OpenGroupName");
-    let sealed = encrypt_group_metadata(
-        &PureRustBulkCrypto,
-        &mut HostRng::new(&h.host),
-        &GroupMetadataKey {
-            organization_id: ORG_ID,
-            container_id: CONTAINER_ID,
-            container_key_epoch_id: &fx.epoch_id,
-            key_material: &fx.kek,
-        },
-        GROUP_ID,
-        "Family",
-    )?;
+    let sealed = seal_name(&h, &fx, &fx.epoch_id, &fx.kek)?;
     let state_hash = cache_group(&h, &sealed)?;
     let request = |caller_keys| OpenGroupNameRequest {
         organization_id: ORG_ID.to_owned(),
@@ -121,10 +188,13 @@ fn a_group_name_opens_from_the_policy_the_engine_verified() -> TestRes<()> {
     for (refused, reason) in [
         (stale, "missing or stale"),
         (other_organization, "scope does not match"),
-        (no_container, "historical key is unavailable"),
+        (no_container, "KEK target unreachable"),
     ] {
         let message = h.expect_err_message(&rpc, &refused, ErrorCode::Internal)?;
         assert!(message.contains(reason), "{message}");
+        // What was sealed for another organization stays so.
+        let is_final = message.contains("[group_name_unreadable]");
+        assert_eq!(is_final, reason == "scope does not match", "{message}");
     }
 
     // With no keys of its own, a request falls back to the installed ones.

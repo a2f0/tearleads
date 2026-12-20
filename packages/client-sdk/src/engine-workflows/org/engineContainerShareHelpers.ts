@@ -27,6 +27,7 @@ import {
   callerDeviceSignerOf,
   resolveEngineOrgSigner,
 } from "./engineOrgSigner";
+import type { EngineGroupRole } from "./enginePolicyHistoryHelpers";
 import {
   canonicalGroupNameKey,
   type EngineCollectedPolicySigner,
@@ -319,95 +320,16 @@ export function buildUserShareTargetsAndSigners(
   return { signerPublicKeys, userTargets };
 }
 
-function resolveKnownGroupPlainName(
-  targetGroup: EngineOrgReadModelResult["groups"][number] | undefined,
-  memberGroupId: string | null,
-  isMemberGroupFallback: boolean,
-): string | null {
-  if (isMemberGroupFallback) return "Members";
-  if (targetGroup && targetGroup.name.length > 0) return targetGroup.name;
-  if (targetGroup?.isBuiltin && memberGroupId) {
-    return targetGroup.groupId === memberGroupId ? "Members" : "Admins";
-  }
-  return null;
-}
-
-export function resolveGroupShareTargetInfo(
+/** The state of a group that the read model lists, or `null`. */
+export function listedGroupStateHash(
   readModel: EngineOrgReadModelResult,
   groupId: string,
-  expectedGroupName: string,
-): {
-  readonly adminsGroup: EngineOrgReadModelResult["groups"][number] | undefined;
-  readonly knownPlainName: string | null;
-  readonly pinnedStateHash: string;
-} | null {
-  const memberGroupId = readModel.state?.memberGroupId ?? null;
-  const targetGroup = readModel.groups.find((g) => g.groupId === groupId);
-  const isMemberGroupFallback =
-    !targetGroup && memberGroupId !== null && groupId === memberGroupId;
-  if (!targetGroup && !isMemberGroupFallback) return null;
-  const pinnedStateHash = targetGroup
-    ? targetGroup.stateHash
-    : (readModel.state?.memberGroupStateHash ?? null);
-  if (!pinnedStateHash) return null;
-  const knownPlainName = resolveKnownGroupPlainName(
-    targetGroup,
-    memberGroupId,
-    isMemberGroupFallback,
-  );
-  if (knownPlainName !== null && knownPlainName !== expectedGroupName) {
-    return null;
-  }
-  const adminsGroup = readModel.groups.find(
-    (g) => g.isBuiltin && g.groupId !== memberGroupId,
-  );
-  return { adminsGroup, knownPlainName, pinnedStateHash };
-}
-
-export async function loadGroupSharePolicyHistory(input: {
-  readonly adminsGroup: EngineOrgReadModelResult["groups"][number] | undefined;
-  readonly client: EngineClient;
-  readonly groupId: string;
-  readonly organizationId: string;
-  readonly pinnedStateHash: string;
-  readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-}): Promise<{
-  readonly adminsHistory: Readonly<Record<string, unknown>> | undefined;
-  readonly history: Readonly<Record<string, unknown>>;
-}> {
-  const loadTargetHistory = (
-    externalAuthority?: Readonly<Record<string, unknown>>,
-  ) =>
-    runEngineRemoteOrgWorkflow(input.client, {
-      ...(externalAuthority ? { externalAuthority } : {}),
-      operation: "loadPolicyHistory",
-      organizationId: input.organizationId,
-      pinnedStateHash: input.pinnedStateHash,
-      principalId: input.groupId,
-      principalType: "group",
-      signers: input.signers,
-    });
-
-  if (input.adminsGroup && input.adminsGroup.groupId !== input.groupId) {
-    const adminsHistory = await runEngineRemoteOrgWorkflow(input.client, {
-      operation: "loadPolicyHistory",
-      organizationId: input.organizationId,
-      ...(input.adminsGroup.stateHash
-        ? { pinnedStateHash: input.adminsGroup.stateHash }
-        : {}),
-      principalId: input.adminsGroup.groupId,
-      principalType: "group",
-      signers: input.signers,
-    });
-    const adminsAuthority = readRecordField(adminsHistory, "externalAuthority");
-    return {
-      adminsHistory,
-      history: await loadTargetHistory(
-        isPlainRecord(adminsAuthority) ? adminsAuthority : undefined,
-      ),
-    };
-  }
-  return { adminsHistory: undefined, history: await loadTargetHistory() };
+): string | null {
+  const group = readModel.groups.find((g) => g.groupId === groupId);
+  if (group) return group.stateHash || null;
+  return groupId === readModel.state?.memberGroupId
+    ? (readModel.state.memberGroupStateHash ?? null)
+    : null;
 }
 
 export function parsePolicyHistoryCurrentBundle(
@@ -422,14 +344,22 @@ export function parsePolicyHistoryCurrentBundle(
     : null;
 }
 
-export async function verifyCustomGroupShareName(input: {
+/**
+ * Whether the group is the one that the user chose by its name. The server lists
+ * the groups, so only the organization's policy says which are Admins and
+ * Members, and only the signed name counts for any other.
+ */
+export async function isGroupNamed(input: {
   readonly callerKeys: ShareAuthorContext["credentials"]["callerKeys"];
   readonly client: EngineClient;
   readonly expectedGroupName: string;
   readonly organizationId: string;
+  readonly role: EngineGroupRole | null;
   readonly parsedBundle: PrincipalPolicyBundleResponse | null;
 }): Promise<boolean> {
-  if (!input.parsedBundle) return false;
+  if (input.role === "admins") return input.expectedGroupName === "Admins";
+  if (input.role === "members") return input.expectedGroupName === "Members";
+  if (!input.role || !input.parsedBundle) return false;
   const signedName = await openEngineGroupName({
     bundle: input.parsedBundle,
     callerKeys: input.callerKeys,

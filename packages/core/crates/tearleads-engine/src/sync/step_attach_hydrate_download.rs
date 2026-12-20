@@ -335,11 +335,7 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
         return Ok(None);
     }
     let storage_key = format!("blob-{}", binding.blob_id);
-    let held_key = target
-        .held
-        .by_slot_id
-        .get(&slot.slot_id)
-        .map(|(k, _)| k.as_str());
+    let held_key = target.held.file_key(&slot.slot_id);
     let blob_store = deps
         .blob_store
         .as_deref_mut()

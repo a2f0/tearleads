@@ -172,19 +172,17 @@ impl WasmSyncRuntime {
     ) -> BTreeSet<String> {
         let org_filter = self.root_listing_refresh.organization_filter();
         let mut storage = crate::host_bridge::HostStoragePort::new(host);
-        tearleads_client::repos::containers::list_all_containers(&mut storage)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|ctr| {
-                ctr.parent_id.is_none()
-                    && ctr.server_created_at.is_some()
-                    && !self
-                        .engine
-                        .is_organization_sync_blocked(&ctr.organization_id)
-                    && org_filter.is_none_or(|org| ctr.organization_id == org)
-            })
-            .map(|ctr| ctr.id)
-            .collect()
+        let containers = tearleads_client::repos::containers::list_all_containers(&mut storage)
+            .unwrap_or_default();
+        let roots = containers.into_iter().filter(|ctr| {
+            ctr.parent_id.is_none()
+                && ctr.server_created_at.is_some()
+                && !self
+                    .engine
+                    .is_organization_sync_blocked(&ctr.organization_id)
+                && org_filter.is_none_or(|org| ctr.organization_id == org)
+        });
+        tearleads_core::canonical::collect_btree_set(roots.map(|ctr| ctr.id))
     }
 
     /// Asks for the name of each folder under `parent_id`, or among `root_ids`,

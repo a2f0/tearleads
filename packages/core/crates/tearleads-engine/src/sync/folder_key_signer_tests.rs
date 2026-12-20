@@ -6,7 +6,7 @@
 use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_stale_projection_helpers::NOW;
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor};
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, seed_founder};
 
 use super::super::SyncError;
 use super::super::content_key_signer_device::{Device, opens};
@@ -46,6 +46,7 @@ fn the_signer_and_the_folder_keys_are_checked_apart() {
         let served = served_to_carol(&served, &home, sub, &case.made_in);
 
         let mut device = Device::new(carol, &[alice, bob, carol, &mallory]);
+        seed_founder(&mut device.storage, ORG, "alice");
         let pass = device.sync(&served, &[]);
         let sent = may_sign && current;
         assert_eq!(

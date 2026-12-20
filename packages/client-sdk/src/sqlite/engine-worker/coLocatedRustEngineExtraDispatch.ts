@@ -22,10 +22,6 @@ import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 type ExtraDispatchResult =
   | CoLocatedRustEngineExtraResultPayload
-  | {
-      readonly kind: "containers";
-      readonly containers: ReturnType<EngineDomainMethods["listContainers"]>;
-    }
   | { readonly kind: "syncStatus"; readonly status: EngineWasmSyncStatus };
 
 type ContainerDocExtraRequest = Extract<
@@ -85,10 +81,13 @@ export function shouldKickSyncAfterSessionOpen(
   params: Parameters<EngineDomainMethods["openDocumentSession"]>[0],
   snapshot: ReturnType<EngineDomainMethods["openDocumentSession"]>,
 ): boolean {
+  if (params.deferInitialUpdate === true) {
+    // Nothing is sent yet, but the engine has planned when the document goes
+    // out without its file, and only a step lets the host set its timer.
+    return snapshot.deferInitialUpdate;
+  }
   return (
-    params.deferInitialUpdate !== true &&
-    snapshot.queuedUpdateId !== null &&
-    snapshot.queuedUpdateId !== undefined
+    snapshot.queuedUpdateId !== null && snapshot.queuedUpdateId !== undefined
   );
 }
 
@@ -227,11 +226,7 @@ function dispatchOrgSliceExtra(
     }
     case "listLocalIntents":
       return {
-        intents: engine.listLocalIntents({
-          ...(request.lane !== undefined ? { lane: request.lane } : {}),
-          ...(request.limit !== undefined ? { limit: request.limit } : {}),
-          ...(request.status !== undefined ? { status: request.status } : {}),
-        }),
+        intents: engine.listLocalIntents(request),
         kind: "localIntents",
       };
     case "listLocalSyncNotices":

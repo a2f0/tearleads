@@ -39,11 +39,9 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Deleting attachment bytes nothing names | `queue_orphan_blob_reclaims`, `list_orphan_blob_reclaims`, `acknowledge_orphan_blob_reclaim`, `is_blob_storage_key_referenced` | Entry 12, B14 |
 | Checking a leave request | `verify_organization_leave_request` | Entry 16, B18 |
 | Refusing a folder in an organization it left | `is_container_binding_superseded` | Entry 17, described below |
-| Checking a restored folder before its fence is cleared | `verify_container_restoration_destination` | Entry 18, described below |
 | Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, described below |
 | Restoring a store subscription | `remove_native_restore_provisioning_attempt` | Entry 20 |
 | Keeping group names for the next start | `save_org_group_display_names` | Entry 13 |
-| Sending an imported file whose first edit is held back | `list_deferred_tail_document_scopes` | Entry 13, lost in part |
 | Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, lost in part, described below |
 
 ### An organization that a folder left can list it again
@@ -61,22 +59,6 @@ certain, the effect is read.
 
 **Fix:** ask the record when a listed folder is checked against its signed head.
 Team B, after B17.
-
-### A folder comes back without proof
-
-A folder the user lost access to is fenced, so that an old answer cannot bring
-it back. The server lifts the fence with a `restorationId` in the listing. The
-engine accepts any new one
-([`containers_fence.rs:86`](../../../packages/core/crates/tearleads-engine/src/sync/containers_fence.rs)).
-Before, the client read the folder's signed head first.
-`verify_container_restoration_destination`
-([`coordinator_exec.rs:150`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_exec.rs))
-does that, and nothing calls it.
-
-A dishonest server can make a lost folder show up again, under a parent of its
-choice. It gives no keys. A folder fenced as deleted stays away.
-
-**Fix:** the same check as in entry 14. Team B, after B17.
 
 ### A document that crashes the app is opened again and again
 
@@ -133,6 +115,12 @@ of the engine. All of this is read, not run.
 | The list of finished downloads. The engine records them ([`sync_download_history.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_download_history.rs)), but the panel reads the SDK's own list, and nothing calls `recordDomainCompletedDownload` ([`downloadHistory.ts:117`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts)) any more. Before, `downloadCompletion.ts` and `metadataDownloadCompletion.ts` did | Explorer's Downloads panel never shows a finished download | Read the engine's list (`listDownloadHistory`) |
 | The security incident for a group whose signed name differs from the shown one. The share is still refused, but [`engineContainerContentsOps.ts:350`](../../../packages/client-sdk/src/engine-workflows/containers/engineContainerContentsOps.ts) only logs it and returns `false` | The share fails without a reason, and System Monitor lists no incident | Let the engine record it. Then `recordSecurityIncident` can go |
 | Text in an open note that could not be saved, when another device purges the note. The engine keeps a purged note if something in the database is unsent ([`purge.rs:236`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs)), but does not ask the open note, and then closes it ([`session_manager.rs:129`](../../../packages/core/crates/tearleads-engine/src/editing/session_manager.rs)). Whether the old client lost it too was not checked | The note closes and that text is gone. Rare: every edit is saved at once, so it takes a failed save just before | Count an open note with unsaved text as unsent work |
+
+One more command that nobody sends is no loss. `rotateDeviceKeyEpoch` renews a
+user's key without removing a device. The old client (commit `337225559`) had no
+caller for it either. It sent `removeDevice`, which renews the key itself
+([`device_management_ops.rs:35`](../../../packages/core/crates/tearleads-engine/src/auth/device_management_ops.rs)),
+and the app still does. So the command can go.
 
 ## Called
 
@@ -342,7 +330,7 @@ or when the function goes.
   the model `PrincipalRecoveryReuse`:
   `fetch_and_verify_projection_policy_history`.
 - The mapping tables of these models: `DiscoveryLaneResumption`, `VoidUpdateProgress`,
-  `ContainerTombstoneRecovery`, `DocumentListingConvergence`,
+  `DocumentListingConvergence`,
   `DocumentMovePlacement`, `DocumentCreateAdoption`, `ContainerCreateAdoption`,
   `PurgeRecovery`, `AttachmentReaddReconcile`, `AttachmentRemovedSlotDetach`,
   `PendingAttachmentDetach`, `SharedCopyReclaim`, `UnacknowledgedInput`,

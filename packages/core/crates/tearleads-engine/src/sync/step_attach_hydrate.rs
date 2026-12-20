@@ -436,7 +436,7 @@ impl HydrateAttachmentsStep {
         let pending_slots = slots_to_hydrate(
             &slots,
             &bindings,
-            &held.by_slot_id,
+            &held,
             deps.exec.rejected_served_bindings_mut(),
         );
         self.phase = HydratePhase::DriveSlots(Box::new(HydrateWorkState {

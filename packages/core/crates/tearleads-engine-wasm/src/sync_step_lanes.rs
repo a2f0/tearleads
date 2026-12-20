@@ -33,8 +33,9 @@ use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
-const LIVE_SYNC_INVALIDATION_SLICES: [&str; 6] = [
+const LIVE_SYNC_INVALIDATION_SLICES: [&str; 7] = [
     "explorer",
+    "favorites",
     "document-session",
     "document-history",
     "calendar",
@@ -48,6 +49,16 @@ fn live_sync_invalidation_effect() -> HostEffect {
             .iter()
             .map(|&s| s.to_owned())
             .collect(),
+    }
+}
+
+/// Tells the page about a refusal: a refused root folder was shown until now, and
+/// System Monitor lists the incident.
+pub(crate) fn push_refusal_effect(err: &SyncError, effects: &mut Vec<HostEffect>) {
+    if matches!(err, SyncError::Keying(_)) {
+        effects.push(HostEffect::InvalidateSlices {
+            slice_keys: vec!["containers".to_owned()],
+        });
     }
 }
 
@@ -313,6 +324,7 @@ impl WasmSyncRuntime {
                 if matches!(err, SyncError::Keying(_)) {
                     self.record_live_lane_keying_incident(host, &op, now_ms, &err);
                 }
+                push_refusal_effect(&err, effects);
                 self.fail_live_lane(op.admitted_key(), op.admitted_token(), now_ms, &err);
                 LaneStartOutcome::Settled
             }

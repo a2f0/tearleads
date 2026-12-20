@@ -14,6 +14,7 @@ export type {
   EngineDeviceEnrollmentSummary,
   EngineDocumentHistoryItem,
   EngineDomainMethods,
+  EngineListLocalIntentsOptions,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
   EngineOrgContainerGrantSummary,
@@ -28,6 +29,10 @@ export type {
   EngineRecordSecurityIncidentInput,
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
+export {
+  isEngineLocalIntentLane,
+  isEngineLocalIntentStatus,
+} from "./engineLocalIntents";
 export type {
   EngineCancelContainerMoveResult,
   EngineContainerNodeResult,

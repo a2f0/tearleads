@@ -49,7 +49,10 @@ the document's verified head, which must not be older than its own checkpoints
 If any of this fails, or the user may no longer read the document, nothing is
 signed. The client sets the document's local
 folders to the signed ones, unless a move made on this device is still to be
-sent, counts the document as kept, and goes on with the rest. An unlink is checked
+sent, counts the document as kept, and goes on with the rest. A note made on this
+device whose document somebody else created is kept too: it is freed from that
+document first, as [TLP-04](../protocol-specification/tlp-04-document-sync.md)
+describes. An unlink is checked
 the same way against the exact head that it is signed for. The API refuses a purge
 or unlink signed for an older head, so a move that commits in between also keeps
 the document. Its local folders are then corrected by the next sync.
@@ -106,6 +109,15 @@ hands back what it has not reached, and the caller starts the next run with that
   What was never sent is deleted without a request, so it can be moved out until
   the last answer of its run is in.
 - What the user may no longer read or change is kept, and the rest is deleted.
+- A document that is also in a folder outside the selection is only taken out of
+  the selected one, and gets a new key that is wrapped for the folder it stays in.
+  The client keeps it if the user may not write in that folder, or if that folder
+  needs a new key first and the user cannot see to it. If the client went by an
+  older head, it reads the document once more before it decides. If the other folder
+  turns out to be gone, the document still stays this time, because the client has
+  shown it there as well. The next deletion takes it.
+- An answer that contradicts a signature, a lost connection, and a missing second
+  factor still end the deletion, and the user hears of them.
 - Each item is tried once. What a run kept is not tried again by the next one, so
   it cannot use up the requests of the items after it.
 - A document or folder that is already gone when its turn comes is skipped. A

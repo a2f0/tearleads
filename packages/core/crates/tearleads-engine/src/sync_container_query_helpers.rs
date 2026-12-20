@@ -281,24 +281,45 @@ pub(crate) fn sign_document_link_manifest(
     signer: &UserActor,
     signed_at: &str,
 ) -> (Value, String) {
+    sign_second_link(
+        rng,
+        (&doc_plan.document_id, &doc_plan.manifest_hash),
+        [
+            ("ctr-root", auth_container_mh),
+            (second_container_id, second_container_mh),
+        ],
+        signer,
+        signed_at,
+    )
+}
+
+/// `signer` puts a document, named with the hash of its state, into the second of
+/// `folders` as well. These are named in the same way.
+pub(crate) fn sign_second_link(
+    rng: &mut SplitMixRng,
+    (document_id, manifest_hash): (&str, &str),
+    folders: [(&str, &str); 2],
+    signer: &UserActor,
+    signed_at: &str,
+) -> (Value, String) {
+    let organization_id = &signer.author.organization_id;
+    let mut linked = folders.map(|(id, _)| id);
+    linked.sort_unstable();
     let body = json!({
         "blobRewraps": [],
         "eventType": "document.link",
-        "containerId": second_container_id,
-        "containerManifestHash": second_container_mh,
+        "containerId": folders[1].0,
+        "containerManifestHash": folders[1].1,
     });
     let signed_ev = sign_access_event(
         rng,
         &AccessEventSignInput {
             object_kind: "document",
-            object_id: &doc_plan.document_id,
-            organization_id: "org-1",
+            object_id: document_id,
+            organization_id,
             event_type: "document.link",
-            previous_manifest_hash: Some(&doc_plan.manifest_hash),
-            dependency_manifest_hashes: &[
-                auth_container_mh.to_owned(),
-                second_container_mh.to_owned(),
-            ],
+            previous_manifest_hash: Some(manifest_hash),
+            dependency_manifest_hashes: &folders.map(|(_, hash)| hash.to_owned()),
             body: &body,
             event_id: "33333333-3333-4333-8333-333333333333",
             signed_at,
@@ -308,12 +329,12 @@ pub(crate) fn sign_document_link_manifest(
     .unwrap();
     let derived = derive_document_link_set_manifest_from_state(&json!({
         "version": 1,
-        "documentId": doc_plan.document_id,
-        "organizationId": "org-1",
+        "documentId": document_id,
+        "organizationId": organization_id,
         "epoch": 2,
-        "previousManifestHash": doc_plan.manifest_hash,
+        "previousManifestHash": manifest_hash,
         "eventHash": signed_ev.event_hash,
-        "linkedContainerIds": ["ctr-other", "ctr-root"],
+        "linkedContainerIds": linked,
     }))
     .unwrap();
     let bundle = json!({

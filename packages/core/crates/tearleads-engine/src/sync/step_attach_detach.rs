@@ -375,6 +375,8 @@ impl DetachRemovedSlotsStep {
             if cur_state == RemovedSlotDetachState::None {
                 continue;
             }
+            // Without a binding there is nothing to detach, so a slot that came back
+            // since the document was read needs no second look: it starts anew.
             let Some(binding) = state.active_by_slot.get(&slot_id).cloned() else {
                 let (next, write, _) =
                     transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);

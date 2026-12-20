@@ -18,10 +18,12 @@ import {
   getSecurityIncidentRecoveryTone,
   listSecurityIncidentRecoveries,
   type SecurityIncidentRecovery,
+  securityIncidentsStartOver,
 } from "../../../components/security-incidents/securityIncidentGuidance";
 import { useSecurityIncidents } from "../../../stores/security-incidents/SecurityIncidentsProvider";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
+import { useIncidentItemName } from "./useIncidentItemName";
 
 const columns = [
   { header: "Incident", id: "incident" },
@@ -51,14 +53,20 @@ function RestoreRecoveryActions() {
 }
 
 function RecoveryBanner({
+  incidents,
   recovery,
 }: {
+  readonly incidents: ReadonlyArray<SecurityIncident>;
   readonly recovery: SecurityIncidentRecovery;
 }) {
   const guidance = getSecurityIncidentRecoveryGuidance(recovery);
   return (
     <MiniAppNoticeBanner
-      actions={recovery === "restore" ? <RestoreRecoveryActions /> : undefined}
+      actions={
+        securityIncidentsStartOver(recovery, incidents) ? (
+          <RestoreRecoveryActions />
+        ) : undefined
+      }
       description={guidance.description}
       title={guidance.title}
       tone={getSecurityIncidentRecoveryTone(recovery)}
@@ -68,6 +76,7 @@ function RecoveryBanner({
 
 function IncidentRow({ incident }: { readonly incident: SecurityIncident }) {
   const guidance = getSecurityIncidentGuidance(incident);
+  const itemName = useIncidentItemName(incident);
   return (
     <MiniAppTableRow>
       <MiniAppTableCell>
@@ -79,6 +88,7 @@ function IncidentRow({ incident }: { readonly incident: SecurityIncident }) {
       <MiniAppTableCell>
         <span className="system-monitor-security-incident">
           <span>{getSecurityIncidentObjectKindLabel(incident.objectKind)}</span>
+          {itemName ? <strong>{itemName}</strong> : null}
           {incident.objectId ? <code>{incident.objectId}</code> : null}
         </span>
       </MiniAppTableCell>
@@ -106,7 +116,11 @@ function SecurityIncidentList({
   return (
     <div className="system-monitor-security">
       {listSecurityIncidentRecoveries(incidents).map((recovery) => (
-        <RecoveryBanner key={recovery} recovery={recovery} />
+        <RecoveryBanner
+          incidents={incidents}
+          key={recovery}
+          recovery={recovery}
+        />
       ))}
       <MiniAppTableFrame className="system-monitor-security-table">
         <MiniAppTable aria-label="Security incidents" columns={columns}>

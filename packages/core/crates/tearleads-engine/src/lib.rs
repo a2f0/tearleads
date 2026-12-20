@@ -65,6 +65,8 @@ mod admin_personal_org_rotation_stale_tests;
 #[cfg(test)]
 mod admin_personal_org_rotation_tests;
 #[cfg(test)]
+mod admin_policy_history_page_admins_tests;
+#[cfg(test)]
 mod admin_policy_history_page_fixtures;
 #[cfg(test)]
 mod admin_policy_history_page_tests;
@@ -128,6 +130,8 @@ mod blobs_tests;
 mod crdt_interop_tests;
 #[cfg(test)]
 mod editing_backfill_projection_tests;
+#[cfg(test)]
+mod editing_held_births_tests;
 #[cfg(test)]
 mod editing_history_blame_tests;
 #[cfg(test)]

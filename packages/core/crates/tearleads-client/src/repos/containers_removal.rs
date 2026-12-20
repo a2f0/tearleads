@@ -4,18 +4,13 @@
 //! - [`quarantine_containers_discovery`] handles unsigned listing tombstones
 //!   and unsigned `404 container_not_found` responses: it fences every removed
 //!   container and every cached descendant with [`TombstoneReason::AccessRevoked`]
-//!   (`LateProofNeverRestores`) while retaining `local_intents`, `documents`
-//!   metadata rows (`LocalWorkSurvives`), and `container_restoration` receipts.
-//!   Pure descendants (not themselves explicit removal roots) also receive a
-//!   generation-bound `container_quarantine_parent` marker binding
-//!   `(<descendant_gen>:<parent_gen>, <parent_id>)` so only a verified
-//!   restoration of that exact parent quarantine generation may unblock them.
+//!   (`LateProofNeverRestores`) while retaining `local_intents` and
+//!   `documents` metadata rows (`LocalWorkSurvives`). Each of them comes back
+//!   by its own verified read (`container_restorations`).
 //! - [`delete_containers_cascade`] handles explicit user-authorized container
 //!   deletions, removing `container.create` / `container.move` intents too.
 
 use std::collections::BTreeSet;
-
-use tearleads_core::canonical::StringMap;
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -24,10 +19,6 @@ use super::container_access::{
 };
 use super::container_organization::remember_container_organizations;
 use super::containers::{TombstoneReason, record_container_tombstone};
-use super::watermarks::{
-    ContainerSyncLane, ContainerSyncWatermark, delete_container_sync_watermark,
-    save_container_sync_watermark,
-};
 use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
 
 /// Result of a discovery-quarantine savepoint (`quarantine_containers_discovery_preserving`).
@@ -40,11 +31,11 @@ pub struct DiscoveryQuarantineOutcome {
     pub updated_document_count: usize,
 }
 
-fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
+fn collect_quarantine_subtree<S: StoragePort + ?Sized>(
     tx: &mut S,
     root_id: &str,
     effective_preserved: &[&str],
-) -> Result<Vec<(String, Option<String>)>, RepoError> {
+) -> Result<Vec<String>, RepoError> {
     let res = exec_sql(
         tx,
         r#"WITH RECURSIVE subtree(id, fenced_by) AS (
@@ -63,7 +54,7 @@ fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
         ));
     }
     if effective_preserved.is_empty() {
-        return Ok(rows);
+        return Ok(rows.into_iter().map(|(id, _)| id).collect());
     }
     // Prune preserved containers and their subtrees in Rust so large root sets
     // never exceed SQLite's bind-variable limit (`SQLITE_MAX_VARIABLE_NUMBER`).
@@ -72,12 +63,12 @@ fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
         .enumerate()
         .filter_map(|(i, (_, fenced_by))| fenced_by.as_deref().map(|p| (p, i)))
         .collect();
-    children_edges.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    tearleads_core::canonical::sort_stable_by(&mut children_edges, |a, b| a.0.cmp(b.0));
 
     let mut visited = vec![false; rows.len()];
-    let mut kept: Vec<(String, Option<String>)> = Vec::with_capacity(rows.len());
+    let mut kept: Vec<String> = Vec::with_capacity(rows.len());
     let mut frontier: Vec<String> = vec![root_id.to_owned()];
-    kept.push((root_id.to_owned(), None));
+    kept.push(root_id.to_owned());
     if let Some((root_idx, _)) = rows.iter().enumerate().find(|(_, (id, _))| id == root_id)
         && let Some(slot) = visited.get_mut(root_idx)
     {
@@ -103,7 +94,7 @@ fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
             if let Some(slot) = visited.get_mut(child_idx) {
                 *slot = true;
             }
-            kept.push((cid.clone(), Some(parent_id.clone())));
+            kept.push(cid.clone());
             frontier.push(cid.clone());
         }
     }
@@ -118,10 +109,8 @@ fn collect_quarantine_subtree_rows<S: StoragePort + ?Sized>(
 /// - `LateProofNeverRestores`: every removed container AND every cached
 ///   descendant receives a [`TombstoneReason::AccessRevoked`] hydration fence
 ///   (preserving any pre-existing explicit [`TombstoneReason::Deleted`] fence).
-///   Direct removal roots clear any prior `QuarantineParent` marker; pure
-///   descendants record a single-use generation-bound `QuarantineParent` marker.
-/// - `LocalWorkSurvives`: `local_intents`, `documents` metadata rows, and
-///   `container_restoration` watermark receipts are strictly preserved.
+/// - `LocalWorkSurvives`: `local_intents` and `documents` metadata rows are
+///   strictly preserved.
 ///
 /// Returns every quarantined container ID (roots + fenced descendants).
 ///
@@ -161,23 +150,20 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
         .collect();
     run_in_savepoint(storage, "quarantine_containers_discovery", |tx| {
         let mut seen = BTreeSet::new();
-        let mut entries: Vec<(String, Option<String>, &str)> = Vec::new();
+        let mut quarantined: Vec<String> = Vec::new();
         for &(root_id, updated_at) in removals {
-            for (cid, fenced_by) in
-                collect_quarantine_subtree_rows(tx, root_id, &effective_preserved)?
-            {
+            for cid in collect_quarantine_subtree(tx, root_id, &effective_preserved)? {
                 if seen.insert(cid.clone()) {
-                    let parent_link = if explicit_roots.contains(cid.as_str()) {
-                        None
-                    } else {
-                        fenced_by
-                    };
-                    entries.push((cid, parent_link, updated_at));
+                    let _ = record_container_tombstone(
+                        tx,
+                        &cid,
+                        TombstoneReason::AccessRevoked,
+                        updated_at,
+                    )?;
+                    quarantined.push(cid);
                 }
             }
         }
-        record_quarantine_tombstones_and_markers(tx, &entries)?;
-        let quarantined: Vec<String> = entries.into_iter().map(|(cid, _, _)| cid).collect();
         let quarantined_refs: Vec<&str> = quarantined.iter().map(String::as_str).collect();
         let affected_doc_ids = list_document_ids_linked_to_containers(tx, &quarantined_refs)?;
         let id_rows: Vec<Vec<SqlValue>> = quarantined
@@ -199,8 +185,6 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
                WHERE lane_kind = 'container_parent' AND lane_id = ?1"#,
             &parent_rows,
         )?;
-        // Intentionally preserve `container_restoration` watermark receipts so
-        // stale/replayed `restorationId` listings cannot clear a newer fence.
         let _ = tx.exec_many(
             r#"DELETE FROM "container_sync_watermarks"
                WHERE lane_kind = 'container_documents' AND lane_id = ?1"#,
@@ -222,37 +206,6 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
             updated_document_count,
         })
     })
-}
-
-fn record_quarantine_tombstones_and_markers<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    entries: &[(String, Option<String>, &str)],
-) -> Result<(), RepoError> {
-    let mut gen_by_id: StringMap<i64> = StringMap::new();
-    for (cid, _, updated_at) in entries {
-        let tomb = record_container_tombstone(tx, cid, TombstoneReason::AccessRevoked, updated_at)?;
-        let _ = gen_by_id.insert(cid.clone(), tomb.generation);
-    }
-    for (cid, parent_link, updated_at) in entries {
-        let marker_lane = ContainerSyncLane::QuarantineParent(cid.clone());
-        if let Some(pid) = parent_link.as_deref()
-            && let (Some(&c_gen), Some(&p_gen)) = (gen_by_id.get(cid.as_str()), gen_by_id.get(pid))
-        {
-            let _ = save_container_sync_watermark(
-                tx,
-                &marker_lane,
-                &ContainerSyncWatermark {
-                    watermark_updated_at: format!("{c_gen}:{p_gen}"),
-                    watermark_id: pid.to_owned(),
-                    updated_at: (*updated_at).to_owned(),
-                },
-                None,
-            )?;
-        } else {
-            let _ = delete_container_sync_watermark(tx, &marker_lane)?;
-        }
-    }
-    Ok(())
 }
 
 /// Atomically deletes containers alongside their container-lane `local_intents`
@@ -302,6 +255,10 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
                WHERE lane_kind IN (
                  'container_documents', 'container_restoration', 'container_quarantine_parent'
                ) AND lane_id = ?1"#,
+            &id_rows,
+        )?;
+        let _ = tx.exec_many(
+            r#"DELETE FROM "container_restorations" WHERE container_id = ?1"#,
             &id_rows,
         )?;
         let _ = tx.exec_many(
