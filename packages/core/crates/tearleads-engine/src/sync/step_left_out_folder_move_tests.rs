@@ -9,18 +9,22 @@ use tearleads_core::canonical::StringMap;
 
 use crate::admin_group_commit_fixtures::{ALICE, ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
 use crate::sync_container_repair_tests::build_updated_proj_from_req;
+use crate::sync_container_stale_projection_helpers::{folder_in, rekeyed};
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, ack_from_mutation_request, authed_mock_client, make_root_plan,
+    DynamicMockHttp, RecordedRequest, SplitMixRng, ack_from_mutation_request, authed_mock_client,
+    make_root_plan,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
+use super::SyncError;
 use super::mutations::stale_levels::StaleLevels;
 use super::mutations::{
-    ContainerRotationPlanInput, GroupPrincipalPolicyRef, MovePlanOutcome, MovedContainerOutcome,
-    build_container_move_plan, move_container,
+    ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef, MovePlanOutcome,
+    MovedContainerOutcome, build_container_move_plan, move_container,
+    rebase_container_writer_projection,
 };
 use super::projections_wire::HeldProjectionCitations;
 use super::recipient_checkpoints::RecipientCheckpoints;
@@ -89,6 +93,67 @@ fn a_moved_folder_gets_one_more_key_and_later_moves_need_none() {
     }
 }
 
+/// Runs `move_container` against a mock server serving `current` plus `others`.
+fn run_move_against_mock(
+    team: &mut Team,
+    current: &RefCell<Value>,
+    others: &[Value],
+    source: &Value,
+    dest: &Value,
+    seed: u64,
+) -> (
+    Result<MovedContainerOutcome, SyncError>,
+    Vec<RecordedRequest>,
+) {
+    let dest_id = dest["containerId"].as_str();
+    let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+        if request.url.ends_with("/writer-projections/query") {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let wanted: Vec<&str> = body["containerIds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            let held = current.borrow();
+            let found: Vec<&Value> = std::iter::once(&*held)
+                .chain(others.iter())
+                .filter(|f| wanted.contains(&f["containerId"].as_str().unwrap()))
+                .collect();
+            return encode_container_query_response(&found);
+        }
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let mut held = current.borrow_mut();
+        let state = &held["path"].as_array().unwrap().last().unwrap()["state"];
+        let parent = if request.url.ends_with("/move") {
+            dest_id
+        } else {
+            state["parentContainerId"].as_str()
+        };
+        let ack =
+            ack_from_mutation_request(&body, Some(state), Some(&body["keyring"]), parent, None);
+        if request.url.ends_with("/rekey") {
+            *held = build_updated_proj_from_req(&held, &body, &ack);
+        }
+        json_resp(200, &ack)
+    });
+    let ctx = team.lane.mutation_context(SIGNED_AT);
+    let mut known_keks = StringMap::new();
+    let outcome = move_container(
+        &mut team.here.storage,
+        &mut authed_mock_client(&mut http, &CLOCK),
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(seed),
+        &mut HeldProjectionCitations::default(),
+        source,
+        dest,
+        false,
+        &ctx,
+        &mut known_keks,
+    );
+    (outcome, http.requests)
+}
+
 /// Moving a folder that lacks its group's newer key renews it first so the move cites the
 /// current group head; a later move needs no extra rekey.
 #[test]
@@ -99,66 +164,19 @@ fn moving_a_returned_folder_renews_it_before_the_move() {
     let first_shelf = make_root_plan(&mut TestRng(21), ORG, "ctr-shelf-1", &team.alice);
     let second_shelf = make_root_plan(&mut TestRng(22), ORG, "ctr-shelf-2", &team.alice);
     let current = RefCell::new(old.clone());
-    let server_folders = [
+    let shelves = [
         first_shelf.writer_projection.clone(),
         second_shelf.writer_projection.clone(),
     ];
 
     let run_move = |team: &mut Team, source: &Value, dest: &Value, seed: u64| {
-        let dest_id = dest["containerId"].as_str();
-        let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
-            if request.url.ends_with("/writer-projections/query") {
-                let body: Value = serde_json::from_slice(&request.body).unwrap();
-                let wanted: Vec<&str> = body["containerIds"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect();
-                let held = current.borrow();
-                let all = [&*held, &server_folders[0], &server_folders[1]];
-                let found: Vec<&Value> = all
-                    .into_iter()
-                    .filter(|f| wanted.contains(&f["containerId"].as_str().unwrap()))
-                    .collect();
-                return encode_container_query_response(&found);
-            }
-            let body: Value = serde_json::from_slice(&request.body).unwrap();
-            let mut held = current.borrow_mut();
-            let state = &held["path"].as_array().unwrap().last().unwrap()["state"];
-            let parent = if request.url.ends_with("/move") {
-                dest_id
-            } else {
-                state["parentContainerId"].as_str()
-            };
-            let ack =
-                ack_from_mutation_request(&body, Some(state), Some(&body["keyring"]), parent, None);
-            if request.url.ends_with("/rekey") {
-                *held = build_updated_proj_from_req(&held, &body, &ack);
-            }
-            json_resp(200, &ack)
-        });
-        let ctx = team.lane.mutation_context(SIGNED_AT);
-        let mut known_keks = StringMap::new();
-        let outcome = move_container(
-            &mut team.here.storage,
-            &mut authed_mock_client(&mut http, &CLOCK),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(seed),
-            &mut HeldProjectionCitations::default(),
-            source,
-            dest,
-            false,
-            &ctx,
-            &mut known_keks,
-        )
-        .unwrap();
-        let moved_proj = match outcome {
+        let (outcome, reqs) = run_move_against_mock(team, &current, &shelves, source, dest, seed);
+        let moved_proj = match outcome.unwrap() {
             MovedContainerOutcome::Moved(rot) => rot.writer_projection,
             MovedContainerOutcome::AlreadyApplied(_) => panic!("expected move"),
         };
         *current.borrow_mut() = moved_proj.clone();
-        (moved_proj, http.requests)
+        (moved_proj, reqs)
     };
 
     let (after_first, reqs_first) = run_move(&mut team, &old, &first_shelf.writer_projection, 31);
@@ -179,4 +197,66 @@ fn moving_a_returned_folder_renews_it_before_the_move() {
         .map(|r| r.url.rsplit('/').next().unwrap())
         .collect();
     assert_eq!(writes_second, ["move"]);
+}
+
+/// If renewing `source_projection` advances a shared ancestor so `dest_projection` is
+/// refetched via `accept_held` (`Cow::Owned`) and comes back behind a group key,
+/// `move_container` must refuse before wrapping the moved folder's KEK under it.
+#[test]
+fn moving_refuses_when_refetched_destination_has_an_older_group_key() {
+    let mut team = Team::new();
+    team.read_folder_shared_with(AFTER, "ctr-after").unwrap();
+    let alice = team.here.alice.actor();
+    let parent_v1 = make_root_plan(&mut TestRng(41), ORG, "ctr-shared-parent", &alice);
+    let source_v1 = folder_in(
+        &mut SplitMixRng(42),
+        &parent_v1.writer_projection,
+        "ctr-src",
+        &alice,
+    );
+    let old_team = ContainerShareRecipient::Group {
+        policy: &team.states[BEFORE],
+        access_level: "write",
+    };
+    let (source_v1, _) = share_container_to(
+        &mut SplitMixRng(43),
+        &source_v1,
+        &alice,
+        &old_team,
+        SIGNED_AT,
+    );
+    let dest_v1 = folder_in(
+        &mut SplitMixRng(44),
+        &parent_v1.writer_projection,
+        "ctr-dest",
+        &alice,
+    );
+
+    // Concurrently, the shared parent advances to epoch 2 on the server, and the
+    // refetched destination is served citing the older group key (BEFORE).
+    let parent_v2 = rekeyed(&parent_v1.writer_projection, &alice);
+    let source_v2 = rebase_container_writer_projection(&source_v1, &parent_v2).unwrap();
+    let dest_v2 = rebase_container_writer_projection(&dest_v1, &parent_v2).unwrap();
+    let dest_v2 = rekeyed(&dest_v2, &alice);
+    let (dest_v2_stale_group, _) =
+        share_container_to(&mut SplitMixRng(45), &dest_v2, &alice, &old_team, SIGNED_AT);
+
+    let current_src = RefCell::new(source_v2);
+    let (outcome, requests) = run_move_against_mock(
+        &mut team,
+        &current_src,
+        &[dest_v2_stale_group],
+        &source_v1,
+        &dest_v1,
+        46,
+    );
+    let err = outcome.unwrap_err();
+    assert!(
+        matches!(&err, SyncError::ContainerKekRepairRequired { container_id } if container_id == "ctr-dest"),
+        "{err:?}"
+    );
+    assert!(
+        !requests.iter().any(|r| r.url.ends_with("/move")),
+        "move must not be sent when refetched destination is behind a group key"
+    );
 }

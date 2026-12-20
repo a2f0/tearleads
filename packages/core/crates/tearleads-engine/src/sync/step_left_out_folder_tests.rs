@@ -11,7 +11,7 @@ use tearleads_client::repos::local_sync_notices::{
 };
 use tearleads_core::canonical::StringMap;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
+use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::share_container_to;
 use crate::sync_container_stale_projection_helpers::folder_in;
@@ -22,14 +22,14 @@ use super::SyncError;
 use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::executor_doc_ops::create_document_in_container;
 use super::mutations::{
-    ContainerShareRecipient, move_container, projection_with_current_ancestors,
+    ContainerShareRecipient, move_container, projection_with_current_ancestors, revoke_container,
 };
 use super::projection_cache_stale_tests::document_in;
 use super::projections_wire::HeldProjectionCitations;
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_left_out_folder_fixtures::{FOLDER, LeftOut, key_epoch_id};
 use super::step_machine_repair_tests::seed_queued_doc;
-use super::step_recipient_refresh_fixtures::{CLOCK, cited_version};
+use super::step_recipient_refresh_fixtures::{AFTER, CLOCK, cited_version};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase};
 
 /// Every honest change of a group ends like this: the folder has its new key, and only
@@ -211,4 +211,75 @@ fn a_folder_is_moved_into_the_folder_after_its_new_key() {
     });
     assert!(refused.is_err(), "the server takes no move");
     left_out.assert_new_key_before("move");
+}
+
+/// If loading the link target warms a newer group epoch than the document's already-loaded
+/// folder cites, `mutate_document_link_set` must refuse before wrapping the DEK to that
+/// kept folder.
+#[test]
+fn a_link_refuses_when_target_warms_a_newer_group_key_for_kept_folder() {
+    let mut left_out = LeftOut::unheard_of();
+    let target = left_out
+        .team
+        .folder_shared_with(AFTER, "ctr-target-after")
+        .current;
+    let (id, document) = left_out.document(&left_out.old);
+    left_out.folders.borrow_mut().push(target);
+    left_out
+        .team
+        .lane
+        .prime_verified_doc_projection(id.clone(), document);
+    let refused = left_out.run(|team, http| {
+        mutate_document_link_set(
+            &mut team.lane,
+            &mut team.here.storage,
+            &mut authed_mock_client(http, &CLOCK),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0xF0DE),
+            &mut HeldProjectionCitations::default(),
+            &id,
+            "ctr-target-after",
+            DocumentLinkSetOp::Link,
+            SIGNED_AT,
+        )
+    });
+    assert!(
+        matches!(&refused, Err(SyncError::ContainerKekRepairRequired { container_id }) if container_id == FOLDER),
+        "{refused:?}"
+    );
+    left_out.assert_nothing_written();
+}
+
+/// Revoking a returned folder's only outdated group still refetches and reports a rollback
+/// security incident when the server keeps serving the old group key, without recording a
+/// false incident when the server already serves the current folder.
+#[test]
+fn revoking_a_returned_folders_only_outdated_group_reports_rollback() {
+    for server_is_honest in [false, true] {
+        let mut left_out = LeftOut::new();
+        if server_is_honest {
+            let renewed = left_out.team.renewed(&left_out.old);
+            *left_out.folders.borrow_mut() = vec![renewed];
+        }
+        let old = left_out.old.clone();
+        let refused = left_out.run(|team, http| {
+            let ctx = team.lane.mutation_context(SIGNED_AT);
+            revoke_container(
+                &mut team.here.storage,
+                &mut authed_mock_client(http, &CLOCK),
+                &PureRustBulkCrypto,
+                &mut SplitMixRng(0xF0DE),
+                &mut HeldProjectionCitations::default(),
+                &old,
+                "group",
+                TEAM,
+                &ctx,
+                &mut StringMap::new(),
+            )
+        });
+        assert!(refused.is_err(), "the server takes no revoke");
+        let writes: Vec<&str> = left_out.writes().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(writes, ["revoke"], "server_is_honest={server_is_honest}");
+        left_out.assert_incidents(usize::from(!server_is_honest));
+    }
 }

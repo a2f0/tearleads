@@ -113,7 +113,16 @@ where
         )?
     {
         source_projection = Cow::Owned(renewed);
-        dest_projection = ctx.accept_held(storage, client, held, dest_projection)?;
+        let refreshed = ctx.accept_held(storage, client, held, dest_projection)?;
+        if matches!(refreshed, Cow::Owned(_))
+            && let Some(container_id) = StaleLevels::of(storage, &refreshed, ctx.group_policies)?
+                .container_ids
+                .into_iter()
+                .next()
+        {
+            return Err(SyncError::ContainerKekRepairRequired { container_id });
+        }
+        dest_projection = refreshed;
     }
     let (source_projection, dest_projection) = (&*source_projection, &*dest_projection);
     let checkpoints = ctx.load_checkpoints(storage)?;

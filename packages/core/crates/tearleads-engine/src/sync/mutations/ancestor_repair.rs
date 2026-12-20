@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
@@ -19,13 +20,7 @@ use super::wire_types::{MAX_CONTAINER_PATH_LENGTH, is_forbidden_error};
 use super::workflows::{ContainerMutationContext, rekey_container};
 
 /// Returns `true` when the leaf container in `projection` carries at least one
-/// direct grant (`carriesDirectGrant` in `shareAncestorRepair.ts:21-29`).
-///
-/// Mirrors TypeScript's `serverDecidesStaleLevel` (`shareAncestorRepair.ts:78-87`):
-/// only a container with zero direct grants (a first grant) is refused by the server
-/// when an ancestor is stale; if an anomalous server ever left a level above an
-/// already-granted container stale where this caller cannot rekey it, letting the
-/// server decide matches TS parity rather than blocking a grant the server accepts.
+/// direct grant (`carriesDirectGrant` in `shareAncestorRepair.ts`).
 #[must_use]
 pub fn carries_direct_grant(projection: &Value) -> bool {
     projection
@@ -39,21 +34,16 @@ pub fn carries_direct_grant(projection: &Value) -> bool {
 }
 
 /// Walks the ancestor chain of `container_id` root-to-leaf, repairing every
-/// stale KEK reference parent-first via [`rekey_container`] until the full path
-/// is current (`projectionWithCurrentAncestors` in `shareAncestorRepair.ts`).
-/// [`StaleLevels`] says which are stale.
+/// stale KEK reference parent-first via [`rekey_container`] until the path is
+/// current (`projectionWithCurrentAncestors` in `shareAncestorRepair.ts`).
 ///
-/// Defensive fallback: when a stale ancestor (`stale_id != container_id`) is
-/// inaccessible to this caller (`ContainerAuthorAccess` or
-/// `ContainerKekTargetUnreachable`) AND the target container already carries a
-/// direct grant, returns the current projection so the server decides whether
-/// the share is allowed. Otherwise, and whenever a folder lacks the newer key of a
-/// group, classifies the failure as [`SyncError::ContainerKekRepairInaccessible`].
+/// If a stale ancestor (`stale_id != container_id`) is inaccessible AND the
+/// target already carries a direct grant (and lacks no newer group key), lets
+/// the server decide; otherwise classifies it as [`SyncError::ContainerKekRepairInaccessible`].
 ///
 /// # Errors
-/// Returns [`SyncError::ContainerKekRepairInaccessible`] if a required stale
-/// level cannot be repaired by this caller, [`SyncError::Protocol`] on malformed
-/// projections or non-converging loops, or [`SyncError`] on HTTP/storage failure.
+/// Returns [`SyncError::ContainerKekRepairInaccessible`], [`SyncError::Protocol`],
+/// or an HTTP/storage error.
 #[allow(clippy::too_many_arguments)]
 pub fn projection_with_current_ancestors<S, H, K, C, R>(
     storage: &mut S,
@@ -64,7 +54,7 @@ pub fn projection_with_current_ancestors<S, H, K, C, R>(
     container_id: &str,
     initial_projection: Value,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -102,7 +92,7 @@ pub(crate) fn projection_for_wrapping<S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     projection: &Value,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Option<Value>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -141,9 +131,18 @@ enum RepairPurpose {
     Rekey,
 }
 
-/// `projection` with keys on its path current before a rotation. When
-/// `include_leaf` is false, only folders above it are renewed; when true, the
-/// folder itself is renewed as well.
+/// How [`projection_for_rotation`] treats the leaf folder itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RotationLeaf {
+    /// Keep the leaf as-is (only repair outdated ancestors).
+    AncestorsOnly,
+    /// Do not pre-rekey the leaf, but refetch and report if it cites an older group key.
+    ReportIfBehind,
+    /// Pre-rekey the leaf as well as any outdated ancestors.
+    RenewLeaf,
+}
+
+/// `projection` with keys on its path current before a rotation.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn projection_for_rotation<'p, S, H, K, C, R>(
     storage: &mut S,
@@ -152,9 +151,9 @@ pub(super) fn projection_for_rotation<'p, S, H, K, C, R>(
     rng: &mut R,
     held: &mut HeldProjectionCitations,
     projection: Cow<'p, Value>,
-    include_leaf: bool,
+    leaf: RotationLeaf,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Cow<'p, Value>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -163,7 +162,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if include_leaf {
+    if leaf == RotationLeaf::RenewLeaf {
         return Ok(projection_for_wrapping(
             storage,
             client,
@@ -176,14 +175,32 @@ where
         )?
         .map_or(projection, Cow::Owned));
     }
-    let container_id = read_projection_leaf(&projection)?.container_id.to_owned();
+    let cid = read_projection_leaf(&projection)?.container_id.to_owned();
     let stale = StaleLevels::of(storage, &projection, ctx.group_policies)?;
-    if stale
-        .container_ids
-        .first()
-        .is_none_or(|id| *id == container_id)
-    {
-        return Ok(projection);
+    if stale.container_ids.first().is_none_or(|id| *id == cid) {
+        if leaf != RotationLeaf::ReportIfBehind || stale.newer_group_keys.is_empty() {
+            return Ok(projection);
+        }
+        let live = fetch_single_container_projection(storage, client, held, &cid, ctx)?;
+        let api = client.api_origin();
+        report_older_group_keys(storage, &live, &stale.newer_group_keys, api, ctx.now_iso);
+        let live_stale = StaleLevels::of(storage, &live, ctx.group_policies)?;
+        if live_stale.container_ids.first().is_none_or(|id| *id == cid) {
+            return Ok(Cow::Owned(live));
+        }
+        let (repaired, _) = repair_projection_ancestors(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            &cid,
+            live,
+            RepairPurpose::Rekey,
+            ctx,
+            known_keks,
+        )?;
+        return Ok(Cow::Owned(repaired));
     }
     repair_held_projection(
         storage,
@@ -191,7 +208,7 @@ where
         crypto,
         rng,
         held,
-        &container_id,
+        &cid,
         projection.into_owned(),
         RepairPurpose::Rekey,
         ctx,
@@ -225,13 +242,8 @@ where
     if !known.is_empty() {
         // It may be from before the group's key change.
         projection = fetch_single_container_projection(storage, client, held, container_id, ctx)?;
-        report_older_group_keys(
-            storage,
-            &projection,
-            &known,
-            client.api_origin(),
-            ctx.now_iso,
-        );
+        let api = client.api_origin();
+        report_older_group_keys(storage, &projection, &known, api, ctx.now_iso);
     }
     let (projection, _repaired) = repair_projection_ancestors(
         storage,
