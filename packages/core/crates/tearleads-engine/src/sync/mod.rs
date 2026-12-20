@@ -148,6 +148,9 @@ pub mod folder_key_currency;
 mod group_owners;
 #[cfg(test)]
 mod group_owners_tests;
+mod held_people;
+#[cfg(test)]
+mod held_people_tests;
 mod hex_digest;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
@@ -165,6 +168,7 @@ mod local_root_reconcile_fold;
 pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
+mod named_identity;
 mod organization_admins;
 #[cfg(test)]
 mod organization_admins_directory_tests;
@@ -199,6 +203,12 @@ pub mod projections_wire;
 pub mod purge;
 /// Checks that a document is still where the user chose to delete it.
 pub mod purge_placement;
+#[cfg(test)]
+mod purge_placement_tests;
+/// One run of a confirmed permanent deletion.
+pub mod purge_run;
+/// What a confirmed permanent deletion covers, across all of its runs.
+pub mod purge_selection;
 /// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
 pub mod realtime;
 mod realtime_hints;
@@ -277,11 +287,16 @@ pub mod step_projection_checkpoints;
 mod step_projection_codec;
 #[cfg(test)]
 mod step_projection_race_tests;
+mod step_projection_signers;
 pub(crate) mod step_recipient_refresh;
 #[cfg(test)]
 mod step_recipient_refresh_fixtures;
 #[cfg(test)]
+mod step_recipient_refresh_identity_tests;
+#[cfg(test)]
 mod step_recipient_refresh_replay_tests;
+#[cfg(test)]
+mod step_recipient_refresh_signer_tests;
 #[cfg(test)]
 mod step_recipient_refresh_tests;
 #[cfg(test)]
@@ -303,6 +318,7 @@ pub mod tail_settlement;
 pub mod user_identity_step;
 /// Resumable verified reads shared by blocking and step-driven hosts.
 pub mod verified_read;
+mod vouched_users;
 #[cfg(test)]
 mod wave8b_more_tests;
 #[cfg(test)]

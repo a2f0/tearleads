@@ -14,6 +14,7 @@
 
 mod artifact_signer;
 mod domain;
+mod double;
 mod ordering;
 mod parse;
 mod signed_name;

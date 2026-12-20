@@ -17,12 +17,14 @@ export type ExplorerPurgeRunKind = "container" | "empty-trash";
 
 // A purge run moves through exactly one of these terminal states after "running":
 // done (everything destroyed), cancelled (user stopped it mid-way — a consistent
-// prefix was destroyed), or failed (offline, or some items could not be deleted).
+// prefix was destroyed), failed (offline, or some items could not be deleted), or
+// unanswered (nobody waits for it any longer, and the engine may still delete).
 export type ExplorerPurgeRunStatus =
   | "running"
   | "done"
   | "cancelled"
-  | "failed";
+  | "failed"
+  | "unanswered";
 
 export interface ExplorerPurgeRunState {
   error: string | null;
@@ -62,29 +64,33 @@ interface UseExplorerPurgeRunParams {
 // callback can't overwrite an already-terminal state.
 function purgeRunWith(
   current: ExplorerPurgeRunState | null,
-  update: Pick<ExplorerPurgeRunState, "moveSettlement" | "progress">,
+  update: Partial<
+    Pick<ExplorerPurgeRunState, "moveSettlement" | "progress" | "status">
+  >,
 ): ExplorerPurgeRunState | null {
   return current && current.status === "running"
     ? { ...current, ...update }
     : current;
 }
 
-// Resolve the terminal state once the invoke promise settles: a user-cancelled
-// run is "cancelled"; a clean run with no failed items is "done"; anything else
-// (partial failure, thrown error) is "failed".
+// Resolve the terminal state once the invoke promise settles: a clean run with no
+// failed items is "done", also if Stop came too late for it; any other run that
+// the user cancelled is "cancelled"; anything else (partial failure, thrown error)
+// is "failed". An "unanswered" run stays that, also if the user stopped it: nobody
+// knows what it still deletes.
 function settledPurgeRun(
   current: ExplorerPurgeRunState | null,
   input: { aborted: boolean; succeeded: boolean },
 ): ExplorerPurgeRunState | null {
-  if (!current) {
+  if (current?.status !== "running") {
     return current;
-  }
-  if (input.aborted) {
-    return { ...current, error: null, status: "cancelled" };
   }
   const failedCount = current.progress?.failedCount ?? 0;
   if (input.succeeded && failedCount === 0) {
     return { ...current, error: null, status: "done" };
+  }
+  if (input.aborted) {
+    return { ...current, error: null, status: "cancelled" };
   }
   return {
     ...current,
@@ -99,23 +105,16 @@ function settledPurgeRun(
 // Route the purge's callbacks into the run, keeping the other field as is.
 function purgeRunCallbacks(
   setRun: Dispatch<SetStateAction<ExplorerPurgeRunState | null>>,
-): Pick<PurgeOptions, "onMoveSettlement" | "onProgress"> {
+): Pick<PurgeOptions, "onMoveSettlement" | "onProgress" | "onUnanswered"> {
   return {
     onMoveSettlement: (moveSettlement) => {
-      setRun((current) =>
-        purgeRunWith(current, {
-          moveSettlement,
-          progress: current?.progress ?? null,
-        }),
-      );
+      setRun((current) => purgeRunWith(current, { moveSettlement }));
     },
     onProgress: (progress) => {
-      setRun((current) =>
-        purgeRunWith(current, {
-          moveSettlement: current?.moveSettlement ?? null,
-          progress,
-        }),
-      );
+      setRun((current) => purgeRunWith(current, { progress }));
+    },
+    onUnanswered: () => {
+      setRun((current) => purgeRunWith(current, { status: "unanswered" }));
     },
   };
 }

@@ -18,6 +18,8 @@ mod create_adoption_verify;
 /// Remote and local container deletion, subtree purge, and Trash emptying.
 pub mod delete_container;
 mod delete_container_local;
+mod delete_container_remote;
+mod delete_container_unlink;
 /// `container.move` local-intent replay with structural refusal reversion.
 pub mod move_intent_replay;
 mod plan_create;
@@ -31,11 +33,13 @@ mod plan_revoke;
 mod plan_share;
 mod projection_citations;
 mod projection_replay;
+pub(in crate::sync) mod projection_signers;
 /// Cryptographic verification of container and document writer projections.
 pub(super) mod projection_verify;
 pub(in crate::sync) mod projection_verify_doc;
 mod projection_verify_doc_chain;
 pub(in crate::sync) mod projection_verify_doc_key;
+mod purge_limits;
 /// Which folders above a document need a new key.
 pub mod stale_document_folders;
 /// Wire constants, acknowledgement structs, and `409` conflict parsers.
@@ -63,7 +67,7 @@ pub use self::ancestor_repair::{
     repair_document_ancestors_standalone,
 };
 pub(crate) use self::ancestor_repair::{
-    fetch_single_container_projection, projection_for_wrapping, query_single_container_projection,
+    fetch_single_container_projection, query_single_container_projection,
 };
 pub use self::author::{
     AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
@@ -81,10 +85,11 @@ pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_c
 pub use self::delete_container::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
     delete_container_on_server, delete_local_only_container, ensure_container_locally_empty,
-    is_trash_container, placement_for_remote_purge, purge_container_tree_local,
-    purge_container_tree_remote, purge_local_document_rows,
+    is_trash_container, purge_container_tree_local, purge_container_tree_remote,
+    purge_local_document_rows, selection_for_remote_purge,
 };
 pub(super) use self::delete_container_local::is_trash_slot;
+pub(in crate::sync) use self::delete_container_local::local_container_content;
 pub use self::move_intent_replay::{ContainerMoveReplayOutcome, replay_container_move_intent};
 pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
 #[cfg(test)]
@@ -106,12 +111,11 @@ pub use self::plan_share::{
     ContainerSharePlan, ContainerShareRecipient, build_container_share_plan,
 };
 pub(crate) use self::projection_verify::verify_container_manifest_path_bundles;
+pub use self::purge_limits::purge_request_limit;
 // Checks signatures only. Callers outside `sync` get
 // `step_projection_checkpoints::accept_container_projection` instead.
 #[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
-#[cfg(not(test))]
-pub(super) use self::projection_verify::verify_container_writer_projection;
 pub use self::projection_verify::verify_document_writer_projection;
 pub use self::stale_document_folders::{StaleDocumentContainer, first_stale_document_container};
 pub use self::wire_types::{
