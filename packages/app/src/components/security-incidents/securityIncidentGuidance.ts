@@ -6,6 +6,8 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
 
 /**
  * What a user can do about an incident:
+ * - `disclosed`: this device once accepted false data, so what the user wrote
+ *   there may have been read.
  * - `copy`: this device stopped sending an item that the server had connected
  *   to somebody else's. Its text is still here and can be saved as a copy.
  * - `restore`: the server served state behind what this device verified,
@@ -15,11 +17,15 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
  *   verified copy and continues once the server's data is repaired.
  * - `update`: a newer app version recorded a code this version does not know.
  */
-export type SecurityIncidentRecovery = "copy" | "report" | "restore" | "update";
+export type SecurityIncidentRecovery =
+  | "copy"
+  | "disclosed"
+  | "report"
+  | "restore"
+  | "update";
 
-/** What an incident's guidance depends on. */
-type SecurityIncidentCause = Pick<SecurityIncident, "code"> &
-  Partial<Pick<SecurityIncident, "operation">>;
+/** What tells incidents apart that need different guidance. */
+type SecurityIncidentKind = Pick<SecurityIncident, "code" | "operation">;
 
 export interface SecurityIncidentGuidance {
   readonly explanation: string;
@@ -108,8 +114,33 @@ const INCIDENT_GUIDANCE: Readonly<
   },
 };
 
-/** Incidents whose operation says more than their code does. */
-const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
+/** The operations that the engine gives incidents about a false organization. */
+const FALSE_ORGANIZATION_GUIDANCE: ReadonlyMap<
+  string,
+  SecurityIncidentGuidance
+> = new Map([
+  [
+    "organization.accepted",
+    {
+      explanation:
+        "The server passed this off as part of another organization, and this device had accepted that. It uses the true one again.",
+      recovery: "disclosed",
+      title: "False organization accepted",
+    },
+  ],
+  [
+    "organization.undecided",
+    {
+      explanation:
+        "The server placed this in two organizations, and this device cannot tell which is the true one. It uses neither and keeps your edits here. To use it again once the server has been looked into, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key.",
+      recovery: "disclosed",
+      title: "Two organizations",
+    },
+  ],
+]);
+
+/** Incidents that only their operation and code together explain. */
+const FOREIGN_ITEM_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
   new Map([
     [
       "document.adoption.verify signer_mismatch",
@@ -125,9 +156,11 @@ const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
 export function getSecurityIncidentGuidance({
   code,
   operation,
-}: SecurityIncidentCause): SecurityIncidentGuidance {
+}: SecurityIncidentKind): SecurityIncidentGuidance {
   return (
-    OPERATION_GUIDANCE.get(`${operation} ${code}`) ?? INCIDENT_GUIDANCE[code]
+    FALSE_ORGANIZATION_GUIDANCE.get(operation) ??
+    FOREIGN_ITEM_GUIDANCE.get(`${operation} ${code}`) ??
+    INCIDENT_GUIDANCE[code]
   );
 }
 
@@ -144,14 +177,19 @@ const RECOVERY_GUIDANCE: Readonly<
       "Open the item and save it as a copy: the copy syncs as a new item of your own, and you can then discard the old one. The server may have been tampered with, so also report this to whoever runs it.",
     title: "An item needs to be saved as a copy",
   },
+  disclosed: {
+    description:
+      "What you wrote in the affected items meanwhile may have been readable to whoever controls your server, and that cannot be taken back. Change any passwords or other secrets you wrote there. Those changes may also be missing on your other devices, so check the items and make them again if needed. Report this as tampering to someone you trust to look into the server.",
+    title: "Your changes may have been read",
+  },
   report: {
     description:
-      "This device refused the data and kept the copy it had verified. The server's storage may be damaged or tampered with, so report it to whoever runs your server. Once the data is repaired there, this device continues on its own.",
+      "This device refused the data and kept the copy it had verified. The server's storage may be damaged or tampered with, so report it to whoever runs your server. Once the data is repaired there, this device continues on its own. If it reports that the server state went backwards instead, it had accepted the false data earlier: follow the steps shown for that.",
     title: "Data failed verification",
   },
   restore: {
     description:
-      "An honest server serves this only after it was restored from a backup, so ask whoever runs your server whether that happened. This device will not write over what it verified, so edits to the affected items stay here. If they confirm a restore, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key. That clears this device's checkpoints, unsent edits, and incident history. If they did not restore, report it as possible tampering and keep this device as it is: its checkpoints are what detected it.",
+      "An honest server serves this only after it was restored from a backup, or if this device accepted false data earlier that has since been repaired, so ask whoever runs your server whether either happened. This device will not write over what it verified, so edits to the affected items stay here. If they confirm one, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key. That clears this device's checkpoints, unsent edits, and incident history. If they confirm neither, report it as possible tampering and keep this device as it is: its checkpoints are what detected it.",
     title: "Server state went backwards",
   },
   update: {
@@ -161,8 +199,9 @@ const RECOVERY_GUIDANCE: Readonly<
   },
 };
 
-/** Most urgent first: what may have been read, then a stranded device. */
+/** Most urgent first: what got out, an item to save, a stranded device, then refused data. */
 const RECOVERY_ORDER: ReadonlyArray<SecurityIncidentRecovery> = [
+  "disclosed",
   "copy",
   "restore",
   "report",
@@ -179,6 +218,7 @@ const RECOVERY_TONES: Readonly<
   Record<SecurityIncidentRecovery, MiniAppNoticeBannerTone>
 > = {
   copy: "error",
+  disclosed: "error",
   report: "warning",
   restore: "error",
   update: "info",
@@ -192,7 +232,7 @@ export function getSecurityIncidentRecoveryTone(
 
 /** The recoveries the given incidents call for, most urgent first. */
 export function listSecurityIncidentRecoveries(
-  incidents: ReadonlyArray<SecurityIncidentCause>,
+  incidents: ReadonlyArray<SecurityIncidentKind>,
 ): ReadonlyArray<SecurityIncidentRecovery> {
   const needed = new Set(
     incidents.map((incident) => getSecurityIncidentGuidance(incident).recovery),
@@ -204,7 +244,7 @@ export function listSecurityIncidentRecoveries(
  * The incident to lead with: the first, in the given (newest first) order, of
  * those calling for the most urgent recovery. Null when there are none.
  */
-export function getMostUrgentSecurityIncident<T extends SecurityIncidentCause>(
+export function getMostUrgentSecurityIncident<T extends SecurityIncidentKind>(
   incidents: ReadonlyArray<T>,
 ): T | null {
   const [recovery] = listSecurityIncidentRecoveries(incidents);

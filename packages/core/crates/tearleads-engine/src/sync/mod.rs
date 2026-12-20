@@ -74,6 +74,9 @@ pub use device_chain_warmup::warm_missing_projection_device_signers;
 pub(crate) mod device_keys;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
+mod document_link_set_authority;
+#[cfg(test)]
+mod document_link_set_authority_tests;
 mod document_link_set_blobs;
 mod document_link_set_bundle;
 mod document_link_set_helpers;
@@ -141,6 +144,9 @@ mod executor_types;
 mod executor_workflows;
 /// Whether a folder has the current key of every group it is shared with.
 pub mod folder_group_keys;
+mod group_owners;
+#[cfg(test)]
+mod group_owners_tests;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// When a preparation-pending answer is asked for again.
@@ -157,6 +163,17 @@ mod local_root_reconcile_fold;
 pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
+mod organization_admins;
+#[cfg(test)]
+mod organization_admins_directory_tests;
+#[cfg(test)]
+mod organization_admins_folder_fixtures;
+#[cfg(test)]
+mod organization_admins_folder_tests;
+#[cfg(test)]
+mod organization_admins_other_org_tests;
+#[cfg(test)]
+mod organization_admins_tests;
 mod origin;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
@@ -193,12 +210,21 @@ mod remote_reset_clear;
 mod remote_reset_plans;
 mod remote_reset_remap;
 mod remote_reset_scope;
+mod served_organization;
+#[cfg(test)]
+mod served_organization_link_tests;
+#[cfg(test)]
+mod served_organization_rule_tests;
+#[cfg(test)]
+mod served_organization_tests;
 /// Resumable step-phase state machine for `AttachmentSync`.
 pub mod step_attach;
 mod step_attach_bind;
 mod step_attach_detach;
 mod step_attach_hydrate;
 mod step_attach_hydrate_download;
+#[cfg(test)]
+mod step_attach_local_file_tests;
 /// Resumable step-phase state machine for detached attachment grace-period recovery.
 pub mod step_attach_recover;
 mod step_attach_recover_candidate;
@@ -238,6 +264,10 @@ mod step_machine_repair_tests;
 #[cfg(test)]
 mod step_machine_tests;
 mod step_policy_warmup;
+mod step_policy_warmup_authority;
+mod step_policy_warmup_pages;
+#[cfg(test)]
+mod step_policy_warmup_pages_tests;
 mod step_policy_warmup_verify;
 mod step_projection;
 /// Monotonic projection checkpoint enforcement and security incident recording.

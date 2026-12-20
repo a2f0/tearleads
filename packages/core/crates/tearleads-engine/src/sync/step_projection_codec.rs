@@ -2,11 +2,13 @@
 //! policy batch filtering for [`super::step_projection::FetchVerifiedProjectionStep`].
 
 use serde_json::{Map, Value};
+use tearleads_client::ports::StoragePort;
 
 use super::SyncError;
 use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::{extract_container_projection_item, extract_document_projection_item};
+use super::group_owners::check_group_owners;
 use super::mutations::projection_verify::{
     verify_container_writer_projection, verify_document_writer_projection,
 };
@@ -18,6 +20,7 @@ use super::projections_wire::{
     HeldProjectionCitations, decode_container_writer_projections_batch,
     decode_document_writer_projections_batch,
 };
+use super::served_organization::hold_to_known_organization;
 use super::step_projection::ProjectionTarget;
 
 #[inline(never)]
@@ -344,8 +347,29 @@ pub(super) fn decode_projection_query_result(
     }
 }
 
+/// The extras that name only groups of their own organization, and whether any
+/// other was left out.
+fn with_own_groups<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    staged: &StagedGroupPolicyWarmup,
+    extras: Vec<(String, Value)>,
+) -> Result<(Vec<(String, Value)>, bool), SyncError> {
+    let served = extras.len();
+    let mut kept = Vec::with_capacity(served);
+    for (id, extra) in extras {
+        match check_group_owners(storage, staged, &extra) {
+            Ok(()) => kept.push((id, extra)),
+            Err(SyncError::Keying(_)) => {}
+            Err(err) => return Err(err),
+        }
+    }
+    let left_out = kept.len() < served;
+    Ok((kept, left_out))
+}
+
 #[inline(never)]
-pub(super) fn verify_and_filter_staged_batch(
+pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
+    storage: &mut S,
     target: &ProjectionTarget,
     projection: &Value,
     extras: Vec<(String, Value)>,
@@ -358,7 +382,9 @@ pub(super) fn verify_and_filter_staged_batch(
     let mut merged_groups = groups.clone();
     merged_groups.extend(staged.policies.clone());
     let mut verified_extras = Vec::new();
-    let mut any_extra_rejected = false;
+    check_group_owners(storage, staged, projection)?;
+    let (extras, mut any_extra_rejected) = with_own_groups(storage, staged, extras)?;
+    let mut hold = |projection: &Value| hold_to_known_organization(storage, projection).map(drop);
     match target {
         ProjectionTarget::Document(_) => {
             verify_document_writer_projection(projection, signers, &merged_groups)?;
@@ -366,7 +392,10 @@ pub(super) fn verify_and_filter_staged_batch(
         ProjectionTarget::DocumentBatch { .. } => {
             verify_document_writer_projection(projection, signers, &merged_groups)?;
             for (eid, eproj) in extras {
-                if verify_document_writer_projection(&eproj, signers, &merged_groups).is_ok() {
+                if verify_document_writer_projection(&eproj, signers, &merged_groups)
+                    .and_then(|()| hold(&eproj))
+                    .is_ok()
+                {
                     verified_extras.push((eid, eproj));
                 } else {
                     any_extra_rejected = true;
@@ -379,7 +408,9 @@ pub(super) fn verify_and_filter_staged_batch(
         ProjectionTarget::ContainerBatch { .. } => {
             verify_container_writer_projection(projection, &[], signers, &merged_groups)?;
             for (eid, eproj) in extras {
-                if verify_container_writer_projection(&eproj, &[], signers, &merged_groups).is_ok()
+                if verify_container_writer_projection(&eproj, &[], signers, &merged_groups)
+                    .and_then(|()| hold(&eproj))
+                    .is_ok()
                 {
                     verified_extras.push((eid, eproj));
                 } else {
@@ -395,7 +426,7 @@ pub(super) fn verify_and_filter_staged_batch(
                 } else {
                     verify_container_writer_projection(&eproj, &[], signers, &merged_groups).is_ok()
                 };
-                if ok {
+                if ok && hold(&eproj).is_ok() {
                     verified_extras.push((eid, eproj));
                 } else {
                     any_extra_rejected = true;
@@ -403,12 +434,22 @@ pub(super) fn verify_and_filter_staged_batch(
             }
         }
     }
+    hold(projection)?;
     if any_extra_rejected {
         let mut refs = Vec::new();
         collect_projection_group_refs(projection, &mut refs);
         for (_, eproj) in &verified_extras {
             collect_projection_group_refs(eproj, &mut refs);
         }
+        // An organization's policy counts only if a group of an accepted projection
+        // needed it. Otherwise the server could serve a made-up one for the rest.
+        let organizations = tearleads_core::canonical::collect_btree_set(
+            refs.iter()
+                .filter(|r| staged.authority_parents.contains_key(&r.head.principal_id))
+                .map(|r| r.organization_id.clone()),
+        );
+        // An accepted projection names only groups of its own organization, so the
+        // ID is enough here.
         let mut allowed = tearleads_core::canonical::collect_btree_set(
             refs.into_iter().map(|r| r.head.principal_id),
         );
@@ -417,9 +458,14 @@ pub(super) fn verify_and_filter_staged_batch(
             .filter_map(|pid| staged.authority_parents.get(pid).cloned())
             .collect();
         allowed.extend(parents);
-        staged
-            .checkpoints
-            .retain(|cp| allowed.contains(&cp.principal_id));
+        staged.checkpoints.retain(|cp| {
+            let kept = if cp.principal_type == "organization" {
+                &organizations
+            } else {
+                &allowed
+            };
+            kept.contains(&cp.principal_id)
+        });
         let mut kept_policies = tearleads_core::canonical::StringMap::new();
         for (pid, pol) in std::mem::take(&mut staged.policies) {
             if allowed.contains(&pid) {

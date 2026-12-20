@@ -47,6 +47,10 @@ mod admin_group_commit_vector_tests;
 #[cfg(test)]
 mod admin_group_metadata_tests;
 #[cfg(test)]
+mod admin_invented_identity_fixtures;
+#[cfg(test)]
+mod admin_member_identity_tests;
+#[cfg(test)]
 mod admin_org_create_tests;
 #[cfg(test)]
 mod admin_org_read_model_edge_tests;

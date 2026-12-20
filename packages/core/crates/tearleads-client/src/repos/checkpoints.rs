@@ -1,7 +1,7 @@
 //! Monotonic anti-rollback checkpoints (`access_manifest_checkpoints`,
 //! `document_purge_checkpoints`, and `principal_policy_checkpoints`).
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 pub use super::checkpoint_decisions::{
     AccessManifestCheckpointDecision, DocumentPurgeCheckpointDecision, DocumentPurgeCheckpointRef,
@@ -53,17 +53,84 @@ pub fn get_access_manifest_checkpoint<S: StoragePort + ?Sized>(
             SqlValue::Text(object_id.to_owned()),
         ],
     )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(AccessManifestCheckpoint {
+    res.rows
+        .first()
+        .map(decode_access_manifest_checkpoint)
+        .transpose()
+}
+
+fn decode_access_manifest_checkpoint(row: &SqlRow) -> Result<AccessManifestCheckpoint, RepoError> {
+    Ok(AccessManifestCheckpoint {
         object_kind: req_text(row, "access_manifest_checkpoints", "object_kind")?,
         organization_id: req_text(row, "access_manifest_checkpoints", "organization_id")?,
         object_id: req_text(row, "access_manifest_checkpoints", "object_id")?,
         epoch: req_i64(row, "access_manifest_checkpoints", "epoch")?,
         manifest_hash: req_text(row, "access_manifest_checkpoints", "manifest_hash")?,
         updated_at: req_text(row, "access_manifest_checkpoints", "updated_at")?,
-    }))
+    })
+}
+
+/// Lists the checkpoints of one object under every organization, the first one
+/// written first. An object never changes its organization, so more than one
+/// means that this device once accepted a false one.
+///
+/// The primary key names the organization before the object. This steps through
+/// the few organizations there are instead of reading every object's row.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_access_manifest_checkpoints_of_object<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    object_kind: &str,
+    object_id: &str,
+) -> Result<Vec<AccessManifestCheckpoint>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"WITH RECURSIVE orgs(id) AS (
+             SELECT min(organization_id) FROM "access_manifest_checkpoints"
+             WHERE object_kind = ?1
+             UNION ALL
+             SELECT (SELECT min(next.organization_id) FROM "access_manifest_checkpoints" next
+                     WHERE next.object_kind = ?1 AND next.organization_id > orgs.id)
+             FROM orgs WHERE orgs.id IS NOT NULL
+           )
+           SELECT c.object_kind, c.organization_id, c.object_id, c.epoch, c.manifest_hash,
+                  c.updated_at
+           FROM orgs CROSS JOIN "access_manifest_checkpoints" c
+             ON c.object_kind = ?1 AND c.organization_id = orgs.id AND c.object_id = ?2
+           ORDER BY c.rowid"#,
+        vec![
+            SqlValue::Text(object_kind.to_owned()),
+            SqlValue::Text(object_id.to_owned()),
+        ],
+    )?;
+    res.rows
+        .iter()
+        .map(decode_access_manifest_checkpoint)
+        .collect()
+}
+
+/// Removes a checkpoint that turned out to be false.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn delete_access_manifest_checkpoint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    object_kind: &str,
+    organization_id: &str,
+    object_id: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"DELETE FROM "access_manifest_checkpoints"
+           WHERE object_kind = ?1 AND organization_id = ?2 AND object_id = ?3"#,
+        vec![
+            SqlValue::Text(object_kind.to_owned()),
+            SqlValue::Text(organization_id.to_owned()),
+            SqlValue::Text(object_id.to_owned()),
+        ],
+    )?;
+    Ok(())
 }
 
 /// Monotonically advances an `access_manifest_checkpoints` pin inside a

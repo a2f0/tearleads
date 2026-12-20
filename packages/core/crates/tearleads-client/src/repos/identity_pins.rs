@@ -346,6 +346,51 @@ pub fn list_user_device_chain_heads<S: StoragePort + ?Sized>(
     res.rows.iter().map(head).collect()
 }
 
+/// A pinned identity, and the newest state of the device chain that it signed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedUserIdentity {
+    /// Canonical API authority URL.
+    pub identity_trust_domain: String,
+    /// Pinned user id.
+    pub user_id: String,
+    /// Base64 signing public key.
+    pub signing_public_key: String,
+    /// Base64 encapsulation public key.
+    pub encapsulation_public_key: String,
+    /// Hex SHA-256 state hash of the chain's newest verified state.
+    pub device_state_hash: String,
+}
+
+/// Reads every pinned identity whose device chain has been verified.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_verified_user_identities<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<VerifiedUserIdentity>, RepoError> {
+    const PINS: &str = "trusted_user_identity_pins";
+    const CHAINS: &str = "user_device_chain_checkpoints";
+    let sql = r#"SELECT p.identity_trust_domain, p.user_id, p.signing_public_key,
+                        p.encapsulation_public_key, c.state_hash
+                 FROM "trusted_user_identity_pins" p
+                 JOIN "user_device_chain_checkpoints" c
+                   ON c.identity_trust_domain = p.identity_trust_domain
+                  AND c.user_id = p.user_id
+                  AND c.root_signing_key_fingerprint = p.signing_key_fingerprint
+                  AND c.root_recovery_key_fingerprint = p.encapsulation_key_fingerprint"#;
+    let res = exec_sql(storage, sql, Vec::new())?;
+    let identity = |row| {
+        Ok(VerifiedUserIdentity {
+            identity_trust_domain: req_text(row, PINS, "identity_trust_domain")?,
+            user_id: req_text(row, PINS, "user_id")?,
+            signing_public_key: req_text(row, PINS, "signing_public_key")?,
+            encapsulation_public_key: req_text(row, PINS, "encapsulation_public_key")?,
+            device_state_hash: req_text(row, CHAINS, "state_hash")?,
+        })
+    };
+    res.rows.iter().map(identity).collect()
+}
+
 /// Monotonically advances a `user_device_chain_checkpoints` pin, rejecting
 /// rollbacks and same-version equivocation.
 ///

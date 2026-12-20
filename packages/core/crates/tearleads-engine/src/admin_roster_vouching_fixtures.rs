@@ -26,6 +26,7 @@ use crate::admin_policy_tests::snapshot_from_output;
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, RootKeyMaterial, enroll_user_device,
 };
+use crate::auth::device_management::{DeviceMutationActor, rotate_user_device_key_epoch};
 use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::derive_user_encryption_key_pair;
@@ -52,6 +53,7 @@ pub(crate) struct RosterUser {
     pub(crate) device_sig_pk: Vec<u8>,
     pub(crate) device_sig_sk: Vec<u8>,
     pub(crate) chain_state_hash: String,
+    pub(crate) key_epoch: u32,
     pub(crate) enc_pk: Vec<u8>,
     pub(crate) enc_sk: Vec<u8>,
     pub(crate) bundle_fp: String,
@@ -61,6 +63,15 @@ pub(crate) struct RosterUser {
 
 impl RosterUser {
     pub(crate) fn create(rng: &mut TestRng, user_id: &'static str) -> Self {
+        Self::create_at_key_epoch(rng, user_id, 1)
+    }
+
+    /// A user whose devices have changed their encryption key since the first one.
+    pub(crate) fn create_at_key_epoch(
+        rng: &mut TestRng,
+        user_id: &'static str,
+        key_epoch: u32,
+    ) -> Self {
         let dir = TempTestDir::new("roster-user");
         let mut db = open_chacha_db(&dir, "roster.db", 0x11);
         let root = gen_root_keys(rng);
@@ -77,8 +88,8 @@ impl RosterUser {
             .unwrap();
         let DeviceEnrollmentOutcome::Enrolled {
             enrollment,
-            chain_state_hash,
-            key_epoch_secrets,
+            mut chain_state_hash,
+            mut key_epoch_secrets,
             ..
         } = enroll_user_device(
             &mut db,
@@ -96,7 +107,23 @@ impl RosterUser {
             panic!("expected enrolled outcome");
         };
         let keys = crate::auth::device_enrollment::decode_enrollment_keys(&enrollment).unwrap();
-        let pair = derive_user_encryption_key_pair(&key_epoch_secrets[0]).unwrap();
+        for _ in 1..key_epoch {
+            let rotated = rotate_user_device_key_epoch(
+                &mut db,
+                &mut client,
+                &PureRustBulkCrypto,
+                rng,
+                user_id,
+                &root.signing_public_key,
+                &root.recovery_public_key,
+                DeviceMutationActor::Root(&root),
+                NOW_ISO,
+            )
+            .unwrap();
+            chain_state_hash = rotated.state_hash;
+            key_epoch_secrets = rotated.key_epoch_secrets;
+        }
+        let pair = derive_user_encryption_key_pair(key_epoch_secrets.last().unwrap()).unwrap();
         let bundle_fp = user_identity_bundle_fingerprint(
             ORIGIN,
             user_id,
@@ -110,6 +137,7 @@ impl RosterUser {
             device_sig_pk: keys.signing_public_key,
             device_sig_sk: keys.signing_secret_key.to_vec(),
             chain_state_hash,
+            key_epoch,
             enc_pk: pair.public_key,
             enc_sk: pair.secret_key.to_vec(),
             bundle_fp,
@@ -144,7 +172,7 @@ impl RosterUser {
         MemberEncryptionTarget {
             user_id: self.user_id.to_owned(),
             user_device_state_hash: self.chain_state_hash.clone(),
-            user_key_epoch: 1,
+            user_key_epoch: u64::from(self.key_epoch),
             public_key: self.enc_pk.clone(),
         }
     }
@@ -176,10 +204,15 @@ impl RosterUser {
     }
 }
 
+/// As many previous states as the API puts into one answer.
+const HISTORY_PAGE: usize = 32;
+
 pub(crate) struct MockRosterHttp {
     pub(crate) identities: BTreeMap<String, Value>,
     pub(crate) device_states: BTreeMap<String, Value>,
     pub(crate) policies: BTreeMap<String, Value>,
+    /// Every state that was current once, by its path and hash.
+    pub(crate) pinned_policies: BTreeMap<(String, String), Value>,
     pub(crate) member_envelopes: BTreeMap<String, Value>,
     pub(crate) requests: Vec<String>,
 }
@@ -190,6 +223,7 @@ impl MockRosterHttp {
             identities: BTreeMap::new(),
             device_states: BTreeMap::new(),
             policies: BTreeMap::new(),
+            pinned_policies: BTreeMap::new(),
             member_envelopes: BTreeMap::new(),
             requests: Vec::new(),
         }
@@ -233,10 +267,10 @@ impl MockRosterHttp {
             "currentMemberEnvelopes": current_envelopes,
             "previousStates": prev_entries,
         });
-        let _ = self.policies.insert(
-            format!("/principals/{principal_type}/{principal_id}/policy"),
-            page,
-        );
+        let path = format!("/principals/{principal_type}/{principal_id}/policy");
+        let pin = (path.clone(), latest.head.state_hash.clone());
+        let _ = self.pinned_policies.insert(pin, page.clone());
+        let _ = self.policies.insert(path, page);
         for st in states {
             let env_resp = json!({
                 "principalType": principal_type,
@@ -253,6 +287,27 @@ impl MockRosterHttp {
                 env_resp,
             );
         }
+    }
+}
+
+impl MockRosterHttp {
+    /// Cuts a policy's history as the API does.
+    fn policy_page(&self, path: &str, query: &str, current: &Value) -> HttpResponse {
+        let asked = |name: &str| {
+            let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+            pairs.find(|(key, _)| *key == name).map(|(_, value)| value)
+        };
+        let pin = asked("stateHash").map(|hash| (path.to_owned(), hash.to_owned()));
+        let after = asked("afterVersion").map_or(0, |raw| raw.parse().unwrap());
+        assert!(after == 0 || pin.is_some(), "a cursor needs a pinned head");
+        let pinned = pin.and_then(|pin| self.pinned_policies.get(&pin));
+        let mut page = pinned.unwrap_or(current).clone();
+        let states = page["previousStates"].as_array().unwrap();
+        let end = states.len().min(after + HISTORY_PAGE);
+        let next = (end < states.len()).then_some(end);
+        page["previousStates"] = Value::Array(states[after..end].to_vec());
+        page["historyPage"] = json!({ "afterVersion": after, "nextAfterVersion": next });
+        json_resp(200, &page)
     }
 }
 
@@ -277,9 +332,9 @@ impl HttpPort for MockRosterHttp {
         if let Some(val) = self.member_envelopes.get(path) {
             return Ok(json_resp(200, val));
         }
-        let base_path = path.split('?').next().unwrap_or(path);
-        if let Some(val) = self.policies.get(base_path) {
-            return Ok(json_resp(200, val));
+        let (base_path, query) = path.split_once('?').unwrap_or((path, ""));
+        if let Some(current) = self.policies.get(base_path) {
+            return Ok(self.policy_page(base_path, query, current));
         }
         Ok(json_resp(
             404,

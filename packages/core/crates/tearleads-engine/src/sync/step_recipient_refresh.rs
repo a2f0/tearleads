@@ -171,7 +171,10 @@ impl OutdatedRecipients {
     }
 }
 
-fn held_group(held: &GroupPrincipalPolicyRef, organization_id: &str) -> ReferencedGroupTarget {
+pub(super) fn held_group(
+    held: &GroupPrincipalPolicyRef,
+    organization_id: &str,
+) -> ReferencedGroupTarget {
     ReferencedGroupTarget {
         organization_id: organization_id.to_owned(),
         head: ExpectedPrincipalHead {
@@ -240,7 +243,8 @@ impl RecipientRefreshStep {
         let RefreshPhase::Groups(groups) = &mut self.phase else {
             return Ok(SyncStepProgress::Done(()));
         };
-        match groups.step(deps, incoming, attempted_users)? {
+        let progress = groups.step(deps, incoming, attempted_users);
+        match progress.inspect_err(|err| groups.record_refusal(deps, err))? {
             SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
             SyncStepProgress::Done(staged) => {
                 let (_, _, _, policies, caller_keys) = deps.exec.split_trust_mut();
@@ -339,6 +343,18 @@ where
     ) -> Result<bool, SyncError> {
         let held = self.exec.group_policies();
         let outdated = OutdatedRecipients::named_by(self.storage, err, held, reads)?;
+        self.read_again(outdated, now_iso)
+    }
+
+    /// Reads `outdated` again. Returns whether there were any.
+    ///
+    /// # Errors
+    /// Returns the error of the read.
+    pub(super) fn read_again(
+        &mut self,
+        outdated: OutdatedRecipients,
+        now_iso: &str,
+    ) -> Result<bool, SyncError> {
         if outdated.is_empty() {
             return Ok(false);
         }

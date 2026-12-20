@@ -72,6 +72,7 @@ mod commands_remote_org_stored_key;
 mod commands_remote_recover_attachments;
 mod commands_remote_reset;
 mod commands_remote_root;
+mod commands_remote_rotation_marker;
 mod commands_remote_tape_step;
 #[cfg(test)]
 mod commands_remote_test_json;
@@ -165,6 +166,7 @@ mod sync_runtime_events;
 mod sync_state;
 mod sync_step_lanes;
 mod sync_step_setup;
+mod sync_stored_device;
 mod sync_workflow_codec;
 mod sync_workflows;
 #[cfg(target_arch = "wasm32")]
@@ -297,6 +299,8 @@ mod tests_remote_org_groups;
 #[cfg(test)]
 mod tests_remote_org_history_page;
 #[cfg(test)]
+mod tests_remote_org_identities;
+#[cfg(test)]
 mod tests_remote_org_mutations;
 #[cfg(test)]
 mod tests_remote_org_ops;
@@ -320,6 +324,8 @@ mod tests_remote_purge_placement;
 mod tests_remote_reset;
 #[cfg(test)]
 mod tests_remote_roster_rotation;
+#[cfg(test)]
+mod tests_remote_unanswered_rotation;
 #[cfg(test)]
 mod tests_replay_guards;
 #[cfg(test)]
@@ -348,6 +354,8 @@ mod tests_sql_codec;
 mod tests_sql_codec_vectors;
 #[cfg(test)]
 mod tests_sync;
+#[cfg(test)]
+mod tests_sync_credentials_device;
 #[cfg(test)]
 mod tests_sync_recovery_regression;
 #[cfg(test)]

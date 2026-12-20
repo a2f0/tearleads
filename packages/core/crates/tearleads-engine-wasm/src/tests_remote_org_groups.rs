@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
     save_current_principal_policy_bundle,
@@ -62,12 +63,15 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
     let alice = gen_keys(0x81);
     let bob = gen_keys(0x91);
     let mut rng = HostRng::new(host);
+    alice.verify_as(host, USER_ID);
+    bob.verify_as(host, BOB_ID);
+    let mut storage = HostStoragePort::new(host);
     let signer = PrincipalSigner {
         user_id: USER_ID,
         device_id: "root",
         signing_public_key: &alice.verify_key,
         signing_secret_key: &alice.sign_key,
-        checkpoints: RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
+        checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
     };
     let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
     let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str, grants: &[_]| {
@@ -124,6 +128,7 @@ pub(crate) fn cache_policy(host: &NativeCallbackHost, policy: &Value) {
     let mut storage = HostStoragePort::new(host);
     let (kind, id) = (head.principal_type.as_str(), head.principal_id.as_str());
     let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+    let _ = pin_principal_policy_owner(&mut storage, kind, id, ORG_ID).unwrap();
     let mut previous = json!([]);
     if let Some(held) = get_current_principal_policy_bundle(&mut storage, kind, id).unwrap() {
         previous = parse(&held.previous_states_json);
@@ -351,10 +356,7 @@ struct Committed {
 }
 
 fn add_bob() -> Value {
-    json!({
-        "userId": BOB_ID,
-        "identityBundleFingerprint": hex_lower(&sha256_bytes(BOB_ID.as_bytes())),
-    })
+    gen_keys(0x91).as_new_member(BOB_ID)
 }
 
 #[test]

@@ -308,8 +308,8 @@ export function DocumentAttachmentSlots(params: {
     canAttach,
     isEditing,
   });
-  // Nothing to list: leave no empty row in the document's grid.
-  if (cards.length === 0) return null;
+  // Nothing to list or to say: leave no empty row in the document's grid.
+  if (cards.length === 0 && !previewNotice?.attachFailed) return null;
 
   return (
     <div className="structured-document-attachments">

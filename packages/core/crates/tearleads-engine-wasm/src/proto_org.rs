@@ -295,6 +295,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
                     chain_version: e.chain_version,
                     chain_state_hash: e.chain_state_hash,
                     key_epoch_count: usize_to_u64(c.key_epoch_count),
+                    key_rotation_marked: c.key_rotation_marked,
                     contacts_system_slot_v2: c.contacts_system_slot_v2,
                     updated_at: e.updated_at,
                 }

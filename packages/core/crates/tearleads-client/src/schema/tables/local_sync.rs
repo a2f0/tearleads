@@ -18,7 +18,8 @@ use super::super::{TableCategory, TableDefinition, TableKind};
 /// Columns:
 /// - `lane_kind`: Sync lane category, such as `container_parent` or
 ///   `container_documents`. `container_restoration` stores the last reconciled
-///   access loss for a folder.
+///   access loss for a folder, and `container_organization` the organization of a
+///   folder whose row was removed, with the time that row was made.
 /// - `lane_id`: Lane identity. Root parent sync uses `root`, child sync uses a
 ///   parent-prefixed container id, and document lanes use the container id.
 /// - `watermark_updated_at`: Server `updatedAt` value for the stored watermark;
