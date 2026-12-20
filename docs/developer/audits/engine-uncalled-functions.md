@@ -40,7 +40,6 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Checking a leave request | `verify_organization_leave_request` | Entry 16, B18 |
 | Refusing a folder in an organization it left | `is_container_binding_superseded` | Entry 17, described below |
 | Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, described below |
-| Restoring a store subscription | `remove_native_restore_provisioning_attempt` | Entry 20 |
 | Keeping group names for the next start | `save_org_group_display_names` | Entry 13 |
 | Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, lost in part, described below |
 
@@ -271,14 +270,12 @@ engine's way instead. All of this is read.
 
 | Method | Line | Can the app reach it? |
 | --- | --- | --- |
-| `prepareNativeSubscriptionRestoreOrganization` | 210 | **Yes**, [`useRestoreOrganizationWiring.ts:22`](../../../packages/app/src/mini-apps/org-manager/billing/useRestoreOrganizationWiring.ts). Entry 20 |
-| `completeNativeSubscriptionRestoreOrganization` | 136 | Not today: `useRestoreOrganizationWiring.ts:54` comes after the step above. Entry 20 |
 | `bootstrapLocalRootContainer` | 117 | No. [`useBootstrapCryptoSessionContainer.ts:89`](../../../packages/app/src/providers/crypto/useBootstrapCryptoSessionContainer.ts) waits for the engine, and [`localIdentityGeneration.ts:72`](../../../packages/app/src/providers/identity/localIdentityGeneration.ts) and [`localIdentitySwitching.ts:273`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts) are skipped with it |
 | `createOrganization` | 132 | No. [`useOrgSwitcher.ts:74`](../../../packages/app/src/mini-apps/org-manager/organization/useOrgSwitcher.ts) needs an open database, and that is the engine |
-| `login` | 152 | No. [`useCryptoAuthActions.ts:95`](../../../packages/app/src/providers/crypto/useCryptoAuthActions.ts) first waits until the engine is open |
-| `registerIdentity` | 216 | No. [`useRegisterCurrentIdentity.ts:124`](../../../packages/app/src/identity/useRegisterCurrentIdentity.ts) is offered only with the engine open |
+| `login` | 146 | No. [`useCryptoAuthActions.ts:95`](../../../packages/app/src/providers/crypto/useCryptoAuthActions.ts) first waits until the engine is open |
+| `registerIdentity` | 204 | No. [`useRegisterCurrentIdentity.ts:124`](../../../packages/app/src/identity/useRegisterCurrentIdentity.ts) is offered only with the engine open |
 | `clearRemoteSyncState` | 128 | No caller. The engine has its own command of that name |
-| `recoverPurgedOrganization` | 220 | No caller. The app recovers through the engine |
+| `recoverPurgedOrganization` | 208 | No caller. The app recovers through the engine |
 
 An engine that closes between the check and the call would still lead to `login`
 or `createOrganization`. The user then sees an error and can try again.

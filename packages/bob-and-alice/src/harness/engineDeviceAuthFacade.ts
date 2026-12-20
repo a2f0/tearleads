@@ -221,20 +221,6 @@ export function createEngineSessionFacade(deps: EngineAuthFacadeDeps): Session {
         }
         return result.result;
       },
-      completeNativeSubscriptionRestoreOrganization(organizationId: string) {
-        return shell.session.completeNativeSubscriptionRestoreOrganization(
-          organizationId,
-        );
-      },
-      prepareNativeSubscriptionRestoreOrganization(
-        options?: Parameters<
-          Session["prepareNativeSubscriptionRestoreOrganization"]
-        >[0],
-      ) {
-        return shell.session.prepareNativeSubscriptionRestoreOrganization(
-          options,
-        );
-      },
       setAuthToken(authToken: string | null) {
         shell.session.setAuthToken(authToken);
         void syncAfterAuth().catch(() => undefined);

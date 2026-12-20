@@ -103,7 +103,7 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = ctx.load_checkpoints(storage)?;
     let mut sorted: Vec<(usize, &str)> = Vec::with_capacity(ids.len());
     for cid in ids {
         let proj = plan_state.projections_by_id.get(cid).ok_or_else(|| {

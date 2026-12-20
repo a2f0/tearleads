@@ -82,7 +82,30 @@ fn decode_create_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, 
         "replacementSignerPublicKey",
     )?;
     let user_id = require_opt_non_empty(req.user_id.as_deref(), "userId")?.to_owned();
+    #[cfg(not(feature = "billing"))]
+    if req.native_subscription_restore {
+        return Err(EngineProtoError::invalid_argument(
+            "nativeSubscriptionRestore is unavailable in this build",
+        ));
+    }
+    #[cfg(feature = "billing")]
+    if req.native_subscription_restore && replaces_organization_id.is_some() {
+        return Err(EngineProtoError::invalid_argument(
+            "nativeSubscriptionRestore cannot be combined with replacesOrganizationId",
+        ));
+    }
     if req.finalize_replacement {
+        #[cfg(feature = "billing")]
+        if req.native_subscription_restore {
+            return Ok(OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
+                user_id,
+                organization_id: require_opt_non_empty(
+                    req.organization_id.as_deref(),
+                    "organizationId",
+                )?
+                .to_owned(),
+            });
+        }
         let replaced = replaces_organization_id.ok_or_else(|| {
             EngineProtoError::invalid_argument(
                 "finalizeReplacement requires 'replacesOrganizationId'",
@@ -93,12 +116,6 @@ fn decode_create_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, 
             user_id,
             signer_public_key: replacement_signer_public_key,
         });
-    }
-    #[cfg(not(feature = "billing"))]
-    if req.native_subscription_restore {
-        return Err(EngineProtoError::invalid_argument(
-            "nativeSubscriptionRestore is unavailable in this build",
-        ));
     }
     Ok(OrgWorkflowSpec::CreateOrganization {
         user_id,
@@ -121,11 +138,23 @@ fn decode_create_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, 
 fn decode_provision_org(
     req: &RemoteOrgWorkflowRequest,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
+    #[cfg(not(feature = "billing"))]
+    if req.native_subscription_restore {
+        return Err(EngineProtoError::invalid_argument(
+            "nativeSubscriptionRestore is unavailable in this build",
+        ));
+    }
     let user_id = require_opt_non_empty(req.user_id.as_deref(), "userId")?.to_owned();
     let replaces_organization_id = opt_string(
         req.replaces_organization_id.as_deref(),
         "replacesOrganizationId",
     )?;
+    #[cfg(feature = "billing")]
+    if req.native_subscription_restore && replaces_organization_id.is_some() {
+        return Err(EngineProtoError::invalid_argument(
+            "nativeSubscriptionRestore cannot be combined with replacesOrganizationId",
+        ));
+    }
     let profile = decode_org_profile_and_containers(
         req.organization_profile_name.as_deref(),
         req.roster_profile_nickname.as_deref(),
@@ -137,6 +166,8 @@ fn decode_provision_org(
         roster_profile_nickname: profile.roster_profile_nickname,
         system_containers: profile.system_containers,
         replaces_organization_id,
+        #[cfg(feature = "billing")]
+        native_subscription_restore: req.native_subscription_restore,
     })
 }
 

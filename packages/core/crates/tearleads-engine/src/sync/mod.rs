@@ -322,6 +322,8 @@ pub mod step_self_keys;
 mod step_self_keys_tests;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
+#[cfg(test)]
+pub(crate) mod unread_people_tests;
 /// Resumable verified fetch and pin of a user's root identity.
 pub mod user_identity_step;
 /// Resumable verified reads shared by blocking and step-driven hosts.
@@ -362,6 +364,7 @@ pub use self::hex_digest::{decode_sha256_hex, hex_lower, is_sha256_hex};
 pub use self::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
 };
+pub use self::served_organization::check_known_organization;
 pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};
 pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 

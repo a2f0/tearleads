@@ -25,6 +25,8 @@ use crate::tests_remote_org_mutations::API;
 mod founders;
 #[path = "tests_remote_org_group_owners.rs"]
 mod owners;
+#[path = "tests_remote_org_unread_people.rs"]
+mod unread_people;
 
 pub(super) const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
 

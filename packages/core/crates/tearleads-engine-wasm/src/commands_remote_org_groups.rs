@@ -373,6 +373,9 @@ fn submit_with_containers<H: EngineHostCallbacks>(
     let inputs = RematMutationInputs {
         author: spec.author.loaded()?,
         user_targets,
+        user_chain_histories: executor
+            .as_deref()
+            .map(DefaultSyncLaneExecutor::trusted_chain_histories),
         caller_keys: &containers.caller_keys,
         group_policies: &group_policies,
         now_iso,

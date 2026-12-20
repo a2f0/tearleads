@@ -57,14 +57,7 @@ pub(crate) fn parse_extended_org_workflow_spec(
         | "setGrant"
         | "revokeGrant" => parse_group_commit_spec(operation, params),
         "createOrganization" => parse_create_org(params),
-        "provisionOrganization" => Ok(OrgWorkflowSpec::ProvisionOrganization {
-            user_id: req_str(params, "userId")?.to_owned(),
-            organization_profile_name: opt_str(params, "organizationProfileName")?
-                .map(str::to_owned),
-            roster_profile_nickname: opt_str(params, "rosterProfileNickname")?.map(str::to_owned),
-            system_containers: crate::commands_remote_auth_parse::parse_system_containers(params)?,
-            replaces_organization_id: opt_str(params, "replacesOrganizationId")?.map(str::to_owned),
-        }),
+        "provisionOrganization" => parse_provision_org(params),
         "leaveOrganization" => parse_leave_org(params),
         "listUserOrganizations" => Ok(OrgWorkflowSpec::ListUserOrganizations),
         "updateOrganizationMembership" => {
@@ -165,9 +158,54 @@ fn parse_import_verified_user(params: &Value) -> Result<OrgWorkflowSpec, (&'stat
 
 #[cfg(test)]
 #[inline(never)]
+fn parse_provision_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    let native_subscription_restore = opt_bool(params, "nativeSubscriptionRestore", false)?;
+    #[cfg(not(feature = "billing"))]
+    if native_subscription_restore {
+        return Err((
+            "invalid_params",
+            "nativeSubscriptionRestore is unavailable in this build".to_owned(),
+        ));
+    }
+    let replaces_organization_id = opt_str(params, "replacesOrganizationId")?.map(str::to_owned);
+    #[cfg(feature = "billing")]
+    if native_subscription_restore && replaces_organization_id.is_some() {
+        return Err((
+            "invalid_params",
+            "nativeSubscriptionRestore cannot be combined with replacesOrganizationId".to_owned(),
+        ));
+    }
+    Ok(OrgWorkflowSpec::ProvisionOrganization {
+        user_id: req_str(params, "userId")?.to_owned(),
+        organization_profile_name: opt_str(params, "organizationProfileName")?.map(str::to_owned),
+        roster_profile_nickname: opt_str(params, "rosterProfileNickname")?.map(str::to_owned),
+        system_containers: crate::commands_remote_auth_parse::parse_system_containers(params)?,
+        replaces_organization_id,
+        #[cfg(feature = "billing")]
+        native_subscription_restore,
+    })
+}
+
+#[cfg(test)]
+#[inline(never)]
 fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
     let finalize_replacement = opt_bool(params, "finalizeReplacement", false)?;
+    let native_subscription_restore = opt_bool(params, "nativeSubscriptionRestore", false)?;
+    #[cfg(not(feature = "billing"))]
+    if native_subscription_restore {
+        return Err((
+            "invalid_params",
+            "nativeSubscriptionRestore is unavailable in this build".to_owned(),
+        ));
+    }
     let replaces_organization_id = opt_str(params, "replacesOrganizationId")?.map(str::to_owned);
+    #[cfg(feature = "billing")]
+    if native_subscription_restore && replaces_organization_id.is_some() {
+        return Err((
+            "invalid_params",
+            "nativeSubscriptionRestore cannot be combined with replacesOrganizationId".to_owned(),
+        ));
+    }
     let replacement_signer_public_key = if params
         .get("replacementSignerPublicKeyBase64")
         .is_some_and(|v| !v.is_null())
@@ -177,6 +215,13 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
         None
     };
     if finalize_replacement {
+        #[cfg(feature = "billing")]
+        if native_subscription_restore {
+            return Ok(OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
+                user_id: req_str(params, "userId")?.to_owned(),
+                organization_id: req_str(params, "organizationId")?.to_owned(),
+            });
+        }
         let replaced = replaces_organization_id.ok_or_else(|| {
             (
                 "invalid_params",
@@ -189,13 +234,6 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
             signer_public_key: replacement_signer_public_key,
         });
     }
-    #[cfg(not(feature = "billing"))]
-    if opt_bool(params, "nativeSubscriptionRestore", false)? {
-        return Err((
-            "invalid_params",
-            "nativeSubscriptionRestore is unavailable in this build".to_owned(),
-        ));
-    }
     Ok(OrgWorkflowSpec::CreateOrganization {
         user_id: req_str(params, "userId")?.to_owned(),
         organization_id: req_str(params, "organizationId")?.to_owned(),
@@ -204,7 +242,7 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
         creation_intent: opt_str(params, "creationIntent")?.map(str::to_owned),
         replaces_organization_id,
         #[cfg(feature = "billing")]
-        native_subscription_restore: opt_bool(params, "nativeSubscriptionRestore", false)?,
+        native_subscription_restore,
         replacement_signer_public_key,
     })
 }

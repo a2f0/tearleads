@@ -1,5 +1,7 @@
 //! Error types for the Rust imperative sync engine.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
@@ -121,6 +123,15 @@ pub enum SyncError {
     /// A key was about to be wrapped for a state this device has moved past.
     #[error("the state held for {0} is stale")]
     RecipientBehind(Recipient),
+    /// A folder about to get a new key is shared with people whose key this device lacks, or
+    /// holds only an older one of than the folder names. Each comes with the device states
+    /// that the verified folder names.
+    #[error("the keys of the people {0:?} have to be read first")]
+    PeopleUnread(BTreeMap<String, Vec<String>>),
+    /// Folders that get a new key with another one are signed by somebody whose key this
+    /// device lacks.
+    #[error("the signers of the folders {0:?} have to be read first")]
+    SignersUnread(Vec<String>),
     /// The signed state of a folder that a listing has named again could not be
     /// read or used yet. The user has not seen the folder, so it is no refusal.
     #[error("a listed folder is read again later: {0}")]
@@ -186,6 +197,8 @@ impl SyncError {
                 | Self::PreparationExhausted { .. }
                 | Self::AmbiguousPreparationOutcome(_)
                 | Self::RecipientBehind(_)
+                | Self::PeopleUnread(_)
+                | Self::SignersUnread(_)
                 | Self::RestorationDeferred(_)
                 | Self::ContainerKekRepairRequired { .. }
                 | Self::HttpStatus {
