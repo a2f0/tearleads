@@ -189,8 +189,11 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
     for cid in next_links {
         let ctr = get_container(storage, cid)?
             .ok_or_else(|| EditingError::ContainerNotFound(cid.clone()))?;
+        // A root made on this device has no organization until it is folded into
+        // the account's one. A document that has no folder yet may go there.
+        let is_local_birth_folder = current_links.is_empty() && ctr.organization_id.is_empty();
         if let Some(ref org) = expected_org {
-            if ctr.organization_id != *org {
+            if ctr.organization_id != *org && !is_local_birth_folder {
                 return Err(EditingError::InvalidInput(format!(
                     "cannot relink document across organizations ('{org}' vs '{}')",
                     ctr.organization_id

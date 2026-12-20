@@ -13,7 +13,8 @@ use tearleads_client::repos::document_runtime::restore_attachment_slots;
 #[cfg(test)]
 use tearleads_client::repos::documents::list_document_projections_in_container;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
+    DocumentRecord, DocumentSyncFailure, get_document, get_document_projection,
+    list_document_container_links,
 };
 use tearleads_engine::crdt::document_shape::{
     DocumentAttachment, DocumentRow, RawFieldValue, initialize_document_kind,
@@ -119,7 +120,18 @@ fn resolve_container_links_and_org<H: EngineHostCallbacks>(
         })
         .map(|c| c.organization_id)
         .filter(|org| !org.is_empty());
-    let effective_org_id = container_org_id.or_else(|| fallback_org_id.map(str::to_owned));
+    // A save that names no folder leaves a document in the organization it was
+    // made in, whichever one the page shows meanwhile.
+    let stored_org_id = if container_id.is_none() {
+        get_document_projection(storage, local_id)
+            .map_err(crate::cmd_errors::repo_err)?
+            .and_then(|projection| projection.organization_id)
+    } else {
+        None
+    };
+    let effective_org_id = container_org_id
+        .or(stored_org_id)
+        .or_else(|| fallback_org_id.map(str::to_owned));
     Ok((existing_links, effective_org_id))
 }
 
