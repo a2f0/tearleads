@@ -66,15 +66,21 @@ test("a refused detach is dropped once the attachment is restored", async () => 
   // API judges the detach only after it has the restore.
   const before = laptopStore.getSnapshot();
   const beforeRestore = laptop.transport.history.length;
-  expect(
-    await laptopStore.restoreContent({
-      attachments: [attachment],
-      rows: [],
-      structuredFields: before.structuredFields,
-      text: before.text,
-    }),
-  ).toBe(true);
+  const hasUnsentEdit = async () =>
+    (
+      await laptop.sdk.containerContents.documentQueries().listPendingWrites()
+    ).some((row) => row.remoteId === documentId);
+  expect(await hasUnsentEdit()).toBe(false);
+  const restored = laptopStore.restoreContent({
+    attachments: [attachment],
+    rows: [],
+    structuredFields: before.structuredFields,
+    text: before.text,
+  });
+  // The stored restore waits behind the laptop's own detach, which fails now.
+  await until(hasUnsentEdit, "the laptop to store the restore");
   laptopDetach.drop();
+  expect(await restored).toBe(true);
   await until(
     () =>
       laptop.transport.history
@@ -91,7 +97,10 @@ test("a refused detach is dropped once the attachment is restored", async () => 
       .slice(beforeDetach)
       .filter(isDetach)
       .map(({ status, errorCode }) => ({ status, errorCode }));
-  await until(() => detaches().length > 0, "the phone's detach to be judged");
+  await until(
+    () => detaches()[0]?.status !== undefined,
+    "the phone's detach to be judged",
+  );
   expect(detaches()[0]).toEqual({
     status: 409,
     errorCode: "attachment_document_changed",
