@@ -49,6 +49,66 @@ fn parse_provisioning_row(
     })
 }
 
+const SELECT_PROVISIONING_COLS: &str = "replaced_organization_id, user_id, organization_id, root_container_id, identity_bundle_format, serialized_artifacts, creation_intent, created_at";
+
+fn validate_provisioning_attempt_ids(
+    attempt: &OrganizationProvisioningAttempt,
+) -> Result<(), RepoError> {
+    if attempt.replaced_organization_id.is_empty()
+        || attempt.user_id.is_empty()
+        || attempt.organization_id.is_empty()
+    {
+        return Err(RepoError::invalid_input(
+            "organization provisioning attempt requires non-empty ids",
+        ));
+    }
+    Ok(())
+}
+
+fn provisioning_attempt_bindings(attempt: &OrganizationProvisioningAttempt) -> Vec<SqlValue> {
+    vec![
+        SqlValue::Text(attempt.replaced_organization_id.clone()),
+        SqlValue::Text(attempt.user_id.clone()),
+        SqlValue::Text(attempt.organization_id.clone()),
+        SqlValue::Text(attempt.root_container_id.clone()),
+        SqlValue::Integer(attempt.identity_bundle_format),
+        SqlValue::Text(attempt.serialized_artifacts.clone()),
+        opt_text_bind(attempt.creation_intent.as_deref()),
+        SqlValue::Text(attempt.created_at.clone()),
+    ]
+}
+
+fn select_provisioning_attempt<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    where_clause: &str,
+    bindings: Vec<SqlValue>,
+) -> Result<Option<OrganizationProvisioningAttempt>, RepoError> {
+    let sql = format!(
+        r#"SELECT {SELECT_PROVISIONING_COLS}
+           FROM "organization_provisioning_attempts"
+           WHERE {where_clause}
+           LIMIT 1"#
+    );
+    let res = exec_sql(storage, &sql, bindings)?;
+    res.rows.first().map(parse_provisioning_row).transpose()
+}
+
+fn select_attempt_by_pair<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    where_clause: &str,
+    first: &str,
+    second: &str,
+) -> Result<Option<OrganizationProvisioningAttempt>, RepoError> {
+    select_provisioning_attempt(
+        storage,
+        where_clause,
+        vec![
+            SqlValue::Text(first.to_owned()),
+            SqlValue::Text(second.to_owned()),
+        ],
+    )
+}
+
 /// Reads an `organization_provisioning_attempts` row by `replaced_organization_id`.
 ///
 /// # Errors
@@ -57,15 +117,102 @@ pub fn get_org_provisioning_attempt<S: StoragePort + ?Sized>(
     storage: &mut S,
     replaced_organization_id: &str,
 ) -> Result<Option<OrganizationProvisioningAttempt>, RepoError> {
-    let res = exec_sql(
+    select_provisioning_attempt(
         storage,
-        r#"SELECT replaced_organization_id, user_id, organization_id, root_container_id,
-                  identity_bundle_format, serialized_artifacts, creation_intent, created_at
-           FROM "organization_provisioning_attempts"
-           WHERE replaced_organization_id = ?1"#,
+        "replaced_organization_id = ?1",
         vec![SqlValue::Text(replaced_organization_id.to_owned())],
-    )?;
-    res.rows.first().map(parse_provisioning_row).transpose()
+    )
+}
+
+/// Reads an `organization_provisioning_attempts` row by `(user_id, organization_id)`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn get_org_provisioning_attempt_by_organization_id<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    user_id: &str,
+    organization_id: &str,
+) -> Result<Option<OrganizationProvisioningAttempt>, RepoError> {
+    select_attempt_by_pair(
+        storage,
+        "user_id = ?1 AND organization_id = ?2",
+        user_id,
+        organization_id,
+    )
+}
+
+/// Atomically stores `attempt` in `organization_provisioning_attempts`, replacing
+/// any prior attempt for the same user with the same `replaced_organization_id`
+/// or `(user_id, creation_intent)`, and returns the replaced row if one existed.
+///
+/// Used when committing the attempt row ahead of an outgoing `POST /organizations`
+/// request so a stale attempt replaced inside a rolled-back workflow savepoint
+/// (for example after a user key-epoch rotation) is also replaced on disk.
+///
+/// # Errors
+/// Returns [`RepoError::InvalidInput`], [`RepoError::Conflict`], [`RepoError::Storage`],
+/// or [`RepoError::CorruptRow`].
+pub fn upsert_org_provisioning_attempt<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    attempt: &OrganizationProvisioningAttempt,
+) -> Result<Option<OrganizationProvisioningAttempt>, RepoError> {
+    validate_provisioning_attempt_ids(attempt)?;
+    run_in_savepoint(storage, "upsert_org_prov_attempt", |tx| {
+        let by_intent = match attempt.creation_intent.as_deref() {
+            Some(intent) => select_attempt_by_pair(
+                tx,
+                "user_id = ?1 AND creation_intent = ?2",
+                &attempt.user_id,
+                intent,
+            )?,
+            None => None,
+        };
+        let by_key = select_attempt_by_pair(
+            tx,
+            "replaced_organization_id = ?1 AND user_id = ?2",
+            &attempt.replaced_organization_id,
+            &attempt.user_id,
+        )?;
+        let prior = match (by_intent, by_key) {
+            (Some(intent_row), Some(key_row))
+                if intent_row.replaced_organization_id != key_row.replaced_organization_id
+                    || intent_row.organization_id != key_row.organization_id =>
+            {
+                return Err(RepoError::Conflict(
+                    "organization provisioning attempt matches two distinct existing rows"
+                        .to_owned(),
+                ));
+            }
+            (Some(intent_row), _) => Some(intent_row),
+            (None, key_row) => key_row,
+        };
+        if let Some(intent) = attempt.creation_intent.as_deref() {
+            let _ = exec_sql(
+                tx,
+                r#"DELETE FROM "organization_provisioning_attempts"
+                   WHERE user_id = ?1 AND creation_intent = ?2"#,
+                vec![
+                    SqlValue::Text(attempt.user_id.clone()),
+                    SqlValue::Text(intent.to_owned()),
+                ],
+            )?;
+        }
+        let _ = delete_org_provisioning_attempt(
+            tx,
+            &attempt.replaced_organization_id,
+            &attempt.user_id,
+            None,
+        )?;
+        let _ = exec_sql(
+            tx,
+            &format!(
+                r#"INSERT INTO "organization_provisioning_attempts" ({SELECT_PROVISIONING_COLS})
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#
+            ),
+            provisioning_attempt_bindings(attempt),
+        )?;
+        Ok(prior)
+    })
 }
 
 /// Atomically inserts `candidate` (`ON CONFLICT DO NOTHING`) and returns either
@@ -78,65 +225,37 @@ pub fn load_or_save_org_provisioning_attempt<S: StoragePort + ?Sized>(
     storage: &mut S,
     candidate: &OrganizationProvisioningAttempt,
 ) -> Result<OrganizationProvisioningAttempt, RepoError> {
-    if candidate.replaced_organization_id.is_empty()
-        || candidate.user_id.is_empty()
-        || candidate.organization_id.is_empty()
-    {
-        return Err(RepoError::invalid_input(
-            "organization provisioning attempt requires non-empty ids",
-        ));
-    }
+    validate_provisioning_attempt_ids(candidate)?;
     run_in_savepoint(storage, "org_prov_attempt", |tx| {
         let _ = exec_sql(
             tx,
-            r#"INSERT INTO "organization_provisioning_attempts"
-                 (replaced_organization_id, user_id, organization_id, root_container_id,
-                  identity_bundle_format, serialized_artifacts, creation_intent, created_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-               ON CONFLICT DO NOTHING"#,
-            vec![
-                SqlValue::Text(candidate.replaced_organization_id.clone()),
-                SqlValue::Text(candidate.user_id.clone()),
-                SqlValue::Text(candidate.organization_id.clone()),
-                SqlValue::Text(candidate.root_container_id.clone()),
-                SqlValue::Integer(candidate.identity_bundle_format),
-                SqlValue::Text(candidate.serialized_artifacts.clone()),
-                opt_text_bind(candidate.creation_intent.as_deref()),
-                SqlValue::Text(candidate.created_at.clone()),
-            ],
+            &format!(
+                r#"INSERT INTO "organization_provisioning_attempts" ({SELECT_PROVISIONING_COLS})
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                   ON CONFLICT DO NOTHING"#
+            ),
+            provisioning_attempt_bindings(candidate),
         )?;
-        let res = if let Some(intent) = candidate.creation_intent.as_deref() {
-            exec_sql(
+        let existing = match candidate.creation_intent.as_deref() {
+            Some(intent) => select_attempt_by_pair(
                 tx,
-                r#"SELECT replaced_organization_id, user_id, organization_id, root_container_id,
-                          identity_bundle_format, serialized_artifacts, creation_intent, created_at
-                   FROM "organization_provisioning_attempts"
-                   WHERE user_id = ?1 AND creation_intent = ?2"#,
-                vec![
-                    SqlValue::Text(candidate.user_id.clone()),
-                    SqlValue::Text(intent.to_owned()),
-                ],
-            )?
-        } else {
-            exec_sql(
+                "user_id = ?1 AND creation_intent = ?2",
+                &candidate.user_id,
+                intent,
+            )?,
+            None => select_attempt_by_pair(
                 tx,
-                r#"SELECT replaced_organization_id, user_id, organization_id, root_container_id,
-                          identity_bundle_format, serialized_artifacts, creation_intent, created_at
-                   FROM "organization_provisioning_attempts"
-                   WHERE replaced_organization_id = ?1 AND user_id = ?2"#,
-                vec![
-                    SqlValue::Text(candidate.replaced_organization_id.clone()),
-                    SqlValue::Text(candidate.user_id.clone()),
-                ],
-            )?
+                "replaced_organization_id = ?1 AND user_id = ?2",
+                &candidate.replaced_organization_id,
+                &candidate.user_id,
+            )?,
         };
-        let row = res.rows.first().ok_or_else(|| {
+        existing.ok_or_else(|| {
             RepoError::Conflict(format!(
                 "provisioning attempt for {} conflicts with another intent or user",
                 candidate.replaced_organization_id
             ))
-        })?;
-        parse_provisioning_row(row)
+        })
     })
 }
 
@@ -175,6 +294,36 @@ pub fn delete_org_provisioning_attempt<S: StoragePort + ?Sized>(
             ],
         )?
     };
+    Ok(res.rows_affected > 0)
+}
+
+/// Deletes any ordinary (intent-keyed) `organization_provisioning_attempts` row
+/// for `(user_id, organization_id)` once the organization is known locally, so a
+/// later deliberate creation with the same name mints a new organization instead
+/// of reusing the completed attempt.
+///
+/// Replacement and native-restore attempts (`creation_intent IS NULL`) are
+/// preserved because they stay live until their explicit finalization or
+/// subscription-claim step completes.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn delete_ordinary_org_provisioning_attempt_by_organization_id<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    user_id: &str,
+    organization_id: &str,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"DELETE FROM "organization_provisioning_attempts"
+           WHERE user_id = ?1
+             AND organization_id = ?2
+             AND creation_intent IS NOT NULL"#,
+        vec![
+            SqlValue::Text(user_id.to_owned()),
+            SqlValue::Text(organization_id.to_owned()),
+        ],
+    )?;
     Ok(res.rows_affected > 0)
 }
 

@@ -13,7 +13,8 @@ use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_rotation_marker::{
-    keep_rotation_marker, read_rotation_marker, refuse_unmarked_request,
+    OrgAttemptReplayState, YieldPrecommit, keep_yield_precommit, read_yield_precommit,
+    refuse_unmarked_request, restore_org_attempt_for_replay,
 };
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_secrets::{
@@ -131,6 +132,7 @@ impl WasmSyncRuntime {
         input: &TapeStepInput<'_>,
         completed: &mut Vec<RecordedHttpStep>,
         rng_tape: &mut Zeroizing<Vec<u8>>,
+        org_attempt_replay: &mut Option<Box<OrgAttemptReplayState>>,
     ) -> RemoteStepOutcome {
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(input.now_ms);
@@ -148,8 +150,13 @@ impl WasmSyncRuntime {
 
         let mut executor_scratch = self.executor.clone();
         let mut captured_keying_err: Option<SyncError> = None;
-        let mut marker = None;
+        let mut precommit = None;
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
+            if let Some(replay) = org_attempt_replay.as_deref()
+                && let Err(err) = restore_org_attempt_for_replay(tx, replay)
+            {
+                return refuse_unmarked_request(&err, completed);
+            }
             let mut http = StepHttpPort::tape(std::mem::take(completed));
             let mut rng = HostRng::with_tape(host, rng_tape);
             let exec_res = dispatch_tape_spec(
@@ -166,50 +173,26 @@ impl WasmSyncRuntime {
                 last_ok_body.as_deref().map(Vec::as_slice),
             );
             let (returned_completed, phase) = http.into_tape_parts();
-            let may_have_committed = returned_completed
-                .iter()
-                .any(RecordedHttpStep::server_may_have_committed);
-            let completed_len = returned_completed.len();
             *completed = returned_completed;
-            match phase {
-                TapePhase::Captured(captured) => {
-                    match read_rotation_marker(tx, &api_origin, input.spec, &captured) {
-                        Ok(written) => {
-                            marker = written;
-                            RemoteStepOutcome::Yield(captured)
-                        }
-                        Err(err) => refuse_unmarked_request(&err, completed),
-                    }
-                }
-                TapePhase::Replaying { cursor } if cursor >= completed_len => match exec_res {
-                    Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
-                        ok: true,
-                        payload,
-                        invalidate_slices,
-                    },
-                    Err(err) => {
-                        let payload = encode_sync_error_payload(&err, may_have_committed);
-                        let invalidate_slices = refused_folder_slices(input.spec, &err);
-                        if matches!(err, SyncError::Keying(_)) {
-                            captured_keying_err = Some(err);
-                        }
-                        RemoteStepOutcome::Finished {
-                            ok: false,
-                            payload,
-                            invalidate_slices,
-                        }
-                    }
-                },
-                TapePhase::Diverged | TapePhase::Replaying { .. } => RemoteStepOutcome::Diverged {
-                    message:
-                        "remote workflow aborted because local state changed between HTTP steps"
-                            .to_owned(),
-                    server_may_have_committed: may_have_committed,
-                },
-            }
+            finish_tape_phase(
+                tx,
+                &api_origin,
+                input.spec,
+                completed,
+                phase,
+                exec_res,
+                &mut precommit,
+                &mut captured_keying_err,
+            )
         });
-        if let Some(marker) = &marker
-            && let Err(err) = keep_rotation_marker(&mut storage, &api_origin, marker, input.now_iso)
+        if let Some(precommit) = &precommit
+            && let Err(err) = keep_yield_precommit(
+                &mut storage,
+                &api_origin,
+                precommit,
+                input.now_iso,
+                org_attempt_replay,
+            )
         {
             step_result = refuse_unmarked_request(&err, completed);
         }
@@ -308,6 +291,57 @@ impl WasmSyncRuntime {
             }
             _ => {}
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_tape_phase<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    api_origin: &str,
+    spec: &RemoteTapeSpec,
+    completed: &[RecordedHttpStep],
+    phase: TapePhase,
+    exec_res: Result<(Value, Vec<&'static str>), SyncError>,
+    precommit: &mut Option<YieldPrecommit>,
+    captured_keying_err: &mut Option<SyncError>,
+) -> RemoteStepOutcome {
+    let may_have_committed = completed
+        .iter()
+        .any(RecordedHttpStep::server_may_have_committed);
+    match phase {
+        TapePhase::Captured(captured) => {
+            match read_yield_precommit(tx, api_origin, spec, &captured) {
+                Ok(written) => {
+                    *precommit = written;
+                    RemoteStepOutcome::Yield(captured)
+                }
+                Err(err) => refuse_unmarked_request(&err, completed),
+            }
+        }
+        TapePhase::Replaying { cursor } if cursor >= completed.len() => match exec_res {
+            Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
+                ok: true,
+                payload,
+                invalidate_slices,
+            },
+            Err(err) => {
+                let payload = encode_sync_error_payload(&err, may_have_committed);
+                let invalidate_slices = refused_folder_slices(spec, &err);
+                if matches!(err, SyncError::Keying(_)) {
+                    *captured_keying_err = Some(err);
+                }
+                RemoteStepOutcome::Finished {
+                    ok: false,
+                    payload,
+                    invalidate_slices,
+                }
+            }
+        },
+        TapePhase::Diverged | TapePhase::Replaying { .. } => RemoteStepOutcome::Diverged {
+            message: "remote workflow aborted because local state changed between HTTP steps"
+                .to_owned(),
+            server_may_have_committed: may_have_committed,
+        },
     }
 }
 
