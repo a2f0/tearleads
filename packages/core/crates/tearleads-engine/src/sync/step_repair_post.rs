@@ -136,7 +136,7 @@ impl RepairDocumentAncestorsStep {
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let (served_by_id, outdated) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
-        let refresh = RecipientRefreshStep::new(outdated, &self.warmed_target_users);
+        let refresh = RecipientRefreshStep::new(outdated, &mut self.warmed_target_users);
         self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, refresh, None)
     }
 
@@ -190,7 +190,7 @@ impl RepairDocumentAncestorsStep {
         self.rollback.query_sent();
         self.phase = RepairPhase::RefreshCitedPolicies {
             ctx,
-            refresh: RecipientRefreshStep::new(cited, &self.warmed_target_users),
+            refresh: RecipientRefreshStep::new(cited, &mut self.warmed_target_users),
         };
         Ok(())
     }

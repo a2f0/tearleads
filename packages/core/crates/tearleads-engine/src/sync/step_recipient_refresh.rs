@@ -45,6 +45,8 @@ impl RecipientReads {
 #[derive(Debug, Default)]
 pub(super) struct OutdatedRecipients {
     pub(super) users: Vec<String>,
+    /// Those of `users` whose devices have changed since they were read.
+    changed: Vec<String>,
     pub(super) groups: Vec<ReferencedGroupTarget>,
 }
 
@@ -83,7 +85,11 @@ impl OutdatedRecipients {
             match (field("subjectType"), field("subjectId")) {
                 (Some("user"), Some(id)) if !id.is_empty() => {
                     let held = exec.user_targets().get(id);
-                    if held.is_none_or(|target| checkpoints.check_target(target).is_err()) {
+                    let changed = held.is_some_and(|t| checkpoints.check_target(t).is_err());
+                    if changed {
+                        self.changed.push(id.to_owned());
+                    }
+                    if changed || held.is_none() {
                         self.users.push(id.to_owned());
                     }
                 }
@@ -146,17 +152,17 @@ impl OutdatedRecipients {
         let mut named = match err {
             SyncError::RecipientBehind(Recipient::User(id)) => Self {
                 users: vec![id.clone()],
-                groups: Vec::new(),
+                ..Self::default()
             },
             SyncError::RecipientBehind(Recipient::Group(id)) => {
                 let known = get_principal_policy_checkpoint(storage, "group", id)?;
                 let group = held.get(id).zip(known);
                 Self {
-                    users: Vec::new(),
                     groups: group
                         .map(|(policy, known)| held_group(policy, &known.organization_id))
                         .into_iter()
                         .collect(),
+                    ..Self::default()
                 }
             }
             other => Self::cited_by_refusal(storage, other)?,
@@ -208,7 +214,14 @@ enum RefreshPhase {
 pub(super) struct RecipientRefreshStep(RefreshPhase);
 
 impl RecipientRefreshStep {
-    pub(super) fn new(outdated: OutdatedRecipients, attempted_users: &BTreeSet<String>) -> Self {
+    /// Skips `attempted_users`, except those who have changed since they were read.
+    pub(super) fn new(
+        outdated: OutdatedRecipients,
+        attempted_users: &mut BTreeSet<String>,
+    ) -> Self {
+        for user in &outdated.changed {
+            let _ = attempted_users.remove(user);
+        }
         let users = PeerChainWarmupStep::new(outdated.users, attempted_users);
         Self(RefreshPhase::Users(users, outdated.groups))
     }
@@ -335,7 +348,7 @@ where
             return Ok(false);
         }
         let mut attempted_users = BTreeSet::new();
-        let mut step = RecipientRefreshStep::new(outdated, &attempted_users);
+        let mut step = RecipientRefreshStep::new(outdated, &mut attempted_users);
         run_step_machine_blocking(
             self.exec,
             self.storage,

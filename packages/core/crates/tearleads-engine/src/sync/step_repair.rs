@@ -405,7 +405,7 @@ impl RepairDocumentAncestorsStep {
                 stale_level_id,
                 inaccessible_policy,
                 stale_proj,
-                refresh: RecipientRefreshStep::new(outdated, &self.warmed_target_users),
+                refresh: RecipientRefreshStep::new(outdated, &mut self.warmed_target_users),
             };
             return Ok(None);
         }
