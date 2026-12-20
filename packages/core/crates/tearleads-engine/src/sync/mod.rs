@@ -166,6 +166,8 @@ mod invented_signer_batch_tests;
 #[cfg(test)]
 mod invented_signer_policy_tests;
 #[cfg(test)]
+mod invented_signer_policy_v2_tests;
+#[cfg(test)]
 mod invented_signer_round2_tests;
 #[cfg(test)]
 mod invented_signer_tests;

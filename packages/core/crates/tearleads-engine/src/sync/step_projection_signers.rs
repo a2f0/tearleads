@@ -15,7 +15,7 @@ use super::remote_reset::run_sync_savepoint;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::ProjectionTarget;
 use super::step_projection_codec::VerifiedServedBatch;
-use super::vouched_users::accept_served;
+use super::vouched_users::{VouchedUsers, accept_served};
 use super::{SyncError, WriterKeyMap};
 
 /// Reads the signers of `projection` and `extras` whose keys the executor lacks. Those
@@ -64,7 +64,7 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
     let env = &deps.env;
     let (accepted, stored_policy, stored) =
         run_sync_savepoint(deps.storage, "accept_signed", |tx| {
-            let outcome =
+            let mut outcome =
                 accept_served(tx, env, target, projection, verified, &held, &merged_groups)?;
             if !staged.is_empty() {
                 let mut founder_orgs = primary_founder_orgs;
@@ -75,7 +75,11 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
                 }
                 retain_staged_for_group_refs(&outcome.group_refs, &founder_orgs, &mut staged);
             }
-            let stored_policy = persist_warmed_group_policies(tx, &mut staged, env.now_iso)?;
+            let policy_vouched =
+                VouchedUsers::signers_of_retained_policies(&staged, &outcome.disproved)?;
+            outcome.vouched.extend(&policy_vouched);
+            let stored_policy =
+                persist_warmed_group_policies(tx, &mut staged, &policy_vouched, env.now_iso)?;
             Ok((
                 outcome.extras,
                 stored_policy,

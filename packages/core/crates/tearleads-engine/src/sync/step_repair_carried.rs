@@ -255,7 +255,7 @@ pub(super) fn people_of_descendants<P: StepPorts>(
             enforce_container_projection_checkpoint(tx, served, now_iso)?;
             signatures.push(sigs);
         }
-        let vouched = VouchedUsers::compared(&signatures, &held, &merged_groups)?;
+        let mut vouched = VouchedUsers::compared(&signatures, &held, &merged_groups)?;
         if has_staged {
             let group_refs: BTreeSet<(String, String)> = signatures
                 .iter()
@@ -264,7 +264,10 @@ pub(super) fn people_of_descendants<P: StepPorts>(
                 .collect();
             retain_staged_for_group_refs(&group_refs, &[], &mut staged);
         }
-        let stored_policy = persist_warmed_group_policies(tx, &mut staged, now_iso)?;
+        let policy_vouched = VouchedUsers::signers_of_retained_policies(&staged, &BTreeSet::new())?;
+        vouched.extend(&policy_vouched);
+        let stored_policy =
+            persist_warmed_group_policies(tx, &mut staged, &policy_vouched, now_iso)?;
         Ok((stored_policy, held.store_in(tx, &vouched)?))
     })?;
     apply_accepted_trust(deps.exec, staged, &stored_policy, &stored)?;

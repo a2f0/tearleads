@@ -35,6 +35,10 @@ impl HeldPeople {
         self.0.iter().any(|person| person.user_id() == user_id)
     }
 
+    pub(super) fn get(&self, user_id: &str) -> Option<&UnstoredIdentity> {
+        self.0.iter().find(|person| person.user_id() == user_id)
+    }
+
     pub(super) fn of(person: UnstoredIdentity) -> Self {
         Self(vec![person])
     }

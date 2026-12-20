@@ -13,6 +13,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_collect::collect_missing_policy_bundle_signer_users;
 use super::executor_principal_signers::{ReferencedGroupTarget, resolve_policy_signers_for_bundle};
 use super::executor_principals::StagedPolicyCheckpoint;
+use super::mutations::projection_signers::Named;
 use super::organization_admins::{CitedAuthority, OrganizationAdmins, OrganizationDirectory};
 use super::principal_sync::PrincipalPolicySignerKey;
 use super::step_http::{StepPorts, StepRuntimeDeps};
@@ -151,13 +152,87 @@ impl GroupPolicyWarmupStep {
         resolve_policy_signers_for_bundle(bundle, &keys, &histories)
     }
 
+    /// Verifies that every unpinned signer (in `self.held` or `self.staged.policy_signers`)
+    /// of `bundle` matches the `identityBundleFingerprint` committed in the authorizing
+    /// prior policy state or cited `Admins` external-authority projection.
+    pub(super) fn check_policy_signer_identities(
+        &self,
+        bundle: &Value,
+        admins: Option<&OrganizationAdmins>,
+    ) -> Result<(), SyncError> {
+        if self.held.is_empty() && self.staged.policy_signers.is_empty() {
+            return Ok(());
+        }
+        let mut entries: Vec<(&Value, Option<&Value>)> = bundle
+            .get("previousStates")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| Some((e.get("state")?, e.get("projection"))))
+            .collect();
+        if let Some(cur_state) = bundle.get("currentState") {
+            entries.push((cur_state, bundle.get("currentProjection")));
+        }
+        for (idx, (state, _)) in entries.iter().enumerate() {
+            let Some(uid) = state.get("signerUserId").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(person) = self
+                .held
+                .get(uid)
+                .or_else(|| self.staged.policy_signers.get(uid))
+            else {
+                continue;
+            };
+            let auth_proj = if let Some(ea) = state
+                .get("externalAuthority")
+                .filter(|value| value.is_object())
+            {
+                let ea_hash = ea.get("stateHash").and_then(Value::as_str);
+                let ea_ver = ea.get("version").and_then(Value::as_u64);
+                admins
+                    .and_then(|a| a.history().get("states"))
+                    .and_then(Value::as_array)
+                    .and_then(|states| {
+                        states.iter().find(|entry| {
+                            entry.pointer("/head/stateHash").and_then(Value::as_str) == ea_hash
+                                && entry.pointer("/head/version").and_then(Value::as_u64) == ea_ver
+                        })
+                    })
+                    .and_then(|entry| entry.get("projection"))
+            } else if idx > 0 {
+                entries.get(idx - 1).and_then(|(_, prev)| *prev)
+            } else {
+                continue;
+            };
+            let expected_fp = auth_proj
+                .and_then(Value::as_array)
+                .and_then(|members| {
+                    members
+                        .iter()
+                        .find(|m| m.get("userId").and_then(Value::as_str) == Some(uid))
+                })
+                .and_then(|m| m.get("identityBundleFingerprint"))
+                .and_then(Value::as_str);
+            if !expected_fp.is_some_and(|fp| person.matches(Named::Identity(fp))) {
+                return Err(SyncError::Keying(KeyingRefusal::verification(
+                    KeyingVerificationCode::HashMismatch,
+                    format!(
+                        "the identity served for policy signer {uid} does not match the authorizing policy"
+                    ),
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn record_policy_signers(
         &mut self,
         principal_type: &'static str,
         principal_id: &str,
         bundle: &Value,
     ) {
-        if self.staged.policy_signers.is_empty() {
+        if self.staged.policy_signers.is_empty() && self.held.is_empty() {
             return;
         }
         let empty_keys = super::WriterKeyMap::new();
@@ -169,7 +244,7 @@ impl GroupPolicyWarmupStep {
             .entry((principal_type, principal_id.to_owned()))
             .or_default();
         for uid in signers {
-            if self.staged.policy_signers.contains(&uid) {
+            if self.staged.policy_signers.contains(&uid) || self.held.contains(&uid) {
                 let _ = entry.insert(uid);
             }
         }
@@ -187,6 +262,7 @@ impl GroupPolicyWarmupStep {
         let signers = self.resolve_policy_signers(deps.exec, bundle)?;
         match OrganizationDirectory::verify(bundle, &organization_id, &signers, existing_cp) {
             Ok(directory) => {
+                self.check_policy_signer_identities(bundle, None)?;
                 self.record_policy_signers("organization", &organization_id, bundle);
                 self.keep_if_needed_again(bundle, deps.env.now_iso);
                 let head = directory.head();
@@ -240,6 +316,7 @@ impl GroupPolicyWarmupStep {
             Err(err) => return Err(err),
         };
         let admins = OrganizationAdmins::of_verified(directory, bundle)?;
+        self.check_policy_signer_identities(bundle, None)?;
         self.record_policy_signers("group", &admins_id, bundle);
         self.keep_if_needed_again(bundle, deps.env.now_iso);
         self.record_staged_group(

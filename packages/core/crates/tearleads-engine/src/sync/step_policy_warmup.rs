@@ -438,6 +438,9 @@ impl GroupPolicyWarmupStep {
                     author_uid,
                     &mut self.working_caller,
                 )
+                && self
+                    .check_policy_signer_identities(&local_bundle, None)
+                    .is_ok()
                 && (policy_ref.key_epoch == target.head.key_epoch
                     || !extract_projection_user_ids(local_bundle.get("currentProjection"))
                         .iter()
@@ -447,6 +450,7 @@ impl GroupPolicyWarmupStep {
                         .group_secret_keys_by_epoch_id
                         .contains_key(&group_epoch_id(pid, target.head.key_epoch, hash)))
             {
+                self.record_policy_signers("group", pid, &local_bundle);
                 self.record_staged_group(pid, org_id, ver_i64, head_state_hash, policy_ref)?;
                 return Ok(None);
             }
@@ -460,39 +464,31 @@ impl GroupPolicyWarmupStep {
         pid: &str,
         expected_state_hash: &str,
     ) -> Result<Option<Value>, SyncError> {
-        let Some(stored) = get_current_principal_policy_bundle(deps.storage, "group", pid)? else {
+        let Some(stored) = get_current_principal_policy_bundle(deps.storage, "group", pid)?
+            .filter(|stored| stored.state_hash == expected_state_hash)
+        else {
             return Ok(None);
         };
-        if stored.state_hash != expected_state_hash {
-            return Ok(None);
-        }
-        let (
-            Ok(current_state),
-            Ok(current_payload),
-            Ok(current_projection),
-            Ok(current_grants),
-            Ok(current_envelopes),
-            Ok(previous_states),
-        ) = (
-            serde_json::from_str::<Value>(&stored.current_state_json),
-            serde_json::from_str::<Value>(&stored.current_payload_json),
-            serde_json::from_str::<Value>(&stored.current_projection_json),
-            serde_json::from_str::<Value>(&stored.current_grants_json),
-            serde_json::from_str::<Value>(&stored.current_member_envelopes_json),
-            serde_json::from_str::<Value>(&stored.previous_states_json),
-        )
-        else {
+        let parse = |raw: &str| serde_json::from_str::<Value>(raw).ok();
+        let (Some(cur_st), Some(cur_pay), Some(cur_proj), Some(cur_gr), Some(cur_env), Some(prev)) = (
+            parse(&stored.current_state_json),
+            parse(&stored.current_payload_json),
+            parse(&stored.current_projection_json),
+            parse(&stored.current_grants_json),
+            parse(&stored.current_member_envelopes_json),
+            parse(&stored.previous_states_json),
+        ) else {
             return Ok(None);
         };
         Ok(Some(serde_json::json!({
             "principalType": "group",
             "principalId": pid,
-            "currentState": current_state,
-            "currentPayload": current_payload,
-            "currentProjection": current_projection,
-            "currentGrants": current_grants,
-            "currentMemberEnvelopes": current_envelopes,
-            "previousStates": previous_states,
+            "currentState": cur_st,
+            "currentPayload": cur_pay,
+            "currentProjection": cur_proj,
+            "currentGrants": cur_gr,
+            "currentMemberEnvelopes": cur_env,
+            "previousStates": prev,
         })))
     }
 }

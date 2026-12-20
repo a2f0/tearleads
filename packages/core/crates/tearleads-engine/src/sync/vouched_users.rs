@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::executor_chains::TrustedUserChainHistory;
 use super::executor_principals::StagedGroupPolicyWarmup;
@@ -81,9 +81,7 @@ impl VouchedUsers {
         let signers = signed.signers();
         for person in held.iter().filter(|it| signers.contains(it.user_id())) {
             let user_id = person.user_id();
-            let named = signed.named_by_others(user_id, groups);
-            let is_expected = !named.is_empty() || signed.made_a_root(user_id);
-            if !is_expected || !named.into_iter().all(|it| person.matches(it)) {
+            if !is_person_vouched_by(signed, person, groups) {
                 return Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::HashMismatch,
                     format!(
@@ -96,15 +94,44 @@ impl VouchedUsers {
         Ok(Self(vouched))
     }
 
+    pub(super) fn extend(&mut self, other: &Self) {
+        self.0.extend(other.0.iter().cloned());
+    }
+
     /// Signers of policies that were verified and retained alongside an
-    /// accepted folder, document, or refreshed recipient set.
-    pub(super) fn signers_of_retained_policies(staged: &StagedGroupPolicyWarmup) -> Self {
+    /// accepted folder, document, or refreshed recipient set. Refuses if any
+    /// retained policy relied on a newcomer disproved by a rejected extra.
+    pub(super) fn signers_of_retained_policies(
+        staged: &StagedGroupPolicyWarmup,
+        disproved: &BTreeSet<String>,
+    ) -> Result<Self, SyncError> {
         let mut users = BTreeSet::new();
         for ids in staged.policy_signer_refs.values() {
-            users.extend(ids.iter().cloned());
+            for uid in ids {
+                if disproved.contains(uid) {
+                    return Err(SyncError::Keying(KeyingRefusal::verification(
+                        KeyingVerificationCode::HashMismatch,
+                        format!(
+                            "the identity served for policy signer {uid} was disproved by a served folder"
+                        ),
+                    )));
+                }
+                let _ = users.insert(uid.clone());
+            }
         }
-        Self(users)
+        Ok(Self(users))
     }
+}
+
+fn is_person_vouched_by(
+    signed: &Signatures,
+    person: &super::named_identity::UnstoredIdentity,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+) -> bool {
+    let user_id = person.user_id();
+    let named = signed.named_by_others(user_id, groups);
+    let is_expected = !named.is_empty() || signed.made_a_root(user_id);
+    is_expected && named.into_iter().all(|it| person.matches(it))
 }
 
 fn check_projection_authority<S: StoragePort + ?Sized>(
@@ -153,6 +180,7 @@ pub(super) struct AcceptedServed {
     pub(super) extras: Vec<(String, Value)>,
     pub(super) group_refs: BTreeSet<(String, String)>,
     pub(super) vouched: VouchedUsers,
+    pub(super) disproved: BTreeSet<String>,
 }
 
 /// Accepts the verified `projection` and those of `verified.extras` that hold up.
@@ -191,6 +219,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
         .collect();
     let mut accepted = Vec::new();
+    let mut disproved = BTreeSet::new();
     for (id, extra, signatures) in extras {
         let compared = run_sync_savepoint(storage, "accept_extra", |tx| {
             accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
@@ -208,6 +237,17 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
             }
             Err(err) if is_checkpoint_conflict(&err) => {}
             Err(err @ SyncError::Keying(_)) => {
+                if let SyncError::Keying(refusal) = &err
+                    && refusal.kind
+                        == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
+                {
+                    let signers = signatures.signers();
+                    for person in held.iter().filter(|it| signers.contains(it.user_id())) {
+                        if !is_person_vouched_by(&signatures, person, groups) {
+                            let _ = disproved.insert(person.user_id().to_owned());
+                        }
+                    }
+                }
                 let of_this = if is_served_document(target, true, &extra) {
                     ProjectionTarget::Document(id)
                 } else {
@@ -218,10 +258,12 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
             Err(err) => return Err(err),
         }
     }
+    disproved.retain(|uid| !vouched.contains(uid));
     Ok(AcceptedServed {
         extras: accepted,
         group_refs,
         vouched,
+        disproved,
     })
 }
 /// Compares the devices of `user_id` with `named_states`, the ones that folders name. The

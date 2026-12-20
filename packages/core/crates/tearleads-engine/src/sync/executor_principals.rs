@@ -92,6 +92,7 @@ impl StagedGroupPolicyWarmup {
             && self.policies.is_empty()
             && self.group_secret_keys_by_epoch_id.is_empty()
             && self.policy_signers.is_empty()
+            && self.policy_signer_refs.is_empty()
     }
 }
 
@@ -112,6 +113,7 @@ impl std::fmt::Debug for StagedGroupPolicyWarmup {
 pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
     tx: &mut S,
     staged: &mut StagedGroupPolicyWarmup,
+    policy_vouched: &VouchedUsers,
     now_iso: &str,
 ) -> Result<StoredPeople, SyncError> {
     for cp in &staged.checkpoints {
@@ -139,8 +141,7 @@ pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
             store_verified_policy(tx, history, cp.version)?;
         }
     }
-    let policy_vouched = VouchedUsers::signers_of_retained_policies(staged);
-    std::mem::take(&mut staged.policy_signers).store_in(tx, &policy_vouched)
+    std::mem::take(&mut staged.policy_signers).store_in(tx, policy_vouched)
 }
 
 /// Merges verified group policies and unwrapped KEM keys into executor memory
@@ -167,8 +168,9 @@ pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let stored_policy = if !staged.checkpoints.is_empty() || !staged.policy_signers.is_empty() {
+        let policy_vouched = VouchedUsers::signers_of_retained_policies(&staged, &BTreeSet::new())?;
         run_sync_savepoint(storage, "commit_group_policies", |tx| {
-            persist_warmed_group_policies(tx, &mut staged, now_iso)
+            persist_warmed_group_policies(tx, &mut staged, &policy_vouched, now_iso)
         })?
     } else {
         StoredPeople::default()
