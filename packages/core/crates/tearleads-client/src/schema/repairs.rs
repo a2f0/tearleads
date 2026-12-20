@@ -7,6 +7,7 @@
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
 use crate::repos::watermarks::FULL_RESCAN_REVALIDATION_PREFIX;
 
+use super::ensure_all_client_tables;
 use super::migrations::{SchemaError, with_savepoint};
 use super::migrations_registry::exec_plain;
 use super::tables::LOCAL_REPAIRS;
@@ -83,6 +84,8 @@ fn repair_manifest_epochs<S: StoragePort + ?Sized>(
     if !done.rows.is_empty() {
         return Ok(());
     }
+    // A backup from an older build brings only the tables that build knew.
+    ensure_all_client_tables(storage, now_ms)?;
     with_savepoint(storage, MANIFEST_EPOCHS, |tx| {
         correct_manifest_epochs(tx)?;
         note_outcome(tx, Some(now_ms), None)
