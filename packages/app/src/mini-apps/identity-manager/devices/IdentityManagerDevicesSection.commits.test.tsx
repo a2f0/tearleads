@@ -136,6 +136,17 @@ test("renames once per submit, only when the name changes, and rereads a removed
   expect(renames).toHaveLength(1);
 });
 
+/** Removes the listed laptop, and confirms it. */
+async function removeOldLaptop(view: ReturnType<typeof render>) {
+  await waitFor(() => {
+    expect(view.getByText("Old laptop")).toBeTruthy();
+  });
+  fireEvent.click(view.getByRole("button", { name: "Remove" }));
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "Remove Device" }));
+  });
+}
+
 test("removes once per confirm and rereads a device already removed", async () => {
   let devices = [laptop];
   const removals: string[] = [];
@@ -203,13 +214,7 @@ for (const [name, canList] of [
         });
       },
     );
-    await waitFor(() => {
-      expect(view.getByText("Old laptop")).toBeTruthy();
-    });
-    fireEvent.click(view.getByRole("button", { name: "Remove" }));
-    await act(async () => {
-      fireEvent.click(view.getByRole("button", { name: "Remove Device" }));
-    });
+    await removeOldLaptop(view);
     await waitFor(() => {
       expect(view.getByRole("alert").textContent).toContain(
         "this device may already be removed. Keep the app open and connected",
@@ -286,14 +291,7 @@ test("a commit that throws shows why and leaves the row editable", async () => {
       spyOn(sdk.devices, "rename").mockRejectedValue("offline");
     },
   );
-  await waitFor(() => {
-    expect(view.getByText("Old laptop")).toBeTruthy();
-  });
-
-  fireEvent.click(view.getByRole("button", { name: "Remove" }));
-  await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: "Remove Device" }));
-  });
+  await removeOldLaptop(view);
   await waitFor(() => {
     expect(view.getByRole("alert").textContent).toContain("Network down");
   });

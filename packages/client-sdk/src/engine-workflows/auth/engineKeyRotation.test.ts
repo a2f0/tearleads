@@ -12,130 +12,15 @@ import {
 } from "@tearleads/crypto";
 import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
 import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
-import type {
-  EngineClient,
-  EngineClientCommand,
-  EngineWasmSyncStatus,
-} from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { enqueueClientWorkflow } from "../engineRemoteWorkflow";
 import { removeEngineDevice } from "./engineDevicesAndTwoFactor";
 import { bindEngineKeyRotation } from "./engineKeyRotation";
+import { CONNECTED, createEngine } from "./engineKeyRotation.testFixtures";
 
 const API_BASE_URL = "https://api.example.test";
 const PERSONAL = "org-own";
 const ALICE = "alice";
-
-const CONNECTED = {
-  authenticated: true,
-  lifecycle: "active",
-  organizationMemberships: [],
-  organizationMembershipsRevision: "r1",
-  pendingAttachmentSyncs: [],
-  pendingDocumentSyncs: [],
-  pendingHttpRequestId: null,
-  realtimeState: "acknowledged",
-} as unknown as EngineWasmSyncStatus;
-
-/** An engine that answers from `local` and records what it is asked to send. */
-function createEngine() {
-  const statusListeners = new Set<(status: EngineWasmSyncStatus) => void>();
-  const sent: Array<{
-    readonly operation: string;
-    readonly organizationId?: unknown;
-  }> = [];
-  const local = {
-    keyEpochCount: 1,
-    keyRotationMarked: false,
-    read: Promise.resolve(),
-    removalAnswered: true,
-    rotationStatus: "rotated",
-  };
-  let reads = 0;
-  let refusals = 0;
-  let status = CONNECTED;
-  let nextId = 1;
-  const answer = (command: EngineClientCommand) => {
-    switch (command.method) {
-      case "getDeviceEnrollment":
-        return {
-          enrollment: {
-            keyEpochCount: local.keyEpochCount,
-            keyRotationMarked: local.keyRotationMarked,
-            status: "enrolled",
-          },
-          kind: "deviceEnrollment",
-        };
-      case "syncStatus":
-        return { kind: "syncStatus", status };
-      case "remoteAuthWorkflow":
-      case "remoteOrgWorkflow": {
-        const { input } = command;
-        sent.push({ ...input });
-        const refused =
-          input.operation === "flushPersonalOrgRotation" && refusals > 0;
-        if (refused) refusals -= 1;
-        const lost =
-          input.operation === "removeDevice" && !local.removalAnswered;
-        const requestId = nextId++;
-        const result = {
-          kind: command.method,
-          operation: input.operation,
-          requestId,
-          ...(refused
-            ? { error: "conflict", ok: false, status: 409 }
-            : lost
-              ? {
-                  error: "unavailable",
-                  ok: false,
-                  serverMayHaveCommitted: true,
-                  status: 503,
-                }
-              : { data: { status: local.rotationStatus }, ok: true }),
-        };
-        return {
-          kind: "syncStatus",
-          status: { ...status, effects: [], lastWorkflowResult: result },
-        };
-      }
-      default:
-        throw new Error(`unexpected command: ${command.method}`);
-    }
-  };
-  const client = {
-    dispatch: async (command: EngineClientCommand) => {
-      if (command.method === "getDeviceEnrollment") {
-        reads += 1;
-        await local.read;
-      }
-      return answer(command);
-    },
-    onSyncStatus(listener: (next: EngineWasmSyncStatus) => void) {
-      statusListeners.add(listener);
-      return () => statusListeners.delete(listener);
-    },
-  } as unknown as EngineClient;
-  return {
-    client,
-    emit(next: EngineWasmSyncStatus) {
-      status = next;
-      for (const listener of statusListeners) listener(next);
-    },
-    listeners: () => statusListeners.size,
-    local,
-    /** How often a check has asked for this install's own keys. */
-    reads: () => reads,
-    refuseNext(count: number) {
-      refusals = count;
-    },
-    /** The organizations that a rotation was asked for, in order. */
-    rotations: () =>
-      sent
-        .filter((input) => input.operation === "flushPersonalOrgRotation")
-        .map((input) => input.organizationId),
-    sent,
-  };
-}
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -186,6 +71,22 @@ async function until(done: () => boolean) {
     if (Date.now() > deadline) throw new Error("timed out");
     await Bun.sleep(1);
   }
+}
+
+/** Starts a rotation whose request waits behind another workflow. */
+async function queueRotation(engine: ReturnType<typeof createEngine>) {
+  const earlier = Promise.withResolvers<void>();
+  const ahead = enqueueClientWorkflow(engine.client, () => earlier.promise);
+  engine.local.keyEpochCount = 2;
+  engine.emit(CONNECTED);
+  // Once for the check, and once for the request's actor.
+  await until(() => engine.reads() === 2);
+  await settle();
+  return async () => {
+    earlier.resolve();
+    await ahead;
+    await settle();
+  };
 }
 
 describe("bindEngineKeyRotation", () => {
@@ -283,6 +184,20 @@ describe("bindEngineKeyRotation", () => {
     expect(engine.reads()).toBeGreaterThan(2);
   });
 
+  test("a key that a new sign-in brings is not missed by the check before it", async () => {
+    const { engine, tearleads } = follow();
+    const read = Promise.withResolvers<void>();
+    engine.local.read = read.promise;
+    engine.emit(CONNECTED);
+    await until(() => engine.reads() === 1);
+    signInAs(tearleads, ALICE);
+    read.resolve();
+    // The check has its answer by now: no new key.
+    await read.promise;
+    engine.local.keyEpochCount = 2;
+    await until(() => engine.rotations().length === 1);
+  });
+
   for (const [change, signIn] of [
     ["the user signs out", null],
     ["the same user signs in again", ALICE],
@@ -310,17 +225,9 @@ describe("bindEngineKeyRotation", () => {
       const { engine, tearleads } = follow(1_000);
       const errors: unknown[] = [];
       tearleads.logError = (message) => void errors.push(message);
-      const earlier = Promise.withResolvers<void>();
-      const ahead = enqueueClientWorkflow(engine.client, () => earlier.promise);
-      engine.local.keyEpochCount = 2;
-      engine.emit(CONNECTED);
-      // Once for the check, and once for the request's actor.
-      await until(() => engine.reads() === 2);
-      await settle();
+      const letItRun = await queueRotation(engine);
       changeSignIn(tearleads);
-      earlier.resolve();
-      await ahead;
-      await settle();
+      await letItRun();
       expect(engine.rotations()).toEqual([]);
       expect(errors).toEqual([]);
     });
@@ -361,7 +268,7 @@ describe("bindEngineKeyRotation", () => {
     await settle();
     expect(engine.sent).toEqual([]);
     engine.local.keyRotationMarked = true;
-    engine.local.removalAnswered = false;
+    engine.local.removal = "lost";
     const outcome = await removeEngineDevice(
       engine.client,
       tearleads,
@@ -373,6 +280,26 @@ describe("bindEngineKeyRotation", () => {
       status: "unavailable",
     });
     await until(() => engine.rotations().length === 1);
+  });
+
+  test("a removal that did not reach the server is not followed up", async () => {
+    const { engine, tearleads } = follow();
+    engine.emit(CONNECTED);
+    await settle();
+    engine.local.keyRotationMarked = true;
+    engine.local.removal = "refused";
+    const outcome = await removeEngineDevice(
+      engine.client,
+      tearleads,
+      "phone",
+      API_BASE_URL,
+    );
+    expect(outcome).toMatchObject({
+      mayBeRemoved: false,
+      status: "unavailable",
+    });
+    await settle();
+    expect(engine.rotations()).toEqual([]);
   });
 
   test("a rotation that may still arrive is asked about until it is settled", async () => {
@@ -455,16 +382,9 @@ describe("bindEngineKeyRotation", () => {
 
   test("a queued request is not sent once the host has let go", async () => {
     const { engine, unbind } = follow();
-    const earlier = Promise.withResolvers<void>();
-    const ahead = enqueueClientWorkflow(engine.client, () => earlier.promise);
-    engine.local.keyEpochCount = 2;
-    engine.emit(CONNECTED);
-    await until(() => engine.reads() === 2);
-    await settle();
+    const letItRun = await queueRotation(engine);
     unbind();
-    earlier.resolve();
-    await ahead;
-    await settle();
+    await letItRun();
     expect(engine.rotations()).toEqual([]);
   });
 

@@ -151,6 +151,17 @@ fn a_removal_is_marked_before_it_is_sent_and_nothing_else_is_stored() {
     let (mut server, _keys, mut laptop, _phone, status, request) = removal_under_way();
     assert_eq!(laptop.marker(), Some(2));
     assert_eq!(laptop.held_key_epochs(), 1);
+    // The page may ask without a user, for whoever is enrolled here.
+    for user_id in [TEST_USER_ID, ""] {
+        let asked = json!({ "identityTrustDomain": ORIGIN, "userId": user_id });
+        let found = call_ok(
+            &laptop.host,
+            &mut laptop.state,
+            "getDeviceEnrollment",
+            &asked,
+        );
+        assert_eq!(found["enrollment"]["keyRotationMarked"], true, "{found}");
+    }
 
     // The replay after the answer finds the marker, and still sends the same bytes.
     let done = answer_request(
@@ -198,7 +209,23 @@ fn a_removal_that_never_arrived_is_forgotten_once_it_cannot_arrive_any_more() {
     let (mut server, keys, mut laptop, _phone, _, _) = removal_under_way();
     laptop.reopen();
 
-    let early = laptop.check(&mut server, &keys);
+    // The list has not moved, so this reads the list alone and not the keys.
+    let started = laptop.start_rotation(&keys);
+    let request = pending(&started).expect("a request");
+    assert!(
+        request.url.contains("/auth/device-states/"),
+        "{}",
+        request.url
+    );
+    let early = answer_request(
+        &laptop.host,
+        &mut laptop.state,
+        &mut server,
+        &started,
+        request.id,
+    );
+    assert!(pending(&early).is_none(), "{early}");
+    let early = &early["lastWorkflowResult"];
     assert_eq!(early["data"]["status"], "unanswered", "{early}");
     assert_eq!(laptop.marker(), Some(2));
 
@@ -262,8 +289,27 @@ fn an_install_that_was_removed_meanwhile_drops_its_marker_and_its_keys() {
     assert_eq!(removed["lastWorkflowResult"]["ok"], true, "{removed}");
     laptop.reopen();
 
-    let checked = laptop.check(&mut server, &keys);
+    let started = laptop.start_rotation(&keys);
+    let request = pending(&started).expect("a request");
+    let done = answer_request(
+        &laptop.host,
+        &mut laptop.state,
+        &mut server,
+        &started,
+        request.id,
+    );
+    let checked = &done["lastWorkflowResult"];
     assert_eq!(checked["data"]["status"], "none", "{checked}");
+    let told = done["effects"].as_array().unwrap().iter().any(|effect| {
+        effect["type"] == "invalidateSlices"
+            && ["runtime", "system-monitor"].iter().all(|slice| {
+                effect["sliceKeys"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(slice))
+            })
+    });
+    assert!(told, "{done}");
     assert_eq!(laptop.row().status, DeviceEnrollmentStatus::Removed);
     assert_eq!(laptop.marker(), None);
 }
