@@ -54,10 +54,22 @@ it in `CryptoSessionProvider`, and the
 [scenarios](../../../packages/bob-and-alice/) mount the same binding.
 
 It looks for stale groups on every acknowledged connection, and after a removal
-on this install whose rotation failed. A check reads local state first. It sends
-nothing when this install knows of no new key, or when this host has already
-checked the groups against the newest one. Otherwise the engine reads the groups
-again and rotates those that are still wrapped to an old key.
+on this install that failed or whose rotation failed. A check reads local state
+first. It sends nothing when this install knows of no new key, or when this host
+has already checked the groups against the newest one. Otherwise the engine
+reads the groups again and rotates those that are still wrapped to an old key.
+
+The answer to a removal can get lost, or the app can close before it arrives.
+The engine therefore stores a marker with the new key's number before it sends
+the request; everything else is stored once the answer is there. While a marker
+is stored, a check runs although no new key is known. The engine then reads the
+user's own devices again:
+
+- The server took the removal: the install gets its new key and rotates.
+- The server did not: the marker is dropped two minutes after the request, when
+  it can no longer arrive. Until then the check counts as failed and stays due.
+- This install was itself removed meanwhile: its keys and the marker go.
+- The devices cannot be read: the marker stays, and the check stays due.
 
 An install knows of a new key if it removed the device itself, or if it has
 signed in with its root keys since. Others do not look yet, and the

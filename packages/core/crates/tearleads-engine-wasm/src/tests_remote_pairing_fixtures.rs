@@ -359,6 +359,16 @@ pub(crate) fn answer_request(
     status: &Value,
     req_id: u64,
 ) -> Value {
+    let (code, resp_json) = serve_request(server, status, req_id);
+    deliver_json(host, state, req_id, code, &resp_json)
+}
+
+/// Lets `server` act on a request, and returns the answer without delivering it.
+pub(crate) fn serve_request(
+    server: &mut MockAuthServer,
+    status: &Value,
+    req_id: u64,
+) -> (u16, Value) {
     let eff = status["effects"]
         .as_array()
         .unwrap()
@@ -371,6 +381,5 @@ pub(crate) fn answer_request(
         let raw = decode_canonical_base64(b).unwrap();
         serde_json::from_slice(&raw).unwrap_or(Value::Null)
     });
-    let (code, resp_json) = server.handle(method, url, &body);
-    deliver_json(host, state, req_id, code, &resp_json)
+    server.handle(method, url, &body)
 }

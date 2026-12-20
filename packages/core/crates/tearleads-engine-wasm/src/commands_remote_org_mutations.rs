@@ -24,13 +24,12 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
-use crate::commands_remote_org_admission::{
-    exec_flush_personal_org_rotation, exec_verify_roster_recipient,
-};
+use crate::commands_remote_org_admission::exec_verify_roster_recipient;
 use crate::commands_remote_org_groups::execute_group_commit;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_org_parse::LeaveOrgPayload;
 use crate::commands_remote_org_stored_key::{keep_verified_key_state, stored_key};
+use crate::commands_remote_rotation_marker::exec_settled_personal_org_rotation;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
 
@@ -289,7 +288,7 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         OrgWorkflowSpec::VerifyRosterRecipient(inner) => {
             exec_verify_roster_recipient(storage, client, inner, now_iso)
         }
-        OrgWorkflowSpec::FlushPersonalOrgRotation(inner) => exec_flush_personal_org_rotation(
+        OrgWorkflowSpec::FlushPersonalOrgRotation(inner) => exec_settled_personal_org_rotation(
             storage, client, rng, held, executor, inner, now_ms, now_iso,
         ),
         _ => Err(SyncError::Protocol(
