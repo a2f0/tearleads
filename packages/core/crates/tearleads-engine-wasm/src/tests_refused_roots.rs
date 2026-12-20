@@ -188,6 +188,11 @@ fn a_hidden_folder_is_no_favorite_until_it_is_verified() {
     assert_eq!(favorites(&mut page), [ABOVE]);
 }
 
+fn has_incident(host: &NativeCallbackHost, state: &mut WasmEngineState) -> bool {
+    let listed = call_ok(host, state, "listSecurityIncidents", &json!({}));
+    !listed["incidents"].as_array().unwrap().is_empty()
+}
+
 fn reads_folders_again(step: &Value) -> bool {
     let read_again = json!({ "type": "invalidateSlices", "sliceKeys": ["containers"] });
     step["effects"].as_array().unwrap().contains(&read_again)
@@ -212,11 +217,7 @@ fn a_refused_replay_makes_the_page_read_its_folders_again() {
     let served = build_doc_projection_fixture(&host, "org-elsewhere", ROOT_ID, document, &there);
     let answer = wrap_container_projection_batch(&served.projection, ROOT_ID);
     let refused = deliver_http_json(&host, &mut state, request_id, 200, &answer);
-    let incidents = call_ok(&host, &mut state, "listSecurityIncidents", &json!({}));
-    assert!(
-        !incidents["incidents"].as_array().unwrap().is_empty(),
-        "{refused}"
-    );
+    assert!(has_incident(&host, &mut state), "{refused}");
     assert!(reads_folders_again(&refused), "{refused}");
 }
 
@@ -233,7 +234,7 @@ fn a_refused_deletion_makes_the_page_read_its_folders_again() {
         proof: &RefCell::new(None),
         doc_shared: SHARED,
         doc_only: ONLY,
-        shared_proj: &there.shared_after,
+        shared_proj: &there.shared_proj,
         only_proj: &there.only_proj,
         child_ctr_batch: &there.child_ctr_batch,
         trash_ctr_batch: &there.trash_ctr_batch,
@@ -248,5 +249,6 @@ fn a_refused_deletion_makes_the_page_read_its_folders_again() {
     assert_eq!(result["ok"], false, "{end}");
     let deletes = |it: &String| !it.starts_with("READ:");
     assert!(!requests.iter().any(deletes), "{requests:?}");
+    assert!(has_incident(&host, &mut state), "{end}");
     assert!(reads_folders_again(&end), "{end}");
 }

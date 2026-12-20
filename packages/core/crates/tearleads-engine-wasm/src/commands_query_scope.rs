@@ -249,6 +249,34 @@ pub(crate) fn parse_scope_params(
     })
 }
 
+impl ScopeFilter {
+    fn of_ids(
+        ids: Option<BTreeSet<String>>,
+        all_containers: tearleads_core::canonical::StringMap<ContainerRecord>,
+    ) -> Self {
+        Self {
+            allowed_container_ids: ids.clone(),
+            allowed_search_container_ids: ids,
+            all_containers,
+        }
+    }
+}
+
+/// Whether the page has a folder open that was refused since. Nothing in it is found.
+fn open_folder_is_hidden<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    parsed: &ParsedScopeParams<'_>,
+    all_containers: &tearleads_core::canonical::StringMap<ContainerRecord>,
+) -> Result<bool, (&'static str, String)> {
+    if let Some(id) = parsed.folder_cid
+        && all_containers.get(id).is_none()
+    {
+        let known = get_container(storage, id).map_err(crate::cmd_errors::repo_err)?;
+        return Ok(known.is_some());
+    }
+    Ok(false)
+}
+
 /// Resolves visible container IDs matching optional scope/folder/org/trash/slot
 /// parameters. Returns `allowed_container_ids: None` when no scope filters were
 /// supplied (preserving legacy unscoped behavior) and no folder is hidden.
@@ -279,25 +307,10 @@ pub(crate) fn resolve_scope_filter_parsed<S: StoragePort + ?Sized>(
             let ids = all_vec.iter().map(|it| it.id.clone());
             tearleads_core::canonical::collect_btree_set(ids)
         });
-        return Ok(ScopeFilter {
-            allowed_container_ids: shown.clone(),
-            allowed_search_container_ids: shown,
-            all_containers,
-        });
+        return Ok(ScopeFilter::of_ids(shown, all_containers));
     }
-
-    // The page may have a folder open that was refused since. Nothing in it is found.
-    if let Some(id) = parsed.folder_cid
-        && all_containers.get(id).is_none()
-        && get_container(storage, id)
-            .map_err(crate::cmd_errors::repo_err)?
-            .is_some()
-    {
-        return Ok(ScopeFilter {
-            allowed_container_ids: Some(BTreeSet::new()),
-            allowed_search_container_ids: Some(BTreeSet::new()),
-            all_containers,
-        });
+    if open_folder_is_hidden(storage, parsed, &all_containers)? {
+        return Ok(ScopeFilter::of_ids(Some(BTreeSet::new()), all_containers));
     }
 
     let trash_roots: BTreeSet<String> = tearleads_core::canonical::collect_btree_set(
