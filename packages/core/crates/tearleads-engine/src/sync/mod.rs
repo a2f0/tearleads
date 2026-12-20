@@ -325,6 +325,7 @@ pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_s
 pub use self::executor_doc_pull::derive_record_peer_id;
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
+pub(crate) use self::hex::hex_nibble;
 pub use self::hex::{decode_sha256_hex, hex_lower, is_sha256_hex};
 pub use self::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,

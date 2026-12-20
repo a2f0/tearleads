@@ -50,7 +50,8 @@ pub fn decode_sha256_hex(hex: &str) -> Result<[u8; 32], SyncError> {
     Ok(out)
 }
 
-fn hex_nibble(byte: u8) -> Result<u8, SyncError> {
+/// Reads one lowercase hex digit.
+pub(crate) fn hex_nibble(byte: u8) -> Result<u8, SyncError> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
         b'a'..=b'f' => Ok(byte - b'a' + 10),
