@@ -46,7 +46,9 @@ export function useNamedGroupKeyRefusals(input: {
         refusals,
         userId,
       }).catch((error: unknown) => {
-        logError("Failed to name the groups that keep an old key", error);
+        if (active && current === latest) {
+          logError("Failed to name the groups that keep an old key", error);
+        }
         return describeGroupKeyRefusalsByIds(refusals);
       });
       if (active && current === latest) setNamed({ notices, refusals });
@@ -71,7 +73,8 @@ export function useNamedGroupKeyRefusals(input: {
 export function useGroupKeyRefusalNotices(): ReadonlyArray<GroupKeyRefusalNotice> {
   const client = useIdentityEngineClient();
   const { logError } = useTearleads();
-  const userId = useTearleadsRuntime().auth.userId ?? null;
+  const { auth } = useTearleadsRuntime();
+  const userId = auth.isAuthenticated ? (auth.userId ?? null) : null;
   return useNamedGroupKeyRefusals({
     client,
     logError,

@@ -66,7 +66,8 @@ export function GroupKeyRefusalPaneBanner({
 }) {
   const notices = useGroupKeyRefusalNotices();
   const { openMiniApp } = useAppNavigationActions();
-  const userId = useTearleadsRuntime().auth.userId ?? null;
+  const { auth } = useTearleadsRuntime();
+  const userId = auth.isAuthenticated ? (auth.userId ?? null) : null;
   return (
     <GroupKeyRefusalPaneBannerView
       hidden={hidden}

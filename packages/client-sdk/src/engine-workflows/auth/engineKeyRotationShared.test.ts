@@ -294,4 +294,35 @@ describe("shared organizations", () => {
     engine.changeFeed();
     await until(() => known.getSnapshot().length === 0);
   });
+
+  test("repeating unchanged refusals across multiple organizations keeps stable order without notifying", async () => {
+    const { engine } = follow();
+    const known = getGroupKeyRefusals(engine.client);
+    let changes = 0;
+    cleanups.push(
+      known.subscribe(() => {
+        changes += 1;
+      }),
+    );
+    const teamRefusals = [{ groupId: "g1", reason: "no", userId: "carol" }];
+    const clubRefusals = [{ groupId: "g2", reason: "no", userId: "dave" }];
+    engine.looks.push(
+      { refusals: teamRefusals, status: "refused" },
+      { refusals: clubRefusals, status: "refused" },
+    );
+    engine.emit(memberOf([TEAM, CLUB]));
+    await until(() => known.getSnapshot().length === 2);
+    const firstOrder = known.getSnapshot();
+    const changesAfterFirst = changes;
+
+    engine.looks.push(
+      { refusals: teamRefusals, status: "idle" },
+      { refusals: clubRefusals, status: "idle" },
+    );
+    engine.changeFeed();
+    await until(() => engine.rotations().length === 4);
+    await settle();
+    expect(known.getSnapshot()).toEqual(firstOrder);
+    expect(changes).toBe(changesAfterFirst);
+  });
 });

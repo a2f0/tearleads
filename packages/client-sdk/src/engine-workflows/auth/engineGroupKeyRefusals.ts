@@ -30,6 +30,12 @@ interface GroupKeyRefusalStore extends GroupKeyRefusals {
 
 const NO_REFUSALS: ReadonlyArray<GroupKeyRefusal> = [];
 
+function compareRefusals(a: GroupKeyRefusal, b: GroupKeyRefusal): number {
+  const keyA = `${a.organizationId}\0${a.groupId}\0${a.userId ?? ""}\0${a.reason}`;
+  const keyB = `${b.organizationId}\0${b.groupId}\0${b.userId ?? ""}\0${b.reason}`;
+  return keyA < keyB ? -1 : keyA > keyB ? 1 : 0;
+}
+
 function createStore(): GroupKeyRefusalStore {
   const listeners = new Set<() => void>();
   let snapshot = NO_REFUSALS;
@@ -39,7 +45,7 @@ function createStore(): GroupKeyRefusalStore {
       const others = snapshot.filter(
         (refusal) => refusal.organizationId !== organizationId,
       );
-      const next = [...others, ...refusals];
+      const next = [...others, ...refusals].sort(compareRefusals);
       // The engine repeats what it knows whenever it is asked.
       if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
       snapshot = next.length === 0 ? NO_REFUSALS : next;
