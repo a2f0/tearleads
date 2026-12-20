@@ -5,12 +5,16 @@
 use serde_json::Value;
 use tearleads_client::ports::HttpRequest;
 use tearleads_client::repos::checkpoints::PrincipalPolicyCheckpoint;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::SyncError;
+use super::executor::DefaultSyncLaneExecutor;
+use super::executor_peer_collect::collect_missing_policy_bundle_signer_users;
 use super::executor_principal_signers::{ReferencedGroupTarget, resolve_policy_signers_for_bundle};
 use super::executor_principals::StagedPolicyCheckpoint;
 use super::organization_admins::{CitedAuthority, OrganizationAdmins, OrganizationDirectory};
+use super::principal_sync::PrincipalPolicySignerKey;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_policy_warmup::{
     BundleTargetKind, GroupPolicyWarmupStep, PendingChildPolicy, verify_group_bundle_core,
@@ -135,6 +139,42 @@ impl GroupPolicyWarmupStep {
         self.begin_policy_fetch(deps, principal_type, &principal_id, &organization_id, kind)
     }
 
+    pub(super) fn resolve_policy_signers(
+        &self,
+        exec: &DefaultSyncLaneExecutor,
+        bundle: &Value,
+    ) -> Result<Vec<PrincipalPolicySignerKey>, SyncError> {
+        let keys = self.held.signers(exec.signer_public_keys());
+        let keys = self.staged.policy_signers.signers(&keys);
+        let histories = self.held.histories(exec.trusted_chain_histories());
+        let histories = self.staged.policy_signers.histories(&histories);
+        resolve_policy_signers_for_bundle(bundle, &keys, &histories)
+    }
+
+    pub(super) fn record_policy_signers(
+        &mut self,
+        principal_type: &'static str,
+        principal_id: &str,
+        bundle: &Value,
+    ) {
+        if self.staged.policy_signers.is_empty() {
+            return;
+        }
+        let empty_keys = super::WriterKeyMap::new();
+        let empty_hist = StringMap::new();
+        let signers = collect_missing_policy_bundle_signer_users(bundle, &empty_keys, &empty_hist);
+        let entry = self
+            .staged
+            .policy_signer_refs
+            .entry((principal_type, principal_id.to_owned()))
+            .or_default();
+        for uid in signers {
+            if self.staged.policy_signers.contains(&uid) {
+                let _ = entry.insert(uid);
+            }
+        }
+    }
+
     pub(super) fn finish_organization_verify<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -144,13 +184,10 @@ impl GroupPolicyWarmupStep {
         bundle: &Value,
     ) -> Result<Option<HttpRequest>, SyncError> {
         self.checking = Some((organization_id.clone(), organization_id.clone()));
-        let signers = {
-            let keys = self.held.signers(deps.exec.signer_public_keys());
-            let histories = self.held.histories(deps.exec.trusted_chain_histories());
-            resolve_policy_signers_for_bundle(bundle, &keys, &histories)?
-        };
+        let signers = self.resolve_policy_signers(deps.exec, bundle)?;
         match OrganizationDirectory::verify(bundle, &organization_id, &signers, existing_cp) {
             Ok(directory) => {
+                self.record_policy_signers("organization", &organization_id, bundle);
                 self.keep_if_needed_again(bundle, deps.env.now_iso);
                 let head = directory.head();
                 let _ = self.staged.stage_checkpoint(StagedPolicyCheckpoint {
@@ -184,9 +221,10 @@ impl GroupPolicyWarmupStep {
     ) -> Result<Option<HttpRequest>, SyncError> {
         let admins_id = directory.admins_head().principal_id.clone();
         self.checking = Some((organization_id.clone(), admins_id.clone()));
+        let signers = self.resolve_policy_signers(deps.exec, bundle)?;
         let verified = verify_group_bundle_core(
             bundle,
-            (deps.exec, &self.held),
+            &signers,
             None,
             Some(directory.admins_head()),
             existing_cp,
@@ -202,6 +240,7 @@ impl GroupPolicyWarmupStep {
             Err(err) => return Err(err),
         };
         let admins = OrganizationAdmins::of_verified(directory, bundle)?;
+        self.record_policy_signers("group", &admins_id, bundle);
         self.keep_if_needed_again(bundle, deps.env.now_iso);
         self.record_staged_group(
             &admins_id,

@@ -4,12 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
+use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_collect::collect_missing_projection_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::executor_principals::{
     StagedGroupPolicyWarmup, apply_warmed_group_policies, persist_warmed_group_policies,
 };
-use super::held_people::HeldPeople;
+use super::held_people::{HeldPeople, StoredPeople};
 use super::remote_reset::run_sync_savepoint;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::ProjectionTarget;
@@ -61,25 +62,44 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
             .extend(staged.founders.relied_on(deps.storage, extra)?);
     }
     let env = &deps.env;
-    let (accepted, stored) = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
-        let outcome = accept_served(tx, env, target, projection, verified, &held, &merged_groups)?;
-        if !staged.is_empty() {
-            let mut founder_orgs = primary_founder_orgs;
-            for (id, _) in &outcome.extras {
-                if let Some(orgs) = extra_founder_orgs.get(id) {
-                    founder_orgs.extend(orgs.iter().cloned());
+    let (accepted, stored_policy, stored) =
+        run_sync_savepoint(deps.storage, "accept_signed", |tx| {
+            let outcome =
+                accept_served(tx, env, target, projection, verified, &held, &merged_groups)?;
+            if !staged.is_empty() {
+                let mut founder_orgs = primary_founder_orgs;
+                for (id, _) in &outcome.extras {
+                    if let Some(orgs) = extra_founder_orgs.get(id) {
+                        founder_orgs.extend(orgs.iter().cloned());
+                    }
                 }
+                retain_staged_for_group_refs(&outcome.group_refs, &founder_orgs, &mut staged);
             }
-            retain_staged_for_group_refs(&outcome.group_refs, &founder_orgs, &mut staged);
-        }
-        persist_warmed_group_policies(tx, &staged, env.now_iso)?;
-        Ok((outcome.extras, held.store_in(tx, &outcome.vouched)?))
-    })?;
-    let (_, _, _, groups, caller_keys) = deps.exec.split_trust_mut();
-    apply_warmed_group_policies(staged, groups, caller_keys);
-    stored.register(deps.exec)?;
-    deps.exec.note_trust_commit();
+            let stored_policy = persist_warmed_group_policies(tx, &mut staged, env.now_iso)?;
+            Ok((
+                outcome.extras,
+                stored_policy,
+                held.store_in(tx, &outcome.vouched)?,
+            ))
+        })?;
+    apply_accepted_trust(deps.exec, staged, &stored_policy, &stored)?;
     Ok(accepted)
+}
+
+/// Applies accepted group policies and registers newly stored signers after
+/// the `"accept_signed"` savepoint commits.
+pub(super) fn apply_accepted_trust(
+    exec: &mut DefaultSyncLaneExecutor,
+    staged: StagedGroupPolicyWarmup,
+    stored_policy: &StoredPeople,
+    stored: &StoredPeople,
+) -> Result<(), SyncError> {
+    let (_, _, _, groups, caller_keys) = exec.split_trust_mut();
+    apply_warmed_group_policies(staged, groups, caller_keys);
+    stored_policy.register(exec)?;
+    stored.register(exec)?;
+    exec.note_trust_commit();
+    Ok(())
 }
 
 /// Retains only staged policies and checkpoints actually referenced by accepted
@@ -132,4 +152,18 @@ pub(super) fn retain_staged_for_group_refs(
         }
     }
     staged.group_secret_keys_by_epoch_id = kept_keys;
+    staged.policy_signer_refs.retain(|(ptype, pid), _| {
+        let kept = if *ptype == "organization" {
+            &organizations
+        } else {
+            &allowed
+        };
+        kept.contains(pid)
+    });
+    let kept_signers: BTreeSet<String> = staged
+        .policy_signer_refs
+        .values()
+        .flat_map(|ids| ids.iter().cloned())
+        .collect();
+    staged.policy_signers.retain_users(&kept_signers);
 }

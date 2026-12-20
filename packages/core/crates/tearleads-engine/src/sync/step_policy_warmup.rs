@@ -15,9 +15,7 @@ use tearleads_client::repos::principal_policy::get_current_principal_policy_bund
 
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_warmup::PeerChainWarmupStep;
-use super::executor_principal_signers::{
-    ReferencedGroupTarget, collect_projection_group_refs, resolve_policy_signers_for_bundle,
-};
+use super::executor_principal_signers::{ReferencedGroupTarget, collect_projection_group_refs};
 use super::executor_principals::{
     StagedGroupPolicyWarmup, extract_projection_user_ids, group_epoch_id,
     parse_verified_group_policy_ref, policy_satisfies_target, unwrap_current_group_kem_key,
@@ -27,7 +25,9 @@ use super::held_people::HeldPeople;
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::organization_admins::{OrganizationAdmins, OrganizationDirectory};
-use super::principal_sync::{ExpectedPrincipalHead, verify_principal_policy_bundle_json};
+use super::principal_sync::{
+    ExpectedPrincipalHead, PrincipalPolicySignerKey, verify_principal_policy_bundle_json,
+};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
 use super::step_policy_warmup_authority::OrganizationAuthority;
 use super::step_policy_warmup_founders::FounderReads;
@@ -110,8 +110,8 @@ pub(super) struct GroupPolicyWarmupStep {
     pub(super) long_reads: BTreeSet<String>,
     pub(super) staged: StagedGroupPolicyWarmup,
     pub(super) refreshed_self_keys: bool,
-    /// Whether the server's answer is wanted even if a stored policy would do.
-    pub(super) skips_stored: bool,
+    /// Group IDs whose policies must be fetched from the server even if a stored bundle exists.
+    pub(super) force_refresh_ids: BTreeSet<String>,
     pub(super) sub: PolicyWarmupSubPhase,
 }
 
@@ -126,19 +126,15 @@ impl fmt::Debug for GroupPolicyWarmupStep {
 #[inline(never)]
 pub(super) fn verify_group_bundle_core(
     bundle: &Value,
-    signers_src: (&DefaultSyncLaneExecutor, &HeldPeople),
+    signers: &[PrincipalPolicySignerKey],
     admins: Option<&OrganizationAdmins>,
     expected_head: Option<&ExpectedPrincipalHead>,
     existing_cp: &PrincipalPolicyCheckpoint,
     author_uid: &str,
     working_caller: &mut CallerUnwrapKeys,
 ) -> Result<(i64, String, GroupPrincipalPolicyRef), SyncError> {
-    let (exec, newcomers) = signers_src;
-    let keys = newcomers.signers(exec.signer_public_keys());
-    let histories = newcomers.histories(exec.trusted_chain_histories());
-    let signers = resolve_policy_signers_for_bundle(bundle, &keys, &histories)?;
     let head =
-        verify_principal_policy_bundle_json(bundle, &signers, admins, expected_head, existing_cp)?;
+        verify_principal_policy_bundle_json(bundle, signers, admins, expected_head, existing_cp)?;
     let ver_i64 = i64::try_from(head.version)
         .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
     let policy_ref = parse_verified_group_policy_ref(bundle, &head.principal_id)?;
@@ -186,7 +182,7 @@ impl GroupPolicyWarmupStep {
             long_reads: BTreeSet::new(),
             staged: StagedGroupPolicyWarmup::default(),
             refreshed_self_keys: false,
-            skips_stored: false,
+            force_refresh_ids: BTreeSet::new(),
             sub: PolicyWarmupSubPhase::NextTarget,
         }
     }
@@ -237,6 +233,7 @@ impl GroupPolicyWarmupStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     SyncStepProgress::Done(()) => {
+                        self.staged.policy_signers.extend(warmup.take_held());
                         if let Some(req) =
                             self.finish_bundle_verify(deps, &author_uid, kind, existing_cp, bundle)?
                         {
@@ -427,26 +424,28 @@ impl GroupPolicyWarmupStep {
         }
         let (pid, hash) = (&target.head.principal_id, &target.head.state_hash);
         let org_id = &target.organization_id;
-        if !self.skips_stored
+        if !self.force_refresh_ids.contains(pid)
             && let Some(local_bundle) = Self::try_load_local_group_bundle(deps, pid, hash)?
         {
             let existing_cp = Self::load_checkpoint(deps, "group", pid, org_id)?;
-            if let Ok((ver_i64, head_state_hash, policy_ref)) = verify_group_bundle_core(
-                &local_bundle,
-                (deps.exec, &self.held),
-                None,
-                Some(&target.head),
-                &existing_cp,
-                author_uid,
-                &mut self.working_caller,
-            ) && (policy_ref.key_epoch == target.head.key_epoch
-                || !extract_projection_user_ids(local_bundle.get("currentProjection"))
-                    .iter()
-                    .any(|uid| uid == author_uid)
-                || self
-                    .working_caller
-                    .group_secret_keys_by_epoch_id
-                    .contains_key(&group_epoch_id(pid, target.head.key_epoch, hash)))
+            if let Ok(signers) = self.resolve_policy_signers(deps.exec, &local_bundle)
+                && let Ok((ver_i64, head_state_hash, policy_ref)) = verify_group_bundle_core(
+                    &local_bundle,
+                    &signers,
+                    None,
+                    Some(&target.head),
+                    &existing_cp,
+                    author_uid,
+                    &mut self.working_caller,
+                )
+                && (policy_ref.key_epoch == target.head.key_epoch
+                    || !extract_projection_user_ids(local_bundle.get("currentProjection"))
+                        .iter()
+                        .any(|uid| uid == author_uid)
+                    || self
+                        .working_caller
+                        .group_secret_keys_by_epoch_id
+                        .contains_key(&group_epoch_id(pid, target.head.key_epoch, hash)))
             {
                 self.record_staged_group(pid, org_id, ver_i64, head_state_hash, policy_ref)?;
                 return Ok(None);

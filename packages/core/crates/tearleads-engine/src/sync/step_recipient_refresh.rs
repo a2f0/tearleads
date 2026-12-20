@@ -315,17 +315,16 @@ impl RecipientRefreshStep {
     ) -> Result<SyncStepProgress<()>, SyncError> {
         match self.step_deferred(deps, incoming)? {
             SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
-            SyncStepProgress::Done(DeferredSignerWarmup { staged, .. }) => {
-                let has_checkpoints = !staged.checkpoints.is_empty();
-                let (_, _, _, policies, caller_keys) = deps.exec.split_trust_mut();
-                commit_warmed_group_policies(
-                    deps.storage,
-                    staged,
-                    policies,
-                    caller_keys,
-                    deps.env.now_iso,
-                )?;
-                if has_checkpoints {
+            SyncStepProgress::Done(DeferredSignerWarmup { held, staged }) => {
+                if !held.is_empty() {
+                    return Err(SyncError::protocol(
+                        "RecipientRefreshStep::step cannot commit held signers; use step_deferred",
+                    ));
+                }
+                let has_writes =
+                    !staged.checkpoints.is_empty() || !staged.policy_signers.is_empty();
+                commit_warmed_group_policies(deps.storage, staged, deps.exec, deps.env.now_iso)?;
+                if has_writes {
                     deps.exec.note_trust_commit();
                 }
                 Ok(SyncStepProgress::Done(()))

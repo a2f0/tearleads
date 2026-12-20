@@ -13,6 +13,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::executor_chains::TrustedUserChainHistory;
+use super::executor_principals::StagedGroupPolicyWarmup;
 use super::group_owners::check_stored_group_owners;
 use super::held_people::HeldPeople;
 use super::mutations::GroupPrincipalPolicyRef;
@@ -94,6 +95,26 @@ impl VouchedUsers {
         }
         Ok(Self(vouched))
     }
+
+    /// Signers of policies that were verified and retained alongside an
+    /// accepted folder, document, or refreshed recipient set.
+    pub(super) fn signers_of_retained_policies(staged: &StagedGroupPolicyWarmup) -> Self {
+        let mut users = BTreeSet::new();
+        for ids in staged.policy_signer_refs.values() {
+            users.extend(ids.iter().cloned());
+        }
+        Self(users)
+    }
+}
+
+fn check_projection_authority<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    founders: &Founders,
+    projection: &Value,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+) -> Result<(), SyncError> {
+    check_stored_group_owners(storage, projection, group_policies)?;
+    check_organization(storage, founders, projection)
 }
 
 /// Accepts a container as [`super::step_projection_checkpoints::accept_container_projection`]
@@ -107,8 +128,7 @@ pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<Signatures, SyncError> {
     let signatures = Signatures::of_container(projection, signer_public_keys, group_policies)?;
-    check_stored_group_owners(storage, projection, group_policies)?;
-    check_organization(storage, founders, projection)?;
+    check_projection_authority(storage, founders, projection, group_policies)?;
     enforce_container_projection_checkpoint(storage, projection, now_iso)?;
     Ok(signatures)
 }
@@ -124,8 +144,7 @@ pub(super) fn accept_signed_document<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let signatures = Signatures::of_document(projection, signer_public_keys, group_policies)?;
-    check_stored_group_owners(storage, projection, group_policies)?;
-    check_organization(storage, founders, projection)?;
+    check_projection_authority(storage, founders, projection, group_policies)?;
     advance_document_manifest_checkpoint(storage, projection, Some(&signatures), now_iso)
 }
 

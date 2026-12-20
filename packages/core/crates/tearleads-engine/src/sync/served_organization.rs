@@ -93,8 +93,8 @@ pub(in crate::sync) fn hold_to_known_organization<S: StoragePort + ?Sized>(
 }
 
 /// Like [`hold_to_known_organization`], but when `signatures` is supplied, any
-/// unreferenced `authorizingContainerPaths` entry is treated like a public path
-/// (still refused on cross-organization conflict, never mutating local records).
+/// unreferenced folder on `linked_folder_paths` is still refused on
+/// cross-organization conflict without mutating local false records.
 pub(super) fn hold_to_known_organization_for<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
@@ -106,7 +106,6 @@ pub(super) fn hold_to_known_organization_for<S: StoragePort + ?Sized>(
         let (_, id, organization_id) = served_identity(manifest, "documentId")?;
         false_records.extend(hold_document(storage, id, organization_id)?);
         let mut outdated_held = BTreeSet::new();
-        let mut outdated = BTreeSet::new();
         for folder in linked_folder_paths(projection) {
             hold_path_filtered(
                 storage,
@@ -115,7 +114,6 @@ pub(super) fn hold_to_known_organization_for<S: StoragePort + ?Sized>(
                 &mut held,
                 &mut false_records,
                 &mut outdated_held,
-                &mut outdated,
             )?;
         }
     } else {
@@ -250,7 +248,6 @@ fn hold_path_filtered<'p, S: StoragePort + ?Sized>(
     held: &mut BTreeSet<&'p str>,
     false_records: &mut BTreeSet<FalseRecord>,
     outdated_held: &mut BTreeSet<&'p str>,
-    outdated: &mut BTreeSet<FalseRecord>,
 ) -> Result<(), SyncError> {
     let path = container.get("path").and_then(Value::as_array);
     for bundle in path.into_iter().flatten() {
@@ -263,7 +260,7 @@ fn hold_path_filtered<'p, S: StoragePort + ?Sized>(
                 false_records.extend(hold_container(storage, state, id, organization_id)?);
             }
         } else if !held.contains(id) && outdated_held.insert(id) {
-            outdated.extend(hold_container(storage, state, id, organization_id)?);
+            let _ = hold_container(storage, state, id, organization_id)?;
         }
     }
     Ok(())

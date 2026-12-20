@@ -6,6 +6,7 @@
 //! that took are stored.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::StringMap;
@@ -40,6 +41,18 @@ impl HeldPeople {
 
     pub(super) fn add(&mut self, person: UnstoredIdentity) {
         self.0.push(person);
+    }
+
+    pub(super) fn extend(&mut self, other: Self) {
+        for person in other.0 {
+            if !self.contains(person.user_id()) {
+                self.0.push(person);
+            }
+        }
+    }
+
+    pub(super) fn retain_users(&mut self, keep: &BTreeSet<String>) {
+        self.0.retain(|person| keep.contains(person.user_id()));
     }
 
     /// The keys in `known` and those of everyone here.
@@ -112,6 +125,7 @@ impl HeldPeople {
 }
 
 /// People whom this device has stored, and whom the executor has yet to learn of.
+#[derive(Default)]
 #[must_use]
 pub(super) struct StoredPeople(Vec<UnstoredIdentity>);
 

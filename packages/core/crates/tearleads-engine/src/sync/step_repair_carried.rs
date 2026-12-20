@@ -9,9 +9,7 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use super::document_stale_heal_support::req_field;
 use super::executor_peer_collect::collect_missing_projection_signer_users;
 use super::executor_principal_signers::collect_projection_group_refs;
-use super::executor_principals::{
-    StagedGroupPolicyWarmup, apply_warmed_group_policies, persist_warmed_group_policies,
-};
+use super::executor_principals::{StagedGroupPolicyWarmup, persist_warmed_group_policies};
 use super::group_owners::check_group_owners;
 use super::held_people::HeldPeople;
 use super::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
@@ -37,7 +35,7 @@ use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::{
     container_projection_is_current, enforce_container_projection_checkpoint,
 };
-use super::step_projection_signers::retain_staged_for_group_refs;
+use super::step_projection_signers::{apply_accepted_trust, retain_staged_for_group_refs};
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
 use super::vouched_users::VouchedUsers;
@@ -247,7 +245,7 @@ pub(super) fn people_of_descendants<P: StepPorts>(
     let signers = held.signers(deps.exec.signer_public_keys());
     let mut merged_groups = deps.exec.group_policies().clone();
     merged_groups.extend(staged.policies.clone());
-    let stored = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
+    let (stored_policy, stored) = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
         let mut signatures = Vec::new();
         for (id, served) in served_by_id {
             let _ = place_served_descendant(served, id, organization_id, above)?;
@@ -266,13 +264,10 @@ pub(super) fn people_of_descendants<P: StepPorts>(
                 .collect();
             retain_staged_for_group_refs(&group_refs, &[], &mut staged);
         }
-        persist_warmed_group_policies(tx, &staged, now_iso)?;
-        held.store_in(tx, &vouched)
+        let stored_policy = persist_warmed_group_policies(tx, &mut staged, now_iso)?;
+        Ok((stored_policy, held.store_in(tx, &vouched)?))
     })?;
-    let (_, _, _, groups, caller_keys) = deps.exec.split_trust_mut();
-    apply_warmed_group_policies(staged, groups, caller_keys);
-    stored.register(deps.exec)?;
-    deps.exec.note_trust_commit();
+    apply_accepted_trust(deps.exec, staged, &stored_policy, &stored)?;
     named_people(deps, served_by_id)
 }
 

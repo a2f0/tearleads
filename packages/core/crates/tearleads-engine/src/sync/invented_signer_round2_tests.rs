@@ -199,39 +199,73 @@ fn unreferenced_sibling_before_referenced_child_still_settles_shared_ancestor() 
     );
 }
 
-/// Round-3 Blocker: An unreferenced folder stuffed into a document projection's
-/// `documentManifestContainerPaths` citing a self-signed v1 group policy must
-/// never commit or pin that group.
+/// Round-3 & Round-5 Blockers: An unreferenced folder stuffed into a document
+/// projection's `documentManifestContainerPaths` citing a self-signed v1 group
+/// policy must never commit that group or pin its unpinned signer (whether the
+/// smuggled folder is signed by the invented victim or by Alice alone).
 #[test]
 fn unreferenced_folder_citing_self_signed_group_does_not_commit_group() {
-    const SMUGGLED: &str = "grp-smuggled";
-    const UNRELATED: &str = "ctr-unrelated-grp";
-    let mut here = Here::new();
-    let [dana, invented] = two_danas(ORG);
-    let folder = here.folder_shared_with(&dana.actor);
-    let (fake_policy, fake_bundle) = self_signed_v1_group(SMUGGLED, &invented);
-    let unrelated = shared_by(&here.alice, UNRELATED, &invented.actor);
-    let with_group = share_with_group_as(&unrelated, &invented, &here.alice, &fake_policy, 45);
-    let mut document = document_in(&here.alice, &folder);
-    document["documentContainerManifestHistory"] =
-        with_group["containerKeks"][0]["containerManifestHistory"].clone();
-    document["documentManifestContainerPaths"] = json!([with_group["path"]]);
-    let served_groups = StringMap::from([(SMUGGLED.to_owned(), fake_bundle)]);
-    let step = FetchVerifiedProjectionStep::document(DOCUMENT);
-    here.read_while(step, None, |req| {
-        policy_answer(&served_groups, req)
-            .or_else(|| invented.introduce(req))
-            .unwrap_or_else(|| encode_document_query_response(&document))
-    })
-    .unwrap();
-    here.assert_knows_nothing_of(dana.id(), "smuggled group");
-    assert!(
-        get_principal_policy_checkpoint(&mut here.org.storage, "group", SMUGGLED)
-            .unwrap()
-            .is_none(),
-        "unreferenced folder must not commit staged group policy"
-    );
-    assert!(here.lane.group_policies().get(SMUGGLED).is_none());
+    for (smuggled, unrelated_id, signed_by_victim) in [
+        ("grp-smuggled", "ctr-unrelated-grp", true),
+        ("grp-smuggled-nonproj", "ctr-unrelated-nonproj", false),
+    ] {
+        let mut here = Here::new();
+        let [dana, invented] = two_danas(ORG);
+        let folder = here.folder_shared_with(&dana.actor);
+        let (fake_policy, fake_bundle) = self_signed_v1_group(smuggled, &invented);
+        let with_group = if signed_by_victim {
+            let unrelated = shared_by(&here.alice, unrelated_id, &invented.actor);
+            share_with_group_as(&unrelated, &invented, &here.alice, &fake_policy, 45)
+        } else {
+            let unrelated =
+                make_root_plan(&mut TestRng(51), ORG, unrelated_id, &here.alice).writer_projection;
+            let recipient = ContainerShareRecipient::Group {
+                policy: &fake_policy,
+                access_level: "admin",
+            };
+            share_container_to(
+                &mut SplitMixRng(52),
+                &unrelated,
+                &here.alice,
+                &recipient,
+                SIGNED_AT,
+            )
+            .0
+        };
+        let mut document = document_in(&here.alice, &folder);
+        document["documentContainerManifestHistory"] =
+            with_group["containerKeks"][0]["containerManifestHistory"].clone();
+        document["documentManifestContainerPaths"] = json!([with_group["path"]]);
+        let served_groups = StringMap::from([(smuggled.to_owned(), fake_bundle)]);
+        let step = FetchVerifiedProjectionStep::document(DOCUMENT);
+        here.read_while(step, None, |req| {
+            policy_answer(&served_groups, req)
+                .or_else(|| invented.introduce(req))
+                .unwrap_or_else(|| encode_document_query_response(&document))
+        })
+        .unwrap();
+        here.assert_knows_nothing_of(dana.id(), smuggled);
+        assert!(
+            get_principal_policy_checkpoint(&mut here.org.storage, "group", smuggled)
+                .unwrap()
+                .is_none(),
+            "{smuggled}: unreferenced folder must not commit staged group policy"
+        );
+        assert!(here.lane.group_policies().get(smuggled).is_none());
+        // A subsequent forged folder signed by invented Dana must still be refused.
+        let forged = rekeyed_by(&invented.actor, &folder, [&here.alice, &invented.actor]);
+        let refused = here.read_while(
+            FetchVerifiedProjectionStep::container(FOLDER),
+            None,
+            |req| {
+                invented
+                    .introduce(req)
+                    .unwrap_or_else(|| encode_container_query_response(&[&forged]))
+            },
+        );
+        assert_refused(smuggled, refused, MISMATCH);
+        here.assert_knows_nothing_of(dana.id(), "after forged folder");
+    }
 }
 
 /// Round-3 Major: `ContainerMutationContext::accept_document` must refuse

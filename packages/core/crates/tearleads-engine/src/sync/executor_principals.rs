@@ -10,7 +10,6 @@ use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint, pin_principal_policy_owner,
 };
 use tearleads_client::repos::principal_policy::PrincipalPolicyBundle;
-use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{
@@ -20,12 +19,15 @@ use zeroize::Zeroizing;
 
 use super::SyncError;
 use super::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
-use super::held_people::HeldPeople;
+use super::executor::DefaultSyncLaneExecutor;
+use super::held_people::{HeldPeople, StoredPeople};
 use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::principal_sync::ExpectedPrincipalHead;
 use super::recipient_checkpoints::extract_member_identities;
+use super::remote_reset::run_sync_savepoint;
 use super::root_founders::Founders;
+use super::vouched_users::VouchedUsers;
 use crate::admin::policy_history_persist::store_verified_policy;
 
 #[derive(Debug)]
@@ -51,6 +53,10 @@ pub(super) struct StagedGroupPolicyWarmup {
     pub(super) authority_parents: BTreeMap<String, String>,
     /// For the root folders that this device has not seen before.
     pub(super) founders: Founders,
+    /// Unpinned policy signers held until their policy is retained and committed.
+    pub(super) policy_signers: HeldPeople,
+    /// Verified `(principal_type, principal_id)` -> held signer user IDs.
+    pub(super) policy_signer_refs: BTreeMap<(&'static str, String), BTreeSet<String>>,
 }
 
 impl StagedGroupPolicyWarmup {
@@ -85,6 +91,7 @@ impl StagedGroupPolicyWarmup {
         self.checkpoints.is_empty()
             && self.policies.is_empty()
             && self.group_secret_keys_by_epoch_id.is_empty()
+            && self.policy_signers.is_empty()
     }
 }
 
@@ -99,13 +106,14 @@ impl std::fmt::Debug for StagedGroupPolicyWarmup {
     }
 }
 
-/// Persists staged policy checkpoints, organization ownership pins, and verified
-/// policy bundles inside a transaction of the caller.
+/// Persists staged policy checkpoints, organization ownership pins, verified
+/// policy bundles, and held signers of retained policies inside a transaction
+/// of the caller.
 pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
     tx: &mut S,
-    staged: &StagedGroupPolicyWarmup,
+    staged: &mut StagedGroupPolicyWarmup,
     now_iso: &str,
-) -> Result<(), tearleads_client::repos::RepoError> {
+) -> Result<StoredPeople, SyncError> {
     for cp in &staged.checkpoints {
         let _ = pin_principal_policy_owner(
             tx,
@@ -131,7 +139,8 @@ pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
             store_verified_policy(tx, history, cp.version)?;
         }
     }
-    Ok(())
+    let policy_vouched = VouchedUsers::signers_of_retained_policies(staged);
+    std::mem::take(&mut staged.policy_signers).store_in(tx, &policy_vouched)
 }
 
 /// Merges verified group policies and unwrapped KEM keys into executor memory
@@ -149,21 +158,24 @@ pub(super) fn apply_warmed_group_policies(
 
 /// Atomically commits staged group policy checkpoints (pinning organization
 /// ownership ONLY after the citing projection has been cryptographically
-/// verified) and merges verified group policies & KEM keys into the executor.
+/// verified), persists any held signers of those verified policies, and merges
+/// verified group policies & KEM keys into the executor.
 pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
     storage: &mut S,
-    staged: StagedGroupPolicyWarmup,
-    group_policies: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    caller_keys: &mut CallerUnwrapKeys,
+    mut staged: StagedGroupPolicyWarmup,
+    exec: &mut DefaultSyncLaneExecutor,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    if !staged.checkpoints.is_empty() {
-        run_in_savepoint(storage, "commit_group_policies", |tx| {
-            persist_warmed_group_policies(tx, &staged, now_iso)
-        })?;
-    }
+    let stored_policy = if !staged.checkpoints.is_empty() || !staged.policy_signers.is_empty() {
+        run_sync_savepoint(storage, "commit_group_policies", |tx| {
+            persist_warmed_group_policies(tx, &mut staged, now_iso)
+        })?
+    } else {
+        StoredPeople::default()
+    };
+    let (_, _, _, group_policies, caller_keys) = exec.split_trust_mut();
     apply_warmed_group_policies(staged, group_policies, caller_keys);
-    Ok(())
+    stored_policy.register(exec)
 }
 
 pub(super) fn group_epoch_id(pid: &str, key_epoch: u64, state_hash: &str) -> String {
