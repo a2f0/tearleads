@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { engineKindOf } from "../src/servers/engineFile";
 import { prepareBundledIconsAsset } from "./bundledIconsAsset";
 import { prepareEngineAsset } from "./engineAsset";
 import { preparePageCoreAsset } from "./pageCoreAsset";
@@ -21,7 +22,10 @@ const bundledIconsAsset = await prepareBundledIconsAsset({
     ),
   ),
 });
-const engineAsset = await prepareEngineAsset({ distDir });
+const engineAsset = await prepareEngineAsset({
+  distDir,
+  engine: engineKindOf(process.env.BUN_PUBLIC_APP_VARIANT),
+});
 const pageCoreAsset = await preparePageCoreAsset({
   distDir,
   wasmPath: fileURLToPath(

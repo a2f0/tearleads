@@ -1,6 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use crate::repo_org_tests::sample_provisioning_attempt;
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::org_ops::{
+    get_org_provisioning_attempt_by_organization_id, upsert_org_provisioning_attempt,
+};
 use tearleads_client::repos::org_read_model::{
     ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgContainerGrantRow,
     OrgContainerGrantSubject, OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupMemberRole,
@@ -260,6 +264,66 @@ fn org_read_model_snapshot_and_display_names() {
         clear_org_presentation_denial(&mut db, org_id, "alice", OrgPresentationProjection::Usage)
             .unwrap()
     );
+}
+
+#[test]
+fn org_read_model_apply_clears_ordinary_provisioning_attempts_only() {
+    let mut db = open_db();
+    let has = |db: &mut NativeSqliteConnection, user: &str, org: &str| {
+        get_org_provisioning_attempt_by_organization_id(db, user, org)
+            .unwrap()
+            .is_some()
+    };
+    let seed = |db: &mut NativeSqliteConnection,
+                key: &str,
+                user: &str,
+                org: &str,
+                intent: Option<&str>| {
+        let row = sample_provisioning_attempt(key, user, org, "root-rm", r#"{"ok":true}"#, intent);
+        let _ = upsert_org_provisioning_attempt(db, &row).unwrap();
+    };
+
+    seed(
+        &mut db,
+        "org-rm-clear",
+        "alice",
+        "org-rm-clear",
+        Some("intent-rm"),
+    );
+    let mut bad_snap = sample_read_model_snapshot("org-rm-clear");
+    bad_snap.grants = None;
+    assert!(apply_org_read_model_response(&mut db, &bad_snap).is_err());
+    assert!(has(&mut db, "alice", "org-rm-clear"));
+
+    let clear_snap = sample_read_model_snapshot("org-rm-clear");
+    assert_eq!(
+        apply_org_read_model_response(&mut db, &clear_snap).unwrap(),
+        ApplyOrgReadModelOutcome::Applied
+    );
+    assert!(!has(&mut db, "alice", "org-rm-clear"));
+
+    seed(
+        &mut db,
+        "org-rm-clear-bob",
+        "bob",
+        "org-rm-clear",
+        Some("intent-rm-bob"),
+    );
+    let mut bob_same = sample_read_model_snapshot("org-rm-clear");
+    bob_same.requester_user_id = "bob".to_owned();
+    assert_eq!(
+        apply_org_read_model_response(&mut db, &bob_same).unwrap(),
+        ApplyOrgReadModelOutcome::AlreadyApplied
+    );
+    assert!(!has(&mut db, "bob", "org-rm-clear"));
+
+    seed(&mut db, "org-purged-rm", "alice", "org-rm-rep", None);
+    let rep_snap = sample_read_model_snapshot("org-rm-rep");
+    assert_eq!(
+        apply_org_read_model_response(&mut db, &rep_snap).unwrap(),
+        ApplyOrgReadModelOutcome::Applied
+    );
+    assert!(has(&mut db, "alice", "org-rm-rep"));
 }
 
 #[test]

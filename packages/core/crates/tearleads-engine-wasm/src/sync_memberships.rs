@@ -9,7 +9,10 @@ use serde_json::Value;
 use serde_json::json;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
-use tearleads_client::repos::org_ops::{read_org_sync_pause_state, write_org_sync_pause_change};
+use tearleads_client::repos::org_ops::{
+    delete_ordinary_org_provisioning_attempt_by_organization_id, read_org_sync_pause_state,
+    write_org_sync_pause_change,
+};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_grants::{
@@ -245,6 +248,20 @@ impl WasmSyncRuntime {
             return;
         };
         let mut storage = HostStoragePort::new(host);
+        if !list.memberships.is_empty()
+            && let Some(user_id) = self.engine.session().map(|s| s.user_id.as_str())
+        {
+            let _ = run_in_savepoint(&mut storage, "clear_known_org_attempts", |tx| {
+                for membership in &list.memberships {
+                    let _ = delete_ordinary_org_provisioning_attempt_by_organization_id(
+                        tx,
+                        user_id,
+                        &membership.organization_id,
+                    )?;
+                }
+                Ok(())
+            });
+        }
         let Ok(applied_pauses) =
             reconcile_membership_pauses_in_storage(&mut storage, &list.memberships, || {
                 let mut rand_bytes = [0_u8; 16];
