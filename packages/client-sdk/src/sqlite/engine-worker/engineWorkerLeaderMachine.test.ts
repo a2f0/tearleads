@@ -28,8 +28,12 @@ describe("transitionEngineWorkerLeader", () => {
       latestRevision: 0,
       retryAttempt: 0,
       status: "leader",
+      worker: "loading",
     });
-    expect(elected.effects).toEqual([{ epoch: 1, type: "START_WORKER" }]);
+    expect(elected.effects).toEqual([
+      { epoch: 1, type: "WATCH_WORKER_LOAD" },
+      { epoch: 1, type: "START_WORKER" },
+    ]);
 
     const rev5 = transitionEngineWorkerLeader(elected.state, {
       revision: 5,
@@ -40,6 +44,7 @@ describe("transitionEngineWorkerLeader", () => {
       latestRevision: 5,
       retryAttempt: 0,
       status: "leader",
+      worker: "loading",
     });
 
     // Stale lower revision never regresses latestRevision.
@@ -119,6 +124,7 @@ describe("transitionEngineWorkerLeader", () => {
       latestRevision: 3,
       retryAttempt: 0,
       status: "leader",
+      worker: "loading",
     });
     expect(promoted.effects).toEqual([
       {
@@ -126,6 +132,7 @@ describe("transitionEngineWorkerLeader", () => {
           "Promoted to co-located engine leader; previous leader disconnected.",
         type: "FAIL_FORWARDED_COMMANDS",
       },
+      { epoch: 3, type: "WATCH_WORKER_LOAD" },
       { epoch: 3, type: "START_WORKER" },
     ]);
 
@@ -148,12 +155,55 @@ describe("transitionEngineWorkerLeader", () => {
     ]);
   });
 
+  test("asks for a silent worker once more, and only for the same start", () => {
+    const leader = {
+      epoch: 4,
+      latestRevision: 7,
+      retryAttempt: 0,
+      status: "leader",
+      worker: "loading",
+    } as const;
+    const overdue = { epoch: 4, type: "WORKER_LOAD_OVERDUE" } as const;
+    const loaded = { epoch: 4, type: "WORKER_LOADED" } as const;
+
+    const again = transitionEngineWorkerLeader(leader, overdue);
+    expect(again).toEqual({
+      effects: [{ type: "REQUEST_WORKER_AGAIN" }],
+      state: { ...leader, worker: "loading-again" },
+    });
+    expect(transitionEngineWorkerLeader(again.state, overdue).effects).toEqual(
+      [],
+    );
+    for (const state of [leader, again.state]) {
+      expect(transitionEngineWorkerLeader(state, loaded)).toEqual({
+        effects: [{ type: "CANCEL_RETRY" }],
+        state: { ...leader, worker: "running" },
+      });
+    }
+    const running = { ...leader, worker: "running" } as const;
+    expect(transitionEngineWorkerLeader(running, overdue).state).toBe(running);
+    for (const event of [overdue, loaded]) {
+      const late = { ...event, epoch: 3 };
+      expect(transitionEngineWorkerLeader(leader, late).state).toBe(leader);
+    }
+  });
+
+  test("a start after a failure has the whole time for its worker", () => {
+    const retrying = transitionEngineWorkerLeader(
+      { epoch: 2, retryAttempt: 1, status: "electing" },
+      { type: "LOCK_ACQUIRED" },
+    );
+    expect(retrying.state).toMatchObject({ worker: "loading-again" });
+    expect(retrying.effects).toEqual([{ epoch: 2, type: "START_WORKER" }]);
+  });
+
   test("counts failures anew once the engine of the same start has settled", () => {
     const leader = {
       epoch: 4,
       latestRevision: 0,
       retryAttempt: 2,
       status: "leader",
+      worker: "running",
     } as const;
     const settle = (epoch: number) =>
       transitionEngineWorkerLeader(leader, { epoch, type: "WORKER_SETTLED" });
@@ -391,6 +441,7 @@ describe("a leader with another engine", () => {
       latestRevision: 0,
       retryAttempt: 0,
       status: "leader",
+      worker: "running",
     } as const;
     expect(transitionEngineWorkerLeader(leader, OTHER)).toEqual({
       effects: [],

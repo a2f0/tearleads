@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
+use super::attachments::forget_fetched_again;
 use super::document_sync_types::DocumentSyncResponseWire;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_cache_eviction::EvictionReplayBatch;
@@ -12,6 +13,12 @@ pub(super) use super::executor_cache_eviction::ProjectionCacheState;
 use super::executor_chains::register_local_self_enrolled_device_chain;
 
 impl DefaultSyncLaneExecutor {
+    /// The user asks for the attachments of one note: its lost files may be
+    /// fetched once more, also if this session fetched them before.
+    pub fn retry_lost_files(&mut self, local_id: &str) {
+        forget_fetched_again(self.rejected_served_bindings_mut(), local_id);
+    }
+
     /// Returns `true` when a verified `DocumentWriterProjection` is already
     /// staged for single-use consumption by `document_id`'s next sync pass.
     #[must_use]

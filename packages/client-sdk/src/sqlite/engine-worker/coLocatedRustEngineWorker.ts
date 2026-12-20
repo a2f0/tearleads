@@ -156,6 +156,7 @@ class CoLocatedRustEngineWorkerHostImpl
         });
     };
     scope.addEventListener("message", listener);
+    post({ event: "workerStarted" });
     return () => scope.removeEventListener?.("message", listener);
   }
 
