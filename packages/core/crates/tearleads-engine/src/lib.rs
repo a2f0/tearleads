@@ -35,6 +35,8 @@ pub mod sync;
 pub mod vfs;
 
 #[cfg(test)]
+mod admin_founder_leaves_tests;
+#[cfg(test)]
 mod admin_grants_billing_tests;
 #[cfg(test)]
 mod admin_group_commit_fixtures;

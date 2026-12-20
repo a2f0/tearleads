@@ -96,6 +96,8 @@ function GroupMemberRow({
 
 interface GroupMembersProps {
   canMutateGroup: boolean;
+  /** Admins has to keep an admin. Admins can change every other group too. */
+  isAdminsGroup: boolean;
   members: ReadonlyArray<OrganizationGroupMember>;
   mutating: boolean;
   openRosterUser: (userId: string) => void;
@@ -119,7 +121,7 @@ function isGroupMemberRemovable(
   return (
     !(props.protectSelf && member.userId === props.userId) &&
     member.userId !== props.protectedUserId &&
-    !(member.role === "admin" && adminCount <= 1) &&
+    !(props.isAdminsGroup && member.role === "admin" && adminCount <= 1) &&
     member.userId !== props.removingUserId &&
     !props.mutating
   );

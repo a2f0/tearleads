@@ -111,6 +111,8 @@ pub struct RemoveGroupMemberInput<'a> {
     pub removed_user_id: &'a str,
     /// Remaining members' encryption targets (for mandatory ML-KEM key rotation).
     pub remaining_member_targets: &'a [MemberEncryptionTarget],
+    /// The organization's Admins group, which has to keep an admin.
+    pub admin_group_id: &'a str,
 }
 
 /// Builds and signs a version-1 initial group policy with a fresh ML-KEM-1024 keypair.
@@ -301,7 +303,10 @@ pub fn build_add_group_member_policy<R: RngPort + ?Sized>(
 }
 
 /// Removes a member from a group, always rotating the ML-KEM-1024 key epoch and
-/// refusing to remove a non-member or the last group admin.
+/// refusing to remove a non-member or the last admin of Admins.
+///
+/// Every other group may lose its last admin, because the organization's admins
+/// can change it too. The founder is the only admin that Members ever has.
 ///
 /// # Errors
 /// Returns [`SyncError`] on non-member, last-admin refusal, or crypto failure.
@@ -320,7 +325,7 @@ pub fn build_remove_group_member_policy<R: RngPort + ?Sized>(
     if next_projection.len() == cur.projection.len() {
         return Err(SyncError::protocol("user is not a group member"));
     }
-    if cur.projection.iter().any(|m| m.role == "admin")
+    if cur.head.principal_id == input.admin_group_id
         && !next_projection.iter().any(|m| m.role == "admin")
     {
         return Err(SyncError::protocol("cannot remove the last group admin"));

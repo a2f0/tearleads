@@ -170,6 +170,7 @@ function renderGroupsView(input: {
       removeMember={() => undefined}
       selectedGroup={input.selectedGroup}
       selectedGroupId={input.selectedGroupId}
+      selectedGroupIsAdminsGroup={false}
       selectGroup={input.selectGroup ?? (() => undefined)}
       setAddUserId={() => undefined}
       setGroupNameDraft={input.setGroupNameDraft ?? (() => undefined)}

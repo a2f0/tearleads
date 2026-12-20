@@ -85,6 +85,7 @@ const memberControlProps = {
   openRosterUser: () => undefined,
   removeMember: () => undefined,
   selectedGroup: group,
+  selectedGroupIsAdminsGroup: true,
   setAddUserId: () => undefined,
   userId: "peer",
 };
