@@ -17,6 +17,10 @@ use super::principal_sync::{
 };
 use crate::admin::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
 
+#[cfg(test)]
+#[path = "organization_admins_page_tests.rs"]
+mod page_tests;
+
 pub(super) fn unauthorized(message: String) -> SyncError {
     SyncError::Keying(KeyingRefusal::verification(
         KeyingVerificationCode::Unauthorized,

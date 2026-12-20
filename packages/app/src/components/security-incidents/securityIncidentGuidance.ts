@@ -116,61 +116,63 @@ const INCIDENT_GUIDANCE: Readonly<
   },
 };
 
-/** The operations that the engine gives incidents about a false organization. */
-const FALSE_ORGANIZATION_GUIDANCE: ReadonlyMap<
+/** What to say if this device used something false for a while. */
+function acceptedFalseData(
+  title: string,
+  explanation: string,
+): SecurityIncidentGuidance {
+  return { explanation, recovery: "disclosed", title };
+}
+
+/** The operations of incidents about false data that this device had accepted. */
+const ACCEPTED_FALSE_DATA_GUIDANCE: ReadonlyMap<
   string,
   SecurityIncidentGuidance
-> = new Map([
-  [
-    "organization.accepted",
-    {
-      explanation:
-        "The server passed this off as part of another organization, and this device had accepted that. It uses the true one again.",
-      recovery: "disclosed",
-      title: "False organization accepted",
-    },
-  ],
-  [
-    "organization.founder",
-    {
+> = new Map(
+  Object.entries<SecurityIncidentGuidance>({
+    "group.accepted": acceptedFalseData(
+      "False group accepted",
+      "This device had accepted a false version of this group and no longer uses it. Changes you made here in folders shared with the group may not have been sent. First copy them somewhere else. Then remove this identity in Identity Manager and restore it from your recovery key. Do not restore a backup made on this device. It would bring the false version back.",
+    ),
+    "organization.accepted": acceptedFalseData(
+      "False organization accepted",
+      "The server passed this off as part of another organization, and this device had accepted that. It uses the true one again.",
+    ),
+    "organization.founder": {
       explanation:
         "The server offered a folder as part of an organization, but the organization's founder did not make it. This device does not use or show the folder.",
       recovery: "report",
       title: "Folder not from this organization",
     },
-  ],
-  [
-    "organization.undecided",
-    {
-      explanation:
+    "organization.undecided": {
+      ...acceptedFalseData(
+        "Two organizations",
         "The server placed this in two organizations, and this device cannot tell which is the true one. It uses neither and keeps your edits here. To use it again once the server has been looked into, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key.",
-      recovery: "disclosed",
+      ),
       startsOver: true,
-      title: "Two organizations",
     },
-  ],
-]);
+  }),
+);
 
 /** Incidents that only their operation and code together explain. */
 const FOREIGN_ITEM_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
-  new Map([
-    [
-      "document.adoption.verify signer_mismatch",
-      {
+  new Map(
+    Object.entries<SecurityIncidentGuidance>({
+      "document.adoption.verify signer_mismatch": {
         explanation:
           "The server had connected this item to one that somebody else created. This device has stopped sending it, and your text is still here. That person may have been able to read what was sent before.",
         recovery: "copy",
         title: "Connected to somebody else's item",
       },
-    ],
-  ]);
+    }),
+  );
 
 export function getSecurityIncidentGuidance({
   code,
   operation,
 }: SecurityIncidentKind): SecurityIncidentGuidance {
   return (
-    FALSE_ORGANIZATION_GUIDANCE.get(operation) ??
+    ACCEPTED_FALSE_DATA_GUIDANCE.get(operation) ??
     FOREIGN_ITEM_GUIDANCE.get(`${operation} ${code}`) ??
     INCIDENT_GUIDANCE[code]
   );

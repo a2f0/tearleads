@@ -88,6 +88,21 @@ test("a note tied to somebody else's document asks to be saved as a copy", () =>
   ).toEqual(["disclosed", "copy", "restore"]);
 });
 
+test("a false group says how to start over, and what would bring it back", () => {
+  const code = "unauthorized";
+  expect(getSecurityIncidentGuidance({ code, operation }).recovery).toBe(
+    "report",
+  );
+  const guidance = getSecurityIncidentGuidance({
+    code,
+    operation: "group.accepted",
+  });
+  expect(guidance.recovery).toBe("disclosed");
+  for (const step of ["copy", "Identity Manager", "recovery key", "backup"]) {
+    expect(guidance.explanation).toContain(step);
+  }
+});
+
 test("recoveries are listed once each, most urgent first", () => {
   expect(
     listSecurityIncidentRecoveries([
