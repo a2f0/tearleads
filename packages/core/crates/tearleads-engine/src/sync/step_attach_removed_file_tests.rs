@@ -1,5 +1,6 @@
 //! A file that was removed on this device. Its row stays and is marked as
-//! removed, so it says nothing about a slot that came back.
+//! removed. A slot that came back is downloaded, but it takes only the file that
+//! the note names.
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
