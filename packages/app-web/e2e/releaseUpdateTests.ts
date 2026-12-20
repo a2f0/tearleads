@@ -52,21 +52,41 @@ async function loseFirstEngineRequest(page: Page): Promise<void> {
   }, LOST_REQUEST_PATH);
 }
 
+/** Opens the tab that holds the engine, and names that engine. */
+async function openTabWithEngine(
+  page: Page,
+  site: ProductionSite,
+): Promise<string[]> {
+  await page.goto(site.origin);
+  await expect(menuButton(page)).toBeVisible();
+  await waitForServiceWorker(page);
+  await expect.poll(() => enginePaths(page)).toHaveLength(1);
+  return enginePaths(page);
+}
+
+/** Has a later release on the server for as long as `run` takes. */
+async function withNextRelease(
+  site: ProductionSite,
+  run: (next: Awaited<ReturnType<typeof createNextRelease>>) => Promise<void>,
+): Promise<void> {
+  const next = await createNextRelease(site.distDir);
+  try {
+    site.serve(next.distDir);
+    await run(next);
+  } finally {
+    site.serve(site.distDir);
+    await next.remove();
+  }
+}
+
 export function testReleaseUpdate(site: () => ProductionSite): void {
   test("an update starts offline and keeps the open page's files", async ({
     context,
     page,
   }) => {
-    await page.goto(site().origin);
-    await expect(menuButton(page)).toBeVisible();
-    await waitForServiceWorker(page);
+    const openEngine = await openTabWithEngine(page, site());
     const openPageCore = await pageCorePath(page);
-    await expect.poll(() => enginePaths(page)).toHaveLength(1);
-    const openEngine = enginePaths(page);
-
-    const next = await createNextRelease(site().distDir);
-    try {
-      site().serve(next.distDir);
+    await withNextRelease(site(), async (next) => {
       const updated = await context.newPage();
       await observeServiceWorkerChange(updated);
       await updated.goto(site().origin);
@@ -93,24 +113,15 @@ export function testReleaseUpdate(site: () => ProductionSite): void {
       await updated.reload();
       await expect(menuButton(updated)).toBeVisible();
       await expect.poll(() => enginePaths(updated)).toEqual([next.enginePath]);
-    } finally {
-      site().serve(site().distDir);
-      await next.remove();
-    }
+    });
   });
 
   test("a tab gets its engine when the old one closes during an update", async ({
     context,
     page,
   }) => {
-    await page.goto(site().origin);
-    await expect(menuButton(page)).toBeVisible();
-    await waitForServiceWorker(page);
-    await expect.poll(() => enginePaths(page)).toHaveLength(1);
-
-    const next = await createNextRelease(site().distDir);
-    try {
-      site().serve(next.distDir);
+    await openTabWithEngine(page, site());
+    await withNextRelease(site(), async (next) => {
       const updated = await context.newPage();
       await updated.goto(site().origin);
       await expect(menuButton(updated)).toBeVisible();
@@ -121,22 +132,14 @@ export function testReleaseUpdate(site: () => ProductionSite): void {
           timeout: ENGINE_AFTER_LOST_REQUEST_MS,
         })
         .toEqual([next.enginePath]);
-    } finally {
-      site().serve(site().distDir);
-      await next.remove();
-    }
+    });
   });
 
   test("a tab whose request for the engine is lost asks for it again", async ({
     context,
     page,
   }) => {
-    await page.goto(site().origin);
-    await expect(menuButton(page)).toBeVisible();
-    await waitForServiceWorker(page);
-    await expect.poll(() => enginePaths(page)).toHaveLength(1);
-    const engine = enginePaths(page);
-
+    const engine = await openTabWithEngine(page, site());
     const follower = await context.newPage();
     await loseFirstEngineRequest(follower);
     await follower.goto(site().origin);

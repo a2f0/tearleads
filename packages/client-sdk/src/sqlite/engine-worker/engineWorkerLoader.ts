@@ -65,9 +65,7 @@ export class EngineWorkerLoader {
     );
     this.state = { ...this.state, timer };
     try {
-      const candidate = this.listen(this.createWorker());
-      const candidates = [...this.state.candidates, candidate];
-      this.state = { ...this.state, candidates };
+      this.add(this.createWorker());
     } catch (error: unknown) {
       this.failUnlessAnotherLoads(describeWorkerError(error));
     }
@@ -79,8 +77,10 @@ export class EngineWorkerLoader {
     this.outcome.reject(new EngineLostError(reason));
   }
 
-  private listen(worker: CoLocatedRustDedicatedWorker): Candidate {
+  private add(worker: CoLocatedRustDedicatedWorker): void {
+    if (this.state.status === "done") return;
     const onMessage = (event: MessageEvent<unknown>) => {
+      if (this.state.status === "done") return;
       if (!isCoLocatedRustWorkerStarted(event.data)) return;
       this.finish(worker);
       this.onLoaded(worker);
@@ -103,9 +103,10 @@ export class EngineWorkerLoader {
       },
       worker,
     };
+    const candidates = [...this.state.candidates, candidate];
+    this.state = { ...this.state, candidates };
     worker.addEventListener("message", onMessage);
     worker.addEventListener("error", onError);
-    return candidate;
   }
 
   private failUnlessAnotherLoads(reason: string): void {

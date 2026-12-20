@@ -20,6 +20,8 @@ const OPENED = {
 /** When a worker's script runs or fails, and how long its database opens. */
 interface Script {
   readonly breaksAfterMs?: number;
+  /** The browser refuses to create the worker. */
+  readonly isRefused?: true;
   readonly opensAfterMs?: number;
   readonly runsAfterMs?: number;
 }
@@ -42,7 +44,7 @@ class ScriptedWorker implements CoLocatedRustDedicatedWorker {
     }
     if (breaksAfterMs !== undefined) {
       setTimeout(
-        () => this.events.dispatchEvent(new Event("error")),
+        () => this.events.dispatchEvent(new ErrorEvent("error")),
         breaksAfterMs,
       );
     }
@@ -91,8 +93,10 @@ function openTab(scripts: Record<string, Script>, openTimeoutMs = 4_000) {
     createWorker: () => {
       const name = names[asked] ?? "unwanted";
       asked += 1;
+      const script = scripts[name] ?? LOST;
       log.push(`ask ${name}`);
-      return new ScriptedWorker(name, scripts[name] ?? LOST, log);
+      if (script.isRefused) throw new Error("SecurityError");
+      return new ScriptedWorker(name, script, log);
     },
     locks: new TestLockManager(),
     openOptions: {
@@ -201,6 +205,37 @@ describe("a tab that waits for its worker", () => {
       "ask second",
       "end second",
       "open first",
+    ]);
+  });
+
+  test("keeps the first worker when a second one cannot be created", async () => {
+    const { coordinator, steps } = openTab({
+      first: SLOW,
+      second: { isRefused: true },
+    });
+    await coordinator.execute({ method: "version" });
+    expect(steps()).toEqual(["ask first", "ask second", "open first"]);
+  });
+
+  test("fails with a reason when its only worker breaks", async () => {
+    const { coordinator, steps } = openTab({ first: { breaksAfterMs: 0 } });
+    await waitUntil(() => coordinator.getState().status === "failed");
+    expect(coordinator.getState()).toMatchObject({
+      reason: "Co-located Rust engine worker crashed.",
+    });
+    expect(steps()).toEqual(["ask first", "end first"]);
+  });
+
+  test("ends both workers when it closes before one reports", async () => {
+    const { coordinator, steps } = openTab({ first: SLOW, second: LOST });
+    await waitUntil(() => leaderWorker(coordinator) === "loading-again");
+    await coordinator.close();
+    await Bun.sleep(5 * LOAD_LIMIT_MS);
+    expect(steps()).toEqual([
+      "ask first",
+      "ask second",
+      "end first",
+      "end second",
     ]);
   });
 

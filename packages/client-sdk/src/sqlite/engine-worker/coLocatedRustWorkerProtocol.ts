@@ -116,7 +116,7 @@ export interface CoLocatedRustDedicatedWorker {
 export function describeWorkerError(error: unknown): string {
   if (error instanceof Event) {
     const message: unknown = Reflect.get(error, "message");
-    return typeof message === "string"
+    return typeof message === "string" && message.length > 0
       ? message
       : "Co-located Rust engine worker crashed.";
   }
