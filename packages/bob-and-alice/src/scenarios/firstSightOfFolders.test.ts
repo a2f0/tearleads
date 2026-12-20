@@ -1,0 +1,132 @@
+import { afterEach, expect, test } from "bun:test";
+import type { Device } from "../harness/device";
+import {
+  expectAccess,
+  expectNoSecurityIncidents,
+} from "../harness/expectations";
+import { until } from "../harness/until";
+import {
+  heldSummary,
+  type SharedDocument,
+  type User,
+  World,
+} from "../harness/world";
+
+let world: World | null = null;
+afterEach(() => {
+  world?.dispose();
+  world = null;
+});
+
+const isOrganizationPolicyRead = (path: string) =>
+  path.startsWith("/principals/organization/");
+
+function policyReads(device: Device): number {
+  return device.transport.history.filter(({ path }) =>
+    isOrganizationPolicyRead(path),
+  ).length;
+}
+
+/** What the device shows of a note without asking the server for it. */
+async function shownText(device: Device, document: SharedDocument) {
+  const held = await heldSummary(device, document).catch(() => null);
+  if (!held) return null;
+  const store = device.sdk.documents.open(
+    { documentId: document.documentId, localId: held.id },
+    { createIfMissing: false, remoteSyncMode: "on-demand" },
+  );
+  await store.ensureInitialized();
+  return store.getSnapshot().text;
+}
+
+// The policy says who founded the organization. A server that cannot answer for
+// it is no reason to refuse a folder, to lose one, or to report anything. The app
+// keeps running and nobody opens anything.
+async function appearsAfterFailedPolicyReads(
+  current: World,
+  user: User,
+  document: SharedDocument,
+  text: string,
+  status: number,
+): Promise<Device> {
+  const fresh = await current.newDevice(user);
+  let failing = true;
+  fresh.transport.overrideResponses(
+    ({ path }) => isOrganizationPolicyRead(path),
+    () => (failing ? new Response("Unavailable", { status }) : null),
+  );
+  const handle = await fresh.openDeviceFirst();
+  fresh.sdk.events.setConnected(true);
+  handle.view.updateRuntime(fresh.sdk.containerContents.workflowRuntime());
+  await until(() => policyReads(fresh) > 0, `a policy read with ${status}`);
+  expect(await shownText(fresh, document)).toBeNull();
+  expect(fresh.incidents).toEqual([]);
+
+  failing = false;
+  await until(
+    async () => (await shownText(fresh, document)) === text,
+    `the folder to appear by itself after ${status}`,
+    60_000,
+  );
+  return fresh;
+}
+
+// A device takes a root folder that is new to it only if the founder of its
+// organization made it. That must never cost an honest user a folder. Everyone
+// here also has an organization of their own: the API shares a folder only with
+// members, so nobody reads one from outside.
+test("a fresh install takes every folder of its own and of a joined organization", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await world.register("bob");
+  const carol = await world.register("carol");
+  const own = await world.createDocument(bob, world.root(bob), "bob's own");
+  await world.addToOrganization(alice, bob);
+  await world.addToOrganization(alice, carol);
+
+  const team = await world.createFolder(alice, world.root(alice), "Team");
+  const plans = await world.createFolder(alice, team, "Plans");
+  const inTeam = await world.createDocument(alice, team, "v1 team");
+  const inPlans = await world.createDocument(alice, plans, "v1 plans");
+  await world.shareWithUser(alice, team, bob);
+  // Carol sees only the folder below.
+  await world.shareWithUser(alice, plans, carol);
+
+  for (const user of [alice, bob, carol]) await world.newDevice(user);
+  for (const document of [own, inTeam, inPlans]) {
+    await expectAccess(world, document);
+  }
+
+  // A fresh install writes into folders that it has seen only just now.
+  const fresh = await world.newDevice(bob);
+  await world.editDocument(bob, inPlans, "v2 plans", fresh);
+  const note = fresh.sdk.documents.open({
+    containerId: team.id,
+    localId: crypto.randomUUID(),
+  });
+  await note.setText("new in team");
+  await fresh.idle();
+  expect(note.getSnapshot().documentId).toBeTruthy();
+
+  // New keys and fewer readers change nothing about who made the root.
+  await world.revoke(alice, team, bob);
+  await world.shareWithUser(alice, team, bob);
+  await world.newDevice(bob);
+  await expectAccess(world, inPlans);
+  await expectAccess(world, inTeam);
+
+  let latest = "v1 team";
+  for (const status of [403, 503]) {
+    const device = await appearsAfterFailedPolicyReads(
+      world,
+      bob,
+      inTeam,
+      latest,
+      status,
+    );
+    latest = `written after ${status}`;
+    await world.editDocument(bob, inTeam, latest, device);
+  }
+  await expectAccess(world, inTeam);
+  expectNoSecurityIncidents(world);
+}, 300_000);

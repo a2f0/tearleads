@@ -15,6 +15,8 @@ use tearleads_client::repos::containers::{
     TombstoneReason, list_all_containers, record_container_tombstone,
 };
 use tearleads_client::repos::org_ops::read_org_sync_pause_state;
+#[cfg(test)]
+use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_client::repos::run_in_savepoint;
 #[cfg(test)]
 use tearleads_client::repos::search::search_containers_hybrid;
@@ -118,7 +120,9 @@ pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let org_filter = opt_str(params, "organizationId")?;
     let mut storage = HostStoragePort::new(host);
-    let all = list_all_containers(&mut storage).map_err(crate::cmd_errors::repo_err)?;
+    let all = list_all_containers(&mut storage)
+        .and_then(|all| without_refused_roots(&mut storage, all))
+        .map_err(crate::cmd_errors::repo_err)?;
     let filtered: Vec<ContainerRecord> = all
         .into_iter()
         .filter(|c| org_filter.is_none_or(|org| c.organization_id == org))

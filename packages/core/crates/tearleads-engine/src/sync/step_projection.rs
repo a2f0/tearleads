@@ -240,7 +240,7 @@ impl FetchVerifiedProjectionStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     Ok(SyncStepProgress::Done(())) => {
-                        self.enter_policy_warmup(deps, projection, extras, used_citations);
+                        self.enter_policy_warmup(deps, projection, extras, used_citations)?;
                     }
                 },
                 ProjectionStepPhase::WarmGroupPolicies {
@@ -367,7 +367,7 @@ impl FetchVerifiedProjectionStep {
                 let warmup = PeerChainWarmupStep::new(missing, warmed_users)
                     .with_device_chain_filter(device_users);
                 if warmup.is_empty() {
-                    self.enter_policy_warmup(deps, projection, extras, used_citations);
+                    self.enter_policy_warmup(deps, projection, extras, used_citations)?;
                 } else {
                     self.phase = ProjectionStepPhase::WarmProjectionPeers {
                         projection,
@@ -420,23 +420,22 @@ impl FetchVerifiedProjectionStep {
 
     fn enter_policy_warmup<P: StepPorts>(
         &mut self,
-        deps: &StepRuntimeDeps<'_, P>,
+        deps: &mut StepRuntimeDeps<'_, P>,
         projection: Value,
         extras: Vec<(String, Value)>,
         used_citations: UsedHeldCitations,
-    ) {
-        let mut all_refs = Vec::with_capacity(1 + extras.len());
-        all_refs.push(&projection);
-        for (_, p) in &extras {
-            all_refs.push(p);
-        }
-        let sub = Box::new(GroupPolicyWarmupStep::for_projections(deps, &all_refs));
+    ) -> Result<(), SyncError> {
+        let served = extras.iter().map(|(_, extra)| extra);
+        let served: Vec<&Value> = std::iter::once(&projection).chain(served).collect();
+        let mut sub = Box::new(GroupPolicyWarmupStep::for_projections(deps, &served));
+        sub.read_founders_of(deps, &served)?;
         self.phase = ProjectionStepPhase::WarmGroupPolicies {
             projection,
             extras,
             used_citations,
             sub,
         };
+        Ok(())
     }
 
     #[inline(never)]

@@ -83,6 +83,7 @@ fn repair(
         policy_answer(&team.served[state], request)
     };
     let signers = team.lane.signer_public_keys().clone();
+    let author = &team.alice.author;
     let newer = &team.states[AFTER].state_hash;
     let mut left = overtaken.iter().peekable();
     let meanwhile = |storage: &mut NativeSqliteConnection, lane: &mut DefaultSyncLaneExecutor| {
@@ -91,8 +92,8 @@ fn repair(
         };
         match *read {
             Reads::Below(state) => {
-                let none = StringMap::new();
-                accept_container_projection(storage, &states[state], &signers, &none, SIGNED_AT)
+                let (folder, none) = (&states[state], StringMap::new());
+                accept_container_projection(storage, folder, author, &signers, &none, SIGNED_AT)
                     .unwrap();
             }
             Reads::Group(version) => {

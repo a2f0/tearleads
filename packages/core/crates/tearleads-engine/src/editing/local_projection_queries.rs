@@ -8,6 +8,7 @@ use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_client::repos::documents::{get_document, list_document_container_links};
+use tearleads_client::repos::refused_roots::without_refused_roots;
 
 use crate::crdt::empty_version_vector;
 use crate::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
@@ -238,6 +239,7 @@ pub fn load_container_projection_nodes<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<ProjectionContainerNode>, EditingError> {
     let records = list_all_containers(storage)?;
+    let records = without_refused_roots(storage, records)?;
     let mut nodes = Vec::with_capacity(records.len());
     for rec in &records {
         nodes.push(container_node_from_record(storage, rec)?);

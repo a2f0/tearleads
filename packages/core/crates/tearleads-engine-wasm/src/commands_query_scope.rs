@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
+use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 #[cfg(test)]
@@ -256,7 +257,9 @@ pub(crate) fn resolve_scope_filter_parsed<S: StoragePort + ?Sized>(
     storage: &mut S,
     parsed: &ParsedScopeParams<'_>,
 ) -> Result<ScopeFilter, (&'static str, String)> {
-    let all_vec = list_all_containers(storage).map_err(crate::cmd_errors::repo_err)?;
+    let all_vec = list_all_containers(storage)
+        .and_then(|all| without_refused_roots(storage, all))
+        .map_err(crate::cmd_errors::repo_err)?;
     let all_containers = tearleads_core::canonical::StringMap::from_pairs(
         all_vec.iter().map(|c| (c.id.clone(), c.clone())),
     );

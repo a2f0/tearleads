@@ -18,6 +18,7 @@ import {
   getSecurityIncidentRecoveryTone,
   listSecurityIncidentRecoveries,
   type SecurityIncidentRecovery,
+  securityIncidentsStartOver,
 } from "../../../components/security-incidents/securityIncidentGuidance";
 import { useSecurityIncidents } from "../../../stores/security-incidents/SecurityIncidentsProvider";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
@@ -51,14 +52,20 @@ function RestoreRecoveryActions() {
 }
 
 function RecoveryBanner({
+  incidents,
   recovery,
 }: {
+  readonly incidents: ReadonlyArray<SecurityIncident>;
   readonly recovery: SecurityIncidentRecovery;
 }) {
   const guidance = getSecurityIncidentRecoveryGuidance(recovery);
   return (
     <MiniAppNoticeBanner
-      actions={recovery === "restore" ? <RestoreRecoveryActions /> : undefined}
+      actions={
+        securityIncidentsStartOver(recovery, incidents) ? (
+          <RestoreRecoveryActions />
+        ) : undefined
+      }
       description={guidance.description}
       title={guidance.title}
       tone={getSecurityIncidentRecoveryTone(recovery)}
@@ -106,7 +113,11 @@ function SecurityIncidentList({
   return (
     <div className="system-monitor-security">
       {listSecurityIncidentRecoveries(incidents).map((recovery) => (
-        <RecoveryBanner key={recovery} recovery={recovery} />
+        <RecoveryBanner
+          incidents={incidents}
+          key={recovery}
+          recovery={recovery}
+        />
       ))}
       <MiniAppTableFrame className="system-monitor-security-table">
         <MiniAppTable aria-label="Security incidents" columns={columns}>

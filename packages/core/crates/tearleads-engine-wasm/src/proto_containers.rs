@@ -8,6 +8,7 @@ use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, list_all_containers, list_child_containers,
     record_container_tombstone,
 };
+use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_client::repos::search::search_containers_hybrid;
 use tearleads_proto::engine::v1::{
     BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse,
@@ -157,6 +158,7 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
             validate_opt_non_empty(request.organization_id.as_deref(), "organizationId")?;
         let mut storage = HostStoragePort::new(self.host);
         let all = list_all_containers(&mut storage)
+            .and_then(|all| without_refused_roots(&mut storage, all))
             .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
         let filtered: Vec<ContainerRecord> = all
             .into_iter()

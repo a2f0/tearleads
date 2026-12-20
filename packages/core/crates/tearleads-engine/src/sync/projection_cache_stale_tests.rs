@@ -223,6 +223,7 @@ fn a_kept_document_is_not_used_once_one_of_its_containers_has_changed() {
     accept_container_projection(
         &mut world.db,
         &world.current,
+        exec.author(),
         exec.signer_public_keys(),
         &StringMap::new(),
         NOW,

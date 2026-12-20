@@ -230,11 +230,12 @@ impl GroupPolicyWarmupStep {
         }
     }
 
-    /// Stages `policy`, which is verified, if it took long to read.
-    pub(super) fn keep_if_long(&mut self, policy: &Value, now_iso: &str) {
+    /// Stages `policy`, which is verified, if it took long to read or tells who
+    /// founded an organization, so that neither is asked for again.
+    pub(super) fn keep_if_needed_again(&mut self, policy: &Value, now_iso: &str) {
         if let Some(row) = row_of(policy, now_iso).filter(|row| {
             let id = &row.principal_id;
-            self.long_reads.remove(id)
+            self.long_reads.remove(id) || self.founder_reads.organizations.contains(id)
         }) {
             self.staged.histories.push(row);
         }

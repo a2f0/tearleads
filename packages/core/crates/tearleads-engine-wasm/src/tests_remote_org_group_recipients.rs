@@ -179,16 +179,21 @@ impl Groups {
 
     /// Alice's container, shared with `group`.
     fn shared_with(&self, group: &GroupPrincipalPolicyRef, actor: &LiveActor) -> Value {
-        let projection = create(&[&self.container])["metadataProjection"].clone();
         let recipient = ContainerShareRecipient::Group {
             policy: group,
             access_level: "write",
         };
+        self.shared_to(&recipient, actor)
+    }
+
+    /// The container of `actor`, shared with `recipient`.
+    fn shared_to(&self, recipient: &ContainerShareRecipient<'_>, actor: &LiveActor) -> Value {
+        let projection = create(&[&self.container])["metadataProjection"].clone();
         let plan = build_container_share_plan(
             &PureRustBulkCrypto,
             &mut HostRng::new(&self.host),
             &projection,
-            &recipient,
+            recipient,
             &actor.author,
             &CallerUnwrapKeys {
                 user_secret_keys_by_fingerprint: StringMap::from([(

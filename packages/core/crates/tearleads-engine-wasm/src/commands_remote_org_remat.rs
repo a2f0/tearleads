@@ -106,6 +106,7 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
         &container_ids,
         ports.signers,
         ports.warmed_chains,
+        inputs.author,
         inputs.group_policies,
         inputs.now_iso,
     )?;
