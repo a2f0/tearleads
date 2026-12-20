@@ -44,6 +44,16 @@ test("a purge stopped after it began may have deleted items", () => {
   ).toBeTruthy();
 });
 
+test("a purge that nobody waits for any longer may still delete items", () => {
+  renderRun({ status: "unanswered" });
+  expect(
+    screen.getByText(
+      "This is taking too long. Some items may still be deleted in the background. Look again in a minute.",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+});
+
 test("escape ignores a running purge, closes once settled, and restores focus", () => {
   const opener = document.createElement("button");
   document.body.append(opener);

@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
+use tearleads_engine::sync::mutations::purge_local_document_rows;
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
@@ -28,7 +29,16 @@ fn empty_two_folders(
     path: &str,
     edit: impl Fn(&NativeCallbackHost, &mut WasmEngineState),
 ) -> (NativeCallbackHost, Value, Vec<String>) {
+    empty_two_folders_after(|_| {}, path, edit)
+}
+
+fn empty_two_folders_after(
+    prepare: impl FnOnce(&NativeCallbackHost),
+    path: &str,
+    edit: impl Fn(&NativeCallbackHost, &mut WasmEngineState),
+) -> (NativeCallbackHost, Value, Vec<String>) {
     let (host, mut state, actor) = engine_with_trash_tree();
+    prepare(&host);
     add_home(&host, &mut state);
     upsert_synced_ctr(&host, &mut state, KEEP, Some(TRASH), "Keep", None);
     let slot = derive_organization_trash_system_slot(ORG_ID);
@@ -75,6 +85,25 @@ fn a_document_is_not_taken_out_of_a_folder_restored_before_the_unlink_is_sent() 
     assert_eq!(data["unlinkedDocumentCount"], 1);
     assert_eq!(shown_folder(&host, "l-shared").as_deref(), Some(KEEP));
     assert_eq!(data["deletedContainerIds"], json!([CHILD, PARENT]));
+}
+
+#[test]
+fn a_first_document_that_a_slow_run_cannot_finish_does_not_stop_the_deletion() {
+    // The unlink is not sent after all, and by then the run has no time left.
+    let only_shared = |host: &NativeCallbackHost| {
+        purge_local_document_rows(&mut HostStoragePort::new(host), "l-only").unwrap();
+    };
+    let read = "/containers/writer-projections/query";
+    let (host, data, asked) = empty_two_folders_after(only_shared, read, |host, state| {
+        upsert_synced_ctr(host, state, KEEP, Some(HOME), "Keep", None);
+        host.advance_ms(16_000);
+    });
+    assert!(asked.is_empty(), "{asked:?}");
+    assert!(shown_folder(&host, "l-shared").is_some());
+    // The next run starts with something else, so the caller goes on.
+    let left: Value = serde_json::from_str(data["continuation"].as_str().unwrap()).unwrap();
+    assert_eq!(left["documents"], json!([]), "{data}");
+    assert_eq!(data["keptDocumentCount"], 1);
 }
 
 #[test]

@@ -59,7 +59,7 @@ impl PurgeSelection {
         let rest = Self {
             documents,
             folders,
-            unlink_count: self.unlink_count + unlink_count,
+            unlink_count: self.unlink_count.saturating_add(unlink_count),
             ..self.clone()
         };
         (rest.remaining_count() > 0).then(|| Box::new(rest))

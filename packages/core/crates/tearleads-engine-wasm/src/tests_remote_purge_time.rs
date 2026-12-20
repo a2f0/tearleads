@@ -6,6 +6,7 @@
 use std::cell::Cell;
 
 use serde_json::Value;
+use tearleads_engine::sync::mutations::purge_request_limit;
 
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
@@ -63,6 +64,11 @@ fn a_run_with_slow_answers_hands_the_rest_back_in_time() {
         runs.iter().all(|run| run.elapsed_ms < CALLER_WAITS_MS),
         "{runs:?}"
     );
+}
+
+#[test]
+fn a_run_whose_clock_jumps_before_its_first_request_still_begins() {
+    assert_eq!(purge_request_limit(0, u64::MAX), purge_request_limit(0, 0));
 }
 
 #[test]

@@ -25,6 +25,7 @@ pub use super::delete_container_local::{
 pub use super::delete_container_remote::delete_container_on_server;
 use super::delete_container_remote::{delete_folder_in_its_place, false_if_out_of_reach};
 use super::delete_container_unlink::{next_unlink, show_where_still_linked, take_out_of};
+use super::purge_limits::has_room;
 use super::wire_types::{
     is_already_deleted_container_error, is_already_purged_or_missing_doc_error, keeps_one_item,
 };
@@ -108,6 +109,7 @@ fn purge_or_unlink_synced_doc<S, H, K, C, R>(
     run: &PurgeRun,
     local_id: &str,
     document_id: &str,
+    shown: &ShownDocument,
     max_requests: usize,
     now_iso: &str,
 ) -> Result<DocPurgeDisposition, SyncError>
@@ -118,9 +120,6 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let Some(shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
-        return Ok(DocPurgeDisposition::Kept);
-    };
     // Several links mean an unlink, which starts from a head this device holds.
     let mut cached = if shown.has_several_links {
         exec.cached_document_projection(storage, document_id)?
@@ -233,6 +232,7 @@ fn purge_synced_doc<S, H, K, C, R>(
     run: &PurgeRun,
     local_id: &str,
     document_id: &str,
+    shown: &ShownDocument,
     max_requests: usize,
     now_iso: &str,
 ) -> Result<DocPurgeDisposition, SyncError>
@@ -253,6 +253,7 @@ where
         run,
         local_id,
         document_id,
+        shown,
         max_requests,
         now_iso,
     ) {
@@ -328,38 +329,6 @@ where
     }
     purge_local_document_rows(storage, local_id)?;
     Ok(DocPurgeDisposition::Purged)
-}
-
-/// The requests that one step stays below: a folder, a document, or one of the
-/// folders that a document is taken out of.
-const ITEM_REQUESTS: usize = 8;
-
-/// Whether a run can take one more step. A workflow that runs out of requests
-/// fails and undoes its local changes.
-const fn has_room(requests_sent: usize, max_requests: usize) -> bool {
-    requests_sent + ITEM_REQUESTS <= max_requests
-}
-
-/// How long a run begins new steps. Its caller waits 30 seconds for it, and the
-/// step that is under way by then still has to end.
-const RUN_MS: u64 = 15_000;
-
-/// How many requests a run sends at most. It starts over after each answer and
-/// prepares again what it did before, so several short runs take less time than
-/// a long one.
-const RUN_REQUESTS: usize = 24;
-
-/// The requests that a run may send if it has had `answered` answers in
-/// `elapsed_ms`. Once its time is up, no step begins after the last answer. What
-/// was decided before that answer stays as it was when the run starts over.
-#[must_use]
-pub const fn purge_request_limit(answered: usize, elapsed_ms: u64) -> usize {
-    let last = answered + ITEM_REQUESTS - 1;
-    if elapsed_ms < RUN_MS || RUN_REQUESTS < last {
-        RUN_REQUESTS
-    } else {
-        last
-    }
 }
 
 /// Purges the documents and folders of `selection` against the live API
@@ -440,6 +409,7 @@ where
                 run,
                 local_id,
                 document_id,
+                &shown,
                 max_requests,
                 now_iso,
             )?,
@@ -453,6 +423,11 @@ where
             DocPurgeDisposition::Unlinked => unlinked_document_count += 1,
             DocPurgeDisposition::Kept => kept_document_count += 1,
             DocPurgeDisposition::Gone => {}
+            // Handed back as the first of this run, it would be the first of the
+            // next one too, and no run would get any further.
+            DocPurgeDisposition::NotReached(0) if selection.documents.first() == Some(local_id) => {
+                kept_document_count += 1;
+            }
             DocPurgeDisposition::NotReached(unlinks) => {
                 documents_left.push(local_id.clone());
                 unlink_count += unlinks;

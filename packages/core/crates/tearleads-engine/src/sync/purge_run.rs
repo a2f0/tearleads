@@ -49,6 +49,22 @@ pub(super) struct ShownDocument {
     pub(super) has_several_links: bool,
 }
 
+/// What `known` holds for this number of requests and this item, or what `read`
+/// finds now, which is remembered from then on.
+fn remembered<V: Clone>(
+    known: &RefCell<BTreeMap<(usize, String), V>>,
+    (requests, item): (usize, &str),
+    read: impl FnOnce() -> Result<V, SyncError>,
+) -> Result<V, SyncError> {
+    let key = (requests, item.to_owned());
+    if let Some(value) = known.borrow().get(&key) {
+        return Ok(value.clone());
+    }
+    let value = read()?;
+    let _ = known.borrow_mut().insert(key, value.clone());
+    Ok(value)
+}
+
 impl PurgeRun {
     /// Starts a run over everything that is left of `selection`.
     #[must_use]
@@ -96,19 +112,13 @@ impl PurgeRun {
         requests: usize,
         local_id: &str,
     ) -> Result<Option<ShownDocument>, SyncError> {
-        let key = (requests, local_id.to_owned());
-        if let Some(known) = self.documents.borrow().get(&key) {
-            return Ok(known.clone());
-        }
-        let shown = match get_document_projection(storage, local_id)? {
-            Some(row) => {
-                let expected = self.place_at(storage, requests)?;
-                Some(ShownDocument::of(storage, row, expected)?)
-            }
-            None => None,
-        };
-        let _ = self.documents.borrow_mut().insert(key, shown.clone());
-        Ok(shown)
+        remembered(&self.documents, (requests, local_id), || {
+            let Some(row) = get_document_projection(storage, local_id)? else {
+                return Ok(None);
+            };
+            let expected = self.place_at(storage, requests)?;
+            ShownDocument::of(storage, row, expected).map(Some)
+        })
     }
 
     /// Whether a folder had been sent when `requests` requests were sent, or
@@ -119,13 +129,9 @@ impl PurgeRun {
         requests: usize,
         folder: &str,
     ) -> Result<Option<bool>, SyncError> {
-        let key = (requests, folder.to_owned());
-        if let Some(known) = self.sent.borrow().get(&key) {
-            return Ok(*known);
-        }
-        let shown = get_container(storage, folder)?.map(|row| row.server_created_at.is_some());
-        let _ = self.sent.borrow_mut().insert(key, shown);
-        Ok(shown)
+        remembered(&self.sent, (requests, folder), || {
+            Ok(get_container(storage, folder)?.map(|row| row.server_created_at.is_some()))
+        })
     }
 
     /// Whether a folder was in its place and held nothing when `requests` requests
@@ -137,14 +143,10 @@ impl PurgeRun {
         requests: usize,
         folder: &str,
     ) -> Result<bool, SyncError> {
-        let key = (requests, folder.to_owned());
-        if let Some(known) = self.deletable.borrow().get(&key) {
-            return Ok(*known);
-        }
-        let shown = self.place_at(storage, requests)?.folders().contains(folder)
-            && local_container_content(storage, folder)?.is_none();
-        let _ = self.deletable.borrow_mut().insert(key, shown);
-        Ok(shown)
+        remembered(&self.deletable, (requests, folder), || {
+            Ok(self.place_at(storage, requests)?.folders().contains(folder)
+                && local_container_content(storage, folder)?.is_none())
+        })
     }
 
     /// Whether a document that was never sent may still go: it is in `now`, where

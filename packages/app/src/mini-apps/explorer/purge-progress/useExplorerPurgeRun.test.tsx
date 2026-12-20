@@ -53,20 +53,27 @@ test("a non-abort rejection settles as failed and is logged", async () => {
   expect(params.logError).toHaveBeenCalledTimes(1);
 });
 
-test("a purge that nobody waits for any longer is not called a failure", async () => {
-  const purgeContainer = async (_id: string, options?: PurgeOptions) => {
-    options?.onUnanswered?.();
-    return false;
-  };
-  const { result } = renderPurgeRun({ purgeContainer });
+for (const isStopped of [false, true]) {
+  test(`a purge that nobody waits for any longer is neither failed nor ${isStopped ? "stopped" : "done"}`, async () => {
+    let giveUp: () => void = () => {};
+    const purgeContainer = (_id: string, options?: PurgeOptions) =>
+      new Promise<boolean>((_, reject) => {
+        giveUp = () => {
+          options?.onUnanswered?.();
+          reject(new Error("timed out"));
+        };
+      });
+    const onSettled = mock(() => {});
+    const { result } = renderPurgeRun({ onSettled, purgeContainer });
 
-  act(() => result.current.startContainerPurge("c1", "Folder"));
+    act(() => result.current.startContainerPurge("c1", "Folder"));
+    if (isStopped) act(() => result.current.cancel());
+    act(() => giveUp());
 
-  await waitFor(() => expect(result.current.run?.status).toBe("failed"));
-  expect(result.current.run?.error).toBe(
-    "This is taking too long. Some items may still be deleted in the background. Look again in a minute.",
-  );
-});
+    await waitFor(() => expect(onSettled).toHaveBeenCalledTimes(1));
+    expect(result.current.run?.status).toBe("unanswered");
+  });
+}
 
 test("unmounting mid-run aborts the in-flight purge", () => {
   let capturedSignal: AbortSignal | undefined;

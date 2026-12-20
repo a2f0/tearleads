@@ -29,6 +29,8 @@ function getExplorerPurgeStatusText(run: ExplorerPurgeRunState): string {
         : EXPLORER_LABELS.purgeProgressCancelledUntouchedStatus;
     case "failed":
       return run.error ?? EXPLORER_LABELS.purgeProgressPartialFailure;
+    case "unanswered":
+      return EXPLORER_LABELS.purgeProgressUnansweredError;
   }
 }
 
@@ -41,6 +43,7 @@ function ExplorerPurgeProgressDialog(params: {
   const titleId = useId();
   const actionButtonRef = useRef<HTMLButtonElement>(null);
   const isRunning = run.status === "running";
+  const isError = run.status === "failed" || run.status === "unanswered";
   const handleEscape = useCallback(() => {
     if (!isRunning) {
       onClose();
@@ -71,9 +74,9 @@ function ExplorerPurgeProgressDialog(params: {
           className="explorer-purge-progress"
           label={run.title}
           percent={percent}
-          tone={run.status === "failed" ? "error" : "default"}
+          tone={isError ? "error" : "default"}
         />
-        <MiniAppStatus tone={run.status === "failed" ? "error" : "muted"}>
+        <MiniAppStatus tone={isError ? "error" : "muted"}>
           {getExplorerPurgeStatusText(run)}
         </MiniAppStatus>
         <MiniAppActions>
