@@ -11,13 +11,14 @@ import { useLog } from "../../providers/logging/LogProvider";
 
 export function useDocumentAttachmentSelection(params: {
   errorMessage: string;
+  onFailed: () => void;
   slots?: ReadonlyArray<DocumentAttachmentSlot>;
   replaceAttachment: (
     slotId: string,
     attachment: DocumentAttachmentUpload,
   ) => void | Promise<void>;
 }) {
-  const { errorMessage, replaceAttachment, slots } = params;
+  const { errorMessage, onFailed, replaceAttachment, slots } = params;
   const { logError } = useLog();
 
   return useCallback(
@@ -41,21 +42,23 @@ export function useDocumentAttachmentSelection(params: {
         }
       } catch (error) {
         logError(errorMessage, error);
+        onFailed();
       }
     },
-    [errorMessage, logError, replaceAttachment, slots],
+    [errorMessage, logError, onFailed, replaceAttachment, slots],
   );
 }
 
 export function useDocumentBlobAttachmentSelection(params: {
   blobStore: BlobStore;
   errorMessage: string;
+  onFailed: () => void;
   replaceAttachment: (
     slotId: string,
     attachment: DocumentAttachmentUpload,
   ) => void | Promise<void>;
 }) {
-  const { blobStore, errorMessage, replaceAttachment } = params;
+  const { blobStore, errorMessage, onFailed, replaceAttachment } = params;
   const { logError } = useLog();
 
   return useCallback(
@@ -67,8 +70,9 @@ export function useDocumentBlobAttachmentSelection(params: {
         );
       } catch (error) {
         logError(errorMessage, error);
+        onFailed();
       }
     },
-    [blobStore, errorMessage, logError, replaceAttachment],
+    [blobStore, errorMessage, logError, onFailed, replaceAttachment],
   );
 }

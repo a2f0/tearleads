@@ -135,6 +135,7 @@ function useNoteAttachmentActions({
   attachmentStorageKeyBySlotId,
   blobStore,
   logError,
+  onAttachFailed,
   removeAttachment,
   requestRemoteSync,
 }: {
@@ -146,6 +147,7 @@ function useNoteAttachmentActions({
   attachmentStorageKeyBySlotId: NoteAttachmentStorageKeyBySlotId;
   blobStore: BlobStore;
   logError: (message: string, error: unknown) => void;
+  onAttachFailed: () => void;
   removeAttachment: (slotId: string) => void;
   requestRemoteSync: () => void;
 }) {
@@ -160,9 +162,10 @@ function useNoteAttachmentActions({
         .then((uploads) => attachFiles(uploads))
         .catch((error) => {
           logError("Failed to attach note files", error);
+          onAttachFailed();
         });
     },
-    [attachFiles, logError],
+    [attachFiles, logError, onAttachFailed],
   );
   const handleRemoveAttachment = useCallback(
     (slotId: string) => {
@@ -242,8 +245,9 @@ function useNoteBlobPickAttachment(params: {
   blobStore: BlobStore;
   containerId: string | null;
   localId: string;
+  onFailed: () => void;
 }): (() => void) | undefined {
-  const { attachFiles, blobStore, containerId, localId } = params;
+  const { attachFiles, blobStore, containerId, localId, onFailed } = params;
   const appendPickedBlob = useCallback(
     (_slotId: string, attachment: DocumentAttachmentUpload) =>
       attachFiles([attachment]),
@@ -254,6 +258,7 @@ function useNoteBlobPickAttachment(params: {
     containerId,
     errorMessage: "Failed to handle note blob attachment selection",
     localId,
+    onFailed,
     replaceAttachment: appendPickedBlob,
     slotIds: NOTE_BLOB_PICK_SLOT_IDS,
   });
@@ -297,8 +302,11 @@ export function useNoteEditorFields(
     syncing,
     text,
   } = useDocument();
-  const { attach: attachFiles, attachFailed } =
-    useWatchedAttach(attachStoredFiles);
+  const {
+    attach: attachFiles,
+    attachFailed,
+    reportAttachFailed,
+  } = useWatchedAttach(attachStoredFiles);
   const previewNotice = useMemo(
     () => ({ attachFailed, blobStore, engineClient }),
     [attachFailed, blobStore, engineClient],
@@ -321,6 +329,7 @@ export function useNoteEditorFields(
     attachmentStorageKeyBySlotId,
     blobStore,
     logError,
+    onAttachFailed: reportAttachFailed,
     removeAttachment,
     requestRemoteSync,
   });
@@ -329,6 +338,7 @@ export function useNoteEditorFields(
     blobStore,
     containerId,
     localId,
+    onFailed: reportAttachFailed,
   });
 
   // `canAttach` already implies write access (the store derives it from

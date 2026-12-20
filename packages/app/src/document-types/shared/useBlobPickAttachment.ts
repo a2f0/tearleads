@@ -16,6 +16,7 @@ export function useBlobPickAttachment(params: {
   containerId: string | null;
   errorMessage: string;
   localId: string;
+  onFailed: () => void;
   replaceAttachment: Parameters<
     typeof useDocumentBlobAttachmentSelection
   >[0]["replaceAttachment"];
@@ -26,6 +27,7 @@ export function useBlobPickAttachment(params: {
     containerId,
     errorMessage,
     localId,
+    onFailed,
     replaceAttachment,
     slotIds,
   } = params;
@@ -33,6 +35,7 @@ export function useBlobPickAttachment(params: {
   const handleSelectedBlobAttachment = useDocumentBlobAttachmentSelection({
     blobStore,
     errorMessage,
+    onFailed,
     replaceAttachment,
   });
 

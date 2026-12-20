@@ -17,6 +17,7 @@ import { DocumentAvatar } from "../shared/avatar/DocumentAvatar";
 import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
 import { useAttachmentImageUrls } from "../shared/useAttachmentImageUrls";
 import { useDocumentAttachmentSelection } from "../shared/useDocumentAttachmentSelection";
+import { useWatchedAttach } from "../shared/useWatchedAttach";
 
 const slots = [photoCollectionSlot(CONTACT_PHOTOS.slotId)];
 
@@ -36,10 +37,14 @@ export function useContactPhotos({
     document.attachmentStorageKeyBySlotId,
     infra.blobStore,
   );
+  const { attach, attachFailed, reportAttachFailed } = useWatchedAttach(
+    document.replaceAttachment,
+  );
   const onSelectedAttachment = useDocumentAttachmentSelection({
     errorMessage: "Failed to attach contact photo",
+    onFailed: reportAttachFailed,
     slots,
-    replaceAttachment: document.replaceAttachment,
+    replaceAttachment: attach,
   });
   return {
     avatar: (
@@ -63,6 +68,7 @@ export function useContactPhotos({
         onRetryDownload={document.requestRemoteSync}
         onSelectedAttachment={onSelectedAttachment}
         previewNotice={{
+          attachFailed,
           blobStore: infra.blobStore,
           engineClient,
         }}

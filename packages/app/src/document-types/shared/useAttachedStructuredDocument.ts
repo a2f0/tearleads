@@ -46,6 +46,7 @@ interface AttachedStructuredDocument<Fields> {
 /** Bind a blob picked in Explorer to the slot it was picked for. */
 function useSlotBlobPicker(input: {
   blobStore: ReturnType<typeof useTearleadsRuntime>["infra"]["blobStore"];
+  onFailed: () => void;
   options: StructuredDocumentAttachmentOptions;
   ready: boolean;
   replaceAttachment: DocumentContextValue["replaceAttachment"];
@@ -73,6 +74,7 @@ function useSlotBlobPicker(input: {
     containerId: options.containerId,
     errorMessage: `Failed to handle ${options.documentLabel} blob attachment selection`,
     localId: options.localId,
+    onFailed: input.onFailed,
     replaceAttachment: replacePickedAttachment,
     slotIds,
   });
@@ -102,9 +104,11 @@ export function useStructuredDocumentAttachments(
     replaceAttachment: replaceStoredAttachment,
     requestRemoteSync,
   } = useDocument();
-  const { attach: replaceAttachment, attachFailed } = useWatchedAttach(
-    replaceStoredAttachment,
-  );
+  const {
+    attach: replaceAttachment,
+    attachFailed,
+    reportAttachFailed,
+  } = useWatchedAttach(replaceStoredAttachment);
   const { isEditing, slots } = options;
   const imageUrlBySlotId = useAttachmentImageUrls(
     attachments,
@@ -121,11 +125,13 @@ export function useStructuredDocumentAttachments(
   );
   const handleSelectedAttachment = useDocumentAttachmentSelection({
     errorMessage: `Failed to handle ${options.documentLabel} attachment selection`,
+    onFailed: reportAttachFailed,
     replaceAttachment,
     slots: uploadSlots,
   });
   const blobPicker = useSlotBlobPicker({
     blobStore: infra.blobStore,
+    onFailed: reportAttachFailed,
     options,
     ready,
     replaceAttachment,
