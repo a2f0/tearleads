@@ -11,6 +11,7 @@ import {
   MiniAppTableFrame,
   MiniAppTableRow,
 } from "../../../components/mini-app/MiniAppTable";
+import { GroupKeyRefusalBanner } from "../../../components/security-incidents/GroupKeyRefusalBanner";
 import {
   getSecurityIncidentGuidance,
   getSecurityIncidentObjectKindLabel,
@@ -21,6 +22,7 @@ import {
   securityIncidentsStartOver,
 } from "../../../components/security-incidents/securityIncidentGuidance";
 import { useSecurityIncidents } from "../../../stores/security-incidents/SecurityIncidentsProvider";
+import { useGroupKeyRefusalNotices } from "../../../stores/security-incidents/useGroupKeyRefusalNotices";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
 import { useIncidentItemName } from "./useIncidentItemName";
@@ -133,11 +135,7 @@ function SecurityIncidentList({
   );
 }
 
-/**
- * The Security tab: verification failures this device recorded in its local
- * incident ledger, with what each means and how to recover.
- */
-export function SystemMonitorSecurity() {
+function SecurityIncidentLedger() {
   const state = useSecurityIncidents();
   switch (state.status) {
     case "loading":
@@ -160,4 +158,25 @@ export function SystemMonitorSecurity() {
         <SecurityIncidentList incidents={state.incidents} />
       );
   }
+}
+
+/**
+ * The Security tab: the groups that keep an old key, and the verification
+ * failures this device recorded in its local incident ledger, with what each
+ * means and how to recover.
+ */
+export function SystemMonitorSecurity() {
+  const notices = useGroupKeyRefusalNotices();
+  return (
+    <>
+      {notices.length > 0 ? (
+        <div className="system-monitor-security">
+          {notices.map((notice) => (
+            <GroupKeyRefusalBanner key={notice.id} notices={[notice]} />
+          ))}
+        </div>
+      ) : null}
+      <SecurityIncidentLedger />
+    </>
+  );
 }

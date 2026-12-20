@@ -22,6 +22,7 @@ use super::policy_mutations::{
     build_organization_directory_successor_policy, build_rotate_group_key_policy,
 };
 use super::policy_snapshot::{build_group_policy_ref, parse_snapshot_from_summary};
+use super::shared_org_rotation_refusals::explain_refused_folder;
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerMutationPlanHead, ContainerRotationPlanInput,
@@ -48,6 +49,7 @@ pub(super) fn fetch_verified_projections<S, H, K>(
     ids: &[String],
     may_be_deleted: &BTreeSet<String>,
     ctx: &ContainerMutationContext<'_>,
+    trust: &ResolvedRotationTrust,
 ) -> Result<BTreeMap<String, Value>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -62,7 +64,16 @@ where
         may_be_deleted,
     )?;
     for (_, projection) in &served {
-        ctx.accept(storage, projection)?;
+        ctx.accept(storage, projection).map_err(|err| {
+            explain_refused_folder(
+                storage,
+                err,
+                projection,
+                &ctx.author.organization_id,
+                ctx.group_policies,
+                &trust.unreadable_groups,
+            )
+        })?;
     }
     Ok(collect_btree_map(served))
 }
@@ -83,6 +94,7 @@ pub(super) fn renew_returned_ancestors<S, H, K, R, C>(
     may_be_deleted: &BTreeSet<String>,
     ctx: &ContainerMutationContext<'_>,
     before_policies: &StringMap<GroupPrincipalPolicyRef>,
+    trust: &ResolvedRotationTrust,
     served: &mut BTreeMap<String, Value>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
     evicted: &mut BTreeSet<String>,
@@ -120,7 +132,8 @@ where
             continue;
         }
         evicted.extend(path.iter().cloned());
-        *served = fetch_verified_projections(storage, client, held, ids, may_be_deleted, ctx)?;
+        *served =
+            fetch_verified_projections(storage, client, held, ids, may_be_deleted, ctx, trust)?;
     }
     Ok(())
 }

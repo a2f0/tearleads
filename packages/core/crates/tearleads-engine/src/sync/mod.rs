@@ -136,6 +136,7 @@ mod executor_peer_warmup;
 #[cfg(test)]
 mod executor_policy_detach_tests;
 mod executor_principal_signers;
+pub(crate) use executor_principal_signers::collect_projection_group_refs;
 mod executor_principals;
 #[cfg(test)]
 mod executor_recovery_tests;
@@ -148,6 +149,7 @@ mod executor_workflows;
 pub mod folder_group_keys;
 pub mod folder_key_currency;
 mod group_owners;
+pub(crate) use group_owners::check_stored_group_owners;
 #[cfg(test)]
 mod group_owners_tests;
 #[cfg(test)]
@@ -234,6 +236,8 @@ pub mod realtime;
 mod realtime_hints;
 mod realtime_interest;
 pub mod recipient_checkpoints;
+#[cfg(test)]
+mod refused_extras_tests;
 /// Atomic local SQLite remote-sync reset and purged personal-org replacement rebind.
 pub mod remote_reset;
 mod remote_reset_clear;
@@ -373,6 +377,11 @@ mod wave8b_security_tests;
 /// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
 pub mod ws_codec;
 
+use serde_json::Value;
+use tearleads_core::canonical::canonicalize_json;
+use tearleads_core::keying::KeyingRefusal;
+use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
+
 pub use self::error::SyncError;
 mod writer_key_map;
 pub use self::executor_authz::build_document_write_authorizations_for_updates;
@@ -393,8 +402,47 @@ pub use self::principal_sync_fetch::{
 };
 pub use self::served_organization::check_known_organization;
 pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};
-pub(crate) use self::sync_primitives::artifact_undefined;
 pub use self::sync_primitives::{
-    MAX_SAFE_JS_INTEGER, artifact_from_json, f64_to_u64, validate_path_segment, verify_obligations,
+    MAX_SAFE_JS_INTEGER, f64_to_u64, validate_path_segment, verify_obligations,
 };
 pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
+
+/// Converts a parsed `serde_json::Value` into a canonical [`ArtifactJson`] ready
+/// for [`tearleads_core::keying::read_artifact`] / `read_artifacts`.
+///
+/// Note: because `value` is already parsed into `serde_json::Value`, duplicate
+/// object keys in raw JSON wire text were collapsed during JSON decoding; this
+/// helper enforces canonical serialization (key ordering, numbers, depth).
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if serialization fails or [`SyncError::Keying`]
+/// if the canonical JSON serializer rejects the value.
+#[inline(never)]
+pub fn artifact_from_json(value: &Value) -> Result<ArtifactJson, SyncError> {
+    let raw = serde_json::to_string(value)
+        .map_err(|err| SyncError::Protocol(format!("failed to serialize JSON artifact: {err}")))?;
+    let canonical = canonicalize_json(&raw).map_err(|err| {
+        SyncError::Keying(KeyingRefusal::verification(
+            tearleads_core::keying::KeyingVerificationCode::InvalidShape,
+            err.to_string(),
+        ))
+    })?;
+    Ok(ArtifactJson {
+        json: canonical,
+        notes: Vec::new(),
+    })
+}
+
+/// Constructs an [`ArtifactJson`] whose root reads as JavaScript `undefined`.
+#[inline(never)]
+#[must_use]
+pub(crate) fn artifact_undefined() -> ArtifactJson {
+    ArtifactJson {
+        json: "null".to_owned(),
+        notes: vec![JsValueNote {
+            path: Vec::new(),
+            kind: JsValueKind::Undefined as i32,
+            utf16: Vec::new(),
+        }],
+    }
+}

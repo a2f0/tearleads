@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
+use tearleads_engine::admin::shared_org_rotation::ROTATION_OPERATION;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
@@ -204,6 +205,14 @@ impl WasmSyncRuntime {
                 err,
                 input.now_iso,
             );
+            // Nobody asked for a rotation, so nobody else tells who shows incidents.
+            if input.spec.operation_name() == "flushPersonalOrgRotation"
+                && let RemoteStepOutcome::Finished {
+                    invalidate_slices, ..
+                } = &mut step_result
+            {
+                invalidate_slices.push("system-monitor");
+            }
         }
 
         self.apply_tape_step_outcome(
@@ -299,7 +308,10 @@ impl WasmSyncRuntime {
                         if matches!(
                             **spec,
                             OrgWorkflowSpec::ProvisionOrganization { .. }
-                                | OrgWorkflowSpec::FlushPersonalOrgRotation(_)
+                        ) || matches!(
+                            **spec,
+                            OrgWorkflowSpec::FlushPersonalOrgRotation(ref flush)
+                                if !flush.include_all_members
                         )
                 ) {
                     crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
@@ -393,6 +405,7 @@ pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
     let operation = match spec.operation_name() {
         "revokeGrant" | "revoke" => "principal.grant.revoke",
         "createGrant" => "principal.grant.create",
+        "flushPersonalOrgRotation" => ROTATION_OPERATION,
         "commitGroupPolicy" | "loadPolicyHistory" | "syncReadModel" => "principal.policy.recover",
         other => other,
     };

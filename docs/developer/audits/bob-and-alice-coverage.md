@@ -32,9 +32,9 @@ so they are not elapsed time.
   for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 73 test files: 67 scenarios, 5 harness tests, and
+There are 99 test files: 93 scenarios, 5 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
-The timings table has 61. The twelve missing ones were added after #4092 last
+The timings table has 61. The remaining ones were added after #4092 last
 refreshed it. Their rows say `not timed`, and the seconds above leave them out.
 
 ## How the verdicts were given
@@ -211,7 +211,7 @@ No single test matches the whole file. Each assertion has its own:
 | [`healFromBehind`](../../../packages/bob-and-alice/src/scenarios/healFromBehind.test.ts) | 32.8 | A writer, or a rename, that comes after a revoke heals the old key bundle. | Accepting the healed bundle. | None. |
 | [`groupPaths`](../../../packages/bob-and-alice/src/scenarios/groupPaths.test.ts) | 31.4 | Access lasts while any group grants it. | Access per group. | None. |
 | [`deviceFirstCatchUp`](../../../packages/bob-and-alice/src/scenarios/deviceFirstCatchUp.test.ts) | 31.0 | A settled reload syncs no note, and an edit syncs only that note. A boot cut short still owes its listing. Sharing is setup. | Little. | Sim `a_restart_reads_only_what_changed`, `an_owed_listing_is_sent_once_and_before_the_acknowledgement`, and `a_settled_restart_lists_nothing_before_it_is_acknowledged`. Left out: a listing that fails with `503`, a peer's new note found without an acknowledgement, another user's folder. |
-| [`sharedGroupAutoRotation`](../../../packages/bob-and-alice/src/scenarios/sharedGroupAutoRotation.test.ts) | 30.4 | After a member removes a phone, an admin's next refresh rotates the groups, and the old key stops working. | The phone's refused sign-in. | None. |
+| [`sharedGroupAutoRotation`](../../../packages/bob-and-alice/src/scenarios/sharedGroupAutoRotation.test.ts) | 30.4 | After a member removes a phone, an admin's install rotates the groups a day later by itself, and the old key stops working. | The phone's refused sign-in. | None. |
 | [`overlappingGrants`](../../../packages/bob-and-alice/src/scenarios/overlappingGrants.test.ts) | 30.1 | A direct grant outlives a group's, and an open editor becomes writable. | The refused edits. | Live 07 overlaps two direct grants, one on the folder above. Left out: a group's grant, the refused edits, the open editor. |
 | [`documentDekKeyring`](../../../packages/bob-and-alice/src/scenarios/documentDekKeyring.test.ts) | 29.2 | A new device opens three key epochs without asking for the key log, and recovers from a damaged keyring. | The key log. | None. |
 | [`allVoidUnlink`](../../../packages/bob-and-alice/src/scenarios/allVoidUnlink.test.ts) | 18.5 | A reader that voided every update can still unlink the document. | Accepting the unlink. | None. |
@@ -232,6 +232,8 @@ No single test matches the whole file. Each assertion has its own:
 | [`foreignDocumentListing`](../../../packages/bob-and-alice/src/scenarios/foreignDocumentListing.test.ts) | not timed | A server lists somebody else's document under the id of a note whose create it withheld. The note's text never leaves as that document, and a saved copy syncs under an id of its own. | The two creates. The listing is a rewritten answer. | None. |
 | [`movedNotePlace`](../../../packages/bob-and-alice/src/scenarios/movedNotePlace.test.ts) | not timed | A moved note is shown where its user put it while the move waits, after a move made offline, and in its signed folder after the move was refused for good. The test injects both refusals. | Little. The refusals never reach the API. | None. |
 | [`organizationProfileDevices`](../../../packages/bob-and-alice/src/scenarios/organizationProfileDevices.test.ts) | not timed | Every device of an organization opens the one profile and creates no second one. | The directory's document ID and the listing. | None. |
+| [`sharedOrgKeyLook`](../../../packages/bob-and-alice/src/scenarios/sharedOrgKeyLook.test.ts) | not timed | An administrator who did not found the organization rotates it for a member they never verified, after the first read failed with `503`. A second start on the same day reads no member's keys. | Accepting a rotation that another administrator signed. | `admin_shared_org_rotation_tests.rs` and `engineKeyRotationShared.test.ts`, each with a fake on the other side. |
+| [`sharedRotationManyFolders`](../../../packages/bob-and-alice/src/scenarios/sharedRotationManyFolders.test.ts) | not timed | Five outdated groups with 20 folders each and `Members` are rotated one per run, and no run takes as long as the page waits. It prints each run's time and requests. | Accepting a commit with 20 folders. | `admin_shared_org_rotation_tests.rs` has two groups and no folders. |
 | [`trashPurgePlacement`](../../../packages/bob-and-alice/src/scenarios/trashPurgePlacement.test.ts) | not timed | Emptying Trash purges what is still in it and keeps what another device took out meanwhile, with folders, unsent edits, and a purge done elsewhere first. | The purge, its proof, and the refused unlink. | Live 05 purges one document. Left out: every race. |
 | [`deletedFolderRemoval`](../../../packages/bob-and-alice/src/scenarios/deletedFolderRemoval.test.ts) | not timed | A group with a deleted folder takes a member, gets another folder, and loses a member. The folder is named once, also after a restart. | Accepting a commit without the deleted folder. | None. |
 | [`deletedFolderRotation`](../../../packages/bob-and-alice/src/scenarios/deletedFolderRotation.test.ts) | not timed | After a lost phone is removed, the groups of its user get new keys although one of their folders was deleted. | Accepting a commit without the deleted folder. | None. |
@@ -256,38 +258,5 @@ simulator take over device behavior from rows that now have another verdict.
 
 ## Leads for speeding up scenarios
 
-These come from reading the harness. Except where an item says so, none is
-measured, so profile before changing anything. #4060 records that about four
-fifths of a scenario is spent outside the engine host.
-
-- **One API per file (done).** Each file used to boot its own server, database,
-  and modules. Each of the four workers now keeps one set for all its files; see
-  [the measurements](test-optimization.md).
-- **Registration.** `Device.register` generates ML-KEM and ML-DSA keys,
-  bootstraps, registers, and signs in. Most scenarios do this for two to six
-  users, and every new device migrates a new client database.
-- **Directory reloads.** `addToOrganization` loads the directory, creates and
-  verifies an identity link, commits the group, waits for idle, and loads the
-  directory again. Group changes and `revoke` end with the same reload.
-- **Serial reads.** `expectAccess` reads on each device of each user in turn. A
-  cold read refreshes the tree, waits for idle, and runs discovery.
-- **Restarts.** `restart` reopens an encrypted database, which derives its key
-  again, and signs in again.
-- **Idle polling.** `waitForEngineIdle` needs two quiet polls 25 ms apart, and
-  `until` polls every 25 ms.
-- **Request history.** `DeviceTransport` parses a copy of every JSON body and
-  keeps it.
-- **One world per case (left alone).** `createRetryAfterFolderChange` and
-  `containerCreateRetryAfterPeerDelete` build ten each,
-  `createRetryAfterPeerChange` eight, and `rosterVouchedShare` three. Now that
-  files share an API, a world costs little more than its users, each about 0.75
-  seconds to register on a busy host. Sharing worlds would save an estimated 30
-  seconds of CPU time over both shards, and one failing case could then break
-  the cases after it.
-- **Waits, which should stay.** `realtimeHints` has four of 150 ms, each before
-  a check that no hint arrived. `deviceFirstCatchUp` has eleven quiet windows,
-  which end once a device has sent no request for 200 to 400 ms, and its checks
-  that nothing was sent rely on them. A shorter wait could miss a late hint or
-  request. `createRetryAfterPeerChange` waits 500 ms for a listing to be
-  applied, and a listing that is late weakens the test without failing it. All
-  of them are small next to the totals.
+See [bob-and-alice-speed-leads.md](bob-and-alice-speed-leads.md) for the harness
+speed-up notes and intentional waits.

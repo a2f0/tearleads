@@ -187,6 +187,21 @@ function testPageCoreDownload(site: () => ProductionSite): void {
   });
 }
 
+function testSilentServer(site: () => ProductionSite): void {
+  test("the app starts while the server never answers", async ({ page }) => {
+    await page.goto(site().origin);
+    await expect(menuButton(page)).toBeVisible();
+    await waitForServiceWorker(page);
+    site().setSilent(true);
+    try {
+      await page.reload();
+      await expect(menuButton(page)).toBeVisible();
+    } finally {
+      site().setSilent(false);
+    }
+  });
+}
+
 for (const variant of ["app", "demo"]) {
   test.describe(`production ${variant}`, () => {
     let site: ProductionSite;
@@ -271,6 +286,7 @@ for (const variant of ["app", "demo"]) {
     if (variant === "app") {
       testPageCoreDownload(() => site);
       testReleaseUpdate(() => site);
+      testSilentServer(() => site);
     }
   });
 }

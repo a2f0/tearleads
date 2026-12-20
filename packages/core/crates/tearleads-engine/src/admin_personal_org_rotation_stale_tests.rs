@@ -10,6 +10,7 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::admin::member_key_look::UnfinishedKeyLook;
 use crate::admin::personal_org_rotation::PersonalOrgRotationActor;
 use crate::admin::policy_types::PrincipalGrantEntry;
 use crate::admin::shared_org_rotation::rotate_stale_shared_org_groups;
@@ -104,6 +105,7 @@ fn rotate(
         &PureRustBulkCrypto,
         rng,
         &mut HeldProjectionCitations::default(),
+        &mut UnfinishedKeyLook::default(),
         actor,
         ORG_ID,
         NOW_MS,

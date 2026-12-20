@@ -40,6 +40,8 @@ export interface ProductionSite {
   readonly origin: string;
   /** Publishes another directory, as a deploy does. */
   readonly serve: (distDir: string) => void;
+  /** While silent, the server takes every request and never answers it. */
+  readonly setSilent: (silent: boolean) => void;
 }
 
 // Serve deployment output without Bun's development bundler, which selects a
@@ -65,8 +67,10 @@ export async function startProductionSite(
   const cspHeader = await readDeployCspHeader();
   const distDir = join(appDir, "dist");
   let servedDir = distDir;
+  let isSilent = false;
   let lostRequests = 0;
   const server = createServer((request, response) => {
+    if (isSilent) return;
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
     if (pathname === LOST_REQUEST_PATH) {
       lostRequests += 1;
@@ -132,6 +136,11 @@ export async function startProductionSite(
       origin,
       serve: (nextDir) => {
         servedDir = nextDir;
+      },
+      setSilent: (silent) => {
+        isSilent = silent;
+        // The requests it kept would never end.
+        if (!silent) server.closeAllConnections();
       },
     };
   } catch (error) {

@@ -4666,6 +4666,101 @@
       ]
     },
     {
+      "name": "organization_key_looks",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organizations.rs",
+      "description": "The last finished look at the member keys of one organization: one row per\norganization and administrator who used this install.\n\nFinding out that a member has a new key costs a request per member, so an\ninstall looks once a day, or when one of these columns says that something\nhas changed.",
+      "columns": [
+        {
+          "name": "organization_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Organization that was looked at."
+        },
+        {
+          "name": "user_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Local user whose install looked."
+        },
+        {
+          "name": "looked_at_ms",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "When the look finished, in milliseconds since the Unix epoch."
+        },
+        {
+          "name": "feed_cursor",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Cursor of the organization's read model at that time."
+        },
+        {
+          "name": "reasons_json",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "JSON array of what the install knew without a request and could act\non: `{userId}:{keyEpoch}` for a member's key that is newer than the one a group is\nwrapped for, and `{userId}:verified` for a refused member whom it had verified\nitself. A reason in it gives no reason to look again."
+        },
+        {
+          "name": "refusals_json",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "JSON array of `{groupId, userId, reason}`: the groups that kept their\nkeys, and the member whose keys were refused, if it is about one."
+        },
+        {
+          "name": "refused_times",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "How many looks in a row ended with a refusal. Each one doubles the\nwait for the next."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "organization_key_looks_organization_id_user_id_pk",
+          "columns": [
+            "organization_id",
+            "user_id"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"organization_key_looks\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"looked_at_ms\" INTEGER NOT NULL,\n  \"feed_cursor\" TEXT NOT NULL,\n  \"reasons_json\" TEXT NOT NULL,\n  \"refusals_json\" TEXT NOT NULL,\n  \"refused_times\" INTEGER NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"user_id\")\n)"
+      ]
+    },
+    {
       "name": "organization_presentation_denials",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",

@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { flushEnginePersonalOrgRotation } from "@tearleads/client-sdk/engine-workflows";
-import { shellByClient } from "../harness/engineDeviceSyncControl";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import {
   loadBuiltinGroupIds,
   readMemberKeyEpoch,
 } from "../harness/groupKeyEpochs";
+import { letADayPassSinceKeyLooks } from "../harness/sharedRotationRuns";
+import { until } from "../harness/until";
 import { type User, World } from "../harness/world";
 import {
   deleteFolder,
@@ -62,16 +62,15 @@ test("a member's lost phone is shut out of a group with a deleted folder", async
   await deleteFolder(firstDevice(alice), folder);
 
   await removePhone(world, bob);
-  // No device does this by itself yet: engine-cutover-gaps.md, entry 2.
   const laptop = firstDevice(alice);
-  const shell = shellByClient.get(laptop.engine);
-  if (!shell) throw new Error("expected the laptop's shell");
-  const rotated = await flushEnginePersonalOrgRotation(laptop.engine, shell, {
-    apiBaseUrl: laptop.apiOrigin,
-    includeAllMembers: true,
-    organizationId: laptop.organizationId,
-  });
-  expect(rotated).toBe(true);
-  expect(await readMemberKeyEpoch(laptop, team.id, bob.userId)).toBe(2);
+  letADayPassSinceKeyLooks(laptop);
+  const restarted = await world.restartDevice(alice, laptop);
+  await until(
+    async () =>
+      (await readMemberKeyEpoch(restarted, team.id, bob.userId)) === 2,
+    "alice to rotate Team to Bob's new key past the deleted folder",
+    90_000,
+  );
+  await restarted.idle();
   expectNoSecurityIncidents(world);
 }, 300_000);

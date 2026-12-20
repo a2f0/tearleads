@@ -1,11 +1,8 @@
-//! Shared canonical-artifact, ML-DSA obligation verification, path-segment
-//! validation, and safe JS integer conversion helpers for [`super`].
+//! Shared ML-DSA obligation verification, path-segment validation, and safe JS
+//! integer conversion helpers for [`super`].
 
-use serde_json::Value;
-use tearleads_core::canonical::canonicalize_json;
-use tearleads_core::keying::{KeyingRefusal, Obligations};
+use tearleads_core::keying::Obligations;
 use tearleads_core::pqc::ml_dsa87_verify;
-use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
 
 use super::error::SyncError;
 
@@ -32,46 +29,6 @@ pub fn verify_obligations(obligations: &Obligations) -> Result<(), SyncError> {
         }
     }
     Ok(())
-}
-
-/// Converts a parsed `serde_json::Value` into a canonical [`ArtifactJson`] ready
-/// for [`tearleads_core::keying::read_artifact`] / `read_artifacts`.
-///
-/// Note: because `value` is already parsed into `serde_json::Value`, duplicate
-/// object keys in raw JSON wire text were collapsed during JSON decoding; this
-/// helper enforces canonical serialization (key ordering, numbers, depth).
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] if serialization fails or [`SyncError::Keying`]
-/// if the canonical JSON serializer rejects the value.
-#[inline(never)]
-pub fn artifact_from_json(value: &Value) -> Result<ArtifactJson, SyncError> {
-    let raw = serde_json::to_string(value)
-        .map_err(|err| SyncError::Protocol(format!("failed to serialize JSON artifact: {err}")))?;
-    let canonical = canonicalize_json(&raw).map_err(|err| {
-        SyncError::Keying(KeyingRefusal::verification(
-            tearleads_core::keying::KeyingVerificationCode::InvalidShape,
-            err.to_string(),
-        ))
-    })?;
-    Ok(ArtifactJson {
-        json: canonical,
-        notes: Vec::new(),
-    })
-}
-
-/// Constructs an [`ArtifactJson`] whose root reads as JavaScript `undefined`.
-#[inline(never)]
-#[must_use]
-pub(crate) fn artifact_undefined() -> ArtifactJson {
-    ArtifactJson {
-        json: "null".to_owned(),
-        notes: vec![JsValueNote {
-            path: Vec::new(),
-            kind: JsValueKind::Undefined as i32,
-            utf16: Vec::new(),
-        }],
-    }
 }
 
 /// Maximum exact integer representable in JavaScript IEEE-754 `number` (`2^53 - 1`).

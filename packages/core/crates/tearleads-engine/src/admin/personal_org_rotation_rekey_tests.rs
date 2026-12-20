@@ -217,6 +217,7 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
 
     use crate::admin::http::AdminHttpClient;
     use crate::admin::personal_org_rotation_rekey::renew_returned_ancestors;
+    use crate::admin::personal_org_rotation_trust::ResolvedRotationTrust;
     use crate::admin_group_commit_fixtures::SIGNED_AT;
     use crate::sync::projections_wire::HeldProjectionCitations;
     use crate::sync::step_left_out_folder_fixtures::{FOLDER, LeftOut, key_epoch_id};
@@ -252,6 +253,7 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
                 &may_be_deleted,
                 &ctx,
                 &before_policies,
+                &ResolvedRotationTrust::new(),
                 &mut served,
                 &mut known_keks,
                 &mut evicted,
