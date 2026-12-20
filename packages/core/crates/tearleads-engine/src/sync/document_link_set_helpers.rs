@@ -34,6 +34,7 @@ use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
 use super::http::SyncHttpClient;
+use super::manifest_epoch::ManifestEpoch;
 use super::mutations::wire_types::classify_parkable_intent_http_error;
 use super::projections_citations::HeldProjectionCitations;
 
@@ -274,13 +275,13 @@ pub(super) fn persist_link_set_local_ack<S: StoragePort + ?Sized>(
     document_id: &str,
     linked_ids: &[String],
     manifest_hash: &str,
-    content_key_epoch: u32,
+    manifest_epoch: ManifestEpoch,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let refs: Vec<&str> = linked_ids.iter().map(String::as_str).collect();
     replace_document_container_links(storage, document_id, &refs, now_iso)?;
     if let Some(mut row) = find_document_by_server_id(storage, app_kind, document_id)? {
-        row.access_epoch = i64::from(content_key_epoch);
+        row.access_epoch = manifest_epoch.get();
         row.access_state_hash = Some(manifest_hash.to_owned());
         now_iso.clone_into(&mut row.updated_at);
         let _ = upsert_document(storage, &row)?;

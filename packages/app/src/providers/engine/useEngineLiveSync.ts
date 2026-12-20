@@ -36,6 +36,11 @@ export interface UseEngineLiveSyncInput {
   readonly isAuthenticated: boolean;
   readonly log?: ((message: string) => void) | undefined;
   readonly logError: (message: string | Error, cause?: unknown) => void;
+  /**
+   * The engine refused the keys, because this device was removed. A stored record
+   * that says so is not enough: an install that signs out removes itself first.
+   */
+  readonly onDeviceRemoved?: (() => void) | undefined;
   readonly online: boolean;
   readonly organizationId: string | null;
   readonly signingFingerprint: string | null;
@@ -127,6 +132,7 @@ function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
 function useLiveSyncRunnerRefs(input: {
   readonly encryptionKeys: ReadonlyArray<Uint8Array>;
   readonly logError: (message: string | Error, cause?: unknown) => void;
+  readonly onDeviceRemoved: () => void;
   readonly signer: LiveSyncSigner | null;
   readonly startRetryBaseDelayMs: number | undefined;
 }): LiveSyncRunnerRefs {
@@ -149,12 +155,15 @@ function useLiveSyncRunnerRefs(input: {
   const suspendedRef = useRef(false);
   const logErrorRef = useRef(input.logError);
   logErrorRef.current = input.logError;
+  const onDeviceRemovedRef = useRef(input.onDeviceRemoved);
+  onDeviceRemovedRef.current = input.onDeviceRemoved;
   return useMemo<LiveSyncRunnerRefs>(
     () => ({
       activeClientRef,
       encryptionKeysRef,
       logErrorRef,
       mountedRef,
+      onDeviceRemovedRef,
       queueRef,
       retryBaseDelayMsRef,
       retryTimerRef,
@@ -182,6 +191,7 @@ export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
   const runnerRefs = useLiveSyncRunnerRefs({
     encryptionKeys,
     logError,
+    onDeviceRemoved: () => input.onDeviceRemoved?.(),
     signer,
     startRetryBaseDelayMs: input.startRetryBaseDelayMs,
   });

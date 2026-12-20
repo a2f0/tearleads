@@ -27,7 +27,7 @@ use super::roster::{
     provision_roster_groups_with_remat,
 };
 use super::roster_profiles::seed_roster_profiles_online;
-use super::roster_rematerialize::RosterRematContext;
+use super::roster_rematerialize::{RosterRematContext, pin_roster_group_owners};
 use super::runner_online_docs::seed_one_document_online;
 use super::runner_online_folders::seed_folders_online;
 use super::spec::{SeedAssetSource, load_continuity_assets};
@@ -177,6 +177,7 @@ where
             &timestamp_iso,
             on_progress,
         )?;
+        pin_roster_group_owners(storage, roster_ctx)?;
         group_policies_by_name = r.group_policies_by_name.clone();
         Some(r)
     } else {

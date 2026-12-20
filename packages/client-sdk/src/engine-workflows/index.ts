@@ -1,7 +1,4 @@
-export {
-  EngineLostError,
-  isEngineLostError,
-} from "../sqlite/engine-worker/engineLostError";
+export { EngineLostError } from "../sqlite/engine-worker/engineLostError";
 export {
   DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS,
   type EngineRegisterOutcome,
@@ -190,6 +187,7 @@ export {
   subscribeEngineUnsavedDocuments,
   unregisterEngineDocumentWriteProbe,
 } from "./engineDocumentWritesRegistry";
+export { isDeviceRemovedError } from "./engineErrorCode";
 export { runEngineSyncStart } from "./engineForegroundWork";
 export {
   buildLiveSyncTarget,
@@ -207,15 +205,18 @@ export {
 } from "./engineLiveSyncCredentials";
 export {
   DEFAULT_LIVE_SYNC_RETRY_BASE_DELAY_MS,
-  type EngineLiveSyncConfigKey,
-  type EngineLiveSyncEffect,
-  type EngineLiveSyncEvent,
-  type EngineLiveSyncState,
-  type EngineLiveSyncTarget,
-  type EngineLiveSyncTransition,
   INITIAL_ENGINE_LIVE_SYNC_STATE,
+  isLiveSyncRetryPending,
   transitionEngineLiveSyncState,
 } from "./engineLiveSyncMachine";
+export type {
+  EngineLiveSyncConfigKey,
+  EngineLiveSyncEffect,
+  EngineLiveSyncEvent,
+  EngineLiveSyncState,
+  EngineLiveSyncTarget,
+  EngineLiveSyncTransition,
+} from "./engineLiveSyncTypes";
 export {
   dispatchAndAwaitWorkflowResult,
   EngineRemoteWorkflowError,

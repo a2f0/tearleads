@@ -240,7 +240,8 @@ impl RecipientRefreshStep {
         let RefreshPhase::Groups(groups) = &mut self.phase else {
             return Ok(SyncStepProgress::Done(()));
         };
-        match groups.step(deps, incoming, attempted_users)? {
+        let progress = groups.step(deps, incoming, attempted_users);
+        match progress.inspect_err(|err| groups.record_refusal(deps, err))? {
             SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
             SyncStepProgress::Done(staged) => {
                 let (_, _, _, policies, caller_keys) = deps.exec.split_trust_mut();

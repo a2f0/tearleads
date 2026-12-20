@@ -37,9 +37,11 @@ can only do and observe what a deployed client could.
   HTTP proxy in front of the real API. A scenario can hold a selected request
   before submission or its response after commit, then release or drop it.
   Gates make races reproducible and recorded HTTP statuses prove which
-  transaction lost the race. A scenario can also rewrite matching JSON
-  responses or return synthetic responses with `overrideResponses` (such as a
-  bare `404` or `503`) to play a dishonest or failing server at the network
+  transaction lost the race. Pass the operation that should reach a gate as
+  `gate.wait({ during: operation })`: if it ends first, the scenario fails at
+  once and lists what every device sent. A scenario can also rewrite matching
+  JSON responses or return synthetic responses with `overrideResponses` (such as
+  a bare `404` or `503`) to play a dishonest or failing server at the network
   boundary while the API itself stays honest. It can rewrite matching JSON
   requests too, to play a client that asks for something the SDK asks for only
   in a state a scenario cannot reach, such as the one-update pages of a device
@@ -154,6 +156,7 @@ request the API refuses with its error body.
 | `organizationSyncPause` | Pausing sync on a joined organization holds uploads and downloads across devices while personal organization sync continues normally, then drains held edits and merges peer edits on resume. |
 | `twoFactorEnforcement` | Admin 2FA enforcement returns `403 organization_two_factor_required` while holding queued edits; RFC 6238 TOTP setup with `rememberDevice` resumes sync and survives restart; a fresh install requires a second factor (`TwoFactorLoginError`) and signs in with a recovery code. |
 | `deviceFirstCatchUp` | A settled device-first reload issues zero document syncs or writer-projection reads; after a peer edit it pulls only the edited document; a cut-short boot leaves a shared folder lane durably owed across reload; without an acknowledged connection, a restart still finds a peer's new document and edit, and lists no documents for a quiet folder. |
+| `listingAfterKeyRenewal` | Removing a member renews a note's key under an unchanged access manifest: a restart still reads the edit a peer made meanwhile, once, and follows a peer's move after three renewals. |
 | `realtimeHints` | Real WebSocket `/events` ticket auth and `known_containers` authorization (rejecting unreadable folders), live `document_update_created` driving device-first sync, `resync_required` and hint cessation after subtree move or revoke, `shared_with_you` on grant, and socket closure (`1008 Session revoked`) on session destruction. |
 | `billingPurgeRecovery` | Scheduled billing purge with owner multi-device convergence onto fresh deterministic replacement ids via `recoverPurgedOrganization` (including stale-offline plus fresh owner devices), re-invited members hydrating recreated folders as fresh shares without local SQLite collision or CRDT rebinding, and re-invited members syncing live via realtime without parking on pre-purge peers. |
 
