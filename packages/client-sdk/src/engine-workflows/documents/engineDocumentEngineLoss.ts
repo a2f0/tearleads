@@ -1,34 +1,103 @@
 import { sha256Hex } from "@tearleads/crypto";
+import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import type { DocumentRestoreContent } from "../../data/documents/documentRestore";
+import type { DocumentSummary } from "../../data/documents/documentSummary";
 import type { EngineClient } from "../../engine";
-import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
+import {
+  EngineLostError,
+  isEngineLostError,
+} from "../../sqlite/engine-worker/engineLostError";
 import type { DocumentSnapshot } from "../../stores/documents/types";
 import { MAX_EDIT_ATTEMPTS } from "./engineDocumentEditRecovery";
+import { loadEngineDocumentSummary } from "./engineDocumentQueries";
 import {
   buildEngineRestorePayload,
   localAttachmentStorageKey,
 } from "./engineDocumentStoreHelpers";
+import type { EngineDocumentOpenOutcome } from "./engineDocumentStoreState";
+
+export const FIRST_ENGINE_WAIT_MS = 250;
+export const MAX_ENGINE_WAIT_MS = 8_000;
+
+/** Waits for another engine to take over, or for `delayMs`. */
+export function waitForEngine(
+  client: EngineClient,
+  delayMs: number,
+): Promise<void> {
+  return new Promise((resolve) => {
+    let unsubscribe: (() => void) | undefined;
+    const done = () => {
+      clearTimeout(timer);
+      unsubscribe?.();
+      resolve();
+    };
+    const timer = setTimeout(done, delayMs);
+    unsubscribe = client.onEngineRestart?.(done);
+  });
+}
+
+type DoneCheck<T> =
+  | { readonly kind: "done"; readonly value: T }
+  | { readonly kind: "cancelled" | "pending" };
+
+function isStillCurrent(stillCurrent?: (() => boolean) | undefined): boolean {
+  return !stillCurrent || stillCurrent();
+}
+
+/**
+ * Asks `findDone` until an engine answers, waiting between lost engines without
+ * burning a command attempt while the coordinator is still restarting.
+ */
+async function checkDoneAcrossEngineLoss<T>(input: {
+  readonly client: EngineClient;
+  readonly findDone: () => Promise<T | null>;
+  readonly stillCurrent?: (() => boolean) | undefined;
+}): Promise<DoneCheck<T>> {
+  let delayMs = FIRST_ENGINE_WAIT_MS;
+  for (;;) {
+    try {
+      const done = await input.findDone();
+      return done !== null
+        ? { kind: "done", value: done }
+        : { kind: "pending" };
+    } catch (error) {
+      if (!isEngineLostError(error)) throw error;
+      if (!isStillCurrent(input.stillCurrent)) {
+        return { kind: "cancelled" };
+      }
+      await waitForEngine(input.client, delayMs);
+      delayMs = Math.min(delayMs * 2, MAX_ENGINE_WAIT_MS);
+    }
+  }
+}
 
 /**
  * Runs a command that the engine carries out in one step. If the engine is lost
- * meanwhile, `findDone` asks the next one whether the step was taken, and only
- * if not is the command sent again. Null: nobody wants it any more.
+ * meanwhile, waits for the next engine to answer `findDone`, and only if the
+ * step was not taken is the command sent again. Null: nobody wants it any more.
  */
-export async function runAcrossEngineLoss<T>(input: {
+async function runAcrossEngineLoss<T>(input: {
+  readonly client: EngineClient;
   /** The command's result if its effect is in the database, or null. */
   readonly findDone: () => Promise<T | null>;
   readonly run: () => Promise<T>;
   readonly stillCurrent?: (() => boolean) | undefined;
 }): Promise<T | null> {
   for (let attempt = 1; ; attempt += 1) {
+    const check =
+      attempt === 1
+        ? ({ kind: "pending" } as const)
+        : await checkDoneAcrossEngineLoss(input);
+    if (check.kind === "done") return check.value;
+    if (check.kind === "cancelled" || !isStillCurrent(input.stillCurrent)) {
+      return null;
+    }
     try {
-      const done = attempt === 1 ? null : await input.findDone();
-      if (done !== null) return done;
-      if (input.stillCurrent && !input.stillCurrent()) return null;
       return await input.run();
     } catch (error) {
-      if (attempt >= MAX_EDIT_ATTEMPTS || !isEngineLostError(error))
+      if (attempt >= MAX_EDIT_ATTEMPTS || !isEngineLostError(error)) {
         throw error;
+      }
     }
   }
 }
@@ -82,34 +151,19 @@ function hasRestoredRows(
   return true;
 }
 
-interface RestoredContentCheckOptions {
-  readonly beforeRowIds?: ReadonlySet<string> | undefined;
-  readonly unrecoverableReplacedSlots?: ReadonlySet<string> | undefined;
-}
-
-/** Whether the document is what a restore of `content` makes of it. */
-function holdsRestoredContent(
-  { attachments, rows, structuredFields, text }: DocumentSnapshot,
-  content: DocumentRestoreContent,
-  options?: RestoredContentCheckOptions | undefined,
+function hasRestoredAttachments(
+  attachments: DocumentSnapshot["attachments"],
+  wantedFiles: DocumentRestoreContent["attachments"],
+  unrecoverable: ReadonlySet<string>,
 ): boolean {
-  const wantedFiles = content.attachments;
-  const unrecoverable = options?.unrecoverableReplacedSlots;
-  const hasFiles =
-    wantedFiles === undefined ||
-    wantedFiles.every((wanted) =>
-      attachments.some(
-        (held) =>
-          held.slotId === wanted.slotId &&
-          (held.contentSha256 === wanted.contentSha256 ||
-            Boolean(unrecoverable?.has(wanted.slotId))),
-      ),
-    );
-  return (
-    text === content.text &&
-    hasSameValues(structuredFields, content.structuredFields) &&
-    hasRestoredRows(rows, content.rows, options?.beforeRowIds) &&
-    hasFiles
+  if (wantedFiles === undefined) return true;
+  return wantedFiles.every((wanted) =>
+    attachments.some(
+      (held) =>
+        held.slotId === wanted.slotId &&
+        (held.contentSha256 === wanted.contentSha256 ||
+          unrecoverable.has(wanted.slotId)),
+    ),
   );
 }
 
@@ -130,15 +184,21 @@ async function findUnrecoverableReplacedSlots(
       (entry) => entry.slotId === wanted.slotId,
     );
     if (!held || held.contentSha256 === wanted.contentSha256) continue;
-    const response = await client.dispatch({
-      method: "readBlob",
-      storageKey: localAttachmentStorageKey(wanted.contentSha256),
-    });
-    const intact =
-      response.kind === "blobRead" &&
-      response.bytes !== null &&
-      sha256Hex(response.bytes) === wanted.contentSha256;
-    if (!intact) unrecoverable.add(wanted.slotId);
+    try {
+      const response = await client.dispatch({
+        method: "readBlob",
+        storageKey: localAttachmentStorageKey(wanted.contentSha256),
+      });
+      const intact =
+        response.kind === "blobRead" &&
+        response.bytes !== null &&
+        sha256Hex(response.bytes) === wanted.contentSha256;
+      if (!intact) unrecoverable.add(wanted.slotId);
+    } catch (error) {
+      if (isEngineLostError(error)) throw error;
+      // An unreadable or damaged local blob cannot be restored by the engine.
+      unrecoverable.add(wanted.slotId);
+    }
   }
   return unrecoverable;
 }
@@ -149,22 +209,27 @@ async function isRestoredSnapshot(
   content: DocumentRestoreContent,
   beforeRowIds: ReadonlySet<string> | undefined,
 ): Promise<boolean> {
+  // Rust restore_document_content skips structured_fields on default notes.
+  const fieldsMatch =
+    snapshot.documentKind === DEFAULT_DOCUMENT_KIND ||
+    hasSameValues(snapshot.structuredFields, content.structuredFields);
   if (
     snapshot.text !== content.text ||
-    !hasSameValues(snapshot.structuredFields, content.structuredFields) ||
+    !fieldsMatch ||
     !hasRestoredRows(snapshot.rows, content.rows, beforeRowIds)
   ) {
     return false;
   }
-  const unrecoverableReplacedSlots = await findUnrecoverableReplacedSlots(
+  const unrecoverable = await findUnrecoverableReplacedSlots(
     client,
     snapshot,
     content,
   );
-  return holdsRestoredContent(snapshot, content, {
-    beforeRowIds,
-    unrecoverableReplacedSlots,
-  });
+  return hasRestoredAttachments(
+    snapshot.attachments,
+    content.attachments,
+    unrecoverable,
+  );
 }
 
 interface RestoredContent {
@@ -174,11 +239,11 @@ interface RestoredContent {
 
 interface EngineDocumentRestoreContext {
   readonly client: EngineClient;
-  readonly ensureInitialized: () => Promise<boolean>;
   readonly getDocumentId: () => string | null;
   readonly getSnapshot: () => DocumentSnapshot;
   readonly getUserId: () => string | null;
   readonly localId: string;
+  readonly openSession: () => Promise<EngineDocumentOpenOutcome>;
   readonly runExclusiveWhileClosed: <T>(work: () => Promise<T>) => Promise<T>;
 }
 
@@ -191,9 +256,17 @@ export function restoreContentAcrossEngineLoss(
   getBeforeRowIds: () => ReadonlySet<string> | undefined,
 ): Promise<RestoredContent | null> {
   return runAcrossEngineLoss<RestoredContent>({
+    client: ctx.client,
     findDone: async () => {
-      const isOpen = await ctx.ensureInitialized();
-      if (!isOpen) return null;
+      const outcome = await ctx.openSession();
+      if (outcome === "engine-lost") {
+        throw new EngineLostError(
+          "No engine answered while reopening document.",
+        );
+      }
+      if (outcome === "failed") {
+        return { documentId: null, isRestored: false };
+      }
       const snapshot = ctx.getSnapshot();
       return (await isRestoredSnapshot(
         ctx.client,
@@ -223,6 +296,53 @@ export function restoreContentAcrossEngineLoss(
       return response.kind === "documentContentRestored"
         ? { documentId: response.result.documentId ?? null, isRestored: true }
         : { documentId: null, isRestored: false };
+    },
+    stillCurrent,
+  });
+}
+
+interface RelinkedDocument {
+  readonly containerId: string | null;
+  readonly summary?: DocumentSummary | undefined;
+}
+
+/** Null: nobody wants the move any more. */
+export function relinkDocumentAcrossEngineLoss(input: {
+  readonly client: EngineClient;
+  readonly containerId: string;
+  readonly documentId: string | null;
+  readonly localId: string;
+  readonly stillCurrent?: (() => boolean) | undefined;
+}): Promise<RelinkedDocument | null> {
+  const { client, containerId, documentId, localId, stillCurrent } = input;
+  return runAcrossEngineLoss<RelinkedDocument>({
+    client,
+    findDone: async () => {
+      const [summary, links] = await Promise.all([
+        loadEngineDocumentSummary(client, localId),
+        client.dispatch({ localId, method: "listDocumentContainerLinks" }),
+      ]);
+      const isOnlyLink =
+        links.kind === "documentContainerLinks" &&
+        links.containerIds.length === 1 &&
+        links.containerIds[0] === containerId;
+      return summary?.containerId === containerId && isOnlyLink
+        ? { containerId, summary }
+        : null;
+    },
+    run: async () => {
+      const response = await client.dispatch({
+        method: "relinkDocument",
+        params: {
+          ...(documentId ? { documentId } : {}),
+          localId,
+          replaceLinkedContainers: true,
+          targetContainerId: containerId,
+        },
+      });
+      return response.kind === "documentRelinked"
+        ? { containerId: response.result.primaryContainerId }
+        : { containerId: null };
     },
     stillCurrent,
   });

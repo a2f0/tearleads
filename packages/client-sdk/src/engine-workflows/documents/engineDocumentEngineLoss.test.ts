@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { sha256Hex } from "@tearleads/crypto";
 import { readEngineUnsavedDocuments } from "../engineDocumentWritesRegistry";
 import { getOrCreateEngineDocumentStore } from "./engineDocumentStore";
@@ -15,6 +15,17 @@ const OLDER = {
   text: "As it was",
 };
 
+const MOVE = {
+  accessEpoch: 1,
+  containerId: "c-2",
+  documentId: null,
+  localId: NOTE,
+};
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 function makeAttachment(slotId: string, bytes: Uint8Array, name: string) {
   return {
     byteLength: bytes.byteLength,
@@ -23,6 +34,14 @@ function makeAttachment(slotId: string, bytes: Uint8Array, name: string) {
     name,
     slotId,
   };
+}
+
+async function advanceFakeSeconds(seconds: number) {
+  for (let second = 0; second < seconds; second += 1) {
+    for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
+    jest.advanceTimersByTime(1_000);
+    for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
+  }
 }
 
 async function openNote(
@@ -41,20 +60,15 @@ async function openNote(
   return { engine, store };
 }
 
-const MOVE = {
-  accessEpoch: 1,
-  containerId: "c-2",
-  documentId: null,
-  localId: NOTE,
-};
-
 for (const [fate, commands] of [
   ["lost-after", 1],
   ["lost-before", 2],
 ] as const) {
   describe(`an engine that stops, ${fate}`, () => {
-    test("restores an older version once", async () => {
-      const { engine, store } = await openNote();
+    test("restores an older structured document once", async () => {
+      const { engine, store } = await openNote(true, {
+        documentKind: "contact",
+      });
       engine.nextSteps.push(fate);
       expect(await store.restoreContent(OLDER)).toBe(true);
       expect(engine.steps).toEqual(
@@ -69,11 +83,34 @@ for (const [fate, commands] of [
       expect(store.getSnapshot().rows[0]?.fields).toEqual({ done: "no" });
     });
 
+    test("restores a note once even when payload carries structured fields", async () => {
+      const { engine, store } = await openNote();
+      engine.nextSteps.push(fate);
+      expect(await store.restoreContent(OLDER)).toBe(true);
+      expect(engine.steps).toEqual(
+        Array(commands).fill("restoreDocumentContent"),
+      );
+      expect(store.getSnapshot()).toMatchObject({
+        structuredFields: {},
+        text: "As it was",
+      });
+    });
+
     test("moves a document once", async () => {
       const { engine, store } = await openNote();
       engine.nextSteps.push(fate);
       const moved = await store.relink(MOVE);
-      expect(moved?.containerId).toBe("c-2");
+      expect(moved).toMatchObject({ containerId: "c-2", id: NOTE });
+      expect(engine.steps).toEqual(Array(commands).fill("relinkDocument"));
+    });
+
+    test("replaces extra links even when the target is already primary", async () => {
+      const { engine, store } = await openNote();
+      engine.linkedFolders.set(NOTE, ["c-2", "c-1"]);
+      engine.nextSteps.push(fate);
+      const moved = await store.relink(MOVE);
+      expect(moved).toMatchObject({ containerId: "c-2", id: NOTE });
+      expect(engine.linkedFolders.get(NOTE)).toEqual(["c-2"]);
       expect(engine.steps).toEqual(Array(commands).fill("relinkDocument"));
     });
 
@@ -137,28 +174,136 @@ for (const [fate, commands] of [
   });
 }
 
-test("a lost-after restore does not repeat when a replaced file is missing locally", async () => {
+async function waitForReplacement<T>(
+  engine: ReplaceableEngine,
+  stepName: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  jest.useFakeTimers();
+  let settled = false;
+  const pending = run().then((result) => {
+    settled = true;
+    return result;
+  });
+  await advanceFakeSeconds(5);
+  expect(settled).toBe(false);
+  expect(engine.steps).toEqual([stepName]);
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("waiting");
+  engine.replace();
+  const result = await pending;
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
+  return result;
+}
+
+for (const [fate, commands] of [
+  ["stopped-after", 1],
+  ["stopped-before", 2],
+] as const) {
+  describe(`an engine that stays down until replaced, ${fate}`, () => {
+    test("waits before verifying and finishing a restore", async () => {
+      const { engine, store } = await openNote(true, {
+        documentKind: "contact",
+      });
+      engine.nextSteps.push(fate);
+      const ok = await waitForReplacement(
+        engine,
+        "restoreDocumentContent",
+        () => store.restoreContent(OLDER),
+      );
+      expect(ok).toBe(true);
+      expect(engine.steps).toEqual(
+        Array(commands).fill("restoreDocumentContent"),
+      );
+      expect(store.getSnapshot()).toMatchObject({
+        structuredFields: { place: "Bern" },
+        text: "As it was",
+      });
+    });
+
+    test("waits before verifying and finishing a move", async () => {
+      const { engine, store } = await openNote();
+      engine.nextSteps.push(fate);
+      const moved = await waitForReplacement(engine, "relinkDocument", () =>
+        store.relink(MOVE),
+      );
+      expect(moved).toMatchObject({ containerId: "c-2", id: NOTE });
+      expect(engine.steps).toEqual(Array(commands).fill("relinkDocument"));
+    });
+  });
+}
+
+test("transient open failures after a lost-after restore do not repeat it", async () => {
+  const { engine, store } = await openNote(true, { documentKind: "contact" });
+  jest.useFakeTimers();
+  engine.nextSteps.push("lost-after");
+  engine.lostOpenings = 2;
+  const restoring = store.restoreContent(OLDER);
+  await advanceFakeSeconds(2);
+  expect(await restoring).toBe(true);
+  expect(engine.steps).toEqual(["restoreDocumentContent"]);
+  expect(store.getSnapshot()).toMatchObject({
+    structuredFields: { place: "Bern" },
+    text: "As it was",
+  });
+});
+
+test("a restore for a document deleted before retry stops without repeating", async () => {
+  const { engine, store } = await openNote(true, { documentKind: "contact" });
+  engine.nextSteps.push("lost-before");
+  engine.onStepLost = () => {
+    engine.disk.delete(NOTE);
+  };
+  expect(await store.restoreContent(OLDER)).toBe(false);
+  expect(engine.steps).toEqual(["restoreDocumentContent"]);
+  expect(engine.disk.has(NOTE)).toBe(false);
+});
+
+test("a move nobody wants stops waiting while no engine answers", async () => {
+  const { engine, store } = await openNote();
+  jest.useFakeTimers();
+  engine.nextSteps.push("stopped-before");
+  let wanted = true;
+  let settled = false;
+  const moving = store
+    .relink({ ...MOVE, stillCurrent: () => wanted })
+    .then((result) => {
+      settled = true;
+      return result;
+    });
+  await advanceFakeSeconds(2);
+  expect(settled).toBe(false);
+  wanted = false;
+  await advanceFakeSeconds(9);
+  expect(await moving).toBeNull();
+  expect(engine.steps).toEqual(["relinkDocument"]);
+  expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
+});
+
+test("a lost-after restore does not repeat when a replaced file is missing or unreadable locally", async () => {
   const oldBytes = new TextEncoder().encode("old-file");
   const newBytes = new TextEncoder().encode("new-file");
   const oldAtt = makeAttachment("slot-1", oldBytes, "old.txt");
   const newAtt = makeAttachment("slot-1", newBytes, "new.txt");
-  const { engine, store } = await openNote(true, {
-    attachments: [{ ...newAtt, storageKey: null }],
-  });
-  engine.nextSteps.push("lost-after");
-  expect(
-    await store.restoreContent({
-      attachments: [oldAtt],
-      rows: [],
-      structuredFields: {},
-      text: "As it was",
-    }),
-  ).toBe(true);
-  expect(engine.steps).toEqual(["restoreDocumentContent"]);
-  expect(store.getSnapshot().text).toBe("As it was");
-  expect(store.getSnapshot().attachments[0]?.contentSha256).toBe(
-    newAtt.contentSha256,
-  );
+  for (const blobReadError of [null, new Error("blob decryption failed")]) {
+    const { engine, store } = await openNote(true, {
+      attachments: [{ ...newAtt, storageKey: null }],
+    });
+    engine.blobReadError = blobReadError;
+    engine.nextSteps.push("lost-after");
+    expect(
+      await store.restoreContent({
+        attachments: [oldAtt],
+        rows: [],
+        structuredFields: {},
+        text: "As it was",
+      }),
+    ).toBe(true);
+    expect(engine.steps).toEqual(["restoreDocumentContent"]);
+    expect(store.getSnapshot().text).toBe("As it was");
+    expect(store.getSnapshot().attachments[0]?.contentSha256).toBe(
+      newAtt.contentSha256,
+    );
+  }
 });
 
 test("a restore that nobody wants any more is not sent again", async () => {

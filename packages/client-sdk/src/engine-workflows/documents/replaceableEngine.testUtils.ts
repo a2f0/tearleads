@@ -2,6 +2,7 @@ import { ApiClient } from "@tearleads/api-client";
 import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
 import { sha256Hex } from "@tearleads/crypto";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
+import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import { createDocumentProjectorRegistry } from "../../data/documents/documentKindRegistry";
 import { createDomainScope } from "../../data/shared/domainScope";
 import type {
@@ -88,6 +89,8 @@ function applied(document: StoredDocument, edit: Edit): StoredDocument {
  */
 export class ReplaceableEngine {
   readonly blobs = new Map<string, Uint8Array>();
+  /** If set, `readBlob` rejects with this error. */
+  blobReadError: Error | null = null;
   readonly disk = new Map<string, StoredDocument>();
   readonly edits: Edit[] = [];
   readonly openings: boolean[] = [];
@@ -98,13 +101,19 @@ export class ReplaceableEngine {
     "lost-after" | "lost-before" | "part-missing" | "refused"
   > = [];
   /** What happens to the next commands that are one step: they are done. */
-  readonly nextSteps: Array<"lost-after" | "lost-before"> = [];
+  readonly nextSteps: Array<
+    "lost-after" | "lost-before" | "stopped-after" | "stopped-before"
+  > = [];
   /** Every such command that arrived. */
   readonly steps: string[] = [];
   /** The folder of each document that was moved. */
   readonly folders = new Map<string, string>();
+  /** All linked folders of a document when explicitly seeded or relinked. */
+  readonly linkedFolders = new Map<string, string[]>();
   /** Runs after a document was opened, before its first edit arrives. */
   onOpened: () => void = () => undefined;
+  /** Runs after each one-step command loses its engine. */
+  onStepLost: (method: string) => void = () => undefined;
   /** No engine answers while this is false. */
   isRunning = true;
   private freshRowSeq = 0;
@@ -178,7 +187,15 @@ export class ReplaceableEngine {
         return this.step(command.method, () => this.relink(command.params));
       case "loadDocumentSummary":
         return this.summary(command.localId);
+      case "listDocumentContainerLinks":
+        return {
+          containerIds: this.linkedFolders.get(command.localId) ?? [
+            this.folders.get(command.localId) ?? "c-1",
+          ],
+          kind: "documentContainerLinks",
+        };
       case "readBlob":
+        if (this.blobReadError) throw this.blobReadError;
         return {
           bytes: this.blobs.get(command.storageKey) ?? null,
           kind: "blobRead",
@@ -226,9 +243,14 @@ export class ReplaceableEngine {
   ): EngineClientCommandResult {
     this.steps.push(method);
     const fate = this.nextSteps.shift();
-    const result = fate === "lost-before" ? null : run();
+    const ran = fate !== "lost-before" && fate !== "stopped-before";
+    const result = ran ? run() : null;
     if (result && !fate) return result;
     this.forgetSessions();
+    if (fate === "stopped-after" || fate === "stopped-before") {
+      this.isRunning = false;
+    }
+    this.onStepLost(method);
     throw new EngineLostError("The engine stopped.");
   }
 
@@ -248,16 +270,28 @@ export class ReplaceableEngine {
       held.attachments,
       content.attachments,
     );
+    const structuredFields =
+      held.documentKind === DEFAULT_DOCUMENT_KIND
+        ? held.structuredFields
+        : { ...content.structuredFields };
     this.store(localId, {
       attachments,
       rows,
-      structuredFields: { ...content.structuredFields },
+      structuredFields,
       text: content.text,
     });
     return {
       kind: "documentContentRestored",
-      result: { documentId: null, localId },
-    } as unknown as EngineClientCommandResult;
+      result: {
+        calendarChanged: false,
+        changed: true,
+        contactChanged: false,
+        documentId: null,
+        localId,
+        queuedUpdateId: null,
+        versionVector: "{}",
+      },
+    };
   }
 
   private restoreAttachments(
@@ -297,24 +331,35 @@ export class ReplaceableEngine {
     if (!localId) throw new Error("relink requires localId");
     const containerId = targetContainerId ?? "c-1";
     this.folders.set(localId, containerId);
+    this.linkedFolders.set(localId, [containerId]);
     return {
       kind: "documentRelinked",
-      result: { localId, primaryContainerId: containerId },
-    } as unknown as EngineClientCommandResult;
+      result: {
+        changed: true,
+        documentId: null,
+        intentEnqueued: false,
+        linkedContainerIds: [containerId],
+        localId,
+        primaryContainerId: containerId,
+      },
+    };
   }
 
   private summary(localId: string): EngineClientCommandResult {
     return {
       document: {
-        containerId: this.folders.get(localId) ?? "c-1",
+        containerId:
+          this.linkedFolders.get(localId)?.[0] ??
+          this.folders.get(localId) ??
+          "c-1",
         documentId: null,
         documentKind: this.disk.get(localId)?.documentKind ?? "note",
-        id: localId,
+        localId,
         title: this.text(localId) ?? "",
         updatedAt: "2026-01-01T00:00:00.000Z",
       },
       kind: "documentSummary",
-    } as unknown as EngineClientCommandResult;
+    };
   }
 
   private save(params: SaveCommand["params"]): EngineClientCommandResult {

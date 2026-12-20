@@ -19,8 +19,8 @@ import type {
 import { isEngineDocumentSyncSettled } from "../engineSyncStatus";
 import { runEngineRemoteContainerMutation } from "../org/engineContainerRemoteWorkflow";
 import {
+  relinkDocumentAcrossEngineLoss,
   restoreContentAcrossEngineLoss,
-  runAcrossEngineLoss,
 } from "./engineDocumentEngineLoss";
 import {
   requestEngineAttachmentSync,
@@ -31,6 +31,7 @@ import {
   prepareAttachmentUploadPayload,
   probeEngineAttachmentBlobKey,
 } from "./engineDocumentStoreHelpers";
+import type { EngineDocumentOpenOutcome } from "./engineDocumentStoreState";
 import type { EngineDocumentFieldPatch } from "./engineDocumentTypedFields";
 import type { EngineDocumentWriter } from "./engineDocumentWrites";
 
@@ -58,6 +59,7 @@ export interface EngineDocumentOpsContext {
   readonly isSignedIn: () => boolean;
   readonly localId: string;
   readonly openForWriting: EngineDocumentWriter["openForWriting"];
+  readonly openSession: () => Promise<EngineDocumentOpenOutcome>;
   readonly refreshOpenSnapshot: () => Promise<void>;
   readonly runExclusiveWhileClosed: <T>(work: () => Promise<T>) => Promise<T>;
   readonly setAttachmentMeta: (
@@ -356,34 +358,13 @@ export async function runEngineRelinkDocument(
   if (input.stillCurrent && !input.stillCurrent()) return null;
   if (!input.containerId) return null;
   try {
-    const { containerId, stillCurrent } = input;
     const localId = input.localId || ctx.localId;
-    const resolvedDocId = input.documentId ?? ctx.getDocumentId();
-    const movedTo = await runAcrossEngineLoss<{
-      readonly containerId: string | null;
-      readonly summary?: DocumentSummary | undefined;
-    }>({
-      findDone: async () => {
-        const summary = await loadEngineDocumentSummary(ctx.client, localId);
-        return summary?.containerId === containerId
-          ? { containerId, summary }
-          : null;
-      },
-      run: async () => {
-        const response = await ctx.client.dispatch({
-          method: "relinkDocument",
-          params: {
-            ...(resolvedDocId ? { documentId: resolvedDocId } : {}),
-            localId,
-            replaceLinkedContainers: true,
-            targetContainerId: containerId,
-          },
-        });
-        return response.kind === "documentRelinked"
-          ? { containerId: response.result.primaryContainerId }
-          : { containerId: null };
-      },
-      stillCurrent,
+    const movedTo = await relinkDocumentAcrossEngineLoss({
+      client: ctx.client,
+      containerId: input.containerId,
+      documentId: input.documentId ?? ctx.getDocumentId(),
+      localId,
+      stillCurrent: input.stillCurrent,
     });
     if (!movedTo?.containerId) return null;
     ctx.setContainerId(movedTo.containerId);

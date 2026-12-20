@@ -99,6 +99,7 @@ function createOpsContext(
       if (isOpen) changeTypedFields({ type: "opened" });
       return isOpen;
     },
+    openSession: lifecycle.openSession,
     refreshOpenSnapshot: lifecycle.refreshOpenSnapshot,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
     setAttachmentMeta(nextKeys, nextStatuses) {
