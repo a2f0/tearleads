@@ -91,12 +91,26 @@ pub(crate) struct HeldSlots {
     /// which a pass remembers that it fetched the file again. They are missing
     /// in `by_slot_id`, so they are downloaded like an empty slot.
     pub(crate) lost: StringMap<String>,
+    /// Storage key of each slot whose row is marked as removed. If the document
+    /// names the slot again, it is downloaded like an empty one.
+    removed: StringMap<String>,
 }
 
 impl HeldSlots {
-    /// Whether the device recorded a file for the slot, held or lost.
+    /// Whether the device recorded a file for the slot: held, lost, or removed.
     pub(crate) fn has_row(&self, slot_id: &str) -> bool {
-        self.by_slot_id.contains_key(slot_id) || self.lost.contains_key(slot_id)
+        self.by_slot_id.contains_key(slot_id)
+            || self.lost.contains_key(slot_id)
+            || self.removed.contains_key(slot_id)
+    }
+
+    /// The local file that a download into the slot replaces.
+    pub(crate) fn file_key(&self, slot_id: &str) -> Option<&str> {
+        self.by_slot_id
+            .get(slot_id)
+            .map(|(key, _)| key)
+            .or_else(|| self.removed.get(slot_id))
+            .map(String::as_str)
     }
 }
 
@@ -113,10 +127,8 @@ pub(crate) fn forget_fetched_again(fetched_again: &mut BTreeSet<String>, local_i
 
 /// Lists the attachments that this device holds. A row counts only if its file is
 /// there. A row in `fetched_again` counts anyway: a file that the server does
-/// not have or this device cannot keep is fetched once per session.
-///
-/// A row that was marked as removed does not count. If the document names its
-/// slot again, the slot is like one that was never downloaded.
+/// not have or this device cannot keep is fetched once per session. A row that is
+/// marked as removed never counts.
 ///
 /// # Errors
 /// Returns [`SyncError`] when the rows cannot be read.
@@ -134,6 +146,7 @@ where
     let prefix = lost_file_prefix(local_id);
     for row in list_attachment_blob_projections(storage, local_id)? {
         if row.detached_at.is_some() {
+            let _ = held.removed.insert(row.slot_id, row.storage_key);
             continue;
         }
         let key = format!("{prefix}{}\0{}", row.slot_id, row.storage_key);
