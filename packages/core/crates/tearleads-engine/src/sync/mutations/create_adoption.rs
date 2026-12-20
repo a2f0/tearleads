@@ -171,6 +171,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let parent_proj = ports.folder_for_wrapping(parent_proj.clone(), now_iso)?;
     let author = ports.exec.author_for_organization(parent_org_id);
     ports.retry_with_current(now_iso, |ports| {
         let (ctx, known_keks) = ports

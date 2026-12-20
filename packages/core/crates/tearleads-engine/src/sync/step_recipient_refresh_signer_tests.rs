@@ -88,7 +88,7 @@ fn name_dana_as_a_signer(folder: &Value, below: Option<&Value>, dana: &DeviceCha
 #[test]
 fn a_person_whom_the_server_names_as_a_signer_is_compared_as_well() {
     let dana = build_device_chain_fixture();
-    let folder = shared_with(&dana, &Here::new().alice);
+    let folder = shared_with(&dana, &Here::new().alice).needs_key;
     name_dana_as_a_signer(&folder, None, &dana);
 }
 
@@ -104,7 +104,7 @@ fn a_folder_that_is_not_valid_leaves_nobody_behind() {
     let dana = build_device_chain_fixture();
     let invented = build_device_chain_fixture_of(0x50);
     let mut here = Here::new();
-    let folder = shared_with(&dana, &here.alice);
+    let folder = shared_with(&dana, &here.alice).needs_key;
     let mut forged = folder.clone();
     *forged["path"].as_array_mut().unwrap().last_mut().unwrap() = signed_by(&folder, &dana);
 
@@ -160,7 +160,7 @@ fn an_identity_stored_earlier_is_compared_with_the_folder() {
     let invented = build_device_chain_fixture_of(0x50);
     let mut here = Here::new();
     pin_fixture_root_identity(&mut here.org.storage, &invented);
-    let folder = shared_with(&dana, &here.alice);
+    let folder = shared_with(&dana, &here.alice).needs_key;
     assert_eq!(folder["organizationId"], json!(ORG));
 
     let refused = here.repair(&folder, |request| introduce(&invented, request), stop);
@@ -175,7 +175,7 @@ fn devices_of_somebody_else_are_refused_and_reported() {
     let invented = build_device_chain_fixture_of(0x50);
     let mut here = Here::new();
     pin_fixture_root_identity(&mut here.org.storage, &dana);
-    let folder = shared_with(&dana, &here.alice);
+    let folder = shared_with(&dana, &here.alice).needs_key;
 
     // A list that cannot be read says nothing about anybody.
     for status in [403, 500] {
@@ -204,7 +204,7 @@ fn devices_of_somebody_else_are_refused_and_reported() {
 fn a_list_of_devices_that_breaks_off_is_no_answer() {
     let dana = build_device_chain_fixture();
     let mut here = Here::new();
-    let folder = shared_with(&dana, &here.alice);
+    let folder = shared_with(&dana, &here.alice).needs_key;
     let links: Vec<Value> = (1..=USER_DEVICE_CHAIN_PAGE_LIMIT)
         .map(|version| json!({ "state": { "version": version } }))
         .collect();

@@ -12,6 +12,7 @@ use super::super::SyncError;
 use super::super::crypto_kek_wrap::derive_user_recipient_key_epoch_id;
 use super::super::document_write::random_uuid_v4;
 use super::ack_verify::req_str;
+use super::ancestor_repair::carries_direct_grant;
 use super::author::{
     AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
     DerivedAccessManifestResult, GroupPrincipalPolicyRef, SignedAccessEventResult,
@@ -93,6 +94,11 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
             container_id: leaf.container_id.to_owned(),
         }
     })?;
+    // Whoever gets the first grant here could never rekey a folder above. Later
+    // grants find the path current, as no rotation may leave it outdated.
+    if !carries_direct_grant(projection) {
+        let _ = leaf.as_parent()?.public_key.for_wrapping()?;
+    }
 
     let spec = ShareRecipientSpec::from_recipient(recipient);
     let (body, signed, next_epoch, derived) =

@@ -42,10 +42,11 @@ use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_loro_update};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_move::build_primed_doc_projection_from_create;
-use super::executor_doc_ops::{build_document_create_plan_with_id, extract_target_container};
+use super::executor_doc_ops::build_document_create_plan_with_id;
 use super::executor_doc_promote::PreparedPromoteAttempt;
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_workflows::DocumentSyncPrefetchOptions;
+use super::folder_key_currency::new_document::FolderForNewDocument;
 use super::hex_lower;
 use super::projections_wire::HeldProjectionCitations;
 use super::served_organization_link_tests::NOWHERE;
@@ -276,16 +277,15 @@ pub(super) fn document_record(
 /// `DOCUMENT` as `author` made it in `folder`.
 pub(super) fn document_in(author: &UserActor, folder: &Value) -> Value {
     let id = folder["containerId"].as_str().unwrap();
-    let target = extract_target_container(folder).unwrap();
+    let folder = FolderForNewDocument::of(folder.clone(), "write").unwrap();
     let rng = &mut SplitMixRng(0xD0C5);
     let made = Some(DOCUMENT.to_owned());
     let plan =
-        build_document_create_plan_with_id(rng, &author.author, id, &target, made, NOW).unwrap();
+        build_document_create_plan_with_id(rng, &author.author, id, &folder.target, made, NOW)
+            .unwrap();
     let attempt = PreparedPromoteAttempt {
-        ctr_proj: folder.clone(),
+        folder,
         used_primed: false,
-        effective_access: "write",
-        target,
         plan,
         seed: None,
         served_str: String::new(),

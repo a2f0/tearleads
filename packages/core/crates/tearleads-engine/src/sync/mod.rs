@@ -144,6 +144,7 @@ mod executor_types;
 mod executor_workflows;
 /// Whether a folder has the current key of every group it is shared with.
 pub mod folder_group_keys;
+pub mod folder_key_currency;
 mod group_owners;
 #[cfg(test)]
 mod group_owners_tests;

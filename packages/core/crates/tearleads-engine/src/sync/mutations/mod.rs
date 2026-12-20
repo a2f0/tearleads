@@ -36,6 +36,8 @@ pub(super) mod projection_verify;
 pub(in crate::sync) mod projection_verify_doc;
 mod projection_verify_doc_chain;
 pub(in crate::sync) mod projection_verify_doc_key;
+/// Which folders above a document need a new key.
+pub mod stale_document_folders;
 /// Wire constants, acknowledgement structs, and `409` conflict parsers.
 pub mod wire_types;
 /// Imperative HTTP + SQLite container create/share/rekey/revoke workflows.
@@ -57,8 +59,7 @@ pub use self::ack_verify::{
     parse_and_verify_container_recite_ack, parse_and_verify_container_rotation_ack,
 };
 pub use self::ancestor_repair::{
-    StaleDocumentContainer, carries_direct_grant, first_stale_document_container,
-    first_stale_kek_level_id, projection_with_current_ancestors,
+    carries_direct_grant, first_stale_kek_level_id, projection_with_current_ancestors,
     repair_document_ancestors_standalone,
 };
 pub(crate) use self::ancestor_repair::{
@@ -72,8 +73,9 @@ pub use self::author::{
     sign_access_event,
 };
 pub use self::carried_rekeys::{
-    SubmittedContainerRotation, plan_carried_descendant_rekeys, rebase_container_writer_projection,
-    rebase_on_deepest_ancestor, submit_rotation_carrying_descendants,
+    SubmittedContainerRotation, ancestor_projection, outdated_folder_above,
+    plan_carried_descendant_rekeys, rebase_container_writer_projection, rebase_on_deepest_ancestor,
+    submit_rotation_carrying_descendants,
 };
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
 pub use self::delete_container::{
@@ -109,6 +111,7 @@ pub(crate) use self::projection_verify::verify_container_manifest_path_bundles;
 #[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
 pub use self::projection_verify::verify_document_writer_projection;
+pub use self::stale_document_folders::{StaleDocumentContainer, first_stale_document_container};
 pub use self::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED,
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,

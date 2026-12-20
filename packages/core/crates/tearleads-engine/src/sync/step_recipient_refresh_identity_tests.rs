@@ -123,7 +123,7 @@ fn an_identity_without_the_devices_that_the_folder_names_is_not_stored() {
     let dana = build_device_chain_fixture();
     let invented = build_device_chain_fixture_of(0x50);
     let mut here = Here::new();
-    let folder = shared_with(&dana, &here.alice);
+    let folder = shared_with(&dana, &here.alice).needs_key;
 
     for count in 1..=2 {
         let refused = here.repair(&folder, |request| introduce(&invented, request), stop);
@@ -169,7 +169,7 @@ fn an_identity_is_not_stored_without_its_devices() {
     ];
     for (case, status, body) in answers {
         let mut here = Here::new();
-        let folder = shared_with(&dana, &here.alice);
+        let folder = shared_with(&dana, &here.alice).needs_key;
         let cut_short = |request: &HttpRequest| {
             if request.url.contains("/auth/device-states/") {
                 return Some(json_resp(status, &body));
@@ -204,7 +204,7 @@ fn an_identity_that_is_stored_meanwhile_stays() {
     let invented = build_device_chain_fixture_of(0x50);
     for (served, writes) in [(&dana, 1), (&invented, 0)] {
         let mut here = Here::new();
-        let folder = shared_with(&dana, &here.alice);
+        let folder = shared_with(&dana, &here.alice).needs_key;
         let asked = Cell::new(false);
         let reads = |request: &HttpRequest| {
             asked.set(asked.get() || asks_who(request));

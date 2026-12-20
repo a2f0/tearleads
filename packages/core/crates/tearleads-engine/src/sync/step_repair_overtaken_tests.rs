@@ -19,7 +19,7 @@ use crate::sync_container_test_helpers::SplitMixRng;
 use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
 
 use super::executor::DefaultSyncLaneExecutor;
-use super::mutations::ContainerShareRecipient;
+use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::{
     AFTER, BEFORE, Repaired, Team, cites_an_older_group, policy_answer, repair_while,
@@ -56,9 +56,10 @@ fn repair(
         .register_synced_user_chain(&dana.root_sign_pk, &devices);
     known.unwrap();
     let target = target_of(&dana);
-    let above = team.folder_shared_with(BEFORE, "ctr-team").needs_key;
+    let folder = team.folder_shared_with(BEFORE, "ctr-team");
+    let above = folder.needs_key;
     let rng = &mut SplitMixRng(9);
-    let mut states = vec![folder_in(rng, &above, "ctr-below", &team.alice)];
+    let mut states = vec![folder_in(rng, &folder.current, "ctr-below", &team.alice)];
     for access_level in ["read", "write"] {
         let recipient = ContainerShareRecipient::User {
             target: &target,
@@ -67,6 +68,9 @@ fn repair(
         let newest = states.last().unwrap();
         let (next, _) = share_container_to(rng, newest, &team.alice, &recipient, SIGNED_AT);
         states.push(next);
+    }
+    for below in &mut states {
+        *below = rebase_container_writer_projection(below, &above).unwrap();
     }
 
     let (asked, answered) = (Cell::new(0), Cell::new(0));
