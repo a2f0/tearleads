@@ -173,6 +173,17 @@ fn reopen(host: &NativeCallbackHost) -> WasmEngineState {
     state
 }
 
+fn setup_interrupted_provision() -> (MockAuthServer, RootKeys, NativeCallbackHost, Value, String) {
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let keys = RootKeys::new();
+    let (host, mut state) = enroll_root(&mut server, &keys);
+    let started = start_provision(&host, &mut state, "Book club");
+    let (_, _, first_body) = drive_until_org_post(&host, &mut state, &mut server, started);
+    let first_org_id = first_body["organizationId"].as_str().unwrap().to_owned();
+    assert_eq!(attempt_count(&host), 1);
+    (server, keys, host, first_body, first_org_id)
+}
+
 #[test]
 fn precommits_only_attempt_row_before_org_post_and_replays_cleanly_after_chain_read() {
     let mut server = MockAuthServer::new(TEST_USER_ID);
@@ -239,15 +250,8 @@ fn storage_failure_during_precommit_refuses_to_send_org_post() {
 
 #[test]
 fn restart_with_fresh_rng_reuses_precommitted_attempt_and_skips_candidate_bootstrap() {
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let keys = RootKeys::new();
-    let (host, mut state) = enroll_root(&mut server, &keys);
-
-    let started = start_provision(&host, &mut state, "Book club");
-    let (_, _, first_body) = drive_until_org_post(&host, &mut state, &mut server, started);
-    let first_org_id = first_body["organizationId"].as_str().unwrap().to_owned();
+    let (mut server, _, host, first_body, first_org_id) = setup_interrupted_provision();
     let first_root_id = first_body["rootContainerId"].as_str().unwrap().to_owned();
-    assert_eq!(attempt_count(&host), 1);
 
     // Simulate closing before response arrives and reopening with fresh RNG.
     host.start_rng_at(9_999_999);
@@ -290,15 +294,7 @@ fn restart_with_fresh_rng_reuses_precommitted_attempt_and_skips_candidate_bootst
 
 #[test]
 fn g4_replaces_precommitted_stale_epoch_attempt_and_replays_409_cleanly() {
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let keys = RootKeys::new();
-    let (host, mut state) = enroll_root(&mut server, &keys);
-
-    let started = start_provision(&host, &mut state, "Book club");
-    let (_, _, epoch1_body) = drive_until_org_post(&host, &mut state, &mut server, started);
-    let epoch1_org_id = epoch1_body["organizationId"].as_str().unwrap().to_owned();
-    assert_eq!(attempt_count(&host), 1);
-
+    let (mut server, keys, host, _, epoch1_org_id) = setup_interrupted_provision();
     let (tablet, _) = enroll_root(&mut server, &keys);
     let _ = remove_from_a_phone(&mut server, &keys, &tablet);
 
@@ -326,15 +322,7 @@ fn g4_replaces_precommitted_stale_epoch_attempt_and_replays_409_cleanly() {
 
 #[test]
 fn g4_never_resends_precommitted_stale_attempt_when_chain_already_advanced() {
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let keys = RootKeys::new();
-    let (host, mut state) = enroll_root(&mut server, &keys);
-
-    let started = start_provision(&host, &mut state, "Book club");
-    let (_, _, epoch1_body) = drive_until_org_post(&host, &mut state, &mut server, started);
-    let epoch1_org_id = epoch1_body["organizationId"].as_str().unwrap().to_owned();
-    assert_eq!(attempt_count(&host), 1);
-
+    let (mut server, keys, host, _, epoch1_org_id) = setup_interrupted_provision();
     let (tablet, _) = enroll_root(&mut server, &keys);
     let _ = remove_from_a_phone(&mut server, &keys, &tablet);
     host.start_rng_at(6_666_666);
@@ -360,13 +348,7 @@ fn g4_never_resends_precommitted_stale_attempt_when_chain_already_advanced() {
 
 #[test]
 fn list_user_organizations_clears_ordinary_attempt_and_preserves_replacement_attempt() {
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let keys = RootKeys::new();
-    let (host, mut state) = enroll_root(&mut server, &keys);
-
-    let started = start_provision(&host, &mut state, "Book club");
-    let (_, _, first_body) = drive_until_org_post(&host, &mut state, &mut server, started);
-    let first_org_id = first_body["organizationId"].as_str().unwrap().to_owned();
+    let (mut server, _, host, _, first_org_id) = setup_interrupted_provision();
 
     let _ = load_or_save_org_provisioning_attempt(
         &mut HostStoragePort::new(&host),
@@ -414,75 +396,98 @@ fn list_user_organizations_clears_ordinary_attempt_and_preserves_replacement_att
     assert_ne!(second_body["organizationId"], first_org_id);
 }
 
-#[test]
-fn create_organization_workflow_precommits_replacement_and_native_restore_keys() {
-    let (host, mut state) = setup_sync(true);
-    let body = json!({
-        "userId": "u-1",
-        "organizationId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-        "rootContainerId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+fn start_direct_create(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    org_id: &str,
+    root_id: &str,
+    extra: &Value,
+) -> (Value, u64, Value) {
+    let body = json!({ "userId": "u-1", "organizationId": org_id, "rootContainerId": root_id });
+    let mut params = json!({
+        "operation": "createOrganization", "userId": "u-1",
+        "organizationId": org_id, "rootContainerId": root_id, "requestBody": body,
     });
-
-    let started = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "createOrganization",
-            "userId": "u-1",
-            "organizationId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-            "rootContainerId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-            "creationIntent": "intent-direct-create",
-            "requestBody": body,
-        }),
-    );
+    for (k, v) in extra.as_object().unwrap() {
+        params[k] = v.clone();
+    }
+    let started = call_ok(host, state, "remoteOrgWorkflow", &params);
     let (req_id, method, url, _) = first_http(&started);
     assert_eq!(method, "POST");
     assert!(url.ends_with("/organizations"));
-    assert!(has_attempt_key(
-        &host,
-        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-    ));
-    let done = deliver_json(
+    (started, req_id, body)
+}
+
+#[test]
+fn create_organization_workflow_precommits_replacement_and_native_restore_keys() {
+    let (host, mut state) = setup_sync(true);
+
+    // 1) Ordinary createOrganization pre-commits under organizationId and clears on 200.
+    let ord_org = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let (_, req_id, ord_body) = start_direct_create(
         &host,
         &mut state,
-        req_id,
-        200,
-        &committed_org_response(&body),
+        ord_org,
+        "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        &json!({ "creationIntent": "intent-direct" }),
     );
-    assert_eq!(done["lastWorkflowResult"]["data"]["outcome"], "created");
+    assert!(has_attempt_key(&host, ord_org));
+    deliver_created_org(&host, &mut state, req_id, &ord_body, ord_org);
     assert_eq!(attempt_count(&host), 0);
 
+    // 2) Purged-org replacement pre-commits under replacesOrganizationId before response and replays.
+    let rep_key = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let rep_org = "11111111-1111-4111-8111-111111111111";
+    let (_, rep_req_id, _) = start_direct_create(
+        &host,
+        &mut state,
+        rep_org,
+        "22222222-2222-4222-8222-222222222222",
+        &json!({ "replacesOrganizationId": rep_key }),
+    );
+    assert!(has_attempt_key(&host, rep_key));
+    assert!(has_attempt(&host, "u-1", rep_org));
+    let rep_503 = deliver_json(
+        &host,
+        &mut state,
+        rep_req_id,
+        503,
+        &json!({ "error": "unavailable" }),
+    );
+    assert_eq!(rep_503["lastWorkflowResult"]["ok"], false);
+    assert!(has_attempt_key(&host, rep_key));
+    let (rep_retry, retry_req_id, _) = start_direct_create(
+        &host,
+        &mut state,
+        "33333333-3333-4333-8333-333333333333",
+        "44444444-4444-4444-8444-444444444444",
+        &json!({ "replacesOrganizationId": rep_key }),
+    );
+    assert_eq!(
+        decode_send_http_body(&rep_retry, retry_req_id)["organizationId"],
+        rep_org
+    );
+    let _ = deliver_json(
+        &host,
+        &mut state,
+        retry_req_id,
+        503,
+        &json!({ "error": "unavailable" }),
+    );
+
+    // 3) Native subscription restore pre-commits under its restore key and stays until finalized.
     #[cfg(feature = "billing")]
     {
-        let restore_body = json!({
-            "userId": "u-1",
-            "organizationId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-            "rootContainerId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-        });
-        let r_start = call_ok(
+        let r_org = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        let (_, r_req_id, r_body) = start_direct_create(
             &host,
             &mut state,
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "createOrganization",
-                "userId": "u-1",
-                "organizationId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-                "rootContainerId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-                "nativeSubscriptionRestore": true,
-                "requestBody": restore_body,
-            }),
+            r_org,
+            "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+            &json!({ "nativeSubscriptionRestore": true }),
         );
-        let (r_req_id, _, _, _) = first_http(&r_start);
         assert!(has_attempt_key(&host, "native-subscription-restore:u-1"));
-        let r_done = deliver_json(
-            &host,
-            &mut state,
-            r_req_id,
-            200,
-            &committed_org_response(&restore_body),
-        );
-        assert_eq!(r_done["lastWorkflowResult"]["data"]["outcome"], "created");
+        deliver_created_org(&host, &mut state, r_req_id, &r_body, r_org);
         assert!(has_attempt_key(&host, "native-subscription-restore:u-1"));
     }
 }

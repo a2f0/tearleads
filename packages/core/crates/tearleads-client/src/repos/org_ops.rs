@@ -150,7 +150,8 @@ pub fn get_org_provisioning_attempt_by_organization_id<S: StoragePort + ?Sized>(
 /// (for example after a user key-epoch rotation) is also replaced on disk.
 ///
 /// # Errors
-/// Returns [`RepoError::InvalidInput`], [`RepoError::Storage`], or [`RepoError::CorruptRow`].
+/// Returns [`RepoError::InvalidInput`], [`RepoError::Conflict`], [`RepoError::Storage`],
+/// or [`RepoError::CorruptRow`].
 pub fn upsert_org_provisioning_attempt<S: StoragePort + ?Sized>(
     storage: &mut S,
     attempt: &OrganizationProvisioningAttempt,
@@ -166,15 +167,24 @@ pub fn upsert_org_provisioning_attempt<S: StoragePort + ?Sized>(
             )?,
             None => None,
         };
-        let prior = if let Some(row) = by_intent {
-            Some(row)
-        } else {
-            select_attempt_by_pair(
-                tx,
-                "replaced_organization_id = ?1 AND user_id = ?2",
-                &attempt.replaced_organization_id,
-                &attempt.user_id,
-            )?
+        let by_key = select_attempt_by_pair(
+            tx,
+            "replaced_organization_id = ?1 AND user_id = ?2",
+            &attempt.replaced_organization_id,
+            &attempt.user_id,
+        )?;
+        let prior = match (by_intent, by_key) {
+            (Some(intent_row), Some(key_row))
+                if intent_row.replaced_organization_id != key_row.replaced_organization_id
+                    || intent_row.organization_id != key_row.organization_id =>
+            {
+                return Err(RepoError::Conflict(
+                    "organization provisioning attempt matches two distinct existing rows"
+                        .to_owned(),
+                ));
+            }
+            (Some(intent_row), _) => Some(intent_row),
+            (None, key_row) => key_row,
         };
         if let Some(intent) = attempt.creation_intent.as_deref() {
             let _ = exec_sql(

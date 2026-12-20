@@ -277,36 +277,23 @@ pub(crate) fn sample_provisioning_attempt(
     }
 }
 
+fn u1_attempt(key: &str, org: &str, intent: Option<&str>) -> OrganizationProvisioningAttempt {
+    sample_provisioning_attempt(key, "user-1", org, "root-1", r#"{"e":1}"#, intent)
+}
+
 #[test]
 fn org_provisioning_attempt_upsert_and_ordinary_cleanup() {
     let mut db = open_db();
-    let ordinary_v1 = sample_provisioning_attempt(
-        "org-v1",
-        "user-1",
-        "org-v1",
-        "root-v1",
-        r#"{"epoch":1}"#,
-        Some("intent-book-club"),
-    );
-    assert_eq!(
-        upsert_org_provisioning_attempt(&mut db, &ordinary_v1).unwrap(),
-        None
-    );
+    let v1 = u1_attempt("org-v1", "org-v1", Some("intent-a"));
+    assert_eq!(upsert_org_provisioning_attempt(&mut db, &v1).unwrap(), None);
     assert_eq!(
         get_org_provisioning_attempt_by_organization_id(&mut db, "user-1", "org-v1").unwrap(),
-        Some(ordinary_v1.clone())
+        Some(v1.clone())
     );
-    let ordinary_v2 = sample_provisioning_attempt(
-        "org-v2",
-        "user-1",
-        "org-v2",
-        "root-v2",
-        r#"{"epoch":2}"#,
-        Some("intent-book-club"),
-    );
+    let v2 = u1_attempt("org-v2", "org-v2", Some("intent-a"));
     assert_eq!(
-        upsert_org_provisioning_attempt(&mut db, &ordinary_v2).unwrap(),
-        Some(ordinary_v1)
+        upsert_org_provisioning_attempt(&mut db, &v2).unwrap(),
+        Some(v1)
     );
     assert!(
         get_org_provisioning_attempt_by_organization_id(&mut db, "user-1", "org-v1")
@@ -315,7 +302,7 @@ fn org_provisioning_attempt_upsert_and_ordinary_cleanup() {
     );
     assert_eq!(
         get_org_provisioning_attempt_by_organization_id(&mut db, "user-1", "org-v2").unwrap(),
-        Some(ordinary_v2)
+        Some(v2)
     );
     assert!(
         !delete_ordinary_org_provisioning_attempt_by_organization_id(&mut db, "user-2", "org-v2")
@@ -335,16 +322,9 @@ fn org_provisioning_attempt_upsert_and_ordinary_cleanup() {
 #[test]
 fn org_provisioning_attempt_upsert_preserves_replacement_and_guards_cross_user() {
     let mut db = open_db();
-    let replacement = sample_provisioning_attempt(
-        "org-purged",
-        "user-1",
-        "org-rep-1",
-        "root-rep-1",
-        r#"{"epoch":1}"#,
-        None,
-    );
+    let rep = u1_attempt("org-purged", "org-rep-1", None);
     assert_eq!(
-        upsert_org_provisioning_attempt(&mut db, &replacement).unwrap(),
+        upsert_org_provisioning_attempt(&mut db, &rep).unwrap(),
         None
     );
     assert!(
@@ -360,34 +340,56 @@ fn org_provisioning_attempt_upsert_preserves_replacement_and_guards_cross_user()
             .unwrap()
             .is_some()
     );
-    let replacement_v2 = sample_provisioning_attempt(
-        "org-purged",
-        "user-1",
-        "org-rep-2",
-        "root-rep-2",
-        r#"{"epoch":2}"#,
-        None,
-    );
+    let rep_v2 = u1_attempt("org-purged", "org-rep-2", None);
     assert_eq!(
-        upsert_org_provisioning_attempt(&mut db, &replacement_v2).unwrap(),
-        Some(replacement)
+        upsert_org_provisioning_attempt(&mut db, &rep_v2).unwrap(),
+        Some(rep)
     );
     assert_eq!(
         get_org_provisioning_attempt(&mut db, "org-purged").unwrap(),
-        Some(replacement_v2)
+        Some(rep_v2)
     );
-    let cross_user = sample_provisioning_attempt(
-        "org-purged",
-        "user-2",
-        "org-hijack",
-        "root-hijack",
-        r#"{"epoch":2}"#,
-        None,
-    );
-    assert!(upsert_org_provisioning_attempt(&mut db, &cross_user).is_err());
+    let mut hijack = u1_attempt("org-purged", "org-hijack", None);
+    hijack.user_id = "user-2".to_owned();
+    assert!(upsert_org_provisioning_attempt(&mut db, &hijack).is_err());
     assert!(
         delete_org_provisioning_attempt(&mut db, "org-purged", "user-1", Some("org-rep-2"))
             .unwrap()
+    );
+}
+
+#[test]
+fn org_provisioning_attempt_upsert_rejects_ambiguous_dual_match() {
+    let mut db = open_db();
+    let row_a = u1_attempt("org-a", "org-a", Some("intent-a"));
+    let row_b = u1_attempt("org-purged-b", "org-b", None);
+    assert_eq!(
+        upsert_org_provisioning_attempt(&mut db, &row_a).unwrap(),
+        None
+    );
+    assert_eq!(
+        upsert_org_provisioning_attempt(&mut db, &row_b).unwrap(),
+        None
+    );
+
+    let dual = u1_attempt("org-purged-b", "org-new", Some("intent-a"));
+    assert!(matches!(
+        upsert_org_provisioning_attempt(&mut db, &dual),
+        Err(RepoError::Conflict(_))
+    ));
+    assert_eq!(
+        get_org_provisioning_attempt(&mut db, "org-a").unwrap(),
+        Some(row_a.clone())
+    );
+    assert_eq!(
+        get_org_provisioning_attempt(&mut db, "org-purged-b").unwrap(),
+        Some(row_b)
+    );
+    let mut updated_a = row_a.clone();
+    updated_a.serialized_artifacts = r#"{"a":2}"#.to_owned();
+    assert_eq!(
+        upsert_org_provisioning_attempt(&mut db, &updated_a).unwrap(),
+        Some(row_a)
     );
 }
 
