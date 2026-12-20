@@ -6,12 +6,10 @@ use tearleads_client::repos::documents::list_held_births;
 use tearleads_engine::crdt::empty_version_vector;
 use tearleads_engine::editing::{MAX_BIRTH_HOLD_MS, release_held_birth};
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::coordinator::HELD_BIRTHS_FAILURE_KEY;
 
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort};
 use crate::sync_runtime::WasmSyncRuntime;
-
-/// Names the release in the sync status while a document cannot be released.
-const RELEASE_FAILURE_KEY: &str = "local_intents:held_births";
 
 /// How many documents one pass releases. Those that cannot be read do not
 /// count, so they cannot keep the others waiting.
@@ -78,8 +76,10 @@ impl WasmSyncRuntime {
             next_pass_at = Some(next_pass_at.map_or(retry_at, |at| at.min(retry_at)));
         }
         match failure {
-            Some(err) => self.engine.record_lane_failure(RELEASE_FAILURE_KEY, &err),
-            None => self.engine.clear_lane_failure(RELEASE_FAILURE_KEY),
+            Some(err) => self
+                .engine
+                .record_lane_failure(HELD_BIRTHS_FAILURE_KEY, &err),
+            None => self.engine.clear_lane_failure(HELD_BIRTHS_FAILURE_KEY),
         }
         if let Some(at) = next_pass_at {
             self.engine.request_local_intents_replay_after(at);

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::editing::MAX_BIRTH_HOLD_MS;
+use tearleads_engine::sync::SyncError;
 use tearleads_proto::engine::v1::{
     SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse, SyncOnTimerRequest,
     SyncOnTimerResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse, SyncRefreshRootLaneRequest,
@@ -428,6 +429,10 @@ fn an_unreadable_document_neither_stops_the_others_nor_loops() {
     );
     let dropped = BTreeSet::from(["another-folder".to_owned()]);
     let sync = state.sync.as_mut().unwrap();
+    // Nothing looks at this one again, so it must not stay in the status.
+    let once = SyncError::Protocol("failed once at the start".to_owned());
+    sync.engine
+        .record_lane_failure("local_intents:startup_wake", &once);
     sync.engine.drop_container_lanes(&dropped);
     assert_eq!(failures(&mut state), reported, "it still cannot be sent");
 
