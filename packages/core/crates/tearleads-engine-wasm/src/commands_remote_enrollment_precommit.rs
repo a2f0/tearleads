@@ -176,7 +176,7 @@ pub(crate) fn keep_pending_device_enrollment<S: StoragePort + ?Sized>(
         state
             .precommitted_device_id
             .clone_from(&pre.enrollment.device_id);
-        state.adds_pending_device = state.adds_pending_device || pre.adds_pending_device;
+        state.adds_pending_device = pre.adds_pending_device;
         state.wrote_rotation_marker =
             state.wrote_rotation_marker || pre.pending_rotation_epoch.is_some();
         if !state.put_step_indices.contains(&step_index) {
@@ -245,19 +245,30 @@ pub(crate) fn erase_refused_pending_enrollment_if_clear<S: StoragePort + ?Sized>
     if !all_puts_clearly_refused {
         return Ok(false);
     }
-    // When this PUT tried to add the pending device, delete any prior `Pending`
-    // row (from an earlier interrupted run) because this run proved it is absent
-    // from the chain and the server clearly refused it. When the pending device
-    // was already active on the chain (`!adds_pending_device`), restore the exact
-    // prior `Pending` row so any refused uncommitted epoch secret is reverted.
-    let refusal_target = if replay.adds_pending_device {
-        match replay.prior_enrollment.as_ref() {
-            Some(prev) if prev.status == DeviceEnrollmentStatus::Pending => None,
-            other => other,
-        }
-    } else {
-        replay.prior_enrollment.as_ref()
-    };
+    let reused_prior_pending = replay.prior_enrollment.as_ref().is_some_and(|prev| {
+        prev.status == DeviceEnrollmentStatus::Pending
+            && prev.device_id == replay.precommitted_device_id
+    });
+    let latest_put_non_conflict_refusal = replay
+        .put_step_indices
+        .last()
+        .and_then(|&idx| completed.get(idx))
+        .is_some_and(|step| {
+            matches!(
+                &step.response,
+                Ok(resp) if (400..500).contains(&resp.status) && resp.status != 409
+            )
+        });
+    // When this run reused a prior `Pending` row with the same `device_id`,
+    // delete it only when the latest PUT tried to add that device and got a
+    // non-409 4xx refusal. A 409 conflict (which can mean an earlier run's PUT
+    // committed that device) or a non-adding PUT restores `prior_enrollment`.
+    let refusal_target =
+        if reused_prior_pending && replay.adds_pending_device && latest_put_non_conflict_refusal {
+            None
+        } else {
+            replay.prior_enrollment.as_ref()
+        };
     run_in_commit_savepoint(storage, |tx| {
         let erased = restore_precommitted_user_device_enrollment(
             tx,
@@ -266,7 +277,7 @@ pub(crate) fn erase_refused_pending_enrollment_if_clear<S: StoragePort + ?Sized>
             &replay.precommitted_device_id,
             refusal_target,
         )?;
-        if replay.wrote_rotation_marker {
+        if erased && replay.wrote_rotation_marker {
             restore_pending_personal_org_rotation(
                 tx,
                 &replay.api_origin,

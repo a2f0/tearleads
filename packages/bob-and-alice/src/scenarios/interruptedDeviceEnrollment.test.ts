@@ -16,6 +16,15 @@ afterEach(() => {
   world = null;
 });
 
+function expectNoExtraIncidents(): void {
+  for (const device of extraDevices) {
+    expect({ device: device.label, incidents: device.incidents }).toEqual({
+      device: device.label,
+      incidents: [],
+    });
+  }
+}
+
 function isDeviceStatePut({ method, path }: ObservedRequest): boolean {
   return method === "PUT" && path === "/auth/device-state";
 }
@@ -91,6 +100,7 @@ test("an interrupted device enrollment adopts its pre-committed keys after resta
   expect(enrolled?.status).toBe("enrolled");
   expect(enrolled?.deviceId).toBe(pendingDeviceId);
   expectNoSecurityIncidents(activeWorld);
+  expectNoExtraIncidents();
 }, 180_000);
 
 test("an interrupted seed-phrase recovery adopts its pre-committed keys and a clear 403 refusal erases them", async () => {
@@ -161,4 +171,5 @@ test("an interrupted seed-phrase recovery adopts its pre-committed keys and a cl
   ).rejects.toThrow();
   expect(await readLocalEnrollment(refused, userId)).toBeNull();
   expectNoSecurityIncidents(activeWorld);
+  expectNoExtraIncidents();
 }, 180_000);

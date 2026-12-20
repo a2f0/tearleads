@@ -290,7 +290,7 @@ impl WasmSyncRuntime {
         for op in self.driver.take_all_http() {
             let result = self
                 .requeue_interrupted_op(host, op, effects)
-                .and_then(|op| encode_cancelled_workflow(op, CancelReason::Stopped));
+                .and_then(|op| encode_cancelled_workflow(host, op, CancelReason::Stopped));
             self.cancelled_workflow_results.extend(result);
         }
     }
@@ -309,7 +309,7 @@ impl WasmSyncRuntime {
         }
         let cancelled = self.driver.take_all_http().into_iter();
         self.cancelled_workflow_results.extend(
-            cancelled.filter_map(|op| encode_cancelled_workflow(op, CancelReason::Stopped)),
+            cancelled.filter_map(|op| encode_cancelled_workflow(host, op, CancelReason::Stopped)),
         );
         let mut effects = Vec::new();
         self.driver
