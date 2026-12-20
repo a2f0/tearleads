@@ -42,11 +42,10 @@ test("opening a document and a new connection check its held attachment files", 
     // First access, not every render: the store checks each copy once.
     expect(check).toHaveBeenCalledTimes(1);
 
-    // A lost file can only be fetched while online.
-    runtime.mockReturnValue({
-      ...offline,
-      state: { ...offline.state, online: true },
-    });
+    // A lost file can only be fetched while online. The provider hands its
+    // note a runtime of its own whenever the app has a new snapshot.
+    client.network.setOnline(true);
+    runtime.mockReturnValue({ ...offline });
     view.rerender(open());
     expect(check).toHaveBeenCalledTimes(2);
   } finally {
