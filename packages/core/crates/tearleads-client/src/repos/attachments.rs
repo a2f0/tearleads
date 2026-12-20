@@ -62,6 +62,10 @@ pub struct PendingAttachmentRecord {
     pub upload: Option<StagedAttachmentUpload>,
 }
 
+#[path = "attachments_given_up.rs"]
+mod given_up;
+pub use given_up::give_up_pending_attachment;
+
 /// Upserts a `document_pending_attachments` row keyed by `(local_id, slot_id)`.
 ///
 /// # Errors

@@ -8,6 +8,7 @@ use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, list_all_containers, list_child_containers,
     record_container_tombstone,
 };
+use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_client::repos::search::search_containers_hybrid;
 use tearleads_proto::engine::v1::{
     BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse,
@@ -30,7 +31,9 @@ use tearleads_proto::engine::v1::{
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands_bootstrap::bootstrap_local_root_container_core;
-use crate::commands_containers::{delete_containers_core, upsert_container_core};
+use crate::commands_containers::{
+    delete_containers_core, shown_container_ids, upsert_container_core,
+};
 use crate::commands_containers_summary::{
     ContainerSyncStateKind, EnrichedContainerSummary, build_container_summaries,
 };
@@ -50,6 +53,7 @@ use crate::proto_dispatch::{
     validate_opt_non_empty,
 };
 use crate::read_transaction::ReadTransaction;
+use crate::sync_root_refresh_runtime::is_group_names_slot;
 
 const CONTAINER_CRUD_SLICES: &[SliceId] = &[
     SliceId::Explorer,
@@ -76,6 +80,13 @@ pub(crate) fn encode_container_summary(item: EnrichedContainerSummary<'_>) -> Co
         ContainerSyncStateKind::Synced => ContainerSyncState::Synced,
         ContainerSyncStateKind::Blocked => ContainerSyncState::Blocked,
     };
+    // The page takes a root without a role for the user's own. The folder of group
+    // names is a root as well, and a member who cannot read it never proves its role.
+    let names_slot = item
+        .claimed_system_slot
+        .as_ref()
+        .filter(|slot| c.parent_id.is_none() && is_group_names_slot(&c.organization_id, slot));
+    let system_slot = c.system_slot.as_ref().or(names_slot).cloned();
     ContainerSummary {
         id: c.id.clone(),
         organization_id: c.organization_id.clone(),
@@ -83,7 +94,7 @@ pub(crate) fn encode_container_summary(item: EnrichedContainerSummary<'_>) -> Co
         metadata_document_id: c.metadata_document_id.clone(),
         display_name: c.display_name.clone(),
         icon: c.icon.clone(),
-        system_slot: c.system_slot.clone(),
+        system_slot,
         effective_access_level: c.effective_access_level.clone(),
         root_lane_member: c.root_lane_member,
         local_created_at: c.local_created_at.clone(),
@@ -92,6 +103,7 @@ pub(crate) fn encode_container_summary(item: EnrichedContainerSummary<'_>) -> Co
         server_updated_at: c.server_updated_at.clone(),
         primary_document_id: item.primary_document_id,
         sync_state: sync_state.into(),
+        claimed_system_slot: item.claimed_system_slot,
     }
 }
 
@@ -157,6 +169,7 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
             validate_opt_non_empty(request.organization_id.as_deref(), "organizationId")?;
         let mut storage = HostStoragePort::new(self.host);
         let all = list_all_containers(&mut storage)
+            .and_then(|all| without_refused_roots(&mut storage, all))
             .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
         let filtered: Vec<ContainerRecord> = all
             .into_iter()
@@ -177,8 +190,10 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
     ) -> Result<ListChildContainersResponse, Self::Error> {
         let parent_id = require_non_empty(&request.parent_id, "parentId")?;
         let mut storage = HostStoragePort::new(self.host);
-        let children = list_child_containers(&mut storage, parent_id)
+        let mut children = list_child_containers(&mut storage, parent_id)
             .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let shown = shown_container_ids(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
+        children.retain(|it| shown.contains(&it.id));
         let containers =
             build_container_summaries(&mut storage, &children, &mut self.state.primary_doc_cache)
                 .map_err(EngineProtoError::from_cmd_err)?
@@ -277,8 +292,10 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
     ) -> Result<SearchContainersResponse, Self::Error> {
         let limit = validate_opt_limit(request.limit, "limit", 50, 500)?;
         let mut storage = HostStoragePort::new(self.host);
-        let container_ids = search_containers_hybrid(&mut storage, &request.query, limit)
+        let mut container_ids = search_containers_hybrid(&mut storage, &request.query, limit)
             .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let shown = shown_container_ids(&mut storage).map_err(EngineProtoError::from_cmd_err)?;
+        container_ids.retain(|id| shown.contains(id));
         Ok(SearchContainersResponse { container_ids })
     }
 

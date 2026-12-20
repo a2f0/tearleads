@@ -10,6 +10,7 @@ import {
   waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
+  clickExplorerRefresh,
   createChildContainer,
   createNoteInContainer,
   openExplorer,
@@ -179,6 +180,95 @@ test(
       outcome,
       summarizeProxiedApiRequests(listProxiedApiRequests().slice(beforeMove)),
     ).toBe("done");
+  },
+  TRASH_PURGE_TIMEOUT_MS,
+);
+
+interface ListedFolder {
+  readonly parentId: string | null;
+  /** Left out for an ordinary folder. */
+  systemSlot?: string;
+}
+
+interface FolderListing {
+  readonly results?: readonly {
+    readonly page?: { readonly items?: readonly ListedFolder[] };
+  }[];
+}
+
+// Lists every ordinary folder as Trash, and Trash as an ordinary folder. The
+// signed heads stay as they are.
+async function listOrdinaryFoldersAsTrash(
+  request: Request,
+  response: Response,
+  onListed: () => void,
+): Promise<Response> {
+  if (requestPath(request.url) !== "/containers/parent-lanes/query") {
+    return response;
+  }
+  const trashSlot = registeredTrashSlot();
+  const listing: FolderListing = await response.json();
+  for (const { page } of listing.results ?? []) {
+    for (const folder of page?.items ?? []) {
+      if (folder.systemSlot === trashSlot) {
+        delete folder.systemSlot;
+      } else if (folder.parentId && !folder.systemSlot) {
+        folder.systemSlot = trashSlot;
+        onListed();
+      }
+    }
+  }
+  return Response.json(listing, { status: response.status });
+}
+
+function registeredTrashSlot(): string {
+  const registration = listProxiedApiRequests().find(
+    ({ status, url }) => status === 200 && url.endsWith("/auth/register"),
+  );
+  invariant(registration?.requestBody, "Expected a registration.");
+  const body: {
+    readonly initialSystemContainers?: readonly {
+      readonly systemSlot: string;
+    }[];
+  } = JSON.parse(registration.requestBody);
+  const slot = body.initialSystemContainers?.[0]?.systemSlot;
+  invariant(slot, "Expected Trash in the registration.");
+  return slot;
+}
+
+test(
+  "Move to Trash ignores a listing that calls another folder Trash",
+  async () => {
+    let listedAsTrash = 0;
+    const pane = await renderReadyExplorer({
+      rewriteResponse: (request, response) =>
+        listOrdinaryFoldersAsTrash(request, response, () => {
+          listedAsTrash += 1;
+        }),
+    });
+    await createChildContainer(pane, FOLDER_NAME);
+    await createNoteInContainer(pane, "/", NOTE_TITLE);
+    await clickExplorerRefresh(pane);
+    await waitFor(() => expect(listedAsTrash).toBeGreaterThan(0), {
+      timeout: 20_000,
+    });
+
+    const root = await selectContainerAndWaitForItemTable(pane, "/");
+    await clickContextAction(
+      await within(root).findByRole("button", { name: NOTE_TITLE }),
+      "Move to Trash",
+    );
+    await selectContainerAndWaitForItemTable(pane, "Trash");
+    await waitFor(() => {
+      const trash = within(pane).getByRole("table", { name: "Items in Trash" });
+      expect(
+        within(trash).getByRole("button", { name: NOTE_TITLE }),
+      ).toBeDefined();
+    });
+    const folder = await selectContainerAndWaitForItemTable(pane, FOLDER_NAME);
+    expect(
+      within(folder).queryByRole("button", { name: NOTE_TITLE }),
+    ).toBeNull();
   },
   TRASH_PURGE_TIMEOUT_MS,
 );

@@ -28,7 +28,7 @@ use crate::sync::mutations::{build_container_parent_wrap, rebase_container_write
 use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, signer_keys_for};
-use crate::test_support::{TestRng, seed_container};
+use crate::test_support::{TestRng, seed_container, seed_founder};
 
 use super::super::crypto_dek::unwrap_document_dek_from_targets;
 use super::super::crypto_dek_wrap::compute_document_content_key_target_hash;
@@ -84,7 +84,9 @@ pub(super) struct Removed {
     pub(super) bobs_keys: Keks,
 }
 
+/// Everybody here knows that Alice founded the organization.
 fn seed_folders(db: &mut NativeSqliteConnection) {
+    seed_founder(db, "org-1", "alice");
     for id in [ROOT, HOME] {
         seed_container(db, id, "org-1", None, true);
     }

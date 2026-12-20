@@ -19,9 +19,10 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::KeyingVerificationCode;
 
 use super::SyncError;
+use super::root_founders::{Founder, NEEDS_TWO_FACTORS};
 use super::served_organization::{FALSE_ORGANIZATION_ACCEPTED, ORGANIZATION_UNDECIDED};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
-use super::step_policy_warmup::{BundleTargetKind, GroupPolicyWarmupStep};
+use super::step_policy_warmup::GroupPolicyWarmupStep;
 
 /// Where this device knows `document_id`, if a record calls it deleted in another
 /// organization and nobody has looked into that yet.
@@ -38,6 +39,21 @@ pub fn doubtful_deletion<S: StoragePort + ?Sized>(
         .map(|it| it.known_organization_id))
 }
 
+/// Whether the answer did not arrive, or will once the user has signed in as the
+/// server wants. The sync asks again and shows why it waits.
+fn is_worth_another_try(err: &SyncError) -> bool {
+    err.is_transient_failure()
+        || match err {
+            SyncError::HttpStatus { code, .. } => code.as_deref() == Some(NEEDS_TWO_FACTORS),
+            SyncError::Port(_)
+            | SyncError::Repo(RepoError::Storage(_) | RepoError::Schema(_))
+            | SyncError::AccountSuspended(_)
+            | SyncError::TwoFactorRequired { .. }
+            | SyncError::SessionActorChanged { .. } => true,
+            _ => false,
+        }
+}
+
 /// Asks one organization who founded it, for all documents that are in doubt there.
 pub(super) struct CheckDeletionsStep {
     organization_id: String,
@@ -52,8 +68,8 @@ impl CheckDeletionsStep {
         }
     }
 
-    /// An answer that does not arrive is asked for again by the sync. One that is
-    /// refused or not to be verified settles nothing until the next start.
+    /// An answer that is refused or not to be verified settles nothing until the next
+    /// start.
     pub(super) fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -66,28 +82,24 @@ impl CheckDeletionsStep {
             if pin.is_none_or(|pin| pin.provenance != IdentityPinProvenance::SelfPin) {
                 return Ok(SyncStepProgress::Done(()));
             }
-            let organization_id = self.organization_id.clone();
-            let mut policy = GroupPolicyWarmupStep::for_targets(deps, Vec::new());
-            let kind = BundleTargetKind::Organization { organization_id };
-            let request = policy.fetch_authority(deps, kind)?;
+            let policy = GroupPolicyWarmupStep::for_founder_of(deps, self.organization_id.clone());
             self.policy = Some(policy);
-            return Ok(SyncStepProgress::NeedHttp(request));
+            return self.step(deps, None, warmed_users);
         };
-        match policy.step(deps, incoming, warmed_users) {
+        match policy.advance(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(request)) => {
                 self.policy = Some(policy);
                 return Ok(SyncStepProgress::NeedHttp(request));
             }
             // Nothing of what was read is stored: the organization may be made up.
-            Ok(SyncStepProgress::Done(_)) => {
-                if let Some(founder) = policy.founder_of(&self.organization_id) {
-                    self.settle(deps, founder == own_id)?;
+            Ok(SyncStepProgress::Done(read)) => {
+                if let Some(Founder::Known(founder)) =
+                    read.founders.asked.get(&self.organization_id)
+                {
+                    self.settle(deps, *founder == own_id)?;
                 }
             }
-            Err(err) if err.is_transient_failure() => return Err(err),
-            Err(err @ SyncError::Repo(RepoError::Storage(_) | RepoError::Schema(_))) => {
-                return Err(err);
-            }
+            Err(err) if is_worth_another_try(&err) => return Err(err),
             Err(err) => policy.record_refusal(deps, &err),
         }
         Ok(SyncStepProgress::Done(()))

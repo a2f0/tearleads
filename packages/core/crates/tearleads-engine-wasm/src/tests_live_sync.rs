@@ -153,7 +153,7 @@ pub(crate) fn build_remote_signed_update(
     })
 }
 
-fn seed_synced_note(
+pub(crate) fn seed_synced_note(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     local_id: &str,
@@ -233,6 +233,7 @@ fn assert_expected_doc_sync_slices(step: &Value) {
         .collect();
     for expected in [
         "explorer",
+        "favorites",
         "document-session",
         "document-history",
         "calendar",

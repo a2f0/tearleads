@@ -113,6 +113,7 @@ impl WasmSyncRuntime {
     ) {
         self.engine
             .settle_failed_lane(admitted_key, admitted_token, now_ms, err);
+        self.give_up_unreachable_roles();
     }
 
     fn fail_admitted_lane(&mut self, admitted: &AdmittedLane, now_ms: u64, err: &SyncError) {

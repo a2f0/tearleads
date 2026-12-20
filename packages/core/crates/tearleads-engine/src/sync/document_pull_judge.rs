@@ -421,7 +421,7 @@ pub(super) fn build_updated_document_row(
         last_commit_lsn: None,
         pending_base_version: None,
         pull_continuation: None,
-        peer_salt: None,
+        peer_salt: input.new_row_salt.map(str::to_owned),
         committed_version: None,
         recovery_generation: 0,
         recovery_document_id: None,

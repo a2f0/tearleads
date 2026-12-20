@@ -191,6 +191,10 @@ pub fn quarantine_containers_discovery_preserving<S: StoragePort + ?Sized>(
         remember_container_organizations(tx, &id_rows)?;
         let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
         let _ = tx.exec_many(
+            r#"DELETE FROM "container_role_claims" WHERE container_id = ?1"#,
+            &id_rows,
+        )?;
+        let _ = tx.exec_many(
             r#"DELETE FROM "container_sync_watermarks"
                WHERE lane_kind = 'container_parent' AND lane_id = ?1"#,
             &parent_rows,
@@ -284,6 +288,10 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
         )?;
         remember_container_organizations(tx, &id_rows)?;
         let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
+        let _ = tx.exec_many(
+            r#"DELETE FROM "container_role_claims" WHERE container_id = ?1"#,
+            &id_rows,
+        )?;
         let _ = tx.exec_many(
             r#"DELETE FROM "container_sync_watermarks"
                WHERE lane_kind = 'container_parent' AND lane_id = ?1"#,

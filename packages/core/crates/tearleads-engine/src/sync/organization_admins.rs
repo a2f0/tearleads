@@ -139,7 +139,7 @@ impl OrganizationDirectory {
         &self.head
     }
 
-    /// Who signed the policy's first state.
+    /// Who founded the organization.
     pub(super) fn founder(&self) -> &str {
         &self.founder_user_id
     }

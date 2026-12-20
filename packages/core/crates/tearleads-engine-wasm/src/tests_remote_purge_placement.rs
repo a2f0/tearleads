@@ -209,13 +209,15 @@ fn a_document_only_listed_in_trash_is_kept_while_the_rest_is_purged() {
 #[test]
 fn a_folder_whose_signed_path_is_not_in_a_signed_trash_keeps_its_documents() {
     let elsewhere = ("20000000-0000-4000-8000-000000000059", true);
-    for signed_trash in [elsewhere, LISTED_AS_TRASH] {
+    // The head of a folder that is only listed as the Trash takes that role from it.
+    // Nothing is in a Trash then, and the rest of the run leaves everything alone.
+    for (signed_trash, kept, unlinked) in [(elsewhere, 1, 1), (LISTED_AS_TRASH, 2, 0)] {
         let links: [&[&str]; 2] = [&[CHILD, KEEP], &[CHILD]];
         let (host, data, ops) = empty_trash_of(links, signed_trash, None);
         assert_eq!(ops, Vec::<String>::new());
         assert_eq!(data["purgedDocumentCount"], 0);
-        assert_eq!(data["keptDocumentCount"], 1);
-        assert_eq!(data["unlinkedDocumentCount"], 1);
+        assert_eq!(data["keptDocumentCount"], kept);
+        assert_eq!(data["unlinkedDocumentCount"], unlinked);
         assert_eq!(data["keptContainerIds"], json!([CHILD, PARENT]));
         assert_eq!(local_folders(&host, ONLY), [CHILD]);
     }

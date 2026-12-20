@@ -208,12 +208,21 @@ fn an_unsent_edit_goes_to_the_true_organization_only() {
     );
 }
 
+/// A second factor is for the user to add, and the check goes on by itself then.
 #[test]
 fn an_answer_that_does_not_come_is_asked_for_again() {
+    let two_factors = "organization_two_factor_required";
+    let two_factors = json!({ "code": two_factors, "error": "Two factors, please" });
+    for refusal in [(503, json!({ "error": "busy" })), (403, two_factors)] {
+        check_again_after(refusal);
+    }
+}
+
+fn check_again_after(refusal: (u16, Value)) {
     let mut device = Device::with_synced_note();
     device.edit_offline();
     device.record_deletion(FOREIGN_ORG, true);
-    let policy = std::mem::replace(&mut device.policy, (503, json!({ "error": "busy" })));
+    let policy = std::mem::replace(&mut device.policy, refusal);
     device.start_and_serve();
     assert_eq!(device.checks(), 1, "{:?}", device.paths());
     assert_eq!((device.deleted_in(), device.queued()), (Some(foreign()), 1));
