@@ -14,8 +14,7 @@ use tearleads_client::repos::containers::{
     upsert_container,
 };
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, replace_document_container_links, upsert_document,
-    upsert_document_projection,
+    replace_document_container_links, upsert_document, upsert_document_projection,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
@@ -26,7 +25,7 @@ use super::served_organization::{
     FALSE_ORGANIZATION_ACCEPTED, ORGANIZATION_UNDECIDED, hold_to_known_organization,
     settle_false_records,
 };
-use super::served_organization_tests::document_record;
+use super::served_organization_tests::fixtures::{document_record, note_row};
 use super::step_projection::ProjectionTarget;
 use super::step_projection_checkpoints::{
     enforce_and_advance_projection_checkpoints, record_keying_security_incident,
@@ -259,16 +258,8 @@ fn a_document_stays_where_it_is_when_the_server_removes_its_folder() {
 }
 
 fn note_of(db: &mut NativeSqliteConnection, organization_id: &str) {
-    let note = DocumentProjectionRecord {
-        local_id: "note-1".to_owned(),
-        document_id: Some(DOCUMENT.to_owned()),
-        container_id: Some(FOLDER.to_owned()),
-        organization_id: Some(organization_id.to_owned()),
-        document_kind: "note".to_owned(),
-        icon: None,
-        title: "Note".to_owned(),
-        updated_at: AFTER.to_owned(),
-    };
+    let mut note = note_row("note-1", Some(DOCUMENT), (organization_id, FOLDER));
+    note.updated_at = AFTER.to_owned();
     upsert_document_projection(db, &note, "", None).unwrap();
 }
 
@@ -285,12 +276,12 @@ fn a_document_linked_to_a_folder_served_in_another_organization_is_refused() {
     assert!(refused(&mut db, &linked(FOREIGN)));
     assert!(!refused(&mut db, &linked(HOME)));
 
-    // The link does not tell how old its folder is, so it sets nothing right.
+    // It is recorded as well, so it sets right what it shows to be false.
     let (mut db, _dir) = device_with_a_false_listing();
     assert!(refused(&mut db, &linked(FOREIGN)));
-    assert_eq!(accept(&mut db, &linked(HOME)), Vec::new());
+    assert_eq!(accept(&mut db, &linked(HOME)), [(FOREIGN.to_owned(), 1)]);
     let row = get_container(&mut db, FOLDER).unwrap().unwrap();
-    assert_eq!(row.organization_id, FOREIGN);
+    assert_eq!(row.organization_id, HOME);
 }
 
 fn folder_row(db: &mut NativeSqliteConnection) -> ContainerRecord {
@@ -475,7 +466,7 @@ fn an_answer_that_is_refused_sets_nothing_right() {
             let target = ProjectionTarget::Container(FOLDER.to_owned());
             (target, json!({ "path": [bundle] }))
         };
-        enforce_and_advance_projection_checkpoints(db, &target, &projection, AFTER)
+        enforce_and_advance_projection_checkpoints(db, &target, &projection, None, AFTER)
     };
     for document in [false, true] {
         let before = (

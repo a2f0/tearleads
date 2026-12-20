@@ -18,7 +18,7 @@ use super::document_link_set_helpers::persist_link_set_local_ack;
 use super::executor_doc_adopt_tests::{NOW, seed_projection};
 use super::executor_doc_purge::sync_document_access_metadata;
 use super::manifest_epoch::ManifestEpoch;
-use crate::test_support::{seed_container, seed_document_stub};
+use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
 fn head(key_epoch: u32, manifest_epoch: i64, links: &[&str]) -> Value {
     json!({
@@ -80,6 +80,7 @@ fn list_note(
     assert!(
         apply_document_lane_page(
             db,
+            &mut TestRng(7),
             folder,
             &lane,
             "documents",

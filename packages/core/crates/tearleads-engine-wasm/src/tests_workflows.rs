@@ -6,6 +6,7 @@ use tearleads_client::repos::checkpoints::{
     DocumentPurgeCheckpoint, record_document_purge_checkpoint,
 };
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
+use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
@@ -18,7 +19,7 @@ use tearleads_engine::sync::hex_lower;
 use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::{NativeCallbackHost, save_test_device_enrollment};
+use crate::test_host::{NativeCallbackHost, explorer_folder_hits, save_test_device_enrollment};
 
 fn call_state(
     host: &NativeCallbackHost,
@@ -50,7 +51,7 @@ fn setup_host_with_blob_key() -> (NativeCallbackHost, WasmEngineState) {
 }
 
 #[test]
-fn container_crud_search_tombstone_and_cascade_delete_round_trip() {
+fn container_crud_search_and_tree_purge_round_trip() {
     let (host, mut state) = setup_host_with_blob_key();
     assert_eq!(
         call_state(
@@ -82,55 +83,36 @@ fn container_crud_search_tombstone_and_cascade_delete_round_trip() {
         &json!({ "id": "child-1" }),
     );
     assert_eq!(got["result"]["container"]["parentId"], "root-1");
-    let children = call_state(
-        &host,
-        &mut state,
-        "listChildContainers",
-        &json!({ "parentId": "root-1" }),
-    );
+    let input = json!({
+        "id": "grand-1", "organizationId": "org-1", "parentId": "child-1",
+        "displayName": "Paid Invoices"
+    });
     assert_eq!(
-        children["result"]["containers"].as_array().unwrap().len(),
-        1
+        call_state(&host, &mut state, "upsertContainer", &input)["ok"],
+        true
     );
-    let hits = call_state(
-        &host,
-        &mut state,
-        "searchContainers",
-        &json!({ "query": "Invoices" }),
-    );
-    assert_eq!(hits["result"]["containerIds"], json!(["child-1"]));
-    let tomb = call_state(
-        &host,
-        &mut state,
-        "recordContainerTombstone",
-        &json!({ "containerId": "child-1", "reason": "deleted" }),
-    );
-    assert_eq!(tomb["result"]["generation"], 1);
-    assert_eq!(tomb["result"]["reason"], "deleted");
+    let mut hits = explorer_folder_hits(&host, &mut state, "Invoices");
+    hits.as_array_mut()
+        .unwrap()
+        .sort_by_key(|id| id.as_str().unwrap().to_owned());
+    assert_eq!(hits, json!(["child-1", "grand-1"]));
 
-    let del = call_state(
+    let purged = call_state(
         &host,
         &mut state,
-        "deleteContainers",
-        &json!({ "ids": ["root-1", "missing-id"] }),
-    );
-    assert_eq!(del["result"]["deletedCount"], 2);
-    assert!(
-        call_state(
-            &host,
-            &mut state,
-            "getContainer",
-            &json!({ "id": "child-1" })
-        )["result"]["container"]
-            .is_null()
+        "purgeContainer",
+        &json!({ "containerId": "child-1" }),
     );
     assert_eq!(
-        call_state(
-            &host,
-            &mut state,
-            "searchContainers",
-            &json!({ "query": "Invoices" })
-        )["result"]["containerIds"],
+        purged["result"]["deletedContainerIds"],
+        json!(["grand-1", "child-1"])
+    );
+    let left = call_state(&host, &mut state, "listContainers", &json!({}));
+    let left = left["result"]["containers"].as_array().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["id"], "root-1");
+    assert_eq!(
+        explorer_folder_hits(&host, &mut state, "Invoices"),
         json!([])
     );
 }
@@ -196,15 +178,10 @@ fn document_lifecycle_links_history_contacts_and_shared_blob_purge_guard() {
     assert_eq!(contacts["result"]["contacts"].as_array().unwrap().len(), 1);
     assert_eq!(contacts["result"]["contacts"][0]["firstName"], "Ada");
 
-    assert_eq!(
-        call_state(
-            &host,
-            &mut state,
-            "setDocumentContainerLinks",
-            &json!({ "localId": "contact-1", "containerIds": ["ctr-b", "ctr-c"] }),
-        )["ok"],
-        true
-    );
+    let mut storage = HostStoragePort::new(&host);
+    let linked = ["ctr-b", "ctr-c"];
+    replace_document_container_links(&mut storage, "contact-1", &linked, "2026-04-02T00:00:00Z")
+        .unwrap();
     let links = call_state(
         &host,
         &mut state,

@@ -41,6 +41,21 @@ test("a Stop that surfaces as an AbortError rejection settles as cancelled", asy
   expect(params.logError).not.toHaveBeenCalled();
 });
 
+test("a Stop that comes too late leaves a finished purge done", async () => {
+  let finish: () => void = () => {};
+  const purgeContainer = () =>
+    new Promise<boolean>((resolve) => {
+      finish = () => resolve(true);
+    });
+  const { result } = renderPurgeRun({ purgeContainer });
+
+  act(() => result.current.startContainerPurge("c1", "Folder"));
+  act(() => result.current.cancel());
+  act(() => finish());
+
+  await waitFor(() => expect(result.current.run?.status).toBe("done"));
+});
+
 test("a non-abort rejection settles as failed and is logged", async () => {
   const purgeContainer = async () => {
     throw new Error("boom");
@@ -52,6 +67,35 @@ test("a non-abort rejection settles as failed and is logged", async () => {
   await waitFor(() => expect(result.current.run?.status).toBe("failed"));
   expect(params.logError).toHaveBeenCalledTimes(1);
 });
+
+// The SDK's purge turns the error into `false`.
+for (const [name, isStopped, isRejected] of [
+  ["that resolves", false, false],
+  ["that rejects", false, true],
+  ["that was stopped and resolves", true, false],
+  ["that was stopped and rejects", true, true],
+] as const) {
+  test(`a purge ${name} after nobody waited for it any longer stays unanswered`, async () => {
+    let giveUp: () => void = () => {};
+    const purgeContainer = (_id: string, options?: PurgeOptions) =>
+      new Promise<boolean>((resolve, reject) => {
+        giveUp = () => {
+          options?.onUnanswered?.();
+          if (isRejected) reject(new Error("timed out"));
+          else resolve(false);
+        };
+      });
+    const onSettled = mock(() => {});
+    const { result } = renderPurgeRun({ onSettled, purgeContainer });
+
+    act(() => result.current.startContainerPurge("c1", "Folder"));
+    if (isStopped) act(() => result.current.cancel());
+    act(() => giveUp());
+
+    await waitFor(() => expect(onSettled).toHaveBeenCalledTimes(1));
+    expect(result.current.run?.status).toBe("unanswered");
+  });
+}
 
 test("unmounting mid-run aborts the in-flight purge", () => {
   let capturedSignal: AbortSignal | undefined;

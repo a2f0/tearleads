@@ -18,7 +18,9 @@ use tearleads_engine::sync::containers::{
 };
 use tearleads_engine::sync::coordinator::{AdmittedLane, SyncLaneKind};
 
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, format_epoch_ms_iso};
+use crate::host_bridge::{
+    EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
+};
 use crate::slice_dirty::DOCUMENT_ACCESS_SLICES;
 use crate::sync_effects::{
     DocumentLaneAdmittedEntry, DocumentLanePageState, PendingHttpOp, StepHttpPort,
@@ -146,6 +148,7 @@ impl WasmSyncRuntime {
         let now_iso = format_epoch_ms_iso(now_ms);
         let _ = step_container_document_lanes_batch(
             &mut storage,
+            &mut HostRng::new(host),
             &mut client,
             &self.engine.config().app_kind,
             &now_iso,
@@ -184,6 +187,7 @@ impl WasmSyncRuntime {
             page.lanes.iter().map(|l| l.entry.clone()).collect();
         let batch_res = step_container_document_lanes_batch(
             &mut storage,
+            &mut HostRng::new(host),
             &mut client,
             &app_kind,
             &now_iso,
@@ -201,6 +205,7 @@ impl WasmSyncRuntime {
 
         let mut next_lanes = Vec::new();
         let mut any_succeeded = false;
+        let mut any_full_rescan = false;
         for (mut lane, (entry, step_res)) in
             page.lanes.drain(..).zip(entries.into_iter().zip(steps))
         {
@@ -223,8 +228,10 @@ impl WasmSyncRuntime {
                     ));
                     self.fail_single_document_lane(&lane, now_ms, &err);
                 }
-                Ok(_) => {
+                Ok(step) => {
                     any_succeeded = true;
+                    any_full_rescan |= step.applied
+                        && is_full_rescan_revalidation(lane.entry.revalidation_revision.as_deref());
                     self.enqueue_discovered_document_followups(
                         &mut storage,
                         &app_kind,
@@ -237,35 +244,50 @@ impl WasmSyncRuntime {
             }
         }
 
+        if any_full_rescan {
+            let mut rng = HostRng::new(host);
+            self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, false);
+        }
+
         if any_succeeded {
             let mut slice_keys = vec!["explorer".to_owned()];
             slice_keys.extend(DOCUMENT_ACCESS_SLICES.map(str::to_owned));
             effects.push(HostEffect::InvalidateSlices { slice_keys });
         }
         if !next_lanes.is_empty() {
-            let request = match self.capture_document_lanes_request(host, now_ms, &next_lanes) {
-                Ok(req) => req,
-                Err((code, msg)) => {
-                    let err = SyncError::Protocol(format!("{code}: {msg}"));
-                    self.fail_document_lanes(&next_lanes, now_ms, &err);
-                    return;
-                }
-            };
-            let request_id = self.driver.alloc_request_id();
-            self.driver.transition(
-                DriverEvent::StartHttp(PendingHttpOp::DocumentLanePage(Box::new(
-                    DocumentLanePageState {
-                        request_id,
-                        lanes: next_lanes,
-                    },
-                ))),
-                effects,
-            );
-            effects.push(HostEffect::SendHttp {
-                request_id,
-                request,
-            });
+            self.dispatch_next_document_lanes(host, now_ms, next_lanes, effects);
         }
+    }
+
+    fn dispatch_next_document_lanes<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        next_lanes: Vec<DocumentLaneAdmittedEntry>,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let request = match self.capture_document_lanes_request(host, now_ms, &next_lanes) {
+            Ok(req) => req,
+            Err((code, msg)) => {
+                let err = SyncError::Protocol(format!("{code}: {msg}"));
+                self.fail_document_lanes(&next_lanes, now_ms, &err);
+                return;
+            }
+        };
+        let request_id = self.driver.alloc_request_id();
+        self.driver.transition(
+            DriverEvent::StartHttp(PendingHttpOp::DocumentLanePage(Box::new(
+                DocumentLanePageState {
+                    request_id,
+                    lanes: next_lanes,
+                },
+            ))),
+            effects,
+        );
+        effects.push(HostEffect::SendHttp {
+            request_id,
+            request,
+        });
     }
 
     fn enqueue_discovered_document_followups<S: StoragePort + ?Sized>(

@@ -1,6 +1,10 @@
-import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
+import type {
+  EngineDocumentSessionSnapshot,
+  EngineWasmSyncStatus,
+} from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../../engine";
 import { subscribeEngineSliceUpdates } from "../engineSliceUpdates";
+import { isEngineSyncReady } from "../engineSyncStatus";
 import { buildOpenSessionParams } from "./engineDocumentOpen";
 import type { EngineDocumentStoreState } from "./engineDocumentStoreState";
 
@@ -8,12 +12,21 @@ export function attachEngineDocumentSubscriptions(
   client: EngineClient,
   localId: string,
   state: EngineDocumentStoreState,
-  emit: () => void,
-  applySessionSnapshot: (session: EngineDocumentSessionSnapshot) => void,
+  on: {
+    readonly applySessionSnapshot: (
+      session: EngineDocumentSessionSnapshot,
+    ) => void;
+    readonly emit: () => void;
+    readonly onSynced: () => void;
+    readonly onSyncReady: () => void;
+  },
 ): void {
+  const { applySessionSnapshot, emit, onSynced, onSyncReady } = on;
   if (!state.unsubscribeSyncStatus) {
     let active = true;
     const applySyncStatus = (status: {
+      readonly authenticated: boolean;
+      readonly lifecycle: EngineWasmSyncStatus["lifecycle"];
       readonly pendingAttachmentSyncs: ReadonlyArray<{
         readonly documentId: string;
         readonly localId: string;
@@ -36,17 +49,22 @@ export function attachEngineDocumentSubscriptions(
         state.syncing = nextSyncing;
         state.snapshot = { ...state.snapshot, syncing: nextSyncing };
         emit();
+        if (!nextSyncing) onSynced();
       }
+      if (isEngineSyncReady(status)) onSyncReady();
     };
     const unsubscribe = client.onSyncStatus(applySyncStatus);
     state.unsubscribeSyncStatus = () => {
       active = false;
       unsubscribe();
     };
+    const scope = state.runtime.state.domainScope;
     void client
       .dispatch({ method: "syncStatus" })
       .then((res) => {
-        if (res.kind === "syncStatus") {
+        // An answer from before another sign-in says nothing about its sync.
+        const isCurrent = state.runtime.state.domainScope === scope;
+        if (res.kind === "syncStatus" && isCurrent) {
           applySyncStatus(res.status);
         }
       })

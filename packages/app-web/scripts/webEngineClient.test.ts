@@ -38,6 +38,13 @@ describe("createWebEngineClient", () => {
       private readonly listeners = new Set<(event: MessageEvent) => void>();
       constructor(url: string | URL) {
         workerUrls.push(url);
+        // A worker reports by itself once its script runs.
+        queueMicrotask(() => this.emit({ event: "workerStarted" }));
+      }
+      private emit(data: unknown) {
+        for (const listener of this.listeners) {
+          listener(new MessageEvent("message", { data }));
+        }
       }
       addEventListener(type: string, listener: (event: MessageEvent) => void) {
         if (type === "message") this.listeners.add(listener);
@@ -63,13 +70,7 @@ describe("createWebEngineClient", () => {
                 : // Every engine call arrives as an encoded frame; an empty
                   // response message decodes for each of them.
                   { bytes: new Uint8Array([0x0a, 0x00]), kind: "rawProto" };
-        queueMicrotask(() => {
-          for (const listener of this.listeners) {
-            listener(
-              new MessageEvent("message", { data: { id, ok: true, payload } }),
-            );
-          }
-        });
+        queueMicrotask(() => this.emit({ id, ok: true, payload }));
       }
       terminate() {
         terminatedCount += 1;

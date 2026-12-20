@@ -11,7 +11,6 @@ import {
   createEngineStripeCheckout,
   createEngineStripeCheckoutSession,
   ensureAuthenticatedEngineSyncSession,
-  flushEnginePersonalOrgRotation,
   listEngineLocalOrganizations,
   listEngineOrgSyncPauses,
   listEnginePendingBlobDeletions,
@@ -27,7 +26,6 @@ import {
   subscribeEngineOrgSyncPauses,
   subscribeEngineUserOrganizations,
 } from "@tearleads/client-sdk/engine-workflows";
-import { waitForEngineIdle } from "./engineDeviceSyncControl";
 import type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
 
 function createEngineMembershipsFacade(
@@ -45,29 +43,7 @@ function createEngineMembershipsFacade(
     async refresh() {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       const list = await refreshEngineUserOrganizations(engine, sessionCtx);
-      const resolved =
-        list ?? (await listEngineUserOrganizations(engine, sessionCtx));
-      if (resolved && shell.network.online && shell.session.syncEnabled) {
-        const sharedOrgIds = resolved
-          .filter(
-            (membership) =>
-              !membership.isPersonalOrganizationOwner && !membership.syncPaused,
-          )
-          .map((membership) => membership.organizationId);
-        if (sharedOrgIds.length > 0) {
-          void (async () => {
-            await waitForEngineIdle(engine, 10_000).catch(() => undefined);
-            for (const organizationId of sharedOrgIds) {
-              await flushEnginePersonalOrgRotation(engine, shell, {
-                apiBaseUrl: origin,
-                includeAllMembers: true,
-                organizationId,
-              }).catch(() => undefined);
-            }
-          })();
-        }
-      }
-      return resolved;
+      return list ?? (await listEngineUserOrganizations(engine, sessionCtx));
     },
     async setLeaveRequested(organizationId, leaveRequested) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);

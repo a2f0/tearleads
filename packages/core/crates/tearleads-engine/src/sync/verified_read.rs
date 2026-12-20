@@ -8,7 +8,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::SyncError;
 use super::http::SyncHttpClient;
@@ -100,6 +100,37 @@ pub const fn is_rollback_refusal(err: &SyncError) -> bool {
     }
 }
 
+/// Runs `read`, and once more if its answer is older than a local checkpoint,
+/// which another operation may have moved meanwhile. What still contradicts the
+/// checkpoint is a refusal and not a storage error.
+pub(crate) fn ask_again_if_older<T>(
+    mut read: impl FnMut() -> Result<T, SyncError>,
+) -> Result<T, SyncError> {
+    let mut may_ask_again = true;
+    loop {
+        match read() {
+            Err(err) if may_ask_again && is_rollback_refusal(&err) => may_ask_again = false,
+            answer => return answer.map_err(as_contradiction),
+        }
+    }
+}
+
+fn as_contradiction(err: SyncError) -> SyncError {
+    let code = match &err {
+        SyncError::Repo(RepoError::RollbackDetected { .. }) => KeyingVerificationCode::Rollback,
+        // Two lists that differ at one version cannot both be true.
+        SyncError::Repo(RepoError::EquivocationDetected { .. }) => {
+            KeyingVerificationCode::Equivocation
+        }
+        // It was verified for another organization before, which never changes.
+        SyncError::Repo(RepoError::OwnershipMismatch { .. }) => {
+            KeyingVerificationCode::Unauthorized
+        }
+        _ => return err,
+    };
+    SyncError::Keying(KeyingRefusal::verification(code, err.to_string()))
+}
+
 /// Why an answer may be older than a checkpoint without the server being at fault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RollbackExcuse {
@@ -137,6 +168,22 @@ impl RollbackCheck {
 
     pub(super) const fn pause(&mut self, epoch: u64) {
         self.seen_epoch = epoch;
+    }
+
+    /// Starts to judge an answer that came for a step with others, whose own
+    /// commits do not count. `is_overtaken` is for those of other operations.
+    pub(super) const fn judge_from(&mut self, epoch: u64, is_overtaken: bool) {
+        self.seen_epoch = epoch;
+        self.excuse = if is_overtaken {
+            RollbackExcuse::Overtaken
+        } else {
+            RollbackExcuse::None
+        };
+    }
+
+    /// Whether the query is sent again because another operation overtook it.
+    pub(super) const fn was_overtaken(&self) -> bool {
+        matches!(self.excuse, RollbackExcuse::Spent)
     }
 
     /// What was read is in use or given up, so a later query repeats none of it.

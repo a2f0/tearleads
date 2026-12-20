@@ -11,13 +11,13 @@ use zeroize::Zeroizing;
 
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use super::super::executor_trust::cache_verified_container_projection;
-use super::super::group_owners::check_stored_group_owners;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
+use super::super::root_founders::Founders;
 use super::super::step_projection_checkpoints::{
-    accept_container_projection, advance_document_manifest_checkpoint,
-    container_projection_is_current,
+    accept_container_projection, container_projection_is_current,
 };
+use super::super::vouched_users::accept_signed_document;
 use super::super::ws_codec::percent_encode_query_value;
 use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::{
@@ -35,7 +35,6 @@ use super::plan_rekey::{
 };
 use super::plan_revoke::build_container_revoke_plan;
 use super::plan_share::{ContainerShareRecipient, build_container_share_plan};
-use super::projection_verify::verify_document_writer_projection;
 use super::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, ContainerMutationAck, ContainerMutationPlanHead,
     ContainerRotationAck, classify_container_mutation_http_error,
@@ -53,6 +52,9 @@ pub struct ContainerMutationContext<'a> {
     pub caller_keys: &'a CallerUnwrapKeys,
     /// Verified current user encryption targets indexed by `userId`.
     pub user_targets: &'a tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    /// Verified user device-chain histories indexed by `userId`, when backed by a live executor.
+    pub user_chain_histories:
+        Option<&'a tearleads_core::canonical::StringMap<super::super::TrustedUserChainHistory>>,
     /// Verified current group principal policies indexed by `principalId`.
     pub group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     /// Trusted ML-DSA-87 public keys indexed by `(userId, deviceId, fingerprint)`
@@ -83,6 +85,21 @@ impl ContainerMutationContext<'_> {
         }
     }
 
+    /// Loads [`RecipientCheckpoints`] and attaches `user_chain_histories` when available.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Repo`] if the database cannot be read.
+    pub fn load_checkpoints<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+    ) -> Result<RecipientCheckpoints, SyncError> {
+        let checkpoints = RecipientCheckpoints::load(storage)?;
+        Ok(match self.user_chain_histories {
+            Some(histories) => checkpoints.with_user_histories(histories),
+            None => checkpoints,
+        })
+    }
+
     /// See [`accept_container_projection`].
     pub(crate) fn accept<S: StoragePort + ?Sized>(
         &self,
@@ -92,6 +109,7 @@ impl ContainerMutationContext<'_> {
         accept_container_projection(
             storage,
             projection,
+            self.author,
             self.signer_public_keys,
             self.group_policies,
             self.now_iso,
@@ -105,13 +123,14 @@ impl ContainerMutationContext<'_> {
         storage: &mut S,
         projection: &Value,
     ) -> Result<(), SyncError> {
-        verify_document_writer_projection(
+        accept_signed_document(
+            storage,
+            &Founders::known_to(self.author, false),
             projection,
             self.signer_public_keys,
             self.group_policies,
-        )?;
-        check_stored_group_owners(storage, projection, self.group_policies)?;
-        advance_document_manifest_checkpoint(storage, projection, self.now_iso)
+            self.now_iso,
+        )
     }
 
     /// Accepts a projection the caller already held. If this device has moved
@@ -326,7 +345,7 @@ where
     let projection = &*projection_for_rekey(
         storage, client, crypto, rng, held, accepted, ctx, known_keks,
     )?;
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = ctx.load_checkpoints(storage)?;
     let input = ctx.rotation_input(
         projection,
         keyring_entries_override,
@@ -394,7 +413,7 @@ where
     if direct_grants(projection) != direct_grants(chosen_for) {
         return Err(outdated());
     }
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = ctx.load_checkpoints(storage)?;
     let input = ctx.rotation_input(projection, None, &checkpoints, known_keks);
     let plan = build_container_revoke_plan(crypto, rng, &input, subject_type, subject_id)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;

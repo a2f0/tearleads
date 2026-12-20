@@ -11,8 +11,10 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
 use super::document_stale_heal_support::req_field;
+use super::mutations::projection_verify::MAX_HISTORY_CHAIN_STEPS;
 
-const MAX_LINEAGE_STEPS: usize = 1024;
+/// No history that could be verified is too long to be followed here.
+const MAX_LINEAGE_STEPS: usize = MAX_HISTORY_CHAIN_STEPS;
 
 /// Lineage floors enforced when reconstructing cited container paths.
 #[derive(Debug, Default, Clone, Copy)]

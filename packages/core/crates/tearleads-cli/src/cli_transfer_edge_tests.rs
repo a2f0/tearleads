@@ -118,3 +118,63 @@ fn online_ls_verifies_recovery_key_authored_folders_and_export_refuses_unsynced_
     assert!(!dest_kdbx.exists());
     Ok(())
 }
+
+/// The listing is unsigned. An export must not leave out a folder's name because
+/// the listing named another document than the folder's signed head does.
+#[test]
+fn an_export_reads_the_name_document_that_the_signed_head_names() -> Result<(), CliError> {
+    let fill = 0x68;
+    let server = TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
+    let tmp = TempDirGuard::new("transfer-misnamed")?;
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(&data_dir)?;
+    let mut env = make_transfer_env(Some(data_dir), &server, fill)?;
+    let src = tmp.path().join("src");
+    fs::create_dir_all(src.join("nested"))?;
+    fs::write(src.join("app.env"), "FOO=bar\n")?;
+    fs::write(src.join("nested/note.txt"), "hello")?;
+    let src_s = src.to_string_lossy().into_owned();
+    let mut run = |args: &[&str]| run_cli(&argv(args), &mut env, &mut MockIo::new());
+    run(&[
+        "restore-matrix-secrets",
+        &src_s,
+        "--name",
+        "Restored",
+        "--ephemeral",
+        "--env",
+        "development",
+    ])?;
+    {
+        let mut st = server
+            .state
+            .lock()
+            .map_err(|_| CliError::Runtime("mock server lock poisoned".to_owned()))?;
+        let top = st
+            .containers
+            .values()
+            .find(|c| c.parent_id.as_deref() == Some("ctr-root"))
+            .map(|c| (c.id.clone(), c.meta_doc_id.clone()))
+            .ok_or_else(|| CliError::Runtime("missing top folder".to_owned()))?;
+        let nested = st
+            .containers
+            .values()
+            .find(|c| c.parent_id.as_deref() == Some(top.0.as_str()))
+            .map(|c| (c.id.clone(), c.meta_doc_id.clone()))
+            .ok_or_else(|| CliError::Runtime("missing nested folder".to_owned()))?;
+        st.misnamed = [(top.0, nested.1), (nested.0, top.1)].into();
+    }
+
+    let dest = tmp.path().join("out");
+    let dest_s = dest.to_string_lossy().into_owned();
+    run(&[
+        "export-matrix-secrets",
+        &dest_s,
+        "--name",
+        "Restored",
+        "--env",
+        "development",
+    ])?;
+    assert_eq!(fs::read_to_string(dest.join("app.env"))?, "FOO=bar\n");
+    assert_eq!(fs::read_to_string(dest.join("nested/note.txt"))?, "hello");
+    Ok(())
+}

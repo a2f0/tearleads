@@ -1,7 +1,7 @@
 //! Protobuf credential decoders for `EngineSyncService` (`SyncInstallCredentials`,
 //! `OpenGroupName`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::sync::WriterKeyMap;
@@ -142,6 +142,7 @@ pub(crate) fn decode_group_policy_ref_proto(
             state_hash: require_non_empty(&h.state_hash, "stateHash")?.to_owned(),
             key_fingerprint: require_non_empty(&h.key_fingerprint, "keyFingerprint")?.to_owned(),
             member_user_ids: validate_member_user_ids(&h.member_user_ids)?,
+            member_identities: BTreeMap::new(),
         });
     }
     let member_user_ids = validate_member_user_ids(&item.member_user_ids)?;
@@ -155,6 +156,8 @@ pub(crate) fn decode_group_policy_ref_proto(
             &item.encapsulation_public_key,
         ),
         member_user_ids,
+        // The page does not know them.
+        member_identities: BTreeMap::new(),
         historical_heads,
     })
 }

@@ -80,9 +80,50 @@ export type CoLocatedRustWorkerResponse =
       readonly error: string;
     };
 
+/**
+ * The worker's first message: its script runs and it listens. It comes before
+ * anything of the engine is loaded, and nothing is sent to a worker before it.
+ */
+export interface CoLocatedRustWorkerStarted {
+  readonly event: "workerStarted";
+}
+
 export type CoLocatedRustWorkerMessage =
   | CoLocatedRustWorkerResponse
+  | CoLocatedRustWorkerStarted
   | CoLocatedRustEnginePushEvent;
+
+/** Minimal Dedicated Worker surface for the co-located Rust engine worker. */
+export interface CoLocatedRustDedicatedWorker {
+  postMessage(
+    message: CoLocatedRustWorkerRequest,
+    transfer?: Transferable[],
+  ): void;
+  addEventListener(
+    type: "message",
+    listener: (event: MessageEvent<unknown>) => void,
+  ): void;
+  addEventListener(type: "error", listener: (event: Event) => void): void;
+  removeEventListener(
+    type: "message",
+    listener: (event: MessageEvent<unknown>) => void,
+  ): void;
+  removeEventListener(type: "error", listener: (event: Event) => void): void;
+  terminate(): void;
+}
+
+/** What to report of an error that was thrown, or that a worker reported. */
+export function describeBrokenWorker(error: unknown): string {
+  if (error instanceof Event) {
+    const message: unknown = Reflect.get(error, "message");
+    return typeof message === "string" && message.length > 0
+      ? message
+      : "Co-located Rust engine worker crashed.";
+  }
+  return error instanceof Error && error.message.length > 0
+    ? error.message
+    : String(error);
+}
 
 /**
  * Zeroes a frame this thread still holds. A frame that was transferred to the
@@ -149,6 +190,12 @@ export function isCoLocatedRustWorkerRequest(
  */
 export function extractMalformedWorkerRequestId(data: unknown): number | null {
   return readRequestIdAndMethod(data)?.id ?? null;
+}
+
+export function isCoLocatedRustWorkerStarted(
+  data: unknown,
+): data is CoLocatedRustWorkerStarted {
+  return isPlainRecord(data) && prop(data, "event") === "workerStarted";
 }
 
 export function isCoLocatedRustWorkerResponse(

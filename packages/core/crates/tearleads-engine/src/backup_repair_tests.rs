@@ -41,7 +41,8 @@ fn a_restored_backup_is_repaired_whatever_was_repaired_before() {
         ),
         r#"INSERT INTO "document_container_projection" (document_id, container_id, updated_at)
            VALUES ('d-note', 'folder', '2026-06-01T00:00:00.000Z')"#,
-        // That build was also older than two tables which the repair uses.
+        // That build was also older than three tables which this one uses.
+        r#"DROP TABLE "container_restorations""#,
         r#"DROP TABLE "document_lane_revalidations""#,
         r#"DROP TABLE "container_hydration_tombstones""#,
     ] {
@@ -81,6 +82,7 @@ fn a_restored_backup_is_repaired_whatever_was_repaired_before() {
         &mut dst,
         &mut blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &exported.bytes,
         &RestoreLocalBackupOptions {

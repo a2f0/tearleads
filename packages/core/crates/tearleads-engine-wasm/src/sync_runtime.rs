@@ -23,13 +23,14 @@ use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
 use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
 use crate::sync_memberships::OrganizationMembershipsState;
+use crate::sync_requeue::HeldWrites;
 use crate::sync_state::{
     DriverEvent, IntentReplayWaitState, RootListingRefreshEvent, RootListingRefreshState,
     WasmSyncDriverState, transition_root_listing_refresh,
 };
 
 /// Explicit per-intent completion-time backoff state for recoverable
-/// `container.create` adoption read refusals.
+/// `container.create` adoption read refusals and for refused moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AdoptionRetry {
     pub(crate) attempts: u8,
@@ -45,6 +46,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_document_syncs: StringMap<(String, String)>,
     pub(crate) pending_metadata_syncs: StringMap<(String, String)>,
     pub(crate) pending_attachment_syncs: StringMap<(String, String)>,
+    /// Passes that left writes unsent because of a waiting move.
+    pub(crate) held_by_moves: Vec<HeldWrites>,
     pub(crate) intent_replay_wait: IntentReplayWaitState,
     pub(crate) root_refresh_epoch: u64,
     pub(crate) root_listing_refresh: RootListingRefreshState,
@@ -58,11 +61,18 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) session_root_binding: Option<(String, String, String)>,
     /// Container IDs rejected by cryptographic creator verification in this session.
     pub(crate) rejected_reconcile_targets: BTreeSet<String>,
+    /// Organizations whose contradicted deletion check ended unsettled in this session.
+    pub(crate) unsettled_deletion_orgs: BTreeSet<String>,
     /// Subject IDs of `409 -> 404` parked creates awaiting one-time org-wide
     /// parent widening; removed once widened.
     pub(crate) pending_deleted_create_widening: BTreeSet<String>,
+    /// Folders whose listed role waits for their signed head. A create of the
+    /// same system folder is held back until then.
+    pub(crate) claimed_role_ids: BTreeSet<String>,
     /// Explicit per-intent completion-time backoff for recoverable adoption read refusals.
     pub(crate) adoption_retry_state: StringMap<AdoptionRetry>,
+    /// Per-(lane, subject) backoff for refused moves, tagged with active intent id.
+    pub(crate) refused_move_retry_state: StringMap<(String, AdoptionRetry)>,
     /// Unused login WebSocket ticket carried across pre-auth -> authenticated `syncInit`.
     pub(crate) pending_login_ws_ticket: Option<(String, String, LoginWsTicket)>,
     /// Locally authored writer projections & KEKs from `register_user` awaiting `syncInstallCredentials`.
@@ -97,6 +107,7 @@ impl WasmSyncRuntime {
             pending_document_syncs: StringMap::new(),
             pending_metadata_syncs: StringMap::new(),
             pending_attachment_syncs: StringMap::new(),
+            held_by_moves: Vec::new(),
             intent_replay_wait: IntentReplayWaitState::Idle,
             root_refresh_epoch: 0,
             root_listing_refresh: RootListingRefreshState::Idle,
@@ -106,8 +117,11 @@ impl WasmSyncRuntime {
             inspected_pairings: StringMap::new(),
             session_root_binding: None,
             rejected_reconcile_targets: BTreeSet::new(),
+            unsettled_deletion_orgs: BTreeSet::new(),
             pending_deleted_create_widening: BTreeSet::new(),
+            claimed_role_ids: BTreeSet::new(),
             adoption_retry_state: StringMap::new(),
+            refused_move_retry_state: StringMap::new(),
             pending_login_ws_ticket: None,
             primed_bootstrap: None,
             pending_org_read_model_syncs: StringMap::new(),
@@ -161,7 +175,10 @@ impl WasmSyncRuntime {
         if switched_authenticated_user {
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
+            self.unsettled_deletion_orgs.clear();
             self.pending_deleted_create_widening.clear();
+            self.held_by_moves.clear();
+            self.claimed_role_ids.clear();
             self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
             self.memberships.clear();
@@ -190,34 +207,6 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
-    pub(crate) fn request_container_crawl(&mut self, parent_id: Option<String>) {
-        self.engine.request_container_crawl(parent_id);
-    }
-
-    pub(crate) fn request_document_lane_crawl(&mut self, container_id: String) {
-        self.engine.request_document_lane_crawl(container_id);
-    }
-
-    pub(crate) fn request_document_sync(&mut self, local_id: String, document_id: String) {
-        self.engine
-            .scheduler_mut()
-            .clear_backoff(&format!("doc:{document_id}"));
-        self.engine.request_document_sync(local_id, document_id);
-    }
-
-    pub(crate) fn request_metadata_document_sync(
-        &mut self,
-        container_id: String,
-        document_id: String,
-    ) {
-        self.engine
-            .request_metadata_document_sync(container_id, document_id);
-    }
-
-    pub(crate) fn request_local_intents_replay(&mut self) {
-        self.engine.request_local_intents_replay();
-    }
-
     pub(crate) fn sync_declared_organization(
         &mut self,
         organization_id: Option<&str>,
@@ -232,10 +221,6 @@ impl WasmSyncRuntime {
         self.driver
             .transition(DriverEvent::WsStateChanged(ws_state), effects);
         effects.extend(ws_effects);
-    }
-
-    pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
-        self.engine.request_attachment_sync(local_id, document_id);
     }
 
     pub(crate) fn step<H: EngineHostCallbacks>(
@@ -335,7 +320,7 @@ impl WasmSyncRuntime {
             effects,
         )?;
         self.requeue_interrupted_op(host, op, effects)
-            .and_then(|op| encode_cancelled_workflow(op, CancelReason::SessionRefused))
+            .and_then(|op| encode_cancelled_workflow(host, op, CancelReason::SessionRefused))
     }
 
     fn finish_http_op<H: EngineHostCallbacks>(
@@ -355,12 +340,12 @@ impl WasmSyncRuntime {
             op
         };
         if op.reads_for_another_user(self.engine.session().map(|s| s.user_id.as_str())) {
-            return encode_cancelled_workflow(op, CancelReason::UserChanged);
+            return encode_cancelled_workflow(host, op, CancelReason::UserChanged);
         }
         // Its result has no error code, so it ends the way a read cut short for
         // the renewal does, which its caller can tell from any other failure.
         if session_refused && op.reports_refused_session_by_message() {
-            return encode_cancelled_workflow(op, CancelReason::SessionRefused);
+            return encode_cancelled_workflow(host, op, CancelReason::SessionRefused);
         }
         match op {
             PendingHttpOp::MintWsTicket { .. } => {
@@ -385,6 +370,10 @@ impl WasmSyncRuntime {
             }
             PendingHttpOp::AttachmentSync(att_op) => {
                 self.finish_live_attachment_sync(host, blob_encryption, *att_op, response, effects);
+                None
+            }
+            PendingHttpOp::ContainerRestorations(op) => {
+                self.finish_container_restorations(host, *op, response, effects);
                 None
             }
             PendingHttpOp::DocumentPullPage(op) => {

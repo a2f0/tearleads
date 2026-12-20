@@ -57,7 +57,7 @@ export interface LostCreate {
 }
 
 /**
- * `actor`'s first device creates a document in `folder`. The API commits the
+ * `device` of `actor` creates a document in `folder`. The API commits the
  * create and the device never sees the response: its connection is down from
  * then on, so it holds a create it still believes is unsent, and it queues
  * an edit behind it. With `seedOnly` the document is born with its text, so
@@ -69,8 +69,8 @@ export async function loseCommittedCreate(
   actor: User,
   folder: Folder,
   seedOnly = false,
+  device = actor.devices[0],
 ): Promise<LostCreate> {
-  const [device] = actor.devices;
   if (!device) throw new Error(`${actor.name} has no device`);
   const lost = device.transport.hold("after-response", isDocumentCreate);
   // The connection that drops the response stays down, so no retry reaches
@@ -182,6 +182,32 @@ async function requireNothingPending(
   ).toEqual([]);
 }
 
+/** Queues a local move of `document` out of `sourceContainerId` into `targetContainerId`. */
+export async function queueDocumentMove(
+  device: Device,
+  document: SharedDocument,
+  sourceContainerId: string,
+  targetContainerId: string,
+  options?: { readonly replaceLinkedContainers?: boolean },
+): Promise<void> {
+  const moved = await device.sdk.containerContents
+    .documentLinks()
+    .moveDocumentToContainer({
+      expandNode: () => undefined,
+      mergeDocumentSummary: () => undefined,
+      note: await heldSummary(device, document),
+      ...(options?.replaceLinkedContainers
+        ? { replaceLinkedContainers: true }
+        : {}),
+      setLinkedContainerIdsForDocument: () => undefined,
+      sourceContainerId,
+      targetContainerId,
+    });
+  if (!moved.note) {
+    throw device.failure(`could not move into ${targetContainerId}`);
+  }
+}
+
 /** `device` moves `document` out of `from` and into `to`. */
 export async function moveDocument(
   world: World,
@@ -191,18 +217,9 @@ export async function moveDocument(
   to: Folder,
 ): Promise<void> {
   await holdDocument(world, device, document, [to]);
-  const moved = await device.sdk.containerContents
-    .documentLinks()
-    .moveDocumentToContainer({
-      expandNode: () => undefined,
-      mergeDocumentSummary: () => undefined,
-      note: await heldSummary(device, document),
-      replaceLinkedContainers: true,
-      setLinkedContainerIdsForDocument: () => undefined,
-      sourceContainerId: from.id,
-      targetContainerId: to.id,
-    });
-  if (!moved.note) throw device.failure(`could not move into ${to.name}`);
+  await queueDocumentMove(device, document, from.id, to.id, {
+    replaceLinkedContainers: true,
+  });
   await requireNothingPending(device, document);
   world.model.linkDocument(document.documentId, to.id);
   world.model.unlinkDocument(document.documentId, from.id);

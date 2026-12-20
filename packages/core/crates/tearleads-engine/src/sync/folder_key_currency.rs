@@ -20,6 +20,12 @@ mod deep_tests;
 #[path = "folder_key_currency_fixture.rs"]
 mod fixture;
 #[cfg(test)]
+#[path = "folder_key_foreign_document_tests.rs"]
+mod foreign_document_tests;
+#[cfg(test)]
+#[path = "folder_key_identity_tests.rs"]
+mod identity_tests;
+#[cfg(test)]
 #[path = "folder_key_link_access_tests.rs"]
 mod link_access_tests;
 #[cfg(test)]
@@ -33,6 +39,9 @@ pub(super) mod new_document;
 #[cfg(test)]
 #[path = "folder_key_public_path_tests.rs"]
 mod public_path_tests;
+#[cfg(test)]
+#[path = "folder_key_purge_tests.rs"]
+mod purge_tests;
 #[path = "folder_key_repair.rs"]
 mod repair;
 #[cfg(test)]

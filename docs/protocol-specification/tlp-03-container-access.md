@@ -27,6 +27,20 @@ Part of the [protocol specification](../protocol-specification.md)
   Projection `GET`s require read access while signed mutations enforce their
   own write/admin authority; destination classification verifies signed history
   without advancing write checkpoints.
+
+  The same holds for every folder a listing names. A listing is unsigned, so a
+  client **MUST** keep the `systemSlot` and metadata document id it lists as a
+  claim, and store them as the folder's own only from a manifest that passed
+  verification and is not older than the folder's checkpoint. Until then the
+  folder is an ordinary one. A listing **MUST NOT** take away a role or a system
+  folder's parent that was verified before, or a name document that was verified
+  and read. Until it was read, the next signed manifest corrects a listed
+  replacement. While a listed system folder under the session root is unproven,
+  a client **MUST NOT** create or upload a second folder for that role. If the
+  signed manifest names another metadata document than the listing did, the
+  client **MUST** read the signed one and **MUST NOT** show the other's text as
+  the folder's name. Only the binding of folder and document is signed: a rename
+  is an update inside that document and needs no new manifest.
 - **`TLP-03-R14` (One folder per system role):** A system folder's slot is a
   keyed derivation, and an account's installs do not all hold the same key: a
   first launch keys the Contacts slot with the root signing key, and every
@@ -306,8 +320,9 @@ rule:
      `container.move` or `document.placement` intent is unsynced, derivation
      **MUST** anchor to the server-accepted `source_container_id` (updated
      atomically if remote discovery observes a server-side reparent) and
-     server-accepted link baseline (`document_intent_link_targets` `link` /
-     `unlink` / `keep`), never to optimistic targets; settling a placement
+     server-accepted link baseline (`document_intent_link_targets` `unlink` /
+     `keep`), never to optimistic targets (`link`) or to ones taken back
+     (`undo`); settling a placement
      intent atomically clears the intent and recomputes document access.
   5. Paused organizations **MUST** defer access updates until organization sync
      resumes, at which point the client **MUST** request a fresh root crawl.

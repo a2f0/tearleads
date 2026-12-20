@@ -67,7 +67,9 @@ export function createWasmPersistedPaneStorage() {
   const open = async (
     openOptions: CreateEngineClientOptions,
   ): Promise<EngineClient> => {
-    const wasmModule = await loadEngineWasmModule();
+    const wasmModule = await loadEngineWasmModule({
+      devServices: openOptions.allowLocalSeeding === true,
+    });
     let vault = engineVaults.get(openOptions.dbName);
     if (!vault) {
       vault = { blobs: new Map(), db: null, serializedBytes: null };

@@ -15,7 +15,8 @@ records a self-reported commit timestamp inside the encrypted log
 
 Each writer derives a separate 64-bit numeric `peerId` per user and document
 from a device-local runtime seed that never leaves the device, the signed-in
-user ID, and the record ID
+user ID, the record ID, and the record's
+[random salt](sync/peer-ownership.md), if it has one
 ([peer seed derivation](../packages/client-sdk/src/data/sync/crdtPeerSeed.ts),
 [peer ID hashing](../packages/loro/src/document.ts)). An exclusive Web Lock
 prevents two browser tabs from sharing a device seed; a second tab uses a

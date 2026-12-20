@@ -4,13 +4,12 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest, HttpResponse};
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
-use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 
 use super::attachments::{
     BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, BlobDownloadSourceWire,
-    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, decrypt_verified_binding_bytes,
-    rejected_binding_key, store_downloaded_file,
+    DocumentAttachmentSlotIntent, HeldSlots, HydrateAttachmentsInput,
+    decrypt_verified_binding_bytes, rejected_binding_key, store_downloaded_file,
 };
 use super::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use super::error::find_header;
@@ -298,7 +297,7 @@ pub(super) struct HydrateSlotTarget<'a> {
     pub(super) document_id: &'a str,
     pub(super) organization_id: &'a str,
     pub(super) slots: &'a [DocumentAttachmentSlotIntent],
-    pub(super) held_slots: &'a StringMap<(String, Option<String>)>,
+    pub(super) held: &'a HeldSlots,
     pub(super) doc_auth: &'a DocumentWriteAuthorizationEvidence,
 }
 
@@ -316,7 +315,7 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
         document_id: target.document_id,
         organization_id: target.organization_id,
         slots: target.slots,
-        held_slots: target.held_slots,
+        held_slots: &target.held.by_slot_id,
         document_authorization: target.doc_auth,
         signer_public_keys: &signers,
         container_keks_by_epoch_id: &keks,
@@ -325,7 +324,7 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
     };
     let plaintext = decrypt_verified_binding_bytes(deps.crypto, binding, &input, ciphertext)?;
     let content_sha256 = hex_lower(&sha256_bytes(&plaintext));
-    if content_sha256 != slot.content_sha256 && target.held_slots.contains_key(&slot.slot_id) {
+    if content_sha256 != slot.content_sha256 && target.held.has_row(&slot.slot_id) {
         deps.exec
             .rejected_served_bindings_mut()
             .insert(rejected_binding_key(
@@ -336,10 +335,7 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
         return Ok(None);
     }
     let storage_key = format!("blob-{}", binding.blob_id);
-    let held_key = target
-        .held_slots
-        .get(&slot.slot_id)
-        .map(|(k, _)| k.as_str());
+    let held_key = target.held.file_key(&slot.slot_id);
     let blob_store = deps
         .blob_store
         .as_deref_mut()

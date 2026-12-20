@@ -38,10 +38,7 @@ import type { MiniAppWindowPosition } from "../types";
 import type { ExplorerAttributionUserLabelResolver } from "./attributionDisplay";
 import { ExplorerContainerDetail } from "./container/ExplorerContainerDetail";
 import { ExplorerContainerInfoPanel } from "./container/ExplorerContainerInfoPanel";
-import {
-  type ExplorerDocumentBannerControls,
-  ExplorerDocumentDetail,
-} from "./document/ExplorerDocumentDetail";
+import { ExplorerDocumentDetail } from "./document/ExplorerDocumentDetail";
 import type { ExplorerDocumentMenuOpener } from "./document/ExplorerDocumentHeader";
 import { ExplorerNewStructuredDocumentRoutePanel } from "./document/ExplorerNewStructuredDocumentPanel";
 import {
@@ -50,6 +47,7 @@ import {
 } from "./ExplorerDocumentRouteDetail";
 import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
 import type { ExplorerDocumentVersionCopy } from "./history/useExplorerDocumentVersionCopy";
+import type { ExplorerDocumentBannerControls } from "./recovery/ExplorerDocumentAttentionBanner";
 import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
 import type { ExplorerRefreshRunStatus } from "./sync/ExplorerSyncRefreshStatus";
 import { useExplorerDetailAutoFocus } from "./useExplorerDetailAutoFocus";

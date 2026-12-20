@@ -109,12 +109,17 @@ restate the table locally with `unsafe_code = "deny"`:
     (default `2408000` bytes, covering Loro CRDT, 26 projectors, `.tbu` v19
     streaming backups, PQC `fips203`/`fips204` + `tearleads-core::keying`,
     live step-driven `DocumentSync` & `AttachmentSync` verification, and
-    container/auth/org/root remote workflows) after `wasm-opt -Oz --converge`.
+    container/auth/org/root remote workflows) on `pkg/engine/` and
+    `TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES` (default `2475000` bytes, adding
+    `dev-services`) on `pkg/engine-dev/` after `wasm-opt -Oz --converge`.
     [wasmFunctionOrder.ts](../../packages/core/scripts/wasmFunctionOrder.ts)
     then names each function by the position it should have, so that `wasm-opt`
     lays functions with similar bodies out together and gzip finds their shared
     bytes inside its 32 KiB window. Duplicate code therefore costs less than its
-    raw size suggests: judge a size change by the gate's number.
+    raw size suggests: judge a size change by the gate's number. Lookup tables
+    cost their full size, so build them in memory, and keep `flate2`'s gzip
+    types out of the engine: they bring in the 16 KB of tables of `crc32fast`
+    (see [gzip.rs](../../packages/core/crates/tearleads-engine/src/backup/gzip.rs)).
 - **Narrow WASM ABIs**:
   - `crates/tearleads-wasm` exposes a minimal 6-symbol `extern "C"` bytes-in /
     bytes-out Protobuf ABI (`tearleads_wasm_alloc`, `tearleads_wasm_free`,

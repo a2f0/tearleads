@@ -359,11 +359,11 @@ pub fn mutate_document_link_set<'w, S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     document_id: &str,
     target_container_id: &str,
-    change: impl Into<DocumentLinkSetChange<'w>>,
+    change: impl Into<DocumentLinkSetChange<'w, S>>,
     now_iso: &str,
 ) -> Result<DocumentLinkSetOutcome, SyncError>
 where
-    S: StoragePort + ?Sized,
+    S: StoragePort + ?Sized + 'w,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -392,7 +392,7 @@ where
             now_iso,
         )?;
         let parsed = parse_doc_link_state(&doc_proj)?;
-        if !change.is_wanted_for(&doc_proj)? {
+        if !change.is_wanted_for(storage, client.requests_sent(), &doc_proj)? {
             return Ok(unchanged_link_set(document_id, &parsed));
         }
         if let Some(idempotent) = check_idempotent_link_set(
@@ -425,10 +425,8 @@ where
         match assert_link_set_author_access(ports.exec, op, &doc_proj, &target_proj, &parsed) {
             Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
                 let folders = [&doc_proj, &target_proj];
-                match checked.next(&mut ports, folders, &parsed.org_id, now_iso)? {
-                    Some(next) => evidence = next,
-                    None => return Err(denied),
-                }
+                let next = checked.next(&mut ports, folders, &parsed.org_id, now_iso)?;
+                evidence = next.ok_or(denied)?;
                 exec.remove_verified_doc_projection(document_id);
                 exec.remove_verified_container_projection(target_container_id);
                 continue;
@@ -462,6 +460,10 @@ where
             &mut attachments,
             now_iso,
         )?;
+        // Signing took reads, and the user goes on working meanwhile.
+        if !change.is_wanted_for(storage, client.requests_sent(), &doc_proj)? {
+            return Ok(unchanged_link_set(document_id, &parsed));
+        }
         match client.post_json(&path, Some(&sub.req_body), true) {
             Ok(_) => {
                 return commit_link_set_success(exec, storage, document_id, sub, now_iso);

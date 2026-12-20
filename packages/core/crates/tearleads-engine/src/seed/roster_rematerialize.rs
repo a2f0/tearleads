@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
+use tearleads_core::canonical::collect_btree_map;
 use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
@@ -22,7 +23,6 @@ use crate::sync::mutations::{
     rebase_on_deepest_ancestor, speculative_projection_from_rotation_plan,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 use super::SeedError;
 use super::held_containers::current_container_projection;
@@ -67,6 +67,10 @@ pub(super) fn snapshot_to_policy_ref(
             .iter()
             .map(|p| p.user_id.clone())
             .collect(),
+        member_identities: collect_btree_map(snapshot.projection.iter().map(|member| {
+            let identity = member.identity_bundle_fingerprint.clone();
+            (member.user_id.clone(), identity)
+        })),
         historical_heads: Vec::new(),
     }
 }
@@ -188,6 +192,7 @@ where
         author: remat.mutation_ctx.author,
         caller_keys: remat.mutation_ctx.caller_keys,
         user_targets: remat.mutation_ctx.user_targets,
+        user_chain_histories: remat.mutation_ctx.user_chain_histories,
         group_policies: merged_policies,
         signer_public_keys: remat.mutation_ctx.signer_public_keys,
         now_iso: remat.mutation_ctx.now_iso,
@@ -217,7 +222,7 @@ where
         a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
     });
 
-    let checkpoints = RecipientCheckpoints::load(remat.storage)?;
+    let checkpoints = verify_ctx.load_checkpoints(remat.storage)?;
     let mut temp_keks = remat.known_keks.clone();
     let mut authored_paths: Vec<Value> = Vec::with_capacity(targets.len());
     let mut planned: Vec<PlannedRematMutation> = Vec::with_capacity(targets.len());
@@ -334,6 +339,7 @@ where
         author: remat.mutation_ctx.author,
         caller_keys: remat.mutation_ctx.caller_keys,
         user_targets: remat.mutation_ctx.user_targets,
+        user_chain_histories: remat.mutation_ctx.user_chain_histories,
         group_policies: merged_policies,
         signer_public_keys: remat.mutation_ctx.signer_public_keys,
         now_iso: remat.mutation_ctx.now_iso,

@@ -9,6 +9,7 @@ mod backfill_queries;
 /// Structured field-level, row-level, and text-span writer attribution/blame.
 pub mod blame;
 mod blame_types;
+pub(crate) mod cancelled_moves;
 mod container_metadata_ops;
 /// Container move, cancel-move, and blocked-create discard mutations.
 pub mod container_move;
@@ -22,6 +23,8 @@ pub(crate) mod document_relink_intent;
 pub mod document_restore;
 /// Unified typed error model for interactive editing, history, backfill, and projections.
 pub mod error;
+/// Release of documents whose first edits an import held back.
+pub mod held_births;
 /// Document history timeline replay (`DocumentHistoryViewer`).
 pub mod history;
 mod history_canonical;
@@ -52,6 +55,7 @@ mod session_refresh;
 pub mod session_state;
 /// Session options, edit operations, snapshot shapes, and icon/access helpers.
 pub mod session_types;
+mod system_container_lookup;
 
 pub use backfill::{
     CALENDAR_INDEXABLE_DOCUMENT_KINDS, DEFAULT_BACKFILL_BATCH_LIMIT, IndexBackfillBatchResult,
@@ -67,6 +71,7 @@ pub use blame::{
     summarize_document_blame, summarize_document_contributors, summarize_field_blame,
     writer_by_peer_id,
 };
+pub use cancelled_moves::is_cancelled;
 pub use container_metadata_ops::{
     refresh_container_projection_from_metadata, rename_container, set_container_icon,
 };
@@ -86,6 +91,7 @@ pub use document_restore::{
     RestoreDocumentSource, restore_document_content,
 };
 pub use error::EditingError;
+pub use held_births::{MAX_BIRTH_HOLD_MS, release_held_birth};
 pub use history::{
     DocumentHistoryStop, DocumentHistoryViewer, HistoryVersionEntry, order_history_stops,
     order_history_stops_by_lamport, read_document_history_view,

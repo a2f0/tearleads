@@ -1,19 +1,22 @@
 //! The newest state this device has verified of each user, group and
 //! organization, compared right before a key is wrapped for one.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, list_principal_policy_checkpoints};
 use tearleads_client::repos::identity_pins::{
     VerifiedUserIdentity, list_user_device_chain_heads, list_verified_user_identities,
 };
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, collect_btree_map};
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
+use super::executor_chains::TrustedUserChainHistory;
 use super::mutations::{GroupPrincipalPolicyRef, UserEncryptionTarget};
 use crate::admin::policy_types::PrincipalProjectionEntry;
 
@@ -26,6 +29,8 @@ pub enum Recipient {
     Group(String),
     /// An organization, by `principalId`.
     Organization(String),
+    /// A folder, by `containerId`, that this device has not verified yet.
+    Folder(String),
 }
 
 impl fmt::Display for Recipient {
@@ -34,6 +39,7 @@ impl fmt::Display for Recipient {
             Self::User(id) => ("user", id),
             Self::Group(id) => ("group", id),
             Self::Organization(id) => ("organization", id),
+            Self::Folder(id) => ("folder", id),
         };
         write!(f, "{kind} {id}")
     }
@@ -53,6 +59,7 @@ pub struct RecipientCheckpoints {
     users: StringMap<Vec<String>>,
     principals: StringMap<(u64, String)>,
     identities: Identities,
+    user_histories: Option<StringMap<Vec<(u64, String)>>>,
 }
 
 /// What is known of the identities behind the users' devices.
@@ -113,6 +120,58 @@ impl RecipientCheckpoints {
             users: StringMap::new(),
             principals: StringMap::new(),
             identities,
+            user_histories: None,
+        }
+    }
+
+    /// Attaches the executor's verified device-chain histories so rotation planners can
+    /// check that a folder's cited `userDeviceStateHash` lies on the held target's chain
+    /// at or before the target's verified version.
+    #[must_use]
+    pub fn with_user_histories(mut self, histories: &StringMap<TrustedUserChainHistory>) -> Self {
+        let mut map = StringMap::new();
+        for (uid, history) in histories {
+            let _ = map.insert(uid.clone(), history.versioned_state_hashes().to_vec());
+        }
+        self.user_histories = Some(map);
+        self
+    }
+
+    /// Whether `target` for `user_id` is at or past the folder's cited `named_epoch` and
+    /// proven to include `named_hash` at or before `target`'s own verified chain version.
+    #[must_use]
+    pub(crate) fn target_has_named_state(
+        &self,
+        user_id: &str,
+        author_user_id: &str,
+        target: &UserEncryptionTarget,
+        named_epoch: Option<u64>,
+        named_hash: Option<&str>,
+    ) -> bool {
+        if named_epoch > Some(target.user_key_epoch.into()) {
+            return false;
+        }
+        let Some(hash) = named_hash else {
+            return true;
+        };
+        if user_id == author_user_id || target.user_device_state_hash == hash {
+            return true;
+        }
+        match &self.user_histories {
+            Some(histories) => histories.get(user_id).is_some_and(|states| {
+                let version_of = |wanted: &str| {
+                    states
+                        .iter()
+                        .find(|(_, state)| state == wanted)
+                        .map(|(ver, _)| *ver)
+                };
+                let Some(named_ver) = version_of(hash) else {
+                    return false;
+                };
+                version_of(&target.user_device_state_hash)
+                    .is_some_and(|target_ver| target_ver >= named_ver)
+            }),
+            None => named_epoch.is_some_and(|ep| ep < u64::from(target.user_key_epoch)),
         }
     }
 
@@ -253,6 +312,16 @@ impl RecipientCheckpoints {
     }
 }
 
+/// What a policy's signed `projection` names as each member's identity, by user ID.
+pub(crate) fn extract_member_identities(projection: Option<&Value>) -> BTreeMap<String, String> {
+    let members = projection.and_then(Value::as_array).into_iter().flatten();
+    let named = members.filter_map(|member| {
+        let text = |field: &str| member.get(field)?.as_str().map(str::to_owned);
+        Some((text("userId")?, text("identityBundleFingerprint")?))
+    });
+    collect_btree_map(named)
+}
+
 /// The refusal of a user whose keys differ from the ones their signed entry names.
 pub(crate) fn another_identity(user_id: &str) -> SyncError {
     SyncError::Keying(KeyingRefusal::verification(
@@ -276,3 +345,7 @@ fn bundle_fingerprint(identity: &VerifiedUserIdentity) -> Option<String> {
 fn principal_key(principal_type: &str, principal_id: &str) -> String {
     format!("{principal_type}:{principal_id}")
 }
+
+#[cfg(test)]
+#[path = "recipient_checkpoints_tests.rs"]
+mod recipient_checkpoints_tests;

@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_client::repos::containers::TombstoneReason;
 
+use super::SyncError;
 pub use super::containers_types::{
     ContainerDocumentHeadWire, ContainerDocumentLaneRequest, ContainerDocumentLaneResult,
     ContainerDocumentSummaryWire, ContainerDocumentTombstoneWire, ContainerLaneFailure,
@@ -15,7 +16,6 @@ pub use super::containers_types::{
     MAX_CONTAINER_READ_BATCH_LIMIT, MAX_CONTAINER_READ_LANES, SyncWatermarkWire,
 };
 use super::http::SyncHttpClient;
-use super::{SyncError, is_sha256_hex};
 
 /// Queries `POST /containers/parent-lanes/query`, enforcing lane count, batch
 /// limit sum, unique lane IDs, and `idsOnly` response shape invariants.
@@ -299,6 +299,30 @@ fn parse_parent_ids_page(
     })
 }
 
+pub(super) fn parse_container_summary(item: &Value) -> Result<ContainerSummaryWire, SyncError> {
+    Ok(ContainerSummaryWire {
+        id: req_str(item, "id", "container summary")?.to_owned(),
+        organization_id: req_str(item, "organizationId", "container summary")?.to_owned(),
+        parent_id: opt_str(item, "parentId")?,
+        effective_access_level: req_str(item, "effectiveAccessLevel", "container summary")?
+            .to_owned(),
+        metadata_document_id: req_str(item, "metadataDocumentId", "container summary")?.to_owned(),
+        system_slot: opt_str(item, "systemSlot")?,
+        // Conservative default so older servers without this flag still crawl children.
+        has_child_containers: item
+            .get("hasChildContainers")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        metadata_update_count: item
+            .get("metadataUpdateCount")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0),
+        created_at: req_str(item, "createdAt", "container summary")?.to_owned(),
+        updated_at: req_str(item, "updatedAt", "container summary")?.to_owned(),
+    })
+}
+
 fn parse_parent_full_page(
     lane_id: String,
     page: &Value,
@@ -307,40 +331,10 @@ fn parse_parent_full_page(
         .get("items")
         .and_then(Value::as_array)
         .ok_or_else(|| SyncError::protocol("parent page missing items"))?;
-    let mut items = Vec::with_capacity(raw_items.len());
-    for item in raw_items {
-        let restoration_id = opt_str(item, "restorationId")?;
-        if let Some(ref rid) = restoration_id
-            && !is_sha256_hex(rid)
-        {
-            return Err(SyncError::protocol(
-                "container summary restorationId is not valid sha256 hex",
-            ));
-        }
-        items.push(ContainerSummaryWire {
-            id: req_str(item, "id", "container summary")?.to_owned(),
-            organization_id: req_str(item, "organizationId", "container summary")?.to_owned(),
-            parent_id: opt_str(item, "parentId")?,
-            effective_access_level: req_str(item, "effectiveAccessLevel", "container summary")?
-                .to_owned(),
-            metadata_document_id: req_str(item, "metadataDocumentId", "container summary")?
-                .to_owned(),
-            system_slot: opt_str(item, "systemSlot")?,
-            restoration_id,
-            // Conservative default so older servers without this flag still crawl children.
-            has_child_containers: item
-                .get("hasChildContainers")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-            metadata_update_count: item
-                .get("metadataUpdateCount")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            created_at: req_str(item, "createdAt", "container summary")?.to_owned(),
-            updated_at: req_str(item, "updatedAt", "container summary")?.to_owned(),
-        });
-    }
+    let items = raw_items
+        .iter()
+        .map(parse_container_summary)
+        .collect::<Result<Vec<_>, _>>()?;
     let raw_tombs = page
         .get("tombstones")
         .and_then(Value::as_array)

@@ -225,7 +225,13 @@ impl WasmSyncRuntime {
             now_iso: &run.now_iso,
             initial_held: run.initial_held_citations.as_deref(),
         };
-        self.run_tape_step(host, &input, &mut run.completed, &mut run.rng_tape)
+        self.run_tape_step(
+            host,
+            &input,
+            &mut run.completed,
+            &mut run.rng_tape,
+            &mut run.precommit_replay,
+        )
     }
 
     /// Loads the awaited signer, or reports why the workflow stops here.

@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
@@ -15,6 +16,7 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::DocumentSyncConflictKind;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
+use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use super::executor_doc_pull::apply_peer_refusal_recovery;
 use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
 use super::folder_key_currency::assert_linked_folder_keys_current;
@@ -24,6 +26,7 @@ use super::step_doc::{
     PullFinishAction,
 };
 use super::step_doc_pull::DrainPullPagesStep;
+use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use super::step_doc_push::{
     PendingPushMeta, build_current_dek_push_request, build_stale_heal_push_request,
     init_stale_heal_state, settle_push_http_response,
@@ -84,13 +87,36 @@ impl DocumentSyncStepMachine {
                 )));
             }
             self.pass_count = self.pass_count.saturating_add(1);
+            let proj = self
+                .doc_projection
+                .as_ref()
+                .ok_or_else(|| SyncError::protocol("missing verified doc projection"))?;
+            let held = HeldNote {
+                app_kind: &self.app_kind,
+                local_id: &self.local_id,
+                document_id: &self.document_id,
+            };
+            // First, so that a note shows nothing of a stranger's document.
+            if leave_foreign_document_in_pass(deps, held, proj)? {
+                return Ok(None);
+            }
+            if !ensure_verified_document_placeholder_projection(
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                proj,
+                deps.env.now_iso,
+            )? {
+                return Ok(None);
+            }
         }
-        if self.pull_only {
+        if self.outgoing == OutgoingWrites::ReadOnly {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }
         let queued = list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-        if queued.is_empty() {
+        if queued.is_empty() || self.waits_for_move(deps.storage)? {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }

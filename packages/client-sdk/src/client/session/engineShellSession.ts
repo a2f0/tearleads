@@ -133,12 +133,6 @@ export class EngineShellSession implements Session {
     return legacySessionMethodUnavailable("createOrganization");
   }
 
-  completeNativeSubscriptionRestoreOrganization(): never {
-    return legacySessionMethodUnavailable(
-      "completeNativeSubscriptionRestoreOrganization",
-    );
-  }
-
   async listSessions(): Promise<UserSession[]> {
     return userSessionsFromResponse(await this.dependencies.api.listSessions());
   }
@@ -205,12 +199,6 @@ export class EngineShellSession implements Session {
         await onLocalLogout(current);
       }
     }
-  }
-
-  prepareNativeSubscriptionRestoreOrganization(): never {
-    return legacySessionMethodUnavailable(
-      "prepareNativeSubscriptionRestoreOrganization",
-    );
   }
 
   registerIdentity(): never {

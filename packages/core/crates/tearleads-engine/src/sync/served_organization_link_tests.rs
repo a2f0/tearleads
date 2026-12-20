@@ -26,7 +26,8 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::hex_lower;
 use super::projections_wire::HeldProjectionCitations;
 use super::served_organization_rule_tests::forget_removed_folders;
-use super::served_organization_tests::{DOCUMENT, FOLDER, FOREIGN, HOME, NOW, World, document_in};
+use super::served_organization_tests::fixtures::NOW;
+use super::served_organization_tests::{DOCUMENT, FOLDER, FOREIGN, HOME, World, document_in};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::ContainerCreatePlan;
 use crate::sync_container_query_helpers::{
@@ -38,6 +39,9 @@ use crate::sync_container_test_helpers::{
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng, raw_resp, seed_container};
+
+#[path = "document_link_set_own_folder_tests.rs"]
+mod own_folder;
 
 const TARGET: &str = "ctr-target";
 
@@ -54,6 +58,8 @@ pub(super) struct Link {
     /// Whether the server refuses the first change it is sent.
     pub(super) refuses_first: bool,
     pub(super) sent: Vec<Value>,
+    /// How often it was told to take the document out of a folder.
+    unlinks: usize,
     /// How often it asked for the document or the folder.
     reads: usize,
     /// The folder that the document is in.
@@ -89,6 +95,7 @@ impl Link {
             served,
             refuses_first: false,
             sent: Vec::new(),
+            unlinks: 0,
             reads: 0,
         }
     }
@@ -152,6 +159,8 @@ impl Link {
         self.reads = http.requests.iter().filter(is_read).count();
         let is_download = |req: &&RecordedRequest| req.url.ends_with("/bytes");
         self.downloads = http.requests.iter().filter(is_download).count();
+        let is_unlink = |req: &&RecordedRequest| req.url.ends_with("/unlink");
+        self.unlinks = http.requests.iter().filter(is_unlink).count();
         let links = http
             .requests
             .iter()
@@ -252,6 +261,10 @@ fn a_document_is_not_linked_into_an_unknown_folder_of_another_organization() {
 }
 
 /// Bob made the folder and lets Alice do `access` there.
+///
+/// Not a real situation: Alice has a root folder in the same organization, and only
+/// its founder can have one. These tests are about access, so the two folders need
+/// no path between them.
 fn folder_of_bob(id: &str, access: &str) -> (UserActor, Value) {
     let alice = World::new().alice;
     let bob = UserActor::new(&mut TestRng(54), HOME, "bob", "dev-b");
@@ -260,7 +273,9 @@ fn folder_of_bob(id: &str, access: &str) -> (UserActor, Value) {
     (bob, shared)
 }
 
+/// The device knows Bob and that he founded the organization.
 fn trust(case: &mut Link, bob: &UserActor) {
+    crate::test_support::seed_founder(&mut case.world.db, HOME, "bob");
     for (identity, key) in signer_keys_for(&[bob]) {
         case.exec
             .register_trusted_signer_key(identity, key)

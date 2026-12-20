@@ -50,8 +50,6 @@ export const EXPLORER_LABELS = {
   newStructuredDocumentNoMatches: "No document types match your search.",
   newStructuredDocumentRouteLabel: "New document",
   newStructuredDocumentSearchLabel: "Search document types",
-  purgeProgressCancelledStatus: "Stopped. Some items were permanently deleted.",
-  purgeProgressCancelledUntouchedStatus: "Stopped. Nothing was deleted.",
   purgeProgressCloseAction: "Close",
   purgeProgressDoneStatus: "Done.",
   // Delete Forever soon after Move to Trash waits for the move to sync first.
@@ -62,6 +60,10 @@ export const EXPLORER_LABELS = {
   purgeProgressPartialFailure: "Some items could not be permanently deleted.",
   purgeProgressPreparingStatus: "Preparing…",
   purgeProgressStopAction: "Stop",
+  purgeProgressStoppedStatus: "Stopped. Some items may have been deleted.",
+  // The engine goes on with a run that the page has stopped waiting for.
+  purgeProgressUnansweredError:
+    "This is taking too long. Some items may still be deleted in the background. Look again in a minute.",
   recoveryDetachedOrganizationsDescription:
     "Items kept on this device from organizations you no longer have access to.",
   recoveryDetachedOrganizationsHeading: "Detached organizations",

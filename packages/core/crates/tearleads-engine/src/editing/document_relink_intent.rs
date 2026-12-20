@@ -5,9 +5,6 @@ use std::collections::BTreeSet;
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
-use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_runtime::{
     IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
 };
@@ -26,7 +23,6 @@ use tearleads_client::repos::watermarks::{
     delete_container_sync_watermark, request_document_lane_revalidations,
 };
 
-use super::document_relink::RelinkDocumentResult;
 use super::{DOCUMENTS_APP_KIND, EditingError};
 
 pub(crate) struct DocumentPlacementIntentWrite<'a> {
@@ -122,6 +118,7 @@ pub(crate) fn mark_parked_placement_reconciled_for_doc<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     if let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, server_doc_id)?
         && !is_replayable_placement_intent(&prev)
+        && !super::cancelled_moves::is_cancelled(&prev)
     {
         mark_parked_placement_reconciled(tx, &prev.id, now_iso)?;
     }
@@ -230,7 +227,7 @@ pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn fallback_primary_container(
+pub(crate) fn fallback_primary_container(
     preferred: Option<&str>,
     existing_primary: Option<&str>,
     links: &BTreeSet<String>,
@@ -241,38 +238,6 @@ fn fallback_primary_container(
         .or_else(|| links.iter().next().map(String::as_str))
         .unwrap_or_default()
         .to_owned()
-}
-
-fn invert_placement_intent_links<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    prev: &LocalIntentRecord,
-    current_links: &BTreeSet<String>,
-) -> Result<BTreeSet<String>, RepoError> {
-    let targets = list_intent_link_targets(tx, std::slice::from_ref(&prev.id))?
-        .remove(&prev.id)
-        .unwrap_or_default();
-    let mut restored = current_links.clone();
-    if targets.is_empty() {
-        if let Some(ref src) = prev.source_container_id
-            && src != &prev.target_container_id
-        {
-            let _ = restored.remove(&prev.target_container_id);
-            let _ = restored.insert(src.clone());
-        }
-        return Ok(restored);
-    }
-    for t in &targets {
-        match t.operation {
-            IntentLinkOperation::Link => {
-                let _ = restored.remove(&t.container_id);
-            }
-            IntentLinkOperation::Unlink => {
-                let _ = restored.insert(t.container_id.clone());
-            }
-            IntentLinkOperation::Keep => {}
-        }
-    }
-    Ok(restored)
 }
 
 fn reset_lanes_for_full_rescan<S: StoragePort + ?Sized>(
@@ -335,136 +300,6 @@ pub(crate) fn request_revalidation_for_unreconciled_parked_move<S: StoragePort +
     }
     let rev = format!("{FULL_RESCAN_REVALIDATION_PREFIX}{}:{now_iso}", intent.id);
     reset_lanes_for_full_rescan(tx, &lanes, &rev, now_iso)
-}
-
-fn validate_cancel_restored_state<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    server_doc_id: &str,
-    newly_restored: &BTreeSet<String>,
-    expected_org: Option<&str>,
-) -> Result<(), EditingError> {
-    if get_document_purge_checkpoint(tx, server_doc_id)?.is_some() {
-        return Err(EditingError::RemotelyPurged(server_doc_id.to_owned()));
-    }
-    for cid in newly_restored {
-        let ctr =
-            get_container(tx, cid)?.ok_or_else(|| EditingError::ContainerNotFound(cid.clone()))?;
-        if let Some(org) = expected_org
-            && ctr.organization_id != org
-        {
-            return Err(EditingError::InvalidInput(format!(
-                "cannot restore document across organizations ('{org}' vs '{}')",
-                ctr.organization_id
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// Pure cancel for `relink_document`: dismisses `Reconciled` parked intents
-/// directly, or validates purge/restored containers, inverts persisted
-/// `document_intent_link_targets`, deletes the intent, and recomputes access.
-pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    local_id: Option<&str>,
-    document_id: Option<&str>,
-    now_iso: &str,
-) -> Result<RelinkDocumentResult, EditingError> {
-    let (doc_row, proj, current_links) = load_relink_doc_and_links(storage, local_id, document_id)?;
-    let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
-    let fallback_primary = fallback_primary_container(None, existing_primary, &current_links);
-    let Some(server_doc_id) = doc_row.document_id.as_deref() else {
-        return Ok(RelinkDocumentResult {
-            local_id: doc_row.local_id,
-            document_id: None,
-            primary_container_id: fallback_primary,
-            linked_container_ids: current_links.into_iter().collect(),
-            changed: false,
-            intent_enqueued: false,
-        });
-    };
-
-    let expected_org = proj.as_ref().and_then(|p| p.organization_id.as_deref());
-    let unchanged = |changed: bool| {
-        (
-            changed,
-            fallback_primary.clone(),
-            current_links.iter().cloned().collect(),
-        )
-    };
-    let mut inner_err: Option<EditingError> = None;
-    let sp = run_in_savepoint(storage, "cancel_document_placement", |tx| {
-        let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, server_doc_id)?
-        else {
-            return Ok(unchanged(false));
-        };
-        if !is_replayable_placement_intent(&prev)
-            && classify_parked_placement_state(&prev) == ParkedPlacementState::Reconciled
-        {
-            let deleted = delete_local_intent_by_lane_subject(
-                tx,
-                LocalIntentLane::DocumentPlacement,
-                server_doc_id,
-            )?;
-            return Ok(unchanged(deleted));
-        }
-        let restored = invert_placement_intent_links(tx, &prev, &current_links)?;
-        if restored.is_empty() {
-            return Ok(unchanged(false));
-        }
-        let newly_restored: BTreeSet<String> =
-            restored.difference(&current_links).cloned().collect();
-        if let Err(err) =
-            validate_cancel_restored_state(tx, server_doc_id, &newly_restored, expected_org)
-        {
-            let msg = err.to_string();
-            inner_err = Some(err);
-            return Err(RepoError::InvalidInput(msg));
-        }
-        let next_primary = fallback_primary_container(
-            prev.source_container_id.as_deref(),
-            existing_primary,
-            &restored,
-        );
-        let next_links_vec: Vec<String> = restored.into_iter().collect();
-        let next_refs: Vec<&str> = next_links_vec.iter().map(String::as_str).collect();
-        write_relink_projections(
-            tx,
-            &doc_row.local_id,
-            Some(server_doc_id),
-            &next_primary,
-            expected_org,
-            &next_refs,
-            now_iso,
-        )?;
-        let _ = delete_local_intent_by_lane_subject(
-            tx,
-            LocalIntentLane::DocumentPlacement,
-            server_doc_id,
-        )?;
-        if !is_replayable_placement_intent(&prev) && !newly_restored.is_empty() {
-            let rev = format!(
-                "{FULL_RESCAN_REVALIDATION_PREFIX}cancel:{}:{now_iso}",
-                prev.id
-            );
-            reset_lanes_for_full_rescan(tx, &newly_restored, &rev, now_iso)?;
-        }
-        let _ = recompute_documents_effective_access_for_server_ids(tx, &[server_doc_id])?;
-        Ok((true, next_primary, next_links_vec))
-    });
-    let (changed, next_primary, next_links) = match sp {
-        Ok(res) => res,
-        Err(repo_err) => return Err(inner_err.unwrap_or_else(|| EditingError::from(repo_err))),
-    };
-
-    Ok(RelinkDocumentResult {
-        local_id: doc_row.local_id,
-        document_id: doc_row.document_id,
-        primary_container_id: next_primary,
-        linked_container_ids: next_links,
-        changed,
-        intent_enqueued: false,
-    })
 }
 
 pub(crate) fn write_document_placement_intent<S: StoragePort + ?Sized>(

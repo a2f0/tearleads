@@ -3,15 +3,16 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::{
     DocumentPurgeCheckpoint, record_document_purge_checkpoint,
 };
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
+use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, get_document, list_document_container_links, list_document_create_targets,
-    set_document_sync_failure,
+    DocumentSyncFailure, get_document, get_document_projection, list_document_container_links,
+    list_document_create_targets, set_document_sync_failure,
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
@@ -20,15 +21,20 @@ use tearleads_client::repos::intents::{
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::editing::cancelled_moves::is_cancelled;
 use crate::editing::{EditingError, RelinkDocumentInput, RelinkDocumentResult, relink_document};
 use crate::sync::containers_docs::apply_document_lane_page;
 use crate::sync::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::containers_wire::ContainerDocumentTombstoneWire;
+use crate::sync::executor_doc_adopt_cleanup::{
+    free_note_from_document, is_foreign_document_create_failure,
+};
 use crate::sync::executor_doc_adopt_tests::{
     NOW, apply_single_listed_doc, apply_single_listed_doc_with_wm, park_move_as_denied,
     setup_adopted_move, setup_adopted_move_with_links, setup_unsent_moved_doc,
     sorted_intent_targets,
 };
+use crate::sync::listing_reads::owe_first_document_read;
 use crate::test_support::TestRng;
 
 fn dismiss_parked_relink(
@@ -67,6 +73,7 @@ fn unreconciled_parked_move_keeps_targets_across_source_tombstone_and_cancels_cl
     assert!(
         apply_document_lane_page(
             &mut conn,
+            &mut TestRng(7),
             "drafts",
             &ContainerSyncLane::Documents("drafts".to_owned()),
             "documents",
@@ -117,21 +124,19 @@ fn unreconciled_parked_move_keeps_targets_across_source_tombstone_and_cancels_cl
     // Explicit pure cancel inverts the intent's targets cleanly, restoring ["drafts"].
     let reverted = dismiss_parked_relink(&mut conn, "local-tomb-park", "doc-tomb-park");
     assert!(reverted.changed);
-    assert!(!reverted.intent_enqueued);
+    assert!(reverted.intent_enqueued);
     assert_eq!(reverted.primary_container_id, "drafts");
     assert_eq!(
         list_document_container_links(&mut conn, "doc-tomb-park").unwrap(),
         vec!["drafts".to_owned()]
     );
-    assert_eq!(
-        get_local_intent(
-            &mut conn,
-            LocalIntentLane::DocumentPlacement,
-            "doc-tomb-park"
-        )
-        .unwrap(),
-        None
-    );
+    assert_waits_for_a_read(&mut conn, "doc-tomb-park");
+}
+
+/// The server may have made a cancelled move, so it stays until a read tells.
+fn assert_waits_for_a_read(conn: &mut impl StoragePort, document_id: &str) {
+    let intent = get_local_intent(conn, LocalIntentLane::DocumentPlacement, document_id).unwrap();
+    assert!(intent.is_some_and(|intent| is_cancelled(&intent)));
 }
 
 #[test]
@@ -228,16 +233,13 @@ fn pure_cancel_inverts_link_only_keep_unlink_and_post_reconciled_link_without_st
         setup_adopted_move_with_links("local-link", "doc-link", "intent-link", &["shared"]);
     let cancelled = dismiss_parked_relink(&mut conn, "local-link", "doc-link");
     assert!(cancelled.changed);
-    assert!(!cancelled.intent_enqueued);
+    assert!(cancelled.intent_enqueued);
     assert_eq!(cancelled.linked_container_ids, vec!["shared".to_owned()]);
-    assert_eq!(
-        get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-link").unwrap(),
-        None
-    );
+    assert_waits_for_a_read(&mut conn, "doc-link");
 
     // 2. Peer already linked archive alongside drafts -> Keep(archive) + Unlink(drafts).
     //    Pure cancel preserves Keep(archive) and restores Unlink(drafts) -> [archive, drafts],
-    //    with zero intent queued (never unlinks peer's archive link).
+    //    with nothing to send (never unlinks peer's archive link).
     let mut conn2 = setup_adopted_move_with_links(
         "local-keep",
         "doc-keep",
@@ -246,16 +248,13 @@ fn pure_cancel_inverts_link_only_keep_unlink_and_post_reconciled_link_without_st
     );
     let restored = dismiss_parked_relink(&mut conn2, "local-keep", "doc-keep");
     assert!(restored.changed);
-    assert!(!restored.intent_enqueued);
+    assert!(restored.intent_enqueued);
     assert_eq!(restored.primary_container_id, "drafts");
     assert_eq!(
         restored.linked_container_ids,
         vec!["archive".to_owned(), "drafts".to_owned()]
     );
-    assert_eq!(
-        get_local_intent(&mut conn2, LocalIntentLane::DocumentPlacement, "doc-keep").unwrap(),
-        None
-    );
+    assert_waits_for_a_read(&mut conn2, "doc-keep");
 
     // 3. A new link created after a reconciled refusal must NOT inherit the old source_container_id.
     let mut conn3 = setup_adopted_move("local-new-link", "doc-new-link", "intent-old");
@@ -292,15 +291,7 @@ fn pure_cancel_inverts_link_only_keep_unlink_and_post_reconciled_link_without_st
         cancelled_link.linked_container_ids,
         vec!["other".to_owned()]
     );
-    assert_eq!(
-        get_local_intent(
-            &mut conn3,
-            LocalIntentLane::DocumentPlacement,
-            "doc-new-link"
-        )
-        .unwrap(),
-        None
-    );
+    assert_waits_for_a_read(&mut conn3, "doc-new-link");
 }
 
 fn pure_cancel_relink_result(
@@ -401,15 +392,7 @@ fn pure_cancel_validates_missing_container_and_purge_checkpoint_except_when_reco
         cancelled_pu.linked_container_ids,
         vec!["drafts".to_owned(), "peer-unheld".to_owned()]
     );
-    assert_eq!(
-        get_local_intent(
-            &mut conn4,
-            LocalIntentLane::DocumentPlacement,
-            "doc-peer-unheld"
-        )
-        .unwrap(),
-        None
-    );
+    assert_waits_for_a_read(&mut conn4, "doc-peer-unheld");
 }
 
 #[test]
@@ -458,4 +441,35 @@ fn discovery_does_not_adopt_local_doc_parked_as_foreign_document_create() {
         .unwrap()
         .unwrap();
     assert_eq!(discovered.document_id.as_deref(), Some(srv_id.as_str()));
+}
+
+#[test]
+fn a_freed_note_keeps_nothing_of_the_document_it_was_held_for() {
+    let mut conn = setup_adopted_move("local-freed", "doc-theirs", "intent-freed");
+    let sql = r#"UPDATE "documents" SET effective_access_level = 'read'"#.to_owned();
+    let bindings = vec![];
+    conn.exec(&SqlQuery { sql, bindings }).unwrap();
+    owe_first_document_read(&mut conn, "local-freed", "doc-theirs", 1, NOW).unwrap();
+    free_note_from_document(&mut conn, "documents", "local-freed", "doc-theirs", NOW).unwrap();
+    let move_left =
+        get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-theirs").unwrap();
+    assert_eq!(move_left, None, "no move of somebody else's document");
+    assert_eq!(sorted_intent_targets(&mut conn, "intent-freed"), vec![]);
+    let read_left =
+        find_document_listing_revalidation(&mut conn, "local-freed", "doc-theirs").unwrap();
+    assert_eq!(read_left, None);
+    assert_eq!(
+        list_document_container_links(&mut conn, "doc-theirs").unwrap(),
+        Vec::<String>::new()
+    );
+    let shown = get_document_projection(&mut conn, "local-freed").unwrap();
+    let shown = shown.unwrap();
+    assert_eq!(shown.document_id, None);
+    assert_eq!(shown.container_id.as_deref(), Some("archive"));
+    let note = get_document(&mut conn, "documents", "local-freed").unwrap();
+    let note = note.unwrap();
+    assert_eq!(note.effective_access_level, "admin", "it can be edited");
+    assert_eq!(note.document_id, None);
+    assert_eq!(note.access_state_hash, None);
+    assert!(is_foreign_document_create_failure(&note.sync_failure));
 }

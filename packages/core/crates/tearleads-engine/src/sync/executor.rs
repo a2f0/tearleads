@@ -32,6 +32,7 @@ use super::mutations::author::{
 };
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
+use crate::admin::member_key_look::UnfinishedKeyLook;
 
 /// Production [`SyncLaneExecutor`] implementing cryptographically verified
 /// container, document, and attachment synchronization without any synthetic
@@ -57,6 +58,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) verified_container_projections: StringMap<Value>,
     pub(super) prefetched_doc_pulls: StringMap<(Option<String>, u32, DocumentSyncResponseWire)>,
     pub(super) projection_cache_state: super::executor_caches::ProjectionCacheState,
+    unfinished_key_look: UnfinishedKeyLook,
     stats: SyncExecutorStats,
 }
 
@@ -110,6 +112,7 @@ impl DefaultSyncLaneExecutor {
             verified_container_projections: StringMap::new(),
             prefetched_doc_pulls: StringMap::new(),
             projection_cache_state: super::executor_caches::ProjectionCacheState::default(),
+            unfinished_key_look: UnfinishedKeyLook::default(),
             stats: SyncExecutorStats::default(),
         }
     }
@@ -136,6 +139,24 @@ impl DefaultSyncLaneExecutor {
         }
         let _ = self.signer_public_keys.insert(identity, public_key);
         Ok(())
+    }
+
+    /// The look at an organization's member keys that this session has not finished.
+    #[must_use]
+    pub const fn unfinished_key_look(&self) -> &UnfinishedKeyLook {
+        &self.unfinished_key_look
+    }
+
+    /// Like [`Self::unfinished_key_look`], to go on with it.
+    pub const fn unfinished_key_look_mut(&mut self) -> &mut UnfinishedKeyLook {
+        &mut self.unfinished_key_look
+    }
+
+    /// Drops any kept key-look chains behind `reasons` or this session's
+    /// trusted chains so a newly learned key epoch is never skipped.
+    pub fn evict_stale_key_look_chains(&mut self, reasons: &BTreeSet<String>) {
+        self.unfinished_key_look
+            .drop_older_chains(reasons, &self.trusted_user_chains);
     }
 
     /// Registers a verified [`SyncedUserDeviceChain`] (preserving every verified
@@ -361,7 +382,9 @@ impl DefaultSyncLaneExecutor {
         self.trusted_user_chains.get(user_id)
     }
 
-    pub(super) const fn trusted_chain_histories(&self) -> &StringMap<TrustedUserChainHistory> {
+    /// Verified device-chain state histories indexed by `userId`.
+    #[must_use]
+    pub const fn trusted_chain_histories(&self) -> &StringMap<TrustedUserChainHistory> {
         &self.trusted_chain_histories
     }
 
@@ -392,14 +415,7 @@ impl DefaultSyncLaneExecutor {
     /// Builds a borrowed [`ContainerMutationContext`] for container create/share/rekey/revoke/move.
     #[must_use]
     pub fn mutation_context<'a>(&'a self, now_iso: &'a str) -> ContainerMutationContext<'a> {
-        ContainerMutationContext {
-            author: &self.author,
-            caller_keys: &self.caller_keys,
-            user_targets: &self.user_targets,
-            group_policies: &self.group_policies,
-            signer_public_keys: &self.signer_public_keys,
-            now_iso,
-        }
+        mutation_context_for_author!(self, &self.author, now_iso)
     }
 
     pub(super) fn author_for_organization(&self, organization_id: &str) -> ContainerMutationAuthor {
@@ -419,14 +435,7 @@ impl DefaultSyncLaneExecutor {
         &'a mut StringMap<Zeroizing<[u8; 32]>>,
     ) {
         (
-            ContainerMutationContext {
-                author,
-                caller_keys: &self.caller_keys,
-                user_targets: &self.user_targets,
-                group_policies: &self.group_policies,
-                signer_public_keys: &self.signer_public_keys,
-                now_iso,
-            },
+            mutation_context_for_author!(self, author, now_iso),
             &mut self.known_container_keks,
         )
     }
@@ -466,3 +475,18 @@ impl DefaultSyncLaneExecutor {
         &mut self.stats
     }
 }
+
+macro_rules! mutation_context_for_author {
+    ($this:expr, $author:expr, $now_iso:expr) => {
+        ContainerMutationContext {
+            author: $author,
+            caller_keys: &$this.caller_keys,
+            user_targets: &$this.user_targets,
+            user_chain_histories: Some(&$this.trusted_chain_histories),
+            group_policies: &$this.group_policies,
+            signer_public_keys: &$this.signer_public_keys,
+            now_iso: $now_iso,
+        }
+    };
+}
+use mutation_context_for_author;

@@ -23,15 +23,19 @@ use crate::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
 
+#[path = "tests_live_sync_attach_restored.rs"]
+mod restored;
+
 #[derive(Default)]
 struct AttachmentHttpTrace {
     seen_steps: Vec<&'static str>,
     expected_blob_id: String,
 }
 
-fn seed_pending_attachment_doc(
+pub(crate) fn seed_pending_attachment_doc(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
+    local_id: &str,
     plaintext: &[u8],
     storage_key: &str,
 ) -> String {
@@ -53,7 +57,7 @@ fn seed_pending_attachment_doc(
         state,
         "saveDocument",
         &json!({
-            "appKind": "documents", "localId": "local-att-1", "documentId": DOC_ID,
+            "appKind": "documents", "localId": local_id, "documentId": DOC_ID,
             "containerId": CTR_ID, "organizationId": ORG_ID, "documentKind": "note",
             "title": "With Attachment", "text": "See attached file",
             "runtimePeerSeed": RUNTIME_SEED,
@@ -71,7 +75,7 @@ fn seed_pending_attachment_doc(
     upsert_pending_attachment(
         &mut storage,
         &PendingAttachmentRecord {
-            local_id: "local-att-1".to_owned(),
+            local_id: local_id.to_owned(),
             slot_id: "slot-1".to_owned(),
             name: "report.txt".to_owned(),
             mime_type: Some("text/plain".to_owned()),
@@ -88,7 +92,7 @@ fn seed_pending_attachment_doc(
         host,
         state,
         "syncRequestAttachmentSync",
-        &json!({ "localId": "local-att-1", "documentId": DOC_ID }),
+        &json!({ "localId": local_id, "documentId": DOC_ID }),
     );
     sha
 }
@@ -147,6 +151,16 @@ fn drive_attachment_sync_http(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     projection: &Value,
+) -> (AttachmentHttpTrace, Value) {
+    drive_attachment_sync_with(host, state, projection, |_| {})
+}
+
+/// `during_listing` runs while the runtime waits for a list of attachments.
+fn drive_attachment_sync_with(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    projection: &Value,
+    mut during_listing: impl FnMut(&mut WasmEngineState),
 ) -> (AttachmentHttpTrace, Value) {
     let mut trace = AttachmentHttpTrace::default();
     let mut step = call_ok(host, state, "syncStep", &json!({}));
@@ -219,6 +233,7 @@ fn drive_attachment_sync_http(
             step = respond_attachment_bind(host, state, rid, &url, &body, &mut trace);
         } else if method == "GET" && url.ends_with(&format!("/documents/{DOC_ID}/attachments")) {
             trace.seen_steps.push("list_attachments");
+            during_listing(state);
             step = deliver_http_json(host, state, rid, 200, &json!([]));
         } else {
             panic!("unexpected HTTP during attachment sync: {method} {url}");
@@ -232,7 +247,7 @@ fn live_attachment_sync_uploads_binds_and_hydrates_over_encrypted_blob_store() {
     let (host, mut state, actor) = setup_authed_engine(true);
     let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
     let plaintext = b"Encrypted attachment bytes for live AttachmentSync!";
-    let sha = seed_pending_attachment_doc(&host, &mut state, plaintext, "att-local-blob-1");
+    let sha = seed_pending_attachment_doc(&host, &mut state, "local-att-1", plaintext, "blob-1");
     let (trace, step) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
 
     for expected in ["multipart_init", "part_put", "bind", "list_attachments"] {

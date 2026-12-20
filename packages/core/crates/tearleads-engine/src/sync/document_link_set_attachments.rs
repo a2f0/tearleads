@@ -19,34 +19,36 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
-use super::SyncError;
-use super::attachments::{
+use super::super::SyncError;
+use super::super::attachments::{
     AttachmentBindingVerifyInput, BlobAttachmentSummaryWire, decrypt_blob_v2_bytes,
     download_encrypted_blob_bytes, list_document_attachments,
     verify_attachment_binding_and_write_header,
 };
-use super::executor_authz::build_attachment_document_authorization;
-use super::executor_peer_collect::collect_missing_attachment_signer_users;
-use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
-use super::hex_lower;
-use super::http::SyncHttpClient;
-use super::step_http::run_step_machine_blocking;
-use super::step_recipient_refresh::MutationPorts;
+use super::super::executor_authz::build_attachment_document_authorization;
+use super::super::executor_peer_collect::collect_missing_attachment_signer_users;
+use super::super::executor_peer_warmup::{
+    PeerChainWarmupStep, warm_pinned_root_signers_from_storage,
+};
+use super::super::hex_lower;
+use super::super::http::SyncHttpClient;
+use super::super::step_http::run_step_machine_blocking;
+use super::super::step_recipient_refresh::MutationPorts;
 
 /// An attachment that somebody who may write the document has bound to it.
-pub(super) struct BoundAttachment(BlobAttachmentSummaryWire);
+pub(in crate::sync) struct BoundAttachment(BlobAttachmentSummaryWire);
 
 impl BoundAttachment {
-    pub(super) const fn listed(&self) -> &BlobAttachmentSummaryWire {
+    pub(in crate::sync) const fn listed(&self) -> &BlobAttachmentSummaryWire {
         &self.0
     }
 }
 
 /// The attachments that go along with a document, and the keys that opened them.
 #[derive(Default)]
-pub(super) struct LinkedAttachments {
-    pub(super) bound: Vec<BoundAttachment>,
-    pub(super) proven: ProvenKeys,
+pub(in crate::sync) struct LinkedAttachments {
+    pub(in crate::sync) bound: Vec<BoundAttachment>,
+    pub(in crate::sync) proven: ProvenKeys,
 }
 
 impl LinkedAttachments {
@@ -55,7 +57,7 @@ impl LinkedAttachments {
     ///
     /// # Errors
     /// Those of [`check_bindings`].
-    pub(super) fn read<S, H, K, C, R>(
+    pub(in crate::sync) fn read<S, H, K, C, R>(
         &mut self,
         ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
         document_id: &str,
@@ -186,7 +188,7 @@ where
             let step = if let Some(step) = &mut warmup {
                 step
             } else {
-                let unknown = |known: &super::WriterKeyMap| -> Vec<String> {
+                let unknown = |known: &super::super::WriterKeyMap| -> Vec<String> {
                     let users = listed
                         .iter()
                         .flat_map(|it| collect_missing_attachment_signer_users(it, known));
@@ -204,7 +206,7 @@ where
 
 /// The keys that have opened their attachment, by blob.
 #[derive(Default)]
-pub(super) struct ProvenKeys(StringMap<Zeroizing<[u8; 32]>>);
+pub(in crate::sync) struct ProvenKeys(StringMap<Zeroizing<[u8; 32]>>);
 
 impl ProvenKeys {
     /// Refuses a `key` that does not open the attachment.
@@ -216,7 +218,7 @@ impl ProvenKeys {
     /// # Errors
     /// Returns [`SyncError::Keying`] for a false key, and a temporary error if the bytes
     /// cannot be read now.
-    pub(super) fn check<H, K, C>(
+    pub(in crate::sync) fn check<H, K, C>(
         &mut self,
         client: &mut SyncHttpClient<'_, H, K>,
         crypto: &C,

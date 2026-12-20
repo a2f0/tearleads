@@ -31,14 +31,27 @@ const ENGINE_WASM_PATH = fileURLToPath(
   import.meta.resolve("@tearleads/core/pkg/engine/tearleads_engine_wasm.wasm"),
 );
 
-let cachedWasmModule: WebAssembly.Module | null = null;
+// Only tests that explicitly opt into `allowLocalSeeding: true` on the WASM
+// host load the `dev-services` build; every other test runs the app's engine.
+const DEV_ENGINE_WASM_PATH = fileURLToPath(
+  new URL(
+    "../../../core/pkg/engine-dev/tearleads_engine_wasm.wasm",
+    import.meta.url,
+  ),
+);
 
-export async function loadEngineWasmModule(): Promise<WebAssembly.Module> {
-  if (!cachedWasmModule) {
-    const bytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
-    cachedWasmModule = new WebAssembly.Module(bytes);
-  }
-  return cachedWasmModule;
+const cachedWasmModules = new Map<string, WebAssembly.Module>();
+
+export async function loadEngineWasmModule(options?: {
+  readonly devServices?: boolean | undefined;
+}): Promise<WebAssembly.Module> {
+  const path = options?.devServices ? DEV_ENGINE_WASM_PATH : ENGINE_WASM_PATH;
+  const cached = cachedWasmModules.get(path);
+  if (cached) return cached;
+  const bytes = new Uint8Array(await readFile(path));
+  const module = new WebAssembly.Module(bytes);
+  cachedWasmModules.set(path, module);
+  return module;
 }
 
 export type WasmSqliteBinding = string | number | bigint | Uint8Array | null;
@@ -93,9 +106,11 @@ export async function createWasmTestEngineClient(options?: {
   readonly runtimePeerSeed?: string | undefined;
   readonly syncNetwork?: TestSyncNetwork | undefined;
 }): Promise<EngineClient> {
-  const wasmModule = await loadEngineWasmModule();
-  const db = options?.database ?? new Database(":memory:");
   const allowLocalSeeding = options?.allowLocalSeeding === true;
+  const wasmModule = await loadEngineWasmModule({
+    devServices: allowLocalSeeding,
+  });
+  const db = options?.database ?? new Database(":memory:");
   const host = createEngineWasmHost({
     ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     blobEncryption: {

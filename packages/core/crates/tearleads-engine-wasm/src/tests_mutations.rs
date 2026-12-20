@@ -11,7 +11,7 @@ use tearleads_client::repos::intents::{LocalIntentLane, list_all_local_intents};
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, explorer_folder_hits};
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{call_cmd, call_ok};
 
@@ -91,15 +91,9 @@ fn create_child_container_validates_access_org_depth_and_enqueues_intent() {
     assert_eq!(created["intentEnqueued"], true);
 
     // FTS5 search indexes the newly created folder immediately.
-    let hits = call_ok(
-        &host,
-        &mut state,
-        "searchContainers",
-        &json!({ "query": "Projects" }),
-    );
+    let hits = explorer_folder_hits(&host, &mut state, "Projects");
     assert!(
-        hits["containerIds"]
-            .as_array()
+        hits.as_array()
             .unwrap()
             .iter()
             .any(|v| v.as_str() == Some(child_id.as_str()))

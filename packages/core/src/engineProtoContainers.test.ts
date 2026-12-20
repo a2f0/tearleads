@@ -9,7 +9,6 @@ import {
 } from "./engineProtoContainerMappers";
 import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
 import {
-  ContainerTombstoneReason,
   createEngineProtoClients,
   RealtimeState,
   RemoteWorkflowKind,
@@ -56,8 +55,10 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
         expect(summary?.displayName).toBe("Work");
         expect(summary?.syncState).toBe("pending");
         expect(engine.listContainers("org-c1")).toHaveLength(2);
-        expect(engine.listChildContainers("root-c1")).toHaveLength(1);
-        expect(engine.searchContainers("Work")).toEqual(["child-c1"]);
+        expect(
+          engine.getSliceSnapshot("explorer", { searchQuery: "Work" }).state
+            .searchContainerIds,
+        ).toEqual(["child-c1"]);
 
         const renamed = engine.renameContainer({
           containerId: "child-c1",
@@ -94,13 +95,6 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
         expect(cancelled.cancelled).toBe(true);
         expect(cancelled.restoredParentId).toBe("root-c1");
 
-        const tomb = engine.recordContainerTombstone(
-          "child-c1",
-          "access_revoked",
-        );
-        expect(tomb.reason).toBe("access_revoked");
-        expect(tomb.generation).toBe(1);
-
         expect(engine.listRecoveryFolders()).toEqual([]);
         expect(engine.deleteContainer("child-c1")).toMatchObject({
           containerId: "child-c1",
@@ -115,6 +109,12 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
           mode: "local",
           rootContainerId: trash.container.id,
         });
+        // The engine reads it, so it must reach the engine.
+        for (const purge of [engine.emptyTrash, engine.purgeContainer]) {
+          expect(() => purge(trash.container.id, "{}")).toThrow(
+            "continuation does not belong to this deletion",
+          );
+        }
       }
 
       // Lone UTF-16 surrogate rejected client-side before wire dispatch.
@@ -122,14 +122,6 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
       expect(
         captureCoreErrorCode(() =>
           clients.containers.getContainer({ id: "bad\uD800id" }),
-        ),
-      ).toBe(ErrorCode.INVALID_ARGUMENT);
-      expect(
-        captureCoreErrorCode(() =>
-          clients.containers.recordContainerTombstone({
-            containerId: "root-c1",
-            reason: ContainerTombstoneReason.UNSPECIFIED,
-          }),
         ),
       ).toBe(ErrorCode.INVALID_ARGUMENT);
     } finally {

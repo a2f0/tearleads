@@ -119,6 +119,7 @@ fn same_epoch_access_manifest_equivocation_refuses_before_touching_blobs_or_sqli
         &mut dst,
         &mut dst_blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &exported.bytes,
         &RestoreLocalBackupOptions {
@@ -187,6 +188,7 @@ fn purge_checkpoint_conflict_refuses_restore_and_records_security_incident() {
         &mut dst,
         &mut dst_blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &exported.bytes,
         &RestoreLocalBackupOptions {
@@ -279,6 +281,7 @@ fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
             &mut conn,
             &mut blobs,
             &PureRustBulkCrypto,
+            &mut TestRng(31),
             &FixedClock(1_781_518_830_000),
             &bad_archive,
             &RestoreLocalBackupOptions {
@@ -329,6 +332,7 @@ fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
         &mut failing,
         &mut blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &ok_archive,
         &RestoreLocalBackupOptions {

@@ -4,10 +4,6 @@ import { createTestAppHostConfig } from "../test/helpers/appTestHostConfig";
 import { App } from "./App";
 import { APP_HOST_PROFILES } from "./host/AppHostConfig";
 
-const browser = window as typeof window & {
-  happyDOM: { setURL: (url: string) => void };
-};
-const initialUrl = window.location.href;
 const originalInnerWidth = window.innerWidth;
 const originalMatchMedia = window.matchMedia;
 
@@ -59,7 +55,6 @@ function mockViewport({
 afterEach(() => {
   cleanup();
   globalThis.localStorage.clear();
-  browser.happyDOM.setURL(initialUrl);
   Reflect.set(window, "innerWidth", originalInnerWidth);
   window.matchMedia = originalMatchMedia;
 });

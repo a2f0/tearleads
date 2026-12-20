@@ -58,12 +58,13 @@ const DOCUMENT_DISCOVERY_SEQUENCE: TableDefinition = TableDefinition {
 /// - `operation`: `link` adds the document to the container (optimistic, not
 ///   yet accepted by the server); `unlink` removes a server-accepted link;
 ///   `keep` retains an already-server-accepted link during a
-///   `replace_linked_containers` placement.
-/// - `container_id`: Container the document is linked to, unlinked from, or
-///   retained in, besides the intent's target container.
+///   `replace_linked_containers` placement or after taking back an unlink, and
+///   `undo` takes back a queued `link` that the server may have accepted.
+/// - `container_id`: Container the document is linked to, unlinked from,
+///   retained in, or taken back from, besides the intent's target container.
 ///
 /// Enums:
-/// - `operation`: `link`, `unlink`, `keep`
+/// - `operation`: `link`, `unlink`, `keep`, `undo`
 const DOCUMENT_INTENT_LINK_TARGETS: TableDefinition = TableDefinition {
     name: "document_intent_link_targets",
     kind: TableKind::Table,

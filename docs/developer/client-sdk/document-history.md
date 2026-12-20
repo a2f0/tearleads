@@ -41,9 +41,10 @@ external hosts call `documents.openHistory`.
 ## Restoring a version
 
 `DocumentStore.restoreContent(content, options?)` writes a past version's
-`text`, `structuredFields`, and `rows` back into the live document, and once
-that content restore has persisted, runs best-effort attachment recovery when
-`content.attachments` is provided. Pass a
+`text`, `structuredFields`, and `rows` back into the live document. When
+`content.attachments` is provided, it also recovers attachments best-effort:
+replaced files before the content is written, missing ones once it has
+persisted. Pass a
 [`DocumentHistoryView`](../../../packages/client-sdk/src/workflows/documents/history/documentHistoryTypes.ts),
 or any
 [`DocumentRestoreContent`](../../../packages/client-sdk/src/data/documents/documentRestore.ts).
@@ -68,6 +69,9 @@ attachments were missing.
   ([`document_restore.rs`](../../../packages/core/crates/tearleads-engine/src/editing/document_restore.rs)).
   Attachments detached past the 24-hour grace period with no local bytes left
   cannot be recovered.
+- A replaced file is fetched before the content is written. Its entry changes
+  only if the file is then on this device and undamaged, and its upload is
+  queued in the same step. Otherwise the document keeps the newer file.
 - It is always its own stop, even in the same second as the edit before it:
   the restore closes the changes before it and commits under a message of its
   own, so the change merge interval never folds it into the version it

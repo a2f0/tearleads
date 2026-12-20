@@ -191,16 +191,6 @@ fn paused_organization_refuses_step_driven_sync_workflows_and_logout_clears() {
             "text": "in paused org"
         }),
     );
-    // Attempting to relink a document out of a paused org must fail with org_sync_paused.
-    let relink_refused = call_state(
-        &host,
-        &mut state,
-        "setDocumentContainerLinks",
-        &json!({ "localId": "doc-paused-resolved", "containerIds": ["ctr-active"] }),
-    );
-    assert_eq!(relink_refused["ok"], false);
-    assert_eq!(relink_refused["code"], "org_sync_paused");
-
     let resolved_paused_refused = call_state(
         &host,
         &mut state,

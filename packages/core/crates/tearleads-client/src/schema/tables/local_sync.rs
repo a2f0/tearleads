@@ -17,9 +17,10 @@ use super::super::{TableCategory, TableDefinition, TableKind};
 ///
 /// Columns:
 /// - `lane_kind`: Sync lane category, such as `container_parent` or
-///   `container_documents`. `container_restoration` stores the last reconciled
-///   access loss for a folder, and `container_organization` the organization of a
-///   folder whose row was removed, with the time that row was made.
+///   `container_documents`. `container_organization` stores the organization
+///   of a folder whose row was removed, with the time that row was made. Earlier
+///   builds also wrote `container_restoration` and `container_quarantine_parent`
+///   rows, which nothing reads any more.
 /// - `lane_id`: Lane identity. Root parent sync uses `root`, child sync uses a
 ///   parent-prefixed container id, and document lanes use the container id.
 /// - `watermark_updated_at`: Server `updatedAt` value for the stored watermark;
@@ -115,8 +116,9 @@ const DOCUMENT_LANE_REVALIDATIONS: TableDefinition = TableDefinition {
 ///   `unavailable` for placements).
 /// - `hold_kind` / `hold_since`: Typed hold on a pending container create
 ///   (`awaiting_parent_listing` with `holdSince`, `slot_taken`, or
-///   `path_too_deep`) or `placement_reconciled` on a parked `document.placement`
-///   intent whose local links already match the verified server head, keeping
+///   `path_too_deep`), `placement_reconciled` on a parked `document.placement`
+///   intent whose local links already match the verified server head, or
+///   `cancelled` on a cancelled move waiting for one fresh server read, keeping
 ///   `lastError` strictly for real replay failures.
 /// - `failure_code`: Closed `SyncRefusalCode` persisted alongside `lastError`.
 /// - `last_error` / `last_attempted_at`: Replay diagnostics.

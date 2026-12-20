@@ -235,6 +235,19 @@ pub fn classify_container_mutation_http_error(err: SyncError) -> SyncError {
     }
 }
 
+/// Whether the server refused a change because something it builds on has changed
+/// since this device read it. Reading it again can settle that.
+pub(super) fn is_outdated_state_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus {
+            status: 409,
+            code: Some(code),
+            ..
+        } if code == CODE_CONTAINER_MUTATION_STATE_STALE
+    )
+}
+
 pub(crate) fn classify_parkable_intent_http_error<'a>(
     err: &SyncError,
     denied_code: &'a str,
@@ -276,6 +289,18 @@ pub(crate) fn classify_parkable_intent_http_error<'a>(
     }
 }
 
+/// Like [`classify_parkable_intent_http_error`], but a move of a folder or note whose
+/// folders are outdated is tried again: the next try reads them anew.
+pub(crate) fn classify_parkable_move_error<'a>(
+    err: &SyncError,
+    denied_code: &'a str,
+) -> Option<(LocalIntentSyncStatus, &'a str)> {
+    if err.is_conflict_with_code(CODE_CONTAINER_MUTATION_STATE_STALE) {
+        return None;
+    }
+    classify_parkable_intent_http_error(err, denied_code)
+}
+
 /// Classifies terminal 4xx HTTP / 2FA intent-replay errors into `local_intents`
 /// error state via CAS and returns `Ok(true)` when parked; transient failures
 /// propagate as `Err(err)`.
@@ -290,7 +315,11 @@ pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
     denied_code: &str,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
-    let Some((status, code)) = classify_parkable_intent_http_error(&err, denied_code) else {
+    let classify = match lane {
+        LocalIntentLane::ContainerMove => classify_parkable_move_error,
+        _ => classify_parkable_intent_http_error,
+    };
+    let Some((status, code)) = classify(&err, denied_code) else {
         return Err(err);
     };
     let msg = err.to_string();
@@ -349,4 +378,39 @@ pub fn is_already_deleted_container_error(err: &SyncError) -> bool {
             ..
         } if c == "container_not_found"
     )
+}
+
+/// Whether the user lacks the access, as to something moved to another's folder.
+/// An organization that wants a second factor refuses everything alike, which is
+/// for the user to hear and not about one item.
+pub(super) fn is_forbidden_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus { status: 403, code, .. }
+            if code.as_deref() != Some("organization_two_factor_required")
+    )
+}
+
+/// Whether a document cannot be taken out of a folder: the folder is gone, or one
+/// that the document stays in needs a new key first, and this user cannot see to
+/// that. Some folder on its path is then closed to them or gone, or more folders
+/// than one change may renew depend on it.
+pub(super) fn is_impossible_unlink_error(err: &SyncError) -> bool {
+    is_already_deleted_container_error(err)
+        || matches!(
+            err,
+            SyncError::ContainerKekRepairInaccessible { .. }
+                | SyncError::ContainerCarriedRekeyLimit
+        )
+}
+
+/// Whether `err` is about this document or folder alone: it has changed since it
+/// was read, or is out of reach. It is kept, and the rest of the deletion goes on.
+/// An answer that contradicts a signature is for the user to hear instead.
+pub(super) fn keeps_one_item(err: &SyncError) -> bool {
+    is_forbidden_error(err)
+        || matches!(
+            err,
+            SyncError::HttpStatus { status: 409, .. } | SyncError::ContainerAuthorAccess(_)
+        )
 }

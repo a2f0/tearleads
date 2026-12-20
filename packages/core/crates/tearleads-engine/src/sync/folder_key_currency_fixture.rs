@@ -28,7 +28,7 @@ use crate::sync::mutations::{build_container_parent_wrap, rebase_container_write
 use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, signer_keys_for};
-use crate::test_support::{TestRng, seed_container};
+use crate::test_support::{TestRng, seed_container, seed_founder};
 
 use super::super::crypto_dek::unwrap_document_dek_from_targets;
 use super::super::crypto_dek_wrap::compute_document_content_key_target_hash;
@@ -39,6 +39,7 @@ use super::super::crypto_kek_wrap::{
 };
 use super::super::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_loro_update};
 use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::executor_chains::TrustedUserChainHistory;
 use super::super::executor_doc_adopt_move::build_primed_doc_projection_from_create;
 use super::super::executor_doc_ops::build_document_create_plan_with_id;
 use super::super::executor_doc_promote::PreparedPromoteAttempt;
@@ -83,7 +84,9 @@ pub(super) struct Removed {
     pub(super) bobs_keys: Keks,
 }
 
+/// Everybody here knows that Alice founded the organization.
 fn seed_folders(db: &mut NativeSqliteConnection) {
+    seed_founder(db, "org-1", "alice");
     for id in [ROOT, HOME] {
         seed_container(db, id, "org-1", None, true);
     }
@@ -182,6 +185,18 @@ pub(super) fn relabel(projection: &Value, rewrapped: Option<&[u8; 32]>) -> Value
     out
 }
 
+/// The devices that folders name for `user`.
+fn devices_of(user: &UserActor) -> TrustedUserChainHistory {
+    TrustedUserChainHistory {
+        user_id: user.target.user_id.clone(),
+        root_signing_key_fingerprint: hex_lower(&sha256_bytes(&user.author.signer_public_key)),
+        root_signing_public_key: user.author.signer_public_key.clone(),
+        state_hashes_by_version: vec![(1, user.target.user_device_state_hash.clone())],
+        devices: Vec::new(),
+        head_version: 1,
+    }
+}
+
 impl Removed {
     pub(super) fn new() -> Self {
         Self::with_sub(|_, sub| sub)
@@ -236,6 +251,8 @@ impl Removed {
         }
         for known in [alice, bob, carol] {
             exec.register_user_target(known.target.clone());
+            let (id, devices) = (known.target.user_id.clone(), devices_of(known));
+            let _ = exec.trusted_chain_histories.insert(id, devices);
         }
         exec
     }

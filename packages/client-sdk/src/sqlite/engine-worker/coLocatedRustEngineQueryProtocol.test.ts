@@ -8,6 +8,25 @@ import { dirtySlicesForRustCommand } from "./coLocatedRustPushHub";
 const CLAIM_TOKEN = "claim-nonce-query-proto-0123456789abcdef";
 
 describe("Engine query, sync, auth, and org worker protocol validators", () => {
+  test("a question for waiting changes names a lane and a status, or neither", () => {
+    const base = { id: 1, method: "listLocalIntents" };
+    for (const sample of [
+      base,
+      { ...base, limit: 1_000 },
+      { ...base, lane: "container.move", status: "blocked" },
+    ]) {
+      expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
+    }
+    for (const sample of [
+      { ...base, lane: "container.move" },
+      { ...base, status: "pending" },
+      { ...base, lane: "container-move", status: "pending" },
+      { ...base, lane: "container.move", status: "waiting" },
+    ]) {
+      expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
+    }
+  });
+
   test("accepts valid query, sync, and new auth/org workflow requests", () => {
     const valid: ReadonlyArray<Record<string, unknown>> = [
       {
