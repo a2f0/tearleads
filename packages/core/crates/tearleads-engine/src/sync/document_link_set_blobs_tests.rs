@@ -3,8 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::blobs::{PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::SyncError;
@@ -12,12 +14,15 @@ use crate::sync::attachments::{
     AttachmentEventSigner, BlobContentKeyTargetRef, prepare_blob_encryption,
     unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
 };
-use crate::sync::mutations::ContainerCreatePlan;
+use crate::sync::held_people_fixtures::{Person, two_danas};
+use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
 use crate::sync::served_organization_link_tests::Link;
-use crate::sync::served_organization_tests::{DOCUMENT, FOLDER, HOME, World};
-use crate::sync_container_test_helpers::make_root_plan;
+use crate::sync::served_organization_tests::{DOCUMENT, FOLDER, HOME, World, document_in};
+use crate::sync_container_query_helpers::share_container_at;
+use crate::sync_container_test_helpers::{SplitMixRng, make_root_plan};
 use crate::test_support::{AttachmentPlace, TestRng, build_signed_attachment_listing};
 
+const ORIGIN: &str = "https://api.tearleads.test";
 const TARGET: &str = "ctr-target";
 const PRIVATE: &str = "doc-private";
 const BLOB: &str = "66666666-6666-4666-8666-666666666666";
@@ -35,11 +40,16 @@ fn public_key(folder: &ContainerCreatePlan) -> Vec<u8> {
     decode_canonical_base64(&folder.container_key_public_key).unwrap()
 }
 
-/// The list of one attachment that Alice bound to `document_id` in `FOLDER`. The
+/// The list of one attachment that `author` bound to `document_id` in `folder_proj`. The
 /// server has its file.
-fn attached_to(case: &mut Link, document_id: &str, manifest_hash: &str) -> Value {
-    let author = &case.world.alice.author;
-    let folder = &case.home.writer_projection["path"];
+fn attached_by(
+    case: &mut Link,
+    author: &ContainerMutationAuthor,
+    folder_proj: &Value,
+    document_id: &str,
+    manifest_hash: &str,
+) -> Value {
+    let folder = &folder_proj["path"];
     let folder_hash = folder.as_array().unwrap().last().unwrap()["manifestHash"].clone();
     let (aes, source) = (&PureRustBulkCrypto, &SliceBlobSource(BYTES));
     let plan = prepare_blob_encryption(aes, HOME, BLOB, 1, &KEY, &[7; 12], source).unwrap();
@@ -69,6 +79,14 @@ fn attached_to(case: &mut Link, document_id: &str, manifest_hash: &str) -> Value
         &KEY,
         &plan,
     )
+}
+
+/// The list of one attachment that Alice bound to `document_id` in `FOLDER`. The
+/// server has its file.
+fn attached_to(case: &mut Link, document_id: &str, manifest_hash: &str) -> Value {
+    let author = case.world.alice.author.clone();
+    let folder = case.home.writer_projection.clone();
+    attached_by(case, &author, &folder, document_id, manifest_hash)
 }
 
 fn manifest_hash(case: &Link) -> String {
@@ -200,4 +218,104 @@ fn a_link_that_is_sent_again_reads_the_file_once() {
     assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
     assert_eq!((case.downloads, case.sent.len()), (1, 2));
     assert_eq!(keys_for(&case, &target), [KEY, KEY]);
+}
+
+/// Shares `case.home` with `collaborator` (without pinning them on Alice's device)
+/// and places `DOCUMENT` in that shared folder.
+fn share_home_with(case: &mut Link, collaborator: &Person) -> Value {
+    let shared = share_container_at(
+        &mut SplitMixRng(99),
+        &case.home.writer_projection,
+        &case.world.alice,
+        &collaborator.actor,
+        "write",
+        "2026-04-01T00:00:00.000Z",
+    )
+    .0;
+    case.document = document_in(&case.world.alice, &shared);
+    shared
+}
+
+/// A dishonest server cannot invent a fake identity for an unpinned collaborator
+/// who has write access on the folder and forge an attachment binding in their name.
+#[test]
+fn a_link_refuses_an_attachment_signed_by_an_invented_collaborator() {
+    let (mut case, target) = case();
+    let [dana, invented] = two_danas(HOME);
+    let shared = share_home_with(&mut case, &dana);
+    let manifest = manifest_hash(&case);
+    case.listed = attached_by(
+        &mut case,
+        &invented.actor.author,
+        &shared,
+        DOCUMENT,
+        &manifest,
+    );
+    case.introduce = Some(Box::new(move |req| invented.introduce(req)));
+    let result = case.link();
+    assert!(
+        matches!(
+            &result,
+            Err(SyncError::Keying(r))
+                if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
+        ),
+        "{result:?}"
+    );
+    assert_eq!(keys_for(&case, &target), [[0_u8; 32]; 0]);
+    assert_eq!(case.sent.len(), 0);
+    assert!(
+        get_trusted_user_identity_pin(&mut case.world.db, ORIGIN, dana.id())
+            .unwrap()
+            .is_none(),
+        "invented collaborator must not be pinned"
+    );
+}
+
+/// An unpinned collaborator whose real identity and device chain match the folder's
+/// `referencedUserDeviceHeads` is vouched, accepted, and pinned after verification.
+#[test]
+fn a_link_accepts_an_attachment_signed_by_a_vouched_collaborator() {
+    let (mut case, target) = case();
+    let [dana, _] = two_danas(HOME);
+    let dana_id = dana.id().to_owned();
+    let shared = share_home_with(&mut case, &dana);
+    let manifest = manifest_hash(&case);
+    case.listed = attached_by(&mut case, &dana.actor.author, &shared, DOCUMENT, &manifest);
+    case.introduce = Some(Box::new(move |req| dana.introduce(req)));
+    let result = case.link();
+    assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
+    assert_eq!(keys_for(&case, &target), [KEY]);
+    assert!(
+        get_trusted_user_identity_pin(&mut case.world.db, ORIGIN, &dana_id)
+            .unwrap()
+            .is_some(),
+        "vouched collaborator should be pinned after attachment verification"
+    );
+}
+
+/// A stranger not named by any folder of the document is refused and never pinned.
+#[test]
+fn a_link_pins_no_stranger_who_signed_a_listed_attachment() {
+    let (mut case, target) = case();
+    let manifest = manifest_hash(&case);
+    let stranger_author = case.world.stranger.author.clone();
+    let folder = case.home.writer_projection.clone();
+    case.listed = attached_by(&mut case, &stranger_author, &folder, DOCUMENT, &manifest);
+    let result = case.link();
+    assert!(
+        matches!(
+            &result,
+            Err(SyncError::Keying(r))
+                if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
+        ),
+        "{result:?}"
+    );
+    assert_eq!(keys_for(&case, &target), [[0_u8; 32]; 0]);
+    assert_eq!(case.sent.len(), 0);
+    assert!(
+        get_trusted_user_identity_pin(&mut case.world.db, ORIGIN, "stranger")
+            .unwrap()
+            .is_none(),
+        "unvouched stranger must not be pinned"
+    );
 }

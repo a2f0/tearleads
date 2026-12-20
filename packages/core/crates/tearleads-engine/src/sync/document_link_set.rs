@@ -203,11 +203,8 @@ fn sign_link_set_event<R: RngPort + ?Sized>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prepare_link_set_submission<H, K, C, R>(
-    exec: &DefaultSyncLaneExecutor,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
+fn prepare_link_set_submission<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     document_id: &str,
     target_container_id: &str,
     op: DocumentLinkSetOp,
@@ -215,14 +212,24 @@ fn prepare_link_set_submission<H, K, C, R>(
     target_proj: &Value,
     parsed: &ParsedDocLinkState<'_>,
     attachments: &mut LinkedAttachments,
+    ask_again: bool,
     now_iso: &str,
 ) -> Result<PreparedLinkSetSubmission, SyncError>
 where
+    S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    attachments.read(
+        ports,
+        document_id,
+        &parsed.org_id,
+        doc_proj,
+        ask_again,
+        now_iso,
+    )?;
     let target_wrap = target_wrap_from_container_projection(target_proj)?;
     let target_path_refs = container_path_refs(target_proj)?;
     let kek_targets = doc_proj
@@ -238,12 +245,13 @@ where
         compare_canonical_strings(&a.id, &b.id)
     });
     let next_linked_ids: Vec<String> = next_targets.iter().map(|t| t.id.clone()).collect();
-    let mut collected_keks = collect_keks_for_link_set(exec, crypto, doc_proj, target_proj)?;
+    let mut collected_keks =
+        collect_keks_for_link_set(ports.exec, ports.crypto, doc_proj, target_proj)?;
     let blob_rewraps = prepare_blob_rewraps(
-        client,
-        crypto,
-        rng,
-        exec.caller_keys(),
+        ports.client,
+        ports.crypto,
+        ports.rng,
+        ports.exec.caller_keys(),
         doc_proj,
         document_id,
         &parsed.org_id,
@@ -254,8 +262,8 @@ where
     let (auth_path_refs, auth_hashes) =
         authorizing_path_refs_for_link_set(doc_proj, op, target_container_id)?;
     let (body, signed_event, next_manifest_hash, next_manifest_bundle) = sign_link_set_event(
-        exec,
-        rng,
+        ports.exec,
+        ports.rng,
         document_id,
         op,
         parsed,
@@ -267,9 +275,9 @@ where
         now_iso,
     )?;
     let (request_bundle, final_ck_epoch) = build_link_set_content_key_bundle(
-        client,
-        crypto,
-        rng,
+        ports.client,
+        ports.crypto,
+        ports.rng,
         LinkSetBundleSpec {
             document_id,
             org_id: &parsed.org_id,
@@ -282,7 +290,7 @@ where
             next_targets: &next_targets,
             collected_keks: &collected_keks,
             auth_hashes,
-            author: exec.author(),
+            author: ports.exec.author(),
             now_iso,
         },
     )?;
@@ -438,19 +446,8 @@ where
             DocumentLinkSetOp::Unlink => target_proj,
             DocumentLinkSetOp::Link => ports.folder_for_wrapping(target_proj, now_iso)?,
         };
-        attachments.read(
-            &mut ports,
-            document_id,
-            &parsed.org_id,
-            &doc_proj,
-            !may_use_cache,
-            now_iso,
-        )?;
         let sub = prepare_link_set_submission(
-            exec,
-            client,
-            crypto,
-            rng,
+            &mut ports,
             document_id,
             target_container_id,
             op,
@@ -458,6 +455,7 @@ where
             &target_proj,
             &parsed,
             &mut attachments,
+            !may_use_cache,
             now_iso,
         )?;
         // Signing took reads, and the user goes on working meanwhile.

@@ -5,7 +5,7 @@
 use std::cell::Cell;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::HttpRequest;
+use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::containers::{
     delete_containers_cascade, get_container, upsert_container,
 };
@@ -45,6 +45,8 @@ mod own_folder;
 
 const TARGET: &str = "ctr-target";
 
+pub(super) type Introducer = Box<dyn Fn(&HttpRequest) -> Option<HttpResponse>>;
+
 /// The checkpoints of something that this device never accepted.
 pub(super) const NOWHERE: [String; 0] = [];
 
@@ -71,6 +73,8 @@ pub(super) struct Link {
     pub(super) file: Result<Vec<u8>, u16>,
     /// How often it was asked for them.
     pub(super) downloads: usize,
+    /// Optional extra HTTP responder for peer identities and device chains.
+    pub(super) introduce: Option<Introducer>,
 }
 
 impl Link {
@@ -92,6 +96,7 @@ impl Link {
             listed: json!([]),
             file: Err(404),
             downloads: 0,
+            introduce: None,
             served,
             refuses_first: false,
             sent: Vec::new(),
@@ -110,7 +115,9 @@ impl Link {
         let identity = self.world.stranger_identity();
         let refuse = Cell::new(self.refuses_first);
         let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
-            if req.url.ends_with("/auth/user-identity/stranger") {
+            if let Some(resp) = self.introduce.as_ref().and_then(|f| f(req)) {
+                resp
+            } else if req.url.ends_with("/auth/user-identity/stranger") {
                 json_resp(200, &identity)
             } else if req.url.contains("/auth/device-states/") {
                 status_resp(404, &json!({ "error": "no devices" }))

@@ -30,10 +30,13 @@ use super::super::executor_peer_collect::collect_missing_attachment_signer_users
 use super::super::executor_peer_warmup::{
     PeerChainWarmupStep, warm_pinned_root_signers_from_storage,
 };
+use super::super::held_people::HeldPeople;
 use super::super::hex_lower;
 use super::super::http::SyncHttpClient;
+use super::super::remote_reset::run_sync_savepoint;
 use super::super::step_http::run_step_machine_blocking;
 use super::super::step_recipient_refresh::MutationPorts;
+use super::super::vouched_users::VouchedUsers;
 
 /// An attachment that somebody who may write the document has bound to it.
 pub(in crate::sync) struct BoundAttachment(BlobAttachmentSummaryWire);
@@ -133,7 +136,18 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    load_signers(ports, &listed, now_iso)?;
+    let held = load_signers(ports, &listed, now_iso)?;
+    let vouched = if held.is_empty() {
+        None
+    } else {
+        Some(VouchedUsers::compared_for_document(
+            document,
+            organization_id,
+            &held,
+            ports.exec.group_policies(),
+        )?)
+    };
+    let signers = held.signers(ports.exec.signer_public_keys());
     let mut bound = Vec::with_capacity(listed.len());
     for binding in listed {
         let authorization = build_attachment_document_authorization(
@@ -155,9 +169,17 @@ where
             blob_kek_targets: &binding.blob_kek_targets,
             write_authorization: &binding.write_authorization,
             document_authorization: &authorization,
-            signer_public_keys: ports.exec.signer_public_keys(),
+            signer_public_keys: &signers,
         })?;
         bound.push(BoundAttachment(binding));
+    }
+    drop(signers);
+    if let Some(vouched) = vouched {
+        let stored = run_sync_savepoint(ports.storage, "store_identity", |tx| {
+            held.store_in(tx, &vouched)
+        })?;
+        ports.exec.note_trust_commit();
+        stored.register(ports.exec)?;
     }
     Ok(bound)
 }
@@ -166,7 +188,7 @@ fn load_signers<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     listed: &[BlobAttachmentSummaryWire],
     now_iso: &str,
-) -> Result<(), SyncError>
+) -> Result<HeldPeople, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -197,16 +219,17 @@ where
                 let pinned = unknown(deps.exec.signer_public_keys());
                 warm_pinned_root_signers_from_storage(deps, &pinned)?;
                 let missing = unknown(deps.exec.signer_public_keys());
-                warmup.insert(PeerChainWarmupStep::new(missing, &asked))
+                warmup.insert(PeerChainWarmupStep::new(missing, &asked).holding())
             };
             step.step(deps, incoming, &mut asked)
         },
-    )
+    )?;
+    Ok(warmup.map_or_default(|mut step| step.take_held()))
 }
 
-/// The keys that have opened their attachment, by blob.
+/// The keys that have opened their attachment, by blob (`epoch`, `ciphertextHash`, `key`).
 #[derive(Default)]
-pub(in crate::sync) struct ProvenKeys(StringMap<Zeroizing<[u8; 32]>>);
+pub(in crate::sync) struct ProvenKeys(StringMap<(u32, String, Zeroizing<[u8; 32]>)>);
 
 impl ProvenKeys {
     /// Refuses a `key` that does not open the attachment.
@@ -233,21 +256,31 @@ impl ProvenKeys {
     {
         let binding = attachment.listed();
         let blob_id = binding.blob_id.as_str();
-        if self.0.get(blob_id).is_some_and(|proven| **proven == **key) {
+        let epoch = binding.content_key_epoch;
+        let signed_hash = binding
+            .write_header
+            .get("ciphertextHash")
+            .and_then(Value::as_str);
+        if let Some(expected_hash) = signed_hash
+            && self.0.get(blob_id).is_some_and(|(ep, hash, proven)| {
+                *ep == epoch && hash == expected_hash && **proven == **key
+            })
+        {
             return Ok(());
         }
         let (_, bytes) = download_encrypted_blob_bytes(client, blob_id, None).map_err(not_read)?;
-        let signed_hash = binding.write_header.get("ciphertextHash");
-        if signed_hash.and_then(Value::as_str) != Some(hex_lower(&sha256_bytes(&bytes)).as_str()) {
+        let actual_hash = hex_lower(&sha256_bytes(&bytes));
+        if signed_hash != Some(actual_hash.as_str()) {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::HashMismatch,
                 format!("the bytes of attachment {blob_id} are not those that its author signed"),
             )));
         }
-        let epoch = binding.content_key_epoch;
         let _ = decrypt_blob_v2_bytes(crypto, key, organization_id, blob_id, epoch, &bytes)
             .map_err(|_| false_key(blob_id))?;
-        let _ = self.0.insert(blob_id.to_owned(), key.clone());
+        let _ = self
+            .0
+            .insert(blob_id.to_owned(), (epoch, actual_hash, key.clone()));
         Ok(())
     }
 }
