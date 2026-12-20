@@ -106,6 +106,16 @@ impl GroupPolicyWarmupStep {
         })
     }
 
+    /// Who founded `organization_id`, if its policy was read and verified.
+    pub(super) fn founder_of(&self, organization_id: &str) -> Option<&str> {
+        self.authorities
+            .get(organization_id)
+            .map(|known| match known {
+                OrganizationAuthority::Named(directory) => directory.founder(),
+                OrganizationAuthority::Verified(admins) => admins.directory().founder(),
+            })
+    }
+
     /// Asks for the policy that `kind` names.
     pub(super) fn fetch_authority<P: StepPorts>(
         &mut self,

@@ -21,6 +21,7 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::DocumentPullFrontier;
 use super::executor_doc_adopt_move::is_superseded_doc_row;
+use super::false_deletions::doubtful_deletion;
 use super::peer_rebase::PeerRefusalKind;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_purge::{RecoverDocumentPurgeStep, is_authoritative_doc_not_found};
@@ -326,6 +327,11 @@ impl DocumentSyncStepMachine {
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<(), SyncError> {
         if get_document_purge_checkpoint(deps.storage, &self.document_id)?.is_some() {
+            if let Some(known) = doubtful_deletion(deps.storage, &self.document_id)? {
+                let step = Box::new(self.purge_recovery().checking(known));
+                self.phase = DocSyncPhase::RecoverPurge(step);
+                return Ok(());
+            }
             return Err(SyncError::Protocol(format!(
                 "refusing document sync for terminally purged document {}",
                 self.document_id
@@ -475,11 +481,12 @@ impl DocumentSyncStepMachine {
     }
 
     pub(super) fn enter_purge_recovery(&mut self) {
-        self.phase = DocSyncPhase::RecoverPurge(Box::new(RecoverDocumentPurgeStep::new(
-            self.app_kind.clone(),
-            self.local_id.clone(),
-            self.document_id.clone(),
-        )));
+        self.phase = DocSyncPhase::RecoverPurge(Box::new(self.purge_recovery()));
+    }
+
+    fn purge_recovery(&self) -> RecoverDocumentPurgeStep {
+        let (app_kind, local_id) = (self.app_kind.clone(), self.local_id.clone());
+        RecoverDocumentPurgeStep::new(app_kind, local_id, self.document_id.clone())
     }
 
     pub(super) fn current_projection(&self) -> Result<&Value, SyncError> {

@@ -85,7 +85,7 @@ pub(crate) fn start_authed_engine(
     state
 }
 
-fn build_remote_signed_update(
+pub(crate) fn build_remote_signed_update(
     host: &NativeCallbackHost,
     org_id: &str,
     document_id: &str,

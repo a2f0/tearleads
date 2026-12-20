@@ -196,6 +196,8 @@ mod tests_document_summaries;
 #[cfg(test)]
 mod tests_download_history;
 #[cfg(test)]
+mod tests_false_deletions;
+#[cfg(test)]
 mod tests_foreign_doc_create;
 #[cfg(test)]
 mod tests_http_slot_races;

@@ -45,6 +45,7 @@ mod document_writes;
 pub mod documents;
 mod dormant_metadata;
 /// Durable document checkpoint + tail/queue history and compaction repositories.
+pub mod false_deletions;
 pub mod history;
 mod history_queries;
 mod history_types;

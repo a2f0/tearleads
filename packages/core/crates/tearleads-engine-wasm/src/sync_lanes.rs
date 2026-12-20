@@ -13,6 +13,7 @@ use tearleads_engine::sync::containers::{
     RootMembershipSweep, SyncWatermarkWire, step_container_parent_lanes_batch,
 };
 use tearleads_engine::sync::coordinator::{AdmittedLane, SyncEngine, SyncLaneKind};
+use tearleads_engine::sync::false_deletions::doubtful_deletion;
 
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
@@ -202,6 +203,10 @@ impl WasmSyncRuntime {
         if get_document_purge_checkpoint(&mut storage, document_id)
             .map_err(crate::cmd_errors::repo_err)?
             .is_some()
+            && (is_attachment
+                || doubtful_deletion(&mut storage, document_id)
+                    .map_err(crate::cmd_errors::sync_err)?
+                    .is_none())
         {
             self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);

@@ -264,7 +264,10 @@ impl WasmSyncRuntime {
                                 .ok()
                                 .flatten()
                                 .is_some();
-                        if !is_purged {
+                        if !is_purged && doc_op.machine.was_terminally_purged() {
+                            // A false record was taken back, and folders wait for a listing.
+                            self.enqueue_durable_discovery_syncs(&mut storage);
+                        } else if !is_purged {
                             let app_kind = doc_op.machine.app_kind().to_owned();
                             record_completed_content_download(
                                 &mut self.download_history,

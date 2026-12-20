@@ -32,6 +32,34 @@ copy: an unsigned not-found answer never removes one. A proof that is refused
 during a deletion is recorded as a security incident under the same rule as in
 the document's own sync.
 
+## Records of earlier builds
+
+Earlier builds accepted the proof of a deletion in any organization. A server
+could make one up in an organization of its own, and the device then removed its
+copy and recorded the document as deleted for good. A document never changes its
+organization, so such a record contradicts the head that the device had verified
+before. The rows do not tell which of the two is false, because a server can
+have planted either. Only the signature under the first state of an
+organization's policy does: if the user founded the organization in which the
+device knows the document, the deletion elsewhere is false
+([`sync/false_deletions.rs`](../../packages/core/crates/tearleads-engine/src/sync/false_deletions.rs)).
+
+- Each start looks for such records with one local query. Without one, nothing
+  is requested. With some, the sync reads the policy of each organization in
+  question once, and only if the user has signed in on this device with their
+  own key.
+- If the user founded it, the record and the head of the other organization go,
+  the copy is no longer marked as deleted, and every folder of the true
+  organization is listed once from its beginning, because a deletion leaves no
+  trace of the folder. The verified head stays, so nobody can serve an older
+  state afterwards. Edits that were never sent wait until the folder is listed
+  again.
+- If somebody else founded it, nothing is taken back. The device records a
+  security incident and leaves the decision to the user.
+- Either answer is kept, so each deletion is looked into once. A refusal or an
+  answer that cannot be verified changes nothing and is asked for again at the
+  next start, and after a lost connection the sync asks again by itself.
+
 ## Before a purge is signed
 
 A purge is permanent, and the folder a document is shown in comes from an

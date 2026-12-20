@@ -19,6 +19,7 @@ use super::document_sync_types::WriterKeyIdentity;
 use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::executor_principals::commit_warmed_group_policies;
+use super::false_deletions::CheckDeletionsStep;
 use super::mutations::author::derive_container_manifest_from_state;
 use super::mutations::wire_types::is_already_deleted_container_error;
 use super::purge::{DocumentPurgeLocalMode, verify_and_commit_document_purge_proof_with_mode};
@@ -53,6 +54,8 @@ struct ParsedPurgeTargets {
 }
 
 enum PurgeRecoveryPhase {
+    /// The document is recorded as deleted, in an organization that it is not in.
+    CheckRecord(Box<CheckDeletionsStep>),
     StartFetchProof,
     AwaitProof,
     FetchContainerProjection {
@@ -105,6 +108,13 @@ impl RecoverDocumentPurgeStep {
         }
     }
 
+    /// Looks into the record of a deletion, instead of proving a new one.
+    pub(super) fn checking(mut self, known_organization_id: String) -> Self {
+        let check = CheckDeletionsStep::new(known_organization_id);
+        self.phase = PurgeRecoveryPhase::CheckRecord(Box::new(check));
+        self
+    }
+
     #[inline(never)]
     pub(super) fn step<P: StepPorts>(
         &mut self,
@@ -114,6 +124,13 @@ impl RecoverDocumentPurgeStep {
     ) -> Result<SyncStepProgress<()>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, PurgeRecoveryPhase::Done) {
+                PurgeRecoveryPhase::CheckRecord(mut check) => {
+                    let progress = check.step(deps, incoming.take(), warmed_users)?;
+                    if matches!(progress, SyncStepProgress::NeedHttp(_)) {
+                        self.phase = PurgeRecoveryPhase::CheckRecord(check);
+                    }
+                    return Ok(progress);
+                }
                 PurgeRecoveryPhase::StartFetchProof => {
                     let req = self.build_fetch_proof_request(deps)?;
                     self.phase = PurgeRecoveryPhase::AwaitProof;
