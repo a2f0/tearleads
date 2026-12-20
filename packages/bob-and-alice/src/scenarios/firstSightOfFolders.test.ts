@@ -141,8 +141,14 @@ test("a fresh install takes every folder of its own and of a joined organization
   expectNoSecurityIncidents(world);
 }, 300_000);
 
-// The server lists Alice's folder to Bob's new device, but hands out the policy
-// that says who founded the organization only to a session with two factors.
+/** What the device tells its user to do about sync, if anything. */
+async function notice(device: Device) {
+  const answer = await device.engine.dispatch({ method: "syncStatus" });
+  return answer.kind === "syncStatus" ? answer.status.primaryAttention : null;
+}
+
+// The server lists Alice's folder to Bob's new device, but hands out the policies
+// that the folder needs only to a session with two factors.
 test("a folder of an organization that wants two factors appears once they are on", async () => {
   world = await World.create();
   const { alice, bob, inTeam, own } = await shareTeamFolder(world);
@@ -154,13 +160,8 @@ test("a folder of an organization that wants two factors appears once they are o
   const fresh = await world.newDevice(bob);
   await goOnline(fresh);
   await until(
-    () =>
-      fresh.transport.history.some(
-        ({ errorCode, path }) =>
-          isOrganizationPolicyRead(path) &&
-          errorCode === "organization_two_factor_required",
-      ),
-    "a policy read that wants two factors",
+    async () => (await notice(fresh)) === "two_factor_required",
+    "Bob to be told that he needs two factors",
   );
   // His own folder needs no policy.
   await until(

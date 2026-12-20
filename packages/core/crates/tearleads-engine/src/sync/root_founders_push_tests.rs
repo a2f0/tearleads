@@ -57,10 +57,12 @@ impl Edited {
     fn new(device: &mut Device, by_a_stranger: bool) -> Self {
         let work = device.root_by(&device.carol, ORG_ID, WORK);
         know_from_before(device, &work);
-        let mut plans = make_root_plan(&mut TestRng(98), ORG_ID, PLANS, &device.carol);
-        if by_a_stranger {
-            plans = make_root_plan(&mut TestRng(98), ORG_ID, PLANS, &device.eve);
-        }
+        let maker = if by_a_stranger {
+            &device.eve
+        } else {
+            &device.carol
+        };
+        let plans = make_root_plan(&mut TestRng(98), ORG_ID, PLANS, maker);
         let mut plans = plans.writer_projection;
         if by_a_stranger {
             let carol = ContainerShareRecipient::User {
@@ -68,7 +70,7 @@ impl Edited {
                 access_level: "write",
             };
             let rng = &mut SplitMixRng(97);
-            plans = share_container_to(rng, &plans, &device.eve, &carol, SIGNED_AT).0;
+            plans = share_container_to(rng, &plans, maker, &carol, SIGNED_AT).0;
         }
         let document = document_in(device, &work);
         let update = "11111111-2222-4333-8444-5555555555e9";
@@ -91,6 +93,8 @@ impl Edited {
         after["linkedContainerPublicPaths"] = json!([{
             "containerId": PLANS, "containerKeyEpoch": 1, "path": plans["path"],
         }]);
+        after["documentContainerManifestHistory"] =
+            plans["containerKeks"][0]["containerManifestHistory"].clone();
         after["documentKekTargets"] = json!({
             "linkSetManifestHash": link_hash,
             "documentKeyTargetHash": compute_document_content_key_target_hash(&targets).unwrap(),
@@ -207,6 +211,7 @@ fn an_edit_is_not_sent_for_a_new_folder_that_a_stranger_made() {
     let mut edited = Edited::new(&mut device, true);
     let sent = edited.sync(&mut device, Policies::Served);
     assert_refused("stranger", sent, KeyingVerificationCode::SignerMismatch);
+    assert_eq!(device.asked.len(), 1, "{:?}", device.asked);
     let before = text(&edited.before["documentManifest"]["manifestHash"]);
     assert_eq!(edited.sent_for, [before]);
     assert!(!device.knows(ORG_ID, PLANS));
