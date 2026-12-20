@@ -46,6 +46,26 @@ test("a failed attach stays known when an overlapping one works", async () => {
   expect(result.current.attachFailed).toBe(true);
 });
 
+test("a late failure of the document shown before hides no other failure", async () => {
+  const late = Promise.withResolvers<void>();
+  const before = () => late.promise;
+  const { rerender, result } = renderHook(
+    ({ attach }) => useWatchedAttach(attach),
+    { initialProps: { attach: before } },
+  );
+  const pending = result.current.attach().catch(() => undefined);
+
+  rerender({ attach: refuse });
+  await act(() => result.current.attach().catch(() => undefined));
+  expect(result.current.attachFailed).toBe(true);
+
+  await act(async () => {
+    late.reject(new Error("the file is gone"));
+    await pending;
+  });
+  expect(result.current.attachFailed).toBe(true);
+});
+
 test("a failed attach is not shown on another document", async () => {
   const { rerender, result } = renderHook(
     ({ attach }) => useWatchedAttach(attach),

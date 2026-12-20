@@ -154,6 +154,21 @@ test("an attach that fails twice reports its error and names no file", async () 
   expect(note.getSnapshot().attachmentStorageKeyBySlotId).toEqual({});
 });
 
+test("an attach that the document does not take reports it", async () => {
+  const refusing = withDispatch((command, send) =>
+    send(
+      command.method === "applyDocumentSessionEdit"
+        ? { method: "listContainers" }
+        : command,
+    ),
+  );
+  const note = await openNote(refusing, "note-refusing");
+
+  await expect(note.attachFiles([UPLOAD])).rejects.toThrow("did not take");
+
+  expect(note.getSnapshot().attachments).toEqual([]);
+});
+
 test("a replacement that fails twice leaves the slot with its file, across restarts", async () => {
   const written = await openNote(client, "note-replacing");
   await written.attachFiles([UPLOAD]);

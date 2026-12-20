@@ -4,8 +4,8 @@ import { useCallback, useState } from "react";
  * Wraps a document's attach function and tells whether a call failed since the
  * last one started, so the document can say that a file is not attached. A call
  * that overlaps another one and works does not hide that the other one failed:
- * its file is still missing. The failure belongs to that function, so another
- * document's store starts without one.
+ * its file is still missing. Each function keeps its own failure, so one that
+ * arrives late from the document shown before touches no other document.
  */
 export function useWatchedAttach<Args extends ReadonlyArray<unknown>>(
   attach: (...args: Args) => void | Promise<void>,
@@ -13,20 +13,18 @@ export function useWatchedAttach<Args extends ReadonlyArray<unknown>>(
   readonly attach: (...args: Args) => Promise<void>;
   readonly attachFailed: boolean;
 } {
-  const [failed, setFailed] = useState<{ readonly attach: unknown } | null>(
-    null,
-  );
+  const [failed, setFailed] = useState<ReadonlySet<unknown>>(new Set());
   const watched = useCallback(
     async (...args: Args) => {
-      setFailed(null);
+      setFailed((known) => new Set([...known].filter((f) => f !== attach)));
       try {
         await attach(...args);
       } catch (error) {
-        setFailed({ attach });
+        setFailed((known) => new Set(known).add(attach));
         throw error;
       }
     },
     [attach],
   );
-  return { attach: watched, attachFailed: failed?.attach === attach };
+  return { attach: watched, attachFailed: failed.has(attach) };
 }

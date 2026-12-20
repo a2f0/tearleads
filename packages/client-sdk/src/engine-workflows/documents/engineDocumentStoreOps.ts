@@ -106,13 +106,12 @@ async function attachmentFileIsStored(
  * refuses the edit without storing anything: store the lost files again and
  * repeat it once.
  *
- * Throws the engine's error when it refuses the edit for another reason or twice,
- * so the caller can say that the files are not attached.
+ * Throws when the files are not attached in the end, so the caller can say so.
  */
 async function storeFilesAndApplyEdit(
   ctx: EngineDocumentOpsContext,
   files: ReadonlyArray<PreparedAttachment>,
-  edit: EngineDocumentSessionEdit,
+  edit: Parameters<EngineDocumentOpsContext["applyEdit"]>[0],
 ): Promise<void> {
   const options = {
     onBeforeApplySnapshot: () =>
@@ -126,9 +125,14 @@ async function storeFilesAndApplyEdit(
         ctx.getStatusBySlot(),
       ),
   };
+  const apply = async () => {
+    if (!(await ctx.applyEdit(edit, options))) {
+      throw new Error("The document did not take the attached files.");
+    }
+  };
   for (const file of files) await writeAttachmentFile(ctx.client, file);
   try {
-    await ctx.applyEdit(edit, options);
+    await apply();
   } catch (error) {
     let lostFile = false;
     for (const file of files) {
@@ -137,7 +141,8 @@ async function storeFilesAndApplyEdit(
       await writeAttachmentFile(ctx.client, file);
       if (!(await attachmentFileIsStored(ctx.client, file))) throw error;
     }
-    if (!lostFile || !(await ctx.applyEdit(edit, options))) throw error;
+    if (!lostFile) throw error;
+    await apply();
   }
 }
 
