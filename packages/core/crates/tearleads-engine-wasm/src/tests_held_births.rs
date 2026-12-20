@@ -256,6 +256,17 @@ fn an_open_document_knows_of_its_release_whatever_started_it() {
             go_online(&mut engine, false);
         }
         engine.host.advance_ms(delay_ms.max(MAX_BIRTH_HOLD_MS));
+        if event == "online" {
+            // With the ticket of a new session nothing has to be fetched first.
+            let now = engine.host.now_ms();
+            let session = json!({
+                "userId": USER_ID,
+                "token": "bearer-live-2",
+                "issuedAtMs": now,
+                "loginWsTicket": { "ticket": "ws-live-2", "issuedAtMs": now },
+            });
+            call_ok(&engine.host, &mut engine.state, "syncSetSession", &session);
+        }
         assert_eq!(queued(&engine.host, "doc-import"), 0, "{event}");
 
         match event {

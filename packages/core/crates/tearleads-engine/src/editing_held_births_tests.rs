@@ -35,6 +35,31 @@ fn import_options(local_id: &str) -> OpenDocumentSessionOptions {
     opts
 }
 
+type Import = (
+    TempTestDir,
+    NativeSqliteConnection,
+    TestRng,
+    DocumentSessionManager,
+);
+
+/// An import that has stored its document and waits for its file.
+fn start_import(name: &str, seed: u8) -> Result<Import, Box<dyn std::error::Error>> {
+    let dir = TempTestDir::new(name);
+    let mut conn = open_chacha_db(&dir, "held.db", 0x21);
+    let mut rng = TestRng(seed);
+    let mut mgr = DocumentSessionManager::new();
+    let _ = mgr.open_session(&mut conn, &mut rng, &import_options(LOCAL_ID))?;
+    Ok((dir, conn, rng, mgr))
+}
+
+fn release(
+    conn: &mut NativeSqliteConnection,
+    rng: &mut TestRng,
+    local_id: &str,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    Ok(release_held_birth(conn, rng, DOCUMENTS_APP_KIND, local_id)?)
+}
+
 fn type_text(
     mgr: &mut DocumentSessionManager,
     conn: &mut NativeSqliteConnection,
@@ -77,11 +102,7 @@ fn assert_second_update_follows_the_first(conn: &mut NativeSqliteConnection) -> 
 
 #[test]
 fn an_abandoned_import_is_queued_with_the_text_typed_since() -> TestResult {
-    let dir = TempTestDir::new("held-birth-release");
-    let mut conn = open_chacha_db(&dir, "held.db", 0x21);
-    let mut rng = TestRng(3);
-    let mut mgr = DocumentSessionManager::new();
-    let _ = mgr.open_session(&mut conn, &mut rng, &import_options(LOCAL_ID))?;
+    let (_dir, mut conn, mut rng, mgr) = start_import("held-birth-release", 3)?;
     // The app closes, and the hold survives in what was stored.
     let mut mgr = {
         drop(mgr);
@@ -94,12 +115,7 @@ fn an_abandoned_import_is_queued_with_the_text_typed_since() -> TestResult {
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].held_since, IMPORTED_AT, "typing does not renew it");
 
-    assert!(release_held_birth(
-        &mut conn,
-        &mut rng,
-        DOCUMENTS_APP_KIND,
-        LOCAL_ID
-    )?);
+    assert!(release(&mut conn, &mut rng, LOCAL_ID)?);
 
     let queued = list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, LOCAL_ID)?;
     assert_eq!(queued.len(), 1, "one update carries all of it");
@@ -114,12 +130,7 @@ fn an_abandoned_import_is_queued_with_the_text_typed_since() -> TestResult {
         Some(record.snapshot_end_version.as_str())
     );
 
-    assert!(!release_held_birth(
-        &mut conn,
-        &mut rng,
-        DOCUMENTS_APP_KIND,
-        LOCAL_ID
-    )?);
+    assert!(!release(&mut conn, &mut rng, LOCAL_ID)?);
     assert_eq!(queued_count(&mut conn)?, 1);
     assert_eq!(mgr.sync_refresh_all(&mut conn).len(), 0);
     let (unsaved, queued_up_to, current) =
@@ -135,17 +146,8 @@ fn an_abandoned_import_is_queued_with_the_text_typed_since() -> TestResult {
 /// has it, and refuses it from anybody but its writer.
 #[test]
 fn an_edit_after_the_release_does_not_send_what_another_device_wrote() -> TestResult {
-    let dir = TempTestDir::new("held-birth-remote-edit");
-    let mut conn = open_chacha_db(&dir, "remote.db", 0x26);
-    let mut rng = TestRng(15);
-    let mut mgr = DocumentSessionManager::new();
-    let _ = mgr.open_session(&mut conn, &mut rng, &import_options(LOCAL_ID))?;
-    assert!(release_held_birth(
-        &mut conn,
-        &mut rng,
-        DOCUMENTS_APP_KIND,
-        LOCAL_ID
-    )?);
+    let (_dir, mut conn, mut rng, mut mgr) = start_import("held-birth-remote-edit", 15)?;
+    assert!(release(&mut conn, &mut rng, LOCAL_ID)?);
     let birth = list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, LOCAL_ID)?.remove(0);
     let HistoryUpdateState::QueuedLocal { ref update_id, .. } = birth.state else {
         return Err("not a queued edit".into());
@@ -202,18 +204,9 @@ fn an_edit_after_the_release_does_not_send_what_another_device_wrote() -> TestRe
 
 #[test]
 fn an_import_that_is_still_running_attaches_its_file_after_the_release() -> TestResult {
-    let dir = TempTestDir::new("held-birth-slow-import");
-    let mut conn = open_chacha_db(&dir, "slow.db", 0x22);
-    let mut rng = TestRng(5);
-    let mut mgr = DocumentSessionManager::new();
-    let _ = mgr.open_session(&mut conn, &mut rng, &import_options(LOCAL_ID))?;
+    let (_dir, mut conn, mut rng, mut mgr) = start_import("held-birth-slow-import", 5)?;
 
-    assert!(release_held_birth(
-        &mut conn,
-        &mut rng,
-        DOCUMENTS_APP_KIND,
-        LOCAL_ID
-    )?);
+    assert!(release(&mut conn, &mut rng, LOCAL_ID)?);
     let attached = mgr.apply_edit(
         &mut conn,
         &mut rng,
@@ -252,12 +245,7 @@ fn a_document_that_holds_nothing_back_is_left_alone() -> TestResult {
     assert_eq!(queued_count(&mut conn)?, 1);
 
     for local_id in [LOCAL_ID, "doc-unknown"] {
-        assert!(!release_held_birth(
-            &mut conn,
-            &mut rng,
-            DOCUMENTS_APP_KIND,
-            local_id
-        )?);
+        assert!(!release(&mut conn, &mut rng, local_id)?);
     }
     assert_eq!(queued_count(&mut conn)?, 1);
     assert_eq!(
