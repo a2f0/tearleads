@@ -12,6 +12,8 @@ use tearleads_engine::admin::policy_mutations::{
 use super::super::names::cached_group;
 use super::*;
 
+#[path = "tests_remote_org_group_missing.rs"]
+mod missing;
 #[path = "tests_remote_org_group_restart.rs"]
 mod restart;
 
@@ -205,35 +207,38 @@ fn with_a_custom_group() -> (Groups, NativeCallbackHost) {
     (groups, server)
 }
 
-/// Each kind of group can have been stored with a state from outside.
-#[test]
-fn a_false_state_is_found_in_every_group() {
-    let outside = json!({
+/// Stores the newest state of `group` on `host`, and after it one from outside.
+fn accept_from_outside(host: &NativeCallbackHost, server: &NativeCallbackHost, group: &str) {
+    let storage = &mut HostStoragePort::new(server);
+    let stored = get_current_principal_policy_bundle(storage, "group", group);
+    let mut stored = stored.unwrap().unwrap();
+    let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+    let mut state = parse(&stored.current_state_json);
+    let mut before = parse(&stored.previous_states_json);
+    before.as_array_mut().unwrap().push(json!({
+        "state": state,
+        "projection": parse(&stored.current_projection_json),
+        "grants": parse(&stored.current_grants_json),
+    }));
+    let version = state["version"].as_i64().unwrap() + 1;
+    stored.state_hash = "f".repeat(64);
+    state["version"] = json!(version);
+    state["stateHash"] = json!(stored.state_hash);
+    state["externalAuthority"] = json!({
         "principalType": "group", "principalId": FOREIGN, "version": 1, "keyEpoch": 1,
         "stateHash": "e".repeat(64), "keyFingerprint": "d".repeat(64),
     });
+    stored.current_state_json = state.to_string();
+    stored.previous_states_json = before.to_string();
+    accept(host, &stored, version);
+}
+
+/// Each kind of group can have been stored with a state from outside.
+#[test]
+fn a_false_state_is_found_in_every_group() {
     for group in [ADMIN_GRP, MEMBER_GRP, GROUP_ID] {
         let (mut groups, server) = with_a_custom_group();
-        let storage = &mut HostStoragePort::new(&server);
-        let mut stored = get_current_principal_policy_bundle(storage, "group", group)
-            .unwrap()
-            .unwrap();
-        let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
-        let mut state = parse(&stored.current_state_json);
-        let mut before = parse(&stored.previous_states_json);
-        before.as_array_mut().unwrap().push(json!({
-            "state": state,
-            "projection": parse(&stored.current_projection_json),
-            "grants": parse(&stored.current_grants_json),
-        }));
-        let version = state["version"].as_i64().unwrap() + 1;
-        stored.state_hash = "f".repeat(64);
-        state["version"] = json!(version);
-        state["stateHash"] = json!(stored.state_hash);
-        state["externalAuthority"] = outside.clone();
-        stored.current_state_json = state.to_string();
-        stored.previous_states_json = before.to_string();
-        accept(&groups.host, &stored, version);
+        accept_from_outside(&groups.host, &server, group);
 
         let nobody = gen_keys(0xa1);
         let refused = load_history(&mut groups, &server, &nobody, group, &Value::Null);

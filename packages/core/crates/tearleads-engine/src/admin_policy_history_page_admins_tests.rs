@@ -136,7 +136,8 @@ fn a_stored_false_history_of_admins_vouches_for_no_group() {
 }
 
 /// Bob has left Admins. He signed another state of it all the same, and cited the
-/// one that he was an admin in, which an earlier version took.
+/// one that he was an admin in, which an earlier version took. Neither the page of the
+/// organization nor that of Team, which the device has not stored, goes on from there.
 #[test]
 fn a_stored_state_of_admins_that_cites_admins_vouches_for_no_group() {
     let (mut world, _) = a_long_history_and_another_one_of_admins(true);
@@ -158,17 +159,28 @@ fn a_stored_state_of_admins_that_cites_admins_vouches_for_no_group() {
     held.current_state_json = state.to_string();
     held.previous_states_json = before.to_string();
 
-    let dir = TempTestDir::new("history-page-admins-cite-admins");
-    let mut device = new_device(&dir);
-    let hash = &held.state_hash;
-    let _ =
-        advance_principal_policy_checkpoint(&mut device, "group", ADMINS, ORG, 4, hash, SIGNED_AT)
-            .unwrap();
-    assert!(save_current_principal_policy_bundle(&mut device, &held, 4, None, None, &[]).unwrap());
-    let page = world.server().read(&mut device, world.read(None));
-    let refused = format!("{:?}", page.unwrap_err());
-    assert!(refused.contains("FalseGroupPolicy"), "{refused}");
-    assert!(refused.contains(ADMINS), "{refused}");
+    for about_team in [false, true] {
+        let dir = TempTestDir::new("history-page-admins-cite-admins");
+        let device = &mut new_device(&dir);
+        let hash = &held.state_hash;
+        let _ =
+            advance_principal_policy_checkpoint(device, "group", ADMINS, ORG, 4, hash, SIGNED_AT)
+                .unwrap();
+        assert!(save_current_principal_policy_bundle(device, &held, 4, None, None, &[]).unwrap());
+        let mut server = world.server();
+        let read = if about_team {
+            world.copy_to(device, "organization", ORG);
+            world.group_read(&server, TEAM)
+        } else {
+            world.read(None)
+        };
+        let refused = format!("{:?}", server.read(device, read));
+        assert!(
+            refused.contains("FalseGroupPolicy"),
+            "{about_team}: {refused}"
+        );
+        assert!(refused.contains(ADMINS), "{about_team}: {refused}");
+    }
 }
 
 /// The device knows no Admins.

@@ -132,6 +132,33 @@ fn a_missing_key_is_told_apart_from_a_name_that_does_not_open() -> TestRes<()> {
     Ok(())
 }
 
+/// A container that came damaged says nothing about the name, so the page reads it again.
+#[test]
+fn a_name_opens_after_a_container_that_did_not() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    init_sync(&mut h)?;
+    let fx = build_kek_fixture(&h.host)?;
+    let sealed = seal_name(&h, &fx, &fx.epoch_id, &fx.kek)?;
+    let mut damaged = fx.projection.clone();
+    damaged["path"] = serde_json::json!([]);
+    let mut request = OpenGroupNameRequest {
+        organization_id: ORG_ID.to_owned(),
+        group_id: GROUP_ID.to_owned(),
+        state_hash: cache_group(&h, &sealed)?,
+        projection_json: Some(damaged.to_string()),
+        caller_keys: Some(fx.by_user()),
+    };
+    let rpc = sync_rpc("OpenGroupName");
+    let message = h.expect_err_message(&rpc, &request, ErrorCode::Internal)?;
+    assert!(message.contains("must match containerKeks"), "{message}");
+    assert!(!message.contains("[group_name_unreadable]"), "{message}");
+
+    request.projection_json = Some(fx.projection.to_string());
+    let opened: OpenGroupNameResponse = h.call(&rpc, &request)?;
+    assert_eq!(opened.name, "Family");
+    Ok(())
+}
+
 #[test]
 fn a_group_name_opens_from_the_policy_the_engine_verified() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;

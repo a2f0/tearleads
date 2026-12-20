@@ -24,10 +24,15 @@ fn started(host: NativeCallbackHost, user_id: &str) -> ProtoHarness {
 
 /// Another device, which has stored what it read of the organization from `server`.
 fn downloaded(server: &Groups) -> Groups {
+    with_groups(server, &[ADMIN_GRP, MEMBER_GRP, GROUP_ID])
+}
+
+/// Another device, which has read only `groups` and the organization from `server`.
+pub(super) fn with_groups(server: &Groups, groups: &[&str]) -> Groups {
     let mut device = Groups::new();
     (device.host, device.state) = setup_sync(true);
     let nobody = gen_keys(0xb1);
-    for group in [ADMIN_GRP, MEMBER_GRP, GROUP_ID] {
+    for group in groups {
         let read = load_history(&mut device, &server.host, &nobody, group, &Value::Null);
         assert_eq!(read["ok"], true, "{read}");
     }

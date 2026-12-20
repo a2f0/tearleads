@@ -51,9 +51,6 @@ pub(crate) fn adopt_committed_groups<S: StoragePort + ?Sized>(
     let Some(executor) = executor else {
         return;
     };
-    // An answer that is on its way may now be older than what is stored, without
-    // the server being at fault.
-    executor.note_trust_commit();
     let keys = merge_caller_keys(keys, Some(executor.caller_keys()));
     for (group_id, state_hash) in cached {
         if let Ok(summary) = load_cached_group_policy(storage, &group_id, &state_hash) {
