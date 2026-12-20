@@ -54,6 +54,7 @@ mod commands_remote_containers;
 mod commands_remote_containers_parse;
 mod commands_remote_containers_rotate;
 mod commands_remote_dispatch;
+mod commands_remote_enrollment_precommit;
 mod commands_remote_org;
 mod commands_remote_org_admission;
 #[cfg(feature = "billing")]
@@ -373,6 +374,10 @@ mod tests_remote_purge_unsent;
 mod tests_remote_reset;
 #[cfg(test)]
 mod tests_remote_roster_rotation;
+#[cfg(test)]
+mod tests_remote_unanswered_enrollment;
+#[cfg(test)]
+mod tests_remote_unanswered_recovery;
 #[cfg(test)]
 mod tests_remote_unanswered_rotation;
 #[cfg(test)]

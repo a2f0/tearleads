@@ -24,7 +24,7 @@ use crate::commands_remote_org::OrgWorkflowSpec;
 use crate::commands_remote_org_billing::{OrgBillingSpec, RootBillingAdminSpec};
 use crate::commands_remote_recover_attachments::RecoverDetachedAttachmentsOpState;
 use crate::commands_remote_root::RootAdminSpec;
-use crate::commands_remote_rotation_marker::OrgAttemptReplayState;
+use crate::commands_remote_rotation_marker::TapePrecommitReplay;
 use crate::commands_remote_verify_history::VerifyDocumentHistoryOpState;
 use crate::commands_verified_read::VerifiedReadOpState;
 pub(crate) use crate::remote_tape_codec::{
@@ -238,7 +238,7 @@ pub(crate) struct TapeRun {
     pub(crate) completed: Vec<RecordedHttpStep>,
     pub(crate) rng_tape: Zeroizing<Vec<u8>>,
     pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
-    pub(crate) org_attempt_replay: Option<Box<OrgAttemptReplayState>>,
+    pub(crate) precommit_replay: TapePrecommitReplay,
 }
 
 /// In-flight tape-replayed remote workflow state.
