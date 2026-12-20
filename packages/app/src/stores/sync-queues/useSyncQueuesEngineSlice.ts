@@ -4,7 +4,10 @@ import type {
   EngineSliceView,
   RecoverySummary,
 } from "@tearleads/client-sdk";
-import { countOrgScopedItems } from "@tearleads/client-sdk/engine-workflows";
+import {
+  countOrgScopedItems,
+  isEngineFolderMoveIntent,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 
 /**
@@ -16,16 +19,6 @@ export function useSyncQueuesEngineSlice(
   params?: EngineSliceParamsMap["sync-queues"],
 ): EngineSliceView<"sync-queues"> | null {
   return useOptionalEngineSlice("sync-queues", params);
-}
-
-function isPendingFolderMoveIntent(
-  intent: EngineSliceStateMap["sync-queues"]["intents"][number],
-): boolean {
-  const isContainerMove =
-    intent.lane === "container-move" || intent.intentType === "container.move";
-  const isActive =
-    intent.syncStatus === "pending" || intent.syncStatus === "blocked";
-  return isContainerMove && isActive;
 }
 
 /**
@@ -59,7 +52,7 @@ export function projectSyncQueuesEngineRecoverySummary(
     accessibleSet,
   );
   const pendingFolderMoveCount = state.intents.filter(
-    isPendingFolderMoveIntent,
+    isEngineFolderMoveIntent,
   ).length;
   const noticeCount = notices.active + notices.detached;
   const orphanedDocumentCount =

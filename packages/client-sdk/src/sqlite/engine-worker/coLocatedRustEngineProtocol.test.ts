@@ -330,10 +330,10 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       },
       {
         id: 114,
-        lane: "document",
+        lane: "document.placement",
         limit: 25,
         method: "listLocalIntents",
-        status: "queued",
+        status: "pending",
       },
       { id: 115, method: "listLocalSyncNotices" },
       { id: 116, limit: 15, method: "listSecurityIncidents" },

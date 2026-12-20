@@ -7,6 +7,7 @@ import type {
   EngineSecurityIncidentSummary,
   EngineWasmHostBase,
 } from "./engineCommandTypes";
+import type { EngineListLocalIntentsOptions } from "./engineLocalIntents";
 import type {
   EngineWasmRealtimeState,
   EngineWasmSyncLifecycle,
@@ -108,11 +109,8 @@ export interface EngineCalendarSliceState {
   readonly items: ReadonlyArray<EngineWasmCalendarItem>;
 }
 
-export interface EngineSyncQueuesSliceParams {
-  readonly lane?: string;
-  readonly status?: string;
-  readonly limit?: number;
-}
+/** Selects `intents`, as `listLocalIntents` does. */
+export type EngineSyncQueuesSliceParams = EngineListLocalIntentsOptions;
 
 export interface EngineSyncQueuesSliceState {
   readonly syncStatus: EngineWasmSyncStatus | null;
