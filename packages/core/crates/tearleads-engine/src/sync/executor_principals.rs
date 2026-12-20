@@ -81,6 +81,11 @@ impl StagedGroupPolicyWarmup {
         self.checkpoints.push(checkpoint);
         true
     }
+    pub(super) fn is_empty(&self) -> bool {
+        self.checkpoints.is_empty()
+            && self.policies.is_empty()
+            && self.group_secret_keys_by_epoch_id.is_empty()
+    }
 }
 
 impl std::fmt::Debug for StagedGroupPolicyWarmup {

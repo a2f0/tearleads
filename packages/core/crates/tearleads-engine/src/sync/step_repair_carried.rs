@@ -235,7 +235,7 @@ pub(super) fn people_of_descendants<P: StepPorts>(
     mut staged: StagedGroupPolicyWarmup,
 ) -> Result<OutdatedRecipients, SyncError> {
     let people = named_people(deps, served_by_id)?;
-    let has_staged = !staged.checkpoints.is_empty() || !staged.policies.is_empty();
+    let has_staged = !staged.is_empty();
     if held.is_empty() && people.is_empty() && !has_staged {
         return Ok(people);
     }

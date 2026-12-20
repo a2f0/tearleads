@@ -63,7 +63,7 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
     let env = &deps.env;
     let (accepted, stored) = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
         let outcome = accept_served(tx, env, target, projection, verified, &held, &merged_groups)?;
-        if !staged.checkpoints.is_empty() || !staged.policies.is_empty() {
+        if !staged.is_empty() {
             let mut founder_orgs = primary_founder_orgs;
             for (id, _) in &outcome.extras {
                 if let Some(orgs) = extra_founder_orgs.get(id) {
@@ -120,4 +120,16 @@ pub(super) fn retain_staged_for_group_refs(
         }
     }
     staged.policies = kept_policies;
+    let mut kept_keys = tearleads_core::canonical::StringMap::new();
+    for (epoch_id, secret) in std::mem::take(&mut staged.group_secret_keys_by_epoch_id) {
+        let kept = epoch_id
+            .strip_prefix("group:")
+            .and_then(|rest| rest.rsplit_once(':'))
+            .and_then(|(rest, _)| rest.rsplit_once(':'))
+            .is_some_and(|(pid, _)| allowed.contains(pid));
+        if kept {
+            let _ = kept_keys.insert(epoch_id, secret);
+        }
+    }
+    staged.group_secret_keys_by_epoch_id = kept_keys;
 }

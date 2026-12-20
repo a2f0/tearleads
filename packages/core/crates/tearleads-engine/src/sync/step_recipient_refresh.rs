@@ -295,6 +295,7 @@ impl RecipientRefreshStep {
         match self.step_deferred(deps, incoming)? {
             SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
             SyncStepProgress::Done(DeferredSignerWarmup { staged, .. }) => {
+                let has_checkpoints = !staged.checkpoints.is_empty();
                 let (_, _, _, policies, caller_keys) = deps.exec.split_trust_mut();
                 commit_warmed_group_policies(
                     deps.storage,
@@ -303,7 +304,9 @@ impl RecipientRefreshStep {
                     caller_keys,
                     deps.env.now_iso,
                 )?;
-                deps.exec.note_trust_commit();
+                if has_checkpoints {
+                    deps.exec.note_trust_commit();
+                }
                 Ok(SyncStepProgress::Done(()))
             }
         }
