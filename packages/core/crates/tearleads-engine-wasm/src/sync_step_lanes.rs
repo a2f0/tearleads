@@ -30,6 +30,7 @@ use crate::sync_effects::{
     StepHttpPort,
 };
 use crate::sync_lanes::LaneStartOutcome;
+use crate::sync_requeue::HeldWrites;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
@@ -278,6 +279,7 @@ impl WasmSyncRuntime {
                     .settle_lane(op.admitted_key(), op.admitted_token());
                 match op {
                     LiveSyncOp::Document(ref doc_op) => {
+                        self.note_held_writes(HeldWrites::of_document(doc_op));
                         let mut storage = HostStoragePort::new(host);
                         let is_purged =
                             get_document_purge_checkpoint(&mut storage, &doc_op.document_id)
@@ -305,6 +307,7 @@ impl WasmSyncRuntime {
                         }
                     }
                     LiveSyncOp::Attachment(ref mut att_op) => {
+                        self.note_held_writes(HeldWrites::of_attachments(att_op));
                         let downloads = att_op.machine.take_completed_downloads();
                         if !downloads.is_empty() {
                             let mut storage = HostStoragePort::new(host);

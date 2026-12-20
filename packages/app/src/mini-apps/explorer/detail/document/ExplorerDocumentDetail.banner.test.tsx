@@ -2,16 +2,15 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentObjectSyncState,
   type ContainerDocumentQueries,
+  type ContainerNode,
   type DocumentSummary,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import * as DocumentTypeRegistry from "../../../../document-types/registry";
 import { EXPLORER_LABELS } from "../../labels";
-import {
-  type ExplorerDocumentBannerControls,
-  ExplorerDocumentDetail,
-} from "./ExplorerDocumentDetail";
+import type { ExplorerDocumentBannerControls } from "../recovery/ExplorerDocumentAttentionBanner";
+import { ExplorerDocumentDetail } from "./ExplorerDocumentDetail";
 
 const spies: Array<{ mockRestore: () => void }> = [];
 
@@ -99,11 +98,12 @@ function makeSummary(
   };
 }
 
-function renderDetail(params: {
+function detailElement(params: {
   accessibleOrganizationIds?: ReadonlyArray<string>;
   controls?: ExplorerDocumentBannerControls;
   inTrash?: boolean;
   loadOrphanedDocumentSummary?: ContainerDocumentQueries["loadOrphanedDocumentSummary"];
+  nodes?: ReadonlyArray<ContainerNode>;
   readOnly?: boolean;
   selectedDocument: DocumentSummary;
   syncState: ContainerDocumentObjectSyncState;
@@ -113,7 +113,7 @@ function renderDetail(params: {
     loadOrphanedDocumentSummary:
       params.loadOrphanedDocumentSummary ?? (async () => null),
   } as unknown as ContainerDocumentQueries;
-  return render(
+  return (
     <ExplorerDocumentDetail
       accessibleOrganizationIds={params.accessibleOrganizationIds}
       bannerControls={params.controls}
@@ -126,7 +126,7 @@ function renderDetail(params: {
       inTrash={params.inTrash}
       initialEditing
       logError={mock(() => undefined)}
-      nodes={[]}
+      nodes={params.nodes ?? []}
       onInitialEditingConsumed={() => undefined}
       onOpenMenu={() => undefined}
       online
@@ -134,8 +134,12 @@ function renderDetail(params: {
       refreshError={null}
       selectedDocument={params.selectedDocument}
       showHeaderSyncIndicator={false}
-    />,
+    />
   );
+}
+
+function renderDetail(params: Parameters<typeof detailElement>[0]) {
+  return render(detailElement(params));
 }
 
 test("remotely_purged document renders read-only with Save a copy and Discard local copy actions", async () => {
@@ -200,6 +204,107 @@ test("write_access_denied locks editing and exposes Save a copy, Discard local e
   );
   expect(calls).toEqual(["outgoing:document::doc-1"]);
 });
+
+const SHARED_CHILD: ReadonlyArray<ContainerNode> = [
+  ["shared-1", "Shared", null] as const,
+  ["folder-1", "Child", "shared-1"] as const,
+].map(([id, name, parentId]) => ({
+  id,
+  kind: "container",
+  name,
+  organizationId: "org-1",
+  parentId,
+  syncState: syncedContainerDocumentObjectSyncState,
+}));
+
+test("the question before cancelling a move closes when the move has ended", async () => {
+  stubDocumentViewer();
+  const { calls, controls } = makeControls();
+  const refused: ContainerDocumentObjectSyncState = {
+    ...syncedContainerDocumentObjectSyncState,
+    category: "access-lost",
+    refusalCode: "move_access_denied",
+    refusedMove: { returnContainerId: null },
+    status: "blocked",
+  };
+  const detail = { controls, selectedDocument: makeSummary() };
+  const view = renderDetail({ ...detail, syncState: refused });
+  const cancelMove = { name: EXPLORER_LABELS.writeQueueCancelMoveAction };
+  fireEvent.click(await view.findByRole("button", cancelMove));
+  // The folder is not known, so the question says it in general.
+  expect(view.getByRole("dialog").textContent).toContain(
+    "It then stays in the folder where the server has it.",
+  );
+
+  view.rerender(
+    detailElement({
+      ...detail,
+      syncState: syncedContainerDocumentObjectSyncState,
+    }),
+  );
+  await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
+  view.rerender(detailElement({ ...detail, syncState: refused }));
+  await view.findByRole("button", cancelMove);
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(calls).toEqual([]);
+});
+
+test.each([
+  ["move_access_denied", "access-lost", "Move could not complete"],
+  ["destination_deleted", "limit-exceeded", "Move destination unavailable"],
+  ["server_rejected", "sync-problem", "Sync problem"],
+  ["two_factor_required", "waiting", "Two-factor authentication required"],
+] as const)(
+  "a note whose move was refused (%s) says that nothing is sent and asks before it is",
+  async (refusalCode, category, title) => {
+    stubDocumentViewer();
+    const { calls, controls } = makeControls();
+    const view = renderDetail({
+      controls,
+      nodes: SHARED_CHILD,
+      selectedDocument: makeSummary(),
+      // Nothing is written yet.
+      syncState: {
+        ...syncedContainerDocumentObjectSyncState,
+        category,
+        refusedMove: { returnContainerId: "folder-1" },
+        refusalCode,
+        status: "blocked",
+      },
+    });
+
+    await waitFor(() => expect(view.getByText(title)).toBeTruthy());
+    expect(view.container.textContent).toContain(
+      EXPLORER_LABELS.writeQueueRefusedMoveHint,
+    );
+    const viewer = view.getByTestId("stub-doc-app");
+    expect(viewer.getAttribute("data-readonly")).toBe("false");
+
+    const cancelMove = { name: EXPLORER_LABELS.writeQueueCancelMoveAction };
+    fireEvent.click(view.getByRole("button", cancelMove));
+    const question = view.getByRole("dialog").textContent;
+    expect(question).toContain(
+      'It is then in "Shared / Child" again. Changes that waited',
+    );
+    expect(question).toContain("everyone with access to that folder can read");
+    fireEvent.click(
+      view.getByRole("button", {
+        name: "Keep waiting",
+      }),
+    );
+    expect(view.queryByRole("dialog")).toBeNull();
+    expect(calls).toEqual([]);
+
+    fireEvent.click(view.getByRole("button", cancelMove));
+    const submit = view
+      .getByRole("dialog")
+      .querySelector('button[type="submit"]');
+    if (!submit) throw new Error("Missing cancel confirmation");
+    fireEvent.click(submit);
+    expect(calls).toEqual(["cancel-move:doc-1"]);
+    expect(view.queryByRole("dialog")).toBeNull();
+  },
+);
 
 test("orphaned document distinguishes active-org orphan from detached-org orphan via loadOrphanedDocumentSummary", async () => {
   stubDocumentViewer();

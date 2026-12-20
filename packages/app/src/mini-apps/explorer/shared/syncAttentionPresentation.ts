@@ -40,6 +40,7 @@ const REFUSAL_REASON_LABELS: Record<SyncRefusalCode, string | null> = {
     EXPLORER_LABELS.writeQueueRefusalCarriedRekeyLimitReached,
   container_cycle: EXPLORER_LABELS.writeQueueEntryReasonContainerCycle,
   destination_deleted: EXPLORER_LABELS.writeQueueRefusalDestinationDeleted,
+  folder_move_refused: EXPLORER_LABELS.writeQueueRefusalFolderMoveRefused,
   foreign_container_create:
     EXPLORER_LABELS.writeQueueRefusalForeignContainerCreate,
   foreign_document_create:
@@ -322,13 +323,21 @@ export function resolveDocumentAttentionBanner(
   const reason = input.syncState.refusalCode
     ? getSyncRefusalReasonLabel(input.syncState.refusalCode)
     : null;
-  return (
-    resolveOrphanedOrPurgedBanner(input, saveCopyActions) ??
+  const lost = resolveOrphanedOrPurgedBanner(input, saveCopyActions);
+  if (lost) return lost;
+  const banner =
     resolveWriteDeniedOrTrashBanner(input, saveCopyActions) ??
     resolvePolicyOrLimitBanner(input, saveCopyActions, reason) ??
     resolveForeignCreateBanner(input, saveCopyActions, reason) ??
-    resolveMoveOrProblemBanner(input, saveCopyActions, reason)
-  );
+    resolveMoveOrProblemBanner(input, saveCopyActions, reason);
+  if (!banner || !input.hasPendingMove) return banner;
+  return {
+    ...banner,
+    actions: banner.actions.includes("cancel-move")
+      ? banner.actions
+      : ["cancel-move", ...banner.actions],
+    description: `${banner.description} ${EXPLORER_LABELS.writeQueueRefusedMoveHint}`,
+  };
 }
 
 export interface LocalSyncNoticePresentation {
@@ -376,6 +385,7 @@ const NON_RETRYABLE_REFUSALS: ReadonlySet<SyncRefusalCode> = new Set([
 const TRANSIENT_CREATE_HOLDS: ReadonlySet<SyncRefusalCode> = new Set([
   "awaiting_parent_listing",
   "billing_paused",
+  "folder_move_refused",
   "parent_not_synced",
   "slot_taken",
   "two_factor_required",

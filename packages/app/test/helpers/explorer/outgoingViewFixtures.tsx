@@ -14,9 +14,7 @@ const EMPTY_SNAPSHOT: DomainSyncSnapshot = {
 };
 
 /** The Outgoing tab's view, from what its panel would have read. */
-export function renderOutgoingView(
-  overrides: Partial<OutgoingViewProps> = {},
-): RenderResult {
+export function outgoingView(overrides: Partial<OutgoingViewProps> = {}) {
   const props: OutgoingViewProps = {
     billingBlockedOrganizationId: null,
     discardPendingWrites: () => undefined,
@@ -39,7 +37,13 @@ export function renderOutgoingView(
     writes: [],
     ...overrides,
   };
-  return render(<ExplorerOutgoingView {...props} />);
+  return <ExplorerOutgoingView {...props} />;
+}
+
+export function renderOutgoingView(
+  overrides: Partial<OutgoingViewProps> = {},
+): RenderResult {
+  return render(outgoingView(overrides));
 }
 
 /** The table row holding `element`, such as a row's open button. */

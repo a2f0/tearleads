@@ -102,6 +102,7 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
         sync.pending_document_syncs.clear();
         sync.pending_metadata_syncs.clear();
         sync.pending_attachment_syncs.clear();
+        sync.held_by_moves.clear();
         let _ = sync.pending_org_read_model_syncs.remove(organization_id);
         *sync.engine.held_citations_mut() = HeldProjectionCitations::default();
         if let Some(exec) = sync.executor.as_mut() {

@@ -236,10 +236,6 @@ pub fn is_request_due(request: SyncLaneRequest, now_ms: f64) -> bool {
     }
 }
 
-fn is_requested_lane_available(lane: &CoordinatorLaneInput, now_ms: f64) -> bool {
-    lane.pump_driven && is_request_due(lane.request, now_ms) && !owns_live_run(lane.run)
-}
-
 fn can_start_requested_lane(lane: &CoordinatorLaneInput, now_ms: f64) -> bool {
     lane.pump_driven
         && matches!(lane.run, SyncLaneRun::Idle)
@@ -266,6 +262,7 @@ fn compare_requested_lanes(left: &CoordinatorLaneInput, right: &CoordinatorLaneI
 /// Selects and admits the next lane to start under `SyncLaneConcurrency.tla`:
 /// bounded concurrency (`DOCUMENT_LANE_CONCURRENCY`), exclusive structural
 /// phase barrier, watchdog-abandoned barrier exemption, and priority/fairness ordering.
+/// A structural lane that waits after a failure holds no barrier until it may start.
 #[must_use]
 pub fn select_coordinator_lane(
     lanes: &[CoordinatorLaneInput],
@@ -273,7 +270,7 @@ pub fn select_coordinator_lane(
     disposed: bool,
 ) -> CoordinatorSelection {
     let structural_available = lanes.iter().any(|lane| {
-        lane.phase == SyncLanePhase::Structural && is_requested_lane_available(lane, now_ms)
+        lane.phase == SyncLanePhase::Structural && can_start_requested_lane(lane, now_ms)
     });
 
     let has_runnable_work = !disposed
@@ -285,7 +282,7 @@ pub fn select_coordinator_lane(
     let structural_pending = lanes.iter().any(|lane| {
         lane.phase == SyncLanePhase::Structural
             && ((lane.pump_driven && matches!(lane.run, SyncLaneRun::Running { .. }))
-                || is_requested_lane_available(lane, now_ms))
+                || can_start_requested_lane(lane, now_ms))
     });
 
     if disposed {
@@ -465,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn delayed_structural_lane_does_not_block_document_lanes_until_due() {
+    fn structural_lane_blocks_document_lanes_only_when_it_may_start() {
         let mut structural = lane("struct:local_intents", SyncLanePhase::Structural, 0);
         structural.request = SyncLaneRequest::Delayed {
             not_before_at_ms: 500.0,
@@ -476,6 +473,13 @@ mod tests {
         assert!(!before.structural_pending);
         assert!(before.has_runnable_work);
         assert_eq!(before.admitted_lane_key.as_deref(), Some("doc:d1"));
+
+        let mut failed = structural.clone();
+        failed.run = SyncLaneRun::BackingOff { token: 3 };
+        failed.request = SyncLaneRequest::Queued;
+        let waiting = select_coordinator_lane(&[failed, doc.clone()], 500.0, false);
+        assert!(!waiting.structural_pending && waiting.has_runnable_work);
+        assert_eq!(waiting.admitted_lane_key.as_deref(), Some("doc:d1"));
 
         let at_due = select_coordinator_lane(&[structural, doc], 500.0, false);
         assert!(at_due.structural_pending);

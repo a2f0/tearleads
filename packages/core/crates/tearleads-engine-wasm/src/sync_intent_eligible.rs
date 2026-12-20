@@ -14,14 +14,18 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status_bounded,
 };
+use tearleads_client::repos::waiting_moves::{
+    container_takes_nothing_yet, container_waits_for_move,
+};
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::coordinator::SyncEngine;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::sync_intent_documents::select_local_document_create;
 use crate::sync_intent_lanes::ReplayWorkItem;
 use crate::sync_intent_reconcile::{listed_group_names_roots, waits_for_listed_role};
 use crate::sync_intent_select::MAX_INTENT_SCAN;
+use crate::sync_refused_moves::RefusedBefore;
 use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) enum SelectedIntent {
@@ -34,6 +38,12 @@ pub(crate) enum SelectedIntent {
         retry_at_ms: u64,
     },
     None,
+}
+
+impl SelectedIntent {
+    fn run(intent: LocalIntentRecord) -> Self {
+        Self::Run(Box::new(ReplayWorkItem::Intent(Box::new(intent))))
+    }
 }
 
 /// Returns `true` when `container_id` still owns an unsynced `container.create`
@@ -53,10 +63,8 @@ pub(crate) fn has_unsynced_container_create_intent<S: StoragePort + ?Sized>(
 fn select_create_intent<S: StoragePort + ?Sized>(
     runtime: &WasmSyncRuntime,
     storage: &mut S,
-    now_ms: u64,
     waiting_parent: &mut Option<String>,
-    cooldown_retry_at: &mut Option<u64>,
-    expired_retry: &mut Option<LocalIntentRecord>,
+    later: &mut RefusedBefore,
 ) -> Result<Option<LocalIntentRecord>, SyncError> {
     let engine = &runtime.engine;
     for intent in list_local_intents_by_lane_status_bounded(
@@ -120,20 +128,14 @@ fn select_create_intent<S: StoragePort + ?Sized>(
         if !subject_hydrated
             && (get_container(storage, &intent.target_container_id)?
                 .is_some_and(|p| p.server_created_at.is_none())
-                || has_unsynced_container_create_intent(storage, &intent.target_container_id)?)
+                || container_takes_nothing_yet(storage, &intent.target_container_id)?)
         {
             continue;
         }
-        if let Some(retry_after_ms) = runtime.adoption_retry_until_ms(&intent.subject_id) {
-            if now_ms < retry_after_ms {
-                *cooldown_retry_at =
-                    Some(cooldown_retry_at.map_or(retry_after_ms, |prev| prev.min(retry_after_ms)));
-            } else if expired_retry.is_none() {
-                *expired_retry = Some(intent);
-            }
-            continue;
+        let next = runtime.unless_refused_before(intent, later);
+        if next.is_some() {
+            return Ok(next);
         }
-        return Ok(Some(intent));
     }
     Ok(None)
 }
@@ -264,23 +266,16 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
 ) -> Result<SelectedIntent, SyncError> {
     let engine = &runtime.engine;
     let mut storage = HostStoragePort::new(host);
-    let (mut waiting_parent, mut cooldown_retry_at, mut expired_create_retry) = (None, None, None);
+    let mut waiting_parent = None;
+    let mut later = RefusedBefore::at(host.now_ms());
 
     if let Some(reconcile) = select_local_container_reconciliation(runtime, &mut storage)? {
         return Ok(SelectedIntent::Run(Box::new(reconcile)));
     }
 
-    if let Some(intent) = select_create_intent(
-        runtime,
-        &mut storage,
-        host.now_ms(),
-        &mut waiting_parent,
-        &mut cooldown_retry_at,
-        &mut expired_create_retry,
-    )? {
-        return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
-            Box::new(intent),
-        ))));
+    let create = select_create_intent(runtime, &mut storage, &mut waiting_parent, &mut later)?;
+    if let Some(intent) = create {
+        return Ok(SelectedIntent::run(intent));
     }
     for intent in list_local_intents_by_lane_status_bounded(
         &mut storage,
@@ -295,7 +290,7 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
             continue;
         }
         if has_unsynced_container_create_intent(&mut storage, &intent.subject_id)?
-            || has_unsynced_container_create_intent(&mut storage, &intent.target_container_id)?
+            || container_takes_nothing_yet(&mut storage, &intent.target_container_id)?
         {
             continue;
         }
@@ -304,9 +299,9 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         {
             continue;
         }
-        return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
-            Box::new(intent),
-        ))));
+        if let Some(intent) = runtime.unless_refused_before(intent, &mut later) {
+            return Ok(SelectedIntent::run(intent));
+        }
     }
     for intent in list_local_intents_by_lane_status_bounded(
         &mut storage,
@@ -326,98 +321,50 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         let targets = list_intent_link_targets(&mut storage, std::slice::from_ref(&intent.id))?
             .remove(&intent.id)
             .unwrap_or_default();
-        let mut blocked_local = false;
+        // Without a list, the entry moves the note into the folder that it names.
+        let mut blocked_local = targets.is_empty()
+            && container_waits_for_move(&mut storage, &intent.target_container_id)?;
         for t in &targets {
-            if matches!(
-                t.operation,
-                IntentLinkOperation::Link | IntentLinkOperation::Keep
-            ) && (get_container(&mut storage, &t.container_id)?
-                .is_some_and(|c| c.server_created_at.is_none())
-                || has_unsynced_container_create_intent(&mut storage, &t.container_id)?)
+            // A folder that the note stays in gets nothing new, so its move is no reason.
+            let folder = &t.container_id;
+            let waits = match t.operation {
+                IntentLinkOperation::Link => container_takes_nothing_yet(&mut storage, folder)?,
+                IntentLinkOperation::Keep => {
+                    has_unsynced_container_create_intent(&mut storage, folder)?
+                }
+                IntentLinkOperation::Unlink => continue,
+            };
+            if waits
+                || get_container(&mut storage, folder)?
+                    .is_some_and(|c| c.server_created_at.is_none())
             {
                 blocked_local = true;
                 break;
             }
         }
-        if !blocked_local {
-            return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
-                Box::new(intent),
-            ))));
+        if blocked_local {
+            continue;
+        }
+        if let Some(intent) = runtime.unless_refused_before(intent, &mut later) {
+            return Ok(SelectedIntent::run(intent));
         }
     }
     if let Some(work) = select_local_document_create(engine, &mut storage)? {
         return Ok(SelectedIntent::Run(Box::new(work)));
     }
-    if let Some(retry_intent) = expired_create_retry {
-        return Ok(SelectedIntent::Run(Box::new(ReplayWorkItem::Intent(
-            Box::new(retry_intent),
-        ))));
+    if let Some(intent) = later.due_again {
+        return Ok(SelectedIntent::run(intent));
     }
     if let Some(parent_id) = waiting_parent {
         return Ok(SelectedIntent::WaitParentListing {
             parent_id,
-            cooldown_retry_at,
+            cooldown_retry_at: later.next_retry_at,
         });
     }
-    if let Some(retry_at_ms) = cooldown_retry_at {
+    if let Some(retry_at_ms) = later.next_retry_at {
         return Ok(SelectedIntent::RetryCooldown { retry_at_ms });
     }
     Ok(SelectedIntent::None)
-}
-
-pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
-    engine: &SyncEngine,
-    storage: &mut S,
-) -> Result<Option<ReplayWorkItem>, SyncError> {
-    let app_kind = &engine.config().app_kind;
-    let res = storage.exec(&SqlQuery {
-        sql: concat!(
-            r#"SELECT d.local_id, COALESCE(NULLIF(p.container_id, ''), ("#,
-            r#"SELECT l.container_id FROM "document_container_projection" l "#,
-            r#"WHERE l.document_id = d.local_id ORDER BY l.updated_at ASC, l.container_id ASC LIMIT 1"#,
-            r#")) AS container_id FROM "documents" d "#,
-            r#"LEFT JOIN "document_projection" p ON p.local_id = d.local_id "#,
-            r#"WHERE d.app_kind = ?1 AND d.document_id IS NULL "#,
-            r#"AND d.sync_failure_code IS NULL AND d.sync_failure_message IS NULL "#,
-            r#"AND (EXISTS (SELECT 1 FROM "document_history_updates" u "#,
-            r#"WHERE u.app_kind = d.app_kind AND u.local_id = d.local_id AND u.update_id IS NOT NULL) "#,
-            r#"OR NOT EXISTS (SELECT 1 FROM "document_history_updates" u "#,
-            r#"WHERE u.app_kind = d.app_kind AND u.local_id = d.local_id)) "#,
-            r#"ORDER BY d.updated_at ASC, d.local_id ASC LIMIT 256"#,
-        )
-        .to_owned(),
-        bindings: vec![SqlValue::Text(app_kind.clone())],
-    })?;
-    for row in &res.rows {
-        let Some(SqlValue::Text(local_id)) = row.columns.get("local_id") else {
-            continue;
-        };
-        let Some(SqlValue::Text(container_id)) = row.columns.get("container_id") else {
-            continue;
-        };
-        if container_id.is_empty() {
-            continue;
-        }
-        let Some(ctr) = get_container(storage, container_id)? else {
-            continue;
-        };
-        if ctr.server_created_at.is_none()
-            || engine.is_organization_sync_blocked(&ctr.organization_id)
-            || has_unsynced_container_create_intent(storage, container_id)?
-        {
-            continue;
-        }
-        let frozen_seed =
-            tearleads_engine::sync::document_push::snapshot_initial_seed_for_local_doc(
-                storage, app_kind, local_id,
-            )?;
-        return Ok(Some(ReplayWorkItem::CreateLocalDocument {
-            local_id: local_id.clone(),
-            container_id: container_id.clone(),
-            frozen_seed,
-        }));
-    }
-    Ok(None)
 }
 
 pub(crate) fn snapshot_placement_doc_projection<S: StoragePort + ?Sized>(

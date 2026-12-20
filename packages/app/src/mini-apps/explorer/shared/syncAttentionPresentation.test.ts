@@ -240,13 +240,14 @@ describe("resolveDocumentAttentionBanner", () => {
       attentionInput({
         syncState: syncStateWith({
           category: "waiting",
-          refusalCode: "parent_not_synced",
+          refusalCode: "folder_move_refused",
           status: "blocked",
         }),
       }),
     );
     expect(blocked).toMatchObject({
       actions: ["inspect-outgoing"],
+      description: expect.stringContaining("Cancel that move in Outgoing"),
       readOnly: false,
       title: "Waiting to sync",
       tone: "info",

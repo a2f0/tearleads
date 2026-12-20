@@ -168,8 +168,6 @@ pub(crate) enum RootListingRefreshEvent {
         is_settled: bool,
         confirmed_at: String,
     },
-    /// A failed listing holds back the requests that would prove a role.
-    RolesOutOfReach,
     ParentLaneFailed {
         parent_id: Option<String>,
         lane_refresh_epoch: u64,
@@ -319,27 +317,6 @@ fn on_role_checked(
     }
 }
 
-/// Ends a refresh whose roles cannot be proven for now. Its caller can ask again,
-/// and the open roles stay recorded.
-fn on_roles_out_of_reach(mut state: RootListingRefreshState) -> RootListingRefreshState {
-    let RootListingRefreshState::Refreshing {
-        root_answer,
-        ref mut unproven_roles,
-        ..
-    } = state
-    else {
-        return state;
-    };
-    for role in unproven_roles.values_mut() {
-        role.is_unreadable = true;
-    }
-    if root_answer == RootAnswer::Listed && !unproven_roles.is_empty() {
-        abandon_refresh(state)
-    } else {
-        state
-    }
-}
-
 fn on_root_parent_succeeded(
     state: RootListingRefreshState,
     parent_id: Option<String>,
@@ -479,7 +456,6 @@ pub(crate) fn transition_root_listing_refresh(
             is_settled,
             confirmed_at,
         } => on_role_checked(state, &container_id, is_settled, confirmed_at),
-        RootListingRefreshEvent::RolesOutOfReach => on_roles_out_of_reach(state),
         RootListingRefreshEvent::ParentLaneFailed {
             parent_id,
             lane_refresh_epoch,

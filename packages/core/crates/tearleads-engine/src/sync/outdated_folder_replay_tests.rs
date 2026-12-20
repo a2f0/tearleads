@@ -54,6 +54,22 @@ impl Replayed {
         let refusal = self.left.failure_code.as_deref();
         assert_eq!(refusal, Some("server_rejected"), "{label}");
     }
+
+    /// A move stays pending after the second outdated answer: the sync runtime
+    /// names it `server_rejected`, lets later moves pass, and tries it again.
+    fn assert_left_for_retry(&self, label: &str) {
+        let err = self.result.as_ref().expect_err(label);
+        assert!(
+            err.is_conflict_with_code(CODE_CONTAINER_MUTATION_STATE_STALE),
+            "{label}"
+        );
+        assert_eq!(
+            self.left.sync_status,
+            LocalIntentSyncStatus::Pending,
+            "{label}"
+        );
+        assert_eq!(self.left.failure_code, None, "{label}");
+    }
 }
 
 fn is_read(url: &str) -> bool {
@@ -160,7 +176,11 @@ fn an_outdated_folder_is_read_again_once() {
                 let cited = leaf["manifestHash"].as_str().unwrap();
                 assert!(change.contains(cited), "{label}");
             }
-            it.assert_given_up(&label);
+            if lane == LocalIntentLane::ContainerMove {
+                it.assert_left_for_retry(&label);
+            } else {
+                it.assert_given_up(&label);
+            }
         }
     }
 }
