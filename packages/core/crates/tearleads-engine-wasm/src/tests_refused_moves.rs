@@ -15,15 +15,14 @@ use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::{
     build_container_fixture, build_container_fixture_impl, projection_batch,
 };
-use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_for_container, call_ok, deliver_http_json, find_http_effect,
 };
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_remote_mutations_fixtures::{
-    behind_its_parent, build_move_ack, encode_projection_query_body,
+    behind_its_parent, build_doc_create_ack, build_move_ack, encode_projection_query_body,
 };
 
 const NOTE: &str = "moved-note";
@@ -71,9 +70,21 @@ impl Device {
             }
             let _ = folders.insert(id.to_owned(), projection_batch(ORG_ID, &[&root, &folder]));
         }
-        let note = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor).projection;
-        let drafts = wrap_container_projection_batch(&note, CTR_ID);
-        let _ = folders.insert(CTR_ID.to_owned(), drafts);
+        let drafts = inside(CTR_ID, (ROOT_ID, &root));
+        let _ = folders.insert(
+            CTR_ID.to_owned(),
+            projection_batch(ORG_ID, &[&root, &drafts]),
+        );
+        let note = build_doc_projection_for_container(
+            &mut rng,
+            ORG_ID,
+            CTR_ID,
+            &drafts,
+            Some(&root),
+            DOC_ID,
+            &actor,
+        )
+        .projection;
 
         upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
         for (id, parent, name) in [
@@ -151,11 +162,13 @@ impl Device {
             let (status, answer) = match path {
                 "/containers/writer-projections/query" => (200, self.folders_asked_for(&body)),
                 "/documents/writer-projections/query" => (200, self.note.clone()),
+                path if path.ends_with("/attachments") => (200, json!([])),
                 path if is_change(path) => {
                     changes.push(path.to_owned());
                     assert!(changes.len() < 20, "no pause: {changes:?}");
                     let status = self.answers.get(path).copied().unwrap_or(403);
                     let answer = match status {
+                        200 if path == "/documents" => build_doc_create_ack(&body),
                         200 => build_move_ack(&body, &self.stuck),
                         202 => json!({
                             "code": "principal_history_preparation_pending", "committed": false,
@@ -202,6 +215,7 @@ fn path(kind: &str, id: &str, change: &str) -> String {
 #[test]
 fn others_go_out_past_a_move_that_needs_a_key_from_somebody_else() {
     let mut device = Device::new();
+    let _ = device.answers.insert("/documents".to_owned(), 200);
     device.move_folder(STUCK, TEAM);
     device.move_folder(OTHER, ARCHIVE);
     device.move_note(ARCHIVE);
@@ -303,7 +317,9 @@ fn a_move_that_the_server_calls_outdated_waits_and_goes_through_once_accepted() 
         let mut asked = device.sync();
         asked.sort();
         asked.dedup();
-        assert_eq!(asked, [path("containers", OTHER, "move"), stale.clone()]);
+        let mut expected = [path("containers", OTHER, "move"), stale.clone()];
+        expected.sort();
+        assert_eq!(asked, expected);
         let named = [json!(subject), json!("pending"), json!("server_rejected")];
         assert!(device.moves().contains(&named), "{:?}", device.moves());
 
@@ -409,9 +425,14 @@ fn a_forged_folder_is_still_an_incident_and_also_the_reason_of_the_move() {
     let mut device = Device::new();
     let forged = device.folders.get_mut(ARCHIVE).unwrap();
     let bundles = forged["bundles"].as_object_mut().unwrap().values_mut();
+    let mut forged_bundles = 0;
     for bundle in bundles.filter(|bundle| bundle["manifest"]["objectId"] == ARCHIVE) {
-        bundle["event"]["signature"] = json!("AAAA");
+        let sig = bundle["event"]["event"]["signature"].as_str().unwrap();
+        let flipped = if sig.starts_with('A') { 'B' } else { 'A' };
+        bundle["event"]["event"]["signature"] = json!(format!("{flipped}{}", &sig[1..]));
+        forged_bundles += 1;
     }
+    assert_eq!(forged_bundles, 1);
     device.move_folder(STUCK, ARCHIVE);
     device.move_folder(OTHER, CTR_ID);
     assert_eq!(device.sync(), [path("containers", OTHER, "move")]);
@@ -422,6 +443,6 @@ fn a_forged_folder_is_still_an_incident_and_also_the_reason_of_the_move() {
         assert_eq!(found["incidents"][0]["occurrenceCount"], times, "{found}");
         assert_eq!(found["incidents"].as_array().unwrap().len(), 1, "{found}");
         device.host.advance_ms(2_000);
-        let _ = device.sync();
+        assert_eq!(device.sync(), [""; 0]);
     }
 }

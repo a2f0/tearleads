@@ -14,6 +14,7 @@ use tearleads_proto::engine::v1::{
 use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::NativeCallbackHost;
+use crate::tests_child_projection_fixtures::build_folder_with_note_and_metadata;
 use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{
@@ -53,6 +54,7 @@ struct Device {
     note: Value,
     incoming: Option<Value>,
     refusal: u16,
+    refuse_note_read: bool,
 }
 
 impl Device {
@@ -63,7 +65,8 @@ impl Device {
         upsert_synced_ctr(&host, &mut state, ARCHIVE, Some(ROOT_ID), "Archive", None);
         let meta_doc = "30000000-0000-4000-8000-000000000010";
         let root = build_doc_projection_fixture(&host, ORG_ID, ROOT_ID, meta_doc, &actor);
-        let note = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
+        let (folder, note) =
+            build_folder_with_note_and_metadata(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
         let incoming = build_remote_signed_update(
             &host,
             ORG_ID,
@@ -76,10 +79,11 @@ impl Device {
         seed_synced_note(&host, &mut state, NOTE, "first");
         let mut device = Self {
             root: wrap_container_projection_batch(&root.projection, ROOT_ID),
-            folder: wrap_container_projection_batch(&note.projection, CTR_ID),
+            folder,
             note: note.projection,
             incoming: Some(incoming),
             refusal: 503,
+            refuse_note_read: false,
             host,
             state,
             actor,
@@ -139,12 +143,17 @@ impl Device {
                     ("", 200, self.folder.clone())
                 }
                 "/containers/writer-projections/query" => ("", 200, self.root.clone()),
+                "/documents/writer-projections/query" if self.refuse_note_read => {
+                    self.refuse_note_read = false;
+                    ("move", self.refusal, json!({ "error": "no" }))
+                }
                 "/documents/writer-projections/query" => ("", 200, self.note.clone()),
                 "/containers/documents/query" => ("", 200, nothing_listed(&body)),
                 path if path.ends_with("/attachments") => ("", 200, json!([])),
                 path if path.ends_with("/sync") => {
                     let name = if edits > 0 { "send" } else { "read" };
-                    (name, 200, self.sync_answer(&body))
+                    let doc_id = path.split('/').nth(2).unwrap();
+                    (name, 200, self.sync_answer(doc_id, &body))
                 }
                 path => (change(path), self.refusal, json!({ "error": "no" })),
             };
@@ -156,13 +165,15 @@ impl Device {
         asked
     }
 
-    fn sync_answer(&mut self, body: &Value) -> Value {
+    fn sync_answer(&mut self, doc_id: &str, body: &Value) -> Value {
         let updates = body["outgoingUpdates"].as_array().unwrap().iter();
         let stored: Vec<String> = updates
             .map(|update| update["id"].as_str().unwrap().to_owned())
             .collect();
         let mut answer = empty_sync_ok_response(&stored);
+        answer["documentId"] = json!(doc_id);
         if stored.is_empty()
+            && doc_id == DOC_ID
             && let Some(update) = self.incoming.take()
         {
             answer["updates"] = json!([update]);
@@ -204,6 +215,7 @@ impl Device {
 
     fn move_folder_to(&mut self, container_id: &str, parent_id: &str) {
         assert!(self.moved_folder(container_id, parent_id).intent_enqueued);
+        self.host.advance_ms(1);
     }
 
     fn moved_folder(&mut self, container_id: &str, parent_id: &str) -> MoveContainerResponse {
@@ -241,13 +253,12 @@ impl Device {
 }
 
 fn change(path: &str) -> &'static str {
-    let changes = [
-        ("/containers/with-metadata-document", "create folder"),
-        ("/documents", "create note"),
-        ("/blobs/stages/multipart", "upload file"),
-    ];
-    let found = changes.iter().find(|(end, _)| path.ends_with(end));
-    found.unwrap_or_else(|| panic!("{path}")).1
+    match path {
+        p if p.ends_with("/containers/with-metadata-document") => "create folder",
+        p if p.ends_with("/documents") => "create note",
+        p if p.ends_with("/blobs/stages/multipart") => "upload file",
+        _ => panic!("{path}"),
+    }
 }
 
 #[test]
@@ -363,11 +374,10 @@ fn notes_below_a_moved_folder_wait_until_the_move_is_settled() {
 fn the_name_of_a_moved_folder_waits_until_the_move_is_settled() {
     let mut device = Device::new();
     let _ = device.sync();
-    mark_container_synced(&device.host, CTR_ID, DOC_ID);
+    mark_container_synced(&device.host, CTR_ID, &format!("meta-{CTR_ID}"));
     device.move_folder();
-    let renamed = json!({
-        "containerId": CTR_ID, "name": "Private", "runtimePeerSeed": RUNTIME_SEED,
-    });
+    let renamed =
+        json!({ "containerId": CTR_ID, "name": "Private", "runtimePeerSeed": RUNTIME_SEED });
     let _ = device.call("renameContainer", &renamed);
     assert_eq!(device.sync(), ["move", "read"]);
 

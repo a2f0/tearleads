@@ -20,7 +20,8 @@ use tearleads_engine::sync::mutations::{
     AccessEventSignInput, CallerUnwrapKeys, ContainerMutationAuthor, ContainerRotationPlanInput,
     GroupPrincipalPolicyRef, UserEncryptionTarget, build_container_key_epoch_json,
     build_container_rekey_plan, build_container_user_wrap, derive_container_manifest_from_state,
-    rebase_container_writer_projection, sign_access_event,
+    derive_document_link_set_manifest_from_state, rebase_container_writer_projection,
+    sign_access_event,
 };
 use tearleads_engine::sync::projections_wire::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
@@ -172,6 +173,57 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
         }
     }
     build_mutation_ack(req, after)
+}
+
+/// What the server answers to a `POST /documents` create request.
+pub(crate) fn build_doc_create_ack(req: &Value) -> Value {
+    let (body, event) = (&req["body"], &req["event"]);
+    let ev_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::AccessEvent,
+        &parse_canonical_json(&serde_json::to_string(event).unwrap()).unwrap(),
+    ));
+    let derived = derive_document_link_set_manifest_from_state(&json!({
+        "version": 1,
+        "documentId": event["objectId"],
+        "organizationId": event["organizationId"],
+        "epoch": 1,
+        "previousManifestHash": Value::Null,
+        "eventHash": ev_hash,
+        "linkedContainerIds": [body["containerId"]],
+    }))
+    .unwrap();
+    let full = json!({
+        "event": { "body": body, "event": event, "eventHash": ev_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    });
+    let bundle_digest =
+        compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap())
+            .unwrap();
+    let seed_ids: Vec<Value> = req
+        .pointer("/initialSync/outgoingUpdates")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|u| u["id"].clone())
+        .collect();
+    let mut ack = json!({
+        "id": event["objectId"],
+        "bundleDigest": bundle_digest,
+        "contentKeyEpoch": 1,
+        "eventHash": ev_hash,
+        "manifestHash": derived.manifest_hash,
+        "targetHash": req["contentKeyBundle"]["targetHash"],
+        "createdAt": "2026-04-01T00:00:00.000Z",
+    });
+    if !seed_ids.is_empty() {
+        ack["initialSync"] = json!({
+            "acceptedOutgoingUpdateIds": seed_ids,
+            "commitLsn": "0/1",
+        });
+    }
+    ack
 }
 
 pub(crate) fn build_move_ack(req: &Value, prev_state: &Value) -> Value {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { EnginePendingWritesResult } from "@tearleads/core";
-import type { EngineClient } from "../../engine/engineClient";
+import type { EnginePendingWritesResult } from "@tearleads/core/engine-wasm";
+import type { EngineClient } from "../../engine";
 import { listEngineContainerItemWindow } from "./engineContainerItemWindow";
 import { createEngineDocumentQueries } from "./engineDocumentQueries";
 import { mapEnginePendingWrites } from "./engineDocumentQueryMappers";
@@ -156,7 +156,10 @@ async function stateOfNote(
   const client = {
     dispatch: async ({ method }: { method: string }) =>
       method === "loadDocumentSummary"
-        ? { document: { containerId: "shown" }, kind: "documentSummary" }
+        ? {
+            document: { containerId: "shown", documentId: "server-note" },
+            kind: "documentSummary",
+          }
         : { kind: "pendingWrites", result },
   } as unknown as EngineClient;
   const fallback = {} as Parameters<typeof createEngineDocumentQueries>[1];
