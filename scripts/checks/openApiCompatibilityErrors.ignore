@@ -1,5 +1,0 @@
-# Issue #4105 (slice B7b): the member rows of the organization read model get
-# the optional `userKeyEpoch`. It changes both variants of the response at once,
-# which oasdiff cannot pair with the old ones and reports as two new variants.
-# Remove this exact diagnostic as soon as main contains the new contract.
-GET /organizations/{organizationId}/read-model added `subschema #1, subschema #2` to the response body `oneOf` list for the response status `200`
