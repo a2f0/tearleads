@@ -216,7 +216,11 @@ fn watermarks_and_lane_revalidations_work() {
     assert!(settle_document_lane_revalidation(&mut conn, "child-1", "r1").unwrap());
 }
 
-fn sample_pending_intent(id: &str, lane: LocalIntentLane, subject: &str) -> LocalIntentRecord {
+pub(crate) fn sample_pending_intent(
+    id: &str,
+    lane: LocalIntentLane,
+    subject: &str,
+) -> LocalIntentRecord {
     LocalIntentRecord {
         id: id.to_owned(),
         lane,

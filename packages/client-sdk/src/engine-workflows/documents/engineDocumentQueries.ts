@@ -230,7 +230,9 @@ async function loadEngineDocumentSyncState(
     }
     return syncedContainerDocumentObjectSyncState;
   }
-  const refusalCode = parseSyncRefusalCode(update?.syncFailureCode);
+  const refusalCode = parseSyncRefusalCode(
+    update?.syncFailureCode ?? attachments[0]?.syncFailureCode,
+  );
   return {
     category:
       refusalCode !== null ? classifySyncRefusalCode(refusalCode) : null,

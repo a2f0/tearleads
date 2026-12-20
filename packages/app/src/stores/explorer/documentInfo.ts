@@ -109,7 +109,9 @@ async function loadEngineLocalDocumentInfo(
     0,
   );
   const pendingUpdateCount = pendingUpdate?.updateCount ?? 0;
-  const syncFailureCode = parseSyncRefusalCode(pendingUpdate?.syncFailureCode);
+  const syncFailureCode = parseSyncRefusalCode(
+    pendingUpdate?.syncFailureCode ?? pendingAttachments[0]?.syncFailureCode,
+  );
   const hasDocumentId = Boolean(summary?.documentId);
   const local: DocumentInfoLocalDetails = {
     accessEpoch: null,

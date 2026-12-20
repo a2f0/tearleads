@@ -1,0 +1,210 @@
+//! Moves that the server has not taken over, seen from what they concern.
+//!
+//! Until a move is settled the server still has the note or folder in its old
+//! place, under keys that the members of that place hold. What is sent meanwhile
+//! can be read by them, also if it was written after the move.
+
+use std::collections::BTreeSet;
+
+use crate::ports::{SqlValue, StoragePort};
+
+use super::intents::PLACEMENT_RECONCILED_HOLD_KIND;
+use super::{RepoError, exec_sql, req_text};
+
+/// Whether a sync pass may send what this device wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutgoingWrites {
+    /// It may.
+    Send,
+    /// The caller asked for a read.
+    ReadOnly,
+    /// A move of the note or folder, or of a folder above it, is not settled.
+    HeldByMove,
+}
+
+impl OutgoingWrites {
+    /// The state that a pass starts in.
+    #[must_use]
+    pub const fn read_only(read_only: bool) -> Self {
+        if read_only {
+            Self::ReadOnly
+        } else {
+            Self::Send
+        }
+    }
+
+    /// Looks for a move that the document waits for. To be asked right before its
+    /// writes are picked up, so that a move made during the pass counts.
+    ///
+    /// # Errors
+    /// Returns [`RepoError::Storage`].
+    pub fn after_document_moves<S: StoragePort + ?Sized>(
+        self,
+        storage: &mut S,
+        local_id: &str,
+        document_id: &str,
+    ) -> Result<Self, RepoError> {
+        if self != Self::Send {
+            return Ok(self);
+        }
+        Ok(Self::unless(document_waits_for_move(
+            storage,
+            local_id,
+            document_id,
+        )?))
+    }
+
+    /// The same for the name of a folder.
+    ///
+    /// # Errors
+    /// Returns [`RepoError::Storage`].
+    pub fn after_container_moves<S: StoragePort + ?Sized>(
+        self,
+        storage: &mut S,
+        container_id: &str,
+    ) -> Result<Self, RepoError> {
+        if self != Self::Send {
+            return Ok(self);
+        }
+        Ok(Self::unless(container_waits_for_move(
+            storage,
+            container_id,
+        )?))
+    }
+
+    const fn unless(waits: bool) -> Self {
+        if waits { Self::HeldByMove } else { Self::Send }
+    }
+}
+
+/// What waits behind folder moves that the server refused, which end only when
+/// the user takes them back. Moves that are still tried are not among them.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RefusedFolderMoves {
+    moved: BTreeSet<String>,
+    below: BTreeSet<String>,
+    documents: BTreeSet<String>,
+}
+
+impl RefusedFolderMoves {
+    /// Reads the refused moves and what is below them.
+    ///
+    /// # Errors
+    /// Returns [`RepoError::Storage`].
+    pub fn load<S: StoragePort + ?Sized>(storage: &mut S) -> Result<Self, RepoError> {
+        let mut found = Self {
+            moved: ids(storage, REFUSED_FOLDERS)?,
+            ..Self::default()
+        };
+        if !found.moved.is_empty() {
+            let below = format!(
+                r#"WITH RECURSIVE moved(id) AS ({REFUSED_FOLDERS}), below(id) AS (
+                     SELECT c.id FROM "containers" c JOIN moved m ON c.parent_id = m.id
+                     UNION
+                     SELECT c.id FROM "containers" c JOIN below b ON c.parent_id = b.id
+                   )"#
+            );
+            found.below = ids(storage, &format!("{below} SELECT id FROM below"))?;
+            found.documents = ids(
+                storage,
+                &format!(
+                    r#"{below} SELECT DISTINCT document_id AS id FROM "document_container_projection"
+                       WHERE container_id IN (SELECT id FROM moved UNION SELECT id FROM below)"#
+                ),
+            )?;
+        }
+        Ok(found)
+    }
+
+    /// Whether the document is in such a folder, or below it.
+    #[must_use]
+    pub fn hold_document(
+        &self,
+        local_id: &str,
+        document_id: Option<&str>,
+        container_id: Option<&str>,
+    ) -> bool {
+        self.documents.contains(local_id)
+            || document_id.is_some_and(|id| self.documents.contains(id))
+            || container_id.is_some_and(|id| self.moved.contains(id) || self.below.contains(id))
+    }
+
+    /// Whether the folder is below such a folder. A refused folder has a reason
+    /// of its own.
+    #[must_use]
+    pub fn hold_folder_name(&self, container_id: &str) -> bool {
+        self.below.contains(container_id)
+    }
+}
+
+const REFUSED_FOLDERS: &str = r#"SELECT subject_id AS id FROM "local_intents"
+     WHERE lane = 'container.move' AND sync_status <> 'synced'
+       AND (failure_code IS NOT NULL OR sync_status IN ('denied', 'unavailable'))"#;
+
+fn ids<S: StoragePort + ?Sized>(storage: &mut S, sql: &str) -> Result<BTreeSet<String>, RepoError> {
+    let found = exec_sql(storage, sql, Vec::new())?;
+    let rows = found.rows.iter();
+    rows.map(|row| req_text(row, "local_intents", "id"))
+        .collect()
+}
+
+const FOLDERS_OF_DOCUMENT: &str = r#"SELECT container_id FROM "document_container_projection"
+     WHERE document_id IN (?1, ?2)
+   UNION SELECT container_id FROM "document_projection" WHERE local_id = ?2"#;
+
+/// Whether a move of the document, or of a folder above it, is not settled.
+///
+/// A refused move counts until it is cancelled, or until the document is shown
+/// in its old place again.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn document_waits_for_move<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    document_id: &str,
+) -> Result<bool, RepoError> {
+    waits_for_move(storage, FOLDERS_OF_DOCUMENT, document_id, local_id)
+}
+
+/// Whether a move of the folder, or of a folder above it, is not settled.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn container_waits_for_move<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<bool, RepoError> {
+    waits_for_move(storage, "SELECT ?2", "", container_id)
+}
+
+/// `UNION` drops folders that were seen before, so a cycle ends the walk.
+fn waits_for_move<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    folders: &str,
+    document_id: &str,
+    id: &str,
+) -> Result<bool, RepoError> {
+    let found = exec_sql(
+        storage,
+        &format!(
+            r#"WITH RECURSIVE above(id) AS (
+                 {folders}
+                 UNION
+                 SELECT c.parent_id FROM "containers" c JOIN above a ON c.id = a.id
+               )
+               SELECT 1 AS waits FROM "local_intents" i
+               WHERE i.sync_status <> 'synced'
+                 AND ((i.lane = 'document.placement' AND i.subject_id = ?1
+                       AND COALESCE(i.hold_kind, '') <> '{PLACEMENT_RECONCILED_HOLD_KIND}')
+                   OR (i.lane = 'container.move'
+                       AND i.subject_id IN (SELECT id FROM above WHERE id IS NOT NULL)))
+               LIMIT 1"#
+        ),
+        vec![
+            SqlValue::Text(document_id.to_owned()),
+            SqlValue::Text(id.to_owned()),
+        ],
+    )?;
+    Ok(!found.rows.is_empty())
+}

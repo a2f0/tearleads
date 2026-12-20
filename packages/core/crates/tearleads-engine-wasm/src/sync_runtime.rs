@@ -23,6 +23,7 @@ use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
 use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
 use crate::sync_memberships::OrganizationMembershipsState;
+use crate::sync_requeue::HeldWrites;
 use crate::sync_state::{
     DriverEvent, IntentReplayWaitState, RootListingRefreshEvent, RootListingRefreshState,
     WasmSyncDriverState, transition_root_listing_refresh,
@@ -45,6 +46,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_document_syncs: StringMap<(String, String)>,
     pub(crate) pending_metadata_syncs: StringMap<(String, String)>,
     pub(crate) pending_attachment_syncs: StringMap<(String, String)>,
+    /// Passes that left writes unsent because of a waiting move.
+    pub(crate) held_by_moves: Vec<HeldWrites>,
     pub(crate) intent_replay_wait: IntentReplayWaitState,
     pub(crate) root_refresh_epoch: u64,
     pub(crate) root_listing_refresh: RootListingRefreshState,
@@ -97,6 +100,7 @@ impl WasmSyncRuntime {
             pending_document_syncs: StringMap::new(),
             pending_metadata_syncs: StringMap::new(),
             pending_attachment_syncs: StringMap::new(),
+            held_by_moves: Vec::new(),
             intent_replay_wait: IntentReplayWaitState::Idle,
             root_refresh_epoch: 0,
             root_listing_refresh: RootListingRefreshState::Idle,

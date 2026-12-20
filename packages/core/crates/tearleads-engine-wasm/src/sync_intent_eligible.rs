@@ -14,6 +14,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status_bounded,
 };
+use tearleads_client::repos::waiting_moves::container_waits_for_move;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::SyncEngine;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
@@ -400,6 +401,7 @@ pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
         if ctr.server_created_at.is_none()
             || engine.is_organization_sync_blocked(&ctr.organization_id)
             || has_unsynced_container_create_intent(storage, container_id)?
+            || container_waits_for_move(storage, container_id)?
         {
             continue;
         }

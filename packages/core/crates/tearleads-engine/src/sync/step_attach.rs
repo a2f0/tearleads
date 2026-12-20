@@ -7,8 +7,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
 use super::executor_keys::build_attachment_access_material;
@@ -40,7 +41,7 @@ pub struct AttachmentSyncStepMachine {
     document_id: String,
     warmed_users: BTreeSet<String>,
     download_limits: HydrateDownloadLimits,
-    hydrate_only: bool,
+    outgoing: OutgoingWrites,
     completed_downloads: Vec<HydratedAttachmentDownload>,
     phase: AttachPhase,
 }
@@ -63,10 +64,16 @@ impl AttachmentSyncStepMachine {
             document_id: document_id.into(),
             warmed_users: BTreeSet::new(),
             download_limits: HydrateDownloadLimits::default(),
-            hydrate_only: false,
+            outgoing: OutgoingWrites::Send,
             completed_downloads: Vec::new(),
             phase: AttachPhase::Init,
         }
+    }
+
+    /// Whether this pass left attachments alone because of a waiting move.
+    #[must_use]
+    pub fn is_held_by_move(&self) -> bool {
+        self.outgoing == OutgoingWrites::HeldByMove
     }
 
     /// Drains first-time attachment downloads persisted during hydration in this pass.
@@ -79,7 +86,7 @@ impl AttachmentSyncStepMachine {
     /// missing remote blobs.
     #[must_use]
     pub const fn with_hydrate_only(mut self, hydrate_only: bool) -> Self {
-        self.hydrate_only = hydrate_only;
+        self.outgoing = OutgoingWrites::read_only(hydrate_only);
         self
     }
 
@@ -151,8 +158,15 @@ impl AttachmentSyncStepMachine {
         Ok(None)
     }
 
-    fn advance_after_kek_hydration(&mut self, doc_projection: Value) -> Result<(), SyncError> {
-        if self.hydrate_only {
+    fn advance_after_kek_hydration<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        doc_projection: Value,
+    ) -> Result<(), SyncError> {
+        self.outgoing =
+            self.outgoing
+                .after_document_moves(storage, &self.local_id, &self.document_id)?;
+        if self.outgoing != OutgoingWrites::Send {
             let next = HydrateAttachmentsStep::new(
                 self.local_id.clone(),
                 self.document_id.clone(),
@@ -208,7 +222,7 @@ impl AttachmentSyncStepMachine {
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
                 SyncStepProgress::Done(()) => {
-                    self.advance_after_kek_hydration(doc_projection)?;
+                    self.advance_after_kek_hydration(deps.storage, doc_projection)?;
                     Ok(None)
                 }
             },

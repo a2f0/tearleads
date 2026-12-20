@@ -59,7 +59,15 @@ Document selection favors remote-revalidation and newly discovered content,
 then rotates equally prioritized lanes by their last run, so registration order
 does not strand new work behind self-rearming stores. Failed self-rearming
 document lanes wait one second independently; healthy document lanes continue.
-A queued structural retry retains the phase barrier during its backoff.
+A structural lane that failed waits alone as well: document lanes run past it
+until its next try is due, and then it goes first again.
+
+**Notes that are being moved.** Until the server has a move, it still holds the
+note in its old place, under keys that the members of that place have. While a
+move of a note, or of a folder above it, is not settled, the note is read but
+nothing written in it is sent
+([`waiting_moves.rs`](../../packages/core/crates/tearleads-client/src/repos/waiting_moves.rs)).
+Its edits and attachments go out once the move is settled or cancelled.
 
 **Foreground workflows.** These phases order background passes only. A read that
 a user waits for runs beside whichever pass is in flight, so opening a panel

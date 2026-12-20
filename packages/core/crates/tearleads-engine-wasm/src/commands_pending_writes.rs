@@ -8,6 +8,9 @@ use tearleads_client::repos::intent_ops::list_unsynced_local_intents;
 use tearleads_client::repos::intents::LocalIntentRecord;
 #[cfg(test)]
 use tearleads_client::repos::intents::{LocalIntentHold, delete_local_sync_notice};
+use tearleads_client::repos::waiting_moves::RefusedFolderMoves;
+use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 #[cfg(test)]
@@ -40,6 +43,7 @@ pub(crate) struct PendingAttachmentRow {
     pub(crate) document_id: Option<String>,
     pub(crate) container_id: Option<String>,
     pub(crate) title: Option<String>,
+    pub(crate) sync_failure_code: Option<String>,
 }
 
 pub(crate) struct PendingWritesCoreResult {
@@ -111,7 +115,7 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     let lim_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut storage = HostStoragePort::new(host);
 
-    let queued_updates = query_queued_updates(&mut storage, lim_i64)?;
+    let mut queued_updates = query_queued_updates(&mut storage, lim_i64)?;
     let queued_updates_total = count_sql_rows(
         &mut storage,
         r#"SELECT COUNT(*) AS cnt FROM (
@@ -120,7 +124,8 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
              GROUP BY app_kind, local_id
            )"#,
     )?;
-    let pending_attachments = query_pending_attachments(&mut storage, lim_i64)?;
+    let mut pending_attachments = query_pending_attachments(&mut storage, lim_i64)?;
+    name_refused_folder_moves(&mut storage, &mut queued_updates, &mut pending_attachments)?;
     let pending_attachments_total = count_sql_rows(
         &mut storage,
         r#"SELECT COUNT(*) AS cnt FROM "document_pending_attachments""#,
@@ -200,6 +205,7 @@ pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
                 "documentId": a.document_id,
                 "containerId": a.container_id,
                 "title": a.title,
+                "syncFailureCode": a.sync_failure_code,
             })
         })
         .collect();
@@ -319,8 +325,42 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
             document_id: sql_str(row, "document_id"),
             container_id: sql_str(row, "container_id"),
             title: sql_str(row, "title"),
+            sync_failure_code: None,
         })
         .collect())
+}
+
+/// Gives writes that wait behind a refused folder move that reason, unless they
+/// have a failure of their own.
+#[inline(never)]
+fn name_refused_folder_moves<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    updates: &mut [QueuedUpdateRow],
+    attachments: &mut [PendingAttachmentRow],
+) -> Result<(), (&'static str, String)> {
+    if updates.is_empty() && attachments.is_empty() {
+        return Ok(());
+    }
+    let refused = RefusedFolderMoves::load(storage).map_err(crate::cmd_errors::repo_err)?;
+    let reason = || Some(SyncRefusalCode::FolderMoveRefused.as_str().to_owned());
+    for row in updates {
+        let holds = if row.app_kind == CONTAINER_METADATA_APP_KIND {
+            refused.hold_folder_name(&row.local_id)
+        } else {
+            let (document, folder) = (row.document_id.as_deref(), row.container_id.as_deref());
+            refused.hold_document(&row.local_id, document, folder)
+        };
+        if holds && row.sync_failure_code.is_none() && row.sync_failure_message.is_none() {
+            row.sync_failure_code = reason();
+        }
+    }
+    for row in attachments {
+        let (document, folder) = (row.document_id.as_deref(), row.container_id.as_deref());
+        if refused.hold_document(&row.local_id, document, folder) {
+            row.sync_failure_code = reason();
+        }
+    }
+    Ok(())
 }
 
 #[inline(never)]

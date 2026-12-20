@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
@@ -84,12 +85,21 @@ impl DocumentSyncStepMachine {
             }
             self.pass_count = self.pass_count.saturating_add(1);
         }
-        if self.pull_only {
+        if self.outgoing == OutgoingWrites::ReadOnly {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }
         let queued = list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-        if queued.is_empty() {
+        if !queued.is_empty() {
+            let (storage, local_id) = (&mut *deps.storage, self.local_id.as_str());
+            self.outgoing = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+                self.outgoing.after_container_moves(storage, local_id)?
+            } else {
+                self.outgoing
+                    .after_document_moves(storage, local_id, &self.document_id)?
+            };
+        }
+        if queued.is_empty() || self.outgoing != OutgoingWrites::Send {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }

@@ -1,5 +1,6 @@
-//! A folder that the server keeps refusing to create holds back only what needs
-//! it: edits of other notes go out and come in between two tries.
+//! A folder change that the server keeps refusing holds back only what it
+//! concerns. Other notes go out and come in between two tries, and what is
+//! written in a note that is being moved never goes out for its old place.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -10,33 +11,73 @@ use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
+use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, build_remote_signed_update, empty_sync_ok_response,
-    seed_synced_note, setup_authed_engine,
+    seed_synced_note, setup_authed_engine, start_engine,
 };
+use crate::tests_live_sync_attach::seed_pending_attachment_doc;
 use crate::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
-use crate::tests_mutations::{ROOT_ID, upsert_root};
+use crate::tests_mutations::{ROOT_ID, mark_container_synced};
 
 const NOTE: &str = "known-note";
 const NEW_NOTE: &str = "new-note";
-const CREATE: &str = "/containers/with-metadata-document";
-const SYNC: &str = "/documents/33333333-4444-4555-8666-777777777777/sync";
+const ARCHIVE: &str = "20000000-0000-4000-8000-000000000077";
+const OUTER: &str = "20000000-0000-4000-8000-000000000078";
 const REMOTE_UPDATE_ID: &str = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
 /// Longer than any pause between two tries.
 const UNTIL_NEXT_TRY_MS: u64 = 60_000;
 
-/// A server that cannot create folders and does everything else.
+/// A device with one synced note in a synced folder, and its server, which takes
+/// every edit and refuses every change of folders.
 struct Device {
     host: NativeCallbackHost,
     state: WasmEngineState,
+    actor: LiveActor,
     root: Value,
+    folder: Value,
     note: Value,
     incoming: Option<Value>,
+    refusal: u16,
 }
 
 impl Device {
+    fn new() -> Self {
+        let (host, mut state, actor) = setup_authed_engine(true);
+        upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+        upsert_synced_ctr(&host, &mut state, CTR_ID, Some(ROOT_ID), "Shared", None);
+        upsert_synced_ctr(&host, &mut state, ARCHIVE, Some(ROOT_ID), "Archive", None);
+        let meta_doc = "30000000-0000-4000-8000-000000000010";
+        let root = build_doc_projection_fixture(&host, ORG_ID, ROOT_ID, meta_doc, &actor);
+        let note = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
+        let incoming = build_remote_signed_update(
+            &host,
+            ORG_ID,
+            DOC_ID,
+            REMOTE_UPDATE_ID,
+            "from a peer",
+            &actor,
+            &note,
+        );
+        seed_synced_note(&host, &mut state, NOTE, "first");
+        let mut device = Self {
+            root: wrap_container_projection_batch(&root.projection, ROOT_ID),
+            folder: wrap_container_projection_batch(&note.projection, CTR_ID),
+            note: note.projection,
+            incoming: Some(incoming),
+            refusal: 503,
+            host,
+            state,
+            actor,
+        };
+        let session =
+            json!({ "appKind": "documents", "localId": NOTE, "runtimePeerSeed": RUNTIME_SEED });
+        let _ = device.call("openDocumentSession", &session);
+        device
+    }
+
     fn call(&mut self, method: &str, params: &Value) -> Value {
         call_ok(&self.host, &mut self.state, method, params)
     }
@@ -49,22 +90,49 @@ impl Device {
         let _ = self.call("applyDocumentSessionEdit", &edit);
     }
 
-    /// Syncs until nothing is asked for any more. Returns what was created or
-    /// synced, in order. No time passes.
-    fn sync(&mut self) -> Vec<String> {
+    fn create_folder(&mut self) -> Value {
+        let folder = json!({
+            "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Planned",
+            "runtimePeerSeed": RUNTIME_SEED,
+        });
+        self.call("createChildContainer", &folder)["container"]["id"].clone()
+    }
+
+    fn save_new_note(&mut self, container_id: &Value) {
+        let note = json!({
+            "localId": NEW_NOTE, "containerId": container_id, "organizationId": ORG_ID,
+            "documentKind": "note", "title": "new", "text": "new",
+            "runtimePeerSeed": RUNTIME_SEED,
+        });
+        let _ = self.call("saveDocument", &note);
+    }
+
+    /// Syncs until nothing is asked for any more, while no time passes. Returns
+    /// what was asked for, in order and without the reads of keys.
+    fn sync(&mut self) -> Vec<&'static str> {
         let mut asked = Vec::new();
         let mut step = self.call("syncStep", &json!({}));
         while let Some((id, _, url, body)) = find_http_effect(&step) {
             let path = url.trim_start_matches("https://api.example");
-            let (status, answer) = match path {
-                "/containers/writer-projections/query" => (200, self.root.clone()),
-                "/documents/writer-projections/query" => (200, self.note.clone()),
-                CREATE => (503, json!({ "error": "later" })),
-                SYNC => (200, self.sync_answer(&body)),
-                _ => panic!("{path}"),
+            let edits = body["outgoingUpdates"].as_array().map_or(0, Vec::len);
+            let (name, status, answer) = match path {
+                "/containers/writer-projections/query" if body.to_string().contains(ARCHIVE) => {
+                    ("move", self.refusal, json!({ "error": "no" }))
+                }
+                "/containers/writer-projections/query" if body.to_string().contains(CTR_ID) => {
+                    ("", 200, self.folder.clone())
+                }
+                "/containers/writer-projections/query" => ("", 200, self.root.clone()),
+                "/documents/writer-projections/query" => ("", 200, self.note.clone()),
+                path if path.ends_with("/attachments") => ("", 200, json!([])),
+                path if path.ends_with("/sync") => {
+                    let name = if edits > 0 { "send" } else { "read" };
+                    (name, 200, self.sync_answer(&body))
+                }
+                path => (change(path), self.refusal, json!({ "error": "no" })),
             };
-            if path == CREATE || path == SYNC {
-                asked.push(path.to_owned());
+            if !name.is_empty() {
+                asked.push(name);
             }
             step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
         }
@@ -77,7 +145,9 @@ impl Device {
             .map(|update| update["id"].as_str().unwrap().to_owned())
             .collect();
         let mut answer = empty_sync_ok_response(&stored);
-        if let Some(update) = self.incoming.take() {
+        if stored.is_empty()
+            && let Some(update) = self.incoming.take()
+        {
             answer["updates"] = json!([update]);
             answer["pullPage"]["throughUpdateCount"] = json!(1);
             answer["pullPage"]["throughUpdateId"] = json!(REMOTE_UPDATE_ID);
@@ -85,77 +155,305 @@ impl Device {
         answer
     }
 
-    fn unsent_updates(&mut self) -> usize {
+    fn has_unsent_edits(&mut self) -> bool {
         let pending = self.call("listPendingWrites", &json!({}));
-        pending.to_string().matches(NOTE).count()
+        let queued = pending["queuedUpdates"].as_array().unwrap();
+        queued.iter().any(|update| update["localId"] == NOTE)
     }
+
+    fn text(&mut self) -> String {
+        let read = json!({ "appKind": "documents", "localId": NOTE });
+        let read = self.call("readDocument", &read);
+        read["text"].as_str().unwrap().to_owned()
+    }
+
+    fn new_note_is_on_the_server(&self) -> bool {
+        let mut storage = HostStoragePort::new(&self.host);
+        let note = get_document(&mut storage, "documents", NEW_NOTE).unwrap();
+        note.unwrap().document_id.is_some()
+    }
+
+    fn move_note(&mut self, from: &str, to: &str) {
+        let moved = json!({
+            "localId": NOTE, "sourceContainerId": from, "targetContainerId": to,
+            "replaceLinkedContainers": true,
+        });
+        assert_eq!(self.call("relinkDocument", &moved)["changed"], true);
+    }
+
+    fn move_folder(&mut self) {
+        self.move_folder_to(CTR_ID, ARCHIVE);
+    }
+
+    fn move_folder_to(&mut self, container_id: &str, parent_id: &str) {
+        let moved = json!({ "containerId": container_id, "targetParentId": parent_id });
+        assert_eq!(self.call("moveContainer", &moved)["intentEnqueued"], true);
+    }
+
+    fn put_folder_into_outer(&mut self) {
+        let (host, state) = (&self.host, &mut self.state);
+        upsert_synced_ctr(host, state, OUTER, Some(ROOT_ID), "Outer", None);
+        upsert_synced_ctr(host, state, CTR_ID, Some(OUTER), "Shared", None);
+    }
+
+    /// Why a note's waiting text or file is not sent, as the app is told.
+    fn reason(&mut self, list: &str, local_id: &str) -> Value {
+        let pending = self.call("listPendingWrites", &json!({}));
+        let mut entries = pending[list].as_array().unwrap().iter();
+        let entry = entries.find(|entry| entry["localId"] == local_id);
+        entry.unwrap_or_else(|| panic!("{list}: {local_id}"))["syncFailureCode"].clone()
+    }
+
+    fn cancel_move_of(&mut self, container_id: &str) {
+        let cancelled = self.call(
+            "cancelContainerMove",
+            &json!({ "containerId": container_id }),
+        );
+        assert_eq!(cancelled["cancelled"], true);
+    }
+}
+
+fn change(path: &str) -> &'static str {
+    let changes = [
+        ("/containers/with-metadata-document", "create folder"),
+        ("/documents", "create note"),
+        ("/blobs/stages/multipart", "upload file"),
+    ];
+    let found = changes.iter().find(|(end, _)| path.ends_with(end));
+    found.unwrap_or_else(|| panic!("{path}")).1
 }
 
 #[test]
 fn a_folder_that_cannot_be_created_holds_back_no_other_note() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    upsert_root(&host, &mut state);
-    let meta_doc = "30000000-0000-4000-8000-000000000010";
-    let root = build_doc_projection_fixture(&host, ORG_ID, ROOT_ID, meta_doc, &actor);
-    let note = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
-    let incoming = build_remote_signed_update(
-        &host,
-        ORG_ID,
-        DOC_ID,
-        REMOTE_UPDATE_ID,
-        "from a peer",
-        &actor,
-        &note,
-    );
-    let mut device = Device {
-        root: wrap_container_projection_batch(&root.projection, ROOT_ID),
-        note: note.projection.clone(),
-        incoming: None,
-        host,
-        state,
-    };
-    let folder = device.call(
-        "createChildContainer",
-        &json!({
-            "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Planned",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
-    let new_note = json!({
-        "localId": NEW_NOTE, "containerId": folder["container"]["id"], "organizationId": ORG_ID,
-        "documentKind": "note", "title": "new", "text": "new", "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = device.call("saveDocument", &new_note);
-    seed_synced_note(&device.host, &mut device.state, NOTE, "first");
-    let session =
-        json!({ "appKind": "documents", "localId": NOTE, "runtimePeerSeed": RUNTIME_SEED });
-    let _ = device.call("openDocumentSession", &session);
+    let mut device = Device::new();
+    let _ = device.sync();
+    let folder = device.create_folder();
+    device.save_new_note(&folder);
 
     for text in ["second", "third", "fourth"] {
         // The folder goes first when it is due, and its failure stops nothing.
         device.edit(text);
-        assert_eq!(device.sync(), [CREATE, SYNC], "{text}");
+        assert_eq!(device.sync(), ["create folder", "send"], "{text}");
         // Until its next try, notes are sent and read without it.
         device.edit(&format!("{text}, corrected"));
-        assert_eq!(device.sync(), [SYNC], "{text}");
-        assert_eq!(device.unsent_updates(), 0, "{text}");
+        assert_eq!(device.sync(), ["send"], "{text}");
+        assert!(!device.has_unsent_edits(), "{text}");
         device.host.advance_ms(UNTIL_NEXT_TRY_MS);
     }
 
+    // What is in the folder still waits for it.
+    assert!(!device.new_note_is_on_the_server());
+}
+
+#[test]
+fn a_folder_that_cannot_be_created_holds_back_no_answer_from_others() {
+    let mut device = Device::new();
+    let incoming = device.incoming.take();
     let _ = device.sync();
-    device.incoming = Some(incoming);
+    let _ = device.create_folder();
+    assert_eq!(device.sync(), ["create folder"]);
+
+    device.incoming = incoming;
     let hint = json!({ "localId": NOTE, "documentId": DOC_ID });
     let _ = device.call("syncRequestDocumentSync", &hint);
-    assert_eq!(device.sync(), [SYNC]);
-    let read = json!({ "appKind": "documents", "localId": NOTE });
-    let read = device.call("readDocument", &read);
-    assert!(
-        read["text"].as_str().unwrap().contains("from a peer"),
-        "{read}"
-    );
+    assert_eq!(device.sync(), ["read"]);
+    assert!(device.text().contains("from a peer"), "{}", device.text());
+}
 
-    // What is in the folder still waits for it.
-    let mut storage = HostStoragePort::new(&device.host);
-    let waiting = get_document(&mut storage, "documents", NEW_NOTE).unwrap();
-    assert_eq!(waiting.unwrap().document_id, None);
+#[test]
+fn a_moved_note_is_only_read_until_its_move_is_settled() {
+    let mut device = Device::new();
+    let incoming = device.incoming.take();
+    let _ = device.sync();
+    device.move_note(CTR_ID, ARCHIVE);
+    device.incoming = incoming;
+    device.edit("private");
+    assert_eq!(device.sync(), ["move", "read"]);
+    assert!(device.text().contains("from a peer"), "{}", device.text());
+
+    for text in ["private, corrected", "private, corrected twice"] {
+        device.edit(text);
+        assert_eq!(device.sync(), ["read"], "{text}");
+        assert!(device.has_unsent_edits(), "{text}");
+        device.host.advance_ms(UNTIL_NEXT_TRY_MS);
+        assert_eq!(device.sync(), ["move"], "{text}");
+    }
+
+    // Taken back: the next try finds the note where the server has it.
+    device.move_note(ARCHIVE, CTR_ID);
+    assert!(device.sync().is_empty());
+    device.host.advance_ms(UNTIL_NEXT_TRY_MS);
+    assert_eq!(device.sync(), ["send"]);
+    assert!(!device.has_unsent_edits());
+}
+
+#[test]
+fn a_note_waits_for_a_new_folder_that_it_was_moved_into() {
+    let mut device = Device::new();
+    let _ = device.sync();
+    let folder = device.create_folder();
+    // Written before the move: the old folder must not get it either.
+    device.edit("private");
+    device.move_note(CTR_ID, folder.as_str().unwrap());
+    assert_eq!(device.sync(), ["create folder", "read"]);
+    device.edit("private, corrected");
+    assert_eq!(device.sync(), ["read"]);
+    assert!(device.has_unsent_edits());
+}
+
+#[test]
+fn notes_below_a_moved_folder_wait_until_the_move_is_settled() {
+    // A refused move stays refused, so nothing but cancelling it ends the wait.
+    for refusal in [503, 403] {
+        let mut device = Device::new();
+        let _ = device.sync();
+        device.refusal = refusal;
+        device.move_folder();
+        device.edit("private");
+        device.save_new_note(&json!(CTR_ID));
+        assert_eq!(device.sync(), ["move", "read"], "{refusal}");
+        device.edit("private, corrected");
+        assert_eq!(device.sync(), ["read"], "{refusal}");
+        assert!(device.has_unsent_edits(), "{refusal}");
+        assert!(!device.new_note_is_on_the_server(), "{refusal}");
+        // A move that is still tried is no reason for the user to act.
+        let expected = (refusal == 403).then_some("folder_move_refused");
+        assert_eq!(device.reason("queuedUpdates", NOTE), json!(expected));
+        assert_eq!(device.reason("queuedUpdates", NEW_NOTE), json!(expected));
+
+        let _ = device.call("cancelContainerMove", &json!({ "containerId": CTR_ID }));
+        let mut asked = device.sync();
+        assert!(asked.contains(&"send"), "{refusal}: {asked:?}");
+        assert!(!device.has_unsent_edits(), "{refusal}");
+        // New notes go with the folders, whose next try may still be ahead.
+        device.host.advance_ms(UNTIL_NEXT_TRY_MS);
+        asked.extend(device.sync());
+        assert!(asked.contains(&"create note"), "{refusal}: {asked:?}");
+    }
+}
+
+#[test]
+fn the_name_of_a_moved_folder_waits_until_the_move_is_settled() {
+    let mut device = Device::new();
+    let _ = device.sync();
+    mark_container_synced(&device.host, CTR_ID, DOC_ID);
+    device.move_folder();
+    let renamed = json!({
+        "containerId": CTR_ID, "name": "Private", "runtimePeerSeed": RUNTIME_SEED,
+    });
+    let _ = device.call("renameContainer", &renamed);
+    assert_eq!(device.sync(), ["move", "read"]);
+
+    let _ = device.call("cancelContainerMove", &json!({ "containerId": CTR_ID }));
+    assert_eq!(device.sync(), ["send"]);
+}
+
+#[test]
+fn a_file_added_below_a_moved_folder_waits_until_the_move_is_settled() {
+    let mut device = Device::new();
+    let _ = device.sync();
+    device.move_folder();
+    let _ = seed_pending_attachment_doc(&device.host, &mut device.state, NOTE, b"secret", "file-1");
+    assert_eq!(device.sync(), ["move", "read"]);
+    device.host.advance_ms(UNTIL_NEXT_TRY_MS);
+    assert_eq!(device.sync(), ["move"]);
+
+    let _ = device.call("cancelContainerMove", &json!({ "containerId": CTR_ID }));
+    let asked = device.sync();
+    assert!(asked.contains(&"send"), "{asked:?}");
+    assert!(asked.contains(&"upload file"), "{asked:?}");
+}
+
+#[test]
+fn moving_a_refused_folder_back_by_hand_releases_its_notes() {
+    let mut device = Device::new();
+    let _ = device.sync();
+    device.refusal = 403;
+    device.move_folder();
+    device.edit("private");
+    assert_eq!(device.sync(), ["move", "read"]);
+
+    let back = json!({ "containerId": CTR_ID, "targetParentId": ROOT_ID });
+    let _ = device.call("moveContainer", &back);
+    assert!(device.sync().contains(&"send"));
+    assert!(!device.has_unsent_edits());
+}
+
+#[test]
+fn cancelling_the_lower_of_two_moves_leaves_the_upper_one_in_force() {
+    let mut device = Device::new();
+    device.put_folder_into_outer();
+    let _ = device.sync();
+    device.move_folder_to(OUTER, ARCHIVE);
+    device.move_folder();
+    device.edit("private");
+    assert_eq!(device.sync(), ["move", "read"]);
+
+    device.cancel_move_of(CTR_ID);
+    assert!(!device.sync().contains(&"send"));
+    device.edit("private, corrected");
+    device.host.advance_ms(UNTIL_NEXT_TRY_MS);
+    assert_eq!(device.sync(), ["move", "read"]);
+    assert!(device.has_unsent_edits());
+
+    device.cancel_move_of(OUTER);
+    assert!(device.sync().contains(&"send"));
+    assert!(!device.has_unsent_edits());
+}
+
+#[test]
+fn a_refused_folder_move_holds_its_notes_after_a_restart() {
+    let mut device = Device::new();
+    let _ = device.sync();
+    device.refusal = 403;
+    device.move_folder();
+    device.edit("private");
+    assert_eq!(device.sync(), ["move", "read"]);
+
+    device.state = start_engine(&device.host, &device.actor, true);
+    let asked = device.sync();
+    assert!(!asked.contains(&"send"), "{asked:?}");
+    assert!(device.has_unsent_edits());
+    // The refusal is still there to be shown, and to be cancelled.
+    let pending = device.call("listPendingWrites", &json!({}));
+    let moved = &pending["localIntents"][0];
+    assert_eq!(moved["subjectId"], CTR_ID, "{pending}");
+    assert_eq!(moved["failureCode"], "move_access_denied", "{pending}");
+
+    device.cancel_move_of(CTR_ID);
+    assert!(device.sync().contains(&"send"));
+    assert!(!device.has_unsent_edits());
+}
+
+#[test]
+fn a_refused_folder_move_is_the_named_reason_until_the_last_one_is_taken_back() {
+    let mut device = Device::new();
+    device.put_folder_into_outer();
+    let _ = device.sync();
+    device.refusal = 403;
+    device.move_folder_to(OUTER, ARCHIVE);
+    device.move_folder();
+    let _ = seed_pending_attachment_doc(&device.host, &mut device.state, NOTE, b"secret", "file-1");
+    device.save_new_note(&json!(CTR_ID));
+    let _ = device.sync();
+
+    let waiting = [
+        ("queuedUpdates", NOTE),
+        ("queuedUpdates", NEW_NOTE),
+        ("pendingAttachments", NOTE),
+    ];
+    for cancelled in [CTR_ID, OUTER] {
+        for (list, note) in waiting {
+            assert_eq!(
+                device.reason(list, note),
+                "folder_move_refused",
+                "{list}: {note}"
+            );
+        }
+        device.cancel_move_of(cancelled);
+    }
+    // Gone with the move, before anything is sent.
+    for (list, note) in waiting {
+        assert_eq!(device.reason(list, note), Value::Null, "{list}: {note}");
+    }
 }

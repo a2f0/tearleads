@@ -1,0 +1,170 @@
+//! Which notes and folders a move that is not settled concerns.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use tearleads_client::repos::containers::upsert_container;
+use tearleads_client::repos::documents::replace_document_container_links;
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+    PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
+};
+use tearleads_client::repos::waiting_moves::{
+    RefusedFolderMoves, container_waits_for_move, document_waits_for_move,
+};
+
+use crate::NativeSqliteConnection;
+use crate::repo_containers_tests::{open_migrated_db, sample_container, sample_pending_intent};
+
+const NOW: &str = "2026-01-02T00:00:00.000Z";
+
+/// `root` holds `project` and `other`; `project` holds `inner` with the note.
+fn device() -> NativeSqliteConnection {
+    let mut conn = open_migrated_db();
+    for (id, parent) in [
+        ("root", None),
+        ("project", Some("root")),
+        ("inner", Some("project")),
+        ("other", Some("root")),
+    ] {
+        upsert_container(&mut conn, &sample_container(id, parent, "admin", false)).unwrap();
+    }
+    for (document, folder) in [("note", "inner"), ("other-note", "other")] {
+        replace_document_container_links(&mut conn, document, &[folder], NOW).unwrap();
+    }
+    conn
+}
+
+fn move_of(lane: LocalIntentLane, subject: &str) -> LocalIntentRecord {
+    LocalIntentRecord {
+        target_container_id: "other".to_owned(),
+        ..sample_pending_intent(&format!("move-of-{subject}"), lane, subject)
+    }
+}
+
+fn waits(conn: &mut NativeSqliteConnection, document: &str) -> bool {
+    document_waits_for_move(conn, &format!("local-{document}"), document).unwrap()
+}
+
+#[test]
+fn a_note_waits_for_its_own_move_until_it_is_settled() {
+    let mut conn = device();
+    assert!(!waits(&mut conn, "note"));
+    let mut own = move_of(LocalIntentLane::DocumentPlacement, "note");
+    for (status, expected) in [
+        (LocalIntentSyncStatus::Pending, true),
+        // The target folder is not on the server yet.
+        (LocalIntentSyncStatus::Blocked, true),
+        (LocalIntentSyncStatus::Denied, true),
+        (LocalIntentSyncStatus::Unavailable, true),
+        (LocalIntentSyncStatus::Synced, false),
+    ] {
+        own.sync_status = status;
+        upsert_local_intent(&mut conn, &own).unwrap();
+        assert_eq!(waits(&mut conn, "note"), expected, "{}", status.as_str());
+        assert!(!waits(&mut conn, "other-note"), "{}", status.as_str());
+    }
+    // Refused, and the note is shown in its old folder again.
+    own.sync_status = LocalIntentSyncStatus::Denied;
+    own.hold = LocalIntentHold::Held {
+        kind: PLACEMENT_RECONCILED_HOLD_KIND.to_owned(),
+        since: NOW.to_owned(),
+    };
+    upsert_local_intent(&mut conn, &own).unwrap();
+    assert!(!waits(&mut conn, "note"));
+}
+
+#[test]
+fn a_folder_move_concerns_all_that_is_below_it() {
+    let mut conn = device();
+    let mut project = move_of(LocalIntentLane::ContainerMove, "project");
+    for status in [
+        LocalIntentSyncStatus::Pending,
+        LocalIntentSyncStatus::Denied,
+    ] {
+        project.sync_status = status;
+        upsert_local_intent(&mut conn, &project).unwrap();
+        assert!(waits(&mut conn, "note"));
+        assert!(!waits(&mut conn, "other-note"));
+        for (folder, expected) in [
+            ("project", true),
+            ("inner", true),
+            ("root", false),
+            ("other", false),
+        ] {
+            let found = container_waits_for_move(&mut conn, folder).unwrap();
+            assert_eq!(found, expected, "{folder}");
+        }
+    }
+    project.sync_status = LocalIntentSyncStatus::Synced;
+    upsert_local_intent(&mut conn, &project).unwrap();
+    assert!(!waits(&mut conn, "note"));
+}
+
+#[test]
+fn a_settled_lower_move_leaves_the_upper_one_in_force() {
+    let mut conn = device();
+    for folder in ["project", "inner"] {
+        let moved = move_of(LocalIntentLane::ContainerMove, folder);
+        upsert_local_intent(&mut conn, &moved).unwrap();
+    }
+    for (folder, still_waits) in [("inner", true), ("project", false)] {
+        let mut moved = move_of(LocalIntentLane::ContainerMove, folder);
+        moved.sync_status = LocalIntentSyncStatus::Synced;
+        upsert_local_intent(&mut conn, &moved).unwrap();
+        assert_eq!(waits(&mut conn, "note"), still_waits, "{folder}");
+    }
+}
+
+#[test]
+fn folders_in_a_circle_end_the_walk() {
+    let mut conn = device();
+    let root = sample_container("root", Some("inner"), "admin", false);
+    upsert_container(&mut conn, &root).unwrap();
+    assert!(!waits(&mut conn, "note"));
+    let moved = move_of(LocalIntentLane::ContainerMove, "root");
+    upsert_local_intent(&mut conn, &moved).unwrap();
+    assert!(waits(&mut conn, "note"));
+}
+
+#[test]
+fn only_a_refused_folder_move_is_named_and_only_below_the_folder() {
+    let mut conn = device();
+    let mut project = move_of(LocalIntentLane::ContainerMove, "project");
+    for (status, code, refused) in [
+        (LocalIntentSyncStatus::Pending, None, false),
+        (LocalIntentSyncStatus::Blocked, None, false),
+        (
+            LocalIntentSyncStatus::Denied,
+            Some("move_access_denied"),
+            true,
+        ),
+        (LocalIntentSyncStatus::Unavailable, None, true),
+        (LocalIntentSyncStatus::Synced, None, false),
+    ] {
+        project.sync_status = status;
+        project.failure_code = code.map(str::to_owned);
+        upsert_local_intent(&mut conn, &project).unwrap();
+        let found = RefusedFolderMoves::load(&mut conn).unwrap();
+        let name = status.as_str();
+        assert_eq!(
+            found.hold_document("local-note", Some("note"), None),
+            refused,
+            "{name}"
+        );
+        assert_eq!(
+            found.hold_document("new-note", None, Some("inner")),
+            refused,
+            "{name}"
+        );
+        assert_eq!(
+            found.hold_document("new-note", None, Some("project")),
+            refused,
+            "{name}"
+        );
+        assert!(!found.hold_document("local-other", Some("other-note"), Some("other")));
+        assert_eq!(found.hold_folder_name("inner"), refused, "{name}");
+        for folder in ["project", "root", "other"] {
+            assert!(!found.hold_folder_name(folder), "{name}: {folder}");
+        }
+    }
+}

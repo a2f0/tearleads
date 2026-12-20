@@ -47,6 +47,8 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         loop {
+            // Each time, since a move can settle without a request.
+            self.resume_writes_after_moves(host);
             let Some(admitted) = self.engine.scheduler_mut().admit_next(now_ms) else {
                 return;
             };

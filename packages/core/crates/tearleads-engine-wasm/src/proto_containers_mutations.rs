@@ -297,6 +297,7 @@ pub(crate) fn handle_cancel_container_move<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(ctx.host);
     let res = cancel_container_move(&mut storage, container_id, &now_iso)
         .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
+    auto_enqueue_local_intents(ctx.state);
     ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
     Ok(CancelContainerMoveResponse {
         container: Some(encode_projection_node(res.container)),

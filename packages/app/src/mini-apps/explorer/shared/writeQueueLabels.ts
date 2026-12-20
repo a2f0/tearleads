@@ -98,6 +98,8 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
     "This move carries too many items to rekey in one step.",
   writeQueueRefusalDestinationDeleted:
     "The target folder was deleted on the server.",
+  writeQueueRefusalFolderMoveRefused:
+    "This is inside a folder that could not be moved. Cancel that move in Outgoing to sync these changes.",
   writeQueueRefusalForeignContainerCreate:
     "This folder's remote identity belongs to another account.",
   writeQueueRefusalForeignDocumentCreate:

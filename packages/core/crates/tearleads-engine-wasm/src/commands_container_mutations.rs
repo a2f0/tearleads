@@ -366,7 +366,7 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
 #[inline(never)]
 pub(crate) fn cmd_cancel_container_move<H: EngineHostCallbacks>(
     host: &H,
-    state: &WasmEngineState,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let container_id = req_str(params, "containerId")?;
@@ -381,6 +381,7 @@ pub(crate) fn cmd_cancel_container_move<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let res = cancel_container_move(&mut storage, container_id, &now_iso)
         .map_err(|e| map_editing_error(&e))?;
+    auto_enqueue_local_intents(state);
     Ok(json!({
         "container": encode_projection_container_node(&res.container),
         "cancelled": res.cancelled,

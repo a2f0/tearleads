@@ -40,6 +40,7 @@ const REFUSAL_REASON_LABELS: Record<SyncRefusalCode, string | null> = {
     EXPLORER_LABELS.writeQueueRefusalCarriedRekeyLimitReached,
   container_cycle: EXPLORER_LABELS.writeQueueEntryReasonContainerCycle,
   destination_deleted: EXPLORER_LABELS.writeQueueRefusalDestinationDeleted,
+  folder_move_refused: EXPLORER_LABELS.writeQueueRefusalFolderMoveRefused,
   foreign_container_create:
     EXPLORER_LABELS.writeQueueRefusalForeignContainerCreate,
   foreign_document_create:
@@ -376,6 +377,7 @@ const NON_RETRYABLE_REFUSALS: ReadonlySet<SyncRefusalCode> = new Set([
 const TRANSIENT_CREATE_HOLDS: ReadonlySet<SyncRefusalCode> = new Set([
   "awaiting_parent_listing",
   "billing_paused",
+  "folder_move_refused",
   "parent_not_synced",
   "slot_taken",
   "two_factor_required",

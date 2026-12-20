@@ -282,15 +282,18 @@ function addAttachmentToPendingWrites(
     remoteId: att.documentId,
     updatedAt: att.createdAt,
   });
+  const refusalCode = parseSyncRefusalCode(att.syncFailureCode);
+  entry.primaryRefusalCode ??= refusalCode;
   entry.operations.push({
     byteLength: att.byteLength,
-    category: null,
+    category:
+      refusalCode !== null ? classifySyncRefusalCode(refusalCode) : null,
     count: 1,
     createdAt: att.createdAt,
     kind: "attachment",
     lastAttemptedAt: null,
     lastError: null,
-    refusalCode: null,
+    refusalCode,
     status: "pending",
     targetContainerId: att.containerId,
     updatedAt: att.createdAt,

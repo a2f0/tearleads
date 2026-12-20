@@ -81,6 +81,7 @@ function buildDocumentSyncStateFromPending(
   );
   const refusalCode =
     parseSyncRefusalCode(update?.syncFailureCode) ??
+    parseSyncRefusalCode(attachments[0]?.syncFailureCode) ??
     parseSyncRefusalCode(intent?.failureCode);
   const blocked =
     refusalCode !== null ||
