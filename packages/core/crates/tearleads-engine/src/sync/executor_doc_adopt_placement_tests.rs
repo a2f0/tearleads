@@ -377,6 +377,7 @@ fn superseded_discovery_shell_is_not_resurrected_by_pull_or_placeholder() {
             is_first_page: true,
             sent_processed_cursor: None,
             rebuild_budget_bytes: None,
+            new_row_salt: None,
             projection_metadata: Some(&mat),
             now_iso: NOW,
         },

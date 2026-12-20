@@ -24,12 +24,19 @@ A device must also never use one peer id for two histories. The server accepts
 the second one, since both belong to the same user, and every other device then
 voids the later operations. The seed outlives the database, so the record adds a
 random salt (`documents.peer_salt`) whenever its history may start again below
-what the device has sent: when a listing creates the record, when a backup is
-restored (every record, in the restore's transaction), and when an edit creates
-the record. The last case covers the user's own contact card, whose local id is
-the same in every database, and a folder that is renamed before its metadata was
-read. A record that exists keeps its salt, or goes on without one. Queued updates
-are sent as they were written, under the peer id they carry.
+what the device has sent:
+
+- when a listing creates the record, or the first page of a pull does. A folder
+  can be renamed before the next page arrives;
+- when a backup is restored (every record, in the restore's transaction);
+- when an edit creates the record. This covers the user's own contact card, whose
+  local id is the same in every database, and a folder that is renamed before its
+  metadata was read;
+- when a folder is created. One of the app's own folders has the same id in every
+  database, and removing it leaves its metadata record behind.
+
+Otherwise, a record that exists keeps its salt, or goes on without one. Queued
+updates are sent as they were written, under the peer id they carry.
 
 This page covers the dependency rule, what a device does when the server
 refuses it under either rule, and what remains open. The rules and the

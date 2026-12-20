@@ -224,6 +224,9 @@ pub struct ApplyPulledPageInput<'a> {
     pub sent_processed_cursor: Option<&'a str>,
     /// Optional scratch rebuild byte budget override (defaults to `32 MiB`).
     pub rebuild_budget_bytes: Option<usize>,
+    /// Salt for the row that the page creates, drawn on this device. A record without
+    /// a row may have had an earlier local copy, whose changes the server already has.
+    pub new_row_salt: Option<&'a str>,
     /// Optional projection metadata to materialize atomically after applying.
     pub projection_metadata: Option<&'a DocumentMaterializationInput<'a>>,
     /// Current ISO-8601 timestamp.
