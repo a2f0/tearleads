@@ -47,6 +47,70 @@ use super::step_machine_repair_fixture::TestActor;
 use super::step_policy_warmup::GroupPolicyWarmupStep;
 use super::{artifact_from_json, hex_lower};
 
+/// A signed state of a group, with what the server sends beside it.
+struct SignedGroup {
+    principal_id: String,
+    state: Value,
+    state_hash: String,
+    key_fingerprint: String,
+    projection: Value,
+    grants: Value,
+    envelopes: Value,
+    ciphertext: String,
+}
+
+impl SignedGroup {
+    /// How a folder or another policy cites this state.
+    fn reference(&self) -> Value {
+        json!({
+            "principalType": "group", "principalId": self.principal_id,
+            "version": self.state["version"], "keyEpoch": self.state["keyEpoch"],
+            "stateHash": self.state_hash, "keyFingerprint": self.key_fingerprint,
+        })
+    }
+
+    /// A folder of the organization that cites this state.
+    fn citing_folder(&self) -> Value {
+        json!({
+            "path": [{ "state": {
+                "organizationId": "org-1",
+                "referencedPrincipalHeads": [self.reference()],
+            }}],
+        })
+    }
+
+    fn member_envelopes(&self) -> Value {
+        json!({
+            "principalType": "group", "principalId": self.principal_id, "epoch": 1,
+            "stateHash": self.state_hash, "envelopes": self.envelopes,
+        })
+    }
+
+    /// The server's answer for this group.
+    fn served(&self) -> Value {
+        json!({
+            "currentState": self.state, "currentPayload": { "ciphertext": self.ciphertext },
+            "currentProjection": self.projection, "currentGrants": self.grants,
+            "currentMemberEnvelopes": self.member_envelopes(), "previousStates": [],
+        })
+    }
+}
+
+/// Alice's device with an empty database, which trusts her own key.
+fn alices_device(seed: u8) -> (NativeSqliteConnection, TestActor, DefaultSyncLaneExecutor) {
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut db, 1_775_044_800_000).unwrap();
+    let actor = TestActor::new(seed, "org-1", "alice", "dev-1");
+    let mut exec =
+        DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys.clone(), "note", 7);
+    exec.register_trusted_signer_key(
+        WriterKeyIdentity::new("alice", "root", &actor.signer_fp),
+        actor.author.signer_public_key.clone(),
+    )
+    .unwrap();
+    (db, actor, exec)
+}
+
 fn sign_group_policy_state(
     actor: &TestActor,
     principal_id: &str,
@@ -55,7 +119,7 @@ fn sign_group_policy_state(
     ext_authority: &Value,
     empty_projection: bool,
     seed: u8,
-) -> (Value, String, String, Value, Value, Value, String) {
+) -> SignedGroup {
     let (gpk, gsk) = ml_kem1024_keygen(&[seed; 64]).unwrap();
     let (gfp, gb64) = (
         hex_lower(&sha256_bytes(&gpk)),
@@ -121,43 +185,38 @@ fn sign_group_policy_state(
     let sig = ml_dsa87_sign(&frame, &actor.author.signer_secret_key, &[], &[], true).unwrap();
     st["signature"] = Value::String(encode_canonical_base64(&sig));
     st["stateHash"] = Value::String(sh.clone());
-    (st, sh, gfp, proj, grants, envs, ct)
+    SignedGroup {
+        principal_id: principal_id.to_owned(),
+        state: st,
+        state_hash: sh,
+        key_fingerprint: gfp,
+        projection: proj,
+        grants,
+        envelopes: envs,
+        ciphertext: ct,
+    }
 }
 
 #[test]
 fn policy_warmup_uses_sqlite_cache_and_enforces_external_authority() {
-    let mut db = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut db, 1_775_044_800_000).unwrap();
+    let (mut db, actor, mut exec) = alices_device(73);
     let mut rng = TestRng(0x73);
-    let actor = TestActor::new(73, "org-1", "alice", "dev-1");
-    let mut exec =
-        DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys.clone(), "note", 7);
-    exec.register_trusted_signer_key(
-        WriterKeyIdentity::new("alice", "root", &actor.signer_fp),
-        actor.author.signer_public_key.clone(),
-    )
-    .unwrap();
 
     // 1) Local SQLite cached policy bundle satisfies warmup with ZERO HTTP requests.
-    let (st_cached, sh_cached, fp_cached, proj_c, grants_c, envs_c, ct_c) =
-        sign_group_policy_state(&actor, "grp-cached", 1, None, &Value::Null, false, 0x81);
-    let env_doc = json!({
-        "principalType": "group", "principalId": "grp-cached", "epoch": 1,
-        "stateHash": sh_cached, "envelopes": envs_c,
-    });
+    let cached = sign_group_policy_state(&actor, "grp-cached", 1, None, &Value::Null, false, 0x81);
     save_current_principal_policy_bundle(
         &mut db,
         &PrincipalPolicyBundle {
             principal_type: "group".to_owned(),
             principal_id: "grp-cached".to_owned(),
-            state_hash: sh_cached.clone(),
+            state_hash: cached.state_hash.clone(),
             is_current: true,
             identity_bundle_format: 1,
-            current_state_json: serde_json::to_string(&st_cached).unwrap(),
-            current_payload_json: serde_json::to_string(&json!({ "ciphertext": ct_c })).unwrap(),
-            current_projection_json: serde_json::to_string(&proj_c).unwrap(),
-            current_grants_json: serde_json::to_string(&grants_c).unwrap(),
-            current_member_envelopes_json: serde_json::to_string(&env_doc).unwrap(),
+            current_state_json: cached.state.to_string(),
+            current_payload_json: json!({ "ciphertext": cached.ciphertext }).to_string(),
+            current_projection_json: cached.projection.to_string(),
+            current_grants_json: cached.grants.to_string(),
+            current_member_envelopes_json: cached.member_envelopes().to_string(),
             previous_states_json: "[]".to_owned(),
             updated_at: SEC_ENV.now_iso.to_owned(),
         },
@@ -167,19 +226,10 @@ fn policy_warmup_uses_sqlite_cache_and_enforces_external_authority() {
         &[],
     )
     .unwrap();
-    let citing_cached = json!({
-        "path": [{ "state": {
-            "organizationId": "org-1",
-            "referencedPrincipalHeads": [{
-                "principalType": "group", "principalId": "grp-cached",
-                "version": 1, "keyEpoch": 1, "stateHash": sh_cached, "keyFingerprint": fp_cached,
-            }],
-        }}],
-    });
     let mut held = HeldProjectionCitations::default();
     let mut warmed = BTreeSet::new();
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
-    let mut step_cached = GroupPolicyWarmupStep::for_projection(&deps, &citing_cached);
+    let mut step_cached = GroupPolicyWarmupStep::for_projection(&deps, &cached.citing_folder());
     let SyncStepProgress::Done(staged) = step_cached.step(&mut deps, None, &mut warmed).unwrap()
     else {
         panic!("expected cached SQLite bundle to warm with zero HTTP calls");
@@ -187,7 +237,7 @@ fn policy_warmup_uses_sqlite_cache_and_enforces_external_authority() {
     assert!(staged.policies.contains_key("grp-cached"));
 
     // 2) Self-referential `externalAuthority` MUST be refused.
-    let (st_self, sh_self, fp_self, proj_s, grants_s, envs_s, ct_s) = sign_group_policy_state(
+    let cites_itself = sign_group_policy_state(
         &actor,
         "grp-self",
         1,
@@ -203,25 +253,7 @@ fn policy_warmup_uses_sqlite_cache_and_enforces_external_authority() {
         true,
         0x82,
     );
-    let self_bundle = json!({
-        "currentState": st_self, "currentPayload": { "ciphertext": ct_s },
-        "currentProjection": proj_s, "currentGrants": grants_s,
-        "currentMemberEnvelopes": {
-            "principalType": "group", "principalId": "grp-self", "epoch": 1,
-            "stateHash": sh_self, "envelopes": envs_s,
-        },
-        "previousStates": [],
-    });
-    let citing_self = json!({
-        "path": [{ "state": {
-            "organizationId": "org-1",
-            "referencedPrincipalHeads": [{
-                "principalType": "group", "principalId": "grp-self",
-                "version": 1, "keyEpoch": 1, "stateHash": sh_self, "keyFingerprint": fp_self,
-            }],
-        }}],
-    });
-    let mut step_self = GroupPolicyWarmupStep::for_projection(&deps, &citing_self);
+    let mut step_self = GroupPolicyWarmupStep::for_projection(&deps, &cites_itself.citing_folder());
     assert!(matches!(
         step_self.step(&mut deps, None, &mut warmed).unwrap(),
         SyncStepProgress::NeedHttp(_)
@@ -229,7 +261,7 @@ fn policy_warmup_uses_sqlite_cache_and_enforces_external_authority() {
     let err_self = step_self
         .step(
             &mut deps,
-            Some(Ok(sec_json_resp(200, &self_bundle))),
+            Some(Ok(sec_json_resp(200, &cites_itself.served()))),
             &mut warmed,
         )
         .unwrap_err();
@@ -242,53 +274,19 @@ fn policy_warmup_uses_sqlite_cache_and_enforces_external_authority() {
 
 #[test]
 fn policy_warmup_reads_the_authority_that_the_organization_names() {
-    let mut db = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut db, 1_775_044_800_000).unwrap();
+    let (mut db, actor, mut exec) = alices_device(91);
     let mut rng = TestRng(0x91);
-    let actor = TestActor::new(91, "org-1", "alice", "dev-1");
-    let mut exec =
-        DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys.clone(), "note", 7);
-    exec.register_trusted_signer_key(
-        WriterKeyIdentity::new("alice", "root", &actor.signer_fp),
-        actor.author.signer_public_key.clone(),
-    )
-    .unwrap();
 
-    let (st_auth, sh_auth, fp_auth, proj_a, grants_a, envs_a, ct_a) =
-        sign_group_policy_state(&actor, "grp-auth", 1, None, &Value::Null, false, 0x92);
-    let auth_bundle = json!({
-        "currentState": st_auth, "currentPayload": { "ciphertext": ct_a },
-        "currentProjection": proj_a, "currentGrants": grants_a,
-        "currentMemberEnvelopes": {
-            "principalType": "group", "principalId": "grp-auth", "epoch": 1,
-            "stateHash": sh_auth, "envelopes": envs_a,
-        },
-        "previousStates": [],
-    });
-    let ext_ref = json!({
-        "principalType": "group", "principalId": "grp-auth",
-        "version": 1, "keyEpoch": 1, "stateHash": sh_auth, "keyFingerprint": fp_auth,
-    });
-    let (st_cust, sh_cust, fp_cust, proj_c, grants_c, envs_c, ct_c) =
-        sign_group_policy_state(&actor, "grp-custom", 1, None, &ext_ref, true, 0x93);
-    let cust_bundle = json!({
-        "currentState": st_cust, "currentPayload": { "ciphertext": ct_c },
-        "currentProjection": proj_c, "currentGrants": grants_c,
-        "currentMemberEnvelopes": {
-            "principalType": "group", "principalId": "grp-custom", "epoch": 1,
-            "stateHash": sh_cust, "envelopes": envs_c,
-        },
-        "previousStates": [],
-    });
-    let citing = json!({
-        "path": [{ "state": {
-            "organizationId": "org-1",
-            "referencedPrincipalHeads": [{
-                "principalType": "group", "principalId": "grp-custom",
-                "version": 1, "keyEpoch": 1, "stateHash": sh_cust, "keyFingerprint": fp_cust,
-            }],
-        }}],
-    });
+    let admins = sign_group_policy_state(&actor, "grp-auth", 1, None, &Value::Null, false, 0x92);
+    let custom = sign_group_policy_state(
+        &actor,
+        "grp-custom",
+        1,
+        None,
+        &admins.reference(),
+        true,
+        0x93,
+    );
     let head = |principal_id: &str, state_hash: &str, key_fingerprint: &str| PrincipalHeadRef {
         principal_type: "group".to_owned(),
         principal_id: principal_id.to_owned(),
@@ -311,7 +309,7 @@ fn policy_warmup_reads_the_authority_that_the_organization_names() {
             admin_group_id: "grp-auth",
             member_group_id: "grp-members",
             group_heads: &[
-                head("grp-auth", &sh_auth, &fp_auth),
+                head("grp-auth", &admins.state_hash, &admins.key_fingerprint),
                 head("grp-members", &"c".repeat(64), &"d".repeat(64)),
             ],
             founder_projection: &PrincipalProjectionEntry {
@@ -335,7 +333,7 @@ fn policy_warmup_reads_the_authority_that_the_organization_names() {
     let mut held = HeldProjectionCitations::default();
     let mut warmed = BTreeSet::new();
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
-    let mut step = GroupPolicyWarmupStep::for_projection(&deps, &citing);
+    let mut step = GroupPolicyWarmupStep::for_projection(&deps, &custom.citing_folder());
 
     let SyncStepProgress::NeedHttp(req1) = step.step(&mut deps, None, &mut warmed).unwrap() else {
         panic!("expected fetch for grp-custom");
@@ -345,7 +343,7 @@ fn policy_warmup_reads_the_authority_that_the_organization_names() {
     let SyncStepProgress::NeedHttp(req2) = step
         .step(
             &mut deps,
-            Some(Ok(sec_json_resp(200, &cust_bundle))),
+            Some(Ok(sec_json_resp(200, &custom.served()))),
             &mut warmed,
         )
         .unwrap()
@@ -369,7 +367,7 @@ fn policy_warmup_reads_the_authority_that_the_organization_names() {
     let SyncStepProgress::Done(staged) = step
         .step(
             &mut deps,
-            Some(Ok(sec_json_resp(200, &auth_bundle))),
+            Some(Ok(sec_json_resp(200, &admins.served()))),
             &mut warmed,
         )
         .unwrap()
