@@ -1,94 +1,16 @@
-/**
- * Explicit multi-tab leader/follower state machine for the co-located engine
- * Dedicated Worker.
- *
- * Exactly one tab per origin holds the exclusive Web Lock and owns the
- * Dedicated Worker + OPFS sync access handles (`status: "leader"`). Other tabs
- * forward coarse commands over `BroadcastChannel` (`status: "follower"`) while
- * holding a queued Web Lock request so the browser automatically promotes the
- * next tab if the leader closes or crashes. A tab whose own engine differs from
- * the leader's keeps that request too, but sends the leader nothing
- * (`status: "other-engine"`).
- */
-export type EngineWorkerLeaderState =
-  | { readonly status: "idle" }
-  | {
-      readonly status: "electing";
-      readonly epoch: number;
-      readonly retryAttempt: number;
-    }
-  | {
-      readonly status: "leader";
-      readonly epoch: number;
-      readonly latestRevision: number;
-      readonly retryAttempt: number;
-    }
-  | {
-      readonly status: "follower";
-      readonly epoch: number;
-      readonly leaderEpoch: number;
-      readonly latestRevision: number;
-      readonly leaderId: string | null;
-    }
-  | {
-      readonly status: "other-engine";
-      readonly epoch: number;
-      readonly leaderEpoch: number;
-      readonly latestRevision: number;
-    }
-  | {
-      readonly status: "failed";
-      readonly epoch: number;
-      readonly reason: string;
-      readonly retryAttempt: number;
-    }
-  | { readonly status: "closing"; readonly epoch: number }
-  | { readonly status: "closed"; readonly epoch: number };
+import type {
+  EngineWorkerLeaderEffect,
+  EngineWorkerLeaderEvent,
+  EngineWorkerLeaderState,
+  EngineWorkerLeaderTransition,
+} from "./engineWorkerLeaderState";
 
-export type EngineWorkerLeaderEvent =
-  | { readonly type: "START" }
-  | { readonly type: "RETRY" }
-  | { readonly type: "LOCK_ACQUIRED" }
-  | {
-      readonly type: "LEADER_ANNOUNCED";
-      readonly leaderId: string;
-      readonly leaderEpoch: number;
-      readonly latestRevision: number;
-    }
-  | { readonly type: "OTHER_ENGINE_ANNOUNCED"; readonly leaderEpoch: number }
-  | {
-      readonly type: "SNAPSHOT_OBSERVED";
-      readonly revision: number;
-      readonly forceReplace?: boolean;
-    }
-  | { readonly type: "DATABASE_DELETED"; readonly leaderEpoch: number }
-  | { readonly type: "LEADER_LOST" }
-  | { readonly type: "WORKER_SETTLED"; readonly epoch: number }
-  | { readonly type: "WORKER_FAILED"; readonly reason: string }
-  | { readonly type: "SCOPE_CONFLICT"; readonly reason: string }
-  | { readonly type: "BEGIN_CLOSE" }
-  | { readonly type: "CLOSE" };
-
-export type EngineWorkerLeaderEffect =
-  | { readonly type: "REQUEST_LEADER_LOCK"; readonly epoch: number }
-  | { readonly type: "PING_LEADER" }
-  | { readonly type: "START_WORKER"; readonly epoch: number }
-  | { readonly type: "STOP_WORKER" }
-  | { readonly type: "ANNOUNCE_CLOSING"; readonly epoch: number }
-  | { readonly type: "RELEASE_LEADER_LOCK" }
-  | {
-      readonly type: "SCHEDULE_RETRY";
-      readonly epoch: number;
-      readonly attempt: number;
-    }
-  | { readonly type: "CANCEL_RETRY" }
-  | { readonly type: "FAIL_FORWARDED_COMMANDS"; readonly reason: string }
-  | { readonly type: "FAIL_PENDING_COMMANDS"; readonly reason: string };
-
-export interface EngineWorkerLeaderTransition {
-  readonly state: EngineWorkerLeaderState;
-  readonly effects: ReadonlyArray<EngineWorkerLeaderEffect>;
-}
+export type {
+  EngineWorkerLeaderEffect,
+  EngineWorkerLeaderEvent,
+  EngineWorkerLeaderState,
+  EngineWorkerLeaderTransition,
+} from "./engineWorkerLeaderState";
 
 export const INITIAL_ENGINE_WORKER_LEADER_STATE: EngineWorkerLeaderState = {
   status: "idle",
@@ -116,13 +38,20 @@ function onLockAcquired(
   state: EngineWorkerLeaderState,
 ): EngineWorkerLeaderTransition {
   if (state.status === "electing") {
+    const { epoch, retryAttempt } = state;
+    const isFirstTry = retryAttempt === 0;
     return {
-      effects: [{ epoch: state.epoch, type: "START_WORKER" }],
+      effects: [
+        // Before the start: one that fails at once sets the same timer anew.
+        ...(isFirstTry ? [{ epoch, type: "WATCH_WORKER_LOAD" } as const] : []),
+        { epoch, type: "START_WORKER" },
+      ],
       state: {
-        epoch: state.epoch,
+        epoch,
         latestRevision: 0,
-        retryAttempt: state.retryAttempt,
+        retryAttempt,
         status: "leader",
+        worker: isFirstTry ? "loading" : "loading-again",
       },
     };
   }
@@ -135,6 +64,7 @@ function onLockAcquired(
             "Promoted to co-located engine leader; previous leader disconnected.",
           type: "FAIL_FORWARDED_COMMANDS",
         },
+        { epoch, type: "WATCH_WORKER_LOAD" },
         { epoch, type: "START_WORKER" },
       ],
       state: {
@@ -142,6 +72,7 @@ function onLockAcquired(
         latestRevision: state.latestRevision,
         retryAttempt: 0,
         status: "leader",
+        worker: "loading",
       },
     };
   }
@@ -379,6 +310,39 @@ function onWorkerFailed(
   };
 }
 
+function onWorkerLoaded(
+  state: EngineWorkerLeaderState,
+  epoch: number,
+): EngineWorkerLeaderTransition {
+  return state.status === "leader" &&
+    state.epoch === epoch &&
+    state.worker !== "running"
+    ? {
+        effects: [{ type: "CANCEL_RETRY" }],
+        state: { ...state, worker: "running" },
+      }
+    : noop(state);
+}
+
+/**
+ * A browser can lose the request for the worker's script, for example while one
+ * service worker takes over from another, and reports no error then. So the tab
+ * asks once more. A first request that is only slow may still win.
+ */
+function onWorkerLoadOverdue(
+  state: EngineWorkerLeaderState,
+  epoch: number,
+): EngineWorkerLeaderTransition {
+  return state.status === "leader" &&
+    state.epoch === epoch &&
+    state.worker === "loading"
+    ? {
+        effects: [{ type: "REQUEST_WORKER_AGAIN" }],
+        state: { ...state, worker: "loading-again" },
+      }
+    : noop(state);
+}
+
 /** Pure transition function for {@link EngineWorkerLeaderState}. */
 export function transitionEngineWorkerLeader(
   state: EngineWorkerLeaderState,
@@ -439,6 +403,10 @@ export function transitionEngineWorkerLeader(
             state: { ...state, leaderId: null },
           }
         : noop(state);
+    case "WORKER_LOADED":
+      return onWorkerLoaded(state, event.epoch);
+    case "WORKER_LOAD_OVERDUE":
+      return onWorkerLoadOverdue(state, event.epoch);
     case "WORKER_SETTLED":
       return state.status === "leader" &&
         state.epoch === event.epoch &&

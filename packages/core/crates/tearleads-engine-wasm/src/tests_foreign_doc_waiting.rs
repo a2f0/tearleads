@@ -20,7 +20,7 @@ use super::listing::{Server, already_exists};
 use super::*;
 use crate::host_bridge::HostRng;
 use crate::session_state::WasmEngineState;
-use crate::tests_live_sync::{USER_ID, start_authed_session};
+use crate::tests_live_sync::{USER_ID, start_authed_engine};
 use crate::tests_live_sync_fixtures::build_doc_projection_for_container;
 use crate::tests_query_ops::{exec_sql, slice_rev};
 
@@ -174,8 +174,7 @@ fn a_freed_note_waits_with_all_it_holds_once_also_after_a_restart() {
         // It starts again, frees the note, and does not do so twice. The device has no
         // bytes for the file: the file still waits where the user can see it.
         for _ in 0..2 {
-            state = WasmEngineState::new();
-            start_authed_session(&host, &mut state);
+            state = start_authed_engine(&host, &actor, false);
             install_credentials_with_extra_signer(&host, &mut state, &actor, &stranger());
             ask_for_sync(&host, &mut state, LOCAL_ID, &doc_id);
             server.serve(&host, &mut state);
@@ -239,8 +238,7 @@ fn another_device_reads_a_freed_note_whole_and_what_was_typed_afterwards() {
     assert_parked_foreign_doc(&host, LOCAL_ID);
 
     // The note goes on with its history, and so under the writer number that it has.
-    state = WasmEngineState::new();
-    start_authed_session(&host, &mut state);
+    state = start_authed_engine(&host, &actor, false);
     let text = format!("Typed afterwards, before {TEXT}");
     let typed = json!({
         "localId": LOCAL_ID, "containerId": ROOT_ID, "organizationId": ORG_ID,

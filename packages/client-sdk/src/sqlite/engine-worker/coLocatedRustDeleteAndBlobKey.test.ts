@@ -29,6 +29,7 @@ class StubRustWorker implements CoLocatedRustDedicatedWorker {
   readonly requests: CoLocatedRustWorkerRequest[] = [];
   terminated = false;
   failDeleteMessage: string | null = null;
+  private reported = false;
   private readonly listeners = new Set<
     (event: MessageEvent<unknown>) => void
   >();
@@ -90,6 +91,9 @@ class StubRustWorker implements CoLocatedRustDedicatedWorker {
   ): void {
     if (type === "message") {
       this.listeners.add(listener as (event: MessageEvent<unknown>) => void);
+      if (this.reported) return;
+      this.reported = true;
+      queueMicrotask(() => this.emit({ event: "workerStarted" }));
     }
   }
 
