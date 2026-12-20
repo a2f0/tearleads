@@ -78,6 +78,8 @@ struct Device {
     in_archive: Value,
     /// The note as this device signed it in its own move. The server returns that.
     signed_here: Option<Value>,
+    /// The hash of that state, as the device named it in its request.
+    sent_state: Value,
     /// Whether the server has carried out the move.
     is_moved: bool,
     /// How the server answers a request that moves the note.
@@ -98,6 +100,7 @@ impl Device {
             in_drafts: signed_in(DRAFTS),
             in_archive: signed_in(ARCHIVE),
             signed_here: None,
+            sent_state: Value::Null,
             host,
             state,
             is_moved: false,
@@ -181,7 +184,12 @@ impl Device {
             &self.in_drafts
         };
         if path == "/documents/writer-projections/query" {
-            return (200, self.signed_here.as_ref().unwrap_or(signed).clone());
+            let Some(own) = &self.signed_here else {
+                return (200, signed.clone());
+            };
+            let kept = &own["results"][0]["projection"]["documentManifest"];
+            assert_eq!(kept, &self.sent_state, "the device keeps what it sent");
+            return (200, own.clone());
         }
         if path == "/containers/writer-projections/query" {
             let asked = body["containerIds"][0].as_str().unwrap();
@@ -197,6 +205,7 @@ impl Device {
         }
         if path.ends_with("/link") || path.ends_with("/unlink") {
             self.moves += 1;
+            self.sent_state = body["expectedManifestHash"].clone();
             self.is_moved |= self.move_status == 200;
             return (self.move_status, json!({ "ok": self.move_status == 200 }));
         }
