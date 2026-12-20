@@ -4,6 +4,7 @@
 
 use tearleads_client::repos::containers::upsert_container;
 use tearleads_client::repos::documents::replace_document_container_links;
+use tearleads_client::repos::intent_ops::delete_local_intent_by_lane_subject;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
@@ -64,13 +65,16 @@ fn a_note_waits_for_its_own_move_until_it_is_settled() {
         assert_eq!(waits(&mut conn, "note"), expected, "{}", status.as_str());
         assert!(!waits(&mut conn, "other-note"), "{}", status.as_str());
     }
-    // Refused, and the note is shown in its old folder again.
+    // Refused, and the note is shown in its old folder again: the user has to end it.
     own.sync_status = LocalIntentSyncStatus::Denied;
     own.hold = LocalIntentHold::Held {
         kind: PLACEMENT_RECONCILED_HOLD_KIND.to_owned(),
         since: NOW.to_owned(),
     };
     upsert_local_intent(&mut conn, &own).unwrap();
+    assert!(waits(&mut conn, "note"));
+    let lane = LocalIntentLane::DocumentPlacement;
+    assert!(delete_local_intent_by_lane_subject(&mut conn, lane, "note").unwrap());
     assert!(!waits(&mut conn, "note"));
 }
 

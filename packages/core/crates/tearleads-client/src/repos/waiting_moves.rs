@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::intents::PLACEMENT_RECONCILED_HOLD_KIND;
 use super::{RepoError, exec_sql, req_text};
 
 /// Whether a sync pass may send what this device wrote.
@@ -170,8 +169,9 @@ const FOLDERS_OF_DOCUMENT: &str = r#"SELECT container_id FROM "document_containe
 
 /// Whether a move of the document, or of a folder above it, is not settled.
 ///
-/// A refused move counts until it is cancelled, or until the document is shown
-/// in its old place again.
+/// A refused move counts until the user ends it, also while the document is shown in
+/// its old place again. What was written for the new place must not reach the members
+/// of the old one before the user knows about the refusal.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -180,7 +180,7 @@ pub fn document_waits_for_move<S: StoragePort + ?Sized>(
     local_id: &str,
     document_id: &str,
 ) -> Result<bool, RepoError> {
-    let own = &own_placement();
+    let own = OWN_PLACEMENT;
     waits_for_move(storage, FOLDERS_OF_DOCUMENT, own, document_id, local_id)
 }
 
@@ -192,7 +192,7 @@ pub fn container_waits_for_move<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<bool, RepoError> {
-    waits_for_move(storage, "SELECT ?2", &own_placement(), "", container_id)
+    waits_for_move(storage, "SELECT ?2", OWN_PLACEMENT, "", container_id)
 }
 
 /// Whether nothing may be put into the folder yet: its creation is not settled, or a
@@ -212,13 +212,7 @@ pub fn container_takes_nothing_yet<S: StoragePort + ?Sized>(
     waits_for_move(storage, "SELECT ?2", own, container_id, container_id)
 }
 
-/// A refused move whose note is shown in its old place again holds nothing.
-fn own_placement() -> String {
-    format!(
-        "i.lane = 'document.placement' AND i.subject_id = ?1
-         AND COALESCE(i.hold_kind, '') <> '{PLACEMENT_RECONCILED_HOLD_KIND}'"
-    )
-}
+const OWN_PLACEMENT: &str = "i.lane = 'document.placement' AND i.subject_id = ?1";
 
 /// `UNION` drops folders that were seen before, so a cycle ends the walk.
 fn waits_for_move<S: StoragePort + ?Sized>(

@@ -67,7 +67,9 @@ note in its old place, under keys that the members of that place have. While a
 move of a note, or of a folder above it, is not settled, the note is read but
 nothing written in it is sent
 ([`waiting_moves.rs`](../../packages/core/crates/tearleads-client/src/repos/waiting_moves.rs)).
-Its edits and attachments go out once the move is settled or cancelled.
+Its edits and attachments go out once the move is settled or cancelled. A refused
+move is not settled: the note is shown in its old folder again, but its edits wait
+until the user cancels the move or moves the note elsewhere.
 
 For the same reason nothing is put into a folder while a move of it, or of a
 folder above it, is not settled: no note, no folder and no new folder. Each change

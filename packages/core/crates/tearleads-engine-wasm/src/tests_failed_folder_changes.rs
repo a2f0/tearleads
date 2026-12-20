@@ -20,10 +20,13 @@ use crate::tests_live_sync_attach::seed_pending_attachment_doc;
 use crate::tests_live_sync_fixtures::{
     LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
+use crate::tests_moved_note_place::nothing_listed;
 use crate::tests_mutations::{ROOT_ID, mark_container_synced};
 
 #[path = "tests_changes_into_moved_folders.rs"]
 mod into_moved_folders;
+#[path = "tests_refused_note_moves.rs"]
+mod refused_note_moves;
 
 const NOTE: &str = "known-note";
 const NEW_NOTE: &str = "new-note";
@@ -131,6 +134,7 @@ impl Device {
                 }
                 "/containers/writer-projections/query" => ("", 200, self.root.clone()),
                 "/documents/writer-projections/query" => ("", 200, self.note.clone()),
+                "/containers/documents/query" => ("", 200, nothing_listed(&body)),
                 path if path.ends_with("/attachments") => ("", 200, json!([])),
                 path if path.ends_with("/sync") => {
                     let name = if edits > 0 { "send" } else { "read" };

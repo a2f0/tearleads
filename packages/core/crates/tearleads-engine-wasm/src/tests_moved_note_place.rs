@@ -30,6 +30,16 @@ const DOC_ID: &str = "30000000-0000-4000-8000-0000000000a1";
 const DRAFTS: &str = "20000000-0000-4000-8000-0000000000a1";
 const ARCHIVE: &str = "20000000-0000-4000-8000-0000000000a2";
 
+/// The answer to a listing of folders in which nothing has changed.
+pub(crate) fn nothing_listed(body: &Value) -> Value {
+    let lanes = body["lanes"].as_array().unwrap().iter().map(|lane| {
+        json!({ "laneId": lane["laneId"], "page": {
+            "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null,
+        }})
+    });
+    json!({ "results": lanes.collect::<Vec<_>>() })
+}
+
 /// A device with a note that its user moves from Drafts to Archive, and the server.
 struct Device {
     host: NativeCallbackHost,
@@ -150,12 +160,7 @@ impl Device {
             return (200, wrap_container_projection_batch(holder, asked));
         }
         if path == "/containers/documents/query" {
-            let lanes = body["lanes"].as_array().unwrap().iter().map(|lane| {
-                json!({ "laneId": lane["laneId"], "page": {
-                    "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null,
-                }})
-            });
-            return (200, json!({ "results": lanes.collect::<Vec<_>>() }));
+            return (200, nothing_listed(body));
         }
         if path.ends_with("/link") || path.ends_with("/unlink") {
             self.moves += 1;
