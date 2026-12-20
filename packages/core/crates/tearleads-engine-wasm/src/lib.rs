@@ -341,6 +341,8 @@ mod tests_session_root;
 #[cfg(test)]
 mod tests_session_root_answers;
 #[cfg(test)]
+mod tests_session_root_policies;
+#[cfg(test)]
 mod tests_sessions;
 #[cfg(test)]
 mod tests_sessions_guards;

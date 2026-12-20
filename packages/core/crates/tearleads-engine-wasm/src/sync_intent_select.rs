@@ -19,7 +19,7 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::session_root::{
-    RootAuthority, root_refusal_code, verify_organization_root,
+    RootAuthority, RootCheck, root_refusal_code, verify_organization_root,
 };
 
 use crate::host_bridge::EngineHostCallbacks;
@@ -127,6 +127,7 @@ where
     /// Verifies the root a sign-in or the folder list named. A folder that the
     /// server does not hand out is left alone until the next sign-in or a switch
     /// to its organization, so that it cannot hold up the other work on this lane.
+    /// Any other failed read is an error, and the check is repeated.
     fn verify_root(
         &mut self,
         root_id: &str,
@@ -149,15 +150,12 @@ where
             authority,
             self.now_iso,
         ) {
-            Ok(()) => Ok(json!({ "outcome": "verified_root" })),
-            Err(err) if root_refusal_code(&err).is_some() => Ok(refused_target(&err, root_id)),
-            Err(SyncError::HttpStatus {
-                status: 403 | 404 | 410,
-                ..
-            }) => Ok(json!({
+            Ok(RootCheck::Verified) => Ok(json!({ "outcome": "verified_root" })),
+            Ok(RootCheck::Unavailable) => Ok(json!({
                 "outcome": "root_unavailable",
                 "rejectedTargetId": root_id,
             })),
+            Err(err) if root_refusal_code(&err).is_some() => Ok(refused_target(&err, root_id)),
             Err(err) => Err(err),
         }
     }

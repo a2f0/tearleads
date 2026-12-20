@@ -27,8 +27,9 @@ use crate::tests_mutations::ROOT_ID as LIVE_ROOT;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_reset::enroll_test_device;
 use crate::tests_session_root::{
-    answer_projection, ask_root as ask_root_for, name_root, pin_identity, remote_root_row,
-    replay_answer, replay_step, root_batch, selected_root, sync_with_root_history, verified_root,
+    answer_projection, ask_root as ask_root_for, name_root, pin_identity, refused_batch,
+    remote_root_row, replay_answer, replay_step, root_batch, selected_root, sync_with_root_history,
+    verified_root,
 };
 
 const ORIGIN: &str = "https://api.example";
@@ -37,8 +38,8 @@ const ORG: &str = "11111111-1111-4111-8111-111111111111";
 const NEW_ORG: &str = "22222222-2222-4222-8222-222222222222";
 const ROOT: &str = "33333333-3333-4333-8333-333333333333";
 const NEW_ROOT: &str = "55555555-5555-4555-8555-555555555555";
-const SHARED: &str = "77777777-7777-4777-8777-777777777777";
-const BOBS_ORG: &str = "org-founded-by-bob";
+pub(crate) const SHARED: &str = "77777777-7777-4777-8777-777777777777";
+pub(crate) const BOBS_ORG: &str = "org-founded-by-bob";
 const NOW: &str = "2026-04-02T12:00:00.000Z";
 const CLAIM_TOKEN: &str = "claim-session-root-0123456789abcdef";
 
@@ -207,7 +208,9 @@ fn a_replaced_organization_takes_its_root_with_it() {
 }
 
 /// Bob founded `BOBS_ORG`; the user is signed in to an organization of their own.
-fn engine_that_lists_bobs_root(declared: &str) -> (NativeCallbackHost, WasmEngineState, LiveActor) {
+pub(crate) fn engine_that_lists_bobs_root(
+    declared: &str,
+) -> (NativeCallbackHost, WasmEngineState, LiveActor) {
     let (host, mut state, _) = setup_authed_engine(false);
     let member = LiveActor::new(7, declared, USER_ID, DEV_ID);
     let founder = LiveActor::new(91, BOBS_ORG, "user-bob", "device-bob");
@@ -296,9 +299,9 @@ fn switch_to_bobs_org(host: &NativeCallbackHost, state: &mut WasmEngineState, fo
 
 #[test]
 fn a_root_out_of_reach_in_the_background_waits_for_a_switch() {
-    for status in [403, 404, 410] {
+    for status in [403, 404] {
         let (host, mut state, founder) = engine_that_lists_bobs_root(LIVE_ORG);
-        let _ = replay_answer(&host, &mut state, status, &json!({ "error": "gone" }));
+        let _ = replay_answer(&host, &mut state, 200, &refused_batch(SHARED, status));
         host.advance_ms(600_000);
         assert_eq!(selected_root(&host, &state), None, "{status}");
 
@@ -312,6 +315,8 @@ fn a_root_out_of_reach_in_the_background_waits_for_a_switch() {
 #[test]
 fn a_check_without_a_verdict_is_repeated_by_itself() {
     let faults = [
+        Some((403, json!({ "error": "not for this session" }))),
+        Some((200, refused_batch(SHARED, 409))),
         Some((500, json!({ "error": "fault" }))),
         Some((429, json!({ "error": "slow down" }))),
         Some((200, json!({}))),

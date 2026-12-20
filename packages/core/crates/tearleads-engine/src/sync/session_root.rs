@@ -26,7 +26,7 @@ use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_trust::fetch_and_verify_container_projection;
+use super::executor_trust::fetch_and_verify_available_container_projection;
 use super::http::SyncHttpClient;
 use super::local_root_reconcile::{
     organization_root, root_creator_in_history, verify_root_projection,
@@ -321,6 +321,15 @@ pub fn root_refusal_code(err: &SyncError) -> Option<&'static str> {
     }
 }
 
+/// What the check of a root came to when nothing proved it wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootCheck {
+    /// It is the organization's root, and this install remembers that.
+    Verified,
+    /// The server does not hand out the folder, which proves nothing about it.
+    Unavailable,
+}
+
 /// Fetches and verifies `root_id` and records it as the root of
 /// `organization_id` when `authority` is satisfied.
 ///
@@ -337,7 +346,7 @@ pub fn verify_organization_root<S, H, K>(
     organization_id: &str,
     authority: RootAuthority<'_>,
     now_iso: &str,
-) -> Result<(), SyncError>
+) -> Result<RootCheck, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -346,8 +355,12 @@ where
     if let RootAuthority::Owner(user_id) = authority {
         require_own_identity_pin(storage, client.api_origin(), user_id)?;
     }
-    let projection =
-        fetch_and_verify_container_projection(exec, storage, client, held, root_id, now_iso)?;
+    let Some(projection) = fetch_and_verify_available_container_projection(
+        exec, storage, client, held, root_id, now_iso,
+    )?
+    else {
+        return Ok(RootCheck::Unavailable);
+    };
     let verified = match authority {
         RootAuthority::Owner(user_id) => {
             verify_root_reconciliation_target(&projection, root_id, organization_id, user_id)?
@@ -357,5 +370,5 @@ where
         }
     };
     upsert_verified_session_root(storage, &verified)?;
-    Ok(())
+    Ok(RootCheck::Verified)
 }

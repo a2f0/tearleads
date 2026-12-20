@@ -101,6 +101,14 @@ pub(crate) fn root_batch(
     projection_batch(organization_id, &[&root])
 }
 
+/// The answer for a folder that the server does not hand out.
+pub(crate) fn refused_batch(root_id: &str, status: u16) -> Value {
+    json!({
+        "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
+        "results": [{ "containerId": root_id, "failure": { "status": status, "error": "no" } }],
+    })
+}
+
 pub(crate) fn selected_root(
     host: &NativeCallbackHost,
     state: &WasmEngineState,
@@ -167,7 +175,7 @@ fn own_root(host: &NativeCallbackHost) -> Option<String> {
     ask_root(host, ORG_ID, Some(USER_ID)).root_container_id
 }
 
-fn root_incidents(host: &NativeCallbackHost) -> Vec<SecurityIncidentRecord> {
+pub(crate) fn root_incidents(host: &NativeCallbackHost) -> Vec<SecurityIncidentRecord> {
     list_security_incidents(&mut HostStoragePort::new(host), 100)
         .unwrap()
         .into_iter()
@@ -451,7 +459,8 @@ fn an_unreachable_root_neither_blocks_the_lane_nor_raises_an_alarm() {
     let (host, mut state, actor) = setup_authed_engine(true);
     pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
     name_root(&mut state, SHARED_ID);
-    let _ = replay_answer(&host, &mut state, 404, &json!({ "error": "not found" }));
+    let refused = refused_batch(SHARED_ID, 404);
+    let _ = replay_answer(&host, &mut state, 200, &refused);
     assert_eq!(selected_root(&host, &state), None);
     assert_eq!(root_incidents(&host).len(), 0);
 

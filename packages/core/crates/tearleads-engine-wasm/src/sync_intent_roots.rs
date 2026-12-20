@@ -307,7 +307,7 @@ impl WasmSyncRuntime {
             SyncError::Port(_)
             | SyncError::Protocol(_)
             | SyncError::MetadataDocumentMissing { .. } => true,
-            _ => false,
+            _ => err.is_transient_failure(),
         };
         if !without_verdict || !in_background {
             return false;

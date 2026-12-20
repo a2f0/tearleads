@@ -49,6 +49,58 @@ pub(super) fn fetch_and_verify_container_projection<
     container_id: &str,
     now_iso: &str,
 ) -> Result<Value, SyncError> {
+    read_container_projection(exec, storage, client, held, container_id, now_iso, &mut 0)
+}
+
+/// Like [`fetch_and_verify_container_projection`], but `None` when the server
+/// does not hand out this container. A refused read of what the check needs
+/// besides, such as a group's policy, stays an error: it says nothing about the
+/// container.
+pub(super) fn fetch_and_verify_available_container_projection<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    container_id: &str,
+    now_iso: &str,
+) -> Result<Option<Value>, SyncError> {
+    let mut answer_status = 0;
+    let read = read_container_projection(
+        exec,
+        storage,
+        client,
+        held,
+        container_id,
+        now_iso,
+        &mut answer_status,
+    );
+    match read {
+        // The query itself was answered, so this is what it says of the container.
+        Err(SyncError::HttpStatus {
+            status: 403 | 404, ..
+        }) if answer_status == 200 => Ok(None),
+        read => read.map(Some),
+    }
+}
+
+/// Sets `answer_status` to the HTTP status of the last answer.
+fn read_container_projection<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    container_id: &str,
+    now_iso: &str,
+    answer_status: &mut u16,
+) -> Result<Value, SyncError> {
     let mut step = FetchVerifiedProjectionStep::container(container_id);
     let mut warmed_users = BTreeSet::new();
     let mut rng = NoopRng;
@@ -60,7 +112,12 @@ pub(super) fn fetch_and_verify_container_projection<
         &mut rng,
         held,
         now_iso,
-        |deps, incoming| step.step(deps, incoming, &mut warmed_users),
+        |deps, incoming| {
+            if let Some(Ok(answer)) = &incoming {
+                *answer_status = answer.status;
+            }
+            step.step(deps, incoming, &mut warmed_users)
+        },
     )
 }
 
