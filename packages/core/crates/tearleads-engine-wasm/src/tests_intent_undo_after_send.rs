@@ -45,10 +45,21 @@ fn accept_the_link_only(host: &NativeCallbackHost, state: &mut WasmEngineState, 
     lose_the_answer(host, state, next);
 }
 
-/// A move from F1 to F2 of which the server has accepted only the link.
+/// A move from F1 to F2 of which the server has accepted only the link, with the
+/// pre-move document head already warm in the session cache.
 fn half_sent_move() -> (NativeCallbackHost, WasmEngineState) {
-    let (host, mut state, _, target, request) = start_move_f1_to(MOVE_F2, MOVE_F2, META_DOC_ID);
-    let step = deliver_container_batch(&host, &mut state, request, &target, MOVE_F2);
+    let (host, mut state, _, target, request) = start_move_f1_to(MOVE_F3, MOVE_F2, META_DOC_ID);
+    let _ = deliver_http_json(
+        &host,
+        &mut state,
+        request,
+        403,
+        &json!({ "error": "denied" }),
+    );
+    let _ = relink_move(&host, &mut state, MOVE_F1, MOVE_F2);
+    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (batch, _, _, _) = find_http_effect(&step).expect("F2 container batch");
+    let step = deliver_container_batch(&host, &mut state, batch, &target, MOVE_F2);
     accept_the_link_only(&host, &mut state, &step);
     (host, state)
 }
@@ -162,6 +173,21 @@ fn folder_move_without_an_answer() -> (NativeCallbackHost, WasmEngineState) {
     }
     let results = both["results"].as_array_mut().unwrap();
     results.push(batch["results"][0].clone());
+    // Prime both pre-move folder projections as a prior create/move in the same session does.
+    let primed = |leaf: &crate::tests_live_sync_fixtures::ContainerFixture,
+                  path: &[&crate::tests_live_sync_fixtures::ContainerFixture]| {
+        json!({
+            "containerId": leaf.proj_wire["containerId"],
+            "organizationId": leaf.proj_wire["organizationId"],
+            "parentContainerId": leaf.proj_wire["parentContainerId"],
+            "metadataDocumentId": leaf.proj_wire["metadataDocumentId"],
+            "path": path.iter().map(|c| c.bundle.clone()).collect::<Vec<_>>(),
+            "containerKeks": leaf.proj_wire["containerKeks"].clone(),
+        })
+    };
+    let exec = state.sync.as_mut().unwrap().executor.as_mut().unwrap();
+    exec.prime_verified_container_projection(ROOT_ID.to_owned(), primed(&root, &[&root]));
+    exec.prime_verified_container_projection(MOVED.to_owned(), primed(&moved, &[&root, &moved]));
     let there = json!({ "containerId": MOVED, "targetParentId": TEAM });
     let _ = call_ok(&host, &mut state, "moveContainer", &there);
     let mut step = call_ok(&host, &mut state, "syncStep", &json!({}));
