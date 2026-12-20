@@ -209,6 +209,10 @@ impl UploadPendingAttachmentsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
+        let pending_rows = list_pending_attachments(deps.storage, &self.local_id)?;
+        if pending_rows.is_empty() {
+            return Ok(Some(self.finished(OutgoingWrites::Send)));
+        }
         // Asked in every round, since each reads the list of files again.
         let outgoing = OutgoingWrites::Send.after_document_moves(
             deps.storage,
@@ -217,10 +221,6 @@ impl UploadPendingAttachmentsStep {
         )?;
         if outgoing != OutgoingWrites::Send {
             return Ok(Some(self.finished(outgoing)));
-        }
-        let pending_rows = list_pending_attachments(deps.storage, &self.local_id)?;
-        if pending_rows.is_empty() {
-            return Ok(Some(self.finished(OutgoingWrites::Send)));
         }
         // Before any file is sent, as its key could not be wrapped afterwards.
         assert_linked_folder_keys_current(&self.doc_projection)?;

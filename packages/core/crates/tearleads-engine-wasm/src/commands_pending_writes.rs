@@ -1,9 +1,9 @@
 //! Pending local writes inspection (`listPendingWrites`), orphaned document
 //! counting, and sync notice dismissal (`dismissLocalSyncNotice`).
 
-#[cfg(test)]
 use std::collections::BTreeSet;
 
+#[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
