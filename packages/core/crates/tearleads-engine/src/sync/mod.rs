@@ -62,6 +62,8 @@ pub(crate) mod device_keys;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
 mod document_link_set_authority;
+#[cfg(test)]
+mod document_link_set_authority_tests;
 mod document_link_set_blobs;
 mod document_link_set_bundle;
 mod document_link_set_helpers;

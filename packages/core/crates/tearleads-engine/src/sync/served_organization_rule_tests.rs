@@ -250,6 +250,9 @@ fn a_document_stays_where_it_is_when_the_server_removes_its_folder() {
             );
         }
         assert_eq!(remove(&mut db, false), 1);
+        if own {
+            forget_removed_folders(&mut db);
+        }
         assert!(refused(&mut db, &document_in(FOREIGN)));
         assert!(!refused(&mut db, &document_in(HOME)));
     }

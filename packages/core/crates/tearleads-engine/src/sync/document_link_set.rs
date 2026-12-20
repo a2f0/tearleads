@@ -6,7 +6,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::SyncError;
-use super::document_link_set_authority::assert_link_set_author_access;
+use super::document_link_set_authority::{assert_link_set_author_access, groups_without_author};
 use super::document_link_set_bundle::{
     DocumentLinkSetChange, LinkSetBundleSpec, ParsedDocLinkState,
     build_link_set_content_key_bundle, build_updated_doc_projection, collect_keks_for_link_set,
@@ -26,6 +26,7 @@ use super::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use super::projections_citations::HeldProjectionCitations;
+use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
 
 const MAX_LINK_SET_ATTEMPTS: usize = 3;
@@ -413,8 +414,20 @@ where
             now_iso,
         )?;
         match assert_link_set_author_access(exec, op, &doc_proj, &target_proj, &parsed) {
-            // Access may have been given since the copies were made.
-            Err(SyncError::ContainerAuthorAccess(_)) if from_cache => {
+            // Access may have been given since the copies or the groups were read.
+            Err(denied @ SyncError::ContainerAuthorAccess(_)) if attempt == 1 => {
+                let groups = groups_without_author(exec, &doc_proj, &target_proj, &parsed.org_id);
+                let mut ports = MutationPorts {
+                    exec: &mut *exec,
+                    storage: &mut *storage,
+                    client: &mut *client,
+                    crypto,
+                    rng: &mut *rng,
+                    held: &mut *held,
+                };
+                if !ports.read_again(groups, now_iso)? && !from_cache {
+                    return Err(denied);
+                }
                 exec.remove_verified_doc_projection(document_id);
                 exec.remove_verified_container_projection(target_container_id);
                 continue;

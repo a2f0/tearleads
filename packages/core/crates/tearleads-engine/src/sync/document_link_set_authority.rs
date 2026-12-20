@@ -8,6 +8,7 @@ use super::document_link_set::DocumentLinkSetOp;
 use super::document_link_set_bundle::ParsedDocLinkState;
 use super::executor::DefaultSyncLaneExecutor;
 use super::mutations::{GroupPrincipalPolicyRef, assert_author_access_on_projection};
+use super::step_recipient_refresh::{OutdatedRecipients, held_group};
 
 /// Refuses a change unless the target folder is in the document's organization
 /// and the author may write there and through a folder that keeps the document.
@@ -55,6 +56,44 @@ pub(super) fn assert_link_set_author_access(
     Err(SyncError::ContainerAuthorAccess(
         "the document is in no other folder that the author may write to".to_owned(),
     ))
+}
+
+/// The groups that may write to the folders of a refused change, but do not have the
+/// author as this device last read them. The author may have joined one since.
+pub(super) fn groups_without_author(
+    exec: &DefaultSyncLaneExecutor,
+    doc_proj: &Value,
+    target_proj: &Value,
+    organization_id: &str,
+) -> OutdatedRecipients {
+    let author = &exec.author().signer_user_id;
+    let mut outdated = OutdatedRecipients::default();
+    let folders = list(doc_proj, "authorizingContainerPaths").chain([target_proj]);
+    for bundle in folders.flat_map(|folder| list(folder, "path")) {
+        let Some(state) = bundle.get("state") else {
+            continue;
+        };
+        for grant in list(state, "directGrants") {
+            let field = |name| grant.get(name).and_then(Value::as_str);
+            if field("subjectType") == Some("group")
+                && field("accessLevel") != Some("read")
+                && let Some(held) = field("subjectId").and_then(|id| exec.group_policies().get(id))
+                && !held.member_user_ids.contains(author)
+                && !outdated
+                    .groups
+                    .iter()
+                    .any(|group| group.head.principal_id == held.principal_id)
+            {
+                outdated.groups.push(held_group(held, organization_id));
+            }
+        }
+    }
+    outdated
+}
+
+fn list<'v>(value: &'v Value, name: &str) -> impl Iterator<Item = &'v Value> {
+    let items = value.get(name).and_then(Value::as_array);
+    items.into_iter().flatten()
 }
 
 fn leaf_id(container: &Value) -> Option<&str> {
