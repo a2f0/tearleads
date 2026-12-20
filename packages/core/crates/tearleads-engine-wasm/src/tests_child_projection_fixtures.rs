@@ -5,6 +5,7 @@
 
 use serde_json::{Value, json};
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
 };
@@ -203,12 +204,15 @@ pub(crate) fn build_container_fixture_impl(
         "parentContainerId": parent_cid, "metadataDocumentId": meta_doc_id,
         "path": path_hashes, "containerKeks": keks,
     });
+    let mut signers = parent.map_or_else(WriterKeyMap::default, |(_, p)| p.signers.clone());
+    actor.add_signing_key(&mut signers);
     ContainerFixture {
         manifest_hash: ctr_derived.manifest_hash,
         key_epoch_id,
         key_pk_b64,
         bundle,
         proj_wire,
+        signers,
     }
 }
 

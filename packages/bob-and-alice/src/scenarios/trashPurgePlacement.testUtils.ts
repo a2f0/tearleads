@@ -11,7 +11,7 @@ import {
 } from "../harness/world";
 import { createTrash } from "./createRetryAfterPeerChange.testUtils";
 
-export const DOCUMENT_LISTINGS = "/containers/documents/query";
+const DOCUMENT_LISTINGS = "/containers/documents/query";
 export const FOLDER_LISTINGS = "/containers/parent-lanes/query";
 const DOCUMENT_HEADS = "/documents/writer-projections/query";
 
@@ -45,6 +45,44 @@ export async function openPhone(
   }
   await phone.idle();
   return phone;
+}
+
+interface DocumentListings {
+  readonly results: {
+    readonly laneId: string;
+    readonly page?: {
+      items: { readonly id: string; readonly updatedAt: string }[];
+      nextWatermark: unknown;
+    };
+  }[];
+}
+
+/** Lists `document` to `device` in the folder `to` instead of `from`. */
+export function listDocumentIn(
+  device: Device,
+  { documentId }: SharedDocument,
+  from: Folder,
+  to: Folder,
+) {
+  let listed: { id: string; updatedAt: string } | undefined;
+  device.transport.rewriteResponses(
+    ({ path }) => path === DOCUMENT_LISTINGS,
+    (body) => {
+      const { results } = body as DocumentListings;
+      for (const { laneId, page } of results) {
+        if (!page || laneId !== `docs:${from.id}`) continue;
+        const item = page.items.find(({ id }) => id === documentId);
+        if (item) listed = { ...item, ...{ linkedContainerIds: [to.id] } };
+        page.items = [];
+      }
+      for (const { laneId, page } of results) {
+        if (!page || !listed || laneId !== `docs:${to.id}`) continue;
+        page.items = [listed];
+        page.nextWatermark = { id: "x", updatedAt: listed.updatedAt };
+      }
+      return body;
+    },
+  );
 }
 
 /** Keeps `device` from learning of any move until the returned call. */

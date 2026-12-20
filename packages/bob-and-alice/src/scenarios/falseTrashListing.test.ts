@@ -2,18 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { readText } from "../harness/documentReads";
 import { until } from "../harness/until";
-import {
-  type Folder,
-  heldSummary,
-  type SharedDocument,
-  World,
-} from "../harness/world";
+import { type Folder, heldSummary, World } from "../harness/world";
 import { moveDocument } from "./createRetryAfterPeerChange.testUtils";
 import {
   createTrashWorld,
-  DOCUMENT_LISTINGS,
   FOLDER_LISTINGS,
   HEAD_READ,
+  listDocumentIn,
   openPhone,
   recordHeads,
   refused,
@@ -33,44 +28,6 @@ afterEach(() => {
 async function setUpTrash(): Promise<TrashWorld> {
   world = await World.create();
   return createTrashWorld(world);
-}
-
-interface DocumentListings {
-  readonly results: {
-    readonly laneId: string;
-    readonly page?: {
-      items: { readonly id: string; readonly updatedAt: string }[];
-      nextWatermark: unknown;
-    };
-  }[];
-}
-
-/** Lists `document` to `device` in the folder `to` instead of `from`. */
-function listDocumentIn(
-  device: Device,
-  { documentId }: SharedDocument,
-  from: Folder,
-  to: Folder,
-) {
-  let listed: { id: string; updatedAt: string } | undefined;
-  device.transport.rewriteResponses(
-    ({ path }) => path === DOCUMENT_LISTINGS,
-    (body) => {
-      const { results } = body as DocumentListings;
-      for (const { laneId, page } of results) {
-        if (!page || laneId !== `docs:${from.id}`) continue;
-        const item = page.items.find(({ id }) => id === documentId);
-        if (item) listed = { ...item, ...{ linkedContainerIds: [to.id] } };
-        page.items = [];
-      }
-      for (const { laneId, page } of results) {
-        if (!page || !listed || laneId !== `docs:${to.id}`) continue;
-        page.items = [listed];
-        page.nextWatermark = { id: "x", updatedAt: listed.updatedAt };
-      }
-      return body;
-    },
-  );
 }
 
 test("a server that lists a document in Trash cannot have it purged", async () => {

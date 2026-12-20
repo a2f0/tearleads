@@ -99,13 +99,16 @@ pub(super) fn park_foreign_document_create<S: StoragePort + ?Sized>(
 /// Reports whether the note `local_id` must not sync as the document that
 /// `doc_projection` proves, and frees it from that document.
 ///
-/// The server id of a note made on this device follows from the note itself, so
-/// only this user can have created the document of that id. An earlier version
-/// took the id from an unsigned listing and could so tie a note to a document
-/// that somebody else had created, whose key then protected the note's text.
-/// The text of such a note stays, as a copy that cannot sync, and a security
-/// incident names the note. Who moved the document later, and where it is now,
-/// do not matter.
+/// The server id of a note made on this device follows from the note itself, or
+/// from a secret of this user after a purge, so only this user can have created
+/// the document of that id. An earlier version took the id from an unsigned
+/// listing and could so tie a note to a document that somebody else had created,
+/// whose key then protected the note's text. The text of such a note stays, as a
+/// copy that cannot sync, and a security incident names the note. Who moved the
+/// document later, and where it is now, do not matter.
+///
+/// A document that came from the server has the server's id for its local id. It
+/// may be anybody's, also after a reset that keeps the id for its recovery.
 pub(super) fn leave_foreign_document<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     app_kind: &str,
@@ -123,9 +126,10 @@ pub(super) fn leave_foreign_document<P: StepPorts>(
     if note.document_id.is_none() && is_foreign_document_create_failure(&note.sync_failure) {
         return Ok(true);
     }
-    let is_named_by_note = note.recovery_document_id.as_deref() == Some(document_id)
-        || derive_stable_document_id(local_id) == document_id;
-    if !is_named_by_note
+    let was_made_here = local_id != document_id
+        && (note.recovery_document_id.as_deref() == Some(document_id)
+            || derive_stable_document_id(local_id) == document_id);
+    if !was_made_here
         || note.document_id.as_deref() != Some(document_id)
         || document_creator(doc_projection) == Some(deps.exec.author().signer_user_id.as_str())
     {
@@ -153,7 +157,7 @@ pub(super) fn leave_foreign_document<P: StepPorts>(
     Ok(true)
 }
 
-fn free_note_from_document<S: StoragePort + ?Sized>(
+pub(super) fn free_note_from_document<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,
     local_id: &str,

@@ -6,6 +6,8 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
 
 /**
  * What a user can do about an incident:
+ * - `copy`: this device stopped sending an item that the server had connected
+ *   to somebody else's. Its text is still here and can be saved as a copy.
  * - `restore`: the server served state behind what this device verified,
  *   which an honest server does only after a restore from a backup. The device
  *   is stranded until its local database is purged.
@@ -13,7 +15,11 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
  *   verified copy and continues once the server's data is repaired.
  * - `update`: a newer app version recorded a code this version does not know.
  */
-export type SecurityIncidentRecovery = "report" | "restore" | "update";
+export type SecurityIncidentRecovery = "copy" | "report" | "restore" | "update";
+
+/** What an incident's guidance depends on. */
+type SecurityIncidentCause = Pick<SecurityIncident, "code"> &
+  Partial<Pick<SecurityIncident, "operation">>;
 
 export interface SecurityIncidentGuidance {
   readonly explanation: string;
@@ -102,10 +108,25 @@ const INCIDENT_GUIDANCE: Readonly<
   },
 };
 
-export function getSecurityIncidentGuidance(
-  code: SecurityIncident["code"],
-): SecurityIncidentGuidance {
-  return INCIDENT_GUIDANCE[code];
+/** Operations whose incidents say more than their code does. */
+const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
+  new Map([
+    [
+      "document.adoption.verify",
+      {
+        explanation:
+          "The server had connected this item to one that somebody else created. This device has stopped sending it, and your text is still here. That person may have been able to read what was sent before.",
+        recovery: "copy",
+        title: "Connected to somebody else's item",
+      },
+    ],
+  ]);
+
+export function getSecurityIncidentGuidance({
+  code,
+  operation,
+}: SecurityIncidentCause): SecurityIncidentGuidance {
+  return OPERATION_GUIDANCE.get(operation ?? "") ?? INCIDENT_GUIDANCE[code];
 }
 
 export interface SecurityIncidentRecoveryGuidance {
@@ -116,6 +137,11 @@ export interface SecurityIncidentRecoveryGuidance {
 const RECOVERY_GUIDANCE: Readonly<
   Record<SecurityIncidentRecovery, SecurityIncidentRecoveryGuidance>
 > = {
+  copy: {
+    description:
+      "Open the item and save it as a copy: the copy syncs as a new item of your own, and you can then discard the old one. The server may have been tampered with, so also report this to whoever runs it.",
+    title: "An item needs to be saved as a copy",
+  },
   report: {
     description:
       "This device refused the data and kept the copy it had verified. The server's storage may be damaged or tampered with, so report it to whoever runs your server. Once the data is repaired there, this device continues on its own.",
@@ -133,8 +159,9 @@ const RECOVERY_GUIDANCE: Readonly<
   },
 };
 
-/** Most urgent first: a stranded device before refused data. */
+/** Most urgent first: what may have been read, then a stranded device. */
 const RECOVERY_ORDER: ReadonlyArray<SecurityIncidentRecovery> = [
+  "copy",
   "restore",
   "report",
   "update",
@@ -149,6 +176,7 @@ export function getSecurityIncidentRecoveryGuidance(
 const RECOVERY_TONES: Readonly<
   Record<SecurityIncidentRecovery, MiniAppNoticeBannerTone>
 > = {
+  copy: "error",
   report: "warning",
   restore: "error",
   update: "info",
@@ -162,10 +190,10 @@ export function getSecurityIncidentRecoveryTone(
 
 /** The recoveries the given incidents call for, most urgent first. */
 export function listSecurityIncidentRecoveries(
-  incidents: ReadonlyArray<Pick<SecurityIncident, "code">>,
+  incidents: ReadonlyArray<SecurityIncidentCause>,
 ): ReadonlyArray<SecurityIncidentRecovery> {
   const needed = new Set(
-    incidents.map((incident) => INCIDENT_GUIDANCE[incident.code].recovery),
+    incidents.map((incident) => getSecurityIncidentGuidance(incident).recovery),
   );
   return RECOVERY_ORDER.filter((recovery) => needed.has(recovery));
 }
@@ -174,13 +202,13 @@ export function listSecurityIncidentRecoveries(
  * The incident to lead with: the first, in the given (newest first) order, of
  * those calling for the most urgent recovery. Null when there are none.
  */
-export function getMostUrgentSecurityIncident<
-  T extends Pick<SecurityIncident, "code">,
->(incidents: ReadonlyArray<T>): T | null {
+export function getMostUrgentSecurityIncident<T extends SecurityIncidentCause>(
+  incidents: ReadonlyArray<T>,
+): T | null {
   const [recovery] = listSecurityIncidentRecoveries(incidents);
   return (
     incidents.find(
-      (incident) => INCIDENT_GUIDANCE[incident.code].recovery === recovery,
+      (incident) => getSecurityIncidentGuidance(incident).recovery === recovery,
     ) ?? null
   );
 }

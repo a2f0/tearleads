@@ -8,10 +8,11 @@ use tearleads_client::repos::checkpoints::{
     DocumentPurgeCheckpoint, record_document_purge_checkpoint,
 };
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
+use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, get_document, list_document_container_links, list_document_create_targets,
-    set_document_sync_failure,
+    DocumentSyncFailure, get_document, get_document_projection, list_document_container_links,
+    list_document_create_targets, set_document_sync_failure,
 };
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
@@ -24,11 +25,15 @@ use crate::editing::{EditingError, RelinkDocumentInput, RelinkDocumentResult, re
 use crate::sync::containers_docs::apply_document_lane_page;
 use crate::sync::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::containers_wire::ContainerDocumentTombstoneWire;
+use crate::sync::executor_doc_adopt_cleanup::{
+    free_note_from_document, is_foreign_document_create_failure,
+};
 use crate::sync::executor_doc_adopt_tests::{
     NOW, apply_single_listed_doc, apply_single_listed_doc_with_wm, park_move_as_denied,
     setup_adopted_move, setup_adopted_move_with_links, setup_unsent_moved_doc,
     sorted_intent_targets,
 };
+use crate::sync::listing_reads::owe_first_document_read;
 use crate::test_support::TestRng;
 
 fn dismiss_parked_relink(
@@ -458,4 +463,32 @@ fn discovery_does_not_adopt_local_doc_parked_as_foreign_document_create() {
         .unwrap()
         .unwrap();
     assert_eq!(discovered.document_id.as_deref(), Some(srv_id.as_str()));
+}
+
+#[test]
+fn a_freed_note_keeps_nothing_of_the_document_it_was_held_for() {
+    let mut conn = setup_adopted_move("local-freed", "doc-theirs", "intent-freed");
+    owe_first_document_read(&mut conn, "local-freed", "doc-theirs", 1, NOW).unwrap();
+    free_note_from_document(&mut conn, "documents", "local-freed", "doc-theirs", NOW).unwrap();
+    let move_left =
+        get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-theirs").unwrap();
+    assert_eq!(move_left, None, "no move of somebody else's document");
+    let read_left =
+        find_document_listing_revalidation(&mut conn, "local-freed", "doc-theirs").unwrap();
+    assert_eq!(read_left, None);
+    assert_eq!(
+        list_document_container_links(&mut conn, "doc-theirs").unwrap(),
+        Vec::<String>::new()
+    );
+    let shown = get_document_projection(&mut conn, "local-freed")
+        .unwrap()
+        .unwrap();
+    assert_eq!(shown.document_id, None);
+    assert_eq!(shown.container_id.as_deref(), Some("archive"));
+    let note = get_document(&mut conn, "documents", "local-freed")
+        .unwrap()
+        .unwrap();
+    assert_eq!(note.document_id, None);
+    assert_eq!(note.access_state_hash, None);
+    assert!(is_foreign_document_create_failure(&note.sync_failure));
 }

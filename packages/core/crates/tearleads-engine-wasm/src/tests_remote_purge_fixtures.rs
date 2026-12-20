@@ -166,6 +166,74 @@ fn wrap_dek_for_ctrs(
     (wraps, target_refs, target_hash)
 }
 
+/// A document that `creator` created in the first folder and `mover` then moved to the
+/// second one, which lies in the first.
+pub(crate) fn build_moved_doc_projection(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    (org_id, document_id): (&str, &str),
+    folders: [(&str, &ContainerFixture); 2],
+    (creator, mover): (&LiveActor, &LiveActor),
+) -> Value {
+    let [(from_id, from), (to_id, to)] = folders;
+    let dek = [0x9A_u8; 32];
+    let commitment = derive_document_content_key_commitment(document_id, 1, &dek).unwrap();
+    let (wraps, refs, target_hash) = wrap_dek_for_ctrs(rng, document_id, &dek, &[(to_id, to)]);
+    let mut history: Vec<(String, Value)> = Vec::new();
+    for (epoch, event, folder_id, folder, linked, signer) in [
+        (1, "document.link", from_id, from, &[from_id][..], creator),
+        (2, "document.link", to_id, to, &[from_id, to_id][..], mover),
+        (3, "document.unlink", from_id, from, &[to_id][..], mover),
+    ] {
+        let mut linked = linked.to_vec();
+        linked.sort_by(|a, b| compare_canonical_strings(a, b));
+        let deps = if epoch == 1 { from } else { to }.path_hashes();
+        let previous = history.last().map(|(hash, _)| hash.clone());
+        history.push(build_doc_event_bundle(
+            rng,
+            (org_id, document_id, event),
+            previous.as_deref(),
+            &deps,
+            &linked,
+            (
+                folder_id,
+                &folder.manifest_hash,
+                epoch,
+                &format!("00000000-0000-4000-8000-00000000004{epoch}"),
+                &format!("2026-04-07T00:00:0{epoch}.000Z"),
+            ),
+            signer,
+        ));
+    }
+    let (head_hash, head) = history.pop().unwrap();
+    let signed = sign_document_content_key_bundle(
+        rng,
+        &json!({
+            "version": 1, "documentId": document_id, "organizationId": org_id,
+            "linkSetManifestHash": head_hash, "openingContainerManifestHashes": to.path_hashes(),
+            "authorizingManifestHashes": to.path_hashes(), "contentKeyEpoch": 1,
+            "contentKeyCommitment": commitment,
+            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
+            "signerUserId": mover.author.signer_user_id,
+            "signerDeviceId": mover.author.signer_device_id,
+            "signerKeyFingerprint": mover.signer_fp, "signedAt": "2026-04-07T00:00:03.000Z",
+        }),
+        &mover.author.signer_secret_key,
+    )
+    .unwrap();
+    let earlier: Vec<_> = history.iter().map(|(h, b)| (h.as_str(), b)).collect();
+    assemble_doc_projection(
+        (org_id, document_id, &commitment, &target_hash),
+        (&head_hash, &head),
+        &earlier,
+        &[from],
+        &[from, to],
+        &[to],
+        &refs,
+        &wraps,
+        (&signed.signed_bundle, &signed.bundle_hash),
+    )
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn build_trash_purge_projections(
     host: &NativeCallbackHost,
