@@ -205,21 +205,29 @@ enum RefreshPhase {
 
 /// Reads [`OutdatedRecipients`], verifies them against the checkpoints, and hands
 /// them to the executor. An answer older than a checkpoint is refused.
-pub(super) struct RecipientRefreshStep(RefreshPhase);
+pub(super) struct RecipientRefreshStep {
+    phase: RefreshPhase,
+    /// Users asked for by this read. A later one asks again, as they may have changed.
+    attempted_users: BTreeSet<String>,
+}
 
 impl RecipientRefreshStep {
-    pub(super) fn new(outdated: OutdatedRecipients, attempted_users: &BTreeSet<String>) -> Self {
-        let users = PeerChainWarmupStep::new(outdated.users, attempted_users);
-        Self(RefreshPhase::Users(users, outdated.groups))
+    pub(super) fn new(outdated: OutdatedRecipients) -> Self {
+        let attempted_users = BTreeSet::new();
+        let users = PeerChainWarmupStep::new(outdated.users, &attempted_users);
+        Self {
+            phase: RefreshPhase::Users(users, outdated.groups),
+            attempted_users,
+        }
     }
 
     pub(super) fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
-        attempted_users: &mut BTreeSet<String>,
     ) -> Result<SyncStepProgress<()>, SyncError> {
-        if let RefreshPhase::Users(users, groups) = &mut self.0 {
+        let attempted_users = &mut self.attempted_users;
+        if let RefreshPhase::Users(users, groups) = &mut self.phase {
             if let SyncStepProgress::NeedHttp(request) = users
                 .step(deps, incoming.take(), attempted_users)
                 .map_err(withheld)?
@@ -227,9 +235,9 @@ impl RecipientRefreshStep {
                 return Ok(SyncStepProgress::NeedHttp(request));
             }
             let groups = GroupPolicyWarmupStep::for_outdated(deps, std::mem::take(groups));
-            self.0 = RefreshPhase::Groups(Box::new(groups));
+            self.phase = RefreshPhase::Groups(Box::new(groups));
         }
-        let RefreshPhase::Groups(groups) = &mut self.0 else {
+        let RefreshPhase::Groups(groups) = &mut self.phase else {
             return Ok(SyncStepProgress::Done(()));
         };
         match groups.step(deps, incoming, attempted_users)? {
@@ -334,8 +342,7 @@ where
         if outdated.is_empty() {
             return Ok(false);
         }
-        let mut attempted_users = BTreeSet::new();
-        let mut step = RecipientRefreshStep::new(outdated, &attempted_users);
+        let mut step = RecipientRefreshStep::new(outdated);
         run_step_machine_blocking(
             self.exec,
             self.storage,
@@ -344,7 +351,7 @@ where
             self.rng,
             self.held,
             now_iso,
-            |deps, incoming| step.step(deps, incoming, &mut attempted_users),
+            |deps, incoming| step.step(deps, incoming),
         )?;
         Ok(true)
     }

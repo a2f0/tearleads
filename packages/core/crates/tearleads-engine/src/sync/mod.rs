@@ -253,6 +253,8 @@ mod step_recipient_refresh_tests;
 mod step_recipient_refresh_user_tests;
 mod step_repair;
 mod step_repair_carried;
+#[cfg(test)]
+mod step_repair_overtaken_tests;
 mod step_repair_post;
 #[cfg(test)]
 mod step_repair_stale_tests;

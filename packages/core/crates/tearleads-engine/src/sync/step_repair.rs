@@ -91,7 +91,6 @@ pub(super) struct RepairDocumentAncestorsStep {
     was_stale: bool,
     targets: VecDeque<String>,
     visited_targets: BTreeSet<String>,
-    pub(super) warmed_target_users: BTreeSet<String>,
     repaired_containers: Vec<String>,
     /// Policies read again because the server refused a request over them.
     pub(super) policy_reads: RecipientReads,
@@ -123,7 +122,6 @@ impl RepairDocumentAncestorsStep {
             was_stale,
             targets,
             visited_targets: BTreeSet::new(),
-            warmed_target_users: BTreeSet::new(),
             repaired_containers: Vec::new(),
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
@@ -139,6 +137,12 @@ impl RepairDocumentAncestorsStep {
     ) -> Result<SyncStepProgress<Value>, SyncError> {
         self.rollback.resume(deps.exec.trust_commit_epoch());
         let progress = self.advance(deps, incoming, warmed_users);
+        if matches!(
+            self.phase,
+            RepairPhase::AwaitRekeyPost(_) | RepairPhase::AwaitCarriedRekeyPost { .. }
+        ) {
+            self.rollback.settle();
+        }
         self.rollback.pause(deps.exec.trust_commit_epoch());
         progress
     }
@@ -312,6 +316,7 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(stale_proj)) => {
+                self.rollback.settle();
                 self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj)
             }
             Err(err) if is_fetch_inaccessible_error(&err) => {
@@ -331,6 +336,7 @@ impl RepairDocumentAncestorsStep {
         let Some(stale_level_id) = first_stale_kek_level_id(&target.projection) else {
             return Ok(None);
         };
+        self.rollback.settle();
         if target.iterations >= MAX_CONTAINER_PATH_LENGTH {
             return Err(SyncError::Protocol(format!(
                 "ancestor KEK repair exceeded MAX_CONTAINER_PATH_LENGTH ({MAX_CONTAINER_PATH_LENGTH})"
@@ -376,7 +382,7 @@ impl RepairDocumentAncestorsStep {
                 target,
                 stale_level_id,
                 stale_proj,
-                refresh: RecipientRefreshStep::new(outdated, &self.warmed_target_users),
+                refresh: RecipientRefreshStep::new(outdated),
             };
             return Ok(None);
         }
