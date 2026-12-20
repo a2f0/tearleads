@@ -13,7 +13,6 @@ use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 
 use super::SyncError;
 use super::executor_keys::build_attachment_access_material;
-use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::mutations::stale_document_folders::first_stale_document_container;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
@@ -205,10 +204,6 @@ impl AttachmentSyncStepMachine {
                 doc_projection,
             )));
         } else {
-            if uploads {
-                // Before any file is sent, as its key could not be wrapped afterwards.
-                assert_linked_folder_keys_current(&doc_projection)?;
-            }
             let access = build_attachment_access_material(&doc_projection, &self.document_id)?;
             self.phase = AttachPhase::UploadPending(Box::new(UploadPendingAttachmentsStep::new(
                 self.local_id.clone(),

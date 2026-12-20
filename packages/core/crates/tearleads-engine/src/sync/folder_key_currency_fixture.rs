@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::documents::{
     DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure,
     replace_document_container_links, upsert_document, upsert_document_projection,
@@ -320,6 +321,13 @@ impl Removed {
             },
         };
         append_history_updates(db, &[update]).unwrap();
+    }
+
+    /// The edit of [`Self::write_note`] is no longer waiting.
+    pub(super) fn nothing_queued(&mut self) {
+        let sql = "DELETE FROM document_history_updates".to_owned();
+        let bindings = Vec::new();
+        let _ = self.world.db.exec(&SqlQuery { sql, bindings }).unwrap();
     }
 
     /// `DOCUMENT` as Alice made it in `folder`.

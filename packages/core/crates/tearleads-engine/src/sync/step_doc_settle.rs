@@ -106,6 +106,8 @@ impl DocumentSyncStepMachine {
             };
             return Ok(None);
         }
+        // Before anything is asked for, as an edit could not be sent afterwards.
+        assert_linked_folder_keys_current(&proj)?;
         let doc_peer_id =
             deps.exec
                 .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
@@ -217,7 +219,6 @@ impl DocumentSyncStepMachine {
         queued: Vec<tearleads_client::repos::history::DocumentHistoryUpdate>,
         after_409_repair: bool,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        assert_linked_folder_keys_current(&proj)?;
         let state = init_stale_heal_state(
             deps,
             &self.document_id,

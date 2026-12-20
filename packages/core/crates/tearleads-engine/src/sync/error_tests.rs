@@ -103,6 +103,13 @@ fn classify_sync_error_handles_transient_and_refusal_variants() {
         )))),
         None
     );
+    // The next pass renews the folder's key and goes on.
+    assert_eq!(
+        classify_sync_error(&SyncError::ContainerKekRepairRequired {
+            container_id: "folder-1".to_owned(),
+        }),
+        None
+    );
     assert_eq!(
         classify_sync_error(&SyncError::TwoFactorRequired {
             code: "two_factor_required".to_owned(),

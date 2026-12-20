@@ -32,7 +32,8 @@ pub(super) struct FolderForNewDocument {
 }
 
 /// Checks write access to the folder of the verified `projection`, then renews
-/// the outdated keys on its path, if there are any.
+/// the outdated keys on its path, if there are any, and checks the folder that
+/// the server answered with again.
 pub(super) fn target_for_new_document<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
@@ -48,11 +49,14 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let effective_access = resolve_verified_container_write_access_level(
-        &projection,
-        &exec.author().signer_user_id,
-        exec.group_policies(),
-    )?;
+    let access_to = |folder: &Value, exec: &DefaultSyncLaneExecutor| {
+        resolve_verified_container_write_access_level(
+            folder,
+            &exec.author().signer_user_id,
+            exec.group_policies(),
+        )
+    };
+    access_to(&projection, exec)?;
     let projection = MutationPorts {
         exec,
         storage,
@@ -62,6 +66,7 @@ where
         held,
     }
     .folder_for_wrapping(projection, now_iso)?;
+    let effective_access = access_to(&projection, exec)?;
     let target = extract_target_container(&projection)?;
     Ok(FolderForNewDocument {
         projection,

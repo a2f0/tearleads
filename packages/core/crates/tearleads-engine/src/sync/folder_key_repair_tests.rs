@@ -3,7 +3,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::canonical::{
@@ -15,7 +14,6 @@ use crate::sync::mutations::{
     ContainerRotationPlanInput, ContainerShareRecipient, MovePlanOutcome,
     build_container_move_plan, build_container_rekey_plan, build_container_share_plan,
     derive_container_manifest_from_state, rebase_container_writer_projection, recite_container,
-    share_container,
 };
 use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_stale_projection_helpers::{NOW, folder_in, rekeyed};
@@ -31,6 +29,7 @@ use super::folder_key_currency::FolderPublicKey;
 use super::folder_key_currency_fixture::{
     DOCUMENT, NOTE, Removed, SUB, Served, epoch_id, last_kek, served_in,
 };
+use super::folder_key_new_device_tests::share_with;
 use super::folder_key_server_fixture::{Lane, Sent, Server};
 use super::hex_lower;
 use super::recipient_checkpoints::RecipientCheckpoints;
@@ -167,11 +166,7 @@ fn an_outdated_folder_can_still_be_read() {
     let stale = case.served(Served::Honest);
     let document = served_in(&case.document_in(&case.made_in), &stale);
     case.write_note(Some(DOCUMENT), SUB);
-    let nothing_queued = SqlQuery {
-        sql: "DELETE FROM document_history_updates".to_owned(),
-        bindings: Vec::new(),
-    };
-    let _ = case.world.db.exec(&nothing_queued).unwrap();
+    case.nothing_queued();
     let server = Server::of(&[&stale], Some(&document));
     let sent = case.run(case.lane(), &server, sync_the_note);
     sent.result.as_ref().unwrap();
@@ -358,19 +353,7 @@ fn only_the_first_grant_needs_a_current_path() {
     case = Removed::new();
     let server = Server::of(&[&case.stale], None);
     let (stale, carol) = (case.stale.clone(), case.world.carol.target.clone());
-    let sent = case.run(case.lane(), &server, |l| {
-        let author = l.exec.author_for_organization("org-1");
-        let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
-        let recipient = ContainerShareRecipient::User {
-            target: &carol,
-            access_level: "read",
-        };
-        let aes = &PureRustBulkCrypto;
-        share_container(
-            l.db, l.client, aes, l.rng, l.held, SUB, stale, &recipient, None, &ctx, keks,
-        )
-        .map(drop)
-    });
+    let sent = case.run(case.lane(), &server, |l| share_with(l, SUB, stale, &carol));
     let (rekey, share) = ("/containers/ctr-sub/rekey", "/containers/ctr-sub/share");
     assert_eq!(sent.steps(), [rekey, QUERY, share]);
     let shared = &sent.bodies("/share")[0]["keyEpoch"]["id"];

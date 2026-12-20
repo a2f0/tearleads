@@ -36,6 +36,8 @@ pub(super) struct Server {
     document: RefCell<Option<Value>>,
     /// A folder that this user may not open.
     closed: Option<&'static str>,
+    /// What the document has become when a file is first bound to it.
+    next_document: Option<Value>,
 }
 
 impl Server {
@@ -44,7 +46,13 @@ impl Server {
             folders: RefCell::new(folders.iter().map(|&f| f.clone()).collect()),
             document: RefCell::new(document.cloned()),
             closed: None,
+            next_document: None,
         }
+    }
+
+    pub(super) fn changing_to(mut self, document: Value) -> Self {
+        self.next_document = Some(document);
+        self
     }
 
     pub(super) fn closing(mut self, folder: &'static str) -> Self {
@@ -116,6 +124,13 @@ impl Server {
         }
         if req.url.ends_with("/attachments") {
             return json_resp(200, &json!([]));
+        }
+        if req.url.ends_with("/attachment-bindings")
+            && let Some(next) = &self.next_document
+        {
+            *self.document.borrow_mut() = Some(next.clone());
+            let code = "attachment_document_changed";
+            return status_resp(409, &json!({ "code": code, "error": "changed" }));
         }
         if req.url.ends_with("/blobs/stages/multipart") {
             return json_resp(

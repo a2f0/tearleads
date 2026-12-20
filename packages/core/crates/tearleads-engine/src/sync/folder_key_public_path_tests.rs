@@ -133,6 +133,25 @@ fn a_file_is_not_uploaded_while_its_key_cannot_be_wrapped() {
     }
 }
 
+/// The folder's parent gets a new key while the file is on its way.
+#[test]
+fn a_second_attempt_at_a_file_is_checked_as_well() {
+    let (mut case, home, document) = with_carols_note(false);
+    case.nothing_queued();
+    let mut blobs = case.attach_file();
+    let changed = served_to_carol(&document, &home, &case.stale, &case.made_in);
+    let server = Server::of(&[&home], Some(&document)).changing_to(changed);
+    let lane = case.lane_for(&case.world.carol);
+    let sent = case.run(lane, &server, |l| sync_the_file(l, &mut blobs));
+    assert_waits_for_sub(&sent);
+
+    let steps = sent.steps();
+    let bound = |step: &&str| step.ends_with("/attachment-bindings");
+    let first = steps.iter().position(bound).unwrap();
+    let of_files = |step: &&str| step.contains("/blobs") || step.contains("/attachments");
+    assert!(!steps[first + 1..].iter().any(of_files), "{steps:?}");
+}
+
 #[test]
 fn an_edit_waits_for_a_co_linked_folder_that_others_must_renew() {
     for outdated in [false, true] {

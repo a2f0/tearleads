@@ -138,6 +138,8 @@ mod folder_key_currency_tests;
 #[cfg(test)]
 mod folder_key_move_tests;
 #[cfg(test)]
+mod folder_key_new_device_tests;
+#[cfg(test)]
 mod folder_key_public_path_tests;
 mod folder_key_repair;
 #[cfg(test)]
