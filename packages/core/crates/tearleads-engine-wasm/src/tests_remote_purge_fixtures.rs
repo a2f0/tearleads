@@ -209,7 +209,7 @@ pub(crate) fn build_moved_doc_projection(
         rng,
         &json!({
             "version": 1, "documentId": document_id, "organizationId": org_id,
-            "linkSetManifestHash": head_hash, "openingContainerManifestHashes": to.path_hashes(),
+            "linkSetManifestHash": head_hash, "openingContainerManifestHashes": [to.manifest_hash],
             "authorizingManifestHashes": to.path_hashes(), "contentKeyEpoch": 1,
             "contentKeyCommitment": commitment,
             "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE,
     clear_document_create_targets, delete_document_local_records, find_document_by_server_id,
@@ -13,6 +13,8 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_client::repos::intent_ops::delete_local_intent_by_lane_subject;
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::auth::derive_stable_document_id;
@@ -25,9 +27,12 @@ use crate::materializer::delete_document_projections;
 
 use super::SyncError;
 use super::adopt_decisions::document_creator;
+use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_promote::LocalDocumentPromoteOutcome;
+use super::executor_trust::fetch_and_verify_document_projection;
+use super::http::SyncHttpClient;
+use super::projections_citations::HeldProjectionCitations;
 use super::remote_reset::RESET_DOC_COMMON_COLS;
-use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::tail_settlement::reconstruct_document_from_storage;
 
 const FOREIGN_DOCUMENT_CREATE_MSG: &str =
@@ -96,8 +101,16 @@ pub(super) fn park_foreign_document_create<S: StoragePort + ?Sized>(
     }
 }
 
-/// Reports whether the note `local_id` must not sync as the document that
-/// `doc_projection` proves, and frees it from that document.
+/// A note, and the document of the server that this device holds it for.
+#[derive(Clone, Copy)]
+pub(super) struct HeldNote<'a> {
+    pub(super) app_kind: &'a str,
+    pub(super) local_id: &'a str,
+    pub(super) document_id: &'a str,
+}
+
+/// Reports whether a note must not sync as the document that `doc_projection`
+/// proves, and frees it from that document.
 ///
 /// The server id of a note made on this device follows from the note itself, or
 /// from a secret of this user after a purge, so only this user can have created
@@ -109,18 +122,24 @@ pub(super) fn park_foreign_document_create<S: StoragePort + ?Sized>(
 ///
 /// A document that came from the server has the server's id for its local id. It
 /// may be anybody's, also after a reset that keeps the id for its recovery.
-pub(super) fn leave_foreign_document<P: StepPorts>(
-    deps: &mut StepRuntimeDeps<'_, P>,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
+pub(super) fn leave_foreign_document<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    exec: &DefaultSyncLaneExecutor,
+    held: HeldNote<'_>,
     doc_projection: &Value,
+    api_origin: &str,
+    now_iso: &str,
 ) -> Result<bool, SyncError> {
+    let HeldNote {
+        app_kind,
+        local_id,
+        document_id,
+    } = held;
     if app_kind != DOCUMENTS_APP_KIND || local_id.starts_with(ORGANIZATION_PROFILE_LOCAL_ID_PREFIX)
     {
         return Ok(false);
     }
-    let Some(note) = get_document(deps.storage, app_kind, local_id)? else {
+    let Some(note) = get_document(storage, app_kind, local_id)? else {
         return Ok(false);
     };
     if note.document_id.is_none() && is_foreign_document_create_failure(&note.sync_failure) {
@@ -131,18 +150,17 @@ pub(super) fn leave_foreign_document<P: StepPorts>(
             || derive_stable_document_id(local_id) == document_id);
     if !was_made_here
         || note.document_id.as_deref() != Some(document_id)
-        || document_creator(doc_projection) == Some(deps.exec.author().signer_user_id.as_str())
+        || document_creator(doc_projection) == Some(exec.author().signer_user_id.as_str())
     {
         return Ok(false);
     }
-    let now_iso = deps.env.now_iso;
-    run_in_savepoint(deps.storage, "leave_foreign_document", |tx| {
+    run_in_savepoint(storage, "leave_foreign_document", |tx| {
         free_note_from_document(tx, app_kind, local_id, document_id, now_iso)
     })?;
     let _ = append_security_incident(
-        deps.storage,
+        storage,
         &SecurityIncidentWrite {
-            trust_domain: Some(deps.env.api_origin.to_owned()),
+            trust_domain: Some(api_origin.to_owned()),
             code: "signer_mismatch".to_owned(),
             operation: DOCUMENT_ADOPTION_OPERATION.to_owned(),
             object_kind: "document".to_owned(),
@@ -155,6 +173,51 @@ pub(super) fn leave_foreign_document<P: StepPorts>(
         },
     )?;
     Ok(true)
+}
+
+/// Does the same for a note that waits to be moved, before its move is sent: the
+/// move would change the folders of somebody else's document, and would hold the
+/// note's own check back for as long as it is refused.
+pub(super) fn leave_foreign_document_before_move<S, H, K>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    citations: &mut HeldProjectionCitations,
+    document_id: &str,
+    now_iso: &str,
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let app_kind = exec.default_app_kind.clone();
+    let Some(note) = find_document_by_server_id(storage, &app_kind, document_id)? else {
+        return Ok(false);
+    };
+    let cached = exec.cached_document_projection(storage, document_id)?;
+    let doc_projection = if let Some(cached) = cached {
+        cached
+    } else {
+        // The move finds it in the cache, so this is no request of its own.
+        let read = fetch_and_verify_document_projection(
+            exec,
+            storage,
+            client,
+            citations,
+            document_id,
+            now_iso,
+        )?;
+        exec.insert_verified_doc_projection(document_id.to_owned(), read.clone());
+        read
+    };
+    let held = HeldNote {
+        app_kind: &app_kind,
+        local_id: &note.local_id,
+        document_id,
+    };
+    let api_origin = client.api_origin();
+    leave_foreign_document(storage, exec, held, &doc_projection, api_origin, now_iso)
 }
 
 pub(super) fn free_note_from_document<S: StoragePort + ?Sized>(
@@ -185,16 +248,14 @@ pub(super) fn free_note_from_document<S: StoragePort + ?Sized>(
             r#"DELETE FROM "document_listing_revalidations" WHERE document_id = ?1"#,
             document_id,
         ),
-        (
-            r#"DELETE FROM "local_intents" WHERE subject_id = ?1"#,
-            document_id,
-        ),
     ] {
         let _ = tx.exec(&SqlQuery {
             sql: sql.to_owned(),
             bindings: vec![text(id)],
         })?;
     }
+    let placement = LocalIntentLane::DocumentPlacement;
+    let _ = delete_local_intent_by_lane_subject(tx, placement, document_id)?;
     record_foreign_document_create(tx, app_kind, local_id, now_iso)
 }
 

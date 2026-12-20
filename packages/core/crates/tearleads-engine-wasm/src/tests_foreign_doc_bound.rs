@@ -5,6 +5,8 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
 use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
 use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_incidents};
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::watermarks::{
     DocumentLaneRevalidation, FULL_RESCAN_REVALIDATION_PREFIX, list_owed_document_lane_containers,
     request_document_lane_revalidations,
@@ -16,16 +18,25 @@ use crate::host_bridge::HostRng;
 use crate::session_state::WasmEngineState;
 use crate::tests_child_projection_fixtures::{build_container_fixture_impl, projection_batch};
 use crate::tests_live_sync::USER_ID;
-use crate::tests_live_sync_fixtures::build_doc_projection_for_container;
+use crate::tests_live_sync_fixtures::{ContainerFixture, build_doc_projection_for_container};
 use crate::tests_remote_purge_fixtures::build_moved_doc_projection;
 
-const LOCAL_ID: &str = "00000000-0000-4000-8000-0000000000f5";
-const ARCHIVE_ID: &str = "20000000-0000-4000-8000-0000000000cc";
-const TEXT: &str = "a private note";
+pub(super) const LOCAL_ID: &str = "00000000-0000-4000-8000-0000000000f5";
+pub(super) const ARCHIVE_ID: &str = "20000000-0000-4000-8000-0000000000cc";
+pub(super) const TEXT: &str = "a private note";
+
+/// The hash of the attachment of these tests.
+fn sha() -> String {
+    "a".repeat(64)
+}
 
 /// Saves the note `local_id` as one that the device holds for the document `doc_id`.
-fn bind_note(host: &NativeCallbackHost, state: &mut WasmEngineState, local_id: &str, doc_id: &str) {
-    let sha = "a".repeat(64);
+pub(super) fn bind_note(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    doc_id: &str,
+) {
     let _ = call_ok(
         host,
         state,
@@ -36,10 +47,19 @@ fn bind_note(host: &NativeCallbackHost, state: &mut WasmEngineState, local_id: &
             "userId": USER_ID, "runtimePeerSeed": RUNTIME_SEED,
             "attachments": [{
                 "slotId": "slot-1", "name": "scan.pdf", "mimeType": "application/pdf",
-                "byteLength": 4, "contentSha256": sha,
+                "byteLength": 4, "contentSha256": sha(),
             }],
         }),
     );
+    stage_attachment(host, local_id);
+    for method in ["syncRequestDocumentSync", "syncRequestAttachmentSync"] {
+        let request = json!({ "localId": local_id, "documentId": doc_id });
+        let _ = call_ok(host, state, method, &request);
+    }
+}
+
+/// Lets an attachment of the note wait for its upload.
+pub(super) fn stage_attachment(host: &NativeCallbackHost, local_id: &str) {
     upsert_pending_attachment(
         &mut HostStoragePort::new(host),
         &PendingAttachmentRecord {
@@ -49,24 +69,30 @@ fn bind_note(host: &NativeCallbackHost, state: &mut WasmEngineState, local_id: &
             mime_type: Some("application/pdf".to_owned()),
             storage_key: "blob-1".to_owned(),
             byte_length: 4,
-            content_sha256: sha,
+            content_sha256: sha(),
             created_at: "2026-04-07T00:00:00.000Z".to_owned(),
             requeued: false,
             upload: None,
         },
     )
     .unwrap();
-    for method in ["syncRequestDocumentSync", "syncRequestAttachmentSync"] {
-        let request = json!({ "localId": local_id, "documentId": doc_id });
-        let _ = call_ok(host, state, method, &request);
-    }
 }
 
-fn incidents(host: &NativeCallbackHost) -> Vec<SecurityIncidentRecord> {
+/// Leaves nothing of the note's text to send.
+pub(super) fn forget_unsent_text(host: &NativeCallbackHost) {
+    HostStoragePort::new(host)
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "document_history_updates" WHERE local_id = ?1"#.to_owned(),
+            bindings: vec![SqlValue::Text(LOCAL_ID.to_owned())],
+        })
+        .unwrap();
+}
+
+pub(super) fn incidents(host: &NativeCallbackHost) -> Vec<SecurityIncidentRecord> {
     list_security_incidents(&mut HostStoragePort::new(host), 10).unwrap()
 }
 
-fn assert_syncs(host: &NativeCallbackHost, server: &Server, local_id: &str) {
+pub(super) fn assert_syncs(host: &NativeCallbackHost, server: &Server, local_id: &str) {
     let sent = server.read_sent();
     assert!(
         sent.iter().any(|update| update.contains(TEXT)),
@@ -79,7 +105,7 @@ fn assert_syncs(host: &NativeCallbackHost, server: &Server, local_id: &str) {
 
 /// The folder of `owner`, and the document that `creator` created in it, as the server
 /// answers for them. Both show the same signed state of the folder.
-fn private_document(
+pub(super) fn private_document(
     host: &NativeCallbackHost,
     owner: &LiveActor,
     doc_id: &str,
@@ -93,6 +119,26 @@ fn private_document(
         build_doc_projection_for_container(&mut rng, ORG_ID, ROOT_ID, &root, None, doc_id, creator);
     let folder = projection_batch(ORG_ID, &[&root]);
     ((ROOT_ID.to_owned(), folder), document.projection)
+}
+
+/// The user's root folder and the archive in it, which `reader` can read too, and how the
+/// server answers for them.
+pub(super) fn root_and_archive(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    owner: &LiveActor,
+    reader: &LiveActor,
+) -> ([ContainerFixture; 2], Vec<(String, Value)>) {
+    let reader = Some(reader);
+    let root = build_container_fixture_impl(rng, ORG_ID, ROOT_ID, None, None, owner, reader);
+    let parent = Some((ROOT_ID, &root));
+    let archive =
+        build_container_fixture_impl(rng, ORG_ID, ARCHIVE_ID, parent, None, owner, reader);
+    let archive_path = projection_batch(ORG_ID, &[&root, &archive]);
+    let folders = vec![
+        (ROOT_ID.to_owned(), projection_batch(ORG_ID, &[&root])),
+        (ARCHIVE_ID.to_owned(), archive_path),
+    ];
+    ([root, archive], folders)
 }
 
 /// A note held for the document that `creator` created in the private folder.
@@ -110,7 +156,7 @@ fn sync_note_created_by(
     (host, state, server)
 }
 
-fn stranger() -> LiveActor {
+pub(super) fn stranger() -> LiveActor {
     LiveActor::new(77, ORG_ID, "foreign-doc-user", "foreign-doc-dev")
 }
 
@@ -235,24 +281,13 @@ fn a_note_that_somebody_else_moved_syncs_and_follows_the_move() {
     let (host, mut state, actor, foreign) = setup_foreign_collision_engine();
     let doc_id = derive_stable_document_id(LOCAL_ID);
     let mut rng = HostRng::new(&host);
-    let both = Some(&foreign);
-    let root = build_container_fixture_impl(&mut rng, ORG_ID, ROOT_ID, None, None, &actor, both);
-    let parent = Some((ROOT_ID, &root));
-    let archive =
-        build_container_fixture_impl(&mut rng, ORG_ID, ARCHIVE_ID, parent, None, &actor, both);
+    let ([root, archive], folders) = root_and_archive(&mut rng, &actor, &foreign);
     let document = build_moved_doc_projection(
         &mut rng,
         (ORG_ID, &doc_id),
         [(ROOT_ID, &root), (ARCHIVE_ID, &archive)],
         (&actor, &foreign),
     );
-    let folders = vec![
-        (ROOT_ID.to_owned(), projection_batch(ORG_ID, &[&root])),
-        (
-            ARCHIVE_ID.to_owned(),
-            projection_batch(ORG_ID, &[&root, &archive]),
-        ),
-    ];
     bind_note(&host, &mut state, LOCAL_ID, &doc_id);
     let mut server = Server::new(&doc_id, folders, document);
     server.serve(&host, &mut state);
@@ -261,40 +296,45 @@ fn a_note_that_somebody_else_moved_syncs_and_follows_the_move() {
     assert_eq!(links, vec![ARCHIVE_ID.to_owned()]);
 }
 
+/// The user moves the note to the archive. `since` is when the server got that folder.
+pub(super) fn move_note_to_archive(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    doc_id: &str,
+    since: &Value,
+) {
+    let folder = json!({
+        "id": ARCHIVE_ID, "organizationId": ORG_ID, "parentId": ROOT_ID,
+        "displayName": "Archive", "effectiveAccessLevel": "admin", "serverCreatedAt": since,
+    });
+    let _ = call_ok(host, state, "upsertContainer", &folder);
+    bind_note(host, state, LOCAL_ID, doc_id);
+    let to_archive = json!({
+        "localId": LOCAL_ID, "targetContainerId": ARCHIVE_ID,
+        "addContainerIds": [ARCHIVE_ID], "removeContainerIds": [ROOT_ID],
+    });
+    let moved = call_ok(host, state, "relinkDocument", &to_archive);
+    assert_eq!(moved["intentEnqueued"], json!(true), "{moved}");
+}
+
 #[test]
-fn a_note_that_its_user_is_moving_syncs_and_stays_where_it_goes() {
+fn a_note_that_its_user_is_moving_syncs_and_keeps_its_waiting_move() {
     let (host, mut state, actor, _) = setup_foreign_collision_engine();
     let doc_id = derive_stable_document_id(LOCAL_ID);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({
-            "id": ARCHIVE_ID, "organizationId": ORG_ID, "parentId": ROOT_ID,
-            "displayName": "Archive", "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-        }),
-    );
-    bind_note(&host, &mut state, LOCAL_ID, &doc_id);
-    let moved = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({
-            "localId": LOCAL_ID, "targetContainerId": ARCHIVE_ID,
-            "addContainerIds": [ARCHIVE_ID], "removeContainerIds": [ROOT_ID],
-        }),
-    );
-    assert_eq!(moved["intentEnqueued"], json!(true), "{moved}");
+    // The move waits until the server has the folder. The note does not.
+    move_note_to_archive(&host, &mut state, &doc_id, &Value::Null);
 
-    // The server still has the document in the old folder, and no move gets through.
+    // The server still has the document in the old folder.
     let (folder, document) = private_document(&host, &actor, &doc_id, &actor);
     let mut server = Server::new(&doc_id, vec![folder], document);
     server.serve(&host, &mut state);
     assert_syncs(&host, &server, LOCAL_ID);
     let mut storage = HostStoragePort::new(&host);
-    let shown = get_document_projection(&mut storage, LOCAL_ID).unwrap();
-    assert_eq!(shown.unwrap().container_id.as_deref(), Some(ARCHIVE_ID));
+    let links = list_document_container_links(&mut storage, &doc_id).unwrap();
+    assert_eq!(links, vec![ARCHIVE_ID.to_owned()]);
+    let placement = LocalIntentLane::DocumentPlacement;
+    let waiting = get_local_intent(&mut storage, placement, &doc_id).unwrap();
+    assert_eq!(waiting.unwrap().target_container_id, ARCHIVE_ID);
 }
 
 #[test]
@@ -379,13 +419,7 @@ fn an_adopted_note_is_read_once_also_without_text_to_send() {
     assert_eq!(server.creates, 1);
 
     // The create had carried all of its text, so nothing is queued behind it.
-    let mut storage = HostStoragePort::new(&host);
-    storage
-        .exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_history_updates" WHERE local_id = ?1"#.to_owned(),
-            bindings: vec![SqlValue::Text(LOCAL_ID.to_owned())],
-        })
-        .unwrap();
+    forget_unsent_text(&host);
     server.create_status = already_exists();
     server.urls.clear();
     let crawl = json!({ "containerId": ROOT_ID });

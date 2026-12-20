@@ -33,13 +33,14 @@ use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
-const LIVE_SYNC_INVALIDATION_SLICES: [&str; 6] = [
+const LIVE_SYNC_INVALIDATION_SLICES: [&str; 7] = [
     "explorer",
     "document-session",
     "document-history",
     "calendar",
     "contacts",
     "sync-queues",
+    "system-monitor",
 ];
 
 fn live_sync_invalidation_effect() -> HostEffect {
@@ -48,6 +49,14 @@ fn live_sync_invalidation_effect() -> HostEffect {
             .iter()
             .map(|&s| s.to_owned())
             .collect(),
+    }
+}
+
+/// Lets the page read the security incidents again. Every pass that did not
+/// succeed ends with it, since it may have stored one of any kind.
+pub(crate) fn incidents_effect() -> HostEffect {
+    HostEffect::InvalidateSlices {
+        slice_keys: vec!["system-monitor".to_owned()],
     }
 }
 
@@ -234,6 +243,7 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
         if op.cancelled() {
+            effects.push(incidents_effect());
             self.engine
                 .settle_lane(op.admitted_key(), op.admitted_token());
             return LaneStartOutcome::Settled;
@@ -304,6 +314,7 @@ impl WasmSyncRuntime {
                 if matches!(err, SyncError::Keying(_)) {
                     self.record_live_lane_keying_incident(host, &op, now_ms, &err);
                 }
+                effects.push(incidents_effect());
                 self.fail_live_lane(op.admitted_key(), op.admitted_token(), now_ms, &err);
                 LaneStartOutcome::Settled
             }

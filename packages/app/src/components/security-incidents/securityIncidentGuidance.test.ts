@@ -32,6 +32,9 @@ test("a note tied to somebody else's document asks to be saved as a copy", () =>
       .recovery,
   ).toBe("report");
   expect(
+    getSecurityIncidentGuidance({ ...wrongly, code: "hash_mismatch" }).recovery,
+  ).toBe("report");
+  expect(
     listSecurityIncidentRecoveries([{ code: "rollback" }, wrongly]),
   ).toEqual(["copy", "restore"]);
 });

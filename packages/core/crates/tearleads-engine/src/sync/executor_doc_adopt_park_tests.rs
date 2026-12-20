@@ -473,6 +473,7 @@ fn a_freed_note_keeps_nothing_of_the_document_it_was_held_for() {
     let move_left =
         get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-theirs").unwrap();
     assert_eq!(move_left, None, "no move of somebody else's document");
+    assert_eq!(sorted_intent_targets(&mut conn, "intent-freed"), vec![]);
     let read_left =
         find_document_listing_revalidation(&mut conn, "local-freed", "doc-theirs").unwrap();
     assert_eq!(read_left, None);

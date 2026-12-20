@@ -99,8 +99,9 @@ names the [containers](../glossary/access.md#container) linked to the document.
   record **MUST** be read once, because others may have edited the document
   since. For the same reason a client **MUST NOT** send text or attachments of
   a document made on its device to a document whose birth manifest another user
-  signed. Earlier clients bound records from listings, so before each push the
-  client frees such a record from that document, keeps its text parked as
+  signed, and **MUST NOT** change that document's folders for it. Earlier
+  clients bound records from listings, so before each push and each queued move
+  the client frees such a record from that document, keeps its text parked as
   `foreign_document_create`, and records a security incident
   ([`leave_foreign_document`](../../packages/core/crates/tearleads-engine/src/sync/executor_doc_adopt_cleanup.rs)).
   Profiles of an organization, which any of its admins may create, are exempt.

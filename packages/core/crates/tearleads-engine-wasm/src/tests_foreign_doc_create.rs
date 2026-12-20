@@ -359,6 +359,8 @@ fn moving_parked_foreign_create_into_real_birth_folder_unparks_and_adopts() {
 mod bound;
 #[path = "tests_foreign_doc_listing.rs"]
 mod listing;
+#[path = "tests_foreign_doc_waiting.rs"]
+mod waiting;
 
 #[test]
 fn inflight_relink_during_foreign_409_projection_check_skips_parking_and_retries_live_folder() {

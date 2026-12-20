@@ -11,7 +11,7 @@ use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 
 use super::SyncError;
-use super::executor_doc_adopt_cleanup::leave_foreign_document;
+use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document};
 use super::executor_keys::build_attachment_access_material;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
@@ -140,17 +140,38 @@ impl AttachmentSyncStepMachine {
             .exec
             .cached_document_projection(deps.storage, &self.document_id)?
         {
-            let sub = Box::new(HydrateContainerKeksStep::new(proj.clone(), false, false));
-            self.phase = AttachPhase::HydrateInitialKeks {
-                doc_projection: proj,
-                sub,
-            };
+            self.enter_with_projection(deps, proj)?;
             return Ok(None);
         }
         self.phase = AttachPhase::FetchInitialProjection(Box::new(
             FetchVerifiedProjectionStep::document(self.document_id.clone()),
         ));
         Ok(None)
+    }
+
+    /// Goes on with the keys of the document's folders. A note held for somebody
+    /// else's document is freed first: those folders may not open for this user.
+    fn enter_with_projection<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        doc_projection: Value,
+    ) -> Result<(), SyncError> {
+        let held = HeldNote {
+            app_kind: DOCUMENTS_APP_KIND,
+            local_id: &self.local_id,
+            document_id: &self.document_id,
+        };
+        let (api_origin, now_iso) = (deps.env.api_origin, deps.env.now_iso);
+        let proj = &doc_projection;
+        if leave_foreign_document(deps.storage, deps.exec, held, proj, api_origin, now_iso)? {
+            return Ok(());
+        }
+        let sub = HydrateContainerKeksStep::new(doc_projection.clone(), false, false);
+        self.phase = AttachPhase::HydrateInitialKeks {
+            doc_projection,
+            sub: Box::new(sub),
+        };
+        Ok(())
     }
 
     fn advance_after_kek_hydration(&mut self, doc_projection: Value) -> Result<(), SyncError> {
@@ -188,12 +209,7 @@ impl AttachmentSyncStepMachine {
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
                     SyncStepProgress::Done(proj) => {
-                        let sub =
-                            Box::new(HydrateContainerKeksStep::new(proj.clone(), false, false));
-                        self.phase = AttachPhase::HydrateInitialKeks {
-                            doc_projection: proj,
-                            sub,
-                        };
+                        self.enter_with_projection(deps, proj)?;
                         Ok(None)
                     }
                 }
@@ -210,15 +226,7 @@ impl AttachmentSyncStepMachine {
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
                 SyncStepProgress::Done(()) => {
-                    if !leave_foreign_document(
-                        deps,
-                        DOCUMENTS_APP_KIND,
-                        &self.local_id,
-                        &self.document_id,
-                        &doc_projection,
-                    )? {
-                        self.advance_after_kek_hydration(doc_projection)?;
-                    }
+                    self.advance_after_kek_hydration(doc_projection)?;
                     Ok(None)
                 }
             },

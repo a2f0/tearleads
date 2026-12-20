@@ -15,7 +15,7 @@ use super::document_stale_heal_support::{
 };
 use super::document_sync_wire::DocumentSyncConflictKind;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
-use super::executor_doc_adopt_cleanup::leave_foreign_document;
+use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document};
 use super::executor_doc_pull::apply_peer_refusal_recovery;
 use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
 use super::mutations::ancestor_repair::first_stale_document_container;
@@ -88,13 +88,13 @@ impl DocumentSyncStepMachine {
                 .doc_projection
                 .as_ref()
                 .ok_or_else(|| SyncError::protocol("missing verified doc projection"))?;
-            if leave_foreign_document(
-                deps,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                proj,
-            )? {
+            let held = HeldNote {
+                app_kind: &self.app_kind,
+                local_id: &self.local_id,
+                document_id: &self.document_id,
+            };
+            let (api_origin, now_iso) = (deps.env.api_origin, deps.env.now_iso);
+            if leave_foreign_document(deps.storage, deps.exec, held, proj, api_origin, now_iso)? {
                 return Ok(None);
             }
         }

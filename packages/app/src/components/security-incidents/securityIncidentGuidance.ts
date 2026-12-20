@@ -108,11 +108,11 @@ const INCIDENT_GUIDANCE: Readonly<
   },
 };
 
-/** Operations whose incidents say more than their code does. */
+/** Incidents whose operation says more than their code does. */
 const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
   new Map([
     [
-      "document.adoption.verify",
+      "document.adoption.verify signer_mismatch",
       {
         explanation:
           "The server had connected this item to one that somebody else created. This device has stopped sending it, and your text is still here. That person may have been able to read what was sent before.",
@@ -126,7 +126,9 @@ export function getSecurityIncidentGuidance({
   code,
   operation,
 }: SecurityIncidentCause): SecurityIncidentGuidance {
-  return OPERATION_GUIDANCE.get(operation ?? "") ?? INCIDENT_GUIDANCE[code];
+  return (
+    OPERATION_GUIDANCE.get(`${operation} ${code}`) ?? INCIDENT_GUIDANCE[code]
+  );
 }
 
 export interface SecurityIncidentRecoveryGuidance {

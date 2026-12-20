@@ -32,6 +32,7 @@ use super::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use super::document_link_set_blobs::wrap_missing_blob_targets;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
@@ -314,6 +315,14 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let document_id = &intent.subject_id;
+    match leave_foreign_document_before_move(exec, storage, client, held, document_id, now_iso) {
+        Ok(true) => return Ok(true),
+        Ok(false) => {}
+        Err(err) => {
+            return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
+        }
+    }
     let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)
         .unwrap_or_default();
