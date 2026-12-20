@@ -422,10 +422,8 @@ where
         match assert_link_set_author_access(ports.exec, op, &doc_proj, &target_proj, &parsed) {
             Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
                 let folders = [&doc_proj, &target_proj];
-                match checked.next(&mut ports, folders, &parsed.org_id, now_iso)? {
-                    Some(next) => evidence = next,
-                    None => return Err(denied),
-                }
+                let next = checked.next(&mut ports, folders, &parsed.org_id, now_iso)?;
+                evidence = next.ok_or(denied)?;
                 exec.remove_verified_doc_projection(document_id);
                 exec.remove_verified_container_projection(target_container_id);
                 continue;
