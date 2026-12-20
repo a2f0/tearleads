@@ -24,7 +24,8 @@ pub struct SignedContainerIdentity<'a> {
 
 /// Whether this device verified the signed head of a folder it holds: it has
 /// read the folder's name, which needs that head. Both the role and the name's
-/// document are immutable, so a later listing has nothing to add.
+/// document are immutable, so a later listing has nothing to add. A name that
+/// was only given here has no verified access state, and proves nothing.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -41,7 +42,9 @@ pub fn is_container_identity_proven<S: StoragePort + ?Sized>(
     };
     let name = get_document(storage, CONTAINER_METADATA_APP_KIND, &held.id)?;
     Ok(name.is_some_and(|doc| {
-        doc.document_id.as_deref() == Some(document_id) && !doc.snapshot_end_version.is_empty()
+        doc.document_id.as_deref() == Some(document_id)
+            && doc.access_state_hash.is_some()
+            && !doc.snapshot_end_version.is_empty()
     }))
 }
 
@@ -213,10 +216,10 @@ pub fn confirm_container_identity<S: StoragePort + ?Sized>(
     )?;
     let _ = exec_sql(
         storage,
-        r#"UPDATE "documents" SET document_id = ?3, last_commit_lsn = NULL,
-             pull_continuation = NULL, committed_version = NULL, sync_failure_code = NULL,
+        r#"UPDATE "documents" SET document_id = ?3, access_state_hash = NULL,
+             last_commit_lsn = NULL, pull_continuation = NULL, committed_version = NULL, sync_failure_code = NULL,
              sync_failure_message = NULL, sync_failure_attempted_at = NULL
-           WHERE app_kind = ?2 AND local_id = ?1 AND document_id <> ?3
+           WHERE app_kind = ?2 AND local_id = ?1 AND document_id IS NOT ?3
              AND EXISTS (SELECT 1 FROM "containers" c
                          WHERE c.id = ?1 AND c.server_created_at IS NOT NULL)"#,
         vec![

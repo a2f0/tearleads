@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_roles::{
-    find_container_role_claim, list_claimed_child_roles,
+    find_container_role_claim, list_claimed_child_roles, list_container_role_claims,
 };
 use tearleads_client::repos::containers::get_container;
 use tearleads_engine::sync::coordinator::claimed_roles_failure_key;
@@ -57,6 +57,12 @@ impl WasmSyncRuntime {
         lane: &crate::sync_root_membership::ParentLaneAdmittedEntry,
         now_ms: u64,
     ) {
+        // Also what a page claimed before a later one failed, or for a folder that
+        // was shared by itself and is listed among the roots.
+        let mut storage = crate::host_bridge::HostStoragePort::new(host);
+        let claims = list_container_role_claims(&mut storage).unwrap_or_default();
+        self.claimed_role_ids
+            .extend(claims.into_iter().map(|(container_id, _)| container_id));
         if lane.entry.outcome.lane_failure.is_some() {
             self.on_parent_lane_failed(lane.entry.parent_id.as_deref(), lane.started_refresh_epoch);
             return;
@@ -188,7 +194,6 @@ impl WasmSyncRuntime {
             );
             ids.insert(claim.container_id);
         }
-        self.claimed_role_ids.extend(ids.iter().cloned());
         Ok(ids)
     }
 
@@ -197,6 +202,31 @@ impl WasmSyncRuntime {
     pub(crate) fn give_up_unreachable_roles(&mut self) {
         if self.engine.scheduler().is_held_back_by_failed_lane() {
             self.transition_root_refresh(RootListingRefreshEvent::RolesOutOfReach);
+        }
+    }
+
+    /// Stops waiting for roles that nothing will look into any more, such as the
+    /// role of a folder that was deleted here before its name was read.
+    pub(crate) fn settle_abandoned_roles<H: crate::host_bridge::EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+    ) {
+        let scheduler = self.engine.scheduler();
+        let abandoned: Vec<String> = self
+            .root_listing_refresh
+            .unproven_role_ids()
+            .filter(|id| !scheduler.will_read_container_name(id))
+            .cloned()
+            .collect();
+        for container_id in abandoned {
+            let mut storage = crate::host_bridge::HostStoragePort::new(host);
+            let claim = find_container_role_claim(&mut storage, &container_id);
+            self.transition_root_refresh(RootListingRefreshEvent::RoleChecked {
+                container_id,
+                is_settled: matches!(claim, Ok(None)),
+                confirmed_at: crate::host_bridge::format_epoch_ms_iso(now_ms),
+            });
         }
     }
 

@@ -3,13 +3,15 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::repos::documents::get_document;
 
 use super::container_roles::confirm_signed_container;
 use super::container_roles_tests::{
-    TRASH, claim, folder, list, list_under, listed, open_db, read_name, signed_state,
+    NOW, TRASH, claim, folder, list, list_under, listed, open_db, read_name, signed_state,
 };
 use super::containers_wire::ContainerSummaryWire;
-use crate::test_support::seed_container;
+use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container};
+use crate::test_support::{TestRng, seed_container};
 
 /// Bob can sign any role for a folder of his own.
 #[test]
@@ -45,6 +47,27 @@ fn a_role_listed_in_the_wrong_place_first_is_looked_into_again() {
     confirm_signed_container(&mut db, &signed).unwrap();
     assert_eq!(folder(&mut db).system_slot.as_deref(), Some(TRASH));
     assert_eq!(list(&mut db, Some(TRASH), "meta-signed"), [] as [_; 0]);
+}
+
+/// A new name that this device gave the folder says nothing about its head, so a
+/// later listing still corrects the first one.
+#[test]
+fn a_name_given_here_does_not_prove_the_first_listing() {
+    let mut db = open_db();
+    let _ = list(&mut db, None, "meta-wrong");
+    let mut rng = TestRng(5);
+    let _ = rename_container(&mut db, &mut rng, "folder", "Salaries", 7, NOW).unwrap();
+
+    let asked = list(&mut db, Some(TRASH), "meta-signed");
+    assert_eq!(asked, [("folder".to_owned(), "meta-signed".to_owned())]);
+    let held = folder(&mut db);
+    assert_eq!(held.metadata_document_id.as_deref(), Some("meta-signed"));
+    assert_eq!(claim(&mut db).as_deref(), Some(TRASH));
+
+    confirm_signed_container(&mut db, &signed_state("root", Some(TRASH))).unwrap();
+    let name = get_document(&mut db, CONTAINER_METADATA_APP_KIND, "folder");
+    let sent_to = name.unwrap().unwrap().document_id;
+    assert_eq!(sent_to.as_deref(), Some("meta-signed"));
 }
 
 /// A listing that shows the folder in another organization neither takes a role

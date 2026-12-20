@@ -291,6 +291,11 @@ fn decode_container_metadata_result(
                 metadata_document_failure,
             } => {
                 let is_primary = cid == container_id;
+                // Only a document has this field, and what reads the answer tells
+                // the two apart by it.
+                if let Some(fields) = container_proj.as_object_mut() {
+                    let _ = fields.remove("documentManifest");
+                }
                 let expected_did = if is_primary {
                     document_id
                 } else if let Some((_, edid)) =
@@ -304,11 +309,6 @@ fn decode_container_metadata_result(
                     && signed_metadata_document_id(&container_proj)
                         .is_some_and(|signed| signed != expected_did)
                 {
-                    // Only a document has this field, and what reads the answer
-                    // tells the two apart by it.
-                    if let Some(fields) = container_proj.as_object_mut() {
-                        let _ = fields.remove("documentManifest");
-                    }
                     return Ok((container_proj, Vec::new(), batch.used_citations));
                 }
                 if let Some(fail) = metadata_document_failure {

@@ -31,6 +31,7 @@ pub(crate) fn seed_read_name(host: &NativeCallbackHost, folder: &str, document_i
         .unwrap()
         .unwrap();
     CONTAINER_METADATA_APP_KIND.clone_into(&mut name.app_kind);
+    name.access_state_hash = Some("a".repeat(64));
     let _ = upsert_document(&mut storage, &name).unwrap();
 }
 

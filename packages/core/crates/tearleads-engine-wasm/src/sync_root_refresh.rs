@@ -88,6 +88,18 @@ impl RootListingRefreshState {
         }
     }
 
+    /// Listed folders whose role the running refresh waits for.
+    pub(crate) fn unproven_role_ids(&self) -> impl Iterator<Item = &String> {
+        match self {
+            Self::Refreshing {
+                unproven_role_ids, ..
+            } => Some(unproven_role_ids),
+            Self::Idle | Self::Confirmed(_) => None,
+        }
+        .into_iter()
+        .flatten()
+    }
+
     #[must_use]
     pub(crate) const fn should_crawl_discovered_roots_for(&self, lane_refresh_epoch: u64) -> bool {
         match self {

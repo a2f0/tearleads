@@ -103,6 +103,16 @@ test("a folder that only the listing calls the metadata folder is refused", asyn
   ).rejects.toThrow("has not been discovered");
 });
 
+test("a decoy that is listed first does not hide the metadata folder", async () => {
+  const decoy = { ...claimed, id: "decoy", signedSlot: null };
+  const { asked, client } = engineWith([decoy, claimed]);
+  const found = await loadEngineOrgMetadataContainer(client, ORGANIZATION_ID);
+  expect(found.projection).toMatchObject({
+    path: [{ state: { containerId: "listed" } }],
+  });
+  expect(asked).toEqual(["decoy", "listed"]);
+});
+
 test("a confirmed role comes before a claimed one, and other organizations do not count", async () => {
   const both = engineWith([{ ...claimed, signedSlot: null }, confirmed]);
   await loadEngineOrgMetadataContainer(both.client, ORGANIZATION_ID);

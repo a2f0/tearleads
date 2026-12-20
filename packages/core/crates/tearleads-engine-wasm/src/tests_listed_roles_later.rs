@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use std::collections::BTreeSet;
+
 use serde_json::json;
 use tearleads_client::repos::container_roles::{
     find_container_role_claim, save_container_role_claim,
@@ -12,9 +14,10 @@ use tearleads_engine::sync::coordinator::SyncLaneKind;
 use tearleads_proto::engine::v1::{ListContainersRequest, ListContainersResponse};
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::tests_intent_replay_extra::upsert_synced_ctr;
+use crate::tests_intent_replay_extra::{empty_parent_pages_for_request, upsert_synced_ctr};
 use crate::tests_listed_roles::{
-    FOLDER_ID, LISTED_NAME, SLOT, ask_for_listing, is_create_held, read_listing, seed_held_create,
+    FOLDER_ID, LISTED_NAME, SLOT, ask_for_listing, is_create_held, listed_folders, read_listing,
+    seed_held_create,
 };
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{call_cmd, call_ok, deliver_http_json, find_http_effect};
@@ -76,17 +79,58 @@ fn a_refresh_does_not_wait_for_a_role_while_a_listing_is_refused() {
     let asked = ask_for_listing(&host, &mut state);
     let (request, _, url, _) = find_http_effect(&asked).unwrap();
     assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
-    let lanes = json!({ "results": [
-        { "laneId": "root", "page": {
-            "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null
-        } },
-        { "laneId": format!("parent:{ROOT_ID}"), "page": {
-            "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null
-        } },
-    ] });
-    let answered = deliver_http_json(&host, &mut state, request, 200, &lanes);
+    let unchanged = empty_parent_pages_for_request(&asked);
+    let answered = deliver_http_json(&host, &mut state, request, 200, &unchanged);
     assert_eq!(answered["rootRefreshInProgress"], false, "{answered}");
     assert_eq!(answered["rootListingConfirmed"], false);
+}
+
+/// A folder that was shared by itself is listed among the roots. Once its signed
+/// head refutes the role, the create that the role held back goes on.
+#[test]
+fn a_role_that_was_claimed_among_the_roots_holds_no_create_for_good() {
+    let (host, mut state, _actor) = setup_authed_engine(false);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let asked = ask_for_listing(&host, &mut state);
+    let (request, _, _, _) = find_http_effect(&asked).unwrap();
+    let mut page = listed_folders(&[(FOLDER_ID, Some(SLOT))]);
+    let shared = page["results"][1]["page"]["items"].take();
+    page["results"][0]["page"]["items"] = shared;
+    page["results"][1]["page"]["items"] = json!([]);
+    let _ = deliver_http_json(&host, &mut state, request, 200, &page);
+    let mut storage = HostStoragePort::new(&host);
+    let claim = find_container_role_claim(&mut storage, FOLDER_ID).unwrap();
+    assert_eq!(claim.as_deref(), Some(SLOT));
+    seed_held_create(&mut storage);
+
+    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
+    let sync = state.sync.as_mut().unwrap();
+    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+    assert!(!is_create_held(&mut storage));
+}
+
+/// The user can delete a folder while its name is still to be read. Nothing
+/// reads that name any more, so a refresh would wait for its role without end.
+#[test]
+fn a_refresh_does_not_wait_for_the_role_of_a_folder_that_is_gone() {
+    for is_claim_gone in [true, false] {
+        let (host, mut state, listed) = read_listing();
+        assert_eq!(listed["rootRefreshInProgress"], true, "{listed}");
+        if is_claim_gone {
+            let mut storage = HostStoragePort::new(&host);
+            save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
+        }
+        let sync = state.sync.as_mut().unwrap();
+        sync.pump_effects(&host, None, &mut Vec::new());
+        assert!(sync.root_listing_refresh.is_refresh_in_progress());
+
+        let gone = BTreeSet::from([FOLDER_ID.to_owned()]);
+        sync.engine.drop_container_lanes(&gone);
+        sync.pump_effects(&host, None, &mut Vec::new());
+
+        assert!(!sync.root_listing_refresh.is_refresh_in_progress());
+        assert_eq!(sync.root_listing_refresh.is_confirmed(), is_claim_gone);
+    }
 }
 
 /// The folder that keeps an organization's own data is a root. Looked up under

@@ -33,7 +33,7 @@ use super::step_projection_codec::decode_projection_query_result;
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
-const NOW: &str = "2026-12-19T00:00:00.000Z";
+pub(super) const NOW: &str = "2026-12-19T00:00:00.000Z";
 pub(super) const TRASH: &str = "sys_v1_trash";
 const CONTACTS: &str = "sys_v1_contacts";
 
@@ -109,13 +109,14 @@ pub(super) fn claim(db: &mut NativeSqliteConnection) -> Option<String> {
     find_container_role_claim(db, "folder").unwrap()
 }
 
-/// Stores the folder's name as read from `document_id`.
+/// Stores the folder's name as read from `document_id`, with its verified head.
 pub(super) fn read_name(db: &mut NativeSqliteConnection, document_id: &str) {
     seed_document_stub(db, CONTAINER_METADATA_APP_KIND, "folder", document_id);
     let mut name = get_document(db, CONTAINER_METADATA_APP_KIND, "folder")
         .unwrap()
         .unwrap();
     "v1".clone_into(&mut name.snapshot_end_version);
+    name.access_state_hash = Some("a".repeat(64));
     let _ = upsert_document(db, &name).unwrap();
 }
 
