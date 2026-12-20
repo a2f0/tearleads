@@ -35,11 +35,21 @@ pub(crate) fn setup_authed_engine(
     install_creds: bool,
 ) -> (NativeCallbackHost, WasmEngineState, LiveActor) {
     let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
     let actor = LiveActor::new(7, ORG_ID, USER_ID, DEV_ID);
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let state = start_authed_engine(&host, &actor, install_creds);
+    (host, state, actor)
+}
+
+/// Starts the engine on what `host` has stored, as a start of the app does.
+pub(crate) fn start_authed_engine(
+    host: &NativeCallbackHost,
+    actor: &LiveActor,
+    install_creds: bool,
+) -> WasmEngineState {
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(host, &mut state, "migrateSchema", &json!({}));
     let _ = call_ok(
-        &host,
+        host,
         &mut state,
         "syncInit",
         &json!({
@@ -50,7 +60,7 @@ pub(crate) fn setup_authed_engine(
         }),
     );
     let _ = call_ok(
-        &host,
+        host,
         &mut state,
         "syncSetSession",
         &json!({
@@ -61,18 +71,18 @@ pub(crate) fn setup_authed_engine(
         }),
     );
     // Advance once to open WS so structural/doc lanes are unblocked.
-    let _ = call_ok(&host, &mut state, "syncStep", &json!({}));
-    let _ = call_ok(&host, &mut state, "syncOnWsOpen", &json!({}));
+    let _ = call_ok(host, &mut state, "syncStep", &json!({}));
+    let _ = call_ok(host, &mut state, "syncOnWsOpen", &json!({}));
     if install_creds {
         let st = call_ok(
-            &host,
+            host,
             &mut state,
             "syncInstallCredentials",
             &actor.credentials_json(RUNTIME_SEED),
         );
         assert_eq!(st["credentialsInstalled"], true);
     }
-    (host, state, actor)
+    state
 }
 
 fn build_remote_signed_update(
