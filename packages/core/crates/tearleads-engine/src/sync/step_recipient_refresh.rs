@@ -9,7 +9,6 @@ use tearleads_client::ports::{
 };
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
-use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -93,10 +92,7 @@ impl OutdatedRecipients {
                         && checkpoints.check_group(held).is_err()
                         && let Some(org) = projection.get("organizationId").and_then(Value::as_str)
                     {
-                        self.groups.push(ReferencedGroupTarget {
-                            organization_id: org.to_owned(),
-                            head: head_of(held),
-                        });
+                        self.groups.push(held_group(held, org));
                     }
                 }
                 _ => {}
@@ -124,20 +120,27 @@ impl OutdatedRecipients {
             return Ok(named);
         }
         let heads = body.get("principalHeads").and_then(Value::as_array);
-        for head in heads.into_iter().flatten() {
-            // A group this device never verified was not cited, so it is no
-            // reason for the refusal.
-            if let Some(head) = parse_group_head(head)
-                && let Some(known) =
-                    get_principal_policy_checkpoint(storage, "group", &head.principal_id)?
-            {
-                named.groups.push(ReferencedGroupTarget {
-                    organization_id: known.organization_id,
-                    head,
-                });
-            }
+        for head in heads.into_iter().flatten().filter_map(parse_group_head) {
+            named.add_cited(storage, head)?;
         }
         Ok(named)
+    }
+
+    /// Adds the group that `head` is a state of. One that this device never verified was
+    /// not cited by it, and is no reason for a refusal.
+    fn add_cited<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        head: ExpectedPrincipalHead,
+    ) -> Result<(), SyncError> {
+        if let Some(known) = get_principal_policy_checkpoint(storage, "group", &head.principal_id)?
+        {
+            self.groups.push(ReferencedGroupTarget {
+                organization_id: known.organization_id,
+                head,
+            });
+        }
+        Ok(())
     }
 
     /// Who `err` says is out of date, as far as `reads` allows another read.
@@ -154,18 +157,19 @@ impl OutdatedRecipients {
             },
             SyncError::RecipientBehind(Recipient::Group(id)) => {
                 let known = get_principal_policy_checkpoint(storage, "group", id)?;
-                let head = match held.get(id) {
-                    Some(policy) => Some(head_of(policy)),
-                    None => stored_head(storage, id)?,
-                };
-                let target = known.zip(head).map(|(known, head)| ReferencedGroupTarget {
-                    organization_id: known.organization_id,
-                    head,
-                });
+                let group = held.get(id).zip(known);
                 Self {
                     users: Vec::new(),
-                    groups: target.into_iter().collect(),
+                    groups: group
+                        .map(|(policy, known)| held_group(policy, &known.organization_id))
+                        .into_iter()
+                        .collect(),
                 }
+            }
+            SyncError::RecipientBehind(Recipient::CitedGroup(head)) => {
+                let mut cited = Self::default();
+                cited.add_cited(storage, (**head).clone())?;
+                cited
             }
             other => Self::cited_by_refusal(storage, other)?,
         };
@@ -185,32 +189,18 @@ pub(super) fn held_group(
 ) -> ReferencedGroupTarget {
     ReferencedGroupTarget {
         organization_id: organization_id.to_owned(),
-        head: head_of(held),
+        head: ExpectedPrincipalHead {
+            principal_type: "group".to_owned(),
+            principal_id: held.principal_id.clone(),
+            version: held.version,
+            key_epoch: held.key_epoch,
+            key_fingerprint: held.key_fingerprint.clone(),
+            state_hash: held.state_hash.clone(),
+        },
     }
 }
 
-fn head_of(held: &GroupPrincipalPolicyRef) -> ExpectedPrincipalHead {
-    ExpectedPrincipalHead {
-        principal_type: "group".to_owned(),
-        principal_id: held.principal_id.clone(),
-        version: held.version,
-        key_epoch: held.key_epoch,
-        key_fingerprint: held.key_fingerprint.clone(),
-        state_hash: held.state_hash.clone(),
-    }
-}
-
-/// The newest state that this device has stored of a group the executor does not hold.
-fn stored_head<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    group_id: &str,
-) -> Result<Option<ExpectedPrincipalHead>, SyncError> {
-    let stored = get_current_principal_policy_bundle(storage, "group", group_id)?;
-    let state = stored.and_then(|it| serde_json::from_str(&it.current_state_json).ok());
-    Ok(state.as_ref().and_then(parse_group_head))
-}
-
-fn parse_group_head(head: &Value) -> Option<ExpectedPrincipalHead> {
+pub(super) fn parse_group_head(head: &Value) -> Option<ExpectedPrincipalHead> {
     let text = |name| head.get(name).and_then(Value::as_str).map(str::to_owned);
     let number = |name| head.get(name).and_then(Value::as_u64);
     Some(ExpectedPrincipalHead {

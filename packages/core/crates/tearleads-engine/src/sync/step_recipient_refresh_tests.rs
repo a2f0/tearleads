@@ -12,9 +12,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin::group_commit::GroupCommitChange;
-use crate::admin::policy_mutations::PrincipalGrantEntry;
-use crate::admin_group_commit_fixtures::{CAROL, CONTAINER, ORG, SIGNED_AT, TEAM, request_of};
+use crate::admin_group_commit_fixtures::{CAROL, ORG, SIGNED_AT, TEAM, request_of};
 use crate::admin_invented_identity_fixtures::opens_policy_key;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{
@@ -39,8 +37,8 @@ use super::recipient_checkpoints::Recipient;
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh::MutationPorts;
 use super::step_recipient_refresh_fixtures::{
-    AFTER, BEFORE, CLOCK, Repaired, Team, cited_version, cites_an_older_group, policy_answer,
-    remove, repair, repair_document_while, repair_while, stop,
+    AFTER, BEFORE, CLOCK, Repaired, Team, cited_version, cites_an_older_group, grant,
+    policy_answer, remove, repair, repair_document_while, repair_while, stop,
 };
 use super::verified_read::{VerifiedReadProgress, VerifiedReadStep};
 
@@ -51,10 +49,6 @@ fn bob_gets_the_key_of(commit: &Value, bob: &UserActor) -> bool {
 
 #[test]
 fn a_group_changes_only_from_the_newest_state_that_the_lane_has_read() {
-    let grant = GroupCommitChange::SetGrant(PrincipalGrantEntry {
-        container_id: CONTAINER.to_owned(),
-        access_level: "write".to_owned(),
-    });
     let mut team = Team::new();
     let bob = team.here.bob.actor();
     // Planned before this device hears of the removal, the rotation that takes
@@ -64,7 +58,7 @@ fn a_group_changes_only_from_the_newest_state_that_the_lane_has_read() {
 
     team.read_folder_shared_with(AFTER, "ctr-after").unwrap();
     assert_eq!(team.verified_version(), Some(4));
-    for (step, change) in [("remove-carol", remove(CAROL)), ("grant", grant)] {
+    for (step, change) in [("remove-carol", remove(CAROL)), ("grant", grant())] {
         let refused = team.here.author(step, TEAM, &change).map(drop);
         assert!(
             matches!(&refused, Err(SyncError::RecipientBehind(Recipient::Group(id))) if id == TEAM),

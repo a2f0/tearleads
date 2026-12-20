@@ -19,6 +19,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
 use super::mutations::{GroupPrincipalPolicyRef, UserEncryptionTarget};
+use super::principal_sync::ExpectedPrincipalHead;
 use crate::admin::policy_types::PrincipalProjectionEntry;
 
 /// Someone a key is wrapped for, or whose policy the next one follows.
@@ -28,6 +29,8 @@ pub enum Recipient {
     User(String),
     /// A group, by `principalId`.
     Group(String),
+    /// A group, by the state in which a folder cites it.
+    CitedGroup(Box<ExpectedPrincipalHead>),
     /// An organization, by `principalId`.
     Organization(String),
 }
@@ -37,6 +40,7 @@ impl fmt::Display for Recipient {
         let (kind, id) = match self {
             Self::User(id) => ("user", id),
             Self::Group(id) => ("group", id),
+            Self::CitedGroup(head) => ("group", &head.principal_id),
             Self::Organization(id) => ("organization", id),
         };
         write!(f, "{kind} {id}")
@@ -249,6 +253,12 @@ impl RecipientCheckpoints {
             policy.version,
             &policy.state_hash,
         )
+    }
+
+    /// Whether the state with `state_hash` is the recorded one of the group, or none is.
+    pub(crate) fn is_at(&self, group_id: &str, state_hash: Option<&str>) -> bool {
+        let recorded = self.principals.get(&principal_key("group", group_id));
+        recorded.is_none_or(|(_, hash)| Some(hash.as_str()) == state_hash)
     }
 
     /// Refuses a state older than the recorded one, or another state of the same

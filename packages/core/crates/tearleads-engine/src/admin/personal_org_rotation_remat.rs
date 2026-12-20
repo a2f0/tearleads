@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, collect_btree_set};
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -238,7 +238,7 @@ where
         now_iso,
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
-    let granted = ids.iter().cloned().collect();
+    let granted = collect_btree_set(ids.iter().cloned());
     let served = fetch_verified_projections(storage, client, held, &ids, &granted, &ctx)?;
     report_returned_folders(
         storage,

@@ -264,6 +264,8 @@ mod step_left_out_folder_move_tests;
 #[cfg(test)]
 mod step_left_out_folder_path_tests;
 #[cfg(test)]
+mod step_left_out_folder_restart_tests;
+#[cfg(test)]
 mod step_left_out_folder_tests;
 #[cfg(test)]
 mod step_machine_attach_security_tests;

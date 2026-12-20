@@ -354,7 +354,7 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
                     }
                     (
                         json!({ "outcome": "recovered", "mutation": mutation.to_json(), "response": response }),
-                        vec!["org-manager", "system-monitor"],
+                        vec!["org-manager", "explorer", "system-monitor"],
                     )
                 }
                 JournalRecoveryOutcome::OutcomeUnknown { error } => (

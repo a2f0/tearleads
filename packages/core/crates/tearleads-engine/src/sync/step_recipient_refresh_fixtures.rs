@@ -15,10 +15,13 @@ use crate::admin::group_commit::GroupCommitChange;
 use crate::admin::policy_history::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, VerifiedPrincipalHistorySummary,
 };
+use crate::admin::policy_mutations::PrincipalGrantEntry;
 use crate::admin::policy_snapshot::{
     group_policy_ref, load_cached_group_policy, opened_group_keys,
 };
-use crate::admin_group_commit_fixtures::{ADMINS, ALICE, BOB, ORG, Organization, SIGNED_AT, TEAM};
+use crate::admin_group_commit_fixtures::{
+    ADMINS, ALICE, BOB, CONTAINER, ORG, Organization, SIGNED_AT, TEAM,
+};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
@@ -74,6 +77,36 @@ pub(super) fn policy_answer(
     Some(json_resp(200, policies.get(id).unwrap()))
 }
 
+/// Alice's organization with a group that Bob and Carol are in.
+fn organization_with_team() -> Organization {
+    let mut org = Organization::new();
+    let create = GroupCommitChange::Create {
+        payload_ciphertext: "sealed-name".to_owned(),
+    };
+    for (step, change) in [
+        ("create", create),
+        ("add-bob", org.bob.addition()),
+        ("add-carol", org.carol.addition()),
+    ] {
+        change_team(&mut org, step, &change);
+    }
+    org
+}
+
+fn change_team(org: &mut Organization, step: &str, change: &GroupCommitChange) {
+    let commit = org.author(step, TEAM, change).unwrap();
+    org.apply(&commit);
+}
+
+/// What the server answers about the groups and the organization.
+fn policies_of(org: &mut Organization) -> StringMap<Value> {
+    StringMap::from([
+        (ORG.to_owned(), org.served("organization", ORG)),
+        (ADMINS.to_owned(), org.served_group(ADMINS)),
+        (TEAM.to_owned(), org.served_group(TEAM)),
+    ])
+}
+
 /// Alice's organization with a group that Bob was in. Another device of hers has
 /// removed him, and this one has not heard of it yet.
 pub(super) struct Team {
@@ -92,32 +125,12 @@ pub(super) struct Team {
 
 impl Team {
     pub(super) fn new() -> Self {
-        let mut here = Organization::new();
-        let mut elsewhere = Organization::new();
-        for org in [&mut here, &mut elsewhere] {
-            let create = GroupCommitChange::Create {
-                payload_ciphertext: "sealed-name".to_owned(),
-            };
-            for (step, change) in [
-                ("create", create),
-                ("add-bob", org.bob.addition()),
-                ("add-carol", org.carol.addition()),
-            ] {
-                let commit = org.author(step, TEAM, &change).unwrap();
-                org.apply(&commit);
-            }
-        }
-        let removal = elsewhere.author("remove-bob", TEAM, &remove(BOB)).unwrap();
-        elsewhere.apply(&removal);
+        let mut here = organization_with_team();
+        let mut elsewhere = organization_with_team();
+        change_team(&mut elsewhere, "remove-bob", &remove(BOB));
 
         let states = [team_of(&mut here), team_of(&mut elsewhere)];
-        let served = [&mut here, &mut elsewhere].map(|org| {
-            StringMap::from([
-                (ORG.to_owned(), org.served("organization", ORG)),
-                (ADMINS.to_owned(), org.served_group(ADMINS)),
-                (TEAM.to_owned(), org.served_group(TEAM)),
-            ])
-        });
+        let served = [&mut here, &mut elsewhere].map(policies_of);
         let directories = [&mut here, &mut elsewhere].map(|org| org.served("organization", ORG));
         let summary =
             load_cached_group_policy(&mut here.storage, TEAM, &states[BEFORE].state_hash).unwrap();
@@ -135,6 +148,16 @@ impl Team {
         team.restart_lane();
         team.read_folder_shared_with(BEFORE, "ctr-before").unwrap();
         team
+    }
+
+    /// From now on the server has the group with these changes, without Bob's removal.
+    pub(super) fn serve_instead(&mut self, changes: &[(&str, GroupCommitChange)]) {
+        let mut other = organization_with_team();
+        for (step, change) in changes {
+            change_team(&mut other, step, change);
+        }
+        self.states[AFTER] = team_of(&mut other);
+        self.served[AFTER] = policies_of(&mut other);
     }
 
     /// The lane as it is after the app was restarted.
@@ -394,6 +417,14 @@ pub(super) fn remove(user_id: &str) -> GroupCommitChange {
     GroupCommitChange::RemoveUser {
         user_id: user_id.to_owned(),
     }
+}
+
+/// Access to another folder, which makes no new key.
+pub(super) fn grant() -> GroupCommitChange {
+    GroupCommitChange::SetGrant(PrincipalGrantEntry {
+        container_id: CONTAINER.to_owned(),
+        access_level: "write".to_owned(),
+    })
 }
 
 pub(super) fn stop(_: &Value) -> HttpResponse {

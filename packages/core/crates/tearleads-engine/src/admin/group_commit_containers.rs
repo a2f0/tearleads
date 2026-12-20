@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, collect_btree_set};
 
 use super::group_commit::{GroupCommitChange, GroupCommitInput};
 use super::group_commit_directory::add_directory_groups;
@@ -131,10 +131,8 @@ pub(super) fn granted_containers<S: StoragePort + ?Sized>(
         return Ok(None);
     }
     let current = std::iter::once(group).chain(enrolled);
-    let mut may_be_deleted: BTreeSet<String> = current
-        .flat_map(|successor| &successor.current.snapshot.grants)
-        .map(|grant| grant.container_id.clone())
-        .collect();
+    let granted = current.flat_map(|successor| &successor.current.snapshot.grants);
+    let mut may_be_deleted = collect_btree_set(granted.map(|grant| grant.container_id.clone()));
     if let GroupCommitChange::SetGrant(PrincipalGrantEntry { container_id, .. })
     | GroupCommitChange::RevokeGrant { container_id } = change
     {

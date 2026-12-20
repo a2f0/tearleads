@@ -158,8 +158,7 @@ pub fn record_folders_without_new_key<S: StoragePort + ?Sized>(
             continue;
         }
         let rewritten = ids_in(policy, "containerMutations", "/event/objectId");
-        let granted = ids_in(policy, "grants", "/containerId");
-        let mut left_out: Vec<&str> = granted.into_iter().collect();
+        let mut left_out = ids_in(policy, "grants", "/containerId");
         left_out.retain(|id| !rewritten.contains(id));
         record_folders_left_out(storage, organization_id, &left_out, now_iso)?;
     }
@@ -185,7 +184,7 @@ fn key_epoch_before<S: StoragePort + ?Sized>(storage: &mut S, policy: &Value) ->
     state.get("keyEpoch")?.as_u64()
 }
 
-fn ids_in<'a>(policy: &'a Value, list: &str, id: &str) -> BTreeSet<&'a str> {
+fn ids_in<'a>(policy: &'a Value, list: &str, id: &str) -> Vec<&'a str> {
     let entries = policy.get(list).and_then(Value::as_array);
     let ids = entries.into_iter().flatten().map(|entry| entry.pointer(id));
     ids.filter_map(|id| id?.as_str()).collect()

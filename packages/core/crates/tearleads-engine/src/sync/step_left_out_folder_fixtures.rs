@@ -9,7 +9,7 @@ use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
+use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
@@ -25,7 +25,8 @@ use crate::test_support::TestRng;
 
 use super::SyncError;
 use super::mutations::{
-    ContainerCreatePlan, ContainerShareRecipient, rebase_container_writer_projection,
+    ContainerCreatePlan, ContainerShareRecipient, GroupPrincipalPolicyRef,
+    rebase_container_writer_projection,
 };
 use super::projection_cache_stale_tests::document_in;
 use super::projections_wire::HeldProjectionCitations;
@@ -55,6 +56,8 @@ pub(super) struct LeftOut {
     pub(super) document: Option<Value>,
     /// Somebody gives the topmost folder a new key whenever the document is asked for.
     pub(super) is_restless: bool,
+    /// The server's answer about a group breaks off in the middle.
+    pub(super) cuts_groups_off: bool,
     pub(super) requests: Vec<RecordedRequest>,
     /// How often [`Self::rng`] was asked for.
     passes: u64,
@@ -76,9 +79,15 @@ impl LeftOut {
     /// This device has not heard of the group's new key.
     pub(super) fn unheard_of() -> Self {
         let team = Team::new();
+        let group = team.states[BEFORE].clone();
+        Self::shared_with(team, &group)
+    }
+
+    /// The folder has the key from when the team was in the state `group`.
+    pub(super) fn shared_with(team: Team, group: &GroupPrincipalPolicyRef) -> Self {
         let made = make_root_plan(&mut TestRng(5), ORG, FOLDER, &team.alice);
         let recipient = ContainerShareRecipient::Group {
-            policy: &team.states[BEFORE],
+            policy: group,
             access_level: "write",
         };
         let rng = &mut SplitMixRng(7);
@@ -96,6 +105,7 @@ impl LeftOut {
             folders: RefCell::new(folders),
             document: None,
             is_restless: false,
+            cuts_groups_off: false,
             requests: Vec::new(),
             passes: 0,
         }
@@ -159,6 +169,7 @@ impl LeftOut {
         let (alice, made) = (self.team.here.alice.actor(), &self.made);
         let (folders, home) = (&self.folders, &self.old["containerId"]);
         let (document, is_restless) = (&self.document, self.is_restless);
+        let cuts_groups_off = self.cuts_groups_off;
         let mut asked = 0;
         let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
             asked += 1;
@@ -167,7 +178,10 @@ impl LeftOut {
                 "the device does not stop asking: {}",
                 request.url
             );
-            if let Some(group) = policy_answer(&groups, request) {
+            if let Some(mut group) = policy_answer(&groups, request) {
+                if cuts_groups_off {
+                    group.body.truncate(group.body.len() / 2);
+                }
                 return group;
             }
             if request.url.ends_with("/attachments") {
@@ -205,6 +219,16 @@ impl LeftOut {
         let result = act(&mut self.team, &mut http);
         self.requests = http.requests;
         result
+    }
+
+    /// How often the server was asked for the group, and for any group or organization.
+    pub(super) fn policy_reads(&self) -> (usize, usize) {
+        let reads = |path: &str| {
+            let urls = self.requests.iter().map(|request| &request.url);
+            urls.filter(|url| url.contains(path)).count()
+        };
+        let group = format!("/principals/group/{TEAM}/policy");
+        (reads(&group), reads("/principals/"))
     }
 
     /// The writes, by the last part of their path.

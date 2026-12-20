@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, collect_btree_map};
 use zeroize::Zeroizing;
 
 use super::granted_folders::query_folders_to_rewrite;
@@ -63,7 +63,7 @@ where
     for (_, projection) in &served {
         ctx.accept(storage, projection)?;
     }
-    Ok(served.into_iter().collect())
+    Ok(collect_btree_map(served))
 }
 
 pub(super) fn plan_rekeys_for_ids<S, R, C>(
