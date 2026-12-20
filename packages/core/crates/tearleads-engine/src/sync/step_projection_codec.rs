@@ -1,12 +1,11 @@
 //! Writer-projection query construction, batch response decoding, and staged
 //! policy batch filtering for [`super::step_projection::FetchVerifiedProjectionStep`].
 
-use std::borrow::Cow;
-
 use serde_json::{Map, Value};
 use tearleads_client::ports::StoragePort;
 
 use super::SyncError;
+use super::containers::container_roles::signed_metadata_document_id;
 use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::{extract_container_projection_item, extract_document_projection_item};
@@ -202,28 +201,6 @@ fn decode_container_batch_result(
         ))
     })?;
     Ok((primary, extras, batch.used_citations))
-}
-
-fn signed_metadata_document_id(container_proj: &Value) -> Option<&str> {
-    let leaf = container_proj.get("path")?.as_array()?.last()?;
-    leaf.pointer("/state/metadataDocumentId")?.as_str()
-}
-
-impl ProjectionTarget {
-    /// What `projection` holds as an answer to this query. The answer to a name
-    /// query is only the folder if its signed head names another document than
-    /// the one asked for. Once verified, the folder corrects what a listing said
-    /// about it. The query stays as it is, since a retry asks for the name again.
-    pub(super) fn answered_by(&self, projection: &Value) -> Cow<'_, Self> {
-        match self {
-            Self::ContainerMetadata { container_id, .. }
-                if projection.get("documentManifest").is_none() =>
-            {
-                Cow::Owned(Self::Container(container_id.clone()))
-            }
-            _ => Cow::Borrowed(self),
-        }
-    }
 }
 
 fn attach_authorizing_container_path(

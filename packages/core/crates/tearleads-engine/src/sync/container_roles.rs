@@ -18,6 +18,7 @@ use tearleads_client::repos::container_roles::{
 use tearleads_client::repos::containers::ContainerRecord;
 
 use crate::sync::containers_wire::ContainerSummaryWire;
+use crate::sync::step_projection::ProjectionTarget;
 
 /// A listed folder as far as this device may believe it.
 pub(in crate::sync) struct ListedContainer<'a> {
@@ -155,6 +156,29 @@ pub(in crate::sync) fn names_another_document(
         text("containerId") == Some(container_id)
             && text("metadataDocumentId").is_some_and(|signed| signed != document_id)
     })
+}
+
+/// The document that a folder's signed head names as the folder's name.
+pub(in crate::sync) fn signed_metadata_document_id(container_proj: &Value) -> Option<&str> {
+    let leaf = container_proj.get("path")?.as_array()?.last()?;
+    leaf.pointer("/state/metadataDocumentId")?.as_str()
+}
+
+impl ProjectionTarget {
+    /// What `projection` holds as an answer to this query. The answer to a name
+    /// query is only the folder if its signed head names another document than
+    /// the one asked for. Once verified, the folder corrects what a listing said
+    /// about it. The query stays as it is, since a retry asks for the name again.
+    pub(in crate::sync) fn answered_by(&self, projection: &Value) -> Cow<'_, Self> {
+        match self {
+            Self::ContainerMetadata { container_id, .. }
+                if projection.get("documentManifest").is_none() =>
+            {
+                Cow::Owned(Self::Container(container_id.clone()))
+            }
+            _ => Cow::Borrowed(self),
+        }
+    }
 }
 
 /// Keeps a projection that was read earlier only if it holds the name of
