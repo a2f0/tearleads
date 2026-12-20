@@ -211,6 +211,11 @@ mod remote_reset_scope;
 pub mod step_attach;
 mod step_attach_bind;
 mod step_attach_detach;
+#[cfg(test)]
+mod step_attach_detach_answer_tests;
+mod step_attach_detach_document;
+#[cfg(test)]
+mod step_attach_detach_live_slot_tests;
 mod step_attach_hydrate;
 mod step_attach_hydrate_download;
 #[cfg(test)]
