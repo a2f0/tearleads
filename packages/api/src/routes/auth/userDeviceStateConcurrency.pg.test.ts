@@ -6,20 +6,15 @@ import {
   users,
 } from "@tearleads/api-shared/schema";
 import {
-  authorUserDeviceState,
   generateSigningSeedAndKeyPair,
   generateUserDeviceKeys,
   toFingerprint,
   type UserDeviceKeys,
-  type UserDeviceStateLink,
-  verifyUserDeviceChain,
 } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { asc, eq } from "drizzle-orm";
-import invariant from "invariant";
 import {
   commitUserDeviceState,
-  fetchUserDeviceChain,
   submitRegistration,
 } from "../../../test/helpers/api";
 import {
@@ -27,6 +22,7 @@ import {
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
 import {
   lockSigningKeyClaims,
   lockUserDeviceChain,
@@ -34,43 +30,12 @@ import {
 
 const concurrencyTimeoutMs = 30_000;
 
-async function authorNextDeviceAdd(
+function authorNextDeviceAdd(
   user: TestUser,
-  deviceToAdd: UserDeviceKeys,
+  add: UserDeviceKeys,
   signedAt: string,
 ) {
-  const res = await fetchUserDeviceChain(user.userId, user.token);
-  expect(res.status).toBe(200);
-  const served = (await res.json()) as {
-    readonly links: UserDeviceStateLink[];
-  };
-  const identity = {
-    userId: user.userId,
-    rootSigningPublicKey: user.signing.signingPublicKey,
-    rootRecoveryPublicKey: user.kem.publicKey,
-  };
-  const verified = await verifyUserDeviceChain({
-    identity,
-    links: served.links,
-  });
-  invariant(verified.ok, "expected valid device chain");
-  return authorUserDeviceState({
-    identity,
-    progress: verified.value,
-    addDevices: [
-      {
-        deviceId: deviceToAdd.deviceId,
-        signingPublicKey: deviceToAdd.signingKeyPair.signingPublicKey,
-        encapsulationPublicKey: deviceToAdd.encapsulationKeyPair.publicKey,
-        descriptor: null,
-        label: null,
-      },
-    ],
-    removeDeviceIds: [],
-    keyEpochSecrets: [user.userKeyEpochSecret],
-    signer: { kind: "root", signingPrivateKey: user.signing.signingPrivateKey },
-    signedAt,
-  });
+  return authorDeviceChange(user, { add, signedAt });
 }
 
 async function runBehindAdvisoryLock<T extends readonly Promise<Response>[]>(

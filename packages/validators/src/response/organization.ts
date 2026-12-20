@@ -61,6 +61,14 @@ export const OrganizationDirectoryUserResponseShape = {
   twoFactorRequired: z.boolean(),
   updatedAt: z.string(),
   userId: z.string(),
+  /**
+   * The key epoch of the newest device state the server holds for the member.
+   * A hint to read and verify that member's device chain, never a key epoch to
+   * wrap to. Left out for a user with no chain, and a server may leave it out.
+   */
+  userKeyEpoch: boundedPositiveIntegerSchema(
+    Number.MAX_SAFE_INTEGER,
+  ).optional(),
 };
 
 export const OrganizationDirectoryUserResponseSchema = loosePlainObject(

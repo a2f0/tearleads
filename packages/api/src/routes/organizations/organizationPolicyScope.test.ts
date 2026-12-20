@@ -8,7 +8,6 @@ import {
   users,
 } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { isOrganizationReadModelResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
@@ -16,7 +15,10 @@ import {
   createGroupRequest,
   deleteGroupRequest,
 } from "../../../test/helpers/organizationGroup";
-import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
+import {
+  loadOrganizationReadModelDelta,
+  loadOrganizationReadModelSnapshot,
+} from "../../../test/helpers/organizationReadModel";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
@@ -41,14 +43,10 @@ async function expectNoChange(
   organizationId: string,
   cursor: string,
 ) {
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/read-model?${new URLSearchParams({ cursor })}`,
-    { headers: { Authorization: `Bearer ${actor.token}` } },
-  );
-  const body = await response.json();
-  invariant(
-    isOrganizationReadModelResponse(body) && body.mode === "delta",
-    "expected organization read-model delta",
+  const body = await loadOrganizationReadModelDelta(
+    actor,
+    organizationId,
+    cursor,
   );
   expect(body.lanes).toEqual({});
   expect(body.nextCursor).toBe(cursor);
