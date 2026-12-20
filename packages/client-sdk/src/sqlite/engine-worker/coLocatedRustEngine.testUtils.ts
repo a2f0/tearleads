@@ -4,9 +4,10 @@ import type {
 } from "./coLocatedRustEngineProtocol";
 import type { createCoLocatedRustEngineWorkerHost } from "./coLocatedRustEngineWorker";
 import { createCoLocatedRustWorkerCommandRunner } from "./coLocatedRustWorkerCommandRunner";
-import type {
-  CoLocatedRustWorkerRequest,
-  CoLocatedRustWorkerResponse,
+import {
+  type CoLocatedRustWorkerRequest,
+  type CoLocatedRustWorkerResponse,
+  isCoLocatedRustWorkerStarted,
 } from "./coLocatedRustWorkerProtocol";
 import type {
   CoLocatedDatabaseBackend,
@@ -370,6 +371,7 @@ export function createScopeBridge(host: WorkerHost) {
       });
     },
     postMessage(message, transfer) {
+      if (isCoLocatedRustWorkerStarted(message)) return;
       outboundPostMessages += 1;
       if ("event" in message) {
         return;
