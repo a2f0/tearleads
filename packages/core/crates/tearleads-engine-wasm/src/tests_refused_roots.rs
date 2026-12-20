@@ -173,7 +173,7 @@ fn a_hidden_folder_is_no_favorite_until_it_is_verified() {
     );
     assert_eq!(favorites(&mut page), [ABOVE]);
     refuse_a_root(&page.host, &mut page.state);
-    assert!(favorites(&mut page).is_empty());
+    assert_eq!(favorites(&mut page), Vec::<String>::new());
 
     let checkpoint = AccessManifestCheckpoint {
         object_kind: "container".to_owned(),

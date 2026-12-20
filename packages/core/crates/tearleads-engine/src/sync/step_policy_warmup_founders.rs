@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
 };
@@ -64,24 +64,26 @@ impl GroupPolicyWarmupStep {
         Ok(())
     }
 
-    /// Asks for the next organization's policy, unless a group needed it already.
+    /// Asks for the next organization's policy, unless a group needed it already. Once
+    /// every founder is noted, the policies are complete.
     pub(super) fn ask_next_founder<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
+    ) -> Result<SyncStepProgress<StagedGroupPolicyWarmup>, SyncError> {
         while let Some(organization_id) = self.founder_reads.current() {
             let directory = match self.authorities.get(&organization_id) {
                 Some(OrganizationAuthority::Named(directory)) => directory,
                 Some(OrganizationAuthority::Verified(admins)) => admins.directory(),
                 None => {
                     let kind = BundleTargetKind::Organization { organization_id };
-                    return self.fetch_authority(deps, kind).map(Some);
+                    let request = self.fetch_authority(deps, kind)?;
+                    return Ok(SyncStepProgress::NeedHttp(request));
                 }
             };
             let founder = Founder::Known(directory.founder().to_owned());
             self.note_founder(founder);
         }
-        Ok(None)
+        Ok(SyncStepProgress::Done(self.finalize_staged(deps)))
     }
 
     fn note_founder(&mut self, founder: Founder) {

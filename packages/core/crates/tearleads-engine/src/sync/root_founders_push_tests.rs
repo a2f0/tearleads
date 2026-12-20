@@ -7,19 +7,24 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::admin_group_commit_fixtures::SIGNED_AT;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::executor_doc_ops::SignedDocumentCreatePlan;
+use crate::sync::mutations::ContainerShareRecipient;
 use crate::sync::organization_admins_folder_fixtures::{LOCAL, accepted, served};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_machine_repair_tests::seed_queued_doc;
 use crate::sync::step_recipient_refresh_fixtures::CLOCK;
-use crate::sync_container_query_helpers::{encode_document_query_response, sign_second_link};
+use crate::sync_container_query_helpers::{
+    encode_document_query_response, share_container_to, sign_second_link,
+};
+use crate::sync_container_stale_projection_helpers::assert_refused;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan,
 };
@@ -29,7 +34,7 @@ use crate::test_support::TestRng;
 use super::{Device, ORG_ID, PLANS, Policies, Server, WORK, document_in};
 
 /// Alice's edited document in Carol's [`WORK`]. When Alice's device sends the edit,
-/// Carol has put the document into her [`PLANS`] as well, which Alice cannot open.
+/// Carol has put the document into [`PLANS`] as well, which Alice cannot open.
 struct Edited {
     document: SignedDocumentCreatePlan,
     before: Value,
@@ -48,11 +53,23 @@ fn state_hash(folder: &Value) -> &str {
 }
 
 impl Edited {
-    fn new(device: &mut Device) -> Self {
+    /// [`PLANS`] is a folder of Carol's, or a stranger's in which she may write.
+    fn new(device: &mut Device, by_a_stranger: bool) -> Self {
         let work = device.root_by(&device.carol, ORG_ID, WORK);
         know_from_before(device, &work);
-        let plans = make_root_plan(&mut TestRng(98), ORG_ID, PLANS, &device.carol);
-        let plans = plans.writer_projection;
+        let mut plans = make_root_plan(&mut TestRng(98), ORG_ID, PLANS, &device.carol);
+        if by_a_stranger {
+            plans = make_root_plan(&mut TestRng(98), ORG_ID, PLANS, &device.eve);
+        }
+        let mut plans = plans.writer_projection;
+        if by_a_stranger {
+            let carol = ContainerShareRecipient::User {
+                target: &device.carol.target,
+                access_level: "write",
+            };
+            let rng = &mut SplitMixRng(97);
+            plans = share_container_to(rng, &plans, &device.eve, &carol, SIGNED_AT).0;
+        }
         let document = document_in(device, &work);
         let update = "11111111-2222-4333-8444-5555555555e9";
         seed_queued_doc(&mut device.db, LOCAL, &document.document_id, update);
@@ -163,12 +180,13 @@ fn queued(device: &mut Device) -> usize {
 fn an_edit_is_sent_although_its_document_got_into_a_new_folder() {
     for fails_first in [false, true] {
         let mut device = Device::new("founder-push");
-        let mut edited = Edited::new(&mut device);
+        let mut edited = Edited::new(&mut device, false);
         if fails_first {
             let err = edited.sync(&mut device, Policies::Status(503));
             let err = err.unwrap_err();
             assert!(err.is_transient_failure(), "{err:?}");
             assert_eq!(queued(&mut device), 1);
+            assert_eq!(device.asked.len(), 1, "{:?}", device.asked);
             device.asked.clear();
         }
         edited.sync(&mut device, Policies::Served).unwrap();
@@ -179,4 +197,19 @@ fn an_edit_is_sent_although_its_document_got_into_a_new_folder() {
         let states = states.map(|it| text(&it["manifestHash"]));
         assert_eq!(edited.sent_for, states, "fails first: {fails_first}");
     }
+}
+
+/// Carol may write in the stranger's folder and signed the link, so only the question
+/// who made that folder stops the edit.
+#[test]
+fn an_edit_is_not_sent_for_a_new_folder_that_a_stranger_made() {
+    let mut device = Device::new("founder-push-stranger");
+    let mut edited = Edited::new(&mut device, true);
+    let sent = edited.sync(&mut device, Policies::Served);
+    assert_refused("stranger", sent, KeyingVerificationCode::SignerMismatch);
+    let before = text(&edited.before["documentManifest"]["manifestHash"]);
+    assert_eq!(edited.sent_for, [before]);
+    assert!(!device.knows(ORG_ID, PLANS));
+    assert_eq!(queued(&mut device), 1);
+    assert_eq!(device.incidents(), 1);
 }

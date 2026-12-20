@@ -22,6 +22,8 @@ use crate::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::tests_remote_mutations_fixtures::encode_projection_query_body;
 use crate::tests_remote_org_mutations::API;
 
+#[path = "tests_remote_org_founders.rs"]
+mod founders;
 #[path = "tests_remote_org_group_owners.rs"]
 mod owners;
 

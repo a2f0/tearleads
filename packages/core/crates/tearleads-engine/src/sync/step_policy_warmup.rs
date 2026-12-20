@@ -197,10 +197,7 @@ impl GroupPolicyWarmupStep {
             match std::mem::replace(&mut self.sub, PolicyWarmupSubPhase::NextTarget) {
                 PolicyWarmupSubPhase::NextTarget => {
                     let Some(target) = self.targets.pop_front() else {
-                        return Ok(match self.ask_next_founder(deps)? {
-                            Some(req) => SyncStepProgress::NeedHttp(req),
-                            None => SyncStepProgress::Done(self.finalize_staged(deps)),
-                        });
+                        return self.ask_next_founder(deps);
                     };
                     if let Some(req) = self.start_next_target(deps, &author_uid, target)? {
                         return Ok(SyncStepProgress::NeedHttp(req));
@@ -348,7 +345,7 @@ impl GroupPolicyWarmupStep {
         }
     }
 
-    fn finalize_staged<P: StepPorts>(
+    pub(super) fn finalize_staged<P: StepPorts>(
         &mut self,
         deps: &StepRuntimeDeps<'_, P>,
     ) -> StagedGroupPolicyWarmup {
