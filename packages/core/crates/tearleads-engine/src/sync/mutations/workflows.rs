@@ -110,7 +110,7 @@ impl ContainerMutationContext<'_> {
             self.signer_public_keys,
             self.group_policies,
         )?;
-        check_stored_group_owners(storage, projection)?;
+        check_stored_group_owners(storage, projection, self.group_policies)?;
         advance_document_manifest_checkpoint(storage, projection, self.now_iso)
     }
 

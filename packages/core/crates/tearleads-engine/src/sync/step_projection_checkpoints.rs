@@ -275,7 +275,7 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), SyncError> {
     verify_container_writer_projection(projection, &[], signer_public_keys, group_policies)?;
-    check_stored_group_owners(storage, projection)?;
+    check_stored_group_owners(storage, projection, group_policies)?;
     enforce_container_projection_checkpoint(storage, projection, now_iso)
 }
 

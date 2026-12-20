@@ -103,7 +103,7 @@ fn states_of_members(real: &SignedPrincipalPolicyOutput) -> GroupPrincipalPolicy
 
 /// The lane reads `folders` in one request. The server has the real state of
 /// Members for the first `honest` requests for it, and Eve's after that.
-fn read_together(
+pub(super) fn read_together(
     install: &mut Install,
     folders: &[&Value],
     honest: usize,
@@ -250,6 +250,7 @@ fn a_refused_claim_does_not_hide_the_real_one() {
     let folders = [&parent_of(&folder), &eves, &folder];
     read_together(&mut install, &folders, usize::MAX).unwrap();
     assert!(taken(&mut install, FOLDER) && !taken(&mut install, EVES));
+    assert!(install.lane.group_policies().contains_key(MEMBER_GRP));
 }
 
 /// The app holds the folder as it was before its parent got a new key, so the

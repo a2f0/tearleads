@@ -9,10 +9,12 @@ use serde_json::json;
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::admin::policy_mutations::{
-    OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
+    OrgDirectorySuccessorInput, SignPrincipalPolicyInput,
+    build_organization_directory_successor_policy, sign_principal_policy_request,
 };
 use crate::admin::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, SignedPrincipalPolicyOutput,
+    encode_organization_authority_descriptor,
 };
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
@@ -244,6 +246,45 @@ fn a_new_device_takes_a_state_that_an_admin_of_the_organization_signed() {
     assert_eq!(world.install.checkpoint(MEMBER_GRP), Some(2));
     assert_eq!(world.install.checkpoint(ADMIN_GRP), Some(2));
     assert_eq!(world.asked_for("/principals/organization/"), 1);
+}
+
+/// Alice signed the policy for her organization, but it says that it is another's.
+#[test]
+fn a_new_device_refuses_a_directory_that_names_another_organization() {
+    let mut world = SignedByAnAdmin::new("group-authority-misnamed");
+    let install = &mut world.install;
+    let projection = [install.founder.projection("admin")];
+    let first = snapshot_from_output(&install.directory, projection.to_vec(), Vec::new());
+    let [misnamed, named] = [OTHER_ORG, ORG_ID].map(|organization_id| {
+        let descriptor = OrganizationAuthorityDescriptor {
+            organization_id: organization_id.to_owned(),
+            admin_group_id: ADMIN_GRP.to_owned(),
+            member_group_id: MEMBER_GRP.to_owned(),
+            group_heads: vec![world.admins.head.clone(), install.held.head.clone()],
+        };
+        let input = SignPrincipalPolicyInput {
+            principal_type: "organization",
+            principal_id: ORG_ID,
+            version: 1,
+            prev_state_hash: None,
+            key_epoch: 1,
+            encapsulation_public_key: &first.encapsulation_public_key,
+            key_fingerprint: &first.head.key_fingerprint,
+            payload_ciphertext: &encode_organization_authority_descriptor(&descriptor).unwrap(),
+            external_authority: None,
+            signed_at: NOW_ISO,
+            projection: &projection,
+            grants: &[],
+            member_envelopes: &first.member_envelopes,
+            container_mutations: None,
+        };
+        let signer = install.founder.root_signer();
+        sign_principal_policy_request(&mut TestRng(76), &signer, &input, None).unwrap()
+    });
+    install.serve_directory(&[&misnamed]);
+    install.assert_refused(ORG_ID, "is of another principal");
+    install.serve_directory(&[&named]);
+    install.read_folder();
 }
 
 /// Someone who is in no group of the organization, as after a folder was shared

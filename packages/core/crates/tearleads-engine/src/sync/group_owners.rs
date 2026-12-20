@@ -9,10 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
+use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
 use super::executor_principal_signers::{ReferencedGroupTarget, collect_projection_group_refs};
 use super::executor_principals::StagedGroupPolicyWarmup;
+use super::mutations::GroupPrincipalPolicyRef;
 use super::organization_admins::unauthorized;
 
 /// The organizations that the folders of one pass name for each group.
@@ -68,11 +70,38 @@ pub(super) fn owner_of<S: StoragePort + ?Sized>(
     })
 }
 
-/// Refuses a folder or document that names a group of another organization.
+/// Refuses a folder or document that names a group which this sync pass did not
+/// verify as one of its organization. The pass reads every group of it before.
 pub(super) fn check_group_owners<S: StoragePort + ?Sized>(
     storage: &mut S,
     staged: &StagedGroupPolicyWarmup,
     projection: &Value,
+) -> Result<(), SyncError> {
+    check_owners(storage, staged, projection, |_| false)
+}
+
+/// The same outside a sync pass, where only the database says whose a group is.
+///
+/// `policies` are all that the operation uses. The server sends a folder without
+/// the policies of its groups, so a new device may know no owner of one. That is
+/// refused only if `policies` has the group: without its policy the operation
+/// wraps no key for it, and takes nothing from a signer who has access through it.
+pub(super) fn check_stored_group_owners<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+    policies: &StringMap<GroupPrincipalPolicyRef>,
+) -> Result<(), SyncError> {
+    let nothing = StagedGroupPolicyWarmup::default();
+    check_owners(storage, &nothing, projection, |group_id| {
+        !policies.contains_key(group_id)
+    })
+}
+
+fn check_owners<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    staged: &StagedGroupPolicyWarmup,
+    projection: &Value,
+    may_be_unknown: impl Fn(&str) -> bool,
 ) -> Result<(), SyncError> {
     let mut targets = Vec::new();
     collect_projection_group_refs(projection, &mut targets);
@@ -80,23 +109,19 @@ pub(super) fn check_group_owners<S: StoragePort + ?Sized>(
     let mut checked = BTreeSet::new();
     for target in &targets {
         let group_id = &target.head.principal_id;
-        if checked.insert((&target.organization_id, group_id))
-            && owner_of(storage, staged, &nobody, target)? != GroupOwner::Same
-        {
-            return Err(unauthorized(format!(
-                "group {group_id} was not verified as one of organization {}",
-                target.organization_id
-            )));
+        if !checked.insert((&target.organization_id, group_id)) {
+            continue;
+        }
+        match owner_of(storage, staged, &nobody, target)? {
+            GroupOwner::Same => {}
+            GroupOwner::Unknown if may_be_unknown(group_id) => {}
+            GroupOwner::Unknown | GroupOwner::Other => {
+                return Err(unauthorized(format!(
+                    "group {group_id} was not verified as one of organization {}",
+                    target.organization_id
+                )));
+            }
         }
     }
     Ok(())
-}
-
-/// [`check_group_owners`] outside a sync pass, where only the database says whose
-/// a group is. The policies that the caller holds do not.
-pub(super) fn check_stored_group_owners<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    projection: &Value,
-) -> Result<(), SyncError> {
-    check_group_owners(storage, &StagedGroupPolicyWarmup::default(), projection)
 }
