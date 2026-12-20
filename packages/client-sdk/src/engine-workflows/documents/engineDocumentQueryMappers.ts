@@ -136,22 +136,17 @@ export function mapEnginePendingDownload(
 function intentOperationKind(
   intent: EngineLocalIntentSummary,
 ): PendingWriteQueueOperation["kind"] {
-  if (intent.intentType.includes("move") || intent.lane === "container-move") {
-    return "move";
-  }
+  if (intent.intentType.includes("move")) return "move";
   if (intent.intentType.includes("create")) return "create";
   if (intent.intentType.includes("revalidat")) return "revalidation";
   return "update";
 }
 
+/** A folder move that still waits or was refused, for whatever reason. */
 export function isEngineFolderMoveIntent(
   intent: EngineLocalIntentSummary,
 ): boolean {
-  return (
-    (intent.lane === "container-move" ||
-      intent.intentType === "container.move") &&
-    (intent.syncStatus === "pending" || intent.syncStatus === "blocked")
-  );
+  return intent.lane === "container.move" && intent.syncStatus !== "synced";
 }
 
 interface MutablePendingWriteEntry {
@@ -307,7 +302,6 @@ function addLocalIntentToPendingWrites(
     return;
   }
   const objectKind: PendingWriteQueueItem["objectKind"] =
-    intent.lane === "container-move" ||
     intent.lane === "container.move" ||
     intent.lane === "container.create" ||
     intent.intentType.startsWith("container")

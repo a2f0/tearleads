@@ -18,7 +18,6 @@ use tearleads_engine::sync::mutations::{
     persist_acknowledged_container_mutations_atomically, projection_with_current_ancestors,
     recite_held_pinned_descendants,
 };
-use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
 use crate::commands_remote_containers::path_container_ids;
@@ -120,6 +119,7 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
             &containers.may_be_deleted,
             ports.signers,
             ports.warmed_chains,
+            inputs.author,
             inputs.group_policies,
             inputs.now_iso,
         )
@@ -135,9 +135,23 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
             continue;
         };
         // The commit gives some folders at the end of the path their new key itself, which
-        // is wrapped for the folder above them.
+        // is wrapped for the folder above them. A revocation keeps the heads of any other
+        // groups on the folder, so if one of those is newer the folder itself has to be
+        // renewed first.
         let path = path_container_ids(folder);
-        let Some(index) = path.iter().rposition(|id| !containers.rotates(id)) else {
+        let keep_leaf = containers.revoked_container_id.as_deref() == Some(id.as_str())
+            && StaleLevels::leaf_has_newer_group_key(
+                ports.storage,
+                folder,
+                &before,
+                Some(containers.group_before_commit.principal_id.as_str()),
+            )?;
+        let index = if keep_leaf {
+            path.len().checked_sub(1)
+        } else {
+            path.iter().rposition(|id| !containers.rotates(id))
+        };
+        let Some(index) = index else {
             continue;
         };
         let (Some(id), Some(folder)) = (path.get(index), ancestor_projection(folder, index)) else {
@@ -219,8 +233,8 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
     };
     let group_grants = still_there(&containers.grants);
     let member_grants = containers.member.as_ref().map(|m| still_there(&m.grants));
-    let checkpoints = RecipientCheckpoints::load(ports.storage)?;
     let ctx = inputs.as_ctx(ports.signers);
+    let checkpoints = ctx.load_checkpoints(ports.storage)?;
     let mut state = RematBatchState {
         projections_by_id,
         authored_paths: Vec::new(),

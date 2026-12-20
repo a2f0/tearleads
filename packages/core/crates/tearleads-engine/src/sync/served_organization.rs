@@ -21,12 +21,13 @@ use tearleads_client::repos::container_organization::{
 };
 use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
-use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
 use super::containers_types::iso_timestamp_is_strictly_newer;
 use super::document_stale_heal_support::req_field;
+use super::step_projection_checkpoints::linked_folder_paths;
 
 /// The operation of an incident about a false organization that this device once
 /// accepted. Edits may have gone there.
@@ -35,6 +36,10 @@ pub(super) const FALSE_ORGANIZATION_ACCEPTED: &str = "organization.accepted";
 /// The operation of an incident about a folder that this device has in two
 /// organizations. Only clearing the local data makes the folder usable again.
 pub(super) const ORGANIZATION_UNDECIDED: &str = "organization.undecided";
+
+/// The operation of an incident about a group whose stored policy is false. The app
+/// tells the user that this device had accepted it.
+const FALSE_GROUP_ACCEPTED: &str = "group.accepted";
 
 const UNDECIDED: &str =
     "this device has this folder in two organizations and cannot tell which is true";
@@ -57,6 +62,19 @@ pub(super) enum FalseRecord {
     },
 }
 
+/// Refuses a projection whose document or path container is already known in another
+/// organization, without mutating storage.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] (`ObjectMismatch`) for another organization, or
+/// [`SyncError`] if the projection has no identity or storage fails.
+pub fn check_known_organization<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+) -> Result<(), SyncError> {
+    hold_to_known_organization(storage, projection).map(drop)
+}
+
 /// Refuses a verified projection whose document, or a folder on one of its paths,
 /// this device knows in another organization. Nothing known is a first sight and
 /// passes.
@@ -66,7 +84,7 @@ pub(super) enum FalseRecord {
 /// # Errors
 /// Returns [`SyncError::Keying`] (`ObjectMismatch`) for another organization, or
 /// [`SyncError`] if the projection has no identity or storage fails.
-pub(super) fn hold_to_known_organization<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn hold_to_known_organization<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
 ) -> Result<BTreeSet<FalseRecord>, SyncError> {
@@ -75,15 +93,8 @@ pub(super) fn hold_to_known_organization<S: StoragePort + ?Sized>(
     if let Some(manifest) = projection.get("documentManifest") {
         let (_, id, organization_id) = served_identity(manifest, "documentId")?;
         false_records.extend(hold_document(storage, id, organization_id)?);
-        let folders = |paths| projection.get(paths).and_then(Value::as_array);
-        for container in folders("authorizingContainerPaths").into_iter().flatten() {
-            hold_path(storage, container, &mut held, &mut false_records)?;
-        }
-        // No checkpoint is compared with these, so they may be outdated and must set
-        // nothing right.
-        let mut outdated = BTreeSet::new();
-        for container in folders("linkedContainerPublicPaths").into_iter().flatten() {
-            hold_path(storage, container, &mut held, &mut outdated)?;
+        for folder in linked_folder_paths(projection) {
+            hold_path(storage, folder, &mut held, &mut false_records)?;
         }
     } else {
         hold_path(storage, projection, &mut held, &mut false_records)?;
@@ -152,12 +163,31 @@ pub(super) fn settle_false_records<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// The operation to record the refusal `err` of `operation` under. The user has to
-/// do something else about [`ORGANIZATION_UNDECIDED`] than about other refusals.
-pub(super) fn incident_operation<'o>(err: &SyncError, operation: &'o str) -> &'o str {
+/// The operation, the kind and ID of the object, and the organization of an incident.
+type IncidentSubject<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>);
+
+/// What to record the refusal `err` under, if it happened to `subject`. The user has
+/// to do something else about [`ORGANIZATION_UNDECIDED`] than about other refusals.
+/// A false group has one incident, whatever was being done with it.
+pub(super) fn incident_subject<'a>(
+    err: &'a SyncError,
+    subject: IncidentSubject<'a>,
+) -> IncidentSubject<'a> {
+    let (_, kind, id, organization) = subject;
     match err {
-        SyncError::Keying(refusal) if refusal.message == UNDECIDED => ORGANIZATION_UNDECIDED,
-        _ => operation,
+        SyncError::Keying(refusal) if refusal.message == UNDECIDED => {
+            (ORGANIZATION_UNDECIDED, kind, id, organization)
+        }
+        SyncError::Repo(RepoError::FalseGroupPolicy {
+            organization_id,
+            group_id,
+        }) => (
+            FALSE_GROUP_ACCEPTED,
+            "principal",
+            Some(group_id),
+            Some(organization_id),
+        ),
+        _ => subject,
     }
 }
 

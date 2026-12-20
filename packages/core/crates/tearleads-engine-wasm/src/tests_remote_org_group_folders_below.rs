@@ -55,6 +55,7 @@ impl SharedFolder {
             key_pk_b64: text(&bundle["state"]["containerKeyPublicKey"]),
             bundle: bundle.clone(),
             proj_wire: json!({ "path": [bundle["manifestHash"]], "containerKeks": [kek] }),
+            signers: self.groups.container.signers.clone(),
         };
         let above = (CONTAINER_ID, &above);
         folder_in(&self.groups.host, above, BELOW_ID, alice)

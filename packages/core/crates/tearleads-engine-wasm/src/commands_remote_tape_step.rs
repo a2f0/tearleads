@@ -189,13 +189,14 @@ impl WasmSyncRuntime {
                     },
                     Err(err) => {
                         let payload = encode_sync_error_payload(&err, may_have_committed);
+                        let invalidate_slices = refused_folder_slices(input.spec, &err);
                         if matches!(err, SyncError::Keying(_)) {
                             captured_keying_err = Some(err);
                         }
                         RemoteStepOutcome::Finished {
                             ok: false,
                             payload,
-                            invalidate_slices: Vec::new(),
+                            invalidate_slices,
                         }
                     }
                 },
@@ -304,6 +305,9 @@ impl WasmSyncRuntime {
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::ApproveDevicePairing { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::FinishDevicePairing { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice { .. }
+                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::Login {
+                                    use_enrolled_device_key: true, ..
+                                }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
                         )
                 ) || matches!(
@@ -330,6 +334,17 @@ impl WasmSyncRuntime {
             }
             _ => {}
         }
+    }
+}
+
+/// The slices that showed a folder until a change of it found that it is refused.
+fn refused_folder_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
+    match (spec, err) {
+        (
+            RemoteTapeSpec::ContainerMutation(_) | RemoteTapeSpec::ContainerDeletePurge(_),
+            SyncError::Keying(_),
+        ) => vec!["containers"],
+        _ => Vec::new(),
     }
 }
 

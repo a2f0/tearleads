@@ -25,6 +25,10 @@ pub mod container_hierarchy;
 pub mod container_organization;
 /// Container tombstone holds, metadata revalidations, and dormant metadata sweeps.
 pub mod container_reconcile;
+/// Removed folders that a listing has named again.
+pub mod container_restorations;
+/// Roles that listings claim for folders, and their proof by signed heads.
+pub mod container_roles;
 /// Containers, hydration tombstones, verified session roots, superseded
 /// bindings, and container delete/quarantine cascades.
 pub mod containers;
@@ -80,6 +84,8 @@ mod principal_key_archive;
 pub mod principal_policy;
 mod principal_policy_checkpoints;
 mod principal_policy_journal;
+/// Root folders that this device refused, and the folder lists without them.
+pub mod refused_roots;
 /// External-content FTS5 hybrid search repositories (documents & containers).
 pub mod search;
 /// Document sync void verdicts, peer preemptions, and processed-cursor progress.
@@ -143,6 +149,14 @@ pub enum RepoError {
         expected_org: String,
         /// Conflicting caller organization id.
         actual_org: String,
+    },
+    /// A stored group policy that is not the one of the group's organization.
+    #[error("the stored policy of group {group_id} is not the one of its organization")]
+    FalseGroupPolicy {
+        /// Organization that owns the group.
+        organization_id: String,
+        /// Group whose stored policy is false.
+        group_id: String,
     },
     /// Stored SQLite row had an unexpected column type or missing column.
     #[error("corrupt row in {table}.{column}: {detail}")]

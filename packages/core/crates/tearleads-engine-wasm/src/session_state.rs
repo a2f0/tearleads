@@ -71,7 +71,7 @@ const MAX_CACHED_BADGE_ORGS: usize = 16;
 const MAX_CACHED_PRIMARY_DOCS: usize = 512;
 
 /// Bounded per-container cache of `(metadata_fingerprint, primaryDocumentId)`
-/// so repeated `listContainers` / `listChildContainers` / `getContainer` /
+/// so repeated `listContainers` / `getContainer` /
 /// `favorites` calls skip Loro reconstruction whenever a container's metadata
 /// document state (`snapshot_end_version`, checkpoint revision, tail count,
 /// latest tail id) has not changed.

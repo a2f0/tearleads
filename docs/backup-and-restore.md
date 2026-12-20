@@ -145,7 +145,10 @@ restore, the SDK reconciles restored remote-backed documents against retained
 Recovery as `remotely_purged`) and marks remaining remote-backed documents with
 `restored_from_backup = 1` so a first online sync preserves copies of documents
 purged since the backup was taken instead of silently wiping them, clearing the
-flag as soon as a living document syncs cleanly. If that transaction fails,
+flag as soon as a living document syncs cleanly. The same transaction gives every
+restored record a new [peer id salt](sync/peer-ownership.md), because the device
+may have sent edits since the backup that the restored history does not know. If
+that transaction fails,
 SQLite rolls it back and the SDK attempts to undo each attachment write. Only
 the bytes included in the file can be recovered from it.
 [Database restore](../packages/core/crates/tearleads-engine/src/backup/database.rs),

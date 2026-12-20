@@ -156,6 +156,7 @@ class CoLocatedRustEngineWorkerHostImpl
         });
     };
     scope.addEventListener("message", listener);
+    post({ event: "workerStarted" });
     return () => scope.removeEventListener?.("message", listener);
   }
 
@@ -484,7 +485,7 @@ class CoLocatedRustEngineWorkerHostImpl
 
 /**
  * Creates the browser Dedicated Worker host that co-locates the compiled Rust
- * `tearleads-engine-wasm` module (`loro` + 78-table schema + 26 projectors +
+ * `tearleads-engine-wasm` module (`loro` + 80-table schema + 26 projectors +
  * FTS5 + `.tbu` v19 backup/restore) alongside `sqlite3.wasm` (`opfs-sahpool`
  * + ChaCha20) and synchronous blob storage in a single worker thread.
  */

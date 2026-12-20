@@ -3,6 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::Value;
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
 use tearleads_core::canonical::StringMap;
 
 use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
@@ -213,6 +216,19 @@ fn a_link_that_is_refused_renews_no_folder_for_its_group() {
         SIGNED_AT,
     );
     let (id, document) = document_in(&carol, &home, &shared);
+    // Only Alice can make a root here, but this is not about who made it.
+    let known = AccessManifestCheckpoint {
+        object_kind: "container".to_owned(),
+        organization_id: ORG.to_owned(),
+        object_id: "ctr-carols".to_owned(),
+        epoch: shared["path"][0]["state"]["epoch"].as_i64().unwrap(),
+        manifest_hash: shared["path"][0]["manifestHash"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        updated_at: SIGNED_AT.to_owned(),
+    };
+    let _ = advance_access_manifest_checkpoint(&mut left_out.team.here.storage, &known).unwrap();
     left_out.document = Some(document);
     left_out.folders.borrow_mut().push(shared);
     for (identity, key) in signer_keys_for(&[&carol]) {

@@ -45,6 +45,7 @@ use crate::crdt::{
 use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
 use crate::test_support::{FixedClock, TestRng, seed_document_stub};
 
+use super::container_restorations::containers_batch_entry::LatePages;
 use super::containers::{
     DocumentLaneBatchEntry, DocumentLaneCrawlOutcome, ParentLaneBatchEntry, ParentLaneCrawlOutcome,
     step_container_document_lanes_batch, step_container_parent_lanes_batch,
@@ -249,6 +250,7 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
         .collect();
     let _ = step_container_document_lanes_batch(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "documents",
         SEC_ENV.now_iso,
@@ -316,7 +318,6 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
         effective_access_level: "admin".to_owned(),
         created_at: SEC_ENV.now_iso.to_owned(),
         updated_at: SEC_ENV.now_iso.to_owned(),
-        restoration_id: None,
     };
     let empty_paused = BTreeSet::new();
     let root_lane = ContainerSyncLane::Parent(None);
@@ -332,6 +333,8 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
             skip_watermark_write: false,
             paused_org_ids: &empty_paused,
             extra_preserved_root_ids: &empty_paused,
+            removals_at_request: None,
+            late_pages: LatePages::AskAgain(0),
         },
         &[make_item(2)],
         &[],
@@ -356,6 +359,8 @@ fn container_batch_caps_per_lane_limit_and_parent_lane_tracks_metadata_update_co
             skip_watermark_write: false,
             paused_org_ids: &empty_paused,
             extra_preserved_root_ids: &empty_paused,
+            removals_at_request: None,
+            late_pages: LatePages::AskAgain(0),
         },
         &[make_item(3)],
         &[],

@@ -26,6 +26,7 @@ use super::step_policy_warmup::{
 use super::step_policy_warmup_authority::OrganizationAuthority;
 use super::step_policy_warmup_pages::{PolicyPage, PolicyRead};
 use super::step_self_keys::SelfKeyEpochRefreshStep;
+use super::vouched_users::VouchedUsers;
 use super::{SyncError, is_sha256_hex};
 
 impl GroupPolicyWarmupStep {
@@ -35,6 +36,7 @@ impl GroupPolicyWarmupStep {
         held: Vec<ReferencedGroupTarget>,
     ) -> Self {
         let mut step = Self::for_targets(deps, held);
+        step.skips_stored = true;
         for target in &step.targets {
             let _ = step.working_policies.remove(&target.head.principal_id);
         }
@@ -73,6 +75,8 @@ impl GroupPolicyWarmupStep {
             deps.exec.trusted_chain_histories(),
         );
         if !missing.is_empty() {
+            let signers = VouchedUsers::signers_of_unverified_policy(&missing);
+            self.held.store_vouched(deps, &signers)?;
             warm_pinned_root_signers_from_storage(deps, &missing)?;
             missing = collect_missing_policy_bundle_signer_users(
                 &bundle,
@@ -175,7 +179,7 @@ impl GroupPolicyWarmupStep {
             &mut self.working_caller,
         )?;
         let admins = admins.map(|it| it.directory().admins_head().principal_id.clone());
-        self.keep_if_long(&bundle, deps.env.now_iso);
+        self.keep_if_needed_again(&bundle, deps.env.now_iso);
         if let Some(admins) = admins {
             let _ = self
                 .staged

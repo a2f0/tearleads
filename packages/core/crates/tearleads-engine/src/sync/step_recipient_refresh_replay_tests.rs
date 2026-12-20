@@ -113,7 +113,8 @@ fn create(
         container_id: Some("ctr-new"),
         defer_remote_sync: false,
         await_parent_listing: false,
-        peer_id: 7,
+        runtime_seed: "seed",
+        user_id: None,
         now_iso: SIGNED_AT,
     };
     let _ = create_child_container(storage, rng, &input).unwrap();

@@ -2,6 +2,7 @@
 //! for step-driven remote workflows.
 
 use serde_json::{Value, json};
+use tearleads_client::repos::RepoError;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::sync::SyncError;
 use zeroize::Zeroizing;
@@ -41,6 +42,11 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             "error": message,
             "status": 403,
             "errorCode": "account_suspended",
+        }),
+        // The policy that this device holds is at fault, so asking again does not help.
+        SyncError::Repo(RepoError::FalseGroupPolicy { .. }) => json!({
+            "error": err.to_string(),
+            "errorCode": "false_group_policy",
         }),
         other => json!({ "error": other.to_string() }),
     };

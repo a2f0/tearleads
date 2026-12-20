@@ -12,6 +12,7 @@ use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 
 use super::SyncError;
+use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use super::executor_keys::build_attachment_access_material;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
@@ -23,6 +24,7 @@ use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_targets::needs_repair;
+use crate::editing::DOCUMENTS_APP_KIND;
 
 enum AttachPhase {
     Init,
@@ -164,18 +166,32 @@ impl AttachmentSyncStepMachine {
             .exec
             .cached_document_projection(deps.storage, &self.document_id)?
         {
-            let sub = Box::new(HydrateContainerKeksStep::new(proj.clone(), false, false));
-            self.phase = AttachPhase::HydrateInitialKeks {
-                doc_projection: proj,
-                sub,
-                folders: FolderKeys::AsServed,
-            };
+            self.enter_with_projection(deps, proj)?;
             return Ok(None);
         }
         self.phase = AttachPhase::FetchInitialProjection(Box::new(
             FetchVerifiedProjectionStep::document(self.document_id.clone()),
         ));
         Ok(None)
+    }
+
+    /// Goes on with the keys of the document's folders. A note held for somebody
+    /// else's document is freed first: those folders may not open for this user.
+    fn enter_with_projection<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        doc_projection: Value,
+    ) -> Result<(), SyncError> {
+        let held = HeldNote {
+            app_kind: DOCUMENTS_APP_KIND,
+            local_id: &self.local_id,
+            document_id: &self.document_id,
+        };
+        if leave_foreign_document_in_pass(deps, held, &doc_projection)? {
+            return Ok(());
+        }
+        self.phase = AttachPhase::hydrate_keks(doc_projection, FolderKeys::AsServed);
+        Ok(())
     }
 
     fn advance_after_kek_hydration<P: StepPorts>(
@@ -226,7 +242,7 @@ impl AttachmentSyncStepMachine {
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
                     SyncStepProgress::Done(proj) => {
-                        self.phase = AttachPhase::hydrate_keks(proj, FolderKeys::AsServed);
+                        self.enter_with_projection(deps, proj)?;
                         Ok(None)
                     }
                 }

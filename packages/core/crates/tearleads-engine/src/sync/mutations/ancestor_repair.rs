@@ -15,7 +15,7 @@ use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProject
 use super::plan_helpers::read_projection_leaf;
 use super::stale_document_folders::StaleDocumentFolders;
 use super::stale_levels::{StaleLevels, report_older_group_keys};
-use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
+use super::wire_types::{MAX_CONTAINER_PATH_LENGTH, is_forbidden_error};
 use super::workflows::{ContainerMutationContext, rekey_container};
 
 /// Returns `true` when the leaf container in `projection` carries at least one
@@ -141,16 +141,18 @@ enum RepairPurpose {
     Rekey,
 }
 
-/// `projection` with the keys of all folders above its own current, so that its
-/// own folder can get a new key.
+/// `projection` with keys on its path current before a rotation. When
+/// `include_leaf` is false, only folders above it are renewed; when true, the
+/// folder itself is renewed as well.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn projection_for_rekey<'p, S, H, K, C, R>(
+pub(super) fn projection_for_rotation<'p, S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
     projection: Cow<'p, Value>,
+    include_leaf: bool,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Cow<'p, Value>, SyncError>
@@ -161,6 +163,19 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    if include_leaf {
+        return Ok(projection_for_wrapping(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            &projection,
+            ctx,
+            known_keks,
+        )?
+        .map_or(projection, Cow::Owned));
+    }
     let container_id = read_projection_leaf(&projection)?.container_id.to_owned();
     let stale = StaleLevels::of(storage, &projection, ctx.group_policies)?;
     if stale
@@ -455,24 +470,16 @@ where
 }
 
 pub(crate) fn is_fetch_inaccessible_error(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::ContainerAuthorAccess(_)
-            | SyncError::ContainerKekTargetUnreachable { .. }
-            | SyncError::HttpStatus {
-                status: 403 | 404,
-                ..
-            }
-    )
+    is_rekey_inaccessible_error(err) || matches!(err, SyncError::HttpStatus { status: 404, .. })
 }
 
 /// Only access/key-reachability or HTTP 403 refusals on `POST /containers/{id}/rekey`
 /// classify as inaccessible; HTTP 404 on the rekey POST propagates as a routing/state error.
+/// A missing second factor is no such refusal: the user can do something about it.
 pub(crate) fn is_rekey_inaccessible_error(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::ContainerAuthorAccess(_)
-            | SyncError::ContainerKekTargetUnreachable { .. }
-            | SyncError::HttpStatus { status: 403, .. }
-    )
+    is_forbidden_error(err)
+        || matches!(
+            err,
+            SyncError::ContainerAuthorAccess(_) | SyncError::ContainerKekTargetUnreachable { .. }
+        )
 }

@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::container_restorations::list_owed_container_restorations;
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, get_container_tombstone,
     record_container_tombstone, upsert_container,
@@ -17,7 +18,7 @@ use crate::sync::containers::{
     crawl_container_parent_lane, query_container_parent_lanes,
 };
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 fn make_container_summary(
     id: &str,
@@ -60,8 +61,9 @@ fn parent_and_document_lanes_enforce_resumption_and_tombstone_fences() {
     let mut db = open_chacha_db(&dir, "containers.db", 0x31);
     let clock = FixedClock(1_765_000_000_000);
 
-    // 1. ctr-deleted (Deleted) -> must NEVER resurrect even with a valid hex restorationId.
-    // 2. ctr-revoked (AccessRevoked) -> blocks without restorationId, clears WITH restorationId.
+    // 1. ctr-deleted (Deleted) -> must NEVER resurrect, and no listing asks for it.
+    // 2. ctr-revoked (AccessRevoked) -> a listing only asks for its signed state,
+    //    with the server's restorationId as without it.
     let _ = record_container_tombstone(
         &mut db,
         "ctr-deleted",
@@ -125,18 +127,16 @@ fn parent_and_document_lanes_enforce_resumption_and_tombstone_fences() {
         out1.fenced_container_ids,
         vec!["ctr-deleted", "ctr-revoked"]
     );
+    assert!(out1.owes_restoration);
+    let asked = list_owed_container_restorations(&mut db).unwrap();
+    assert_eq!((asked.len(), &*asked[0].container_id), (1, "ctr-revoked"));
     assert_eq!(out1.tombstoned_container_ids, vec!["ctr-gone"]);
     assert!(get_container(&mut db, "ctr-live").unwrap().is_some());
     assert!(get_container(&mut db, "ctr-deleted").unwrap().is_none());
     assert!(get_container(&mut db, "ctr-revoked").unwrap().is_none());
     // Unsigned listing tombstones quarantine as AccessRevoked (never permanent Deleted!).
-    assert_eq!(
-        get_container_tombstone(&mut db, "ctr-gone")
-            .unwrap()
-            .unwrap()
-            .reason,
-        TombstoneReason::AccessRevoked
-    );
+    let gone = get_container_tombstone(&mut db, "ctr-gone").unwrap();
+    assert_eq!(gone.unwrap().reason, TombstoneReason::AccessRevoked);
 
     // DiscoveryLaneResumption.tla: owed document-lane revalidation recorded atomically
     // with parent watermark advance!
@@ -149,18 +149,16 @@ fn parent_and_document_lanes_enforce_resumption_and_tombstone_fences() {
         .unwrap();
     assert_eq!(wm.watermark_id, "ctr-live");
 
-    // Pass 2 restores ctr-revoked via restorationId and clears its AccessRevoked tombstone.
+    // Pass 2 lists ctr-revoked with a fresh restorationId, which lifts no fence.
     let out2 =
         crawl_container_parent_lane(&mut db, &mut client, None, "rev-2", "2026-04-01T00:00:06Z")
             .unwrap();
-    assert_eq!(out2.hydrated_container_ids, vec!["ctr-revoked"]);
-    assert!(get_container(&mut db, "ctr-revoked").unwrap().is_some());
-    assert!(
-        get_container_tombstone(&mut db, "ctr-revoked")
-            .unwrap()
-            .unwrap()
-            .cleared
-    );
+    assert_eq!(out2.hydrated_container_ids, Vec::<String>::new());
+    assert_eq!(out2.fenced_container_ids, vec!["ctr-revoked"]);
+    assert!(out2.owes_restoration);
+    assert!(get_container(&mut db, "ctr-revoked").unwrap().is_none());
+    let fence = get_container_tombstone(&mut db, "ctr-revoked").unwrap();
+    assert!(!fence.unwrap().cleared);
 }
 
 #[test]
@@ -240,6 +238,7 @@ fn document_lane_discovers_unlinks_and_settles_owed_revalidation() {
             .unwrap();
     let doc_out = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-live",
         "notes",
@@ -316,6 +315,7 @@ fn standalone_404_never_tears_down_container_without_parent_tombstone() {
 
     let out_bare = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-target",
         "notes",
@@ -343,6 +343,7 @@ fn standalone_404_never_tears_down_container_without_parent_tombstone() {
 
     let out_auth = crawl_container_document_lane(
         &mut db,
+        &mut TestRng(7),
         &mut client,
         "ctr-target",
         "notes",
@@ -473,8 +474,16 @@ fn lane_queries_refuse_unexpected_or_missing_lanes_mismatched_parent_and_stale_d
     ));
 
     for ts in ["2026-04-01T00:00:03Z", "2026-04-01T00:00:04Z"] {
-        let _ = crawl_container_document_lane(&mut db, &mut client, "ctr-1", "notes", None, ts)
-            .unwrap();
+        let _ = crawl_container_document_lane(
+            &mut db,
+            &mut TestRng(7),
+            &mut client,
+            "ctr-1",
+            "notes",
+            None,
+            ts,
+        )
+        .unwrap();
     }
     let doc = find_document_by_server_id(&mut db, "notes", "doc-ep")
         .unwrap()

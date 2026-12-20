@@ -193,3 +193,27 @@ fn a_folder_that_this_device_lists_in_a_deleted_one_is_asked_for() {
         );
     }
 }
+
+/// Leaving a folder out of the response altogether is not the same as reporting it deleted.
+#[test]
+fn an_omitted_folder_stops_the_change() {
+    let mut folders = Folders::new();
+    let kept = folders.kept.clone();
+    let mut http =
+        DynamicMockHttp::new(|_: &HttpRequest| encode_container_query_response(&[&kept]));
+    let ids = vec!["gone".to_owned(), "kept".to_owned()];
+    let granted: BTreeSet<String> = ids.iter().cloned().collect();
+    let clock = FixedClock(2_000);
+    let err = query_folders_to_rewrite(
+        &mut folders.db,
+        &mut authed_mock_client(&mut http, &clock),
+        &mut HeldProjectionCitations::default(),
+        &ids,
+        &granted,
+    )
+    .unwrap_err();
+    let SyncError::Protocol(message) = err else {
+        panic!("expected protocol error, got {err:?}");
+    };
+    assert!(message.contains("omitted"), "{message}");
+}

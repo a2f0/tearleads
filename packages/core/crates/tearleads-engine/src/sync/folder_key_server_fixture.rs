@@ -2,9 +2,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse};
 use tearleads_client::repos::attachments::upsert_pending_attachment;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -18,6 +19,7 @@ use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, ack_from_mutation_request, authed_mock_client,
     status_resp,
 };
+use crate::sync_device_chain_tests::DeviceChainFixture;
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, staged_pending_attachment};
 
@@ -27,6 +29,7 @@ use super::super::executor_attach::execute_attachment_sync;
 use super::super::http::SyncHttpClient;
 use super::super::mutations::rebase_container_writer_projection;
 use super::super::projections_wire::HeldProjectionCitations;
+use super::super::step_recipient_refresh_identity_tests::introduce;
 use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, served_in};
 
 /// A server that keeps the folder keys it is sent, and answers queries with them.
@@ -34,10 +37,14 @@ pub(super) struct Server {
     folders: RefCell<Vec<Value>>,
     /// A document that is in `SUB`, or in `HOME` before a link.
     document: RefCell<Option<Value>>,
-    /// A folder that this user may not open.
-    closed: Option<&'static str>,
+    /// A folder that this user may not open, and the code of the refusal.
+    closed: Option<(&'static str, &'static str)>,
+    /// The status and the body that refuse each new folder key.
+    refused_rekey: Option<(u16, Value)>,
     /// What the document has become when a file is first bound to it.
     next_document: Option<Value>,
+    /// The only person whom it says something of.
+    person: Option<Rc<DeviceChainFixture>>,
 }
 
 impl Server {
@@ -46,7 +53,9 @@ impl Server {
             folders: RefCell::new(folders.iter().map(|&f| f.clone()).collect()),
             document: RefCell::new(document.cloned()),
             closed: None,
+            refused_rekey: None,
             next_document: None,
+            person: None,
         }
     }
 
@@ -55,8 +64,22 @@ impl Server {
         self
     }
 
-    pub(super) fn closing(mut self, folder: &'static str) -> Self {
-        self.closed = Some(folder);
+    pub(super) fn introducing(mut self, person: &Rc<DeviceChainFixture>) -> Self {
+        self.person = Some(Rc::clone(person));
+        self
+    }
+
+    pub(super) fn closing(self, folder: &'static str) -> Self {
+        self.closing_with(folder, "forbidden")
+    }
+
+    pub(super) fn closing_with(mut self, folder: &'static str, code: &'static str) -> Self {
+        self.closed = Some((folder, code));
+        self
+    }
+
+    pub(super) fn refusing_rekeys(mut self, status: u16, body: Value) -> Self {
+        self.refused_rekey = Some((status, body));
         self
     }
 
@@ -104,13 +127,40 @@ impl Server {
         json_resp(200, &ack)
     }
 
+    /// That `id` is deleted, as the API says it of each folder in a query.
+    fn gone(id: &Value) -> HttpResponse {
+        let code = "container_not_found";
+        let failure = json!({ "status": 404, "code": code, "error": "Container not found" });
+        json_resp(
+            200,
+            &json!({
+                "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
+                "results": [{ "containerId": id, "failure": failure }],
+            }),
+        )
+    }
+
     /// Takes everything else it is sent with an error, and keeps it.
     pub(super) fn answer(&self, req: &HttpRequest) -> HttpResponse {
+        if let Some(person) = &self.person
+            && let Some(answer) = introduce(person, req)
+        {
+            return answer;
+        }
         let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
         if req.url.ends_with("/containers/writer-projections/query") {
             let asked = body["containerIds"].as_array().unwrap();
-            if asked.iter().any(|id| id.as_str() == self.closed) {
-                return status_resp(403, &json!({ "code": "forbidden", "error": "no access" }));
+            if let Some((folder, code)) = self.closed
+                && asked.iter().any(|id| id == folder)
+            {
+                return status_resp(403, &json!({ "code": code, "error": "no access" }));
+            }
+            let is_here = |id: &&Value| {
+                let folders = self.folders.borrow();
+                folders.iter().any(|f| f["containerId"] == **id)
+            };
+            if let Some(gone) = asked.iter().find(|id| !is_here(id)) {
+                return Self::gone(gone);
             }
             let found: Vec<Value> = asked.iter().map(|id| self.folder(id)).collect();
             return encode_container_query_response(&found.iter().collect::<Vec<_>>());
@@ -118,11 +168,26 @@ impl Server {
         if req.url.ends_with("/documents/writer-projections/query") {
             return encode_document_query_response(self.document.borrow().as_ref().unwrap());
         }
+        if req.url.ends_with("/rekey")
+            && let Some((status, body)) = &self.refused_rekey
+        {
+            return status_resp(*status, body);
+        }
         if let Some(url) = req.url.strip_suffix("/rekey") {
             return self.rekey(&json!(url.rsplit('/').next()), &body);
         }
-        if req.url.ends_with("/link") {
+        if req.url.ends_with("/link") || req.url.ends_with("/unlink") {
             return json_resp(200, &json!({}));
+        }
+        if req.url.ends_with("/purge") {
+            let proof = json!({
+                "documentId": DOCUMENT, "documentManifest": self.document()["documentManifest"],
+                "purgeEvent": { "event": body["event"], "body": body["body"] },
+            });
+            return json_resp(200, &proof);
+        }
+        if req.method == HttpMethod::Delete {
+            return json_resp(200, &json!({ "deletedAt": NOW }));
         }
         if req.url.ends_with("/attachments") {
             return json_resp(200, &json!([]));

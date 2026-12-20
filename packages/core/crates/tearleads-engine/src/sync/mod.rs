@@ -16,11 +16,11 @@ mod cited_paths_rollback_tests;
 #[cfg(test)]
 mod cited_paths_tests;
 mod container_path_access;
+pub mod container_restorations;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
 mod containers_apply;
 mod containers_docs;
-mod containers_fence;
 mod containers_membership;
 mod containers_root_crawl;
 mod containers_types;
@@ -150,6 +150,11 @@ pub mod folder_key_currency;
 mod group_owners;
 #[cfg(test)]
 mod group_owners_tests;
+#[cfg(test)]
+mod half_read_name_tests;
+mod held_people;
+#[cfg(test)]
+mod held_people_tests;
 mod hex_digest;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
@@ -167,6 +172,7 @@ mod local_root_reconcile_fold;
 pub(crate) mod manifest_epoch;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
+mod named_identity;
 mod organization_admins;
 #[cfg(test)]
 mod organization_admins_directory_tests;
@@ -175,10 +181,14 @@ mod organization_admins_folder_fixtures;
 #[cfg(test)]
 mod organization_admins_folder_tests;
 #[cfg(test)]
+mod organization_admins_held_tests;
+#[cfg(test)]
 mod organization_admins_other_org_tests;
 #[cfg(test)]
 mod organization_admins_tests;
 mod origin;
+#[cfg(test)]
+mod outdated_folder_replay_tests;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
 /// Principal policy bundle sync, signature verification, and monotonic checkpointing.
@@ -201,19 +211,24 @@ pub mod projections_wire;
 pub mod purge;
 /// Checks that a document is still where the user chose to delete it.
 pub mod purge_placement;
+#[cfg(test)]
+mod purge_placement_tests;
+/// One run of a confirmed permanent deletion.
+pub mod purge_run;
+/// What a confirmed permanent deletion covers, across all of its runs.
+pub mod purge_selection;
 /// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
 pub mod realtime;
 mod realtime_hints;
 mod realtime_interest;
 pub mod recipient_checkpoints;
-#[cfg(test)]
-mod recipient_checkpoints_tests;
 /// Atomic local SQLite remote-sync reset and purged personal-org replacement rebind.
 pub mod remote_reset;
 mod remote_reset_clear;
 mod remote_reset_plans;
 mod remote_reset_remap;
 mod remote_reset_scope;
+mod root_founders;
 mod served_organization;
 #[cfg(test)]
 mod served_organization_link_tests;
@@ -283,6 +298,7 @@ mod step_machine_repair_tests;
 mod step_machine_tests;
 mod step_policy_warmup;
 mod step_policy_warmup_authority;
+mod step_policy_warmup_founders;
 mod step_policy_warmup_pages;
 #[cfg(test)]
 mod step_policy_warmup_pages_tests;
@@ -293,11 +309,16 @@ pub mod step_projection_checkpoints;
 mod step_projection_codec;
 #[cfg(test)]
 mod step_projection_race_tests;
+mod step_projection_signers;
 pub(crate) mod step_recipient_refresh;
 #[cfg(test)]
 mod step_recipient_refresh_fixtures;
 #[cfg(test)]
+mod step_recipient_refresh_identity_tests;
+#[cfg(test)]
 mod step_recipient_refresh_replay_tests;
+#[cfg(test)]
+mod step_recipient_refresh_signer_tests;
 #[cfg(test)]
 mod step_recipient_refresh_tests;
 #[cfg(test)]
@@ -316,10 +337,13 @@ pub mod step_self_keys;
 mod step_self_keys_tests;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
+#[cfg(test)]
+pub(crate) mod unread_people_tests;
 /// Resumable verified fetch and pin of a user's root identity.
 pub mod user_identity_step;
 /// Resumable verified reads shared by blocking and step-driven hosts.
 pub mod verified_read;
+mod vouched_users;
 #[cfg(test)]
 mod wave8b_more_tests;
 #[cfg(test)]
@@ -344,7 +368,10 @@ pub(crate) use self::executor_authz::{
     build_optional_policies, extract_verified_container_path_json,
 };
 pub use self::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
-pub use self::executor_doc_pull::derive_record_peer_id;
+pub use self::executor_doc_pull::{
+    RecordWriter, derive_record_peer_id, draw_new_row_salt, new_record_writer,
+    resolve_record_writer,
+};
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;
@@ -352,6 +379,7 @@ pub use self::hex_digest::{decode_sha256_hex, hex_lower, is_sha256_hex};
 pub use self::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
 };
+pub use self::served_organization::check_known_organization;
 pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};
 pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 

@@ -240,6 +240,7 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
     (leaf_stale, leaf_with_direct): (Value, Value),
 ) {
     let crypto = &PureRustBulkCrypto;
+    crate::test_support::seed_founder(db, "org-1", "alice");
     // Inaccessible stale ancestor refusal: Bob cannot access/rekey ctr-mid -> ContainerKekRepairInaccessible!
     let bob_keys = bob.caller_keys();
     let bob_ctx = make_ctx(bob, &bob_keys, user_targets, group_policies, signer_keys);

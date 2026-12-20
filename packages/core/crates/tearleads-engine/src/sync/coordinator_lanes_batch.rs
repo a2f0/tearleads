@@ -4,13 +4,36 @@
 use std::collections::BTreeSet;
 
 use tearleads_client::sync::lane::{
-    SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent,
+    SyncLanePhase, SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent,
     transition_sync_lane_request, transition_sync_lane_run,
 };
 
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
 
 impl SyncLaneScheduler {
+    /// Whether documents wait for a listing or a replay that failed and is due
+    /// again later. How long that takes is up to the server.
+    #[must_use]
+    pub fn is_held_back_by_failed_lane(&self) -> bool {
+        self.lanes.values().any(|lane| {
+            lane.kind.phase() == SyncLanePhase::Structural
+                && matches!(lane.run, SyncLaneRun::BackingOff { .. })
+                && matches!(lane.request, SyncLaneRequest::Queued)
+        })
+    }
+
+    /// Whether a read of the name of `container_id` is running or still to come.
+    #[must_use]
+    pub fn will_read_container_name(&self, container_id: &str) -> bool {
+        self.lanes.values().any(|lane| {
+            matches!(&lane.kind, SyncLaneKind::MetadataDocumentSync { container_id: id, .. } if id == container_id)
+                && !matches!(
+                    (&lane.run, &lane.request),
+                    (SyncLaneRun::Idle | SyncLaneRun::BackingOff { .. }, SyncLaneRequest::None)
+                )
+        })
+    }
+
     /// Admits up to `limit` additional idle, runnable `ContainerParent` lanes
     /// so a single batched `POST /containers/parent-lanes/query` can serve them together.
     pub fn admit_ready_container_parents(
@@ -123,6 +146,7 @@ impl SyncLaneScheduler {
                 } => (true, container_id, document_id),
                 SyncLaneKind::ContainerParent { .. }
                 | SyncLaneKind::ContainerDocuments { .. }
+                | SyncLaneKind::ContainerRestorations
                 | SyncLaneKind::LocalIntents
                 | SyncLaneKind::AttachmentSync { .. } => continue,
             };

@@ -45,6 +45,7 @@ impl SharedFolder {
         let refused = json!({ "error": "kept what it was sent", "code": "forbidden" });
         let _ = deliver_json(&groups.host, &mut groups.state, id, 403, &refused);
         cache_policy(&groups.host, &commit["groupPolicy"]);
+        cache_policy(&groups.host, &commit["organizationPolicy"]);
         let actor = live_actor(&groups.fx.alice, ORG_ID);
         let folder = groups.shared_with(&cached_group(&groups.host, GROUP_ID), &actor);
         let other = container(&groups.host, OTHER_ID, None, None, &actor);
@@ -79,7 +80,6 @@ impl SharedFolder {
     /// The page reloads the directory before its next change.
     fn follow(&mut self, commit: &Value) {
         let directory = &commit["organizationPolicy"];
-        cache_policy(&self.groups.host, directory);
         let head = compute_authored_policy_head(directory).unwrap();
         self.groups.directory_hash = head.state_hash;
     }

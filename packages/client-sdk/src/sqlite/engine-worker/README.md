@@ -1,6 +1,6 @@
 # Co-Located Rust Engine Dedicated Worker
 
-Co-locates `tearleads_engine_wasm.wasm` (Loro CRDT, 78-table schema, 26 document
+Co-locates `tearleads_engine_wasm.wasm` (Loro CRDT, 80-table schema, 26 document
 projectors, FTS5, step-driven sync, encrypted v2 blobs, and `.tbu` v19 backup /
 restore), `sqlite3.wasm` (`opfs-sahpool` + ChaCha20), and synchronous OPFS
 `FileSystemSyncAccessHandle` encrypted dual-pack blob storage inside one browser
@@ -80,7 +80,10 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   Dedicated Worker bundle entrypoint (`/engine-worker.js`) uniting
   `tearleads_engine_wasm.wasm`, `sqlite3.wasm` (`opfs-sahpool` + ChaCha20),
   synchronous OPFS blob storage, and push event forwarding.
-- [`engineWorkerLeaderMachine.ts`](engineWorkerLeaderMachine.ts),
+- [`engineWorkerLeaderMachine.ts`](engineWorkerLeaderMachine.ts) with its
+  states in [`engineWorkerLeaderState.ts`](engineWorkerLeaderState.ts),
+  [`coLocatedRustRetryScheduler.ts`](coLocatedRustRetryScheduler.ts),
+  [`engineWorkerLoader.ts`](engineWorkerLoader.ts),
   [`coLocatedRustWorkerClient.ts`](coLocatedRustWorkerClient.ts),
   [`coLocatedRustCrossTab.ts`](coLocatedRustCrossTab.ts),
   [`coLocatedRustCoordinatorTypes.ts`](coLocatedRustCoordinatorTypes.ts), &

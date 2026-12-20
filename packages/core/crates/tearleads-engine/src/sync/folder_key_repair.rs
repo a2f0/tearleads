@@ -1,13 +1,17 @@
 //! Renews the outdated keys on a folder's path before something new is
 //! encrypted for that folder.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
 use super::super::SyncError;
 use super::super::document_stale_heal_support::req_field;
-use super::super::mutations::projection_for_wrapping;
+use super::super::mutations::stale_levels::StaleLevels;
+use super::super::step_http::run_step_machine_blocking;
 use super::super::step_recipient_refresh::MutationPorts;
+use super::super::step_repair::RepairDocumentAncestorsStep;
 
 impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
 where
@@ -18,7 +22,8 @@ where
     R: RngPort + ?Sized,
 {
     /// The verified `projection` of a folder with all keys on its path current.
-    /// Sends nothing if they are.
+    /// Sends nothing if they are. Nobody gets a new key whose devices are not the ones
+    /// that the folders name.
     ///
     /// # Errors
     /// Returns [`SyncError::ContainerKekRepairInaccessible`] if this user may not
@@ -28,29 +33,38 @@ where
         projection: Value,
         now_iso: &str,
     ) -> Result<Value, SyncError> {
-        let organization_id = req_field(&projection, "organizationId", "folder projection")?;
-        let author = self.exec.author_for_organization(organization_id);
-        let repaired = self.retry_with_current(now_iso, |ports| {
-            let (ctx, known_keks) = ports
-                .exec
-                .split_mutation_context_with_author_mut(&author, now_iso);
-            projection_for_wrapping(
-                ports.storage,
-                ports.client,
-                ports.crypto,
-                ports.rng,
-                ports.held,
-                &projection,
-                &ctx,
-                known_keks,
-            )
-        })?;
-        let Some(repaired) = repaired else {
-            return Ok(projection);
-        };
-        let container_id = req_field(&projection, "containerId", "folder projection")?;
+        match StaleLevels::of(self.storage, &projection, self.exec.group_policies()) {
+            Ok(stale) if stale.container_ids.is_empty() => return Ok(projection),
+            Ok(_) | Err(SyncError::RecipientBehind(_)) => {}
+            Err(err) => return Err(err),
+        }
+        let container_id = req_field(&projection, "containerId", "folder projection")?.to_owned();
+        let step = RepairDocumentAncestorsStep::of_folder(container_id.clone(), projection);
+        let repaired = self.run_repair(step, now_iso)?;
         self.exec
-            .insert_verified_container_projection(container_id.to_owned(), repaired.clone());
+            .insert_verified_container_projection(container_id, repaired.clone());
         Ok(repaired)
+    }
+
+    /// Renews what `step` is for, and returns that.
+    ///
+    /// # Errors
+    /// Returns the error of the repair.
+    pub(in crate::sync) fn run_repair(
+        &mut self,
+        mut step: RepairDocumentAncestorsStep,
+        now_iso: &str,
+    ) -> Result<Value, SyncError> {
+        let mut warmed_users = BTreeSet::new();
+        run_step_machine_blocking(
+            self.exec,
+            self.storage,
+            self.client,
+            self.crypto,
+            self.rng,
+            self.held,
+            now_iso,
+            |deps, incoming| step.step(deps, incoming, &mut warmed_users),
+        )
     }
 }

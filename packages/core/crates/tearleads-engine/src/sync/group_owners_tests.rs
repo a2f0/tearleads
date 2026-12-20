@@ -8,7 +8,6 @@ use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::admin_group_commit_fixtures::SIGNED_AT;
 use crate::admin_roster_vouching_fixtures::{MEMBER_GRP, ORG_ID};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{share_container_to, share_container_with_writer};
@@ -16,22 +15,20 @@ use crate::sync_container_stale_projection_helpers::{
     NOW, Op, Sent, World, assert_refused, folder_in, run,
 };
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_group_policy,
+    DynamicMockHttp, SplitMixRng, UserActor, make_group_policy,
 };
 use crate::test_support::TestRng;
 
 use super::SyncError;
 use super::mutations::{
     ChildContainerCreateInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    build_child_container_create_plan, share_container,
+    build_child_container_create_plan,
 };
 use super::organization_admins_folder_fixtures::urls;
 use super::organization_admins_other_org_tests::{read_together, two_organizations};
-use super::organization_admins_tests::{FOLDER, Install, group_ref};
-use super::projections_wire::HeldProjectionCitations;
+use super::organization_admins_tests::{Install, group_ref};
 use super::recipient_checkpoints::RecipientCheckpoints;
-use super::step_recipient_refresh::MutationPorts;
-use super::step_recipient_refresh_fixtures::{CLOCK, Repaired, cites_an_older_group};
+use super::step_recipient_refresh_fixtures::{Repaired, cites_an_older_group, share_from_the_page};
 
 const TEAM: &str = "grp-team";
 const ORG: &str = "org-1";
@@ -212,30 +209,8 @@ impl Install {
                 cites_an_older_group(&newer)
             }
         });
-        let mut ports = MutationPorts {
-            exec: &mut self.lane,
-            storage: &mut self.db,
-            client: &mut authed_mock_client(&mut http, &CLOCK),
-            crypto: &PureRustBulkCrypto,
-            rng: &mut SplitMixRng(9),
-            held: &mut HeldProjectionCitations::default(),
-        };
-        let result = ports.retry_with_current(SIGNED_AT, |ports| {
-            share_container(
-                ports.storage,
-                ports.client,
-                ports.crypto,
-                ports.rng,
-                ports.held,
-                FOLDER,
-                folder.clone(),
-                &recipient,
-                None,
-                &ports.exec.mutation_context(SIGNED_AT),
-                &mut StringMap::new(),
-            )
-            .map(drop)
-        });
+        let (lane, db) = (&mut self.lane, &mut self.db);
+        let result = share_from_the_page(lane, db, &mut http, &folder, &recipient);
         Repaired::new(http.requests, result)
     }
 }

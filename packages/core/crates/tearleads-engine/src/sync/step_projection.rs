@@ -7,18 +7,16 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use serde_json::{Map, Value};
-use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
+use tearleads_client::ports::{HttpMethod, HttpResponse, PortError, StoragePort};
 
 use super::SyncError;
-use super::executor_peer_collect::{
-    collect_missing_projection_device_chain_users, collect_missing_projection_signer_users,
-};
-use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
+use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principals::{StagedGroupPolicyWarmup, commit_warmed_group_policies};
 use super::executor_trust::{
     cache_verified_container_projection, cache_verified_document_projection,
     used_citations_non_empty,
 };
+use super::held_people::HeldPeople;
 use super::projections::evict_cited_or_clear;
 use super::projections_citations::UsedHeldCitations;
 use super::step_http::{
@@ -28,13 +26,11 @@ use super::step_http::{
 use super::step_policy_warmup::GroupPolicyWarmupStep;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::step_projection_checkpoints::{
-    accept_extra_projections, enforce_and_advance_projection_checkpoints,
-    record_projection_incident,
-};
+use super::step_projection_checkpoints::record_keying_security_incident;
 use super::step_projection_codec::{
     build_projection_query_body, decode_projection_query_result, verify_and_filter_staged_batch,
 };
+use super::step_projection_signers::{accept_and_store_signers, read_missing_signers};
 use super::verified_read::RollbackCheck;
 
 /// Target of [`FetchVerifiedProjectionStep`].
@@ -83,7 +79,8 @@ pub(super) struct FetchVerifiedProjectionStep {
     target: ProjectionTarget,
     attempt: u8,
     phase: ProjectionStepPhase,
-    rollback: RollbackCheck,
+    pub(super) rollback: RollbackCheck,
+    pub(super) verified_extra_ids: BTreeSet<String>,
 }
 
 impl fmt::Debug for FetchVerifiedProjectionStep {
@@ -107,6 +104,36 @@ fn is_checkpoint_conflict(err: &SyncError) -> bool {
     )
 }
 
+/// Records `err`, refused while verifying `target`, as a security incident.
+fn record_projection_incident<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    target: &ProjectionTarget,
+    api_origin: &str,
+    err: &SyncError,
+    now_iso: &str,
+) {
+    let (operation, object_kind, object_id) = match target {
+        ProjectionTarget::Container(id)
+        | ProjectionTarget::ContainerBatch { primary_id: id, .. }
+        | ProjectionTarget::ContainerMetadata {
+            container_id: id, ..
+        } => ("container.destination.verify", "container", id),
+        ProjectionTarget::Document(id) | ProjectionTarget::DocumentBatch { primary_id: id, .. } => {
+            ("document.sync", "document", id)
+        }
+    };
+    record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        operation,
+        object_kind,
+        Some(object_id),
+        None,
+        err,
+        now_iso,
+    );
+}
+
 impl FetchVerifiedProjectionStep {
     const fn new(target: ProjectionTarget) -> Self {
         Self {
@@ -114,6 +141,7 @@ impl FetchVerifiedProjectionStep {
             attempt: 0,
             phase: ProjectionStepPhase::StartQuery,
             rollback: RollbackCheck::new(),
+            verified_extra_ids: BTreeSet::new(),
         }
     }
 
@@ -240,7 +268,8 @@ impl FetchVerifiedProjectionStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     Ok(SyncStepProgress::Done(())) => {
-                        self.enter_policy_warmup(deps, projection, extras, used_citations);
+                        let held = warmup.take_held();
+                        self.enter_policy_warmup(deps, projection, extras, used_citations, held)?;
                     }
                 },
                 ProjectionStepPhase::WarmGroupPolicies {
@@ -259,7 +288,8 @@ impl FetchVerifiedProjectionStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     Ok(SyncStepProgress::Done(staged)) => {
-                        match self.verify_and_commit(deps, &projection, extras, staged) {
+                        let held = std::mem::take(&mut sub.held);
+                        match self.verify_and_commit(deps, &projection, extras, staged, held) {
                             Ok(()) => return Ok(SyncStepProgress::Done(projection)),
                             Err(err)
                                 if self.attempt == 0
@@ -275,7 +305,7 @@ impl FetchVerifiedProjectionStep {
                                     |err| {
                                         record_projection_incident(
                                             deps.storage,
-                                            &self.target,
+                                            &self.target.answered_by(&projection),
                                             deps.env.api_origin,
                                             err,
                                             deps.env.now_iso,
@@ -331,43 +361,10 @@ impl FetchVerifiedProjectionStep {
         let resp = decode_step_json_response(raw)?;
         match decode_projection_query_result(&self.target, &resp, deps.held_citations) {
             Ok((projection, extras, used_citations)) => {
-                let mut missing = collect_missing_projection_signer_users(
-                    &projection,
-                    deps.exec.signer_public_keys(),
-                );
-                for (_, extra_proj) in &extras {
-                    missing.extend(collect_missing_projection_signer_users(
-                        extra_proj,
-                        deps.exec.signer_public_keys(),
-                    ));
-                }
-                if !missing.is_empty() {
-                    warm_pinned_root_signers_from_storage(deps, &missing)?;
-                    missing = collect_missing_projection_signer_users(
-                        &projection,
-                        deps.exec.signer_public_keys(),
-                    );
-                    for (_, extra_proj) in &extras {
-                        missing.extend(collect_missing_projection_signer_users(
-                            extra_proj,
-                            deps.exec.signer_public_keys(),
-                        ));
-                    }
-                }
-                let mut device_users = collect_missing_projection_device_chain_users(
-                    &projection,
-                    deps.exec.signer_public_keys(),
-                );
-                for (_, extra_proj) in &extras {
-                    device_users.extend(collect_missing_projection_device_chain_users(
-                        extra_proj,
-                        deps.exec.signer_public_keys(),
-                    ));
-                }
-                let warmup = PeerChainWarmupStep::new(missing, warmed_users)
-                    .with_device_chain_filter(device_users);
+                let mut warmup = read_missing_signers(deps, &projection, &extras, warmed_users)?;
                 if warmup.is_empty() {
-                    self.enter_policy_warmup(deps, projection, extras, used_citations);
+                    let held = warmup.take_held();
+                    self.enter_policy_warmup(deps, projection, extras, used_citations, held)?;
                 } else {
                     self.phase = ProjectionStepPhase::WarmProjectionPeers {
                         projection,
@@ -420,54 +417,53 @@ impl FetchVerifiedProjectionStep {
 
     fn enter_policy_warmup<P: StepPorts>(
         &mut self,
-        deps: &StepRuntimeDeps<'_, P>,
+        deps: &mut StepRuntimeDeps<'_, P>,
         projection: Value,
         extras: Vec<(String, Value)>,
         used_citations: UsedHeldCitations,
-    ) {
-        let mut all_refs = Vec::with_capacity(1 + extras.len());
-        all_refs.push(&projection);
-        for (_, p) in &extras {
-            all_refs.push(p);
-        }
-        let sub = Box::new(GroupPolicyWarmupStep::for_projections(deps, &all_refs));
+        held: HeldPeople,
+    ) -> Result<(), SyncError> {
+        let served = extras.iter().map(|(_, extra)| extra);
+        let served: Vec<&Value> = std::iter::once(&projection).chain(served).collect();
+        let mut sub = Box::new(GroupPolicyWarmupStep::for_projections(deps, &served));
+        sub.held = held;
+        sub.read_founders_of(deps, &served)?;
         self.phase = ProjectionStepPhase::WarmGroupPolicies {
             projection,
             extras,
             used_citations,
             sub,
         };
+        Ok(())
     }
 
     #[inline(never)]
     fn verify_and_commit<P: StepPorts>(
-        &self,
+        &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         projection: &Value,
         extras: Vec<(String, Value)>,
         mut staged: StagedGroupPolicyWarmup,
+        held: HeldPeople,
     ) -> Result<(), SyncError> {
-        let (_, signers, _, groups, caller_keys) = deps.exec.split_trust_mut();
+        let target = self.target.answered_by(projection);
+        let now = deps.env.now_iso;
+        let (_, known, _, groups, caller_keys) = deps.exec.split_trust_mut();
         let verified_extras = verify_and_filter_staged_batch(
             deps.storage,
-            &self.target,
+            &target,
             projection,
             extras,
             &mut staged,
-            signers,
+            &held.signers(known),
             groups,
         )?;
-        commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, deps.env.now_iso)?;
+        commit_warmed_group_policies(deps.storage, staged, groups, caller_keys, now)?;
         deps.exec.note_trust_commit();
-        enforce_and_advance_projection_checkpoints(
-            deps.storage,
-            &self.target,
-            projection,
-            deps.env.now_iso,
-        )?;
         let verified_extras =
-            accept_extra_projections(deps.storage, verified_extras, deps.env.now_iso)?;
-        match &self.target {
+            accept_and_store_signers(deps, &target, projection, verified_extras, held)?;
+        self.verified_extra_ids = verified_extras.iter().map(|(eid, _)| eid.clone()).collect();
+        match &*target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
                 cache_verified_document_projection(deps.held_citations, projection);
                 for (eid, eproj) in verified_extras {

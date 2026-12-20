@@ -62,6 +62,7 @@ pub(crate) fn build_doc_record_core(
     document_id: Option<String>,
     effective_access_level: Option<&str>,
     existing: Option<&DocumentRecord>,
+    new_row_salt: Option<String>,
     end_vv: &str,
     now_iso: &str,
 ) -> DocumentRecord {
@@ -87,7 +88,7 @@ pub(crate) fn build_doc_record_core(
         last_commit_lsn: None,
         pending_base_version: None,
         pull_continuation: None,
-        peer_salt: None,
+        peer_salt: new_row_salt,
         committed_version: None,
         recovery_generation: 0,
         recovery_document_id: None,

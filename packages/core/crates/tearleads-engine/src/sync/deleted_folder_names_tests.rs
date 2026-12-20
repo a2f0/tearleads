@@ -11,7 +11,10 @@ use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
+use super::container_restorations::containers_batch_entry::LatePages;
+use super::containers_apply::{
+    PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page,
+};
 use super::containers_types::ParentLaneCrawlOutcome;
 use super::containers_wire::ContainerTombstoneWire;
 
@@ -61,6 +64,8 @@ fn only_the_name_of_a_folder_that_was_deleted_stays() {
             skip_watermark_write: false,
             paused_org_ids: &none,
             extra_preserved_root_ids: &none,
+            removals_at_request: None,
+            late_pages: LatePages::AskAgain(0),
         },
         &[],
         &[
@@ -70,7 +75,7 @@ fn only_the_name_of_a_folder_that_was_deleted_stays() {
         &mut ParentLaneCrawlOutcome::default(),
         &mut Vec::new(),
     );
-    assert!(applied.unwrap());
+    assert_eq!(applied.unwrap(), PageApplication::Applied);
     for id in ["deleted", "in-deleted", "access-lost"] {
         assert_eq!(get_container(&mut storage, id).unwrap(), None, "{id}");
     }

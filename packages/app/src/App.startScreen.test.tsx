@@ -7,12 +7,10 @@ import { START_SCREEN_STORAGE_KEY } from "./navigation/StartScreenProvider";
 const browser = window as typeof window & {
   happyDOM: { setURL: (url: string) => void };
 };
-const initialUrl = window.location.href;
 
 afterEach(() => {
   cleanup();
   globalThis.localStorage.clear();
-  browser.happyDOM.setURL(initialUrl);
 });
 
 function windowTitles(pane: Element | null): Array<string | null> {

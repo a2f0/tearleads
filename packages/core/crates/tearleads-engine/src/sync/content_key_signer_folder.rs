@@ -6,11 +6,13 @@ use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::share_container_at;
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
+use crate::sync_container_test_helpers::{
+    SplitMixRng, UserActor, make_named_root_plan, make_root_plan,
+};
 use crate::test_support::TestRng;
 
 use super::content_key_signer_fixture::{
-    BundleSpec, LinkedDocument, ORG, SIGNED_AT, content_key_bundle, document_projection,
+    BundleSpec, DOC, LinkedDocument, ORG, SIGNED_AT, content_key_bundle, document_projection,
     link_document,
 };
 use super::mutations::{ContainerRotationPlanInput, build_container_revoke_plan};
@@ -34,9 +36,11 @@ impl Folder {
         Self::of(alice, bob)
     }
 
-    /// `alice`'s folder, before she gave `bob` access.
+    /// `alice`'s folder, before she gave `bob` access. The document in it can also
+    /// stand for its name.
     pub(super) fn of(alice: UserActor, bob: UserActor) -> Self {
-        let created = make_root_plan(&mut TestRng(32), ORG, "ctr-root", &alice).writer_projection;
+        let created =
+            make_named_root_plan(&mut TestRng(32), ORG, "ctr-root", DOC, &alice).writer_projection;
         let mut rng = SplitMixRng(0xD0C);
         let document = link_document(&mut rng, &created, &alice, &FIRST_KEY, None);
         Self {

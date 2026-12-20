@@ -9,6 +9,7 @@ import type {
 } from "../../client";
 import type { DocumentRestoreContent } from "../../data/documents/documentRestore";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
+import type { DomainScope } from "../../data/shared/domainScope";
 import type { EngineClient } from "../../engine";
 import type {
   DocumentRestoreOptions,
@@ -17,6 +18,10 @@ import type {
 } from "../../stores/documents/types";
 import { isEngineDocumentSyncSettled } from "../engineSyncStatus";
 import { runEngineRemoteContainerMutation } from "../org/engineContainerRemoteWorkflow";
+import {
+  requestEngineAttachmentSync,
+  runEngineCheckHeldAttachments,
+} from "./engineDocumentHeldFiles";
 import { loadEngineDocumentSummary } from "./engineDocumentQueries";
 import {
   buildEngineRestorePayload,
@@ -37,6 +42,8 @@ export interface EngineDocumentOpsContext {
   readonly failTypedFields: (edit: number) => void;
   readonly getContainerId: () => string | null;
   readonly getDocumentId: () => string | null;
+  readonly getDomainScope: () => DomainScope;
+  readonly getRecordedStorageKey: (slotId: string) => string | undefined;
   readonly getSnapshot: () => DocumentSnapshot;
   readonly getStorageKeysBySlot: () => Readonly<Record<string, string>>;
   readonly getStatusBySlot: () => Readonly<
@@ -44,6 +51,8 @@ export interface EngineDocumentOpsContext {
   >;
   readonly getUserId: () => string | null;
   readonly isDeferredBirth: () => boolean;
+  readonly isOnline: () => boolean;
+  readonly isSignedIn: () => boolean;
   readonly localId: string;
   readonly openForWriting: EngineDocumentWriter["openForWriting"];
   readonly refreshOpenSnapshot: () => Promise<void>;
@@ -98,6 +107,8 @@ async function attachmentFileIsStored(
   );
 }
 
+const FILES_NOT_TAKEN = "The document did not take the attached files.";
+
 /** Stores lost files again. False: none was lost, or one cannot be kept. */
 async function storeLostFiles(
   client: EngineClient,
@@ -129,6 +140,7 @@ async function storeFilesAndApplyEdit(
   files: ReadonlyArray<PreparedAttachment>,
   edit: Parameters<EngineDocumentOpsContext["applyEdit"]>[0],
 ): Promise<void> {
+  const slotIds = new Set(files.map((file) => file.attachment.slotId));
   const options = {
     onBeforeApplySnapshot: () =>
       ctx.setAttachmentMeta(
@@ -138,7 +150,11 @@ async function storeFilesAndApplyEdit(
             files.map((file) => [file.attachment.slotId, file.storageKey]),
           ),
         },
-        ctx.getStatusBySlot(),
+        Object.fromEntries(
+          Object.entries(ctx.getStatusBySlot()).filter(
+            ([slotId]) => !slotIds.has(slotId),
+          ),
+        ),
       ),
   };
   for (const file of files) await writeAttachmentFile(ctx.client, file);
@@ -150,18 +166,19 @@ async function storeFilesAndApplyEdit(
     if (!restored) throw error;
     taken = await ctx.applyEdit(edit, options);
   }
-  if (!taken) throw new Error("The document did not take the attached files.");
+  if (!taken) throw new Error(FILES_NOT_TAKEN);
 }
 
 export async function runEngineAttachFiles(
   ctx: EngineDocumentOpsContext,
   files: ReadonlyArray<DocumentAttachmentUpload>,
 ): Promise<void> {
-  if (!(await ctx.openForWriting(() => true))) return;
+  const canWrite = await ctx.openForWriting(() => true);
   if (files.length === 0) {
-    await ctx.settleDeferredInitialUpdate();
+    if (canWrite) await ctx.settleDeferredInitialUpdate();
     return;
   }
+  if (!canWrite) throw new Error(FILES_NOT_TAKEN);
   const prepared = await Promise.all(
     files.map((file) =>
       prepareAttachmentUploadPayload(file, crypto.randomUUID()),
@@ -179,7 +196,9 @@ export async function runEngineReplaceAttachment(
   slotId: string,
   file: DocumentAttachmentUpload,
 ): Promise<void> {
-  if (!(await ctx.openForWriting(() => true))) return;
+  if (!(await ctx.openForWriting(() => true))) {
+    throw new Error(FILES_NOT_TAKEN);
+  }
   const prepared = await prepareAttachmentUploadPayload(file, slotId);
   await storeFilesAndApplyEdit(ctx, [prepared], {
     attachment: prepared.attachment,
@@ -208,14 +227,16 @@ async function countRestoredAttachmentBlobs(
   return { failedCount, missingCount, recoveredCount };
 }
 
+type RestoredAttachment = NonNullable<
+  DocumentRestoreContent["attachments"]
+>[number];
+
 async function recoverMissingRestoredAttachments(
   ctx: EngineDocumentOpsContext,
-  missing: ReadonlyArray<
-    NonNullable<DocumentRestoreContent["attachments"]>[number]
-  >,
+  missing: ReadonlyArray<RestoredAttachment>,
   documentId: string | null,
-): Promise<void> {
-  if (!documentId || missing.length === 0) return;
+): Promise<boolean> {
+  if (!documentId || missing.length === 0) return false;
   try {
     await runEngineRemoteContainerMutation(ctx.client, {
       attachments: missing.map((att) => ({
@@ -229,16 +250,51 @@ async function recoverMissingRestoredAttachments(
       localId: ctx.localId,
       operation: "recoverDetachedAttachments",
     });
-    await ctx.client
-      .dispatch({
-        documentId,
-        localId: ctx.localId,
-        method: "syncRequestAttachmentSync",
-      })
-      .catch(() => undefined);
+    return true;
   } catch {
     // Best-effort grace-period recovery; offline/unauthenticated restores keep local state.
+    return false;
   }
+}
+
+/**
+ * Fetches the old file of every slot that names another one by now. The restore
+ * changes such an entry only if the old file is on this device.
+ */
+async function recoverReplacedFiles(
+  ctx: EngineDocumentOpsContext,
+  restored: ReadonlyArray<RestoredAttachment>,
+): Promise<void> {
+  const { attachments, documentId } = ctx.getSnapshot();
+  const isReplaced = (target: RestoredAttachment) =>
+    attachments.some(
+      (live) =>
+        live.slotId === target.slotId &&
+        live.contentSha256 !== target.contentSha256,
+    );
+  await recoverMissingRestoredAttachments(
+    ctx,
+    restored.filter(isReplaced),
+    documentId ?? ctx.getDocumentId(),
+  );
+}
+
+/** Fetches the files of the slots that the restore brought back. */
+async function recoverReturnedFiles(
+  ctx: EngineDocumentOpsContext,
+  returned: ReadonlyArray<RestoredAttachment>,
+  restoredDocumentId: string | null | undefined,
+): Promise<void> {
+  if (returned.length === 0) return;
+  const documentId =
+    restoredDocumentId ?? ctx.getSnapshot().documentId ?? ctx.getDocumentId();
+  if (
+    documentId &&
+    (await recoverMissingRestoredAttachments(ctx, returned, documentId))
+  ) {
+    await requestEngineAttachmentSync(ctx, documentId);
+  }
+  await runEngineCheckHeldAttachments(ctx);
 }
 
 export async function runEngineRestoreDocumentContent(
@@ -246,12 +302,16 @@ export async function runEngineRestoreDocumentContent(
   content: DocumentRestoreContent,
   options?: DocumentRestoreOptions | undefined,
 ): Promise<boolean> {
-  if (options?.stillCurrent && !options.stillCurrent()) return false;
+  const isCurrent = () => !options?.stillCurrent || options.stillCurrent();
+  const mayRestore = () => ctx.getSnapshot().canWrite && isCurrent();
+  if (!isCurrent()) return false;
   const ready = await ctx.ensureInitialized();
-  if (!ready || !ctx.getSnapshot().canWrite) return false;
-  if (options?.stillCurrent && !options.stillCurrent()) return false;
+  if (!ready || !mayRestore()) return false;
+  const restored = content.attachments ?? [];
   let liveBeforeRestore = ctx.getSnapshot().attachments;
   try {
+    await recoverReplacedFiles(ctx, restored);
+    if (!mayRestore()) return false;
     const restoreRes = await ctx.runExclusiveWhileClosed(() => {
       liveBeforeRestore = ctx.getSnapshot().attachments;
       const userId = ctx.getUserId();
@@ -265,32 +325,15 @@ export async function runEngineRestoreDocumentContent(
       });
     });
     if (restoreRes.kind !== "documentContentRestored") return false;
-    if (content.attachments) {
-      const missingBeforeRestore = content.attachments.filter(
-        (target) =>
-          !liveBeforeRestore.some(
-            (live) =>
-              live.slotId === target.slotId &&
-              live.contentSha256 === target.contentSha256,
-          ),
+    const returned = restored.filter(
+      (target) =>
+        !liveBeforeRestore.some((live) => live.slotId === target.slotId),
+    );
+    await recoverReturnedFiles(ctx, returned, restoreRes.result.documentId);
+    if (content.attachments && options?.onAttachmentsRestored) {
+      options.onAttachmentsRestored(
+        await countRestoredAttachmentBlobs(ctx.client, content.attachments),
       );
-      const targetDocId =
-        restoreRes.result.documentId ??
-        ctx.getSnapshot().documentId ??
-        ctx.getDocumentId();
-      await recoverMissingRestoredAttachments(
-        ctx,
-        missingBeforeRestore,
-        targetDocId,
-      );
-      if (missingBeforeRestore.length > 0) {
-        await runEngineCheckHeldAttachments(ctx);
-      }
-      if (options?.onAttachmentsRestored) {
-        options.onAttachmentsRestored(
-          await countRestoredAttachmentBlobs(ctx.client, content.attachments),
-        );
-      }
     }
     return true;
   } catch {
@@ -323,31 +366,6 @@ export async function runEngineRelinkDocument(
   }
 }
 
-export async function runEngineCheckHeldAttachments(
-  ctx: EngineDocumentOpsContext,
-): Promise<void> {
-  const attachments = ctx.getSnapshot().attachments;
-  if (attachments.length === 0) return;
-  let changed = false;
-  const nextKeys = { ...ctx.getStorageKeysBySlot() };
-  const nextStatuses = { ...ctx.getStatusBySlot() };
-  for (const att of attachments) {
-    const probe = await probeEngineAttachmentBlobKey(
-      ctx.client,
-      att.contentSha256,
-      nextKeys[att.slotId],
-    );
-    if (probe.status === "found" && nextKeys[att.slotId] !== probe.storageKey) {
-      nextKeys[att.slotId] = probe.storageKey;
-      delete nextStatuses[att.slotId];
-      changed = true;
-    }
-  }
-  if (changed) {
-    ctx.setAttachmentMeta(nextKeys, nextStatuses);
-  }
-}
-
 export async function requestEngineDocumentSync(
   ctx: EngineDocumentOpsContext,
   includeAttachments: boolean,
@@ -368,13 +386,7 @@ export async function requestEngineDocumentSync(
         () => false,
       );
     if (includeAttachments) {
-      await ctx.client
-        .dispatch({
-          documentId: targetDocId,
-          localId: ctx.localId,
-          method: "syncRequestAttachmentSync",
-        })
-        .catch(() => undefined);
+      await requestEngineAttachmentSync(ctx, targetDocId);
     }
     return docOk;
   }

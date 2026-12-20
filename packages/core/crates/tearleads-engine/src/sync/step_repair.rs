@@ -10,7 +10,6 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
 use super::mutations::ContainerRotationPlan;
-use super::mutations::ancestor_repair::is_fetch_inaccessible_error;
 use super::mutations::stale_levels::StaleLevels;
 use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
@@ -23,8 +22,31 @@ use super::verified_read::RollbackCheck;
 pub(super) struct TargetRepairState {
     pub(super) container_id: String,
     pub(super) projection: Value,
+    pub(super) refetched: bool,
     pub(super) repaired_set: BTreeSet<String>,
     pub(super) iterations: usize,
+}
+
+impl TargetRepairState {
+    const fn held(container_id: String, projection: Value) -> Self {
+        Self {
+            container_id,
+            projection,
+            refetched: false,
+            repaired_set: BTreeSet::new(),
+            iterations: 0,
+        }
+    }
+
+    pub(super) const fn fetched(container_id: String, projection: Value) -> Self {
+        Self {
+            container_id,
+            projection,
+            refetched: true,
+            repaired_set: BTreeSet::new(),
+            iterations: 0,
+        }
+    }
 }
 
 pub(super) struct RekeyContext {
@@ -36,11 +58,25 @@ pub(super) struct RekeyContext {
     pub(super) primary_plan: Box<ContainerRotationPlan>,
 }
 
+/// What is read for the folders that a rekey carries, in this order.
+pub(super) enum CarriedReads {
+    /// Whoever signed them, and the groups that they are shared with.
+    Signers(RecipientRefreshStep),
+    /// The people that they are shared with. The folders are verified by then, so they
+    /// say which devices are whose.
+    People(RecipientRefreshStep),
+}
+
 pub(super) enum RepairPhase {
     FindTargets {
         refetched: bool,
     },
     RefetchDocument {
+        known: tearleads_core::canonical::StringMap<u64>,
+        sub: Box<FetchVerifiedProjectionStep>,
+    },
+    RefetchFolder {
+        target: Box<TargetRepairState>,
         known: tearleads_core::canonical::StringMap<u64>,
         sub: Box<FetchVerifiedProjectionStep>,
     },
@@ -75,7 +111,7 @@ pub(super) enum RepairPhase {
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
         served_by_id: BTreeMap<String, Value>,
-        refresh: RecipientRefreshStep,
+        reads: CarriedReads,
     },
     /// The server refused the rekey because it cites an older group policy.
     RefreshCitedPolicies {
@@ -95,9 +131,12 @@ pub(super) enum RepairPhase {
 
 /// Resumable step sub-machine repairing stale container KEK paths named by a
 /// document projection and returning the refreshed verified document projection.
+/// [`Self::of_folder`] does so for one folder, and returns that one.
 pub(super) struct RepairDocumentAncestorsStep {
-    pub(super) document_id: String,
-    pub(super) initial_projection: Option<Value>,
+    /// `None` for a folder.
+    pub(super) document_id: Option<String>,
+    /// What it ends with, unless the document has to be read again.
+    pub(super) result: Option<Value>,
     pub(super) was_stale: bool,
     pub(super) targets: VecDeque<String>,
     visited_targets: BTreeSet<String>,
@@ -123,15 +162,31 @@ impl RepairDocumentAncestorsStep {
     #[must_use]
     pub(super) fn new(document_id: String, doc_projection: Value) -> Self {
         Self {
-            document_id,
-            initial_projection: Some(doc_projection),
+            document_id: Some(document_id),
+            result: Some(doc_projection),
+            ..Self::at(RepairPhase::FindTargets { refetched: false })
+        }
+    }
+
+    /// Starts with the verified `projection` of `container_id`.
+    #[must_use]
+    pub(super) fn of_folder(container_id: String, projection: Value) -> Self {
+        Self::at(RepairPhase::InspectTarget(Box::new(
+            TargetRepairState::held(container_id, projection),
+        )))
+    }
+
+    fn at(phase: RepairPhase) -> Self {
+        Self {
+            document_id: None,
+            result: None,
             was_stale: false,
             targets: VecDeque::new(),
             visited_targets: BTreeSet::new(),
             repaired_containers: Vec::new(),
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
-            phase: RepairPhase::FindTargets { refetched: false },
+            phase,
         }
     }
 
@@ -167,6 +222,18 @@ impl RepairDocumentAncestorsStep {
                     if let Some(req) =
                         self.step_refetch_document(deps, known, sub, incoming.take(), warmed_users)?
                     {
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
+                }
+                RepairPhase::RefetchFolder { target, known, sub } => {
+                    if let Some(req) = self.step_refetch_folder(
+                        deps,
+                        target,
+                        known,
+                        sub,
+                        incoming.take(),
+                        warmed_users,
+                    )? {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
@@ -258,6 +325,7 @@ impl RepairDocumentAncestorsStep {
             SyncStepProgress::Done(refreshed) => {
                 self.rollback.settle();
                 target.projection = refreshed;
+                target.refetched = true;
                 self.phase = RepairPhase::InspectTarget(target);
                 Ok(None)
             }
@@ -266,17 +334,17 @@ impl RepairDocumentAncestorsStep {
 
     fn enter_next_target(&mut self) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         let Some(cid) = self.targets.pop_front() else {
-            if self.repaired_containers.is_empty() && !self.was_stale {
-                let proj = self
-                    .initial_projection
-                    .take()
-                    .ok_or_else(|| SyncError::protocol("missing initial doc projection"))?;
-                return Ok(Some(SyncStepProgress::Done(proj)));
+            let is_changed = self.was_stale || !self.repaired_containers.is_empty();
+            if let Some(document_id) = self.document_id.as_ref().filter(|_| is_changed) {
+                self.phase = RepairPhase::RefreshDocumentProjection(Box::new(
+                    FetchVerifiedProjectionStep::document(document_id.clone()),
+                ));
+                return Ok(None);
             }
-            self.phase = RepairPhase::RefreshDocumentProjection(Box::new(
-                FetchVerifiedProjectionStep::document(self.document_id.clone()),
-            ));
-            return Ok(None);
+            let result = self.result.take();
+            return result
+                .map(|result| Some(SyncStepProgress::Done(result)))
+                .ok_or_else(|| SyncError::protocol("repair ended without a projection"));
         };
         if self.visited_targets.insert(cid.clone()) {
             self.phase = RepairPhase::FetchTargetContainer {
@@ -285,67 +353,6 @@ impl RepairDocumentAncestorsStep {
             };
         }
         Ok(None)
-    }
-
-    fn step_fetch_target_container<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        container_id: String,
-        mut sub: Box<FetchVerifiedProjectionStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match sub.step(deps, incoming, warmed_users) {
-            Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = RepairPhase::FetchTargetContainer { container_id, sub };
-                Ok(Some(req))
-            }
-            Ok(SyncStepProgress::Done(proj)) => {
-                self.phase = RepairPhase::InspectTarget(Box::new(TargetRepairState {
-                    container_id,
-                    projection: proj,
-                    repaired_set: BTreeSet::new(),
-                    iterations: 0,
-                }));
-                Ok(None)
-            }
-            Err(err) if is_fetch_inaccessible_error(&err) => {
-                Err(SyncError::ContainerKekRepairInaccessible { container_id })
-            }
-            Err(err) => Err(err),
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn step_fetch_stale_level<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        target: Box<TargetRepairState>,
-        stale_level_id: String,
-        mut sub: Box<FetchVerifiedProjectionStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut BTreeSet<String>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match sub.step(deps, incoming, warmed_users) {
-            Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = RepairPhase::FetchStaleLevelContainer {
-                    target,
-                    stale_level_id,
-                    sub,
-                };
-                Ok(Some(req))
-            }
-            Ok(SyncStepProgress::Done(stale_proj)) => {
-                self.rollback.settle();
-                self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj)
-            }
-            Err(err) if is_fetch_inaccessible_error(&err) => {
-                Err(SyncError::ContainerKekRepairInaccessible {
-                    container_id: stale_level_id,
-                })
-            }
-            Err(err) => Err(err),
-        }
     }
 
     fn inspect_target<P: StepPorts>(
@@ -361,7 +368,20 @@ impl RepairDocumentAncestorsStep {
                 return Ok(None);
             }
         };
+        if !target.refetched && !stale.newer_group_keys.is_empty() {
+            self.phase = RepairPhase::RefetchFolder {
+                known: stale.newer_group_keys,
+                sub: Box::new(FetchVerifiedProjectionStep::container(
+                    target.container_id.clone(),
+                )),
+                target,
+            };
+            return Ok(None);
+        }
         let Some(stale_level_id) = stale.container_ids.into_iter().next() else {
+            if self.document_id.is_none() {
+                self.result = Some(target.projection);
+            }
             return Ok(None);
         };
         if target.iterations >= MAX_CONTAINER_PATH_LENGTH {

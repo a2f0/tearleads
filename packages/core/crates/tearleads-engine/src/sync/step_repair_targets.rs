@@ -8,12 +8,13 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
+use super::mutations::ancestor_repair::is_fetch_inaccessible_error;
 use super::mutations::stale_document_folders::{StaleDocumentFolders, linked_paths};
 use super::mutations::stale_levels::report_older_group_keys;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
-use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase};
+use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
 
 /// Whether the folders of a document need a repair before anything is sealed for them.
 pub(super) fn needs_repair<P: StepPorts>(
@@ -36,7 +37,7 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         refetched: bool,
     ) -> Result<(), SyncError> {
-        let projection = self.initial_projection.as_ref().unwrap_or(&Value::Null);
+        let projection = self.result.as_ref().unwrap_or(&Value::Null);
         let groups = deps.exec.group_policies();
         let found = StaleDocumentFolders::of(deps.storage, projection, groups);
         let stale = match found {
@@ -46,11 +47,12 @@ impl RepairDocumentAncestorsStep {
             }
         };
         if !refetched && !stale.newer_group_keys.is_empty() {
+            let document_id = self.document_id.clone().ok_or_else(|| {
+                SyncError::protocol("missing document ID for document ancestor repair")
+            })?;
             self.phase = RepairPhase::RefetchDocument {
                 known: stale.newer_group_keys,
-                sub: Box::new(FetchVerifiedProjectionStep::document(
-                    self.document_id.clone(),
-                )),
+                sub: Box::new(FetchVerifiedProjectionStep::document(document_id)),
             };
             return Ok(());
         }
@@ -83,10 +85,107 @@ impl RepairDocumentAncestorsStep {
                         deps.env.now_iso,
                     );
                 }
-                self.initial_projection = Some(projection);
+                self.result = Some(projection);
                 self.phase = RepairPhase::FindTargets { refetched: true };
                 Ok(None)
             }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn step_refetch_folder<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut target: Box<TargetRepairState>,
+        known: StringMap<u64>,
+        mut sub: Box<FetchVerifiedProjectionStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match sub.step(deps, incoming, warmed_users) {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
+                self.phase = RepairPhase::RefetchFolder { target, known, sub };
+                Ok(Some(req))
+            }
+            Ok(SyncStepProgress::Done(projection)) => {
+                report_older_group_keys(
+                    deps.storage,
+                    &projection,
+                    &known,
+                    deps.env.api_origin,
+                    deps.env.now_iso,
+                );
+                self.rollback.settle();
+                target.projection = projection;
+                target.refetched = true;
+                self.phase = RepairPhase::InspectTarget(target);
+                Ok(None)
+            }
+            Err(err) if is_fetch_inaccessible_error(&err) => {
+                Err(SyncError::ContainerKekRepairInaccessible {
+                    container_id: target.container_id,
+                })
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    pub(super) fn step_fetch_target_container<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        container_id: String,
+        mut sub: Box<FetchVerifiedProjectionStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match sub.step(deps, incoming, warmed_users) {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
+                self.phase = RepairPhase::FetchTargetContainer { container_id, sub };
+                Ok(Some(req))
+            }
+            Ok(SyncStepProgress::Done(proj)) => {
+                self.phase = RepairPhase::InspectTarget(Box::new(TargetRepairState::fetched(
+                    container_id,
+                    proj,
+                )));
+                Ok(None)
+            }
+            Err(err) if is_fetch_inaccessible_error(&err) => {
+                Err(SyncError::ContainerKekRepairInaccessible { container_id })
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn step_fetch_stale_level<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        target: Box<TargetRepairState>,
+        stale_level_id: String,
+        mut sub: Box<FetchVerifiedProjectionStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut BTreeSet<String>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match sub.step(deps, incoming, warmed_users) {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
+                self.phase = RepairPhase::FetchStaleLevelContainer {
+                    target,
+                    stale_level_id,
+                    sub,
+                };
+                Ok(Some(req))
+            }
+            Ok(SyncStepProgress::Done(stale_proj)) => {
+                self.rollback.settle();
+                self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj)
+            }
+            Err(err) if is_fetch_inaccessible_error(&err) => {
+                Err(SyncError::ContainerKekRepairInaccessible {
+                    container_id: stale_level_id,
+                })
+            }
+            Err(err) => Err(err),
         }
     }
 

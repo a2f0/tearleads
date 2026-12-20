@@ -96,11 +96,9 @@ fn decode_upsert_row_edit(
     now_iso: &str,
 ) -> Result<DocumentSessionEdit, EngineProtoError> {
     let row_id = require_non_empty(&e.row_id, "rowId")?.to_owned();
-    let fields: BTreeMap<String, String> = e
-        .fields
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let fields: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
+        e.fields.iter().map(|(k, v)| (k.clone(), v.clone())),
+    );
     let user_id = validate_opt_non_empty(e.user_id.as_deref(), "userId")?
         .unwrap_or(default_user_id)
         .to_owned();
@@ -251,11 +249,12 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
         let initial_seed_tag =
             validate_opt_non_empty(request.initial_seed_tag.as_deref(), "initialSeedTag")?
                 .map(str::to_owned);
-        let initial_fields: BTreeMap<String, String> = request
-            .initial_fields
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let initial_fields: BTreeMap<String, String> = tearleads_core::canonical::collect_btree_map(
+            request
+                .initial_fields
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
 
         let out = open_document_session_core(
             self.host,

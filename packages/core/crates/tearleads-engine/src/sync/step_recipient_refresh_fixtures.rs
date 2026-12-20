@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -38,18 +38,25 @@ use crate::test_support::{FixedClock, TestRng};
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_principals::build_external_authority_json;
-use super::executor_trust::fetch_and_verify_container_projection;
+use super::executor_trust::{NoopRng, fetch_and_verify_container_projection};
 use super::mutations::{
     ContainerCreatePlan, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    rebase_container_writer_projection,
+    rebase_container_writer_projection, share_container,
 };
 use super::principal_sync::PrincipalPolicySignerKey;
 use super::projection_cache_stale_tests::document_in;
 use super::projections_wire::HeldProjectionCitations;
 use super::step_http::run_step_machine_blocking;
+use super::step_projection::FetchVerifiedProjectionStep;
+use super::step_recipient_refresh::MutationPorts;
 use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_stale_tests::lane_of;
 use super::verified_read::run_verified_read;
+
+#[path = "step_recipient_refresh_report.rs"]
+mod report;
+
+pub(super) use self::report::{Repaired, cited_version, cites_an_older_group};
 
 pub(super) const CLOCK: FixedClock = FixedClock(2_000);
 /// Indexes into the states of the group: with Bob, and after his removal.
@@ -431,65 +438,61 @@ pub(super) fn stop(_: &Value) -> HttpResponse {
     json_resp(403, &json!({ "error": "kept what it was sent" }))
 }
 
-/// What became of a request for a new key or a share.
-pub(super) struct Repaired {
-    /// The requests for a user or a group.
-    pub(super) reads: Vec<String>,
-    pub(super) writes: Vec<RecordedRequest>,
-    pub(super) result: Result<(), SyncError>,
-}
-
-impl Repaired {
-    pub(super) fn new(requests: Vec<RecordedRequest>, result: Result<(), SyncError>) -> Self {
-        let (writes, reads): (Vec<_>, Vec<_>) = requests
-            .into_iter()
-            .partition(|request| request.body.is_some());
-        Self {
-            reads: reads.into_iter().map(|read| read.url).collect(),
-            writes: writes
-                .into_iter()
-                .filter(|write| !write.url.ends_with("/query"))
-                .collect(),
-            result,
-        }
-    }
-
-    /// How often the server was asked for the group.
-    pub(super) fn group_reads(&self) -> usize {
-        let path = format!("/principals/group/{TEAM}/policy");
-        self.reads.iter().filter(|url| url.contains(&path)).count()
-    }
-
-    /// The version of the group that each write cites.
-    pub(super) fn cited(&self) -> Vec<u64> {
-        let bodies = self.writes.iter().filter_map(|write| write.body.as_ref());
-        bodies.filter_map(cited_version).collect()
-    }
-}
-
-/// The version of the group that a request cites.
-pub(super) fn cited_version(body: &Value) -> Option<u64> {
-    // A new folder comes with its document.
-    [body, &body["container"]]
-        .into_iter()
-        .find_map(|request| request["principalPolicyRefs"][0]["version"].as_u64())
-}
-
-/// The server's refusal of a request that cites an older state of the group.
-pub(super) fn cites_an_older_group(head: &GroupPrincipalPolicyRef) -> HttpResponse {
-    json_resp(
-        409,
-        &json!({
-            "error": "a newer policy exists",
-            "code": "principal_policy_stale",
-            "principalHeads": [{
-                "principalType": "group",
-                "principalId": head.principal_id,
-                "version": head.version,
-                "keyEpoch": head.key_epoch,
-                "keyFingerprint": head.key_fingerprint,
-                "stateHash": head.state_hash,
-            }],
-        }),
+/// The lane reads `folders` in one request, the first as its target.
+pub(super) fn read_folders(
+    lane: &mut DefaultSyncLaneExecutor,
+    db: &mut NativeSqliteConnection,
+    http: &mut impl HttpPort,
+    folders: &[&Value],
+) -> Result<(), SyncError> {
+    let mut ids = folders
+        .iter()
+        .map(|it| it["containerId"].as_str().unwrap().to_owned());
+    let mut step = FetchVerifiedProjectionStep::container_batch(ids.next().unwrap(), ids.collect());
+    let mut warmed = BTreeSet::new();
+    run_step_machine_blocking(
+        lane,
+        db,
+        &mut authed_mock_client(http, &CLOCK),
+        &PureRustBulkCrypto,
+        &mut NoopRng,
+        &mut HeldProjectionCitations::default(),
+        SIGNED_AT,
+        |deps, incoming| step.step(deps, incoming, &mut warmed),
     )
+    .map(drop)
+}
+
+/// The page holds `folder` and shares it with `recipient`.
+pub(super) fn share_from_the_page(
+    lane: &mut DefaultSyncLaneExecutor,
+    db: &mut NativeSqliteConnection,
+    http: &mut impl HttpPort,
+    folder: &Value,
+    recipient: &ContainerShareRecipient<'_>,
+) -> Result<(), SyncError> {
+    let mut ports = MutationPorts {
+        exec: lane,
+        storage: db,
+        client: &mut authed_mock_client(http, &CLOCK),
+        crypto: &PureRustBulkCrypto,
+        rng: &mut SplitMixRng(9),
+        held: &mut HeldProjectionCitations::default(),
+    };
+    ports.retry_with_current(SIGNED_AT, |ports| {
+        share_container(
+            ports.storage,
+            ports.client,
+            ports.crypto,
+            ports.rng,
+            ports.held,
+            folder["containerId"].as_str().unwrap(),
+            folder.clone(),
+            recipient,
+            None,
+            &ports.exec.mutation_context(SIGNED_AT),
+            &mut StringMap::new(),
+        )
+        .map(drop)
+    })
 }

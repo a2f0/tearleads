@@ -22,6 +22,16 @@ use super::tables::LOCAL_REPAIRS;
 /// the build after it has to repeat this repair under a new name.
 const MANIFEST_EPOCHS: &str = "manifest_epochs_1";
 
+/// The repair that has the listings read again whose position moved past a folder
+/// that is still hidden although its user can reach it.
+///
+/// Earlier builds showed a removed folder again only for a mark that the server
+/// leaves out when access comes back. The listing that named the folder moved its
+/// position on all the same, so no later one names it. If such a build is served
+/// again, it passes over folders again, and the build after it has to repeat this
+/// repair under a new name.
+const HIDDEN_FOLDERS: &str = "hidden_folders_1";
+
 /// Records above the manifest epoch that this device verified last, which are the
 /// only ones that can have had a listing passed over. No listing looks older than
 /// a record below it, such as one from an older backup.
@@ -59,41 +69,52 @@ const WRONG: &str = r#"WITH placed AS MATERIALIZED (
     FROM placed
 )"#;
 
+type Repair<S> = fn(&mut S) -> Result<(), SchemaError>;
+
 /// Makes the corrections that this database has not had yet: after opening it,
 /// and after a backup has replaced its rows.
 ///
 /// The app must open without them, so a failure is undone, noted in
 /// `local_repairs`, and tried again the next time.
 pub fn run_local_repairs<S: StoragePort + ?Sized>(storage: &mut S, now_ms: i64) {
-    if let Err(err) = repair_manifest_epochs(storage, now_ms) {
-        let _ = note_outcome(storage, None, Some(&err.to_string()));
+    let repairs: [(&str, Repair<S>); 2] = [
+        (MANIFEST_EPOCHS, correct_manifest_epochs),
+        (HIDDEN_FOLDERS, list_hidden_folders_again),
+    ];
+    for (name, correct) in repairs {
+        if let Err(err) = repair_once(storage, name, now_ms, correct) {
+            let _ = note_outcome(storage, name, None, Some(&err.to_string()));
+        }
     }
 }
 
-fn repair_manifest_epochs<S: StoragePort + ?Sized>(
+fn repair_once<S: StoragePort + ?Sized>(
     storage: &mut S,
+    name: &str,
     now_ms: i64,
+    correct: Repair<S>,
 ) -> Result<(), SchemaError> {
     // A restored backup has just dropped the table.
     exec_plain(storage, LOCAL_REPAIRS.create_sql)?;
     let done = storage.exec(&SqlQuery {
         sql: r#"SELECT 1 FROM "local_repairs" WHERE name = ?1 AND repaired_at IS NOT NULL"#
             .to_owned(),
-        bindings: vec![SqlValue::Text(MANIFEST_EPOCHS.to_owned())],
+        bindings: vec![SqlValue::Text(name.to_owned())],
     })?;
     if !done.rows.is_empty() {
         return Ok(());
     }
     // A backup from an older build brings only the tables that build knew.
     ensure_all_client_tables(storage, now_ms)?;
-    with_savepoint(storage, MANIFEST_EPOCHS, |tx| {
-        correct_manifest_epochs(tx)?;
-        note_outcome(tx, Some(now_ms), None)
+    with_savepoint(storage, name, |tx| {
+        correct(tx)?;
+        note_outcome(tx, name, Some(now_ms), None)
     })
 }
 
 fn note_outcome<S: StoragePort + ?Sized>(
     storage: &mut S,
+    name: &str,
     repaired_at: Option<i64>,
     last_error: Option<&str>,
 ) -> Result<(), SchemaError> {
@@ -104,7 +125,7 @@ fn note_outcome<S: StoragePort + ?Sized>(
                 WHERE "local_repairs".repaired_at IS NULL"#
             .to_owned(),
         bindings: vec![
-            SqlValue::Text(MANIFEST_EPOCHS.to_owned()),
+            SqlValue::Text(name.to_owned()),
             repaired_at.map_or(SqlValue::Null, SqlValue::Integer),
             last_error.map_or(SqlValue::Null, |text| SqlValue::Text(text.to_owned())),
         ],
@@ -148,5 +169,17 @@ UPDATE "documents"
   FROM wrong
  WHERE wrong.own AND "documents".app_kind = wrong.app_kind AND "documents".local_id = wrong.local_id"#
         ),
+    )
+}
+
+/// Forgets the positions of all folder listings if a folder is hidden. Nothing on
+/// this device says for sure where it lies, as it may have been moved since.
+fn list_hidden_folders_again<S: StoragePort + ?Sized>(storage: &mut S) -> Result<(), SchemaError> {
+    exec_plain(
+        storage,
+        r#"DELETE FROM "container_sync_watermarks"
+ WHERE lane_kind = 'container_parent'
+   AND EXISTS (SELECT 1 FROM "container_hydration_tombstones"
+                WHERE reason = 'access_revoked' AND cleared = 0)"#,
     )
 }

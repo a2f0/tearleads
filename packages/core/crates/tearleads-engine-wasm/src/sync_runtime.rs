@@ -61,6 +61,9 @@ pub(crate) struct WasmSyncRuntime {
     /// Subject IDs of `409 -> 404` parked creates awaiting one-time org-wide
     /// parent widening; removed once widened.
     pub(crate) pending_deleted_create_widening: BTreeSet<String>,
+    /// Folders whose listed role waits for their signed head. A create of the
+    /// same system folder is held back until then.
+    pub(crate) claimed_role_ids: BTreeSet<String>,
     /// Explicit per-intent completion-time backoff for recoverable adoption read refusals.
     pub(crate) adoption_retry_state: StringMap<AdoptionRetry>,
     /// Unused login WebSocket ticket carried across pre-auth -> authenticated `syncInit`.
@@ -107,6 +110,7 @@ impl WasmSyncRuntime {
             session_root_binding: None,
             rejected_reconcile_targets: BTreeSet::new(),
             pending_deleted_create_widening: BTreeSet::new(),
+            claimed_role_ids: BTreeSet::new(),
             adoption_retry_state: StringMap::new(),
             pending_login_ws_ticket: None,
             primed_bootstrap: None,
@@ -162,6 +166,7 @@ impl WasmSyncRuntime {
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
             self.pending_deleted_create_widening.clear();
+            self.claimed_role_ids.clear();
             self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
             self.memberships.clear();
@@ -232,6 +237,15 @@ impl WasmSyncRuntime {
         self.driver
             .transition(DriverEvent::WsStateChanged(ws_state), effects);
         effects.extend(ws_effects);
+    }
+
+    /// The page asks for the attachments of a note, so its lost files are tried
+    /// once more. The page asks by itself only once for each lost file.
+    pub(crate) fn retry_attachment_sync(&mut self, local_id: String, document_id: String) {
+        if let Some(executor) = self.executor.as_mut() {
+            executor.retry_lost_files(&local_id);
+        }
+        self.request_attachment_sync(local_id, document_id);
     }
 
     pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
@@ -385,6 +399,10 @@ impl WasmSyncRuntime {
             }
             PendingHttpOp::AttachmentSync(att_op) => {
                 self.finish_live_attachment_sync(host, blob_encryption, *att_op, response, effects);
+                None
+            }
+            PendingHttpOp::ContainerRestorations(op) => {
+                self.finish_container_restorations(host, *op, response, effects);
                 None
             }
             PendingHttpOp::DocumentPullPage(op) => {

@@ -183,7 +183,7 @@ fn a_refused_link_change_is_signed_again_only_if_it_is_still_wanted() {
             &mut HeldProjectionCitations::default(),
             &id,
             "ctr-other",
-            DocumentLinkSetOp::Link.only_if(&|_| Ok(wanted_again || !refused.get())),
+            DocumentLinkSetOp::Link.only_if(&|_, _, _| Ok(wanted_again || !refused.get())),
             NOW,
         );
         assert_eq!(outcome.unwrap().mutated, wanted_again);
@@ -228,6 +228,7 @@ fn a_kept_document_is_not_used_once_one_of_its_containers_has_changed() {
     accept_container_projection(
         &mut world.db,
         &world.current,
+        exec.author(),
         exec.signer_public_keys(),
         &StringMap::new(),
         NOW,

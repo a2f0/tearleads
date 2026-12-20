@@ -71,7 +71,16 @@ impl Groups {
             keyring_entries_override: None,
             author: &actor.author,
             caller_keys: &keys_of(actor),
-            user_targets: &StringMap::from([(USER_ID.to_owned(), actor.target.clone())]),
+            user_targets: &StringMap::from([
+                (USER_ID.to_owned(), actor.target.clone()),
+                (
+                    BOB_ID.to_owned(),
+                    UserEncryptionTarget {
+                        user_id: BOB_ID.to_owned(),
+                        ..live_actor(&self.fx.bob, ORG_ID).target
+                    },
+                ),
+            ]),
             group_policies: &StringMap::from([(GROUP_ID.to_owned(), group)]),
             checkpoints: &RecipientCheckpoints::load(&mut HostStoragePort::new(&self.host))
                 .unwrap(),

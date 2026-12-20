@@ -9,14 +9,16 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::host_bridge::HostStoragePort;
-use crate::tests_answered_workflows::members_answer;
+use crate::tests_answered_workflows::{hold_directory, members_answer};
 use crate::tests_http_slot_races::{
     identity_answer, import_user, import_user_by, open_replay, with_open_replay,
 };
 use crate::tests_http_slots::{Sync, sends_http};
 use crate::tests_live_sync::setup_authed_engine;
 use crate::tests_remote_auth_ops::{call_raw, first_http};
-use crate::tests_remote_org_groups::{GroupFixture, MEMBER_GRP, ORG_ID, build_fixture};
+use crate::tests_remote_org_groups::{
+    GroupFixture, MEMBER_GRP, ORG_ID, build_fixture, cache_policy,
+};
 
 #[test]
 fn raising_a_pin_never_writes_under_an_open_replay() {
@@ -149,6 +151,8 @@ fn a_cached_history_changes_no_keys_under_a_replay() {
     let (host, state, _) = setup_authed_engine(true);
     let mut sync = Sync { host, state };
     let fx = build_fixture(&sync.host);
+    hold_directory(&sync.host, &fx.directory);
+    cache_policy(&sync.host, &fx.admins);
     let knows_group = |sync: &Sync| {
         let runtime = sync.state.sync.as_ref().unwrap();
         let executor = runtime.executor.as_ref().unwrap();

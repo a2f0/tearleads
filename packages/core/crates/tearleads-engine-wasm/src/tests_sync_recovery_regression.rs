@@ -270,7 +270,7 @@ fn cancel_inflight_live_sync_distinguishes_metadata_and_document_lanes() {
     rt.driver.transition(
         DriverEvent::StartHttp(PendingHttpOp::DocumentSync(Box::new(DocumentSyncOpState {
             request_id: meta_req_id,
-            admitted_key: "meta:meta-1".to_owned(),
+            admitted_key: "meta:c-1:meta-1".to_owned(),
             admitted_token: 1,
             local_id: "c-1".to_owned(),
             document_id: "meta-1".to_owned(),

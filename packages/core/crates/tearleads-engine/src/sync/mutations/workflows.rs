@@ -14,6 +14,7 @@ use super::super::executor_trust::cache_verified_container_projection;
 use super::super::group_owners::check_stored_group_owners;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
+use super::super::root_founders::{Founders, check_organization};
 use super::super::step_projection_checkpoints::{
     accept_container_projection, advance_document_manifest_checkpoint,
     container_projection_is_current,
@@ -25,7 +26,7 @@ use super::ack_persist::{
 };
 use super::ack_verify::parse_and_verify_container_mutation_ack;
 use super::ancestor_repair::{
-    fetch_single_container_projection, projection_for_rekey, projection_with_current_ancestors,
+    fetch_single_container_projection, projection_for_rotation, projection_with_current_ancestors,
 };
 use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::carried_rekeys::submit_rotation_carrying_descendants;
@@ -36,6 +37,7 @@ use super::plan_rekey::{
 use super::plan_revoke::build_container_revoke_plan;
 use super::plan_share::{ContainerShareRecipient, build_container_share_plan};
 use super::projection_verify::verify_document_writer_projection;
+use super::stale_levels::StaleLevels;
 use super::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, ContainerMutationAck, ContainerMutationPlanHead,
     ContainerRotationAck, classify_container_mutation_http_error,
@@ -53,6 +55,9 @@ pub struct ContainerMutationContext<'a> {
     pub caller_keys: &'a CallerUnwrapKeys,
     /// Verified current user encryption targets indexed by `userId`.
     pub user_targets: &'a tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    /// Verified user device-chain histories indexed by `userId`, when backed by a live executor.
+    pub user_chain_histories:
+        Option<&'a tearleads_core::canonical::StringMap<super::super::TrustedUserChainHistory>>,
     /// Verified current group principal policies indexed by `principalId`.
     pub group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     /// Trusted ML-DSA-87 public keys indexed by `(userId, deviceId, fingerprint)`
@@ -83,6 +88,21 @@ impl ContainerMutationContext<'_> {
         }
     }
 
+    /// Loads [`RecipientCheckpoints`] and attaches `user_chain_histories` when available.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Repo`] if the database cannot be read.
+    pub fn load_checkpoints<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+    ) -> Result<RecipientCheckpoints, SyncError> {
+        let checkpoints = RecipientCheckpoints::load(storage)?;
+        Ok(match self.user_chain_histories {
+            Some(histories) => checkpoints.with_user_histories(histories),
+            None => checkpoints,
+        })
+    }
+
     /// See [`accept_container_projection`].
     pub(crate) fn accept<S: StoragePort + ?Sized>(
         &self,
@@ -92,6 +112,7 @@ impl ContainerMutationContext<'_> {
         accept_container_projection(
             storage,
             projection,
+            self.author,
             self.signer_public_keys,
             self.group_policies,
             self.now_iso,
@@ -111,6 +132,7 @@ impl ContainerMutationContext<'_> {
             self.group_policies,
         )?;
         check_stored_group_owners(storage, projection, self.group_policies)?;
+        check_organization(storage, &Founders::known_to(self.author, false), projection)?;
         advance_document_manifest_checkpoint(storage, projection, self.now_iso)
     }
 
@@ -323,10 +345,10 @@ where
     R: RngPort + ?Sized,
 {
     let accepted = ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
-    let projection = &*projection_for_rekey(
-        storage, client, crypto, rng, held, accepted, ctx, known_keks,
+    let projection = &*projection_for_rotation(
+        storage, client, crypto, rng, held, accepted, false, ctx, known_keks,
     )?;
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = ctx.load_checkpoints(storage)?;
     let input = ctx.rotation_input(
         projection,
         keyring_entries_override,
@@ -388,13 +410,20 @@ where
     if matches!(accepted, Cow::Owned(_)) {
         return Err(outdated());
     }
-    let projection = &*projection_for_rekey(
-        storage, client, crypto, rng, held, accepted, ctx, known_keks,
+    let except_group = (subject_type == "group").then_some(subject_id);
+    let renew_leaf = StaleLevels::leaf_has_newer_group_key(
+        storage,
+        &accepted,
+        ctx.group_policies,
+        except_group,
+    )?;
+    let projection = &*projection_for_rotation(
+        storage, client, crypto, rng, held, accepted, renew_leaf, ctx, known_keks,
     )?;
     if direct_grants(projection) != direct_grants(chosen_for) {
         return Err(outdated());
     }
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = ctx.load_checkpoints(storage)?;
     let input = ctx.rotation_input(projection, None, &checkpoints, known_keks);
     let plan = build_container_revoke_plan(crypto, rng, &input, subject_type, subject_id)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;

@@ -25,6 +25,7 @@ use super::plan_move_recite::{
     AppliedContainerMove, MovePlanOutcome, build_container_move_plan, build_container_recite_plan,
 };
 use super::projection_verify::verify_container_writer_projection;
+use super::stale_levels::StaleLevels;
 use super::wire_types::{
     ContainerReciteAck, MAX_CONTAINER_PATH_LENGTH, MAX_RECITES_PER_PASS,
     classify_container_mutation_http_error,
@@ -32,7 +33,6 @@ use super::wire_types::{
 use super::workflows::{
     ContainerMutationContext, RotatedContainerResult, finish_rotation_workflow,
 };
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Outcome of [`move_container`] or [`replay_move_container`].
 #[derive(Debug)]
@@ -94,16 +94,33 @@ where
         // The repair can change folders above the source too.
         source_projection = ctx.accept_held(storage, client, held, source_projection)?;
     }
+    if !is_applied
+        && StaleLevels::leaf_has_newer_group_key(
+            storage,
+            &source_projection,
+            ctx.group_policies,
+            None,
+        )?
+        && let Some(renewed) = projection_for_wrapping(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            &source_projection,
+            ctx,
+            known_keks,
+        )?
+    {
+        source_projection = Cow::Owned(renewed);
+        dest_projection = ctx.accept_held(storage, client, held, dest_projection)?;
+    }
     let (source_projection, dest_projection) = (&*source_projection, &*dest_projection);
+    let checkpoints = ctx.load_checkpoints(storage)?;
     let outcome = build_container_move_plan(
         crypto,
         rng,
-        &ctx.rotation_input(
-            source_projection,
-            None,
-            &RecipientCheckpoints::load(storage)?,
-            known_keks,
-        ),
+        &ctx.rotation_input(source_projection, None, &checkpoints, known_keks),
         dest_projection,
         adopt_applied_move,
     )?;

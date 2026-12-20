@@ -15,13 +15,17 @@ use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
     MAX_ROTATION_CONTAINER_REKEYS, UserEncryptionTarget, build_container_rekey_plan,
-    build_container_revoke_plan, build_container_share_plan, rebase_on_deepest_ancestor,
+    build_container_revoke_plan, build_container_share_plan, check_unread_people_of_folders,
+    is_missing_projection_signer, place_served_descendant, rebase_on_deepest_ancestor,
     speculative_projection_from_rotation_plan,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
-use tearleads_engine::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
+use tearleads_engine::sync::{
+    SyncError, TrustedUserChainHistory, WriterKeyMap, check_known_organization,
+    warm_missing_projection_device_signers,
+};
 use zeroize::Zeroizing;
 
 use crate::commands_remote_org_remat_targets::{GrantTargetOp, expand_and_sort_grant_targets};
@@ -52,6 +56,7 @@ pub(crate) struct PlannedGroupBatch {
 pub(crate) struct RematMutationInputs<'a> {
     pub(crate) author: &'a ContainerMutationAuthor,
     pub(crate) user_targets: &'a StringMap<UserEncryptionTarget>,
+    pub(crate) user_chain_histories: Option<&'a StringMap<TrustedUserChainHistory>>,
     pub(crate) caller_keys: &'a CallerUnwrapKeys,
     pub(crate) group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
     pub(crate) now_iso: &'a str,
@@ -63,6 +68,7 @@ impl RematMutationInputs<'_> {
             author: self.author,
             caller_keys: self.caller_keys,
             user_targets: self.user_targets,
+            user_chain_histories: self.user_chain_histories,
             group_policies: self.group_policies,
             signer_public_keys: signers,
             now_iso: self.now_iso,
@@ -79,6 +85,78 @@ pub(crate) struct RematClientPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) warmed_chains: &'a mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
 }
 
+/// Reads the folders `ids` without verifying them, leaving out any folder in
+/// `may_be_deleted` that the server says was deleted. See [`query_folders_to_rewrite`].
+fn fetch_raw_projections_batch<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    held: &mut HeldProjectionCitations,
+    ids: &[String],
+    may_be_deleted: &BTreeSet<String>,
+) -> Result<BTreeMap<String, Value>, SyncError> {
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let raw_projs = query_folders_to_rewrite(
+        storage,
+        client.as_sync_client_mut(),
+        held,
+        ids,
+        may_be_deleted,
+    )?;
+    let mut out = BTreeMap::new();
+    for (container_id, projection) in raw_projs {
+        let _ = out.insert(container_id, projection);
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_projections_batch<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    ids: &[String],
+    raw: &BTreeMap<String, Value>,
+    signers: &mut WriterKeyMap,
+    warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
+    author: &ContainerMutationAuthor,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let proj_refs: Vec<&Value> = ids.iter().filter_map(|id| raw.get(id)).collect();
+    warm_missing_projection_device_signers(
+        storage,
+        client.as_sync_client_mut(),
+        &proj_refs,
+        None,
+        signers,
+        warmed_chains,
+        now_iso,
+    )?;
+    let mut unread_signers = Vec::new();
+    for id in ids {
+        let Some(projection) = raw.get(id) else {
+            continue;
+        };
+        match accept_container_projection(
+            storage,
+            projection,
+            author,
+            signers,
+            group_policies,
+            now_iso,
+        ) {
+            Ok(()) => {}
+            Err(err) if is_missing_projection_signer(&err) => unread_signers.push(id.clone()),
+            Err(err) => return Err(err),
+        }
+    }
+    if !unread_signers.is_empty() {
+        return Err(SyncError::SignersUnread(unread_signers));
+    }
+    Ok(())
+}
+
 /// Reads the folders `ids` and verifies them, except one of `may_be_deleted` that the
 /// server says was deleted. See [`query_folders_to_rewrite`].
 #[allow(clippy::too_many_arguments)]
@@ -91,35 +169,23 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     may_be_deleted: &BTreeSet<String>,
     signers: &mut WriterKeyMap,
     warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
+    author: &ContainerMutationAuthor,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
-    if ids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let raw_projs = query_folders_to_rewrite(
+    let raw = fetch_raw_projections_batch(storage, client, held, ids, may_be_deleted)?;
+    verify_projections_batch(
         storage,
-        client.as_sync_client_mut(),
-        held,
+        client,
         ids,
-        may_be_deleted,
-    )?;
-    let proj_refs: Vec<&Value> = raw_projs.iter().map(|(_, p)| p).collect();
-    warm_missing_projection_device_signers(
-        storage,
-        client.as_sync_client_mut(),
-        &proj_refs,
-        None,
+        &raw,
         signers,
         warmed_chains,
+        author,
+        group_policies,
         now_iso,
     )?;
-    let mut out = BTreeMap::new();
-    for (container_id, projection) in raw_projs {
-        accept_container_projection(storage, &projection, signers, group_policies, now_iso)?;
-        let _ = out.insert(container_id, projection);
-    }
-    Ok(out)
+    Ok(raw)
 }
 
 pub(crate) fn speculative_share_projection(
@@ -178,6 +244,25 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
         ))
     })?;
     let targets = expand_and_sort_grant_targets(target, state)?;
+
+    // Check every rotating target's direct user grants at once so all omitted users are read
+    // in a single round instead of one container per retry.
+    let mut rotating = Vec::new();
+    for (_, cid, op) in &targets {
+        let is_revoked = target.revoked_container_id == Some(cid.as_str());
+        if matches!(op, GrantTargetOp::IntermediateRekey) || is_revoked || target.key_rotated {
+            let base_proj = state.projections_by_id.get(cid).ok_or_else(|| {
+                SyncError::Protocol(format!("missing projection for container '{cid}'"))
+            })?;
+            rotating.push(base_proj);
+        }
+    }
+    check_unread_people_of_folders(
+        rotating,
+        &ctx.author.signer_user_id,
+        ctx.user_targets,
+        checkpoints,
+    )?;
 
     let crypto = &PureRustBulkCrypto;
     let mut heads = Vec::with_capacity(targets.len());
@@ -263,6 +348,7 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
         author: ctx.author,
         caller_keys: ctx.caller_keys,
         user_targets: ctx.user_targets,
+        user_chain_histories: ctx.user_chain_histories,
         group_policies: &member_policies,
         signer_public_keys: ctx.signer_public_keys,
         now_iso: ctx.now_iso,
@@ -311,23 +397,51 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
             "server requested carried descendant rekeys that are already present".to_owned(),
         ));
     }
-    let fetched = fetch_verified_projections_batch(
+    // Fetch raw projections and validate known cross-org conflicts and placement under
+    // planned rotations before warming signers, verifying signatures, or emitting SignersUnread.
+    let fetched = fetch_raw_projections_batch(
         ports.storage,
         ports.client,
         ports.held,
         &to_fetch,
         &BTreeSet::new(),
-        ports.signers,
-        ports.warmed_chains,
-        inputs.group_policies,
-        inputs.now_iso,
     )?;
-    let crypto = &PureRustBulkCrypto;
-    let checkpoints = RecipientCheckpoints::load(ports.storage)?;
+    let mut served_list = Vec::with_capacity(to_fetch.len());
     for cid in &to_fetch {
         let served = fetched.get(cid).ok_or_else(|| {
             SyncError::Protocol(format!("missing carried descendant projection '{cid}'"))
         })?;
+        check_known_organization(ports.storage, served)?;
+        let _ = place_served_descendant(
+            served,
+            cid,
+            &inputs.author.organization_id,
+            &state.authored_paths,
+        )?;
+        served_list.push((cid, served));
+    }
+    verify_projections_batch(
+        ports.storage,
+        ports.client,
+        &to_fetch,
+        &fetched,
+        ports.signers,
+        ports.warmed_chains,
+        inputs.author,
+        inputs.group_policies,
+        inputs.now_iso,
+    )?;
+    let crypto = &PureRustBulkCrypto;
+    let checkpoints = inputs
+        .as_ctx(ports.signers)
+        .load_checkpoints(ports.storage)?;
+    check_unread_people_of_folders(
+        served_list.iter().map(|(_, served)| *served),
+        &inputs.author.signer_user_id,
+        inputs.user_targets,
+        &checkpoints,
+    )?;
+    for (cid, served) in served_list {
         let rebased =
             rebase_on_deepest_ancestor(served, &state.authored_paths).ok_or_else(|| {
                 SyncError::Protocol(format!(

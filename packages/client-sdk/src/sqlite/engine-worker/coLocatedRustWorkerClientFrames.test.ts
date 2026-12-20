@@ -6,8 +6,8 @@ import {
   CoLocatedRustWorkerClient,
 } from "./coLocatedRustWorkerClient";
 import type {
+  CoLocatedRustWorkerMessage,
   CoLocatedRustWorkerRequest,
-  CoLocatedRustWorkerResponse,
   CoLocatedRustWorkerResultPayload,
 } from "./coLocatedRustWorkerProtocol";
 
@@ -43,7 +43,8 @@ function createStubWorker(
   const listeners = new Set<(event: MessageEvent<unknown>) => void>();
   const frames: PostedFrame[] = [];
   const answers: Uint8Array[] = [];
-  const emit = (data: CoLocatedRustWorkerResponse) => {
+  let reported = false;
+  const emit = (data: CoLocatedRustWorkerMessage) => {
     for (const listener of Array.from(listeners)) {
       listener(new MessageEvent("message", { data }));
     }
@@ -57,6 +58,9 @@ function createStubWorker(
     ) {
       if (type === "message") {
         listeners.add(listener as (event: MessageEvent<unknown>) => void);
+        if (reported) return;
+        reported = true;
+        queueMicrotask(() => emit({ event: "workerStarted" }));
       }
     },
     postMessage(request: CoLocatedRustWorkerRequest, transfer) {

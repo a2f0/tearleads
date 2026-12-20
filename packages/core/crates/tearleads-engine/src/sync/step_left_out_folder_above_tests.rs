@@ -11,6 +11,7 @@ use crate::sync_container_test_helpers::SplitMixRng;
 
 use super::SyncError;
 use super::coordinator::classify_sync_error;
+use super::folder_key_currency::fixture::devices_of;
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_left_out_folder_attach_tests::{files_to_send, sync_the_file, with_a_file};
 use super::step_left_out_folder_fixtures::{FOLDER, LeftOut, keep};
@@ -47,7 +48,13 @@ fn nothing_new_is_sent_until_others_have_renewed_the_folder_above() {
         let rng = &mut SplitMixRng(9);
         let alice = &left_out.team.alice;
         let (folder, _) = share_container_at(rng, &left_out.old, alice, &carol, "read", SIGNED_AT);
+        let devices = devices_of(&carol);
         left_out.team.lane.register_user_target(carol.target);
+        let _ = left_out
+            .team
+            .lane
+            .trusted_chain_histories
+            .insert(devices.user_id.clone(), devices);
         left_out.old = folder.clone();
         let mut everything = left_out.folders.borrow().clone();
         keep(&mut everything, &folder);

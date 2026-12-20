@@ -115,9 +115,9 @@ fn repair(learned: Learned, served: &[usize]) -> CarriedRekey {
         NOW,
         |deps, incoming| {
             if !has_learned && (learned == Learned::Before || queries.get() == 1) {
-                let signers = deps.exec.signer_public_keys();
-                let groups = StringMap::new();
-                accept_container_projection(deps.storage, &states[1], signers, &groups, NOW)?;
+                let (author, signers) = (deps.exec.author(), deps.exec.signer_public_keys());
+                let (learned, none) = (&states[1], StringMap::new());
+                accept_container_projection(deps.storage, learned, author, signers, &none, NOW)?;
                 deps.exec.note_trust_commit();
                 has_learned = true;
             }

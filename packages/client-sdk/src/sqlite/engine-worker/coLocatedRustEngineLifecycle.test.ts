@@ -95,6 +95,7 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
     );
     detachMalformed();
     expect(malformedReplies).toEqual([
+      { event: "workerStarted" },
       {
         error: "Invalid co-located Rust engine request payload.",
         id: 998,

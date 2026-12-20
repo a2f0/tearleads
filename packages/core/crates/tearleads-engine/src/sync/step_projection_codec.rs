@@ -1,17 +1,21 @@
 //! Writer-projection query construction, batch response decoding, and staged
 //! policy batch filtering for [`super::step_projection::FetchVerifiedProjectionStep`].
 
+use std::collections::BTreeSet;
+
 use serde_json::{Map, Value};
 use tearleads_client::ports::StoragePort;
+use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
+use super::containers::container_roles::signed_metadata_document_id;
 use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::{extract_container_projection_item, extract_document_projection_item};
 use super::group_owners::check_group_owners;
-use super::mutations::projection_verify::{
-    verify_container_writer_projection, verify_document_writer_projection,
-};
+use super::mutations::author::GroupPrincipalPolicyRef;
+use super::mutations::projection_verify::signers_of_container_projection;
+use super::mutations::projection_verify_doc::signers_of_document_projection;
 use super::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, ProjectionBatchFailure,
     UsedHeldCitations,
@@ -20,7 +24,7 @@ use super::projections_wire::{
     HeldProjectionCitations, decode_container_writer_projections_batch,
     decode_document_writer_projections_batch,
 };
-use super::served_organization::hold_to_known_organization;
+use super::root_founders::check_organization;
 use super::step_projection::ProjectionTarget;
 
 #[inline(never)]
@@ -221,6 +225,11 @@ fn attach_authorizing_container_path(
             "container {container_id} metadataDocument documentId disagrees with expected {expected_did}"
         )));
     }
+    if signed_metadata_document_id(container_proj) != Some(expected_did) {
+        return Err(SyncError::Crypto(format!(
+            "container {container_id} signed head names another metadata document than {expected_did}"
+        )));
+    }
     let mut auth_path = container_proj.clone();
     let policy_evidence = auth_path
         .as_object_mut()
@@ -260,11 +269,16 @@ fn decode_container_metadata_result(
             DecodedContainerProjectionItem::Failure { .. } => {}
             DecodedContainerProjectionItem::Projection {
                 container_id: cid,
-                projection: container_proj,
+                projection: mut container_proj,
                 metadata_document,
                 metadata_document_failure,
             } => {
                 let is_primary = cid == container_id;
+                // Only a document has this field, and what reads the answer tells
+                // the two apart by it.
+                if let Some(fields) = container_proj.as_object_mut() {
+                    let _ = fields.remove("documentManifest");
+                }
                 let expected_did = if is_primary {
                     document_id
                 } else if let Some((_, edid)) =
@@ -274,6 +288,12 @@ fn decode_container_metadata_result(
                 } else {
                     continue;
                 };
+                if is_primary
+                    && signed_metadata_document_id(&container_proj)
+                        .is_some_and(|signed| signed != expected_did)
+                {
+                    return Ok((container_proj, Vec::new(), batch.used_citations));
+                }
                 if let Some(fail) = metadata_document_failure {
                     if is_primary {
                         return Err(batch_failure_to_sync_error(fail));
@@ -367,6 +387,29 @@ fn with_own_groups<S: StoragePort + ?Sized>(
     Ok((kept, left_out))
 }
 
+/// Verifies `projection`, which the server sent for `target`, or along with it as an extra.
+/// Returns the IDs of the users whose signatures that took.
+pub(super) fn verify_served(
+    target: &ProjectionTarget,
+    is_extra: bool,
+    projection: &Value,
+    signers: &super::WriterKeyMap,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+) -> Result<BTreeSet<String>, SyncError> {
+    let is_document = match target {
+        ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => true,
+        ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => false,
+        ProjectionTarget::ContainerMetadata { .. } => {
+            !is_extra || projection.get("documentManifest").is_some()
+        }
+    };
+    if is_document {
+        signers_of_document_projection(projection, signers, groups)
+    } else {
+        signers_of_container_projection(projection, signers, groups)
+    }
+}
+
 #[inline(never)]
 pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -375,63 +418,22 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
     extras: Vec<(String, Value)>,
     staged: &mut StagedGroupPolicyWarmup,
     signers: &super::WriterKeyMap,
-    groups: &tearleads_core::canonical::StringMap<
-        super::mutations::author::GroupPrincipalPolicyRef,
-    >,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<Vec<(String, Value)>, SyncError> {
     let mut merged_groups = groups.clone();
     merged_groups.extend(staged.policies.clone());
     let mut verified_extras = Vec::new();
     check_group_owners(storage, staged, projection)?;
     let (extras, mut any_extra_rejected) = with_own_groups(storage, staged, extras)?;
-    let mut hold = |projection: &Value| hold_to_known_organization(storage, projection).map(drop);
-    match target {
-        ProjectionTarget::Document(_) => {
-            verify_document_writer_projection(projection, signers, &merged_groups)?;
-        }
-        ProjectionTarget::DocumentBatch { .. } => {
-            verify_document_writer_projection(projection, signers, &merged_groups)?;
-            for (eid, eproj) in extras {
-                if verify_document_writer_projection(&eproj, signers, &merged_groups)
-                    .and_then(|()| hold(&eproj))
-                    .is_ok()
-                {
-                    verified_extras.push((eid, eproj));
-                } else {
-                    any_extra_rejected = true;
-                }
-            }
-        }
-        ProjectionTarget::Container(_) => {
-            verify_container_writer_projection(projection, &[], signers, &merged_groups)?;
-        }
-        ProjectionTarget::ContainerBatch { .. } => {
-            verify_container_writer_projection(projection, &[], signers, &merged_groups)?;
-            for (eid, eproj) in extras {
-                if verify_container_writer_projection(&eproj, &[], signers, &merged_groups)
-                    .and_then(|()| hold(&eproj))
-                    .is_ok()
-                {
-                    verified_extras.push((eid, eproj));
-                } else {
-                    any_extra_rejected = true;
-                }
-            }
-        }
-        ProjectionTarget::ContainerMetadata { .. } => {
-            verify_document_writer_projection(projection, signers, &merged_groups)?;
-            for (eid, eproj) in extras {
-                let ok = if eproj.get("documentManifest").is_some() {
-                    verify_document_writer_projection(&eproj, signers, &merged_groups).is_ok()
-                } else {
-                    verify_container_writer_projection(&eproj, &[], signers, &merged_groups).is_ok()
-                };
-                if ok && hold(&eproj).is_ok() {
-                    verified_extras.push((eid, eproj));
-                } else {
-                    any_extra_rejected = true;
-                }
-            }
+    let mut hold = |projection: &Value| check_organization(storage, &staged.founders, projection);
+    let _ = verify_served(target, false, projection, signers, &merged_groups)?;
+    for (eid, eproj) in extras {
+        let verified = verify_served(target, true, &eproj, signers, &merged_groups);
+        match verified.and_then(|_| hold(&eproj)) {
+            Ok(()) => verified_extras.push((eid, eproj)),
+            // A refused extra is left out. A database that cannot be read refuses nothing.
+            Err(err @ (SyncError::Repo(_) | SyncError::Port(_))) => return Err(err),
+            Err(_) => any_extra_rejected = true,
         }
     }
     hold(projection)?;
@@ -441,13 +443,16 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
         for (_, eproj) in &verified_extras {
             collect_projection_group_refs(eproj, &mut refs);
         }
-        // An organization's policy counts only if a group of an accepted projection
-        // needed it. Otherwise the server could serve a made-up one for the rest.
-        let organizations = tearleads_core::canonical::collect_btree_set(
+        // An organization's policy counts only if a group or the root of an accepted
+        // projection needed it. Otherwise the server could serve a made-up one for the rest.
+        let mut organizations = tearleads_core::canonical::collect_btree_set(
             refs.iter()
                 .filter(|r| staged.authority_parents.contains_key(&r.head.principal_id))
                 .map(|r| r.organization_id.clone()),
         );
+        for accepted in verified_extras.iter().map(|(_, it)| it).chain([projection]) {
+            organizations.extend(staged.founders.relied_on(storage, accepted)?);
+        }
         // An accepted projection names only groups of its own organization, so the
         // ID is enough here.
         let mut allowed = tearleads_core::canonical::collect_btree_set(

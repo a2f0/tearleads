@@ -237,6 +237,7 @@ impl WasmSyncRuntime {
         self.session_root_binding = None;
         self.rejected_reconcile_targets.clear();
         self.pending_deleted_create_widening.clear();
+        self.claimed_role_ids.clear();
         self.clear_adoption_retry_backoff();
         self.pending_login_ws_ticket = None;
         self.primed_bootstrap = None;

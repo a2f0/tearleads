@@ -11,6 +11,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
+import { createGroupNameRetry } from "./groupNameRetryMachine";
 import type { RuntimeSnapshot } from "./TearleadsProvider";
 import { useTearleads } from "./TearleadsProvider";
 
@@ -40,6 +41,7 @@ async function loadEngineOrgReadModelProjection(input: {
   readonly initialSyncTriggered: boolean;
   readonly isCurrent: () => boolean;
   readonly onInitialSyncTriggered: () => void;
+  readonly onNamesMissed: (delayMs: number) => void;
   readonly onProjection: (
     projection: OrganizationDirectoryAndGroups | null,
   ) => void;
@@ -80,6 +82,7 @@ async function loadEngineOrgReadModelProjection(input: {
     ...(apiBaseUrl ? { apiBaseUrl } : {}),
     client: engineClient,
     directory: projected,
+    onMissed: input.onNamesMissed,
     tearleads,
   });
   if (isCurrent()) {
@@ -97,7 +100,8 @@ function subscribeEngineOrgReadModelDemand(
   let active = true;
   let requestSeq = 0;
   let initialSyncTriggered = false;
-  const loadFromEngine = () => {
+  const loadFromEngine = (retry: boolean) => {
+    nameRetry.send({ retry, type: "read-started" });
     const seq = ++requestSeq;
     const isCurrent = () => active && seq === requestSeq;
     void loadEngineOrgReadModelProjection({
@@ -108,6 +112,11 @@ function subscribeEngineOrgReadModelDemand(
       isCurrent,
       onInitialSyncTriggered: () => {
         initialSyncTriggered = true;
+      },
+      onNamesMissed: (delayMs) => {
+        if (!isCurrent()) return;
+        const retryAt = Date.now() + delayMs;
+        nameRetry.send({ retryAt, type: "names-missed" });
       },
       onProjection,
       tearleads,
@@ -121,12 +130,21 @@ function subscribeEngineOrgReadModelDemand(
         );
     });
   };
-  const unsubscribe = engineClient.subscribe("org-manager", loadFromEngine);
-  loadFromEngine();
+  const nameRetry = createGroupNameRetry(() => loadFromEngine(true));
+  const unsubscribe = engineClient.subscribe("org-manager", () =>
+    loadFromEngine(false),
+  );
+  // A finished sync may have brought what a group name was missing.
+  const unsubscribeSync = engineClient.subscribe("explorer", () =>
+    nameRetry.send({ type: "sync-finished" }),
+  );
+  loadFromEngine(false);
   return () => {
     active = false;
     requestSeq += 1;
     unsubscribe();
+    unsubscribeSync();
+    nameRetry.stop();
   };
 }
 

@@ -67,12 +67,7 @@ function isPosInt(value: unknown): boolean {
 
 const CLAIM_TOKEN_ASCII_PATTERN = /^[!-~]{16,256}$/;
 
-const SECRET_CONTAINER_OPS = new Set<string>([
-  "create",
-  "move",
-  "rekey",
-  "revoke",
-]);
+const SECRET_CONTAINER_OPS = new Set<string>(["revoke"]);
 const SECRET_AUTH_OPS = new Set<string>([
   "login",
   "startDevicePairing",

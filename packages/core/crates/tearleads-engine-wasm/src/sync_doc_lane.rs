@@ -18,7 +18,9 @@ use tearleads_engine::sync::containers::{
 };
 use tearleads_engine::sync::coordinator::{AdmittedLane, SyncLaneKind};
 
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, format_epoch_ms_iso};
+use crate::host_bridge::{
+    EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
+};
 use crate::slice_dirty::DOCUMENT_ACCESS_SLICES;
 use crate::sync_effects::{
     DocumentLaneAdmittedEntry, DocumentLanePageState, PendingHttpOp, StepHttpPort,
@@ -146,6 +148,7 @@ impl WasmSyncRuntime {
         let now_iso = format_epoch_ms_iso(now_ms);
         let _ = step_container_document_lanes_batch(
             &mut storage,
+            &mut HostRng::new(host),
             &mut client,
             &self.engine.config().app_kind,
             &now_iso,
@@ -184,6 +187,7 @@ impl WasmSyncRuntime {
             page.lanes.iter().map(|l| l.entry.clone()).collect();
         let batch_res = step_container_document_lanes_batch(
             &mut storage,
+            &mut HostRng::new(host),
             &mut client,
             &app_kind,
             &now_iso,

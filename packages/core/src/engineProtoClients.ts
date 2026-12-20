@@ -57,10 +57,7 @@ export {
   BlobInfoSortDirection,
   BlobInfoSortKey,
 } from "./generated/tearleads/engine/v1/blobs_pb";
-export {
-  ContainerSyncState,
-  ContainerTombstoneReason,
-} from "./generated/tearleads/engine/v1/containers_pb";
+export { ContainerSyncState } from "./generated/tearleads/engine/v1/containers_pb";
 export {
   AuthoredPrincipalMutationKind,
   IdentityPinProvenance,
@@ -110,6 +107,7 @@ export function createEngineProtoClients(transport: CoreWasmTransport) {
     sync: createEngineSyncServiceClient(transport),
     system: createEngineSystemServiceClient(transport),
     thumbnails: createEngineThumbnailServiceClient(transport),
+    // Not in the engine file that the app downloads, see `dev-services`.
     vfs: createEngineVfsServiceClient(transport),
   });
 }

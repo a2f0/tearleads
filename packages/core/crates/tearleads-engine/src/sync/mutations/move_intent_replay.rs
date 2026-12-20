@@ -23,8 +23,8 @@ use super::super::executor_trust::{
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::wire_types::{
-    CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_PATH_TOO_DEEP,
-    park_or_propagate_intent_http_error,
+    CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_MUTATION_STATE_STALE,
+    CODE_CONTAINER_PATH_TOO_DEEP, park_or_propagate_intent_http_error,
 };
 use super::workflows_move_recite::{MovedContainerOutcome, move_container};
 use crate::sync::step_recipient_refresh::MutationPorts;
@@ -170,8 +170,10 @@ where
                 status: 409,
                 ref code,
                 ..
-            }) if used_primed
-                && attempt == 0
+            }) if attempt == 0
+                // Without a copy of its own, a lane has just read both folders, and
+                // only a change since then is a reason to read them again.
+                && (used_primed || code.as_deref() == Some(CODE_CONTAINER_MUTATION_STATE_STALE))
                 && !matches!(
                     code.as_deref(),
                     Some(

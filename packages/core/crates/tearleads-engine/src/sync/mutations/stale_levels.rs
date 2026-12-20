@@ -94,6 +94,29 @@ impl StaleLevels {
             newer_group_keys,
         })
     }
+
+    /// Whether the leaf folder of `projection` cites a group whose key is older than
+    /// `groups`, ignoring `except_group_id` (a group being revoked from the folder).
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::of`], including [`SyncError::RecipientBehind`] when
+    /// this device has verified a newer state of a cited group than `groups` holds.
+    pub fn leaf_has_newer_group_key<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        projection: &Value,
+        groups: &StringMap<GroupPrincipalPolicyRef>,
+        except_group_id: Option<&str>,
+    ) -> Result<bool, SyncError> {
+        let stale = Self::of(storage, projection, groups)?;
+        if stale.newer_group_keys.is_empty() {
+            return Ok(false);
+        }
+        let Some(leaf) = path_states(projection).last() else {
+            return Ok(false);
+        };
+        let outdated = groups_with_a_newer_key(leaf, groups)?.outdated;
+        Ok(outdated.into_iter().any(|id| except_group_id != Some(id)))
+    }
 }
 
 pub(super) fn container_id(level: &Value) -> Option<&str> {

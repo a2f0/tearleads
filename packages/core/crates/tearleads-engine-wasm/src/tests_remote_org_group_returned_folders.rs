@@ -2,9 +2,11 @@
 //! a new key in a request of its own before anything else is done with it: the server
 //! takes one change of each folder in a commit.
 
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::policy_snapshot::{load_cached_group_policy, opened_group_keys};
 use tearleads_engine::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::mutations::ContainerShareRecipient;
 
 use super::super::names::keys_of;
 use super::super::recipients::{cited, pin_identity};
@@ -123,16 +125,13 @@ impl SharedFolder {
         [group, (bob.target.key_fingerprint, bob.kem_sk)]
     }
 
-    /// Asks for a folder of Alice's to be moved into the group's folder.
-    fn ask_to_move_another_in(&mut self) -> Change {
-        let alice = live_actor(&self.groups.fx.alice, ORG_ID);
-        let from = (OTHER_ID, &self.other);
-        let moved = folder_in(&self.groups.host, from, BELOW_ID, &alice);
-        let into = json!({
-            "sourceProjection": moved, "destProjection": self.folder,
-            "containerId": BELOW_ID, "claimToken": "0123456789abcdef",
+    /// Asks for the group's folder to be shared with Bob.
+    fn ask_to_share_with_bob(&mut self) -> Change {
+        let with_bob = json!({
+            "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" },
         });
-        let asked = self.groups.ask_container("move", &moved, &into);
+        let folder = self.folder.clone();
+        let asked = self.groups.ask_container("share", &folder, &with_bob);
         self.next_change(asked)
     }
 }
@@ -269,34 +268,108 @@ fn a_removal_needs_no_request_of_its_own_for_the_folder() {
     assert_eq!(shared.incidents(), 1);
 }
 
-/// Taking the folder away from the group makes a new key in the commit as well. It is
-/// for Alice alone, and nothing that Bob has opens it.
-#[test]
-fn a_revoked_folder_needs_no_request_of_its_own() {
+/// Sets up a returned folder whose old key Bob can still open; `extra` may grant a second
+/// recipient before Bob leaves.
+fn returned_with_bob(
+    extra: impl FnOnce(&mut SharedFolder, &LiveActor),
+) -> (SharedFolder, [SecretKey; 2]) {
     let mut shared = SharedFolder::new();
     let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
-    // The group had the folder while he was in it.
     let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
     let group = cached_group(&shared.groups.host, GROUP_ID);
     shared.folder = shared.groups.shared_with(&group, &alice);
     let keys = shared.keys_of_bob();
+    extra(&mut shared, &alice);
     let _ = shared.commit_without_the_folder("removeUserFromGroup", &remove_bob());
-    let opened_by_bob = |wraps: &Value| opened_with(&keys, wraps).len();
-    let before = &shared.folder["containerKeks"][0]["wraps"];
-    assert_eq!(opened_by_bob(before), 1);
+    (shared, keys)
+}
 
-    let revoked = json!({ "containerId": CONTAINER_ID });
-    let asked = shared.groups.ask("revokeGrant", &revoked);
+/// Taking the folder away from the group makes a new key in the commit as well. It is
+/// for Alice alone, and nothing that Bob has opens it.
+#[test]
+fn a_revoked_folder_needs_no_request_of_its_own() {
+    let (mut shared, keys) = returned_with_bob(|_, _| {});
+    let before = &shared.folder["containerKeks"][0]["wraps"];
+    assert_eq!(opened_with(&keys, before).len(), 1);
+
+    let asked = shared
+        .groups
+        .ask("revokeGrant", &json!({ "containerId": CONTAINER_ID }));
     let commit = shared.next_change(asked);
     assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
     let change = change_of(CONTAINER_ID, &commit, "groupPolicy");
     assert_eq!(change["event"]["eventType"], "container.revoke");
     let old_key = &shared.folder["containerKeks"][0]["containerKeyEpochId"];
     assert_ne!(change["keyEpoch"]["id"], *old_key);
-    let recipients = change["wraps"].as_array().unwrap().iter();
-    let recipients: Vec<_> = recipients.map(|wrap| &wrap["recipientId"]).collect();
+    let recipients: Vec<_> = change["wraps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|wrap| &wrap["recipientId"])
+        .collect();
     assert_eq!(recipients, [USER_ID]);
-    assert_eq!(opened_by_bob(&change["wraps"]), 0);
+    assert_eq!(opened_with(&keys, &change["wraps"]).len(), 0);
+}
+
+/// Revoking a person keeps the folder's group references, so a folder behind one of its
+/// groups gets a new key first and then revokes the person under the newer group head.
+#[test]
+fn a_person_loses_a_returned_folder_after_it_gets_a_new_key() {
+    let (mut shared, keys) = returned_with_bob(|shared, alice| {
+        let group = cached_group(&shared.groups.host, GROUP_ID);
+        let bob = UserEncryptionTarget {
+            user_id: BOB_ID.to_owned(),
+            ..live_actor(&shared.groups.fx.bob, ORG_ID).target
+        };
+        let with_bob = ContainerShareRecipient::User {
+            target: &bob,
+            access_level: "read",
+        };
+        let groups_map = StringMap::from([(GROUP_ID.to_owned(), group)]);
+        shared.folder = shared
+            .groups
+            .share(&shared.folder, &with_bob, &groups_map, alice);
+    });
+    pin_identity(&shared.groups.host, USER_ID, &shared.groups.fx.alice);
+    shared.groups.sign_in();
+
+    let revoke = json!({
+        "subjectType": "user", "subjectId": BOB_ID, "claimToken": "0123456789abcdef",
+    });
+    let folder = shared.folder.clone();
+    let asked = shared.groups.ask_container("revoke", &folder, &revoke);
+    let new_key = shared.next_change(asked);
+    assert!(new_key.url.ends_with("/rekey"), "{}", new_key.url);
+    assert_eq!(*cited(&new_key.body), WITHOUT_BOB);
+    let revoked = shared.take_new_key(&new_key);
+    assert!(revoked.url.ends_with("/revoke"), "{}", revoked.url);
+    assert_eq!(*cited(&revoked.body), WITHOUT_BOB);
+    assert_eq!(opened_with(&keys, &revoked.body["wraps"]).len(), 0);
+}
+
+/// Revoking another group also keeps the remaining group's reference, so the folder
+/// gets a new key in a request of its own before that group's commit.
+#[test]
+fn another_group_loses_a_returned_folder_after_it_gets_a_new_key() {
+    let (mut shared, keys) = returned_with_bob(|shared, _| {
+        let grant = shared.ask_for_grant(MEMBER_GRP, "read");
+        assert!(grant.url.ends_with("/policy-commit"), "{}", grant.url);
+        let [before_grant, _] = shared.states();
+        let _ = shared.accept(&grant, &[&before_grant]);
+        let _ = shared.change_folder(change_of(CONTAINER_ID, &grant, "groupPolicy"));
+    });
+
+    let revoke = json!({ "groupId": MEMBER_GRP, "containerId": CONTAINER_ID });
+    let asked = shared.groups.ask("revokeGrant", &revoke);
+    let new_key = shared.next_change(asked);
+    assert!(new_key.url.ends_with("/rekey"), "{}", new_key.url);
+    assert_eq!(*cited(&new_key.body), WITHOUT_BOB);
+    let commit = shared.take_new_key(&new_key);
+    assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
+    let change = change_of(CONTAINER_ID, &commit, "groupPolicy");
+    assert_eq!(change["event"]["eventType"], "container.revoke");
+    assert_eq!(*cited(change), WITHOUT_BOB);
+    assert_eq!(opened_with(&keys, &change["wraps"]).len(), 0);
 }
 
 /// The folder has its new key, but the server refuses the commit.
@@ -322,10 +395,10 @@ fn a_refused_grant_is_reported_and_the_next_attempt_needs_no_other_key() {
 /// undone when it fails, so nothing would tell that the copy is an older one.
 #[test]
 fn a_failed_change_leaves_no_copy_from_before_the_new_key() {
-    for (is_move, is_taken) in [(false, true), (false, false), (true, true), (true, false)] {
+    for (is_share, is_taken) in [(false, true), (false, false), (true, true), (true, false)] {
         let mut shared = SharedFolder::with_a_copy();
-        let mut asked = if is_move {
-            shared.ask_to_move_another_in()
+        let mut asked = if is_share {
+            shared.ask_to_share_with_bob()
         } else {
             shared.ask_for_grant(MEMBER_GRP, "read")
         };
@@ -342,7 +415,7 @@ fn a_failed_change_leaves_no_copy_from_before_the_new_key() {
         let Groups { host, state, .. } = &mut shared.groups;
         let failed = deliver_json(host, state, asked.id, 409, &refusal);
         assert_eq!(failed["lastWorkflowResult"]["ok"], false, "{failed}");
-        assert_eq!(shared.has_a_copy(), !is_taken, "move {is_move}");
+        assert_eq!(shared.has_a_copy(), !is_taken, "share {is_share}");
     }
 }
 

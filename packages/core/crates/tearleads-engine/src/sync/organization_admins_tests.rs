@@ -17,7 +17,8 @@ use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_history::{
-    PrincipalHistoryFetchRequest, fetch_and_verify_principal_policy_history,
+    PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary,
+    fetch_and_verify_principal_policy_history,
 };
 use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, InitialOrgPolicyInput,
@@ -341,8 +342,20 @@ pub(super) fn read_on_the_page(
     db: &mut NativeSqliteConnection,
     server: &mut MockRosterHttp,
     alice: &RosterUser,
-    (principal_type, principal_id): (&str, &str),
+    principal: (&str, &str),
 ) {
+    let _ = read_on_the_page_as(db, server, &[alice], principal, None).unwrap();
+}
+
+/// The same read with the keys of `signers`, and with `authority` as the group
+/// whose admins may sign too.
+pub(super) fn read_on_the_page_as(
+    db: &mut NativeSqliteConnection,
+    server: &mut MockRosterHttp,
+    signers: &[&RosterUser],
+    (principal_type, principal_id): (&str, &str),
+    authority: Option<&Value>,
+) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
     const PAGE_CLOCK: FixedClock = FixedClock(1_775_100_000_000);
     let mut client = AdminHttpClient::new(ORIGIN, server, &PAGE_CLOCK).unwrap();
     let session = SessionContext {
@@ -352,13 +365,15 @@ pub(super) fn read_on_the_page(
         login_ws_ticket: None,
     };
     client.set_session(session).unwrap();
-    let signing_public_key = alice.root.signing_public_key.clone();
-    let signers = [PrincipalPolicySignerKey {
-        user_id: ALICE.to_owned(),
-        signing_key_fingerprint: hex_lower(&sha256_bytes(&signing_public_key)),
-        signing_public_key,
-    }];
-    let _ = fetch_and_verify_principal_policy_history(
+    let signers: Vec<_> = signers
+        .iter()
+        .map(|user| PrincipalPolicySignerKey {
+            user_id: user.user_id.to_owned(),
+            signing_key_fingerprint: hex_lower(&sha256_bytes(&user.root.signing_public_key)),
+            signing_public_key: user.root.signing_public_key.clone(),
+        })
+        .collect();
+    fetch_and_verify_principal_policy_history(
         db,
         &mut client,
         &PrincipalHistoryFetchRequest {
@@ -367,14 +382,13 @@ pub(super) fn read_on_the_page(
             principal_id,
             pinned_state_hash: None,
             signers: &signers,
-            external_authority: None,
+            external_authority: authority,
             expected_references: &[],
             now_iso: NOW_ISO,
             now_epoch_ms: 1_775_100_000_000,
             stage_id: None,
         },
     )
-    .unwrap();
 }
 
 /// The first policy of `organization_id` as `founder` would found it.

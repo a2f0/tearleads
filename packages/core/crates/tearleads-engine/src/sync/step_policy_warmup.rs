@@ -23,12 +23,14 @@ use super::executor_principals::{
     parse_verified_group_policy_ref, policy_satisfies_target, unwrap_current_group_kem_key,
 };
 use super::group_owners::{GroupClaims, GroupOwner, owner_of};
+use super::held_people::HeldPeople;
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::organization_admins::{OrganizationAdmins, OrganizationDirectory};
 use super::principal_sync::{ExpectedPrincipalHead, verify_principal_policy_bundle_json};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
 use super::step_policy_warmup_authority::OrganizationAuthority;
+use super::step_policy_warmup_founders::FounderReads;
 use super::step_policy_warmup_pages::PolicyRead;
 use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, validate_path_segment};
@@ -98,13 +100,18 @@ pub(super) struct GroupPolicyWarmupStep {
     /// By organization.
     pub(super) authorities: BTreeMap<String, OrganizationAuthority>,
     pub(super) authority_restarts: u8,
+    pub(super) founder_reads: FounderReads,
     /// The organization and the ID of the policy that is being verified.
     pub(super) checking: Option<(String, String)>,
     pub(super) pending_child: Option<Box<PendingChildPolicy>>,
+    /// People who were read for the folder that cites the policies, and are not stored.
+    pub(super) held: HeldPeople,
     /// The policies that took many answers to read and are not verified yet.
     pub(super) long_reads: BTreeSet<String>,
     pub(super) staged: StagedGroupPolicyWarmup,
     pub(super) refreshed_self_keys: bool,
+    /// Whether the server's answer is wanted even if a stored policy would do.
+    pub(super) skips_stored: bool,
     pub(super) sub: PolicyWarmupSubPhase,
 }
 
@@ -173,17 +180,20 @@ impl GroupPolicyWarmupStep {
             working_caller: deps.exec.caller_keys().clone(),
             authorities: BTreeMap::new(),
             authority_restarts: 0,
+            founder_reads: FounderReads::default(),
             checking: None,
             pending_child: None,
+            held: HeldPeople::default(),
             long_reads: BTreeSet::new(),
             staged: StagedGroupPolicyWarmup::default(),
             refreshed_self_keys: false,
+            skips_stored: false,
             sub: PolicyWarmupSubPhase::NextTarget,
         }
     }
 
     #[inline(never)]
-    pub(super) fn step<P: StepPorts>(
+    pub(super) fn advance<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
@@ -194,7 +204,7 @@ impl GroupPolicyWarmupStep {
             match std::mem::replace(&mut self.sub, PolicyWarmupSubPhase::NextTarget) {
                 PolicyWarmupSubPhase::NextTarget => {
                     let Some(target) = self.targets.pop_front() else {
-                        return Ok(SyncStepProgress::Done(self.finalize_staged(deps)));
+                        return self.ask_next_founder(deps);
                     };
                     if let Some(req) = self.start_next_target(deps, &author_uid, target)? {
                         return Ok(SyncStepProgress::NeedHttp(req));
@@ -342,7 +352,7 @@ impl GroupPolicyWarmupStep {
         }
     }
 
-    fn finalize_staged<P: StepPorts>(
+    pub(super) fn finalize_staged<P: StepPorts>(
         &mut self,
         deps: &StepRuntimeDeps<'_, P>,
     ) -> StagedGroupPolicyWarmup {
@@ -415,12 +425,12 @@ impl GroupPolicyWarmupStep {
         if usable {
             return Ok(None);
         }
-        let pid = target.head.principal_id.clone();
-        let org_id = target.organization_id.clone();
-        if let Some(local_bundle) =
-            Self::try_load_local_group_bundle(deps, &pid, &target.head.state_hash)?
+        let (pid, hash) = (&target.head.principal_id, &target.head.state_hash);
+        let org_id = &target.organization_id;
+        if !self.skips_stored
+            && let Some(local_bundle) = Self::try_load_local_group_bundle(deps, pid, hash)?
         {
-            let existing_cp = Self::load_checkpoint(deps, "group", &pid, &org_id)?;
+            let existing_cp = Self::load_checkpoint(deps, "group", pid, org_id)?;
             if let Ok((ver_i64, head_state_hash, policy_ref)) = verify_group_bundle_core(
                 &local_bundle,
                 deps.exec,
@@ -436,13 +446,9 @@ impl GroupPolicyWarmupStep {
                 || self
                     .working_caller
                     .group_secret_keys_by_epoch_id
-                    .contains_key(&group_epoch_id(
-                        &pid,
-                        target.head.key_epoch,
-                        &target.head.state_hash,
-                    )))
+                    .contains_key(&group_epoch_id(pid, target.head.key_epoch, hash)))
             {
-                self.record_staged_group(&pid, &org_id, ver_i64, head_state_hash, policy_ref)?;
+                self.record_staged_group(pid, org_id, ver_i64, head_state_hash, policy_ref)?;
                 return Ok(None);
             }
         }
