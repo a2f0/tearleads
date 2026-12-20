@@ -10,9 +10,7 @@ use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::documents::{
     find_document_by_server_id, list_document_projections_in_container,
 };
-use tearleads_client::repos::watermarks::{
-    ContainerSyncLane, delete_container_sync_watermark, get_document_lane_revalidation,
-};
+use tearleads_client::repos::watermarks::get_document_lane_revalidation;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::sync::containers::crawl_container_document_lane;
@@ -26,12 +24,12 @@ use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
 use crate::online_sync_lanes::DocumentBatchSyncOptions;
 use crate::online_sync_orgs::{
     OrganizationMembership, fetch_organization_memberships, select_target_organizations,
-    sync_principal_and_unwrap,
+    sync_principal_and_unwrap_with_refusals,
 };
 use crate::online_sync_refusals::{
     RefusedItemKind, RefusedSyncItem, cli_err_is_item_refusal, is_item_verification_refusal,
-    normalize_refused_items, prune_unverified_refused_containers,
-    prune_unverified_refused_documents,
+    normalize_refused_items, prune_unverified_docs_in_container,
+    prune_unverified_refused_containers, prune_unverified_refused_documents,
 };
 use crate::trace::Tracer;
 
@@ -282,7 +280,7 @@ where
     tracer.span("sync principal policies", || {
         for membership in input.memberships {
             check_deadline(input.deadline, "syncing principal policies")?;
-            match sync_principal_and_unwrap(
+            let res = sync_principal_and_unwrap_with_refusals(
                 &mut session,
                 store.db_mut(),
                 client,
@@ -290,7 +288,9 @@ where
                 "organization",
                 &membership.organization_id,
                 input.params.now_iso,
-            ) {
+                input.continue_on_refusal.then_some(&mut refused_items),
+            );
+            match res {
                 Ok(()) => {}
                 Err(err) if input.continue_on_refusal && cli_err_is_item_refusal(&err) => {
                     let _ = target_org_ids.remove(&membership.organization_id);
@@ -396,12 +396,9 @@ where
         ) {
             Ok(outcome) => outcome,
             Err(err) if continue_on_refusal && is_item_verification_refusal(&err) => {
-                // Reset the lane watermark in case an earlier page committed before
-                // a later page failed, so the next sync re-crawls from the start.
-                let _ = delete_container_sync_watermark(
-                    storage,
-                    &ContainerSyncLane::Documents(ctr.id.clone()),
-                )?;
+                // Prune any unverified discovery stubs committed by earlier pages
+                // and reset the lane watermark so the next sync re-crawls cleanly.
+                prune_unverified_docs_in_container(storage, &ctr.id)?;
                 refused_items.push(RefusedSyncItem {
                     kind: RefusedItemKind::Folder,
                     id: ctr.id.clone(),

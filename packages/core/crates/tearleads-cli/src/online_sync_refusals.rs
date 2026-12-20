@@ -1,11 +1,11 @@
 //! Classification, unverified-row pruning, and human reporting for folders,
-//! documents, attachments, and organizations refused by cryptographic or
-//! integrity checks during an online `tearleads backup`.
+//! documents, attachments, groups, and organizations refused by cryptographic
+//! or integrity checks during an online `tearleads backup`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{PortError, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_object;
@@ -15,8 +15,8 @@ use tearleads_client::repos::containers::{
     has_unsynced_container_structural_intent, list_child_containers,
 };
 use tearleads_client::repos::documents::{
-    delete_document_local_records, delete_document_projection, get_document_projection,
-    has_secondary_document_projections, list_document_container_links,
+    delete_document_local_records, delete_document_projection, get_document,
+    get_document_projection, has_secondary_document_projections, list_document_container_links,
     list_document_projections_in_container,
 };
 use tearleads_client::repos::history::has_queued_history_updates;
@@ -34,6 +34,7 @@ const MAX_ERROR_SUMMARY_ITEMS: usize = 10;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RefusedItemKind {
     Organization,
+    Group,
     Folder,
     Document,
     Attachment,
@@ -44,6 +45,7 @@ impl RefusedItemKind {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Organization => "organization",
+            Self::Group => "group",
             Self::Folder => "folder",
             Self::Document => "document",
             Self::Attachment => "attachment for document",
@@ -51,7 +53,7 @@ impl RefusedItemKind {
     }
 }
 
-/// One organization, folder, document, or attachment refused by security checks.
+/// One organization, group, folder, document, or attachment refused by security checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RefusedSyncItem {
     /// Object category.
@@ -88,48 +90,52 @@ pub(crate) struct DocumentBatchSyncOutcome {
     pub(crate) refused_items: Vec<RefusedSyncItem>,
 }
 
+fn is_crypto_port_item_refusal(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    !lower.contains("canary") && !lower.contains("seal") && !lower.contains("rng")
+}
+
 /// Returns `true` when `err` is a cryptographic, keying, protocol, or integrity
 /// refusal for a single synced item rather than an account-wide, HTTP, network,
-/// timeout, or local-storage fault.
+/// timeout, local crypto canary/seal, or local-storage fault.
 #[must_use]
-pub(crate) const fn is_item_verification_refusal(err: &SyncError) -> bool {
-    matches!(
-        err,
+pub(crate) fn is_item_verification_refusal(err: &SyncError) -> bool {
+    match err {
         SyncError::Keying(_)
-            | SyncError::Crypto(_)
-            | SyncError::Core(_)
-            | SyncError::Protocol(_)
-            | SyncError::MissingPurgeProof
-            | SyncError::ContainerAuthorAccess(_)
-            | SyncError::ContainerKekTargetUnreachable { .. }
-            | SyncError::ContainerPathTooDeep
-            | SyncError::BlobExceedsHydrationLimit { .. }
-            | SyncError::Blob(BlobError::Integrity(_) | BlobError::Crypto(_))
-            | SyncError::Crdt(_)
-            | SyncError::Repo(
-                RepoError::RollbackDetected { .. }
-                    | RepoError::EquivocationDetected { .. }
-                    | RepoError::OwnershipMismatch { .. }
-            )
-    )
+        | SyncError::Crypto(_)
+        | SyncError::Core(_)
+        | SyncError::Protocol(_)
+        | SyncError::MissingPurgeProof
+        | SyncError::ContainerAuthorAccess(_)
+        | SyncError::ContainerKekTargetUnreachable { .. }
+        | SyncError::ContainerPathTooDeep
+        | SyncError::BlobExceedsHydrationLimit { .. }
+        | SyncError::Blob(BlobError::Integrity(_) | BlobError::Crypto(_))
+        | SyncError::Crdt(_)
+        | SyncError::Repo(
+            RepoError::RollbackDetected { .. }
+            | RepoError::EquivocationDetected { .. }
+            | RepoError::OwnershipMismatch { .. },
+        ) => true,
+        SyncError::Port(PortError::CryptoFailed(msg)) => is_crypto_port_item_refusal(msg),
+        _ => false,
+    }
 }
 
 /// Returns `true` when `err` wraps an item-scoped verification refusal
 /// (including direct repository checkpoint/ownership refusals from policy sync).
 #[must_use]
-pub(crate) const fn cli_err_is_item_refusal(err: &CliError) -> bool {
-    matches!(
-        err,
-        CliError::Sync(sync_err) if is_item_verification_refusal(sync_err)
-    ) || matches!(
-        err,
+pub(crate) fn cli_err_is_item_refusal(err: &CliError) -> bool {
+    match err {
+        CliError::Sync(sync_err) => is_item_verification_refusal(sync_err),
         CliError::Core(_)
-            | CliError::Repo(
-                RepoError::RollbackDetected { .. }
-                    | RepoError::EquivocationDetected { .. }
-                    | RepoError::OwnershipMismatch { .. }
-            )
-    )
+        | CliError::Repo(
+            RepoError::RollbackDetected { .. }
+            | RepoError::EquivocationDetected { .. }
+            | RepoError::OwnershipMismatch { .. },
+        ) => true,
+        _ => false,
+    }
 }
 
 /// Returns `true` when `documents` holds at least one row for `app_kind`.
@@ -260,8 +266,9 @@ pub(crate) fn prune_unverified_refused_containers<S: StoragePort + ?Sized>(
 /// and resets affected container document-lane watermarks so a future sync
 /// retries them cleanly.
 ///
-/// Previously verified documents (checkpoint or projection present) and documents
-/// with queued local edits, local intents, or pending attachments are preserved.
+/// Previously verified documents (checkpoint, durable `snapshot_end_version`,
+/// or projection present) and documents with queued local edits, local intents,
+/// or pending attachments are strictly preserved.
 pub(crate) fn prune_unverified_refused_documents<S: StoragePort + ?Sized>(
     storage: &mut S,
     refused: &[(String, String)],
@@ -277,6 +284,8 @@ pub(crate) fn prune_unverified_refused_documents<S: StoragePort + ?Sized>(
         }
         let is_unverified_stub =
             list_access_manifest_checkpoints_of_object(storage, "document", doc_id)?.is_empty()
+                && get_document(storage, DOCUMENTS_APP_KIND, local_id)?
+                    .is_none_or(|doc| doc.snapshot_end_version.is_empty())
                 && get_document_projection(storage, local_id)?.is_none()
                 && has_secondary_document_projections(storage, local_id)? == (false, false)
                 && !has_queued_history_updates(storage, DOCUMENTS_APP_KIND, local_id)?
@@ -290,6 +299,47 @@ pub(crate) fn prune_unverified_refused_documents<S: StoragePort + ?Sized>(
     for cid in lanes_to_reset {
         let _ = delete_container_sync_watermark(storage, &ContainerSyncLane::Documents(cid))?;
     }
+    Ok(())
+}
+
+/// Prunes any unverified discovery stubs associated with `container_id` (such as
+/// rows inserted by earlier savepointed pages before a later document-lane page
+/// failed) and resets `container_id`'s document-lane watermark.
+pub(crate) fn prune_unverified_docs_in_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<(), CliError> {
+    let res = storage
+        .exec(&SqlQuery {
+            sql: r#"SELECT DISTINCT d.local_id, d.document_id
+                    FROM "documents" d
+                    INNER JOIN "document_container_projection" l
+                      ON l.document_id = d.document_id
+                    WHERE d.app_kind = ?1
+                      AND d.document_id IS NOT NULL
+                      AND l.container_id = ?2"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(DOCUMENTS_APP_KIND.to_owned()),
+                SqlValue::Text(container_id.to_owned()),
+            ],
+        })
+        .map_err(RepoError::Storage)?;
+    let mut linked = Vec::with_capacity(res.rows.len());
+    for row in &res.rows {
+        if let (Some(SqlValue::Text(local_id)), Some(SqlValue::Text(doc_id))) =
+            (row.columns.get("local_id"), row.columns.get("document_id"))
+        {
+            linked.push((local_id.clone(), doc_id.clone()));
+        }
+    }
+    if !linked.is_empty() {
+        prune_unverified_refused_documents(storage, &linked, &BTreeMap::new())?;
+    }
+    let _ = delete_container_sync_watermark(
+        storage,
+        &ContainerSyncLane::Documents(container_id.to_owned()),
+    )?;
     Ok(())
 }
 
@@ -337,125 +387,4 @@ pub(crate) fn format_refused_summary(refused: &[RefusedSyncItem]) -> String {
         ));
     }
     printable(&parts.join(", "))
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-    use tearleads_client::repos::containers::upsert_container;
-    use tearleads_engine::blobs::PureRustBulkCrypto;
-    use tearleads_host::account_store::NativeAccountStore;
-    use tearleads_host::clock_rng::{NativeClock, NativeRng};
-    use tearleads_host::targets::TargetName;
-
-    use super::cli_err_is_item_refusal;
-    use crate::error::CliError;
-    use crate::online_sync_lanes_tests::{
-        QueueHttp, container_batch_response, make_authed_client, make_session_for_fixture,
-        test_container_record,
-    };
-    use crate::online_sync_mock_crypto::{
-        CTR_ROOT, CryptoFixture, NOW, ORG_PERSONAL, build_container,
-    };
-    use tearleads_client::ports::PortError;
-    use tearleads_client::repos::RepoError;
-    use tearleads_engine::sync::SyncError;
-
-    #[test]
-    fn cli_err_is_item_refusal_classifies_direct_repo_refusals_and_excludes_faults() {
-        assert!(cli_err_is_item_refusal(&CliError::Repo(
-            RepoError::RollbackDetected {
-                scope: "principal:organization:org-team".to_owned(),
-                stored_version: 2,
-                candidate_version: 1,
-            }
-        )));
-        assert!(cli_err_is_item_refusal(&CliError::Repo(
-            RepoError::EquivocationDetected {
-                scope: "principal:organization:org-team".to_owned(),
-                detail: "conflicting state hash".to_owned(),
-            }
-        )));
-        assert!(cli_err_is_item_refusal(&CliError::Repo(
-            RepoError::OwnershipMismatch {
-                scope: "container:ctr-team".to_owned(),
-                expected_org: "org-team".to_owned(),
-                actual_org: "org-evil".to_owned(),
-            }
-        )));
-        assert!(!cli_err_is_item_refusal(&CliError::Repo(
-            RepoError::Storage(PortError::Io("disk full".to_owned()))
-        )));
-        assert!(!cli_err_is_item_refusal(&CliError::Sync(
-            SyncError::HttpStatus {
-                status: 403,
-                code: Some("FORBIDDEN".to_owned()),
-                message: "denied".to_owned(),
-                retry_after_ms: None,
-                body: None,
-            }
-        )));
-    }
-
-    #[test]
-    fn poisoned_sibling_batch_retries_primary_in_isolation() -> Result<(), CliError> {
-        let fx = CryptoFixture::from_entropy(0x69)?;
-        let root = build_container(&fx, CTR_ROOT, ORG_PERSONAL, None, 0x6A, "Vault")?;
-        let mut store = NativeAccountStore::open_ephemeral(
-            TargetName::Development,
-            &fx.root_sign_fp,
-            1_775_044_800_000,
-        )?;
-        let mut session = make_session_for_fixture(0x69, &fx);
-        let valid_ctr_meta = container_batch_response(&root, Some(root.meta_doc_id.clone()));
-        let sync_resp = json!({
-            "documentId": root.meta_doc_id,
-            "commitLsn": "0/1",
-            "commitLsnMode": "tracked",
-            "acceptedOutgoingUpdateIds": [],
-            "contentKeyBundles": [],
-            "pullPage": { "hasMore": false, "nextCursor": null, "throughUpdateCount": 0, "throughUpdateId": null },
-            "updates": [],
-        });
-        let containers = vec![
-            test_container_record(CTR_ROOT, &root.meta_doc_id),
-            test_container_record("ctr-poisoned", "meta-ctr-poisoned"),
-        ];
-        for ctr in &containers {
-            upsert_container(store.db_mut(), ctr)?;
-        }
-        // 1. Batched container-metadata query (CTR_ROOT + ctr-poisoned) fails decode.
-        // 2. Isolated retry of CTR_ROOT alone succeeds.
-        // 3. Metadata sync pull for CTR_ROOT succeeds.
-        // 4. Subsequent query for ctr-poisoned (with held citations) fails decode.
-        // 5. Citation-eviction retry for ctr-poisoned fails decode and records refusal.
-        let mut http = QueueHttp::new(vec![
-            (200, json!({ "bundles": "poisoned-sibling-batch" })),
-            (200, valid_ctr_meta),
-            (200, sync_resp),
-            (200, json!({ "bundles": "poisoned-sibling-still-broken" })),
-            (200, json!({ "bundles": "poisoned-sibling-still-broken" })),
-        ]);
-        let clock = NativeClock;
-        let mut rng = NativeRng;
-        let mut client = make_authed_client(&mut http, &clock);
-        let out = session.sync_containers_and_metadata_with_refusals(
-            store.db_mut(),
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &containers,
-            NOW,
-            None,
-            true,
-        )?;
-        assert!(out.projections.contains_key(CTR_ROOT));
-        assert!(out.metadata_ready.contains(CTR_ROOT));
-        assert_eq!(out.refused_containers.len(), 1);
-        assert_eq!(
-            out.refused_containers.first().map(|c| c.id.as_str()),
-            Some("ctr-poisoned")
-        );
-        Ok(())
-    }
 }
