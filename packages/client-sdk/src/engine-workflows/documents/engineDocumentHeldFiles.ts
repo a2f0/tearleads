@@ -2,6 +2,7 @@ import type { DocumentAttachmentStatus } from "../../client";
 import type { DocumentAttachment } from "../../data/documents/documentAttachment";
 import type { EngineClient } from "../../engine";
 import type { DocumentSnapshot } from "../../stores/documents/types";
+import { isEngineSyncReady } from "../engineSyncStatus";
 import {
   type EngineAttachmentBlobProbeResult,
   probeEngineAttachmentBlobKey,
@@ -18,7 +19,9 @@ export interface HeldFilesContext {
   readonly getStatusBySlot: () => Readonly<
     Record<string, DocumentAttachmentStatus>
   >;
+  /** A new object after every edit, attached file, and answer of the engine. */
   readonly getStorageKeysBySlot: () => Readonly<Record<string, string>>;
+  readonly getUserId: () => string | null;
   readonly isOnline: () => boolean;
   readonly localId: string;
   readonly setAttachmentMeta: (
@@ -27,15 +30,14 @@ export interface HeldFilesContext {
   ) => void;
 }
 
-interface FileFinding {
-  readonly attachment: DocumentAttachment;
-  readonly probe: EngineAttachmentBlobProbeResult;
-  /** The file that was looked for. Without one, no download has finished yet. */
-  readonly recordedKey: string | undefined;
-}
-
 /** Lost files that were asked for since the engine's client was made. */
 const lostFilesAskedFor = new WeakMap<EngineClient, Set<string>>();
+
+function askedFor(client: EngineClient): Set<string> {
+  const asked = lostFilesAskedFor.get(client) ?? new Set<string>();
+  lostFilesAskedFor.set(client, asked);
+  return asked;
+}
 
 function recordedKeyOf(
   ctx: HeldFilesContext,
@@ -46,108 +48,161 @@ function recordedKeyOf(
   );
 }
 
-/** Whether the document still records what the check looked for. */
-function isCurrent(ctx: HeldFilesContext, finding: FileFinding): boolean {
-  const { contentSha256, slotId } = finding.attachment;
-  return (
-    recordedKeyOf(ctx, slotId) === finding.recordedKey &&
-    ctx
-      .getSnapshot()
-      .attachments.some(
-        (current) =>
-          current.slotId === slotId && current.contentSha256 === contentSha256,
-      )
-  );
+function attachmentIn(
+  ctx: HeldFilesContext,
+  slotId: string,
+): DocumentAttachment | undefined {
+  return ctx
+    .getSnapshot()
+    .attachments.find((attachment) => attachment.slotId === slotId);
+}
+
+/** Shows a slot's file, or that it is lost. */
+function showFile(
+  ctx: HeldFilesContext,
+  slotId: string,
+  storageKey: string | null,
+): void {
+  const keys = { ...ctx.getStorageKeysBySlot() };
+  const statuses = { ...ctx.getStatusBySlot() };
+  if (storageKey === null) {
+    delete keys[slotId];
+    statuses[slotId] = "unavailable";
+  } else {
+    keys[slotId] = storageKey;
+    delete statuses[slotId];
+  }
+  ctx.setAttachmentMeta(keys, statuses);
 }
 
 /**
- * Looks for the files of `attachments`, shows the result, and returns the lost
- * ones. An attachment without a recorded file is not lost: its first download is
- * still due. A failed read is no finding.
+ * Shows what a read found. Without a recorded file a missing one is not lost:
+ * its first download is still due. A failed read is no finding.
  */
-async function findLostFiles(
+function showFinding(
   ctx: HeldFilesContext,
-  attachments: ReadonlyArray<DocumentAttachment>,
-): Promise<ReadonlyArray<DocumentAttachment>> {
-  const findings: FileFinding[] = [];
-  for (const attachment of attachments) {
-    const recordedKey = recordedKeyOf(ctx, attachment.slotId);
+  slotId: string,
+  recordedKey: string | undefined,
+  probe: EngineAttachmentBlobProbeResult,
+): void {
+  if (probe.status === "found") {
+    if (ctx.getStorageKeysBySlot()[slotId] !== probe.storageKey) {
+      showFile(ctx, slotId, probe.storageKey);
+    }
+  } else if (
+    probe.status === "missing" &&
+    recordedKey !== undefined &&
+    ctx.getStatusBySlot()[slotId] !== "unavailable"
+  ) {
+    showFile(ctx, slotId, null);
+  }
+}
+
+/** Looks for the file of one attachment and shows the result. */
+async function checkFile(ctx: HeldFilesContext, slotId: string): Promise<void> {
+  for (;;) {
+    const attachment = attachmentIn(ctx, slotId);
+    if (!attachment) return;
+    const { contentSha256 } = attachment;
+    const keysBefore = ctx.getStorageKeysBySlot();
+    const recordedKey = recordedKeyOf(ctx, slotId);
     const probe = await probeEngineAttachmentBlobKey(
       ctx.client,
-      attachment.contentSha256,
+      contentSha256,
       recordedKey,
     );
-    findings.push({ attachment, probe, recordedKey });
+    // Another file arrived during the read, so look for that one.
+    const isCurrent =
+      recordedKeyOf(ctx, slotId) === recordedKey &&
+      attachmentIn(ctx, slotId)?.contentSha256 === contentSha256;
+    if (!isCurrent) continue;
+    // The same file may have come back during the read.
+    const mayBeBack = ctx.getStorageKeysBySlot() !== keysBefore;
+    if (probe.status === "missing" && mayBeBack) continue;
+    showFinding(ctx, slotId, recordedKey, probe);
+    return;
   }
-
-  let changed = false;
-  const lost: DocumentAttachment[] = [];
-  const nextKeys = { ...ctx.getStorageKeysBySlot() };
-  const nextStatuses = { ...ctx.getStatusBySlot() };
-  for (const finding of findings) {
-    if (!isCurrent(ctx, finding)) continue;
-    const { attachment, probe, recordedKey } = finding;
-    const { slotId } = attachment;
-    if (probe.status === "found" && nextKeys[slotId] !== probe.storageKey) {
-      nextKeys[slotId] = probe.storageKey;
-      delete nextStatuses[slotId];
-      changed = true;
-    } else if (probe.status === "missing" && recordedKey !== undefined) {
-      lost.push(attachment);
-      if (nextStatuses[slotId] === "unavailable") continue;
-      delete nextKeys[slotId];
-      nextStatuses[slotId] = "unavailable";
-      changed = true;
-    }
-  }
-  if (changed) ctx.setAttachmentMeta(nextKeys, nextStatuses);
-  return lost;
 }
 
 /**
- * Looks for the local file of every attachment and marks a lost one as
- * `unavailable`. The engine queues a download by itself only for an attachment
- * without a row, so a lost file is asked for here: while online, and once per
- * file, because the server may not have it either.
+ * The document's lost files that were not asked for yet. A client can outlive a
+ * sign-out, so a request of one user does not count for the next one.
+ */
+function unaskedLostFiles(ctx: HeldFilesContext): ReadonlyArray<string> {
+  const userId = ctx.getUserId();
+  const statuses = ctx.getStatusBySlot();
+  const asked = askedFor(ctx.client);
+  return ctx
+    .getSnapshot()
+    .attachments.filter(({ slotId }) => statuses[slotId] === "unavailable")
+    .map(
+      ({ contentSha256, slotId }) =>
+        `${userId}:${ctx.localId}:${slotId}:${contentSha256}`,
+    )
+    .filter((file) => !asked.has(file));
+}
+
+/**
+ * Asks for the lost files while online, and once per file, because the server
+ * may not have it either. A request that fails does not count. The engine queues
+ * a download by itself only for an attachment without a row.
+ *
+ * Only for a sync that runs for the user: before that, nothing works on it.
+ */
+export async function requestLostFiles(ctx: HeldFilesContext): Promise<void> {
+  const documentId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
+  if (!documentId || !ctx.isOnline()) return;
+  const files = unaskedLostFiles(ctx);
+  if (files.length === 0) return;
+  const asked = askedFor(ctx.client);
+  for (const file of files) asked.add(file);
+  if (await requestEngineAttachmentSync(ctx, documentId)) return;
+  for (const file of files) asked.delete(file);
+}
+
+/**
+ * Looks for the local file of every attachment, marks a lost one as
+ * `unavailable`, and asks for it. If sync does not run yet, the store asks as
+ * soon as a status says that it does.
  */
 export async function runEngineCheckHeldAttachments(
   ctx: HeldFilesContext,
 ): Promise<void> {
   if (!(await ctx.ensureInitialized())) return;
-  const lost = await findLostFiles(ctx, ctx.getSnapshot().attachments);
-  const documentId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
-  if (lost.length === 0 || !documentId || !ctx.isOnline()) return;
-
-  const asked = lostFilesAskedFor.get(ctx.client) ?? new Set<string>();
-  lostFilesAskedFor.set(ctx.client, asked);
-  const askedBefore = asked.size;
-  for (const { contentSha256, slotId } of lost) {
-    asked.add(`${ctx.localId}:${slotId}:${contentSha256}`);
+  for (const { slotId } of ctx.getSnapshot().attachments) {
+    await checkFile(ctx, slotId);
   }
-  if (asked.size === askedBefore) return;
-  await requestEngineAttachmentSync(ctx, documentId);
+  if (unaskedLostFiles(ctx).length === 0) return;
+  const isReady = await ctx.client.dispatch({ method: "syncStatus" }).then(
+    (answer) =>
+      answer.kind === "syncStatus" && isEngineSyncReady(answer.status),
+    () => false,
+  );
+  if (isReady) await requestLostFiles(ctx);
 }
 
 /** After a sync: looks again for the files that were lost, and only for them. */
 export async function recheckLostFiles(ctx: HeldFilesContext): Promise<void> {
-  const statuses = ctx.getStatusBySlot();
-  await findLostFiles(
-    ctx,
-    ctx
-      .getSnapshot()
-      .attachments.filter(({ slotId }) => statuses[slotId] === "unavailable"),
-  );
+  for (const { slotId } of ctx.getSnapshot().attachments) {
+    if (ctx.getStatusBySlot()[slotId] === "unavailable") {
+      await checkFile(ctx, slotId);
+    }
+  }
 }
 
-export async function requestEngineAttachmentSync(
+/** Returns whether the engine took the request. */
+export function requestEngineAttachmentSync(
   ctx: Pick<HeldFilesContext, "client" | "localId">,
   documentId: string,
-): Promise<void> {
-  await ctx.client
+): Promise<boolean> {
+  return ctx.client
     .dispatch({
       documentId,
       localId: ctx.localId,
       method: "syncRequestAttachmentSync",
     })
-    .catch(() => undefined);
+    .then(
+      () => true,
+      () => false,
+    );
 }

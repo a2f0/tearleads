@@ -271,11 +271,13 @@ storage key. An attachment without a recorded file is not reported, because its
 first download is still due, and a failed read is not a finding. Nothing scans
 the library at startup.
 
-While online, the store asks for a lost file once per session, and the engine
-downloads it like a slot with no bytes. The download replaces the file only when
-its plaintext digest matches the document intent. A file that the server does
-not have, or whose served version was refused, is not fetched again on every
-pass; a network or server failure keeps the normal retry, and
+While online, the store asks for a lost file once per session and user, and the
+engine downloads it like a slot with no bytes. A note can be open before sync
+runs for the signed-in user, so the store then waits for a status that says so.
+A request that the engine does not take does not count. The download replaces
+the file only when its plaintext digest matches the document intent. A file that
+the server does not have, or whose served version was refused, is not fetched
+again on every pass; a network or server failure keeps the normal retry, and
 `requestRemoteSync()` asks once more. The mark goes away when the engine records
 another file, when the user attaches one, or when the file is found again after
 a sync. A row whose upload is still queued is not fetched: the server does not

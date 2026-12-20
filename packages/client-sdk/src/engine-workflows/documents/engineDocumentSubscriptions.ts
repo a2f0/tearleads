@@ -1,6 +1,10 @@
-import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
+import type {
+  EngineDocumentSessionSnapshot,
+  EngineWasmSyncStatus,
+} from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../../engine";
 import { subscribeEngineSliceUpdates } from "../engineSliceUpdates";
+import { isEngineSyncReady } from "../engineSyncStatus";
 import { buildOpenSessionParams } from "./engineDocumentOpen";
 import type { EngineDocumentStoreState } from "./engineDocumentStoreState";
 
@@ -14,12 +18,15 @@ export function attachEngineDocumentSubscriptions(
     ) => void;
     readonly emit: () => void;
     readonly onSynced: () => void;
+    readonly onSyncReady: () => void;
   },
 ): void {
-  const { applySessionSnapshot, emit, onSynced } = on;
+  const { applySessionSnapshot, emit, onSynced, onSyncReady } = on;
   if (!state.unsubscribeSyncStatus) {
     let active = true;
     const applySyncStatus = (status: {
+      readonly authenticated: boolean;
+      readonly lifecycle: EngineWasmSyncStatus["lifecycle"];
       readonly pendingAttachmentSyncs: ReadonlyArray<{
         readonly documentId: string;
         readonly localId: string;
@@ -44,6 +51,7 @@ export function attachEngineDocumentSubscriptions(
         emit();
         if (!nextSyncing) onSynced();
       }
+      if (isEngineSyncReady(status)) onSyncReady();
     };
     const unsubscribe = client.onSyncStatus(applySyncStatus);
     state.unsubscribeSyncStatus = () => {

@@ -5,7 +5,7 @@ import {
   registerEngineDocumentWriteProbe,
   unregisterEngineDocumentWriteProbe,
 } from "../engineDocumentWritesRegistry";
-import { recheckLostFiles } from "./engineDocumentHeldFiles";
+import { recheckLostFiles, requestLostFiles } from "./engineDocumentHeldFiles";
 import {
   createDocumentStoreLifecycle,
   createInitialStoreState,
@@ -229,6 +229,7 @@ export function getOrCreateEngineDocumentStore(
       }
     },
     onSynced: () => void recheckLostFiles(opsCtx),
+    onSyncReady: () => void requestLostFiles(opsCtx),
   });
   const opsCtx = createOpsContext(client, localId, state, lifecycle);
 

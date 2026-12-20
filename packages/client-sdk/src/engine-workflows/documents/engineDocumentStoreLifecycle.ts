@@ -335,6 +335,8 @@ export function createDocumentStoreLifecycle(
     readonly onIdleUnused: () => void;
     /** No sync of the document is waiting or under way any more. */
     readonly onSynced: () => void;
+    /** A status says that sync runs for the user. Comes often. */
+    readonly onSyncReady: () => void;
   },
 ) {
   const emit = () => {
@@ -393,6 +395,7 @@ export function createDocumentStoreLifecycle(
         applySessionSnapshot,
         emit,
         onSynced: on.onSynced,
+        onSyncReady: on.onSyncReady,
       });
     },
     isRetained: () => state.retainCount > 0,

@@ -165,32 +165,3 @@ test("a replacement that fails twice leaves the slot with its file, across resta
   });
   expect(await readFile()).toEqual(BYTES);
 });
-
-test("a lost file is asked for while online, and only once", async () => {
-  const written = await vault.openNote(vault.client, "note-lost-file");
-  await written.attachFiles([UPLOAD]);
-  await vault.restart();
-
-  const requests: string[] = [];
-  const watched = engineWithDispatch(vault.client, (command, send) => {
-    requests.push(command.method);
-    return send(command);
-  });
-  const asks = async (online: boolean) => {
-    vault.tearleads.network.setOnline(online);
-    const note = await vault.openNote(watched, "note-lost-file", "remote-note");
-    requests.length = 0;
-    await note.checkHeldAttachments();
-    return requests.filter((method) => method === "syncRequestAttachmentSync")
-      .length;
-  };
-
-  expect(await asks(true)).toBe(0);
-  await vault.client.dispatch({
-    method: "deleteBlob",
-    storageKey: STORAGE_KEY,
-  });
-  expect(await asks(false)).toBe(0);
-  expect(await asks(true)).toBe(1);
-  expect(await asks(true)).toBe(0);
-});

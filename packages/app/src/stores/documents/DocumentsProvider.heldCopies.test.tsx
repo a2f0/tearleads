@@ -9,7 +9,7 @@ import { DocumentsProvider } from "./DocumentsProvider";
 
 afterEach(cleanup);
 
-test("opening a document and a new connection check its held attachment files", () => {
+test("opening a document, a new connection, and another user check its held files", () => {
   const client = createEngineRuntimeShell({
     blobStore: createMemoryBlobStore(),
   });
@@ -48,6 +48,19 @@ test("opening a document and a new connection check its held attachment files", 
     runtime.mockReturnValue({ ...offline });
     view.rerender(open());
     expect(check).toHaveBeenCalledTimes(2);
+
+    client.session.setContext({
+      authToken: "token",
+      containerId: "folder",
+      defaultOrganizationId: "organization",
+      isAuthenticated: true,
+      isRoot: false,
+      organizationId: "organization",
+      userId: "another-user",
+    });
+    runtime.mockReturnValue({ ...offline });
+    view.rerender(open());
+    expect(check).toHaveBeenCalledTimes(3);
   } finally {
     resolve.mockRestore();
     check.mockRestore();
