@@ -4,8 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
-use tearleads_client::ports::{HttpRequest, HttpResponse};
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
@@ -16,10 +16,15 @@ use crate::admin::group_commit::GroupCommitChange;
 use crate::admin_group_commit_fixtures::{ALICE, BOB, ORG, SIGNED_AT, TEAM};
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
 use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan, signer_keys_for};
+use crate::sync_container_test_helpers::{
+    SplitMixRng, UserActor, authed_mock_client, make_root_plan, signer_keys_for,
+};
+use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
+use super::SyncError;
 use super::document_link_set_authority_tests::policies_served;
+use super::executor_trust::fetch_and_verify_container_projection;
 use super::held_people::HeldPeople;
 use super::held_people_fixtures::{
     FOLDER, Person, Policies, introduce_signer, rekeyed_by, rekeyed_in, shared_by, two_danas,
@@ -29,9 +34,10 @@ use super::mutations::{
     ContainerShareRecipient, GroupPrincipalPolicyRef, rebase_container_writer_projection,
 };
 use super::named_identity::UnstoredIdentity;
+use super::projections_wire::HeldProjectionCitations;
 use super::served_organization_server::{dishonest_server, promote, sync};
 use super::served_organization_tests::{DOCUMENT, FOLDER as ROOT, HOME, World, document_in};
-use super::step_recipient_refresh_fixtures::{policy_answer, remove, team_of};
+use super::step_recipient_refresh_fixtures::{CLOCK, policy_answer, remove, team_of};
 use super::step_recipient_refresh_identity_tests::{
     Here, above_and_below_before, identity, root_key_of,
 };
@@ -366,4 +372,85 @@ fn somebody_whom_nothing_names_is_refused() {
     let both = own.into_iter().chain(signed).collect::<Vec<_>>();
     let refused = VouchedUsers::compared(&both, &held, &silent).map(drop);
     assert_refused("beside his own", refused, MISMATCH);
+}
+
+/// Serves `folder`, and fails once when it is asked for `path`.
+struct FailsOnce<'a> {
+    path: &'a str,
+    failure: Option<Result<HttpResponse, PortError>>,
+    folder: &'a Value,
+    signer: &'a Person,
+}
+
+impl HttpPort for FailsOnce<'_> {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
+        if request.url.contains(self.path)
+            && let Some(failure) = self.failure.take()
+        {
+            return failure;
+        }
+        let signer = self.signer.introduce(request);
+        Ok(signer.unwrap_or_else(|| encode_container_query_response(&[self.folder])))
+    }
+}
+
+/// The server is overloaded, or the connection is lost, while this device asks who Dana is.
+/// That says nothing against her, so the next read accepts the folder that she changed.
+#[test]
+fn a_signer_who_cannot_be_read_now_is_read_again() {
+    let [dana, _] = two_danas(ORG);
+    for path in ["/auth/user-identity/", "/auth/device-states/"] {
+        for status in [Some(403), Some(429), Some(503), None] {
+            let case = format!("{path} {status:?}");
+            let mut here = Here::new();
+            let folder = here.folder_shared_with(&dana.actor);
+            let folder = rekeyed_by(&dana.actor, &folder, [&here.alice, &dana.actor]);
+            let mut server = FailsOnce {
+                path,
+                failure: Some(match status {
+                    Some(status) => Ok(json_resp(status, &json!({ "error": "try later" }))),
+                    None => Err(PortError::Network("lost".to_owned())),
+                }),
+                folder: &folder,
+                signer: &dana,
+            };
+            let mut read = |here: &mut Here| {
+                fetch_and_verify_container_projection(
+                    &mut here.lane,
+                    &mut here.org.storage,
+                    &mut authed_mock_client(&mut server, &CLOCK),
+                    &mut HeldProjectionCitations::default(),
+                    FOLDER,
+                    SIGNED_AT,
+                )
+                .map(drop)
+            };
+            let failed = read(&mut here);
+            assert!(
+                matches!(
+                    failed,
+                    Err(SyncError::HttpStatus { .. } | SyncError::Port(_))
+                ),
+                "{case}: {failed:?}"
+            );
+            here.assert_knows_nothing_of(dana.id(), &case);
+            read(&mut here).unwrap();
+            let stored = here.stored_key(dana.id());
+            assert_eq!(stored, Some(root_key_of(&dana.who)), "{case}");
+            assert_eq!(here.incidents(), [], "{case}");
+        }
+    }
+}
+
+/// The folder names Erin's devices, and the server says that there are none.
+#[test]
+fn somebody_without_the_devices_that_a_folder_names_is_refused() {
+    let erin = UserActor::new(&mut TestRng(51), ORG, "erin", "root");
+    let mut here = Here::new();
+    let folder = here.folder_shared_with(&erin);
+    let folder = rekeyed_by(&erin, &folder, [&here.alice, &erin]);
+    let refused = here.read(&folder, |request| introduce_signer(&erin, request));
+    assert_refused("no devices", refused, MISMATCH);
+    here.assert_knows_nothing_of("erin", "no devices");
+    assert_eq!(here.incidents().len(), 1);
 }
