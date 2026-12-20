@@ -7,8 +7,11 @@ import {
 } from "../harness/expectations";
 import type { ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
-import { heldSummary, type SharedDocument, World } from "../harness/world";
-import { committedLinks } from "./createRetryAfterPeerChange.testUtils";
+import { heldSummary, World } from "../harness/world";
+import {
+  committedLinks,
+  queueDocumentMove,
+} from "./createRetryAfterPeerChange.testUtils";
 
 let world: World | null = null;
 afterEach(() => {
@@ -72,25 +75,6 @@ function post(path: string) {
     request.method === "POST" && request.path === path;
 }
 
-async function moveNote(
-  device: Device,
-  document: SharedDocument,
-  from: string,
-  to: string,
-): Promise<void> {
-  const moved = await device.sdk.containerContents
-    .documentLinks()
-    .moveDocumentToContainer({
-      expandNode: () => undefined,
-      mergeDocumentSummary: () => undefined,
-      note: await heldSummary(device, document),
-      setLinkedContainerIdsForDocument: () => undefined,
-      sourceContainerId: from,
-      targetContainerId: to,
-    });
-  if (!moved.note) throw device.failure("could not move the note");
-}
-
 async function pendingMoves(device: Device): Promise<number> {
   const pending = await device.sdk.containerContents
     .documentQueries()
@@ -118,10 +102,10 @@ test("a note that was moved back after a lost answer leaves the shared folder", 
   const reconnect = await loseTheAnswer(
     laptop,
     post(`/documents/${document.documentId}/link`),
-    () => moveNote(laptop, document, own.id, team.id),
+    () => queueDocumentMove(laptop, document, own.id, team.id),
   );
   world.model.linkDocument(document.documentId, team.id);
-  await moveNote(laptop, document, team.id, own.id);
+  await queueDocumentMove(laptop, document, team.id, own.id);
   // Until the server has confirmed it, the way back is still to be sent.
   expect(await pendingMoves(laptop)).toBe(1);
 
@@ -149,7 +133,7 @@ test("a move that was cancelled after a lost answer shows where the note is", as
   const reconnect = await loseTheAnswer(
     laptop,
     post(`/documents/${document.documentId}/link`),
-    () => moveNote(laptop, document, own.id, team.id),
+    () => queueDocumentMove(laptop, document, own.id, team.id),
   );
   const { id: localId } = await heldSummary(laptop, document);
   const cancelled = await laptop.sdk.containerContents

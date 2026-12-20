@@ -3,7 +3,7 @@
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
-use tearleads_client::repos::document_runtime::{IntentLinkOperation, IntentLinkTargetRecord};
+use tearleads_client::repos::document_runtime::{DocumentIntentLinkTarget, IntentLinkOperation};
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas, delete_local_intent_cas,
@@ -28,7 +28,7 @@ use crate::editing::cancelled_moves::is_cancelled;
 /// was asked for before can have been accepted without an answer.
 pub(super) fn placement_needs_fresh_head(
     intent: &LocalIntentRecord,
-    targets: &[IntentLinkTargetRecord],
+    targets: &[DocumentIntentLinkTarget],
 ) -> bool {
     is_cancelled(intent)
         || targets.iter().any(|t| {
