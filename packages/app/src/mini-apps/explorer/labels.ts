@@ -391,7 +391,7 @@ export function getExplorerPurgeStoppedStatus(input: {
   completedCount: number;
   totalCount: number;
 }): string {
-  return `Stopped. At least ${input.completedCount} of ${input.totalCount} items are gone.`;
+  return `Stopped. At least ${input.completedCount} of ${input.totalCount} items were deleted.`;
 }
 
 // The title of the "Delete Forever" progress modal for a single folder.

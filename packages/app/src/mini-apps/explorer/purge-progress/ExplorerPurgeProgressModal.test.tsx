@@ -32,17 +32,17 @@ for (const [name, progress, text] of [
   [
     "that nothing is known of may have deleted items",
     null,
-    "Stopped. Some items may be gone.",
+    "Stopped. Some items may have been deleted.",
   ],
   [
     "that has only kept items so far may have deleted some",
     { completedCount: 0, failedCount: 1, totalCount: 2 },
-    "Stopped. Some items may be gone.",
+    "Stopped. Some items may have been deleted.",
   ],
   [
     "that has deleted items says how many",
     { completedCount: 9, failedCount: 1, totalCount: 30 },
-    "Stopped. At least 9 of 30 items are gone.",
+    "Stopped. At least 9 of 30 items were deleted.",
   ],
 ] as const) {
   test(`a stopped purge ${name}`, () => {

@@ -94,6 +94,9 @@ hands back what it has not reached, and the caller starts the next run with that
 - If one request alone takes so long that the caller stops waiting, the engine
   still finishes that run and stores what it did. No other run follows, and the
   caller learns of it through `onUnanswered`.
+- If the user stops the deletion, no further run starts, also not one that still
+  waits for its turn. A run that has started goes on to its end, because it is one
+  command of the engine.
 - What is moved into a selected folder after the start is not deleted. The folder
   is then kept, because it is not empty.
 - What is moved out of the selection on this device after the start is kept too,

@@ -29,7 +29,7 @@ function getExplorerPurgeStatusText(run: ExplorerPurgeRunState): string {
       // failed can have deleted something as well, and nobody hears of it.
       return run.progress && run.progress.completedCount > 0
         ? getExplorerPurgeStoppedStatus(run.progress)
-        : EXPLORER_LABELS.purgeProgressCancelledUnsureStatus;
+        : EXPLORER_LABELS.purgeProgressStoppedStatus;
     case "failed":
       return run.error ?? EXPLORER_LABELS.purgeProgressPartialFailure;
     case "unanswered":
