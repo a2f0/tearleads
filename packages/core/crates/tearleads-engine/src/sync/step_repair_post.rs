@@ -148,7 +148,8 @@ impl RepairDocumentAncestorsStep {
                 progress => break progress,
             }
             let held = signers.take_held();
-            match people_of_descendants(deps, &ctx.primary_plan, &served_by_id, held) {
+            let staged = signers.take_staged();
+            match people_of_descendants(deps, &ctx.primary_plan, &served_by_id, held, staged) {
                 Ok(people) => reads = CarriedReads::People(RecipientRefreshStep::new(people)),
                 Err(err) => break Err(err),
             }

@@ -92,27 +92,23 @@ pub(super) fn hold_to_known_organization_for<S: StoragePort + ?Sized>(
         let (_, id, organization_id) = served_identity(manifest, "documentId")?;
         false_records.extend(hold_document(storage, id, organization_id)?);
         let folders = |paths| projection.get(paths).and_then(Value::as_array);
+        let mut outdated_held = BTreeSet::new();
         let mut outdated = BTreeSet::new();
         for container in folders("authorizingContainerPaths").into_iter().flatten() {
-            let leaf_mh = container
-                .get("path")
-                .and_then(Value::as_array)
-                .and_then(|p| p.last())
-                .and_then(|b| b.get("manifestHash"))
-                .and_then(Value::as_str);
-            let is_referenced =
-                signatures.is_none_or(|sigs| leaf_mh.is_some_and(|mh| sigs.contains_folder(mh)));
-            let target = if is_referenced {
-                &mut false_records
-            } else {
-                &mut outdated
-            };
-            hold_path(storage, container, &mut held, target)?;
+            hold_path_filtered(
+                storage,
+                container,
+                signatures,
+                &mut held,
+                &mut false_records,
+                &mut outdated_held,
+                &mut outdated,
+            )?;
         }
         // No checkpoint is compared with these, so they may be outdated and must set
         // nothing right.
         for container in folders("linkedContainerPublicPaths").into_iter().flatten() {
-            hold_path(storage, container, &mut held, &mut outdated)?;
+            hold_path(storage, container, &mut outdated_held, &mut outdated)?;
         }
     } else {
         hold_path(storage, projection, &mut held, &mut false_records)?;
@@ -234,6 +230,32 @@ fn hold_path<'p, S: StoragePort + ?Sized>(
         let (state, id, organization_id) = served_identity(bundle, "containerId")?;
         if held.insert(id) {
             false_records.extend(hold_container(storage, state, id, organization_id)?);
+        }
+    }
+    Ok(())
+}
+
+fn hold_path_filtered<'p, S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container: &'p Value,
+    signatures: Option<&Signatures>,
+    held: &mut BTreeSet<&'p str>,
+    false_records: &mut BTreeSet<FalseRecord>,
+    outdated_held: &mut BTreeSet<&'p str>,
+    outdated: &mut BTreeSet<FalseRecord>,
+) -> Result<(), SyncError> {
+    let path = container.get("path").and_then(Value::as_array);
+    for bundle in path.into_iter().flatten() {
+        let (state, id, organization_id) = served_identity(bundle, "containerId")?;
+        let mh = bundle.get("manifestHash").and_then(Value::as_str);
+        let is_referenced =
+            signatures.is_none_or(|sigs| mh.is_some_and(|hash| sigs.contains_folder(hash)));
+        if is_referenced {
+            if held.insert(id) {
+                false_records.extend(hold_container(storage, state, id, organization_id)?);
+            }
+        } else if !held.contains(id) && outdated_held.insert(id) {
+            outdated.extend(hold_container(storage, state, id, organization_id)?);
         }
     }
     Ok(())

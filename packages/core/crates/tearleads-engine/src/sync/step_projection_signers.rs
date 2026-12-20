@@ -1,9 +1,8 @@
 //! Reads whoever signed the folders and documents that the server sent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
 
 use super::executor_peer_collect::{
     collect_missing_projection_device_chain_users, collect_missing_projection_signer_users,
@@ -62,12 +61,24 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
 ) -> Result<Vec<(String, Value)>, SyncError> {
     let mut merged_groups = deps.exec.group_policies().clone();
     merged_groups.extend(staged.policies.clone());
+    let primary_founder_orgs = staged.founders.relied_on(deps.storage, projection)?;
+    let mut extra_founder_orgs = BTreeMap::new();
+    for (id, extra, _) in &verified.extras {
+        let _ =
+            extra_founder_orgs.insert(id.clone(), staged.founders.relied_on(deps.storage, extra)?);
+    }
     let env = &deps.env;
     let (accepted, stored) = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
         let outcome = accept_served(tx, env, target, projection, verified, &held, &merged_groups)?;
         if outcome.any_extra_rejected {
+            let mut founder_orgs = primary_founder_orgs;
+            for (id, _) in &outcome.extras {
+                if let Some(orgs) = extra_founder_orgs.get(id) {
+                    founder_orgs.extend(orgs.iter().cloned());
+                }
+            }
             let kept: Vec<&Value> = outcome.extras.iter().map(|(_, p)| p).collect();
-            retain_staged_for_accepted(tx, projection, &kept, &mut staged)?;
+            retain_staged_for_accepted(projection, &kept, &founder_orgs, &mut staged);
         }
         persist_warmed_group_policies(tx, &staged, env.now_iso)?;
         Ok((outcome.extras, held.store_in(tx, &outcome.vouched)?))
@@ -79,12 +90,12 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
     Ok(accepted)
 }
 
-pub(super) fn retain_staged_for_accepted<S: StoragePort + ?Sized>(
-    storage: &mut S,
+pub(super) fn retain_staged_for_accepted(
     projection: &Value,
     accepted_extras: &[&Value],
+    founder_orgs: &[String],
     staged: &mut StagedGroupPolicyWarmup,
-) -> Result<(), SyncError> {
+) {
     let mut refs = Vec::new();
     collect_projection_group_refs(projection, &mut refs);
     for eproj in accepted_extras {
@@ -97,9 +108,7 @@ pub(super) fn retain_staged_for_accepted<S: StoragePort + ?Sized>(
             .filter(|r| staged.authority_parents.contains_key(&r.head.principal_id))
             .map(|r| r.organization_id.clone()),
     );
-    for accepted in accepted_extras.iter().copied().chain([projection]) {
-        organizations.extend(staged.founders.relied_on(storage, accepted)?);
-    }
+    organizations.extend(founder_orgs.iter().cloned());
     // An accepted projection names only groups of its own organization, so the
     // ID is enough here.
     let mut allowed =
@@ -124,5 +133,4 @@ pub(super) fn retain_staged_for_accepted<S: StoragePort + ?Sized>(
         }
     }
     staged.policies = kept_policies;
-    Ok(())
 }

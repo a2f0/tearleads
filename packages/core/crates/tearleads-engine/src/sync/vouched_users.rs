@@ -57,7 +57,6 @@ impl VouchedUsers {
     ///
     /// # Errors
     /// Returns [`SyncError::Keying`] if nobody names one of them, or names somebody else.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn compared(
         signatures: &[Signatures],
         held: &HeldPeople,

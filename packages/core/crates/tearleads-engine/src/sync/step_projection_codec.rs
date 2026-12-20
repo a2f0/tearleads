@@ -463,7 +463,11 @@ pub(super) fn verify_and_filter_staged_batch_with_signatures<S: StoragePort + ?S
     hold(projection)?;
     if any_extra_rejected {
         let accepted: Vec<&Value> = verified_extras.iter().map(|(_, p, _)| p).collect();
-        retain_staged_for_accepted(storage, projection, &accepted, staged)?;
+        let mut founder_orgs = Vec::new();
+        for kept in accepted.iter().copied().chain([projection]) {
+            founder_orgs.extend(staged.founders.relied_on(storage, kept)?);
+        }
+        retain_staged_for_accepted(projection, &accepted, &founder_orgs, staged);
     }
     Ok(VerifiedServedBatch {
         primary,

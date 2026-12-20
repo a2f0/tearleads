@@ -8,6 +8,10 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
 use super::document_stale_heal_support::req_field;
 use super::executor_peer_collect::collect_missing_projection_signer_users;
+use super::executor_principal_signers::collect_projection_group_refs;
+use super::executor_principals::{
+    StagedGroupPolicyWarmup, apply_warmed_group_policies, persist_warmed_group_policies,
+};
 use super::held_people::HeldPeople;
 use super::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
 use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
@@ -183,6 +187,7 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
     let checkpoints = RecipientCheckpoints::load(deps.storage)?;
     let mut signers = Vec::new();
     let mut outdated = OutdatedRecipients::default();
+    let mut referenced_groups = Vec::new();
     for item in batch.results {
         match item {
             DecodedContainerProjectionItem::Projection {
@@ -195,6 +200,7 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
                     deps.exec.signer_public_keys(),
                 ));
                 outdated.add_groups(&projection, deps.exec, &checkpoints);
+                collect_projection_group_refs(&projection, &mut referenced_groups);
                 let _ = served_by_id.insert(container_id, projection);
             }
             DecodedContainerProjectionItem::Failure { failure, .. } => {
@@ -208,42 +214,54 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
             }
         }
     }
-    let reads = RecipientRefreshStep::of_signers(signers, outdated.groups);
+    let reads = RecipientRefreshStep::of_signers(signers, outdated.groups, referenced_groups);
     Ok((served_by_id, CarriedReads::Signers(reads)))
 }
 
 /// Whom else to read before the served folders get a new key with `primary_plan`. `held` are
-/// the signers whom this device did not know. They are stored if these are folders below
-/// that one, and this device has not verified other states of them.
+/// the signers whom this device did not know. They and `staged` group policies are stored
+/// atomically if these are folders below that one, and this device has not verified other
+/// states of them.
 pub(super) fn people_of_descendants<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     primary_plan: &ContainerRotationPlan,
     served_by_id: &BTreeMap<String, Value>,
     held: HeldPeople,
+    staged: StagedGroupPolicyWarmup,
 ) -> Result<OutdatedRecipients, SyncError> {
     let people = named_people(deps, served_by_id)?;
-    if held.is_empty() && people.is_empty() {
+    let has_staged = !staged.checkpoints.is_empty() || !staged.policies.is_empty();
+    if held.is_empty() && people.is_empty() && !has_staged {
         return Ok(people);
     }
     let now_iso = deps.env.now_iso;
     let organization_id = &primary_plan.head.organization_id;
     let above = std::slice::from_ref(&primary_plan.writer_projection);
     let founders = Founders::known_to(deps.exec.author(), false);
-    let (_, known, _, groups, _) = deps.exec.split_trust_mut();
-    let signers = held.signers(known);
+    let signers = held.signers(deps.exec.signer_public_keys());
+    let mut merged_groups = deps.exec.group_policies().clone();
+    merged_groups.extend(staged.policies.clone());
     let stored = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
+        persist_warmed_group_policies(tx, &staged, now_iso)?;
         let mut signatures = Vec::new();
         for (id, served) in served_by_id {
             let _ = place_served_descendant(served, id, organization_id, above)?;
             signatures.push(accept_signed_container(
-                tx, &founders, served, &signers, groups, now_iso,
+                tx,
+                &founders,
+                served,
+                &signers,
+                &merged_groups,
+                now_iso,
             )?);
         }
-        let vouched = VouchedUsers::compared(&signatures, &held, groups)?;
+        let vouched = VouchedUsers::compared(&signatures, &held, &merged_groups)?;
         held.store_in(tx, &vouched)
     })?;
-    deps.exec.note_trust_commit();
+    let (_, _, _, groups, caller_keys) = deps.exec.split_trust_mut();
+    apply_warmed_group_policies(staged, groups, caller_keys);
     stored.register(deps.exec)?;
+    deps.exec.note_trust_commit();
     named_people(deps, served_by_id)
 }
 

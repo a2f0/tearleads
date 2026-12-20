@@ -16,7 +16,7 @@ use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principal_signers::ReferencedGroupTarget;
-use super::executor_principals::commit_warmed_group_policies;
+use super::executor_principals::{StagedGroupPolicyWarmup, commit_warmed_group_policies};
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::held_people::HeldPeople;
 use super::http::SyncHttpClient;
@@ -229,7 +229,11 @@ fn parse_group_head(head: &Value) -> Option<ExpectedPrincipalHead> {
 }
 
 enum RefreshPhase {
-    Users(PeerChainWarmupStep, Vec<ReferencedGroupTarget>),
+    Users {
+        users: PeerChainWarmupStep,
+        outdated: Vec<ReferencedGroupTarget>,
+        referenced: Vec<ReferencedGroupTarget>,
+    },
     Groups(Box<GroupPolicyWarmupStep>),
 }
 
@@ -240,6 +244,8 @@ pub(super) struct RecipientRefreshStep {
     /// Users asked for by this read. A later one asks again, as they may have changed.
     attempted_users: BTreeSet<String>,
     held: HeldPeople,
+    defer_commit: bool,
+    staged: StagedGroupPolicyWarmup,
 }
 
 impl RecipientRefreshStep {
@@ -248,21 +254,39 @@ impl RecipientRefreshStep {
         let users = PeerChainWarmupStep::of_all(outdated.users, &attempted_users)
             .with_named_states(outdated.named_states);
         Self {
-            phase: RefreshPhase::Users(users, outdated.groups),
+            phase: RefreshPhase::Users {
+                users,
+                outdated: outdated.groups,
+                referenced: Vec::new(),
+            },
             attempted_users,
             held: HeldPeople::default(),
+            defer_commit: false,
+            staged: StagedGroupPolicyWarmup::default(),
         }
     }
 
-    /// Reads `signers` and `groups` to verify folders with. Signers whom this device does
-    /// not know yet are held back, see [`Self::take_held`].
-    pub(super) fn of_signers(signers: Vec<String>, groups: Vec<ReferencedGroupTarget>) -> Self {
+    /// Reads `signers`, `outdated`, and `referenced` groups to verify folders with.
+    /// Signers whom this device does not know yet and warmed group policies are
+    /// held back until the folders verify, see [`Self::take_held`] and
+    /// [`Self::take_staged`].
+    pub(super) fn of_signers(
+        signers: Vec<String>,
+        outdated: Vec<ReferencedGroupTarget>,
+        referenced: Vec<ReferencedGroupTarget>,
+    ) -> Self {
         let attempted_users = BTreeSet::new();
         let users = PeerChainWarmupStep::of_all(signers, &attempted_users).holding();
         Self {
-            phase: RefreshPhase::Users(users, groups),
+            phase: RefreshPhase::Users {
+                users,
+                outdated,
+                referenced,
+            },
             attempted_users,
             held: HeldPeople::default(),
+            defer_commit: true,
+            staged: StagedGroupPolicyWarmup::default(),
         }
     }
 
@@ -271,13 +295,23 @@ impl RecipientRefreshStep {
         std::mem::take(&mut self.held)
     }
 
+    /// Group policies warmed during [`Self::of_signers`] awaiting atomic commit.
+    pub(super) fn take_staged(&mut self) -> StagedGroupPolicyWarmup {
+        std::mem::take(&mut self.staged)
+    }
+
     pub(super) fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<()>, SyncError> {
         let attempted_users = &mut self.attempted_users;
-        if let RefreshPhase::Users(users, groups) = &mut self.phase {
+        if let RefreshPhase::Users {
+            users,
+            outdated,
+            referenced,
+        } = &mut self.phase
+        {
             if let SyncStepProgress::NeedHttp(request) = users
                 .step(deps, incoming.take(), attempted_users)
                 .map_err(withheld)?
@@ -285,7 +319,11 @@ impl RecipientRefreshStep {
                 return Ok(SyncStepProgress::NeedHttp(request));
             }
             let held = users.take_held();
-            let mut groups = GroupPolicyWarmupStep::for_outdated(deps, std::mem::take(groups));
+            let mut groups = GroupPolicyWarmupStep::for_outdated(
+                deps,
+                std::mem::take(outdated),
+                std::mem::take(referenced),
+            );
             groups.held = held;
             self.phase = RefreshPhase::Groups(Box::new(groups));
         }
@@ -297,15 +335,19 @@ impl RecipientRefreshStep {
             SyncStepProgress::NeedHttp(request) => Ok(SyncStepProgress::NeedHttp(request)),
             SyncStepProgress::Done(staged) => {
                 self.held = std::mem::take(&mut groups.held);
-                let (_, _, _, policies, caller_keys) = deps.exec.split_trust_mut();
-                commit_warmed_group_policies(
-                    deps.storage,
-                    staged,
-                    policies,
-                    caller_keys,
-                    deps.env.now_iso,
-                )?;
-                deps.exec.note_trust_commit();
+                if self.defer_commit {
+                    self.staged = staged;
+                } else {
+                    let (_, _, _, policies, caller_keys) = deps.exec.split_trust_mut();
+                    commit_warmed_group_policies(
+                        deps.storage,
+                        staged,
+                        policies,
+                        caller_keys,
+                        deps.env.now_iso,
+                    )?;
+                    deps.exec.note_trust_commit();
+                }
                 Ok(SyncStepProgress::Done(()))
             }
         }
