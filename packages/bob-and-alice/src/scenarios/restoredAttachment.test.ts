@@ -8,6 +8,7 @@ import { readDocument } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
+import { originalDevice } from "../harness/worldTypes";
 
 let world: World | null = null;
 afterEach(() => {
@@ -27,8 +28,7 @@ test("a refused detach is dropped once the attachment is restored", async () => 
   const alice = await world.register("alice");
   const folder = await world.createFolder(alice, world.root(alice), "Files");
   const document = await world.createDocument(alice, folder, "v1");
-  const [laptop] = alice.devices;
-  if (!laptop) throw new Error("Expected the original device");
+  const laptop = originalDevice(alice);
   const phone = await world.newDevice(alice);
   const { documentId } = document;
   const note = world.documentRef(document);
