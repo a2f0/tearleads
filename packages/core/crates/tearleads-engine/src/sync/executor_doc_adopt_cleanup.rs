@@ -111,6 +111,13 @@ pub(super) struct HeldNote<'a> {
     pub(super) document_id: &'a str,
 }
 
+/// Whether `document_id` is an id that this device or its user gave the note.
+fn was_made_here(note: &DocumentRecord, document_id: &str) -> bool {
+    note.local_id != document_id
+        && (note.recovery_document_id.as_deref() == Some(document_id)
+            || derive_stable_document_id(&note.local_id) == document_id)
+}
+
 /// Reports whether a note must not sync as the document that `doc_projection`
 /// proves, and frees it from that document.
 ///
@@ -153,10 +160,7 @@ where
     if note.document_id.is_none() && is_foreign_document_create_failure(&note.sync_failure) {
         return Ok(true);
     }
-    let was_made_here = local_id != document_id
-        && (note.recovery_document_id.as_deref() == Some(document_id)
-            || derive_stable_document_id(local_id) == document_id);
-    if !was_made_here
+    if !was_made_here(&note, document_id)
         || document_creator(doc_projection) == Some(exec.author().signer_user_id.as_str())
     {
         return Ok(false);
@@ -223,7 +227,9 @@ where
 {
     let document_id = waiting_move.subject_id.as_str();
     let app_kind = exec.default_app_kind.clone();
-    let Some(note) = find_document_by_server_id(storage, &app_kind, document_id)? else {
+    let note = find_document_by_server_id(storage, &app_kind, document_id)?;
+    // The move of any other document goes on without this read.
+    let Some(note) = note.filter(|note| was_made_here(note, document_id)) else {
         return Ok(false);
     };
     let cached = exec.cached_document_projection(storage, document_id)?;
