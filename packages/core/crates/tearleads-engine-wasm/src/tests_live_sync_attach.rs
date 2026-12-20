@@ -23,6 +23,9 @@ use crate::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
 
+#[path = "tests_live_sync_attach_restored.rs"]
+mod restored;
+
 #[derive(Default)]
 struct AttachmentHttpTrace {
     seen_steps: Vec<&'static str>,
@@ -148,6 +151,16 @@ fn drive_attachment_sync_http(
     state: &mut WasmEngineState,
     projection: &Value,
 ) -> (AttachmentHttpTrace, Value) {
+    drive_attachment_sync_with(host, state, projection, |_| {})
+}
+
+/// `during_listing` runs while the runtime waits for a list of attachments.
+fn drive_attachment_sync_with(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    projection: &Value,
+    mut during_listing: impl FnMut(&mut WasmEngineState),
+) -> (AttachmentHttpTrace, Value) {
     let mut trace = AttachmentHttpTrace::default();
     let mut step = call_ok(host, state, "syncStep", &json!({}));
     for _ in 0..24 {
@@ -219,6 +232,7 @@ fn drive_attachment_sync_http(
             step = respond_attachment_bind(host, state, rid, &url, &body, &mut trace);
         } else if method == "GET" && url.ends_with(&format!("/documents/{DOC_ID}/attachments")) {
             trace.seen_steps.push("list_attachments");
+            during_listing(state);
             step = deliver_http_json(host, state, rid, 200, &json!([]));
         } else {
             panic!("unexpected HTTP during attachment sync: {method} {url}");

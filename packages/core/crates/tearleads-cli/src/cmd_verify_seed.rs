@@ -155,6 +155,7 @@ fn verify_all_fixtures<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: RngPort +
         let discovered = tracer.span(&format!("discover {container_id}"), || {
             let outcome = crawl_container_document_lane(
                 run.store.db_mut(),
+                rng,
                 client,
                 container_id,
                 DOCUMENTS_APP_KIND,

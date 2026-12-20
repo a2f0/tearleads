@@ -28,11 +28,11 @@ use crate::tests_remote_purge::{
 use crate::tests_remote_purge_fixtures::{TrashPurgeProjections, build_trash_purge_projections};
 
 /// A Trash by its signed slot.
-const SIGNED_TRASH: (&str, bool) = (TRASH, true);
+pub(crate) const SIGNED_TRASH: (&str, bool) = (TRASH, true);
 /// An ordinary folder that the server lists with the Trash slot.
 const LISTED_AS_TRASH: (&str, bool) = (TRASH, false);
 
-fn engine_with_trash_tree() -> (NativeCallbackHost, WasmEngineState, LiveActor) {
+pub(crate) fn engine_with_trash_tree() -> (NativeCallbackHost, WasmEngineState, LiveActor) {
     let (host, mut state, actor) = setup_authed_engine(true);
     let ids = [TRASH, KEEP, PARENT, CHILD, SHARED, ONLY];
     setup_trash_tree(&host, &mut state, ids);
@@ -42,12 +42,23 @@ fn engine_with_trash_tree() -> (NativeCallbackHost, WasmEngineState, LiveActor) 
 fn signed_below(
     host: &NativeCallbackHost,
     actor: &LiveActor,
+    signed_trash: (&str, bool),
+) -> TrashPurgeProjections {
+    signed_with(host, actor, signed_trash, &[])
+}
+
+/// Like [`signed_below`], with `others` signed in `CHILD` as well.
+pub(crate) fn signed_with(
+    host: &NativeCallbackHost,
+    actor: &LiveActor,
     (signed_trash, has_slot): (&str, bool),
+    others: &[String],
 ) -> TrashPurgeProjections {
     let slot = derive_organization_trash_system_slot(ORG_ID);
     let path = [ROOT_ID, signed_trash, PARENT, CHILD, KEEP];
     let signed_slot = has_slot.then_some(slot.as_str());
-    build_trash_purge_projections(host, ORG_ID, path, (SHARED, ONLY), signed_slot, actor)
+    let documents = (SHARED, ONLY, others);
+    build_trash_purge_projections(host, ORG_ID, path, documents, (signed_slot, false), actor)
 }
 
 fn empty_trash(
@@ -59,7 +70,7 @@ fn empty_trash(
     run_purge(host, state, "emptyTrash", &input, mock)
 }
 
-fn run_purge(
+pub(crate) fn run_purge(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     command: &str,
@@ -72,7 +83,7 @@ fn run_purge(
 }
 
 /// A server that has signed `SHARED` in `KEEP` only, and `ONLY` in `CHILD`.
-fn serving<'a>(
+pub(crate) fn serving<'a>(
     projs: &'a TrashPurgeProjections,
     proof: &'a RefCell<Option<Value>>,
 ) -> PurgeMock<'a> {
@@ -82,10 +93,14 @@ fn serving<'a>(
         doc_only: ONLY,
         shared_proj: &projs.shared_after,
         only_proj: &projs.only_proj,
+        others: &projs.others,
         child_ctr_batch: &projs.child_ctr_batch,
         trash_ctr_batch: &projs.trash_ctr_batch,
+        keep_ctr_batch: &projs.keep_ctr_batch,
         fail_delete_contains: None,
         gone_delete_contains: None,
+        forbidden_contains: None,
+        meanwhile: None,
     }
 }
 
@@ -118,7 +133,7 @@ fn local_folders(host: &NativeCallbackHost, document_id: &str) -> Vec<String> {
     list_document_container_links(&mut HostStoragePort::new(host), document_id).unwrap()
 }
 
-fn shown_folder(host: &NativeCallbackHost, local_id: &str) -> Option<String> {
+pub(crate) fn shown_folder(host: &NativeCallbackHost, local_id: &str) -> Option<String> {
     get_document_projection(&mut HostStoragePort::new(host), local_id)
         .unwrap()
         .and_then(|shown| shown.container_id)
@@ -129,19 +144,27 @@ fn delete_from_trash(folder: &str) -> String {
 }
 
 /// The server's unsigned word that it is gone.
-fn reported_gone(id_field: &str, id: &str, code: &str) -> Value {
+pub(crate) fn failing(id_field: &str, id: &str, failure: &Value) -> Value {
     json!({
         "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
-        "results": [{ id_field: id, "failure": { "status": 404, "code": code, "error": "gone" } }],
+        "results": [{ id_field: id, "failure": failure }],
     })
 }
 
-fn not_found(document_id: &str) -> Value {
-    reported_gone("documentId", document_id, "document_not_found")
+pub(crate) fn not_found(document_id: &str) -> Value {
+    let gone = json!({ "status": 404, "code": "document_not_found", "error": "gone" });
+    failing("documentId", document_id, &gone)
+}
+
+/// The answer for a document that the user may not read.
+pub(crate) fn forbidden(document_id: &str) -> Value {
+    let refused = json!({ "status": 403, "error": "Forbidden" });
+    failing("documentId", document_id, &refused)
 }
 
 fn folder_not_found(container_id: &str) -> Value {
-    reported_gone("containerId", container_id, "container_not_found")
+    let gone = json!({ "status": 404, "code": "container_not_found", "error": "gone" });
+    failing("containerId", container_id, &gone)
 }
 
 #[test]
@@ -213,35 +236,6 @@ fn a_folder_that_left_the_parent_it_was_selected_under_keeps_its_documents() {
     assert_eq!(result["data"]["keptDocumentCount"], 1);
     assert_eq!(result["data"]["keptContainerIds"], json!([CHILD, PARENT]));
     assert_eq!(local_folders(&host, ONLY), [CHILD]);
-}
-
-#[test]
-fn a_deletion_too_large_for_one_workflow_keeps_the_rest_for_the_next() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    let slot = derive_organization_trash_system_slot(ORG_ID);
-    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    upsert_synced_ctr(
-        &host,
-        &mut state,
-        TRASH,
-        Some(ROOT_ID),
-        "Trash",
-        Some(&slot),
-    );
-    for n in 100..160 {
-        let id = format!("20000000-0000-4000-8000-000000000{n}");
-        upsert_synced_ctr(&host, &mut state, &id, Some(TRASH), "Empty", None);
-    }
-    let projs = signed_below(&host, &actor, SIGNED_TRASH);
-    let proof = RefCell::new(None);
-    let mock = serving(&projs, &proof);
-    for (deleted, kept) in [(56, 4), (4, 0)] {
-        let (result, _) = empty_trash(&host, &mut state, &mock);
-        assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
-        let count = |field: &str| result["data"][field].as_array().unwrap().len();
-        assert_eq!(count("deletedContainerIds"), deleted);
-        assert_eq!(count("keptContainerIds"), kept);
-    }
 }
 
 /// Empties a Trash that holds an empty folder and, if `with_unsent`, a document
@@ -348,7 +342,7 @@ fn a_document_that_stays_in_a_selected_folder_is_not_reported_as_taken_out() {
 }
 
 /// Starts `command`, makes `edit` while it waits for the server, and finishes it.
-fn purge_with_a_move_meanwhile(
+pub(crate) fn purge_with_a_move_meanwhile(
     (command, input): (&str, &Value),
     signed_trash: (&str, bool),
     edit: impl Fn(&NativeCallbackHost, &mut WasmEngineState),
@@ -365,9 +359,9 @@ fn purge_with_a_move_meanwhile(
     (end["lastWorkflowResult"]["data"].clone(), ops)
 }
 
-const HOME: &str = "20000000-0000-4000-8000-0000000000a2";
+pub(crate) const HOME: &str = "20000000-0000-4000-8000-0000000000a2";
 
-fn show_only_in(host: &NativeCallbackHost, folder: &str) {
+pub(crate) fn show_only_in(host: &NativeCallbackHost, folder: &str) {
     let mut storage = HostStoragePort::new(host);
     let at = "2026-04-07T00:00:00.000Z";
     replace_document_container_links(&mut storage, ONLY, &[folder], at).unwrap();

@@ -17,10 +17,10 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands_container_delete_purge::{PurgeDocumentOutcome, purge_document_core};
 use crate::commands_doc_relink_restore::{
     RelinkDocumentCoreInput, relink_document_core, restore_document_content_core,
 };
+use crate::commands_document_purge::{PurgeDocumentOutcome, purge_document_core};
 use crate::commands_documents::{SaveDocumentCoreInput, save_document_core};
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
 use crate::proto_containers_mutations::{DELETE_PURGE_SLICES, bump_delete_purge_slices};

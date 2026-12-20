@@ -13,7 +13,6 @@ import type {
 
 export const DEFAULT_RUST_COMMAND_TIMEOUT_MS = 15_000;
 const DEFAULT_RUST_OPEN_TIMEOUT_MS = 45_000;
-export const DEFAULT_RUST_RETRY_BASE_DELAY_MS = 250;
 
 export function resolveRustOpenTimeoutMs(options: {
   readonly commandTimeoutMs?: number;
@@ -76,6 +75,8 @@ export interface CreateCoLocatedRustEngineCoordinatorOptions
   readonly commandTimeoutMs?: number;
   readonly openTimeoutMs?: number;
   readonly retryBaseDelayMs?: number;
+  /** How long the worker's script may stay silent before it is asked for once more. */
+  readonly workerLoadLimitMs?: number;
   readonly locks?: CoLocatedLockManager;
   readonly createBroadcastChannel?: (
     name: string,

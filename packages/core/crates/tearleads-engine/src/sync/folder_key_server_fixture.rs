@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
@@ -18,6 +19,7 @@ use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, ack_from_mutation_request, authed_mock_client,
     status_resp,
 };
+use crate::sync_device_chain_tests::DeviceChainFixture;
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, staged_pending_attachment};
 
@@ -27,6 +29,7 @@ use super::super::executor_attach::execute_attachment_sync;
 use super::super::http::SyncHttpClient;
 use super::super::mutations::rebase_container_writer_projection;
 use super::super::projections_wire::HeldProjectionCitations;
+use super::super::step_recipient_refresh_identity_tests::introduce;
 use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, served_in};
 
 /// A server that keeps the folder keys it is sent, and answers queries with them.
@@ -38,6 +41,8 @@ pub(super) struct Server {
     closed: Option<&'static str>,
     /// What the document has become when a file is first bound to it.
     next_document: Option<Value>,
+    /// The only person whom it says something of.
+    person: Option<Rc<DeviceChainFixture>>,
 }
 
 impl Server {
@@ -47,11 +52,17 @@ impl Server {
             document: RefCell::new(document.cloned()),
             closed: None,
             next_document: None,
+            person: None,
         }
     }
 
     pub(super) fn changing_to(mut self, document: Value) -> Self {
         self.next_document = Some(document);
+        self
+    }
+
+    pub(super) fn introducing(mut self, person: &Rc<DeviceChainFixture>) -> Self {
+        self.person = Some(Rc::clone(person));
         self
     }
 
@@ -106,6 +117,11 @@ impl Server {
 
     /// Takes everything else it is sent with an error, and keeps it.
     pub(super) fn answer(&self, req: &HttpRequest) -> HttpResponse {
+        if let Some(person) = &self.person
+            && let Some(answer) = introduce(person, req)
+        {
+            return answer;
+        }
         let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
         if req.url.ends_with("/containers/writer-projections/query") {
             let asked = body["containerIds"].as_array().unwrap();

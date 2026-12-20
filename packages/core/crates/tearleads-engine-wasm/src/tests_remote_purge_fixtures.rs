@@ -119,7 +119,10 @@ fn assemble_doc_projection(
 
 pub(crate) struct TrashPurgeProjections {
     pub(crate) shared_proj: Value,
+    pub(crate) keep_ctr_batch: Value,
     pub(crate) only_proj: Value,
+    /// The server's answers for further documents in that folder, by id.
+    pub(crate) others: Value,
     pub(crate) shared_after: Value,
     /// The server's answer for the folder that holds both documents.
     pub(crate) child_ctr_batch: Value,
@@ -166,13 +169,81 @@ fn wrap_dek_for_ctrs(
     (wraps, target_refs, target_hash)
 }
 
+fn signed_paths(containers: &[&ContainerFixture]) -> Vec<String> {
+    let mut hashes: Vec<String> = containers.iter().flat_map(|c| c.path_hashes()).collect();
+    hashes.sort_by(|a, b| compare_canonical_strings(a, b));
+    hashes.dedup();
+    hashes
+}
+
+/// A key is made for the document's own folders, not for those above them.
+fn folder_heads(containers: &[&ContainerFixture]) -> Vec<String> {
+    let mut hashes: Vec<String> = containers.iter().map(|c| c.manifest_hash.clone()).collect();
+    hashes.sort_by(|a, b| compare_canonical_strings(a, b));
+    hashes
+}
+
+/// The server's answer for a document whose only signed folder is this one.
+fn sign_document_in(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    org_id: &str,
+    document_id: &str,
+    (folder_id, folder): (&str, &ContainerFixture),
+    ancestors: &[&ContainerFixture],
+    actor: &LiveActor,
+) -> Value {
+    let dek_only = [0x9B_u8; 32];
+    let comm_only = derive_document_content_key_commitment(document_id, 1, &dek_only).unwrap();
+    let (wraps_o, refs_o, th_o) =
+        wrap_dek_for_ctrs(rng, document_id, &dek_only, &[(folder_id, folder)]);
+    let (mho, bo) = build_doc_event_bundle(
+        rng,
+        (org_id, document_id, "document.link"),
+        None,
+        &signed_paths(&[folder]),
+        &[folder_id],
+        (
+            folder_id,
+            &folder.manifest_hash,
+            1,
+            "00000000-0000-4000-8000-000000000036",
+            "2026-04-07T00:00:00.000Z",
+        ),
+        actor,
+    );
+    let sb_o = sign_document_content_key_bundle(
+        rng,
+        &json!({
+            "version": 1, "documentId": document_id, "organizationId": org_id,
+            "linkSetManifestHash": mho, "openingContainerManifestHashes": folder_heads(&[folder]),
+            "authorizingManifestHashes": signed_paths(&[folder]), "contentKeyEpoch": 1, "contentKeyCommitment": comm_only,
+            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
+            "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
+            "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:00.000Z",
+        }),
+        &actor.author.signer_secret_key,
+    )
+    .unwrap();
+    assemble_doc_projection(
+        (org_id, document_id, &comm_only, &th_o),
+        (&mho, &bo),
+        &[],
+        ancestors,
+        &[folder],
+        &[folder],
+        &refs_o,
+        &wraps_o,
+        (&sb_o.signed_bundle, &sb_o.bundle_hash),
+    )
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn build_trash_purge_projections(
     host: &NativeCallbackHost,
     org_id: &str,
     [root_id, trash_id, parent_f, child_f, keep_f]: [&str; 5],
-    (doc_shared, doc_only): (&str, &str),
-    signed_slot: Option<&str>,
+    (doc_shared, doc_only, others): (&str, &str, &[String]),
+    (signed_slot, keep_is_in_trash): (Option<&str>, bool),
     actor: &LiveActor,
 ) -> TrashPurgeProjections {
     let mut rng = HostRng::new(host);
@@ -183,25 +254,18 @@ pub(crate) fn build_trash_purge_projections(
     let trash = folder_in((root_id, &root), trash_id, signed_slot);
     let parent = folder_in((trash_id, &trash), parent_f, None);
     let child = folder_in((parent_f, &parent), child_f, None);
-    let keep = folder_in((root_id, &root), keep_f, None);
+    let keep_parent = if keep_is_in_trash {
+        (trash_id, &trash)
+    } else {
+        (root_id, &root)
+    };
+    let keep = folder_in(keep_parent, keep_f, None);
     let ancestors = [&root, &trash, &parent];
     let (child_ctr, keep_ctr) = (&child, &keep);
     let (ids, c0, c1) = if compare_canonical_strings(child_f, keep_f).is_lt() {
         ([child_f, keep_f], child_ctr, keep_ctr)
     } else {
         ([keep_f, child_f], keep_ctr, child_ctr)
-    };
-    let signed_paths = |containers: &[&ContainerFixture]| {
-        let mut hashes: Vec<String> = containers.iter().flat_map(|c| c.path_hashes()).collect();
-        hashes.sort_by(|a, b| compare_canonical_strings(a, b));
-        hashes.dedup();
-        hashes
-    };
-    // A key is made for the document's own folders, not for those above them.
-    let folder_heads = |containers: &[&ContainerFixture]| {
-        let mut hashes: Vec<String> = containers.iter().map(|c| c.manifest_hash.clone()).collect();
-        hashes.sort_by(|a, b| compare_canonical_strings(a, b));
-        hashes
     };
     let dek_shared = [0x9A_u8; 32];
     let comm_shared = derive_document_content_key_commitment(doc_shared, 1, &dek_shared).unwrap();
@@ -307,55 +371,34 @@ pub(crate) fn build_trash_purge_projections(
         &wraps_a,
         (&sb_a.signed_bundle, &sb_a.bundle_hash),
     );
-    let dek_only = [0x9B_u8; 32];
-    let comm_only = derive_document_content_key_commitment(doc_only, 1, &dek_only).unwrap();
-    let (wraps_o, refs_o, th_o) =
-        wrap_dek_for_ctrs(&mut rng, doc_only, &dek_only, &[(child_f, child_ctr)]);
-    let (mho, bo) = build_doc_event_bundle(
-        &mut rng,
-        (org_id, doc_only, "document.link"),
-        None,
-        &signed_paths(&[child_ctr]),
-        &[child_f],
-        (
-            child_f,
-            &child_ctr.manifest_hash,
-            1,
-            "00000000-0000-4000-8000-000000000036",
-            "2026-04-07T00:00:00.000Z",
-        ),
-        actor,
-    );
-    let sb_o = sign_document_content_key_bundle(
-        &mut rng,
-        &json!({
-            "version": 1, "documentId": doc_only, "organizationId": org_id,
-            "linkSetManifestHash": mho, "openingContainerManifestHashes": folder_heads(&[child_ctr]),
-            "authorizingManifestHashes": signed_paths(&[child_ctr]), "contentKeyEpoch": 1, "contentKeyCommitment": comm_only,
-            "predecessorBridgeHash": Value::Null, "sealedKeyringHash": Value::Null,
-            "signerUserId": actor.author.signer_user_id, "signerDeviceId": actor.author.signer_device_id,
-            "signerKeyFingerprint": actor.signer_fp, "signedAt": "2026-04-07T00:00:00.000Z",
-        }),
-        &actor.author.signer_secret_key,
-    )
-    .unwrap();
-    let only_proj = assemble_doc_projection(
-        (org_id, doc_only, &comm_only, &th_o),
-        (&mho, &bo),
-        &[],
-        &ancestors,
-        &[child_ctr],
-        &[child_ctr],
-        &refs_o,
-        &wraps_o,
-        (&sb_o.signed_bundle, &sb_o.bundle_hash),
-    );
+    let mut only_in_child = |id: &str| {
+        sign_document_in(
+            &mut rng,
+            org_id,
+            id,
+            (child_f, child_ctr),
+            &ancestors,
+            actor,
+        )
+    };
+    let only_proj = only_in_child(doc_only);
+    let others = others
+        .iter()
+        .map(|id| (id.clone(), only_in_child(id)))
+        .collect::<serde_json::Map<_, _>>();
+    let keep_path = if keep_is_in_trash {
+        vec![&root, &trash, &keep]
+    } else {
+        vec![&root, &keep]
+    };
     TrashPurgeProjections {
         shared_proj,
         only_proj,
+        others: Value::Object(others),
         shared_after,
         child_ctr_batch: projection_batch(org_id, &[&root, &trash, &parent, &child]),
         trash_ctr_batch: projection_batch(org_id, &[&root, &trash]),
+        keep_ctr_batch: projection_batch(org_id, &keep_path),
         child_path: [&root, &trash, &parent, &child]
             .map(|c| c.bundle.clone())
             .to_vec(),

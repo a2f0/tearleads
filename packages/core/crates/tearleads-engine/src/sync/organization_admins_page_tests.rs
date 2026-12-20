@@ -232,6 +232,7 @@ fn a_forged_state_from_a_restored_backup_is_refused() {
             &mut install.db,
             &mut blobs,
             &PureRustBulkCrypto,
+            &mut TestRng(14),
             &FixedClock(1_775_100_000_000),
             &backup.bytes,
             &RestoreLocalBackupOptions {

@@ -281,6 +281,7 @@ fn end_to_end_chacha20_sqlite_export_restore_preserves_anchors_device_tables_and
         &mut dst_conn,
         &mut dst_blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &exported.bytes,
         &RestoreLocalBackupOptions {
@@ -359,6 +360,7 @@ fn restore_upgrades_behind_v24_ledger() {
         &mut dst,
         &mut src_blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &exported.bytes,
         &RestoreLocalBackupOptions {
@@ -417,6 +419,7 @@ fn restore_applies_not_null_column_default_for_omitted_fields() {
         &mut dst,
         &mut blobs,
         &PureRustBulkCrypto,
+        &mut TestRng(31),
         &FixedClock(1_781_518_830_000),
         &archive_with_default,
         &RestoreLocalBackupOptions {

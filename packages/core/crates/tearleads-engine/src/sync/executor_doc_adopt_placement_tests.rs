@@ -27,6 +27,7 @@ use crate::sync::document_pull::{
     ApplyPulledPageInput, WriterKeyMap, judge_and_apply_pulled_document_page,
 };
 use crate::sync::document_sync_types::{DocumentSyncPullPageWire, DocumentSyncResponseWire};
+use crate::sync::executor_doc_adopt_move::folder_shown_after_read;
 use crate::sync::executor_doc_adopt_tests::{
     NOW, apply_single_listed_doc, apply_single_listed_doc_into_outcome,
     apply_single_listed_doc_with_wm, park_move_as_denied, seed_projection, setup_adopted_move,
@@ -34,7 +35,7 @@ use crate::sync::executor_doc_adopt_tests::{
 };
 use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
-use crate::test_support::seed_container;
+use crate::test_support::{TestRng, seed_container};
 
 #[test]
 fn pending_placement_preserves_lane_watermark_and_converges_after_denial() {
@@ -122,6 +123,7 @@ fn pending_placement_ignores_destination_unlink_tombstone() {
     let mut outcome = DocumentLaneCrawlOutcome::default();
     let applied = apply_document_lane_page(
         &mut conn,
+        &mut TestRng(7),
         "archive",
         &ContainerSyncLane::Documents("archive".to_owned()),
         "documents",
@@ -286,6 +288,28 @@ fn document_create_target_cap_preserves_first_birth_target() {
     assert_eq!(got.first().map(String::as_str), Some("c0"));
     assert_eq!(got.get(1).map(String::as_str), Some("c4"));
     assert_eq!(got.last().map(String::as_str), Some("c34"));
+}
+
+#[test]
+fn a_read_shows_a_document_where_it_is_unless_its_own_move_waits() {
+    let mut conn = setup_adopted_move("local-shown", "doc-shown", "intent-shown");
+    let mut shown_after = |signed: &[&str], is_refused: bool| {
+        if is_refused {
+            park_move_as_denied(&mut conn, "doc-shown");
+        }
+        folder_shown_after_read(&mut conn, "local-shown", "doc-shown", signed).unwrap()
+    };
+    // Its user moved it to Archive, which the server does not know yet.
+    assert_eq!(shown_after(&["drafts"], false).as_deref(), Some("archive"));
+    // Nothing will carry out a refused move.
+    assert_eq!(shown_after(&["drafts"], true).as_deref(), Some("drafts"));
+    // Of several folders, the one that shows it goes on doing so.
+    let both = ["drafts", "archive"];
+    assert_eq!(shown_after(&both, true).as_deref(), Some("archive"));
+    assert_eq!(shown_after(&[], true), None);
+    // A document that this device has not shown yet.
+    let first = folder_shown_after_read(&mut conn, "local-new", "doc-new", &both).unwrap();
+    assert_eq!(first.as_deref(), Some("drafts"));
 }
 
 #[test]
