@@ -85,7 +85,7 @@ pub(crate) fn start_authed_engine(
     state
 }
 
-fn build_remote_signed_update(
+pub(crate) fn build_remote_signed_update(
     host: &NativeCallbackHost,
     org_id: &str,
     document_id: &str,
@@ -247,7 +247,7 @@ fn assert_expected_doc_sync_slices(step: &Value) {
     }
 }
 
-fn empty_sync_ok_response(committed: &[String]) -> Value {
+pub(crate) fn empty_sync_ok_response(committed: &[String]) -> Value {
     json!({
         "documentId": DOC_ID,
         "commitLsn": "0/0",

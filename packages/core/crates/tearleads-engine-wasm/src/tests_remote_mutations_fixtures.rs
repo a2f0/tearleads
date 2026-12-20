@@ -21,7 +21,8 @@ use tearleads_engine::sync::mutations::{
     AccessEventSignInput, CallerUnwrapKeys, ContainerMutationAuthor, ContainerRotationPlanInput,
     GroupPrincipalPolicyRef, UserEncryptionTarget, build_container_key_epoch_json,
     build_container_rekey_plan, build_container_user_wrap, derive_container_manifest_from_state,
-    rebase_container_writer_projection, sign_access_event,
+    derive_document_link_set_manifest_from_state, rebase_container_writer_projection,
+    sign_access_event,
 };
 use tearleads_engine::sync::projections_wire::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
@@ -32,6 +33,7 @@ use zeroize::Zeroizing;
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::{Reader, build_shared_container_fixture};
+use crate::tests_live_sync_fixtures::ContainerFixture;
 
 pub(crate) struct ActorFixture {
     author: ContainerMutationAuthor,
@@ -156,9 +158,9 @@ pub(crate) fn build_root_projection(
     (proj, root_kek, derived.state)
 }
 
-/// The entries `name` of a container's state after `body`. A rekey names all of them
-/// anew, a share puts `added` in the place of the one with the same `id`, and a removal
-/// takes one out.
+/// The entries `name` of a container's state after `body`. A rekey or move names all of
+/// them anew, a share puts `added` in the place of the one with the same `id`, and a
+/// removal takes one out.
 fn entries_after(body: &Value, state: &Value, name: &str, added: &str, id: &str) -> Vec<Value> {
     if let Some(all) = body[name].as_array() {
         return all.clone();
@@ -174,7 +176,7 @@ fn entries_after(body: &Value, state: &Value, name: &str, added: &str, id: &str)
     entries
 }
 
-/// The state of a container after a share, a rekey or a removal in `prev_state`.
+/// The state of a container after a share, rekey, removal, or move in `prev_state`.
 pub(crate) fn bundle_after(req: &Value, prev_state: &Value) -> Value {
     let (body, event) = (&req["body"], &req["event"]);
     let ev_hash = hex_lower(&keying_domain_hash(
@@ -194,13 +196,11 @@ pub(crate) fn bundle_after(req: &Value, prev_state: &Value) -> Value {
         "userId",
     );
     let epoch = prev_state["epoch"].as_u64().unwrap() + 1;
-    // Only a rekey names the folder above anew.
-    let parent_hash = body.get("parentManifestHash");
     let derived = derive_container_manifest_from_state(&json!({
         "version": 1, "containerId": event["objectId"], "organizationId": event["organizationId"],
         "epoch": epoch, "previousManifestHash": event["previousManifestHash"], "eventHash": ev_hash,
-        "parentContainerId": prev_state["parentContainerId"],
-        "parentManifestHash": parent_hash.unwrap_or(&prev_state["parentManifestHash"]),
+        "parentContainerId": body.get("parentContainerId").unwrap_or(&prev_state["parentContainerId"]),
+        "parentManifestHash": body.get("parentManifestHash").unwrap_or(&prev_state["parentManifestHash"]),
         "metadataDocumentId": prev_state["metadataDocumentId"], "systemSlot": prev_state["systemSlot"],
         "containerKeyEpochId": body["containerKeyEpochId"],
         "containerKeyPublicKey": body["containerKeyPublicKey"],
@@ -214,8 +214,64 @@ pub(crate) fn bundle_after(req: &Value, prev_state: &Value) -> Value {
     })
 }
 
-/// The server's acknowledgement of a share or a rekey of a container in `prev_state`,
-/// which has no earlier keys.
+/// What the server answers to a `POST /documents` create request.
+pub(crate) fn build_doc_create_ack(req: &Value) -> Value {
+    let (body, event) = (&req["body"], &req["event"]);
+    let ev_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::AccessEvent,
+        &parse_canonical_json(&serde_json::to_string(event).unwrap()).unwrap(),
+    ));
+    let derived = derive_document_link_set_manifest_from_state(&json!({
+        "version": 1,
+        "documentId": event["objectId"],
+        "organizationId": event["organizationId"],
+        "epoch": 1,
+        "previousManifestHash": Value::Null,
+        "eventHash": ev_hash,
+        "linkedContainerIds": [body["containerId"]],
+    }))
+    .unwrap();
+    let full = json!({
+        "event": { "body": body, "event": event, "eventHash": ev_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    });
+    let bundle_digest =
+        compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap())
+            .unwrap();
+    let seed_ids: Vec<Value> = req
+        .pointer("/initialSync/outgoingUpdates")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|u| u["id"].clone())
+        .collect();
+    let mut ack = json!({
+        "id": event["objectId"],
+        "bundleDigest": bundle_digest,
+        "contentKeyEpoch": 1,
+        "eventHash": ev_hash,
+        "manifestHash": derived.manifest_hash,
+        "targetHash": req["contentKeyBundle"]["targetHash"],
+        "createdAt": "2026-04-01T00:00:00.000Z",
+    });
+    if !seed_ids.is_empty() {
+        ack["initialSync"] = json!({
+            "acceptedOutgoingUpdateIds": seed_ids,
+            "commitLsn": "0/1",
+        });
+    }
+    ack
+}
+
+/// The server's acknowledgement of a folder move from `prev_state`.
+pub(crate) fn build_move_ack(req: &Value, prev_state: &Value) -> Value {
+    build_share_ack(req, prev_state)
+}
+
+/// The server's acknowledgement of a share, rekey, removal, or move of a container in
+/// `prev_state`.
 pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
     let (event, key_epoch, keyring) = (&req["event"], &req["keyEpoch"], &req["keyring"]);
     let full = bundle_after(req, prev_state);
@@ -236,7 +292,7 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
     json!({
         "bundleDigest": compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap()).unwrap(),
         "containerId": event["objectId"], "organizationId": event["organizationId"],
-        "parentId": prev_state["parentContainerId"], "systemSlot": prev_state["systemSlot"],
+        "parentId": full["state"]["parentContainerId"], "systemSlot": full["state"]["systemSlot"],
         "manifestHead": { "epoch": full["state"]["epoch"], "manifestHash": full["manifestHash"] },
         "eventHash": full["event"]["eventHash"], "createdAt": "2026-04-01T00:00:00.000Z", "updatedAt": "2026-04-01T00:00:00.000Z",
         "containerKek": {
@@ -274,36 +330,55 @@ pub(crate) fn folder_below_a_group(
     };
     let root = made("ctr-root", None, &readers);
     let sub = made("ctr-sub", Some(("ctr-root", &root)), &[]);
-    let full = |wire: &Value, path: Value| {
-        let mut projection = wire.clone();
-        projection["path"] = path;
-        projection["policyEvidence"] = json!({ "organizationPayloads": [] });
-        projection
-    };
-    let folder = full(&sub.proj_wire, json!([root.bundle, sub.bundle]));
     if !outdated {
-        return folder;
+        return full_projection(&sub, &[&root, &sub]);
     }
+    let owner = (&alice.author, &alice.target, &alice.kem_sk);
+    let groups = StringMap::from([("group-1".to_owned(), group)]);
+    behind_its_parent(host, &root, &sub, owner, &groups)
+}
+
+fn full_projection(folder: &ContainerFixture, path: &[&ContainerFixture]) -> Value {
+    let mut projection = folder.proj_wire.clone();
+    projection["path"] = path.iter().map(|level| level.bundle.clone()).collect();
+    projection["policyEvidence"] = json!({ "organizationPayloads": [] });
+    projection
+}
+
+/// `folder` after `owner` gave its `parent` a new key, which the folder does not follow
+/// yet. The parent is a root.
+pub(crate) fn behind_its_parent(
+    host: &NativeCallbackHost,
+    parent: &ContainerFixture,
+    folder: &ContainerFixture,
+    (author, target, kem_sk): (
+        &ContainerMutationAuthor,
+        &UserEncryptionTarget,
+        &Zeroizing<Vec<u8>>,
+    ),
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+) -> Value {
     let mut caller_keys = CallerUnwrapKeys::default();
     let _ = caller_keys
         .user_secret_keys_by_fingerprint
-        .insert(alice.target.key_fingerprint.clone(), alice.kem_sk.clone());
+        .insert(target.key_fingerprint.clone(), kem_sk.clone());
     let renewed = build_container_rekey_plan(
         &PureRustBulkCrypto,
-        &mut rng,
+        &mut HostRng::new(host),
         &ContainerRotationPlanInput {
-            projection: &full(&root.proj_wire, json!([root.bundle])),
+            projection: &full_projection(parent, &[parent]),
             keyring_entries_override: None,
-            author: &alice.author,
+            author,
             caller_keys: &caller_keys,
-            user_targets: &StringMap::from([("alice".to_owned(), alice.target.clone())]),
-            group_policies: &StringMap::from([("group-1".to_owned(), group)]),
+            user_targets: &StringMap::from([(target.user_id.clone(), target.clone())]),
+            group_policies: groups,
             checkpoints: &RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
             known_keks: &StringMap::new(),
             signed_at: "2026-04-02T00:00:00.000Z",
         },
     )
     .unwrap();
+    let folder = full_projection(folder, &[parent, folder]);
     rebase_container_writer_projection(&folder, &renewed.writer_projection).unwrap()
 }
 
@@ -326,29 +401,18 @@ pub(crate) fn encode_projection_query_body(proj: &Value) -> Value {
         let older = cite(&level["containerManifestHistory"]);
         level["containerManifestHistory"] = older;
     }
+    let org_id = proj["organizationId"].as_str().unwrap();
     json!({
         "bundles": Value::Object(bundles),
         "omittedBundles": [],
-        "policyEvidenceByOrganization": { "org-1": { "organizationPayloads": [] } },
+        "policyEvidenceByOrganization": { org_id: { "organizationPayloads": [] } },
         "results": [{ "containerId": proj["containerId"], "projection": Value::Object(wire) }],
     })
 }
 
 /// The container that `projection` describes, as the server answers a request for it.
 pub(crate) fn served(projection: &Value) -> Value {
-    let mut answer = encode_projection_query_body(projection);
-    let org_id = projection["organizationId"].as_str().unwrap();
-    answer["policyEvidenceByOrganization"] = json!({ org_id: { "organizationPayloads": [] } });
-    let level = &projection["containerKeks"][0];
-    let history = level["containerManifestHistory"].as_array().unwrap();
-    let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
-    answer["results"][0]["projection"]["containerKeks"][0]["containerManifestHistory"] =
-        hashes.collect();
-    for bundle in history {
-        let hash = bundle["manifestHash"].as_str().unwrap();
-        answer["bundles"][hash] = to_served_access_manifest_bundle(bundle).unwrap();
-    }
-    answer
+    encode_projection_query_body(projection)
 }
 
 pub(crate) fn build_share_command_params(

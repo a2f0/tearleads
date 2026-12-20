@@ -10,6 +10,7 @@ use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, list_attachment_blob_projections, list_pending_attachments,
 };
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::attachments::{
     AttachmentAccessMaterial, MAX_DOCUMENT_VERSION_REFRESHES, PreparedBindEnvelope,
@@ -37,6 +38,8 @@ use super::{SyncError, validate_path_segment};
 pub(super) struct UploadPendingOutcome {
     pub(super) doc_projection: Value,
     pub(super) access: AttachmentAccessMaterial,
+    /// Whether a move made meanwhile keeps back what was added since.
+    pub(super) outgoing: OutgoingWrites,
 }
 
 pub(super) enum UploadPhase {
@@ -195,16 +198,30 @@ impl UploadPendingAttachmentsStep {
         }
     }
 
+    fn finished(&mut self, outgoing: OutgoingWrites) -> SyncStepProgress<UploadPendingOutcome> {
+        SyncStepProgress::Done(UploadPendingOutcome {
+            doc_projection: std::mem::take(&mut self.doc_projection),
+            access: self.access.clone(),
+            outgoing,
+        })
+    }
+
     fn step_start_round<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
         let pending_rows = list_pending_attachments(deps.storage, &self.local_id)?;
         if pending_rows.is_empty() {
-            return Ok(Some(SyncStepProgress::Done(UploadPendingOutcome {
-                doc_projection: std::mem::take(&mut self.doc_projection),
-                access: self.access.clone(),
-            })));
+            return Ok(Some(self.finished(OutgoingWrites::Send)));
+        }
+        // Asked in every round, since each reads the list of files again.
+        let outgoing = OutgoingWrites::Send.after_document_moves(
+            deps.storage,
+            &self.local_id,
+            &self.document_id,
+        )?;
+        if outgoing != OutgoingWrites::Send {
+            return Ok(Some(self.finished(outgoing)));
         }
         // Before any file is sent, as its key could not be wrapped afterwards.
         self.assert_folder_keys_current(deps)?;
@@ -258,10 +275,7 @@ impl UploadPendingAttachmentsStep {
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
         let Some(pending) = self.pending_queue.pop_front() else {
             if !self.need_doc_sync_retry {
-                return Ok(Some(SyncStepProgress::Done(UploadPendingOutcome {
-                    doc_projection: std::mem::take(&mut self.doc_projection),
-                    access: self.access.clone(),
-                })));
+                return Ok(Some(self.finished(OutgoingWrites::Send)));
             }
             if self.version_round >= MAX_DOCUMENT_VERSION_REFRESHES {
                 return Err(SyncError::Protocol(format!(

@@ -8,6 +8,7 @@ const SYNC_REFUSAL_LABELS: Readonly<Record<SyncRefusalCode, string>> = {
   carried_rekey_limit_reached: "Folder rekey limit reached",
   container_cycle: "Moving this folder would create a cycle",
   destination_deleted: "Move destination unavailable",
+  folder_move_refused: "Waiting for a folder that could not be moved",
   foreign_container_create: "Cannot create folder in shared space",
   foreign_document_create: "Document identity belongs elsewhere",
   incoming_update_quarantined: "Incoming update quarantined",

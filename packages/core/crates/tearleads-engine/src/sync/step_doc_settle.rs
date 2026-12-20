@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
@@ -111,12 +112,12 @@ impl DocumentSyncStepMachine {
                 return Ok(None);
             }
         }
-        if self.pull_only {
+        if self.outgoing == OutgoingWrites::ReadOnly {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }
         let queued = list_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
-        if queued.is_empty() {
+        if queued.is_empty() || self.waits_for_move(deps.storage)? {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }

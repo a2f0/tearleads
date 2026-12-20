@@ -12,6 +12,7 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::history::{DocumentHistoryUpdate, has_queued_history_updates};
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
 use super::crypto_dek::unwrap_document_dek_from_targets;
@@ -115,7 +116,7 @@ pub struct DocumentSyncStepMachine {
     extra_prefetch_doc_ids: Vec<String>,
     extra_prefetch_meta_containers: Vec<(String, String)>,
     pub(super) extra_pull_targets: Vec<(String, String, String)>,
-    pub(super) pull_only: bool,
+    pub(super) outgoing: OutgoingWrites,
     terminally_purged: bool,
     pub(super) pass_count: u32,
     pub(super) pulled_multiple_pages: bool,
@@ -151,7 +152,7 @@ impl DocumentSyncStepMachine {
             extra_prefetch_doc_ids: Vec::new(),
             extra_prefetch_meta_containers: Vec::new(),
             extra_pull_targets: Vec::new(),
-            pull_only: false,
+            outgoing: OutgoingWrites::Send,
             terminally_purged: false,
             pass_count: 0,
             pulled_multiple_pages: false,
@@ -164,6 +165,12 @@ impl DocumentSyncStepMachine {
     #[must_use]
     pub const fn pulled_multiple_pages(&self) -> bool {
         self.pulled_multiple_pages
+    }
+
+    /// Whether this pass left edits unsent because of a waiting move.
+    #[must_use]
+    pub fn is_held_by_move(&self) -> bool {
+        self.outgoing == OutgoingWrites::HeldByMove
     }
 
     /// Returns the document's `app_kind` (`"documents"` or `"container-metadata"`).
@@ -202,7 +209,7 @@ impl DocumentSyncStepMachine {
     /// never mutate remote state or abort on unpushable local edits.
     #[must_use]
     pub const fn with_pull_only(mut self, pull_only: bool) -> Self {
-        self.pull_only = pull_only;
+        self.outgoing = OutgoingWrites::read_only(pull_only);
         self
     }
 
@@ -329,7 +336,7 @@ impl DocumentSyncStepMachine {
         )? {
             return Ok(());
         }
-        let has_queued_local = !self.pull_only
+        let has_queued_local = self.outgoing != OutgoingWrites::ReadOnly
             && has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?;
         let mut held = deps
             .exec

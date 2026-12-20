@@ -227,6 +227,7 @@ impl WasmSyncRuntime {
         self.pending_document_syncs.clear();
         self.pending_metadata_syncs.clear();
         self.pending_attachment_syncs.clear();
+        self.held_by_moves.clear();
         self.intent_replay_wait = IntentReplayWaitState::Idle;
         self.transition_root_refresh(RootListingRefreshEvent::Reset);
         self.primary_doc_cache_dirty = false;
