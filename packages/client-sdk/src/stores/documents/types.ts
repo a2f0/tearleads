@@ -165,6 +165,15 @@ export interface DocumentSnapshot {
    * them, the document was deleted, or it can no longer be edited here.
    */
   readonly unsaved?: "deleted" | "read-only" | "refused" | undefined;
+  /** What `unsaved` is about. It tells a cleared value from one nobody typed. */
+  readonly unsavedInput?:
+    | {
+        /** Values by field. Null: the field was cleared. */
+        readonly structuredFields: Readonly<Record<string, string | null>>;
+        /** Null: the text is stored. */
+        readonly text: string | null;
+      }
+    | undefined;
   /**
    * Encoded Loro version vector of the document state this snapshot's
    * attachments were read from; absent before the store is ready. An upload

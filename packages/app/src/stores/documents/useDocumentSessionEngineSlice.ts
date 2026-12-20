@@ -44,6 +44,14 @@ function extractStringFields(
   return result;
 }
 
+/** The stored fields with what was typed here in their place. */
+function withUnsavedFields(
+  fields: Readonly<Record<string, unknown>>,
+  unsaved: Readonly<Record<string, string | null>> = {},
+): Readonly<Record<string, string>> {
+  return extractStringFields({ ...fields, ...unsaved });
+}
+
 /**
  * Projects a live Rust `"document-session"` slice snapshot onto the document
  * store snapshot while preserving legacy fallback whenever the slice is absent
@@ -64,12 +72,12 @@ export function applyDocumentSessionEngineSlice(
       : snapshot.documentKind;
   // What was typed before the document opened, and could not be stored, is only
   // in the store's snapshot.
-  const typed = snapshot.unsaved === undefined ? null : snapshot;
-  const text = typed?.text || doc.text;
-  const structuredFields = {
-    ...extractStringFields(doc.fields),
-    ...typed?.structuredFields,
-  };
+  const { unsavedInput } = snapshot;
+  const text = unsavedInput?.text ?? doc.text;
+  const structuredFields = withUnsavedFields(
+    doc.fields,
+    unsavedInput?.structuredFields,
+  );
   const title =
     documentKind === DEFAULT_DOCUMENT_KIND
       ? deriveNoteTitleFromText(text, snapshot.title)

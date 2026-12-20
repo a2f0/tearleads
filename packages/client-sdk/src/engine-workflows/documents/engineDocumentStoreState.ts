@@ -16,6 +16,7 @@ import { createInitialEngineDocumentSnapshot } from "./engineDocumentStoreHelper
 import {
   type EngineDocumentTypedFields,
   NO_TYPED_FIELDS,
+  unsavedFieldPatch,
   unsavedFieldsReason,
 } from "./engineDocumentTypedFields";
 import {
@@ -93,6 +94,17 @@ export function unsavedReasonOf(
   return state.typedText.status === "unsaved"
     ? state.typedText.reason
     : unsavedFieldsReason(state.typedFields);
+}
+
+/** What was typed here and could not be stored. */
+export function unsavedInputOf(
+  state: EngineDocumentStoreState,
+): DocumentSnapshot["unsavedInput"] {
+  if (unsavedReasonOf(state) === null) return undefined;
+  return {
+    structuredFields: unsavedFieldPatch(state.typedFields),
+    text: state.typedText.status === "unsaved" ? state.typedText.text : null,
+  };
 }
 
 export function createInitialStoreState(
