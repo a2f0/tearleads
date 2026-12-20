@@ -122,17 +122,19 @@ interface ResponseOverride {
   readonly respond: (request: ObservedRequest) => Response | null;
 }
 
+interface SentRequest {
+  readonly at: number;
+  readonly exchange: Exchange;
+  /** What the device got, whatever the API answered. */
+  outcome: "unanswered" | "answered" | "dropped" | "failed";
+}
+
 const openTransports = new Set<DeviceTransport>();
 
 /** Device-local HTTP proxy; requests still run through the real API. */
 export class DeviceTransport {
   readonly history: Exchange[] = [];
-  private readonly sent: {
-    readonly at: number;
-    readonly exchange: Exchange;
-    /** Whether the client still waits for the answer. */
-    open: boolean;
-  }[] = [];
+  private readonly sent: SentRequest[] = [];
   private readonly pending: NetworkGate[] = [];
   private readonly gates: NetworkGate[] = [];
   private readonly overrides: ResponseOverride[] = [];
@@ -160,17 +162,16 @@ export class DeviceTransport {
    */
   requestsSince(start: number): { at: number; line: string }[] {
     return this.sent
-      .filter(({ at, open }) => at >= start || open)
-      .map(({ at, exchange: { errorCode, method, path, status }, open }) => {
-        const answer = status ? [status] : open ? [] : ["failed"];
+      .filter(({ at, outcome }) => at >= start || outcome === "unanswered")
+      .map(({ at, exchange: { errorCode, method, path, status }, outcome }) => {
         const line = [
           `  ${this.label}`,
           `${Math.round(at - start)} ms`,
           method,
           path,
-          ...answer,
+          ...(status ? [status] : []),
           ...(errorCode ? [errorCode] : []),
-          ...(open ? ["unanswered"] : []),
+          ...(outcome === "answered" ? [] : [outcome]),
         ].join(" ");
         return { at, line };
       });
@@ -276,19 +277,27 @@ export class DeviceTransport {
   private async forward(request: Request): Promise<Response> {
     const exchange = await observeRequest(request);
     this.history.push(exchange);
-    const entry = { at: performance.now(), exchange, open: true };
+    const entry: SentRequest = {
+      at: performance.now(),
+      exchange,
+      outcome: "unanswered",
+    };
     this.sent.push(entry);
     try {
-      return await this.answer(exchange, request);
-    } finally {
-      entry.open = false;
+      const response = await this.answer(exchange, request);
+      entry.outcome = response ? "answered" : "dropped";
+      return response ?? new Response("Dropped by test proxy", { status: 503 });
+    } catch (error) {
+      entry.outcome = "failed";
+      throw error;
     }
   }
 
+  /** The response for the device, or null if a gate dropped the exchange. */
   private async answer(
     exchange: Exchange,
     request: Request,
-  ): Promise<Response> {
+  ): Promise<Response | null> {
     const index = this.pending.findIndex((gate) => gate.matches(exchange));
     const gate = index < 0 ? undefined : this.pending.splice(index, 1)[0];
     // A deliberate hold may outlast Bun's normal socket idle timeout.
@@ -297,7 +306,7 @@ export class DeviceTransport {
       gate?.phase === "before-request" &&
       (await gate.pause(exchange)) === "drop"
     ) {
-      return new Response("Request dropped by test proxy", { status: 503 });
+      return null;
     }
     const synthetic = this.matchOverride(exchange);
     if (synthetic) {
@@ -316,7 +325,7 @@ export class DeviceTransport {
     ) {
       // The server committed; the client never receives its acknowledgement.
       await response.body?.cancel();
-      return new Response("Response dropped by test proxy", { status: 503 });
+      return null;
     }
     return this.rewritten(exchange, response);
   }

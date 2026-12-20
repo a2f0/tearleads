@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { DeviceTransport } from "./transport";
+import { DeviceTransport, type NetworkGate } from "./transport";
 
 test("the device proxy preserves the client authentication origin", async () => {
   const upstream = Bun.serve({
@@ -270,19 +270,23 @@ describe("NetworkGate.wait", () => {
     expect(failure).toBe(cause);
   });
 
-  async function dropped(path: string) {
-    const gate = transport.hold("before-request", () => true);
+  async function dropped(path: string, phase: NetworkGate["phase"]) {
+    const gate = transport.hold(phase, () => true);
     const sent = fetch(`${transport.origin}${path}`);
     await gate.wait();
     gate.drop();
-    await sent;
+    expect((await sent).status).toBe(503);
   }
 
   test("lists what every device sent since, without headers or bodies", async () => {
-    await fetch(`${transport.origin}/before-the-gate`);
-    await dropped("/dropped-before-the-gate");
+    await fetch(`${transport.origin}/earlier`);
+    await dropped("/dropped-earlier", "before-request");
+    const held = other.hold("before-request", () => true);
+    const waiting = fetch(`${other.origin}/folders`);
+    await held.wait();
     const gate = transport.hold("before-request", () => false);
-    await dropped("/dropped");
+    await dropped("/request", "before-request");
+    await dropped("/response", "after-response");
     await fetch(`${other.origin}/refused?ticket=secret-query`);
     await fetch(`${transport.origin}/documents`, {
       method: "POST",
@@ -292,9 +296,6 @@ describe("NetworkGate.wait", () => {
       },
       body: JSON.stringify({ key: "secret-body" }),
     });
-    const held = other.hold("before-request", () => true);
-    const waiting = fetch(`${other.origin}/folders`);
-    await held.wait();
 
     const message = await gate
       .wait({ during: waiting, timeoutMs: 50 })
@@ -303,10 +304,11 @@ describe("NetworkGate.wait", () => {
       "Timed out waiting for network gate before-request",
       "The awaited operation is still pending.",
       "Requests since the gate was set:",
-      "  alice N ms GET /dropped failed",
+      "  bob -N ms GET /folders unanswered",
+      "  alice N ms GET /request dropped",
+      "  alice N ms GET /response 200 dropped",
       "  bob N ms GET /refused 409 stale",
       "  alice N ms POST /documents 200",
-      "  bob N ms GET /folders unanswered",
     ]);
     held.release();
     await waiting;
