@@ -208,6 +208,8 @@ fn a_folder_that_is_created_again_after_its_removal_gets_another_number() {
         device.set_up_contacts(&Value::Null);
         let (writers, salt) = device.writers(CONTAINER_METADATA_APP_KIND, &folder);
         assert_eq!(writers, [number(&folder, salt.as_deref())]);
+        // An earlier version raised this when the server had refused the number.
+        device.exec(r#"UPDATE "documents" SET recovery_generation = 1"#);
         for table in ["containers", "document_history_checkpoints"] {
             let column = if table == "containers" {
                 "id"

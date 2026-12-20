@@ -305,7 +305,7 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     };
     // A row can be left of an earlier folder with this id, but not its history.
     let writer = new_record_writer(rng, &container_id, input.runtime_seed, input.user_id)?;
-    let meta_rows = build_initial_container_meta_rows(
+    let mut meta_rows = build_initial_container_meta_rows(
         rng,
         &record,
         trimmed_name,
@@ -313,6 +313,9 @@ pub fn create_child_container<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         writer,
         input.now_iso,
     )?;
+    if let Some(left) = get_document(storage, CONTAINER_METADATA_APP_KIND, &container_id)? {
+        meta_rows.meta_doc_row.recovery_generation = left.recovery_generation;
+    }
     let intent = (!input.defer_remote_sync)
         .then(|| {
             Ok::<_, EditingError>(build_create_intent(
