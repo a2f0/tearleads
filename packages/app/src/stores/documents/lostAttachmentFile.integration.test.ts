@@ -104,12 +104,16 @@ function engineWithSync(wrap: Wrap) {
 }
 
 /** An engine that counts the requests for lost files. */
-function engineWithRequests(takesRequest = () => true) {
+function engineWithRequests(
+  takesRequest: () => boolean | Promise<void> = () => true,
+) {
   let count = 0;
   const sync = engineWithSync(async (command, send) => {
     if (command.method !== "syncRequestAttachmentSync") return send(command);
     count += 1;
-    if (!takesRequest()) throw new Error("the request was not taken");
+    if ((await takesRequest()) === false) {
+      throw new Error("the request was not taken");
+    }
     return { kind: "syncStatus", status: makeBaseSyncStatus() };
   });
   return { ...sync, requests: () => count };
@@ -266,22 +270,81 @@ test("a request that the engine does not take is made again", async () => {
   expect(requests()).toBe(2);
 });
 
-test("a request of one user does not count for the next one", async () => {
+for (const next of ["alice", "bob"]) {
+  test(`a request made under alice's sign-in does not count after ${next} signs in`, async () => {
+    const { engine, report, requests } = engineWithRequests();
+    signIn("alice");
+    await loseFile();
+    await checkFiles(engine);
+    expect(requests()).toBe(1);
+
+    // A sign-out alone is no reason to ask again.
+    vault.tearleads.session.logout();
+    report({ authenticated: false });
+    await checkFiles(engine);
+    expect(requests()).toBe(1);
+
+    signIn(next);
+    report({});
+    await checkFiles(engine);
+    await checkFiles(engine);
+    expect(requests()).toBe(2);
+  });
+}
+
+test("a request that a sign-out cuts off does not count after the next sign-in", async () => {
+  const cutOff = Promise.withResolvers<void>();
+  const asked = Promise.withResolvers<void>();
+  const { engine, requests } = engineWithRequests(() => {
+    asked.resolve();
+    return cutOff.promise;
+  });
+  signIn("alice");
+  await loseFile();
+  const check = checkFiles(engine);
+  await asked.promise;
+  vault.tearleads.session.logout();
+  signIn("alice");
+  cutOff.resolve();
+  await check;
+
+  await checkFiles(engine);
+  await checkFiles(engine);
+  expect(requests()).toBe(2);
+});
+
+test("a note from an earlier sign-in does not make requests repeat", async () => {
+  const otherNote = await vault.openNote(vault.client, "note-other-file");
+  await otherNote.attachFiles([UPLOAD]);
+  signIn("alice");
+  const { engine, report, requests } = engineWithRequests();
+  await loseFile();
+  const open = async (localId: string) => {
+    const note = await vault.openNote(engine, localId, `remote-${localId}`);
+    const unsubscribe = note.subscribe(() => {});
+    await note.checkHeldAttachments();
+    return unsubscribe;
+  };
+  const closeFirst = await open(LOCAL_ID);
+  expect(requests()).toBe(1);
+
+  vault.tearleads.session.logout();
+  signIn("alice");
+  const closeSecond = await open("note-other-file");
+  for (let i = 0; i < 3; i += 1) report({});
+  expect(requests()).toBe(2);
+  closeFirst();
+  closeSecond();
+});
+
+test("a renewed token is no reason to ask again", async () => {
   const { engine, requests } = engineWithRequests();
   signIn("alice");
   await loseFile();
   await checkFiles(engine);
-  expect(requests()).toBe(1);
-
-  // A sign-out alone is no reason to ask again.
-  vault.tearleads.session.logout();
+  vault.tearleads.session.setAuthToken("renewed-token");
   await checkFiles(engine);
   expect(requests()).toBe(1);
-
-  signIn("bob");
-  await checkFiles(engine);
-  await checkFiles(engine);
-  expect(requests()).toBe(2);
 });
 
 test("the same file attached again is not marked", async () => {

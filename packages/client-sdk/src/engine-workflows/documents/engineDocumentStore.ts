@@ -84,6 +84,7 @@ function createOpsContext(
     },
     getContainerId: () => state.config.containerId,
     getDocumentId: () => state.config.documentId,
+    getDomainScope: () => state.runtime.state.domainScope,
     getRecordedStorageKey: (slotId) => recordedStorageKey(state, slotId),
     getSnapshot: () => state.snapshot,
     getStatusBySlot: () => state.statusBySlot,
