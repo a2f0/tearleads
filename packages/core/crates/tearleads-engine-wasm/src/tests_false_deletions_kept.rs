@@ -18,12 +18,12 @@ impl Device {
         get_document(&mut self.storage(), "documents", NOTE).unwrap()
     }
 
-    fn queued(&self) -> usize {
+    pub(super) fn queued(&self) -> usize {
         let found = list_queued_history_updates(&mut self.storage(), "documents", NOTE);
         found.unwrap().len()
     }
 
-    fn sent_updates(&self) -> Vec<&Value> {
+    pub(super) fn sent_updates(&self) -> Vec<&Value> {
         let lists = self.asked.iter().map(|(_, body)| &body["outgoingUpdates"]);
         lists.filter_map(Value::as_array).flatten().collect()
     }

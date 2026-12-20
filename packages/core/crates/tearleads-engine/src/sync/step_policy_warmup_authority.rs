@@ -62,6 +62,30 @@ impl GroupPolicyWarmupStep {
         }
     }
 
+    /// Records `err` as an incident of the policy being verified, falling back to
+    /// `fallback_organization_id` when verification failed while warming its signers.
+    pub(super) fn record_refusal_for_organization<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        fallback_organization_id: &str,
+        err: &SyncError,
+    ) {
+        let (organization_id, principal_id) = match &self.checking {
+            Some((org_id, principal_id)) => (org_id.as_str(), principal_id.as_str()),
+            None => (fallback_organization_id, fallback_organization_id),
+        };
+        record_keying_security_incident(
+            deps.storage,
+            Some(deps.env.api_origin),
+            "principal.policy.recover",
+            "principal",
+            Some(principal_id),
+            Some(organization_id),
+            err,
+            deps.env.now_iso,
+        );
+    }
+
     /// The policy still to read before `cited` can vouch for `target`'s signers.
     pub(super) fn missing_authority(
         &mut self,

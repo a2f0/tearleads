@@ -38,6 +38,8 @@ use crate::tests_live_sync_fixtures::{
 };
 use crate::tests_remote_org_mutations::API;
 
+#[path = "tests_false_deletions_edge.rs"]
+mod edge;
 #[path = "tests_false_deletions_kept.rs"]
 mod kept;
 #[path = "tests_false_deletions_policy.rs"]
@@ -63,6 +65,8 @@ struct Device {
     /// The note's text as an update of its own, if the server still has the note.
     update: Option<Value>,
     advertised_update_count: i64,
+    fail_doc_lane: bool,
+    tamper_stranger_devices: bool,
     policy: (u16, Value),
     extra_policies: BTreeMap<String, (u16, Value)>,
     asked: Vec<(String, Value)>,
@@ -92,6 +96,8 @@ impl Device {
             served,
             update: Some(update),
             advertised_update_count: 1,
+            fail_doc_lane: false,
+            tamper_stranger_devices: false,
             policy: (200, policy),
             extra_policies: BTreeMap::new(),
             asked: Vec::new(),
@@ -210,6 +216,9 @@ impl Device {
             return (200, identity);
         }
         if path.starts_with("/auth/device-states/") {
+            if self.tamper_stranger_devices && path.contains(STRANGER) {
+                return (200, json!({ "links": [{ "state": { "version": 1 } }] }));
+            }
             return (404, json!({ "error": "no devices" }));
         }
         if path == "/auth/ws-ticket" {
@@ -226,6 +235,12 @@ impl Device {
         }
         if let Some(lanes) = body["lanes"].as_array() {
             let pages = lanes.iter().map(|lane| {
+                if self.fail_doc_lane && lane["containerId"] == CTR_ID {
+                    return json!({
+                        "laneId": lane["laneId"],
+                        "failure": { "status": 403, "error": "forbidden" },
+                    });
+                }
                 let is_first = lane["watermark"].is_null() && lane["containerId"] == CTR_ID;
                 let has_note = is_first && self.update.is_some();
                 let mark = json!({ "updatedAt": NOW, "id": DOC_ID });

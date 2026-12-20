@@ -23,7 +23,7 @@ use super::document_stale_heal_support::{
 use super::document_sync_wire::DocumentPullFrontier;
 use super::executor_doc_adopt_move::is_superseded_doc_row;
 use super::executor_workflows::DocumentSyncPassOutcome;
-use super::false_deletions::doubtful_deletion;
+use super::false_deletions::doubtful_deletion_organizations;
 use super::peer_rebase::PeerRefusalKind;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_purge::{RecoverDocumentPurgeStep, is_authoritative_doc_not_found};
@@ -119,6 +119,7 @@ pub struct DocumentSyncStepMachine {
     extra_prefetch_meta_containers: Vec<(String, String)>,
     pub(super) extra_pull_targets: Vec<(String, String, String)>,
     pub(super) outgoing: OutgoingWrites,
+    pub(super) doubtful_orgs: Option<Vec<String>>,
     pass_outcome: DocumentSyncPassOutcome,
     pub(super) pass_count: u32,
     pub(super) pulled_multiple_pages: bool,
@@ -155,6 +156,7 @@ impl DocumentSyncStepMachine {
             extra_prefetch_meta_containers: Vec::new(),
             extra_pull_targets: Vec::new(),
             outgoing: OutgoingWrites::Send,
+            doubtful_orgs: None,
             pass_outcome: DocumentSyncPassOutcome::Synced,
             pass_count: 0,
             pulled_multiple_pages: false,
@@ -309,6 +311,7 @@ impl DocumentSyncStepMachine {
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
                         SyncStepProgress::Done(outcome) => {
+                            self.doubtful_orgs = Some(sub.take_unsettled_deletion_orgs());
                             self.pass_outcome = outcome;
                             return Ok(SyncStepProgress::Done(()));
                         }
@@ -324,8 +327,12 @@ impl DocumentSyncStepMachine {
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<(), SyncError> {
         if get_document_purge_checkpoint(deps.storage, &self.document_id)?.is_some() {
-            if let Some(known) = doubtful_deletion(deps.storage, &self.document_id)? {
-                let step = Box::new(self.purge_recovery().checking(known));
+            let orgs = match self.doubtful_orgs.take() {
+                Some(orgs) => orgs,
+                None => doubtful_deletion_organizations(deps.storage, &self.document_id)?,
+            };
+            if !orgs.is_empty() {
+                let step = Box::new(self.purge_recovery().checking(orgs));
                 self.phase = DocSyncPhase::RecoverPurge(step);
                 return Ok(());
             }

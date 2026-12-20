@@ -228,10 +228,10 @@ impl WasmSyncRuntime {
                     ));
                     self.fail_single_document_lane(&lane, now_ms, &err);
                 }
-                Ok(_) => {
+                Ok(step) => {
                     any_succeeded = true;
-                    any_full_rescan |=
-                        is_full_rescan_revalidation(lane.entry.revalidation_revision.as_deref());
+                    any_full_rescan |= step.applied
+                        && is_full_rescan_revalidation(lane.entry.revalidation_revision.as_deref());
                     self.enqueue_discovered_document_followups(
                         &mut storage,
                         &app_kind,

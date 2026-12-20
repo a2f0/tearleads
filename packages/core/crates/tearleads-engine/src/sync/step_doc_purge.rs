@@ -85,6 +85,7 @@ pub(super) struct RecoverDocumentPurgeStep {
     app_kind: String,
     local_id: String,
     document_id: String,
+    unsettled_deletion_orgs: Vec<String>,
     phase: PurgeRecoveryPhase,
 }
 
@@ -105,15 +106,20 @@ impl RecoverDocumentPurgeStep {
             app_kind,
             local_id,
             document_id,
+            unsettled_deletion_orgs: Vec::new(),
             phase: PurgeRecoveryPhase::StartFetchProof,
         }
     }
 
     /// Looks into the record of a deletion, instead of proving a new one.
-    pub(super) fn checking(mut self, known_organization_id: String) -> Self {
-        let check = CheckDeletionsStep::new(known_organization_id);
+    pub(super) fn checking(mut self, known_organization_ids: Vec<String>) -> Self {
+        let check = CheckDeletionsStep::new(known_organization_ids);
         self.phase = PurgeRecoveryPhase::CheckRecord(Box::new(check));
         self
+    }
+
+    pub(super) fn take_unsettled_deletion_orgs(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unsettled_deletion_orgs)
     }
 
     #[inline(never)]
@@ -131,9 +137,12 @@ impl RecoverDocumentPurgeStep {
                             self.phase = PurgeRecoveryPhase::CheckRecord(check);
                             Ok(SyncStepProgress::NeedHttp(req))
                         }
-                        SyncStepProgress::Done(outcome) => Ok(SyncStepProgress::Done(
-                            DocumentSyncPassOutcome::DeletionChecked(outcome),
-                        )),
+                        SyncStepProgress::Done(outcome) => {
+                            self.unsettled_deletion_orgs = check.take_unsettled_orgs();
+                            Ok(SyncStepProgress::Done(
+                                DocumentSyncPassOutcome::DeletionChecked(outcome),
+                            ))
+                        }
                     };
                 }
                 PurgeRecoveryPhase::StartFetchProof => {

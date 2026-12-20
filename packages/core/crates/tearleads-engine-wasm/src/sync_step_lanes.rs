@@ -3,16 +3,12 @@
 //! [`DocumentSyncStepMachine`] and [`AttachmentSyncStepMachine`] directly across
 //! worker `fetch()` turns with zero HTTP replay.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
+use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::documents::get_document;
-use tearleads_client::repos::false_deletions::list_contradicted_deletions;
 use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::coordinator::AdmittedLane;
-use tearleads_engine::sync::false_deletions::DeletionCheckOutcome;
 use tearleads_engine::sync::step_attach::{AttachmentSyncStepMachine, MAX_HYDRATE_BLOB_BYTES};
 use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 use tearleads_engine::sync::step_http::{
@@ -108,29 +104,6 @@ impl LiveSyncOp {
 }
 
 impl WasmSyncRuntime {
-    /// Asks for one document per organization: its check settles all the others there.
-    pub(crate) fn enqueue_doubtful_deletions<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
-        let mut by_org: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for it in list_contradicted_deletions(storage).unwrap_or_default() {
-            by_org
-                .entry(it.known_organization_id)
-                .or_default()
-                .push(it.document_id);
-        }
-        let mut used_docs = BTreeSet::new();
-        for docs in by_org.values() {
-            let chosen = docs
-                .iter()
-                .find(|id| !used_docs.contains(*id))
-                .or_else(|| docs.first());
-            if let Some(doc_id) = chosen {
-                let _ = used_docs.insert(doc_id.clone());
-                self.engine
-                    .request_document_sync(doc_id.clone(), doc_id.clone());
-            }
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_live_document_sync<H: EngineHostCallbacks>(
         &mut self,
@@ -140,6 +113,7 @@ impl WasmSyncRuntime {
         app_kind: String,
         local_id: &str,
         document_id: &str,
+        doubtful_orgs: Option<Vec<String>>,
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
         let ready_lanes = self
@@ -172,6 +146,13 @@ impl WasmSyncRuntime {
                 None => app_kind == CONTAINER_METADATA_APP_KIND,
             }
         };
+        let mut machine = DocumentSyncStepMachine::new(app_kind, local_id, document_id)
+            .with_prefetch_doc_ids(extra_prefetch_ids)
+            .with_prefetch_meta_containers(extra_prefetch_meta)
+            .with_prefetch_pull_targets(extra_pull_targets);
+        if let Some(orgs) = doubtful_orgs {
+            machine = machine.with_doubtful_deletion_orgs(orgs);
+        }
         let op = LiveSyncOp::Document(DocumentSyncOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),
@@ -179,10 +160,7 @@ impl WasmSyncRuntime {
             local_id: local_id.to_owned(),
             document_id: document_id.to_owned(),
             was_queued_for_download,
-            machine: DocumentSyncStepMachine::new(app_kind, local_id, document_id)
-                .with_prefetch_doc_ids(extra_prefetch_ids)
-                .with_prefetch_meta_containers(extra_prefetch_meta)
-                .with_prefetch_pull_targets(extra_pull_targets),
+            machine,
             cancelled: false,
         });
         self.advance_live_sync(host, None, now_ms, op, None, effects)
@@ -304,7 +282,7 @@ impl WasmSyncRuntime {
                 self.engine
                     .settle_lane(op.admitted_key(), op.admitted_token());
                 match op {
-                    LiveSyncOp::Document(ref doc_op) => {
+                    LiveSyncOp::Document(ref mut doc_op) => {
                         self.finish_completed_document_sync(host, doc_op);
                     }
                     LiveSyncOp::Attachment(ref mut att_op) => {
@@ -342,19 +320,14 @@ impl WasmSyncRuntime {
     fn finish_completed_document_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        doc_op: &DocumentSyncOpState,
+        doc_op: &mut DocumentSyncOpState,
     ) {
         self.note_held_writes(HeldWrites::of_document(doc_op));
         let mut storage = HostStoragePort::new(host);
         match doc_op.machine.pass_outcome() {
-            DocumentSyncPassOutcome::TerminallyPurged
-            | DocumentSyncPassOutcome::DeletionChecked(DeletionCheckOutcome::Unsettled) => {}
-            DocumentSyncPassOutcome::DeletionChecked(DeletionCheckOutcome::Kept) => {
-                self.enqueue_doubtful_deletions(&mut storage);
-            }
-            DocumentSyncPassOutcome::DeletionChecked(DeletionCheckOutcome::Reversed) => {
-                // A false record was taken back, and folders wait for a listing.
-                self.enqueue_durable_discovery_syncs(&mut storage);
+            DocumentSyncPassOutcome::TerminallyPurged => {}
+            DocumentSyncPassOutcome::DeletionChecked(outcome) => {
+                self.finish_deletion_check(&mut storage, doc_op, outcome);
             }
             DocumentSyncPassOutcome::Synced => {
                 let app_kind = doc_op.machine.app_kind().to_owned();

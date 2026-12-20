@@ -190,6 +190,7 @@ impl WasmSyncRuntime {
                 tearleads_engine::editing::CONTAINER_METADATA_APP_KIND.to_owned(),
                 container_id,
                 document_id,
+                None,
                 effects,
             ));
         }

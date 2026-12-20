@@ -13,13 +13,13 @@ use tearleads_engine::sync::containers::{
     RootMembershipSweep, SyncWatermarkWire, step_container_parent_lanes_batch,
 };
 use tearleads_engine::sync::coordinator::{AdmittedLane, SyncEngine, SyncLaneKind};
-use tearleads_engine::sync::false_deletions::doubtful_deletion;
 
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_effects::{PendingHttpOp, StepHttpPort};
+use crate::sync_false_deletions::DoubtfulAdmission;
 use crate::sync_root_membership::{
     ParentLaneAdmittedEntry, ParentLanePageState, ParentLaneSlotKind, RootDeltaLaneState,
     RootSweepPairing, WasmRootMembershipState, WasmSweepLifecycle,
@@ -195,20 +195,22 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
         let mut storage = HostStoragePort::new(host);
+        let mut doubtful_orgs = None;
         let org_blocked = if get_document_purge_checkpoint(&mut storage, document_id)
             .map_err(crate::cmd_errors::repo_err)?
             .is_some()
         {
-            let known_org = if is_attachment {
-                None
-            } else {
-                doubtful_deletion(&mut storage, document_id).map_err(crate::cmd_errors::sync_err)?
-            };
-            let Some(known_org) = known_org else {
-                self.engine.settle_lane(&admitted.key, admitted.token);
-                return Ok(LaneStartOutcome::Settled);
-            };
-            self.engine.is_organization_sync_blocked(&known_org)
+            match self.resolve_doubtful_deletion_orgs(&mut storage, document_id, is_attachment)? {
+                DoubtfulAdmission::NotDoubtful => {
+                    self.engine.settle_lane(&admitted.key, admitted.token);
+                    return Ok(LaneStartOutcome::Settled);
+                }
+                DoubtfulAdmission::AllPaused => true,
+                DoubtfulAdmission::Check(orgs) => {
+                    doubtful_orgs = Some(orgs);
+                    false
+                }
+            }
         } else {
             self.engine
                 .is_document_keys_org_blocked(&mut storage, local_id, document_id)
@@ -239,6 +241,7 @@ impl WasmSyncRuntime {
                     app_kind,
                     local_id,
                     document_id,
+                    doubtful_orgs,
                     effects,
                 )
             });

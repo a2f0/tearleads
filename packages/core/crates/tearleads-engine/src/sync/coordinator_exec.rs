@@ -29,7 +29,7 @@ use super::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use super::coordinator_types::{
     SyncEngineDeps, SyncEngineLifecycle, SyncLaneExecutor, load_interest_nodes,
 };
-use super::false_deletions::doubtful_deletion;
+use super::false_deletions::doubtful_deletion_organizations;
 use super::principal_sync::{
     PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
 };
@@ -196,9 +196,12 @@ impl SyncEngine {
                 document_id,
             } => {
                 let blocked = if get_document_purge_checkpoint(deps.storage, document_id)?.is_some()
-                    && let Some(known_org) = doubtful_deletion(deps.storage, document_id)?
                 {
-                    self.is_organization_sync_blocked(&known_org)
+                    let orgs = doubtful_deletion_organizations(deps.storage, document_id)?;
+                    !orgs.is_empty()
+                        && orgs
+                            .iter()
+                            .all(|org_id| self.is_organization_sync_blocked(org_id))
                 } else {
                     self.is_document_keys_org_blocked(deps.storage, local_id, document_id)?
                 };
