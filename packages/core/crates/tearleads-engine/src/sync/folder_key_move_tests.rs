@@ -118,14 +118,14 @@ fn a_renewed_target_above_the_folder_is_looked_at_again() {
         let deep = folder_in(&mut TestRng(94), &case.made_in, "ctr-deep", alice);
         let below = moving_in(&case, &deep);
         let held = since_the_removal(&case, &below);
-        let served = if moved_meanwhile {
+        let moving_now = if moved_meanwhile {
             since_the_removal(&case, &moved_to(&case, &below, &case.made_in))
         } else {
             held.clone()
         };
 
         let (server, target) = (
-            Server::of(&[&case.stale, &served], None),
+            Server::of(&[&case.stale, &moving_now], None),
             case.stale.clone(),
         );
         let (sent, done) = replay(&mut case, &server, &held, &target);
@@ -135,8 +135,8 @@ fn a_renewed_target_above_the_folder_is_looked_at_again() {
             steps.push(MOVE);
             let renewed = hash_of_leaf(&server.folder(&json!(SUB)));
             let cited = &sent.bodies(MOVE)[0]["previousContainerPathRefs"];
-            let cites = |at: &Value| at["manifestHash"] == renewed;
-            assert!(cited.as_array().unwrap().iter().any(cites), "{cited}");
+            let is_renewed = |at: &Value| at["manifestHash"] == renewed;
+            assert!(cited.as_array().unwrap().iter().any(is_renewed), "{cited}");
         }
         assert_eq!(sent.steps(), steps);
     }
