@@ -141,7 +141,7 @@ pub(in crate::sync) fn signers_of_document_projection(
         group_policies,
         &mut memo,
     )?;
-    let signers = document_signers(&documents, bundle, &memo)?;
+    let signers = document_signers(doc_projection, &documents, bundle, &memo)?;
     let evidence = KeyBundleEvidence {
         documents,
         folders: memo

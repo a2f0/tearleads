@@ -9,19 +9,23 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
+use super::document_stale_heal_support::req_field;
 use super::executor_chains::TrustedUserChainHistory;
 use super::group_owners::check_stored_group_owners;
 use super::mutations::GroupPrincipalPolicyRef;
+use super::mutations::projection_signers::list_in;
 use super::mutations::projection_verify::signers_of_container_projection;
 use super::named_identity::have_had;
 use super::recipient_checkpoints::Recipient;
 use super::step_projection::ProjectionTarget;
 use super::step_projection_checkpoints::{
-    accept_extra_projections, enforce_and_advance_projection_checkpoints,
-    enforce_container_projection_checkpoint,
+    accept_extra_projections, collect_container_projection_links, collect_manifest_links,
+    enforce_and_advance_projection_checkpoints, enforce_container_projection_checkpoint,
+    manifest_descends_from_checkpoint,
 };
 use super::step_projection_codec::verify_served;
 use super::{SyncError, WriterKeyMap};
@@ -63,7 +67,7 @@ pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
 
 /// Accepts the verified `projection` and those of `extras` that this device has not seen in a
 /// newer state. Returns these extras. All of them vouch for the users whose signatures they
-/// took.
+/// took, except for a document with a folder that conflicts with what this device knows.
 ///
 /// # Errors
 /// Returns [`SyncError`] if this device has verified a newer state or another history of
@@ -79,11 +83,49 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
 ) -> Result<(Vec<(String, Value)>, VouchedUsers), SyncError> {
     enforce_and_advance_projection_checkpoints(storage, target, projection, now_iso)?;
     let extras = accept_extra_projections(storage, extras, now_iso)?;
-    let mut took = verify_served(target, false, projection, signers, groups)?;
-    for (_, extra) in &extras {
-        took.extend(verify_served(target, true, extra, signers, groups)?);
+    let along = extras.iter().map(|(_, extra)| (true, extra));
+    let mut took = BTreeSet::new();
+    for (is_extra, accepted) in std::iter::once((false, projection)).chain(along) {
+        if public_folders_follow(storage, accepted)? {
+            took.extend(verify_served(target, is_extra, accepted, signers, groups)?);
+        }
     }
     Ok((extras, VouchedUsers(took)))
+}
+
+/// Whether the folders that a document comes with only in public, because this device cannot
+/// open them, come after the state that it has verified of them, if it has. Accepting the
+/// document compares only the folders that the device can open.
+fn public_folders_follow<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+) -> Result<bool, SyncError> {
+    let public = list_in(projection, "linkedContainerPublicPaths");
+    if public.is_empty() {
+        return Ok(true);
+    }
+    let mut links = StringMap::new();
+    let earlier = list_in(projection, "documentContainerManifestHistory");
+    collect_manifest_links(earlier, &mut links);
+    for folder in list_in(projection, "authorizingContainerPaths") {
+        collect_container_projection_links(folder, &mut links);
+    }
+    for folder in public {
+        collect_manifest_links(list_in(folder, "path"), &mut links);
+    }
+    for folder in public.iter().flat_map(|folder| list_in(folder, "path")) {
+        let hash = req_field(folder, "manifestHash", "public folder")?;
+        let state = folder
+            .get("state")
+            .ok_or_else(|| SyncError::protocol("public folder missing state"))?;
+        let organization_id = req_field(state, "organizationId", "public folder state")?;
+        let id = req_field(state, "containerId", "public folder state")?;
+        let known = get_access_manifest_checkpoint(storage, "container", organization_id, id)?;
+        if known.is_some_and(|known| !manifest_descends_from_checkpoint(hash, &known, &links)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Compares the devices of `user_id` with `named_states`, the ones that folders name. The

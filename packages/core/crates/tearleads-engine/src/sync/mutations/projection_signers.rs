@@ -19,9 +19,13 @@ pub(super) fn container_signers(memo: &VerificationMemo) -> BTreeSet<String> {
     collect_btree_set(memo.iter().map(|(_, node)| node.signer_user_id.clone()))
 }
 
-/// The signers of the verified `documents`, the states of one document, of its
-/// `key_bundle`, and of the folders in `memo` that these refer to.
+/// The signers of the verified `documents`, the states of the document in `projection`, of
+/// its `key_bundle`, and of the folders in `memo` that these rest on.
+///
+/// Each of them had the right to sign. Whether the server made somebody up who has the
+/// rights of a real person is not checked here.
 pub(super) fn document_signers(
+    projection: &Value,
     documents: &StringMap<&Value>,
     key_bundle: &Value,
     memo: &VerificationMemo,
@@ -39,17 +43,42 @@ pub(super) fn document_signers(
     if let Some(signed) = key_bundle.get("signedBundle") {
         let _ = signers.insert(req_str(signed, "signerUserId", "signedBundle")?.to_owned());
     }
-    signers.extend(signers_of_cited(cited, memo));
+    signers.extend(signers_of_cited(cited, current_folders(projection), memo));
     Ok(signers)
 }
 
+/// The present state of each folder that the server sent with a document. The document's
+/// older folders are only there as evidence: nothing compares those with the state that this
+/// device has verified.
+fn current_folders(projection: &Value) -> impl Iterator<Item = &str> {
+    ["authorizingContainerPaths", "linkedContainerPublicPaths"]
+        .into_iter()
+        .flat_map(|field| list_in(projection, field))
+        .flat_map(|folder| list_in(folder, "path"))
+        .filter_map(|state| state.get("manifestHash")?.as_str())
+}
+
+/// The list in `field` of `value`, which is empty if there is none.
+pub(in crate::sync) fn list_in<'v>(value: &'v Value, field: &str) -> &'v [Value] {
+    let list = value.get(field).and_then(Value::as_array);
+    list.map_or(&[][..], Vec::as_slice)
+}
+
 /// The signers of the folder states in `memo` that `cited` names, of those that such a state
-/// refers to, and of those that came after it.
-fn signers_of_cited(cited: Vec<&str>, memo: &VerificationMemo) -> BTreeSet<String> {
-    let mut later: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for (_, node) in memo {
-        if let Some(previous) = node.previous_manifest_hash.as_deref() {
-            later.entry(previous).or_default().push(&node.manifest_hash);
+/// refers to, and of those that came after it on the way to a state in `current`.
+fn signers_of_cited<'m>(
+    cited: Vec<&'m str>,
+    current: impl Iterator<Item = &'m str>,
+    memo: &'m VerificationMemo,
+) -> BTreeSet<String> {
+    let mut later: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for head in current {
+        let mut at = memo.get(head);
+        while let Some(node) = at {
+            let previous = node.previous_manifest_hash.as_deref();
+            at = previous
+                .filter(|hash| later.entry(*hash).or_default().insert(&node.manifest_hash))
+                .and_then(|hash| memo.get(hash));
         }
     }
     let (mut open, mut seen, mut signers) = (cited, BTreeSet::new(), BTreeSet::new());

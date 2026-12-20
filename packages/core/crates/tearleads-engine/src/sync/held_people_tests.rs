@@ -101,7 +101,24 @@ fn two_erins() -> [UserActor; 2] {
     [erin, invented]
 }
 
+/// What the server sends of `folder` to somebody who cannot open it.
+fn public_folder(id: &str, folder: &Value) -> Value {
+    let key_epoch = &folder["containerKeks"][0]["containerKeyEpoch"];
+    json!({ "containerId": id, "containerKeyEpoch": key_epoch, "path": folder["path"] })
+}
+
 impl Here {
+    /// Alice's folder, which she has shared with `person`.
+    fn folder_shared_with(&self, person: &UserActor) -> Value {
+        let root = make_root_plan(&mut TestRng(5), ORG, FOLDER, &self.alice).writer_projection;
+        let recipient = ContainerShareRecipient::User {
+            target: &person.target,
+            access_level: "write",
+        };
+        let rng = &mut SplitMixRng(9);
+        share_container_to(rng, &root, &self.alice, &recipient, SIGNED_AT).0
+    }
+
     /// Reads `folder` from a server that introduces `erin`.
     fn read(&mut self, folder: &Value, erin: &UserActor) -> Result<(), SyncError> {
         let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
@@ -149,13 +166,7 @@ impl Here {
 fn a_folder_that_conflicts_with_the_verified_one_introduces_nobody() {
     let mut here = Here::new();
     let [erin, invented] = two_erins();
-    let root = make_root_plan(&mut TestRng(5), ORG, FOLDER, &here.alice).writer_projection;
-    let recipient = ContainerShareRecipient::User {
-        target: &erin.target,
-        access_level: "write",
-    };
-    let rng = &mut SplitMixRng(9);
-    let (folder, _) = share_container_to(rng, &root, &here.alice, &recipient, SIGNED_AT);
+    let folder = here.folder_shared_with(&erin);
     let newest = rekeyed_by(&here.alice, &folder, [&here.alice, &erin]);
     here.has_verified(&newest);
 
@@ -310,38 +321,49 @@ fn a_real_folder_that_is_not_below_introduces_nobody() {
     assert!(here.stored_key(ERIN).is_some());
 }
 
-/// The server sends a folder along that the document does not refer to, and says that Erin
-/// has made it.
+/// The server sends a folder along that the document does not rest on, and says that Erin has
+/// signed it.
 #[test]
 fn a_folder_that_a_document_does_not_refer_to_introduces_nobody() {
-    let [_, invented] = two_erins();
+    let [erin, invented] = two_erins();
     let unrelated = make_root_plan(&mut TestRng(6), ORG, "ctr-unrelated", &invented);
     let unrelated = unrelated.writer_projection;
-    let public = json!({ "containerId": "ctr-unrelated", "containerKeyEpoch": 1, "path": unrelated["path"] });
+    let public = public_folder("ctr-unrelated", &unrelated);
     // The document's own folder with a higher number, which does not come after the real one.
     let first = make_root_plan(&mut TestRng(6), ORG, FOLDER, &invented).writer_projection;
-    let later = rekeyed_by(&invented, &first, [&invented, &invented]);
-    assert_eq!(later["path"][0]["state"]["epoch"], 2);
+    let second = rekeyed_by(&invented, &first, [&invented, &invented]);
+    let third = rekeyed_by(&invented, &second, [&invented, &invented]);
+    assert_eq!(third["path"][0]["state"]["epoch"], 3);
+    let before_third = json!([first["path"][0], second["path"][0]]);
     let none = json!([]);
-    for (field, folder, earlier) in [
-        ("documentManifestContainerPaths", &unrelated["path"], &none),
-        (
-            "documentManifestContainerPaths",
-            &later["path"],
-            &first["path"],
-        ),
-        ("linkedContainerPublicPaths", &public, &none),
-        ("authorizingContainerPaths", &unrelated, &none),
+    for case in [
+        "unrelated",
+        "higher number",
+        "fork",
+        "public",
+        "authorizing",
     ] {
         let mut here = Here::new();
-        let root = make_root_plan(&mut TestRng(5), ORG, FOLDER, &here.alice).writer_projection;
-        assert_eq!(root["path"][0]["state"]["epoch"], 1);
-        let mut document = document_in(&here.alice, &root);
+        let folder = here.folder_shared_with(&erin);
+        assert_eq!(folder["path"][0]["state"]["epoch"], 2);
+        // It does come after the real one, but it is not the folder's present state.
+        let fork = rekeyed_by(&invented, &folder, [&here.alice, &invented]);
+        let (field, sent, earlier) = match case {
+            "unrelated" => ("documentManifestContainerPaths", &unrelated["path"], &none),
+            "higher number" => (
+                "documentManifestContainerPaths",
+                &third["path"],
+                &before_third,
+            ),
+            "fork" => ("documentManifestContainerPaths", &fork["path"], &none),
+            "public" => ("linkedContainerPublicPaths", &public, &none),
+            _ => ("authorizingContainerPaths", &unrelated, &none),
+        };
+        let mut document = document_in(&here.alice, &folder);
         document["documentContainerManifestHistory"] = earlier.clone();
-        let folders = document[field].as_array_mut().unwrap();
-        folders.push(folder.clone());
+        document[field].as_array_mut().unwrap().push(sent.clone());
         here.read_document(&document, &invented).unwrap();
-        here.assert_knows_nothing_of(ERIN, field);
+        here.assert_knows_nothing_of(ERIN, case);
     }
 }
 
@@ -351,13 +373,7 @@ fn a_document_introduces_whoever_changed_its_folder_since() {
     let [erin, _] = two_erins();
     for case in ["folder", "document"] {
         let mut here = Here::new();
-        let root = make_root_plan(&mut TestRng(5), ORG, FOLDER, &here.alice).writer_projection;
-        let recipient = ContainerShareRecipient::User {
-            target: &erin.target,
-            access_level: "write",
-        };
-        let rng = &mut SplitMixRng(9);
-        let (folder, _) = share_container_to(rng, &root, &here.alice, &recipient, SIGNED_AT);
+        let folder = here.folder_shared_with(&erin);
         let mut document = document_in(&here.alice, &folder);
         if case == "folder" {
             let newest = rekeyed_by(&erin, &folder, [&here.alice, &erin]);
@@ -368,6 +384,34 @@ fn a_document_introduces_whoever_changed_its_folder_since() {
         here.read_document(&document, &erin).unwrap();
         assert!(here.stored_key(ERIN).is_some(), "{case}");
     }
+}
+
+/// This device cannot open one of the document's folders, so the server sends only the states
+/// of that one. They have to come after the state that this device has verified before.
+#[test]
+fn a_public_folder_that_conflicts_with_the_verified_one_introduces_nobody() {
+    let mut here = Here::new();
+    let [erin, invented] = two_erins();
+    let folder = here.folder_shared_with(&erin);
+    let open = make_root_plan(&mut TestRng(7), ORG, "ctr-open", &here.alice).writer_projection;
+    let document_with = |newest: &Value| {
+        let mut document = document_in(&here.alice, &folder);
+        document["authorizingContainerPaths"] = json!([open]);
+        document["documentContainerManifestHistory"] =
+            newest["containerKeks"][0]["containerManifestHistory"].clone();
+        document["linkedContainerPublicPaths"] = json!([public_folder(FOLDER, newest)]);
+        document
+    };
+    let newest = rekeyed_by(&here.alice, &folder, [&here.alice, &erin]);
+    let fork = rekeyed_by(&invented, &folder, [&here.alice, &invented]);
+    let next = rekeyed_by(&erin, &newest, [&here.alice, &erin]);
+    let (conflicting, honest) = (document_with(&fork), document_with(&next));
+    here.has_verified(&newest);
+
+    here.read_document(&conflicting, &invented).unwrap();
+    here.assert_knows_nothing_of(ERIN, "conflicting");
+    here.read_document(&honest, &erin).unwrap();
+    assert!(here.stored_key(ERIN).is_some());
 }
 
 /// Somebody is held back, and the lane reads a newer list of their devices meanwhile.
