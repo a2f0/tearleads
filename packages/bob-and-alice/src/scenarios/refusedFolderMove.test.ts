@@ -42,7 +42,6 @@ async function refusalOf(device: Device, folder: Folder) {
     async () => (await read())?.syncStatus !== "pending",
     "the engine to give up the move",
   );
-  await device.idle();
   const intent = await read();
   return { code: intent?.failureCode, status: intent?.syncStatus };
 }
@@ -69,16 +68,18 @@ test("Recovery lists a folder whose destination was deleted for good", async () 
   expect(await (await phone.tree()).purgeContainer(archive.id)).toBe(true);
   await phone.idle();
 
+  // The laptop learns of the deletion from the refused move, not from a listing.
+  laptop.transport.overrideResponses(
+    ({ path }) => path === "/containers/parent-lanes/query",
+    () => new Response("Unavailable", { status: 503 }),
+  );
   laptop.setOnline(true);
   (await laptop.tree()).requestSync();
-  expect((await refusalOf(laptop, plans)).status).toBe("unavailable");
+  expect(await refusalOf(laptop, plans)).toEqual({
+    code: "destination_deleted",
+    status: "unavailable",
+  });
   expect(await listedInRecovery(laptop)).toEqual({ count: 1, ids: [plans.id] });
-  // The folder still points at its destination, which the tree has no more.
-  const tree = await laptop.tree();
-  const held = (folder: Folder) =>
-    tree.getSnapshot().nodes.find(({ id }) => id === folder.id);
-  await until(() => !held(archive), "the deletion to reach the laptop");
-  expect(held(plans)?.parentId).toBe(archive.id);
 }, 240_000);
 
 test("Recovery lists a folder whose move the server forbids", async () => {
