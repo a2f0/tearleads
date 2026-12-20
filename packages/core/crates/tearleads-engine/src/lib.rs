@@ -255,6 +255,8 @@ mod sync_document_stale_heal_tests;
 #[cfg(test)]
 mod sync_document_voids_tests;
 #[cfg(test)]
+mod sync_false_deletions_tests;
+#[cfg(test)]
 mod sync_lane_guards_tests;
 #[cfg(test)]
 mod sync_memberships_tests;

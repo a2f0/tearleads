@@ -1,9 +1,15 @@
 import type { DocumentStore, DocumentsRuntime } from "../../client";
 import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
+import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type {
   DocumentMutationOptions,
   DocumentStructuredFieldPatch,
 } from "../../stores/documents/types";
+import { MAX_EDIT_ATTEMPTS } from "./engineDocumentEditRecovery";
+import {
+  findSavedDocumentUpgrade,
+  rawDocumentMatchesBeforeSave,
+} from "./engineDocumentEngineLoss";
 import { runEngineCheckHeldAttachments } from "./engineDocumentHeldFiles";
 import {
   type EngineDocumentOpsContext,
@@ -59,20 +65,44 @@ function normalizeStructuredFieldPatch(
   return normalized;
 }
 
+function applyFieldPatch(
+  base: Readonly<Record<string, string>>,
+  patch: EngineDocumentFieldPatch,
+): Readonly<Record<string, string>> {
+  const next: Record<string, string> = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete next[key];
+    else next[key] = value;
+  }
+  return next;
+}
+
 async function upgradeEngineDocumentKindAndReopen(input: {
   readonly ctx: EngineDocumentOpsContext;
   readonly edit: number;
+  readonly isSessionOpen: () => boolean;
   readonly kind: Exclude<StoredDocumentKind, "note">;
   readonly patch: EngineDocumentFieldPatch;
   readonly runtime: DocumentsRuntime;
+  readonly savedText: string;
   readonly setInitialDocumentKind: (kind: StoredDocumentKind) => void;
 }): Promise<void> {
-  const { ctx, kind, patch, runtime, setInitialDocumentKind } = input;
+  const {
+    ctx,
+    isSessionOpen,
+    kind,
+    patch,
+    runtime,
+    savedText,
+    setInitialDocumentKind,
+  } = input;
   const snap = ctx.getSnapshot();
+  const savedFields = applyFieldPatch(snap.structuredFields, patch);
+  let actualKind: StoredDocumentKind = kind;
   await ctx.runExclusiveWhileClosed(async () => {
     const containerId = ctx.getContainerId();
     const documentId = ctx.getDocumentId();
-    await ctx.client.dispatch({
+    const response = await ctx.client.dispatch({
       method: "saveDocument",
       params: {
         ...(containerId ? { containerId } : {}),
@@ -84,13 +114,128 @@ async function upgradeEngineDocumentKindAndReopen(input: {
         ...(runtime.auth.organizationId
           ? { organizationId: runtime.auth.organizationId }
           : {}),
-        text: snap.text,
+        text: savedText,
         ...(runtime.auth.userId ? { userId: runtime.auth.userId } : {}),
       },
     });
+    if (response.kind === "documentSaved") {
+      actualKind = response.result.documentKind;
+    }
     setInitialDocumentKind(kind);
     ctx.storedTypedFields(input.edit);
   });
+  // A document that nobody has open is not opened again, which would show it.
+  if (!isSessionOpen()) {
+    ctx.applySavedKind(
+      actualKind,
+      actualKind === kind
+        ? savedFields
+        : (ctx.getEngineSession()?.structuredFields ?? {}),
+    );
+  }
+}
+
+type OpenAsKindInput = Omit<
+  Parameters<typeof upgradeEngineDocumentKindAndReopen>[0],
+  "savedText"
+> & {
+  readonly isCurrent: () => boolean;
+};
+
+async function checkSavedKindAfterLoss(
+  input: OpenAsKindInput,
+  beforeAlreadyMatched: boolean,
+  savedText: string,
+): Promise<"cancelled" | "done" | "pending"> {
+  const check = await findSavedDocumentUpgrade({
+    beforeAlreadyMatched,
+    client: input.ctx.client,
+    expectedKind: input.kind,
+    expectedText: savedText,
+    localId: input.ctx.localId,
+    patch: input.patch,
+    stillCurrent: input.isCurrent,
+  });
+  if (check.kind !== "done") return check.kind;
+  input.setInitialDocumentKind(input.kind);
+  input.ctx.storedTypedFields(input.edit);
+  input.ctx.applySavedKind(
+    check.actualKind,
+    check.actualKind === input.kind
+      ? applyFieldPatch(input.ctx.getSnapshot().structuredFields, input.patch)
+      : (input.ctx.getEngineSession()?.structuredFields ?? {}),
+  );
+  return "done";
+}
+
+type KindUpgradeOutcome = "open" | "open-after-loss" | "refused" | "saved";
+
+async function attemptSaveKind(
+  input: OpenAsKindInput,
+  savedText: string,
+  attempt: number,
+): Promise<"retry" | "saved"> {
+  try {
+    await upgradeEngineDocumentKindAndReopen({ ...input, savedText });
+    return "saved";
+  } catch (error) {
+    if (attempt >= MAX_EDIT_ATTEMPTS || !isEngineLostError(error)) throw error;
+    return "retry";
+  }
+}
+
+async function captureAndSaveKind(
+  input: OpenAsKindInput,
+  attempt: number,
+): Promise<
+  | { readonly kind: "refused" | "saved" }
+  | {
+      readonly beforeAlreadyMatched: boolean;
+      readonly kind: "retry";
+      readonly savedText: string;
+    }
+> {
+  const savedText = input.ctx.getSnapshot().text;
+  const beforeAlreadyMatched = await rawDocumentMatchesBeforeSave({
+    client: input.ctx.client,
+    expectedText: savedText,
+    localId: input.ctx.localId,
+    patch: input.patch,
+    stillCurrent: input.isCurrent,
+  });
+  if (beforeAlreadyMatched === "cancelled") return { kind: "refused" };
+  const result = await attemptSaveKind(input, savedText, attempt);
+  return result === "saved"
+    ? { kind: "saved" }
+    : { beforeAlreadyMatched, kind: "retry", savedText };
+}
+
+/**
+ * Opens the document as one of `kind`, and saves it as one if it is another.
+ * A lost engine may have saved it, so the document is opened again and raw
+ * Loro fields are checked via `readDocument` (since Rust `save_document_core`
+ * preserves an existing document's kind while writing its fields).
+ */
+async function openAsKind(input: OpenAsKindInput): Promise<KindUpgradeOutcome> {
+  if (!(await input.ctx.openForWriting(input.isCurrent))) return "refused";
+  if (input.ctx.getSnapshot().documentKind === input.kind) return "open";
+  let lastAttempt = await captureAndSaveKind(input, 1);
+  if (lastAttempt.kind !== "retry") return lastAttempt.kind;
+  for (let attempt = 2; ; attempt += 1) {
+    if (!(await input.ctx.openForWriting(input.isCurrent))) return "refused";
+    if (input.ctx.getSnapshot().documentKind === input.kind) {
+      return "open-after-loss";
+    }
+    const recovered = await checkSavedKindAfterLoss(
+      input,
+      lastAttempt.beforeAlreadyMatched,
+      lastAttempt.savedText,
+    );
+    if (recovered === "cancelled") return "refused";
+    if (recovered === "done") return "saved";
+    lastAttempt = await captureAndSaveKind(input, attempt);
+    if (lastAttempt.kind !== "retry") return lastAttempt.kind;
+  }
 }
 
 function isEditStillCurrent(
@@ -131,27 +276,25 @@ async function runEngineSetStructuredFields(input: {
   const patch = { ...ctx.unsavedFieldPatch(), ...input.normalized };
   try {
     if (isCurrent() && !input.isSessionOpen()) setInitialDocumentKind(kind);
-    if (!(await ctx.openForWriting(isCurrent))) {
-      giveUp();
-      return;
-    }
-    if (ctx.getSnapshot().documentKind !== kind) {
-      await upgradeEngineDocumentKindAndReopen({
-        ctx,
-        edit,
-        kind,
-        patch,
-        runtime: input.getRuntime(),
-        setInitialDocumentKind,
-      });
-      return;
-    }
+    const opened = await openAsKind({
+      ctx,
+      edit,
+      isCurrent,
+      isSessionOpen: input.isSessionOpen,
+      kind,
+      patch,
+      runtime: input.getRuntime(),
+      setInitialDocumentKind,
+    });
+    if (opened === "refused") giveUp();
+    if (opened !== "open" && opened !== "open-after-loss") return;
     const applied = await ctx.applyEdit(
       { kind: "patchFields", patch },
       {
         commitMode: editOptions?.deferRemoteSync
           ? "deferRemoteSync"
           : "immediate",
+        mayAlreadyBeStored: opened === "open-after-loss",
         onBeforeApplySnapshot: () => ctx.storedTypedFields(edit),
         stillCurrent: editOptions?.stillCurrent,
       },

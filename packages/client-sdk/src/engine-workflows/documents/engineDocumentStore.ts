@@ -74,6 +74,21 @@ function createOpsContext(
   };
   return {
     applyEdit: writer.applyEdit,
+    applySavedKind(kind, structuredFields) {
+      if (state.engineSession) {
+        state.engineSession = {
+          ...state.engineSession,
+          documentKind: kind,
+          structuredFields,
+        };
+      }
+      state.snapshot = {
+        ...state.snapshot,
+        documentKind: kind,
+        structuredFields,
+      };
+      lifecycle.showUnconfirmed();
+    },
     applySessionSnapshot: lifecycle.applySessionSnapshot,
     client,
     ensureInitialized: lifecycle.ensureInitialized,
@@ -85,6 +100,7 @@ function createOpsContext(
     getContainerId: () => state.config.containerId,
     getDocumentId: () => state.config.documentId,
     getDomainScope: () => state.runtime.state.domainScope,
+    getEngineSession: () => state.engineSession,
     getRecordedStorageKey: (slotId) => recordedStorageKey(state, slotId),
     getSnapshot: () => state.snapshot,
     getStatusBySlot: () => state.statusBySlot,
@@ -99,6 +115,7 @@ function createOpsContext(
       if (isOpen) changeTypedFields({ type: "opened" });
       return isOpen;
     },
+    openSession: lifecycle.openSession,
     refreshOpenSnapshot: lifecycle.refreshOpenSnapshot,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
     setAttachmentMeta(nextKeys, nextStatuses) {

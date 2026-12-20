@@ -44,6 +44,17 @@ impl FounderReads {
 }
 
 impl GroupPolicyWarmupStep {
+    /// Reads who founded `organization_id`, and nothing else. [`Self::advance`] hands
+    /// on why that fails.
+    pub(super) fn for_founder_of<P: StepPorts>(
+        deps: &StepRuntimeDeps<'_, P>,
+        organization_id: String,
+    ) -> Self {
+        let mut step = Self::for_targets(deps, Vec::new());
+        let _ = step.founder_reads.waiting.insert(organization_id);
+        step
+    }
+
     /// Plans to read the organizations that the new root folders of `projections`
     /// name, once their groups are read.
     pub(super) fn read_founders_of<P: StepPorts>(

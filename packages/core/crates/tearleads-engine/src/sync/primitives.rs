@@ -1,14 +1,14 @@
-//! Shared ML-DSA obligation verification, path-segment validation, and safe JS
-//! integer conversion helpers for [`super`].
+//! Shared signature-obligation verification, path-segment validation, and
+//! JavaScript safe-integer helpers for [`super`].
 
 use tearleads_core::keying::Obligations;
 use tearleads_core::pqc::ml_dsa87_verify;
 
-use super::error::SyncError;
+use super::SyncError;
 
 /// Verifies every [`tearleads_core::keying::SignatureObligation`] in order
 /// using ML-DSA-87 (empty context `&[]`), returning the first failing
-/// obligation's [`KeyingRefusal`].
+/// obligation's [`tearleads_core::keying::KeyingRefusal`].
 ///
 /// Mirrors `settleKeyingOutcome` in `@tearleads/crypto`: no verified artifact
 /// returned by a `tearleads-core` verifier may be trusted until this succeeds.

@@ -7,6 +7,7 @@ import type {
   DocumentAttachmentStatus,
   DocumentAttachmentUpload,
 } from "../../client";
+import type { StoredDocumentKind } from "../../data/documents/documentKindTypes";
 import type { DocumentRestoreContent } from "../../data/documents/documentRestore";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
 import type { DomainScope } from "../../data/shared/domainScope";
@@ -18,21 +19,28 @@ import type {
 } from "../../stores/documents/types";
 import { isEngineDocumentSyncSettled } from "../engineSyncStatus";
 import { runEngineRemoteContainerMutation } from "../org/engineContainerRemoteWorkflow";
+import { relinkDocumentAcrossEngineLoss } from "./engineDocumentEngineLoss";
 import {
   requestEngineAttachmentSync,
   runEngineCheckHeldAttachments,
 } from "./engineDocumentHeldFiles";
 import { loadEngineDocumentSummary } from "./engineDocumentQueries";
+import { restoreContentAcrossEngineLoss } from "./engineDocumentRestoreLoss";
 import {
-  buildEngineRestorePayload,
   prepareAttachmentUploadPayload,
   probeEngineAttachmentBlobKey,
 } from "./engineDocumentStoreHelpers";
+import type { EngineDocumentOpenOutcome } from "./engineDocumentStoreState";
 import type { EngineDocumentFieldPatch } from "./engineDocumentTypedFields";
 import type { EngineDocumentWriter } from "./engineDocumentWrites";
 
 export interface EngineDocumentOpsContext {
   readonly applyEdit: EngineDocumentWriter["applyEdit"];
+  /** Updates cached snapshot/session after a kind upgrade on an unretained store. */
+  readonly applySavedKind: (
+    kind: StoredDocumentKind,
+    structuredFields: Readonly<Record<string, string>>,
+  ) => void;
   readonly applySessionSnapshot: (
     session: EngineDocumentSessionSnapshot,
   ) => void;
@@ -43,6 +51,7 @@ export interface EngineDocumentOpsContext {
   readonly getContainerId: () => string | null;
   readonly getDocumentId: () => string | null;
   readonly getDomainScope: () => DomainScope;
+  readonly getEngineSession: () => EngineDocumentSessionSnapshot | null;
   readonly getRecordedStorageKey: (slotId: string) => string | undefined;
   readonly getSnapshot: () => DocumentSnapshot;
   readonly getStorageKeysBySlot: () => Readonly<Record<string, string>>;
@@ -55,6 +64,7 @@ export interface EngineDocumentOpsContext {
   readonly isSignedIn: () => boolean;
   readonly localId: string;
   readonly openForWriting: EngineDocumentWriter["openForWriting"];
+  readonly openSession: () => Promise<EngineDocumentOpenOutcome>;
   readonly refreshOpenSnapshot: () => Promise<void>;
   readonly runExclusiveWhileClosed: <T>(work: () => Promise<T>) => Promise<T>;
   readonly setAttachmentMeta: (
@@ -307,29 +317,32 @@ export async function runEngineRestoreDocumentContent(
   if (!isCurrent()) return false;
   const ready = await ctx.ensureInitialized();
   if (!ready || !mayRestore()) return false;
-  const restored = content.attachments ?? [];
-  let liveBeforeRestore = ctx.getSnapshot().attachments;
+  const targetAttachments = content.attachments ?? [];
+  let liveBeforeRestore: DocumentSnapshot["attachments"] | null = null;
+  let beforeRowIds: ReadonlySet<string> | undefined;
   try {
-    await recoverReplacedFiles(ctx, restored);
+    await recoverReplacedFiles(ctx, targetAttachments);
     if (!mayRestore()) return false;
-    const restoreRes = await ctx.runExclusiveWhileClosed(() => {
-      liveBeforeRestore = ctx.getSnapshot().attachments;
-      const userId = ctx.getUserId();
-      return ctx.client.dispatch({
-        method: "restoreDocumentContent",
-        params: {
-          content: buildEngineRestorePayload(content),
-          localId: ctx.localId,
-          ...(userId ? { userId } : {}),
-        },
-      });
-    });
-    if (restoreRes.kind !== "documentContentRestored") return false;
-    const returned = restored.filter(
-      (target) =>
-        !liveBeforeRestore.some((live) => live.slotId === target.slotId),
+    const restored = await restoreContentAcrossEngineLoss(
+      ctx,
+      content,
+      mayRestore,
+      () => {
+        // A repeated command finds what the first one may have changed.
+        if (liveBeforeRestore === null) {
+          const source = ctx.getEngineSession() ?? ctx.getSnapshot();
+          liveBeforeRestore = source.attachments;
+          beforeRowIds = new Set(source.rows.map((row) => row.id));
+        }
+      },
+      () => beforeRowIds,
     );
-    await recoverReturnedFiles(ctx, returned, restoreRes.result.documentId);
+    if (!restored?.isRestored) return false;
+    const liveBefore = liveBeforeRestore ?? ctx.getSnapshot().attachments;
+    const returned = targetAttachments.filter(
+      (target) => !liveBefore.some((live) => live.slotId === target.slotId),
+    );
+    await recoverReturnedFiles(ctx, returned, restored.documentId);
     if (content.attachments && options?.onAttachmentsRestored) {
       options.onAttachmentsRestored(
         await countRestoredAttachmentBlobs(ctx.client, content.attachments),
@@ -348,19 +361,17 @@ export async function runEngineRelinkDocument(
   if (input.stillCurrent && !input.stillCurrent()) return null;
   if (!input.containerId) return null;
   try {
-    const resolvedDocId = input.documentId ?? ctx.getDocumentId();
-    const response = await ctx.client.dispatch({
-      method: "relinkDocument",
-      params: {
-        ...(resolvedDocId ? { documentId: resolvedDocId } : {}),
-        localId: input.localId || ctx.localId,
-        replaceLinkedContainers: true,
-        targetContainerId: input.containerId,
-      },
+    const localId = input.localId || ctx.localId;
+    const movedTo = await relinkDocumentAcrossEngineLoss({
+      client: ctx.client,
+      containerId: input.containerId,
+      documentId: input.documentId ?? ctx.getDocumentId(),
+      localId,
+      stillCurrent: input.stillCurrent,
     });
-    if (response.kind !== "documentRelinked") return null;
-    ctx.setContainerId(response.result.primaryContainerId);
-    return loadEngineDocumentSummary(ctx.client, input.localId || ctx.localId);
+    if (!movedTo?.containerId) return null;
+    ctx.setContainerId(movedTo.containerId);
+    return movedTo.summary ?? loadEngineDocumentSummary(ctx.client, localId);
   } catch {
     return null;
   }

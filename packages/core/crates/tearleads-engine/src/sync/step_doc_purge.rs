@@ -19,6 +19,8 @@ use super::document_sync_types::WriterKeyIdentity;
 use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::executor_principals::commit_warmed_group_policies;
+use super::executor_workflows::DocumentSyncPassOutcome;
+use super::false_deletions::CheckDeletionsStep;
 use super::mutations::author::derive_container_manifest_from_state;
 use super::mutations::wire_types::is_already_deleted_container_error;
 use super::purge::{DocumentPurgeLocalMode, verify_and_commit_document_purge_proof_with_mode};
@@ -53,6 +55,8 @@ struct ParsedPurgeTargets {
 }
 
 enum PurgeRecoveryPhase {
+    /// The document is recorded as deleted, in an organization that it is not in.
+    CheckRecord(Box<CheckDeletionsStep>),
     StartFetchProof,
     AwaitProof,
     FetchContainerProjection {
@@ -81,6 +85,7 @@ pub(super) struct RecoverDocumentPurgeStep {
     app_kind: String,
     local_id: String,
     document_id: String,
+    unsettled_deletion_orgs: Vec<String>,
     phase: PurgeRecoveryPhase,
 }
 
@@ -101,8 +106,20 @@ impl RecoverDocumentPurgeStep {
             app_kind,
             local_id,
             document_id,
+            unsettled_deletion_orgs: Vec::new(),
             phase: PurgeRecoveryPhase::StartFetchProof,
         }
+    }
+
+    /// Looks into the record of a deletion, instead of proving a new one.
+    pub(super) fn checking(mut self, known_organization_ids: Vec<String>) -> Self {
+        let check = CheckDeletionsStep::new(known_organization_ids);
+        self.phase = PurgeRecoveryPhase::CheckRecord(Box::new(check));
+        self
+    }
+
+    pub(super) fn take_unsettled_deletion_orgs(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unsettled_deletion_orgs)
     }
 
     #[inline(never)]
@@ -111,31 +128,30 @@ impl RecoverDocumentPurgeStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut BTreeSet<String>,
-    ) -> Result<SyncStepProgress<()>, SyncError> {
+    ) -> Result<SyncStepProgress<DocumentSyncPassOutcome>, SyncError> {
         loop {
             match std::mem::replace(&mut self.phase, PurgeRecoveryPhase::Done) {
+                PurgeRecoveryPhase::CheckRecord(mut check) => {
+                    let progress = check.step(deps, incoming.take(), warmed_users);
+                    self.unsettled_deletion_orgs
+                        .extend(check.take_unsettled_orgs());
+                    return match progress? {
+                        SyncStepProgress::NeedHttp(req) => {
+                            self.phase = PurgeRecoveryPhase::CheckRecord(check);
+                            Ok(SyncStepProgress::NeedHttp(req))
+                        }
+                        SyncStepProgress::Done(outcome) => Ok(SyncStepProgress::Done(
+                            DocumentSyncPassOutcome::DeletionChecked(outcome),
+                        )),
+                    };
+                }
                 PurgeRecoveryPhase::StartFetchProof => {
                     let req = self.build_fetch_proof_request(deps)?;
                     self.phase = PurgeRecoveryPhase::AwaitProof;
                     return Ok(SyncStepProgress::NeedHttp(req));
                 }
                 PurgeRecoveryPhase::AwaitProof => {
-                    let raw = require_incoming_response(incoming.take(), "doc_purge_proof")?;
-                    let proof = match decode_step_json_response(raw) {
-                        Ok(val) => val,
-                        Err(SyncError::HttpStatus { status: 404, .. }) => {
-                            return Err(SyncError::MissingPurgeProof);
-                        }
-                        Err(err) => return Err(err),
-                    };
-                    let targets = extract_purge_targets(proof)?;
-                    let sub = Box::new(FetchVerifiedProjectionStep::container(
-                        targets.container_id.clone(),
-                    ));
-                    self.phase = PurgeRecoveryPhase::FetchContainerProjection {
-                        targets: Box::new(targets),
-                        sub,
-                    };
+                    self.advance_after_proof(incoming.take())?;
                 }
                 PurgeRecoveryPhase::FetchContainerProjection { targets, mut sub } => {
                     let progress = match sub.step(deps, incoming.take(), warmed_users) {
@@ -166,7 +182,9 @@ impl RecoverDocumentPurgeStep {
                                 targets,
                                 container_projection,
                             )? {
-                                return Ok(SyncStepProgress::Done(()));
+                                return Ok(SyncStepProgress::Done(
+                                    DocumentSyncPassOutcome::TerminallyPurged,
+                                ));
                             }
                         }
                     }
@@ -196,12 +214,41 @@ impl RecoverDocumentPurgeStep {
                     }
                     SyncStepProgress::Done(()) => {
                         self.commit_verified_purge(deps, &targets, &container_projection)?;
-                        return Ok(SyncStepProgress::Done(()));
+                        return Ok(SyncStepProgress::Done(
+                            DocumentSyncPassOutcome::TerminallyPurged,
+                        ));
                     }
                 },
-                PurgeRecoveryPhase::Done => return Ok(SyncStepProgress::Done(())),
+                PurgeRecoveryPhase::Done => {
+                    return Ok(SyncStepProgress::Done(
+                        DocumentSyncPassOutcome::TerminallyPurged,
+                    ));
+                }
             }
         }
+    }
+
+    fn advance_after_proof(
+        &mut self,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<(), SyncError> {
+        let raw = require_incoming_response(incoming, "doc_purge_proof")?;
+        let proof = match decode_step_json_response(raw) {
+            Ok(val) => val,
+            Err(SyncError::HttpStatus { status: 404, .. }) => {
+                return Err(SyncError::MissingPurgeProof);
+            }
+            Err(err) => return Err(err),
+        };
+        let targets = extract_purge_targets(proof)?;
+        let sub = Box::new(FetchVerifiedProjectionStep::container(
+            targets.container_id.clone(),
+        ));
+        self.phase = PurgeRecoveryPhase::FetchContainerProjection {
+            targets: Box::new(targets),
+            sub,
+        };
+        Ok(())
     }
 
     /// Loads the groups of a pinned path, and then goes on as after a read of it.

@@ -356,7 +356,7 @@ where
         now_iso,
         |deps, incoming| step.step(deps, incoming, &mut warmed_users),
     ) {
-        Ok(()) => Ok(true),
+        Ok(_) => Ok(true),
         Err(
             ref err @ (SyncError::MissingPurgeProof
             | SyncError::HttpStatus { status: 404, .. }

@@ -145,6 +145,8 @@ mod executor_tests;
 pub(crate) mod executor_trust;
 mod executor_types;
 mod executor_workflows;
+/// Looks into deletion records that contradict what this device verified.
+pub mod false_deletions;
 /// Whether a folder has the current key of every group it is shared with.
 pub mod folder_group_keys;
 pub mod folder_key_currency;
@@ -354,7 +356,6 @@ mod step_repair_targets;
 pub mod step_self_keys;
 #[cfg(test)]
 mod step_self_keys_tests;
-mod sync_primitives;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
 #[cfg(test)]
@@ -383,6 +384,7 @@ use tearleads_core::keying::KeyingRefusal;
 use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
 
 pub use self::error::SyncError;
+mod primitives;
 mod writer_key_map;
 pub use self::executor_authz::build_document_write_authorizations_for_updates;
 pub(crate) use self::executor_authz::{
@@ -397,14 +399,14 @@ pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;
 pub use self::hex_digest::{decode_sha256_hex, hex_lower, is_sha256_hex};
+pub use self::primitives::{
+    MAX_SAFE_JS_INTEGER, f64_to_u64, validate_path_segment, verify_obligations,
+};
 pub use self::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
 };
 pub use self::served_organization::check_known_organization;
 pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};
-pub use self::sync_primitives::{
-    MAX_SAFE_JS_INTEGER, f64_to_u64, validate_path_segment, verify_obligations,
-};
 pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 
 /// Converts a parsed `serde_json::Value` into a canonical [`ArtifactJson`] ready

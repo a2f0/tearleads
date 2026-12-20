@@ -19,6 +19,7 @@ use crate::host_bridge::{
 };
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_effects::{PendingHttpOp, StepHttpPort};
+use crate::sync_false_deletions::DoubtfulAdmission;
 use crate::sync_root_membership::{
     ParentLaneAdmittedEntry, ParentLanePageState, ParentLaneSlotKind, RootDeltaLaneState,
     RootSweepPairing, WasmRootMembershipState, WasmSweepLifecycle,
@@ -194,20 +195,34 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
         let mut storage = HostStoragePort::new(host);
-        if self
-            .engine
-            .is_document_keys_org_blocked(&mut storage, local_id, document_id)
-            .map_err(crate::cmd_errors::sync_err)?
-        {
-            self.engine
-                .park_lane(admitted.key.clone(), admitted.kind.clone());
-            self.engine.settle_lane(&admitted.key, admitted.token);
-            return Ok(LaneStartOutcome::Settled);
-        }
-        if get_document_purge_checkpoint(&mut storage, document_id)
+        let mut doubtful_orgs = None;
+        let org_blocked = if get_document_purge_checkpoint(&mut storage, document_id)
             .map_err(crate::cmd_errors::repo_err)?
             .is_some()
         {
+            match self.resolve_doubtful_deletion_orgs(&mut storage, document_id, is_attachment)? {
+                DoubtfulAdmission::NotDoubtful => {
+                    self.engine.settle_lane(&admitted.key, admitted.token);
+                    return Ok(LaneStartOutcome::Settled);
+                }
+                DoubtfulAdmission::AllPaused => true,
+                DoubtfulAdmission::Check(orgs) => {
+                    doubtful_orgs = Some(orgs);
+                    false
+                }
+            }
+        } else if !is_attachment && local_id.is_empty() {
+            // Synthetic deletion-check lane whose purge checkpoint was already cleared.
+            self.engine.settle_lane(&admitted.key, admitted.token);
+            return Ok(LaneStartOutcome::Settled);
+        } else {
+            self.engine
+                .is_document_keys_org_blocked(&mut storage, local_id, document_id)
+                .map_err(crate::cmd_errors::sync_err)?
+        };
+        if org_blocked {
+            self.engine
+                .park_lane(admitted.key.clone(), admitted.kind.clone());
             self.engine.settle_lane(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
@@ -230,6 +245,7 @@ impl WasmSyncRuntime {
                     app_kind,
                     local_id,
                     document_id,
+                    doubtful_orgs,
                     effects,
                 )
             });

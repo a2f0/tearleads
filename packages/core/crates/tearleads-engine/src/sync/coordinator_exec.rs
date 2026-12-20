@@ -8,7 +8,7 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
 use tearleads_client::repos::watermarks::{
-    get_document_lane_revalidation, list_owed_document_lane_containers,
+    get_document_lane_revalidation, is_full_rescan_revalidation, list_owed_document_lane_containers,
 };
 use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
@@ -177,18 +177,17 @@ impl SyncEngine {
                 if self.is_container_org_blocked(deps.storage, container_id)? {
                     return Ok(false);
                 }
-                let mut client = self.http_client(deps.http, deps.clock)?;
-                executor.sync_document(
-                    deps.storage,
-                    &mut client,
-                    deps.crypto,
-                    deps.rng,
-                    self.held_citations_mut(),
+                if !self.run_document_or_doubtful(
+                    deps,
+                    executor,
                     crate::editing::CONTAINER_METADATA_APP_KIND,
                     container_id,
                     document_id,
+                    false,
                     now_iso,
-                )?;
+                )? {
+                    return Ok(false);
+                }
                 self.request_corrected_name(deps.storage, container_id, document_id)?;
                 Ok(true)
             }
@@ -196,23 +195,16 @@ impl SyncEngine {
                 local_id,
                 document_id,
             } => {
-                if self.is_document_keys_org_blocked(deps.storage, local_id, document_id)? {
-                    return Ok(false);
-                }
                 let app_kind = self.config().app_kind.clone();
-                let mut client = self.http_client(deps.http, deps.clock)?;
-                executor.sync_document(
-                    deps.storage,
-                    &mut client,
-                    deps.crypto,
-                    deps.rng,
-                    self.held_citations_mut(),
+                self.run_document_or_doubtful(
+                    deps,
+                    executor,
                     &app_kind,
                     local_id,
                     document_id,
+                    true,
                     now_iso,
-                )?;
-                Ok(true)
+                )
             }
             SyncLaneKind::AttachmentSync {
                 local_id,
@@ -426,6 +418,9 @@ impl SyncEngine {
             if let Some(doc) = find_document_by_server_id(deps.storage, &app_kind, &doc_id)? {
                 self.request_document_sync(doc.local_id, doc_id);
             }
+        }
+        if outcome.revalidation_settled && is_full_rescan_revalidation(rev.as_deref()) {
+            self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);
         }
         Ok(true)
     }
