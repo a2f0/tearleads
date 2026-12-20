@@ -52,20 +52,29 @@ export interface AttachmentPreviewNoticeSource {
 }
 
 export function AttachmentPreviewNotice(params: AttachmentPreviewNoticeSource) {
-  const { attachFailed = false, blobStore, engineClient = null } = params;
+  const { attachFailed = false, ...source } = params;
+  return (
+    <>
+      {attachFailed ? (
+        <MiniAppStatus
+          className="attachment-preview-notice"
+          role="alert"
+          tone="error"
+        >
+          {ATTACH_FAILED_LABEL}
+        </MiniAppStatus>
+      ) : null}
+      <PreviewHealthNotice {...source} />
+    </>
+  );
+}
+
+function PreviewHealthNotice(
+  params: Omit<AttachmentPreviewNoticeSource, "attachFailed">,
+) {
+  const { blobStore, engineClient = null } = params;
   const health = usePreviewReadHealth(blobStore);
   const [reloading, setReloading] = useState(false);
-  if (attachFailed) {
-    return (
-      <MiniAppStatus
-        className="attachment-preview-notice"
-        role="alert"
-        tone="error"
-      >
-        {ATTACH_FAILED_LABEL}
-      </MiniAppStatus>
-    );
-  }
   if (health.stalledReads > 0) {
     return (
       <MiniAppStatus className="attachment-preview-notice" role="status">

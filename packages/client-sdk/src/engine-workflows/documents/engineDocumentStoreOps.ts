@@ -98,21 +98,37 @@ async function attachmentFileIsStored(
 }
 
 /**
- * Applies the edit that names files stored just before. Notes with the same
- * file share it, so a sync pass or a deleted note can give up the last row that
- * names it in between, and the file goes. The engine then refuses the edit
- * without storing anything: store the lost files again and repeat it once.
+ * Stores `files` and applies the edit that names them. The slots get their new
+ * storage keys with the edit, so a refused one leaves them with their old files.
+ *
+ * Notes with the same file share it, so a sync pass or a deleted note can give up
+ * the last row that names it in between, and the file goes. The engine then
+ * refuses the edit without storing anything: store the lost files again and
+ * repeat it once.
  *
  * Throws the engine's error when it refuses the edit for another reason or twice,
  * so the caller can say that the files are not attached.
  */
-async function applyEditNamingFiles(
+async function storeFilesAndApplyEdit(
   ctx: EngineDocumentOpsContext,
   files: ReadonlyArray<PreparedAttachment>,
   edit: EngineDocumentSessionEdit,
 ): Promise<void> {
+  const options = {
+    onBeforeApplySnapshot: () =>
+      ctx.setAttachmentMeta(
+        {
+          ...ctx.getStorageKeysBySlot(),
+          ...Object.fromEntries(
+            files.map((file) => [file.attachment.slotId, file.storageKey]),
+          ),
+        },
+        ctx.getStatusBySlot(),
+      ),
+  };
+  for (const file of files) await writeAttachmentFile(ctx.client, file);
   try {
-    await ctx.applyEdit(edit);
+    await ctx.applyEdit(edit, options);
   } catch (error) {
     let lostFile = false;
     for (const file of files) {
@@ -121,7 +137,7 @@ async function applyEditNamingFiles(
       await writeAttachmentFile(ctx.client, file);
       if (!(await attachmentFileIsStored(ctx.client, file))) throw error;
     }
-    if (!lostFile || !(await ctx.applyEdit(edit))) throw error;
+    if (!lostFile || !(await ctx.applyEdit(edit, options))) throw error;
   }
 }
 
@@ -146,13 +162,7 @@ export async function runEngineAttachFiles(
       prepareAttachmentUploadPayload(file, crypto.randomUUID()),
     ),
   );
-  const nextKeys = { ...ctx.getStorageKeysBySlot() };
-  for (const item of prepared) {
-    await writeAttachmentFile(ctx.client, item);
-    nextKeys[item.attachment.slotId] = item.storageKey;
-  }
-  ctx.setAttachmentMeta(nextKeys, ctx.getStatusBySlot());
-  await applyEditNamingFiles(ctx, prepared, {
+  await storeFilesAndApplyEdit(ctx, prepared, {
     attachments: prepared.map((item) => item.attachment),
     kind: "addAttachments",
     settleDeferredInitialUpdate: true,
@@ -167,12 +177,7 @@ export async function runEngineReplaceAttachment(
   const ready = await ctx.ensureInitialized();
   if (!ready || !ctx.getSnapshot().canWrite) return;
   const prepared = await prepareAttachmentUploadPayload(file, slotId);
-  await writeAttachmentFile(ctx.client, prepared);
-  ctx.setAttachmentMeta(
-    { ...ctx.getStorageKeysBySlot(), [slotId]: prepared.storageKey },
-    ctx.getStatusBySlot(),
-  );
-  await applyEditNamingFiles(ctx, [prepared], {
+  await storeFilesAndApplyEdit(ctx, [prepared], {
     attachment: prepared.attachment,
     kind: "replaceAttachment",
     settleDeferredInitialUpdate: true,

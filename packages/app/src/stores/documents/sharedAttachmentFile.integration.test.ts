@@ -9,7 +9,10 @@ import {
   localAttachmentStorageKey,
 } from "@tearleads/client-sdk/engine-workflows";
 import { sha256Hex } from "@tearleads/crypto";
-import { openEngineClientForTest } from "../../../test/helpers/engineIntegrationHarness";
+import {
+  clearInMemoryTestEngineVaults,
+  createInMemoryEngineClientFactory,
+} from "../../../test/helpers/inMemoryEngineClientFactory";
 
 type Dispatch = EngineClient["dispatch"];
 
@@ -18,11 +21,30 @@ const BYTES = new TextEncoder().encode("one file in two notes");
 const STORAGE_KEY = localAttachmentStorageKey(sha256Hex(BYTES));
 const UPLOAD = { bytes: BYTES, mimeType: "text/plain", name: "one.txt" };
 
+const vaults = createInMemoryEngineClientFactory({ reopenable: true });
+
 let client: EngineClient;
 let tearleads: Tearleads;
 
+async function openVault(): Promise<EngineClient> {
+  const opened = await vaults.createEngineClient({
+    dbName: "/shared-attachment-file.db",
+    key: "k-test",
+    persistence: "memory",
+    scopeKey: "scope-test",
+  });
+  await opened.dispatch({ method: "migrateSchema" });
+  return opened;
+}
+
+/** Closes the app and opens it again with the same database and files. */
+async function restart(): Promise<void> {
+  await client.close();
+  client = await openVault();
+}
+
 beforeEach(async () => {
-  client = await openEngineClientForTest();
+  client = await openVault();
   tearleads = createEngineRuntimeShell({
     apiBaseUrl: "http://localhost:3001",
     identityProvisioning: "manual",
@@ -40,6 +62,7 @@ beforeEach(async () => {
 afterEach(async () => {
   tearleads.dispose();
   await client.close();
+  clearInMemoryTestEngineVaults();
 });
 
 /** The same engine behind a `dispatch` that a test can watch or extend. */
@@ -128,4 +151,40 @@ test("an attach that fails twice reports its error and names no file", async () 
 
   expect(edits).toBe(2);
   expect(note.getSnapshot().attachments).toEqual([]);
+  expect(note.getSnapshot().attachmentStorageKeyBySlotId).toEqual({});
+});
+
+test("a replacement that fails twice leaves the slot with its file, across restarts", async () => {
+  const written = await openNote(client, "note-replacing");
+  await written.attachFiles([UPLOAD]);
+  const { attachments } = written.getSnapshot();
+  const slotId = attachments[0]?.slotId ?? "";
+  await restart();
+
+  const bytes = new TextEncoder().encode("a newer file");
+  const storageKey = localAttachmentStorageKey(sha256Hex(bytes));
+  const losing = withDispatch(async (command, send) => {
+    if (command.method === "applyDocumentSessionEdit") {
+      await send({ method: "deleteBlob", storageKey });
+    }
+    return send(command);
+  });
+  const note = await openNote(losing, "note-replacing");
+
+  await expect(
+    note.replaceAttachment(slotId, { ...UPLOAD, bytes }),
+  ).rejects.toThrow("writeBlob");
+
+  expect(note.getSnapshot().attachments).toEqual(attachments);
+  expect(note.getSnapshot().attachmentStorageKeyBySlotId).toEqual({
+    [slotId]: STORAGE_KEY,
+  });
+
+  await restart();
+  const reopened = await openNote(client, "note-replacing");
+  expect(reopened.getSnapshot().attachments).toEqual(attachments);
+  expect(reopened.getSnapshot().attachmentStorageKeyBySlotId).toEqual({
+    [slotId]: STORAGE_KEY,
+  });
+  expect(await readFile()).toEqual(BYTES);
 });

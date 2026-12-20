@@ -28,6 +28,24 @@ test("a failed attach is remembered until the next one works", async () => {
   expect(result.current.attachFailed).toBe(false);
 });
 
+test("a failed attach stays known when an overlapping one works", async () => {
+  const fail = Promise.withResolvers<void>();
+  const work = Promise.withResolvers<void>();
+  const answers = [fail.promise, work.promise];
+  const attach = () => answers.shift();
+  const { result } = renderHook(() => useWatchedAttach(attach));
+
+  await act(async () => {
+    const first = result.current.attach().catch(() => undefined);
+    const second = result.current.attach();
+    fail.reject(new Error("the file is gone"));
+    work.resolve();
+    await Promise.all([first, second]);
+  });
+
+  expect(result.current.attachFailed).toBe(true);
+});
+
 test("a failed attach is not shown on another document", async () => {
   const { rerender, result } = renderHook(
     ({ attach }) => useWatchedAttach(attach),

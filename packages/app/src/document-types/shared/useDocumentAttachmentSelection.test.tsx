@@ -4,10 +4,14 @@ import {
   expandAttachmentSlots,
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import { toolDocumentProjectorDefinition } from "@tearleads/app-domain/document-types/tool/toolDocumentDefinition";
+import { type BlobInfo, createMemoryBlobStore } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { LogProvider } from "../../providers/logging/LogProvider";
-import { useDocumentAttachmentSelection } from "./useDocumentAttachmentSelection";
+import {
+  useDocumentAttachmentSelection,
+  useDocumentBlobAttachmentSelection,
+} from "./useDocumentAttachmentSelection";
 
 afterEach(cleanup);
 
@@ -102,4 +106,19 @@ test("an existing photo replaces in place while the collection slot appends", as
   expect(new Set(writes).size).toBe(3);
   for (const slotId of writes.slice(1))
     expect(slotId).toMatch(/^equipment-photos:[0-9a-f-]{36}$/);
+});
+
+test("a picked blob that cannot be attached leaves no unhandled error", async () => {
+  const blobStore = createMemoryBlobStore();
+  const { result } = renderHook(
+    () =>
+      useDocumentBlobAttachmentSelection({
+        blobStore,
+        errorMessage: "photo failed",
+        replaceAttachment: () => undefined,
+      }),
+    { wrapper },
+  );
+  const gone = { name: "gone.jpg", storageKey: "gone" } as BlobInfo;
+  await act(() => result.current("equipment-photos", gone));
 });

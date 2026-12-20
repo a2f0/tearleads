@@ -67,7 +67,6 @@ export function useDocumentBlobAttachmentSelection(params: {
         );
       } catch (error) {
         logError(errorMessage, error);
-        throw error;
       }
     },
     [blobStore, errorMessage, logError, replaceAttachment],
