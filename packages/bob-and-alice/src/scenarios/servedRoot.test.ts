@@ -228,3 +228,22 @@ test(
   },
   TIMEOUT_MS,
 );
+
+// The sign-in pins the user's identity, and the check of the root waits for that.
+test(
+  "a new device finds its root without anything but the sign-in",
+  async () => {
+    const created = await World.create();
+    world = created;
+    const alice = await created.register("alice");
+    const { rootContainerId } = firstDevice(alice);
+    await firstDevice(alice).idle();
+    const tablet = await created.newDevice(alice);
+    await until(
+      () => documentContainerId(tablet) === rootContainerId,
+      "the root to be verified",
+      30_000,
+    );
+  },
+  TIMEOUT_MS,
+);
