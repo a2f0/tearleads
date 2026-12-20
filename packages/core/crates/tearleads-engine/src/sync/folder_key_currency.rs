@@ -14,6 +14,9 @@ use super::document_stale_heal_support::{collect_verified_container_heads, req_f
 #[path = "folder_key_currency_tests.rs"]
 mod currency_tests;
 #[cfg(test)]
+#[path = "folder_key_deep_tests.rs"]
+mod deep_tests;
+#[cfg(test)]
 #[path = "folder_key_currency_fixture.rs"]
 mod fixture;
 #[cfg(test)]

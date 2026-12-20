@@ -12,7 +12,7 @@ use super::SyncError;
 use super::mutations::ContainerRotationPlan;
 use super::mutations::ancestor_repair::{first_stale_kek_level_id, is_fetch_inaccessible_error};
 use super::mutations::stale_document_folders::{
-    collect_stale_levels_for_document, first_stale_document_container,
+    collect_document_folders_to_renew, first_stale_document_container,
 };
 use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
@@ -113,7 +113,7 @@ impl RepairDocumentAncestorsStep {
     #[must_use]
     pub(super) fn new(document_id: String, doc_projection: Value) -> Self {
         let was_stale = first_stale_document_container(&doc_projection).is_some();
-        let targets = collect_stale_levels_for_document(&doc_projection, None)
+        let targets = collect_document_folders_to_renew(&doc_projection, None)
             .into_iter()
             .collect();
         Self {

@@ -14,7 +14,7 @@ use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 use super::plan_helpers::read_projection_leaf;
-use super::stale_document_folders::collect_stale_levels_for_document;
+use super::stale_document_folders::collect_document_folders_to_renew;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::workflows::{ContainerMutationContext, rekey_container};
 
@@ -23,17 +23,9 @@ use super::workflows::{ContainerMutationContext, rekey_container};
 /// level's current `containerKeyEpochId` (`firstStaleKekLevelId` in `shareAncestorRepair.ts`).
 #[must_use]
 pub fn first_stale_kek_level_id(projection: &Value) -> Option<String> {
-    collect_stale_kek_level_ids(projection).into_iter().next()
-}
-
-pub(super) fn collect_stale_kek_level_ids(projection: &Value) -> Vec<String> {
-    let Some(keks) = projection.get("containerKeks").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    outdated_levels(keks)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-        .collect()
+    let keks = projection.get("containerKeks")?.as_array()?;
+    let mut outdated = outdated_levels(keks).filter(|id| !id.is_empty());
+    outdated.next().map(str::to_owned)
 }
 
 /// Returns `true` when the leaf container in `projection` carries at least one
@@ -322,7 +314,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let targets = collect_stale_levels_for_document(doc_projection, explicit_container_ids);
+    let targets = collect_document_folders_to_renew(doc_projection, explicit_container_ids);
     let mut repaired = Vec::with_capacity(targets.len());
     let mut visited = BTreeSet::new();
 
