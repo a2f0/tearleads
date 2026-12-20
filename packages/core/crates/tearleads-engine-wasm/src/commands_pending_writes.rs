@@ -352,10 +352,34 @@ fn name_refused_folder_moves<H: EngineHostCallbacks>(
         return Ok(());
     }
     let refused = RefusedFolderMoves::load(storage).map_err(crate::cmd_errors::repo_err)?;
+    let code = SyncRefusalCode::FolderMoveRefused;
+    name_writes_behind(storage, &refused, code, updates, attachments, intents)?;
+    #[cfg(feature = "billing")]
+    {
+        let code = SyncRefusalCode::BillingPaused;
+        let is_paused =
+            |row: &LocalIntentRecord| row.failure_code.as_deref() == Some(code.as_str());
+        if intents.iter().any(is_paused) {
+            let paused = RefusedFolderMoves::load_paused_for_billing(storage)
+                .map_err(crate::cmd_errors::repo_err)?;
+            name_writes_behind(storage, &paused, code, updates, attachments, intents)?;
+        }
+    }
+    Ok(())
+}
+
+fn name_writes_behind<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    refused: &RefusedFolderMoves,
+    code: SyncRefusalCode,
+    updates: &mut [QueuedUpdateRow],
+    attachments: &mut [PendingAttachmentRow],
+    intents: &mut [LocalIntentRecord],
+) -> Result<(), (&'static str, String)> {
     if refused.is_empty() {
         return Ok(());
     }
-    let reason = || Some(SyncRefusalCode::FolderMoveRefused.as_str().to_owned());
+    let reason = || Some(code.as_str().to_owned());
     let mut failed = BTreeSet::new();
     for row in updates {
         let holds = if row.app_kind == CONTAINER_METADATA_APP_KIND {
@@ -373,7 +397,7 @@ fn name_refused_folder_moves<H: EngineHostCallbacks>(
     for row in attachments {
         let (document, folder) = (row.document_id.as_deref(), row.container_id.as_deref());
         let holds = refused.hold_document(&row.local_id, document, folder);
-        if holds && !failed.contains(&row.local_id) {
+        if holds && row.sync_failure_code.is_none() && !failed.contains(&row.local_id) {
             row.sync_failure_code = reason();
         }
     }

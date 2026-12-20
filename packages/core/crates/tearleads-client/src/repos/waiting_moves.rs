@@ -95,13 +95,33 @@ impl RefusedFolderMoves {
     /// # Errors
     /// Returns [`RepoError::Storage`].
     pub fn load<S: StoragePort + ?Sized>(storage: &mut S) -> Result<Self, RepoError> {
+        Self::behind(storage, REFUSED)
+    }
+
+    /// The same for moves that wait until the bill of their organization is paid. They
+    /// then go out by themselves, so there is no reason to cancel them.
+    ///
+    /// # Errors
+    /// Returns [`RepoError::Storage`].
+    #[cfg(feature = "billing")]
+    pub fn load_paused_for_billing<S: StoragePort + ?Sized>(
+        storage: &mut S,
+    ) -> Result<Self, RepoError> {
+        Self::behind(storage, "failure_code = 'billing_paused'")
+    }
+
+    fn behind<S: StoragePort + ?Sized>(storage: &mut S, which: &str) -> Result<Self, RepoError> {
+        let moved = format!(
+            r#"SELECT subject_id AS id FROM "local_intents"
+               WHERE lane = 'container.move' AND sync_status <> 'synced' AND ({which})"#
+        );
         let mut found = Self {
-            moved: ids(storage, REFUSED_FOLDERS)?,
+            moved: ids(storage, &moved)?,
             ..Self::default()
         };
         if !found.moved.is_empty() {
             let below = format!(
-                r#"WITH RECURSIVE moved(id) AS ({REFUSED_FOLDERS}), below(id) AS (
+                r#"WITH RECURSIVE moved(id) AS ({moved}), below(id) AS (
                      SELECT c.id FROM "containers" c JOIN moved m ON c.parent_id = m.id
                      UNION
                      SELECT c.id FROM "containers" c JOIN below b ON c.parent_id = b.id
@@ -152,9 +172,11 @@ impl RefusedFolderMoves {
     }
 }
 
-const REFUSED_FOLDERS: &str = r#"SELECT subject_id AS id FROM "local_intents"
-     WHERE lane = 'container.move' AND sync_status <> 'synced'
-       AND (failure_code IS NOT NULL OR sync_status IN ('denied', 'unavailable'))"#;
+#[cfg(feature = "billing")]
+const REFUSED: &str =
+    "failure_code <> 'billing_paused' OR sync_status IN ('denied', 'unavailable')";
+#[cfg(not(feature = "billing"))]
+const REFUSED: &str = "failure_code IS NOT NULL OR sync_status IN ('denied', 'unavailable')";
 
 fn ids<S: StoragePort + ?Sized>(storage: &mut S, sql: &str) -> Result<BTreeSet<String>, RepoError> {
     let found = exec_sql(storage, sql, Vec::new())?;

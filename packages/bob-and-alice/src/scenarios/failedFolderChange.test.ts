@@ -131,9 +131,13 @@ test(
 
 // Alice takes a note out of Bob's reach and writes on, but the server never
 // accepts the move. Until it does, Bob must not get what she writes.
-for (const moved of ["note", "folder of the note"] as const) {
+for (const [moved, refusal] of [
+  ["note", 503],
+  ["folder of the note", 503],
+  ["folder of the note", 402],
+] as const) {
   test(
-    `what is written after a move of the ${moved} waits for the move`,
+    `what is written after a move of the ${moved} waits for the move (${refusal})`,
     async () => {
       const scene = await sharedNote();
       const { alice, bob, laptop, note, store } = scene;
@@ -144,7 +148,7 @@ for (const moved of ["note", "folder of the note"] as const) {
         method === "POST" &&
         (path === `/containers/${scene.child.id}/move` ||
           path === `/documents/${note.documentId}/link`);
-      const move = refuse(laptop, isMove, 503);
+      const move = refuse(laptop, isMove, refusal);
       const before = history.length;
       if (moved === "note") {
         await moveNote(laptop, note, scene.child, scene.archive);

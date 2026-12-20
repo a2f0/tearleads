@@ -130,7 +130,7 @@ fn all_behind_a_refused_folder_move_waits_until_it_is_cancelled() {
     device.refusal = 403;
     assert_eq!(device.sync(), ["move"]);
     device.host.advance_ms(UNTIL_NEXT_TRY_MS);
-    assert!(device.sync().is_empty());
+    assert_eq!(device.sync(), [""; 0]);
     assert_eq!(device.next_change(), None);
 
     let reasons = device.reasons_of_changes();
@@ -167,6 +167,42 @@ fn all_behind_a_refused_folder_move_waits_until_it_is_cancelled() {
         (DOC_ID, INNER),
     ];
     assert_eq!(device.changes_in_order(), pairs(&expected));
+}
+
+/// Cancelling the move would not help. It goes out by itself once the bill is paid.
+#[cfg(feature = "billing")]
+#[test]
+fn all_behind_a_move_that_waits_for_a_payment_says_so() {
+    let mut device = Device::with_outer_and_inner();
+    device.refusal = 402;
+    device.move_folder();
+    let new = device.create_folder_in(CTR_ID);
+    device.save_new_note(&json!(CTR_ID));
+    let _ = seed_pending_attachment_doc(&device.host, &mut device.state, NOTE, b"secret", "file-1");
+    for pause_ms in [0, 2_000, 4_000] {
+        device.host.advance_ms(pause_ms);
+        let asked = device.sync();
+        assert!(asked.contains(&"move"), "{asked:?}");
+        assert!(!asked.contains(&"send"), "{asked:?}");
+    }
+
+    for (list, note) in [
+        ("queuedUpdates", NOTE),
+        ("queuedUpdates", NEW_NOTE),
+        ("pendingAttachments", NOTE),
+    ] {
+        assert_eq!(
+            device.reason(list, note),
+            "billing_paused",
+            "{list}: {note}"
+        );
+    }
+    let reasons = device.reasons_of_changes();
+    assert_eq!(reasons.len(), 2, "{reasons:?}");
+    for subject in [CTR_ID, new.as_str()] {
+        let paused = (subject.to_owned(), json!("billing_paused"));
+        assert!(reasons.contains(&paused), "{reasons:?}");
+    }
 }
 
 #[test]
