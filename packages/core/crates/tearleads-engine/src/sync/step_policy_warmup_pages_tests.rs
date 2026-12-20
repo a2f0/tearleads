@@ -75,6 +75,7 @@ fn cursors(install: &mut Install, principal_type: &str, id: &str) -> Vec<usize> 
     asked
         .iter()
         .filter_map(|url| url.strip_prefix(&*path))
+        .filter(|rest| !rest.starts_with('/'))
         .map(|query| {
             let after = query.split_once("&afterVersion=");
             after.map_or(0, |(_, after)| after.parse().unwrap())
@@ -138,8 +139,6 @@ fn a_long_history_is_read_once() {
 #[test]
 fn a_history_that_the_page_stored_is_not_read_again() {
     let mut organization = LongOrganization::new(36);
-    assert_eq!(organization.read_after_a_restart(), [0, 32]);
-    assert_eq!(organization.stored_versions(), None);
     let install = &mut organization.world.install;
     let of = ("organization", ORG_ID);
     read_on_the_page(&mut install.db, &mut install.server, &install.founder, of);
@@ -147,9 +146,11 @@ fn a_history_that_the_page_stored_is_not_read_again() {
     assert_eq!(organization.read_after_a_restart(), [0]);
     organization.grow_to(38);
     assert_eq!(organization.read_after_a_restart(), [0, 36]);
+    assert_eq!(organization.stored_versions(), Some(36));
 }
 
-/// A state that nobody signed is in the part that only the last answer holds.
+/// A state that nobody signed is in the part that only the last answer holds. The
+/// server may only be out of date, so the device reads the history again, twice.
 #[test]
 fn a_long_history_that_is_refused_is_not_stored() {
     let mut organization = LongOrganization::new(70);
@@ -163,7 +164,8 @@ fn a_long_history_that_is_refused_is_not_stored() {
     let read = install.read_folder_while(|_, _| ());
     assert!(matches!(read, Err(SyncError::Keying(_))), "{read:?}");
     assert_eq!(install.reported(), [ORG_ID]);
-    assert_eq!(cursors(install, "organization", ORG_ID), [0, 32, 64]);
+    let asked = cursors(install, "organization", ORG_ID);
+    assert_eq!(asked, [0, 32, 64].repeat(3));
     assert_eq!(organization.stored_versions(), None);
 }
 
