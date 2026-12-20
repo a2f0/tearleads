@@ -264,20 +264,23 @@ fn a_group_that_has_removed_the_user_since_gives_no_access() {
 /// nothing, every other grant counts, and the question is not settled.
 #[test]
 fn a_group_that_the_server_refuses_takes_nothing_from_another_grant() {
-    for status in [403, 404] {
-        let refusal = |_: &HttpRequest| json_resp(status, &json!({ "error": "no" }));
+    for (status, by_name) in [(403, false), (404, false), (403, true), (404, true)] {
         let mut it = Rejoined::knowing(TEAM, JOINED);
-        let run = it.run(JOINED, refusal);
-        assert!(run.turned_down() && !run.shown(), "{status}");
-        assert_eq!(it.device.tries(), [("ctr-team".to_owned(), 1)], "{status}");
-
-        // Bob is named in the folder too.
-        let folder = it.folder_for_both("ctr-team", JOINED);
-        let folders = BTreeMap::from([("ctr-team".to_owned(), Answer::Ok(folder))]);
-        let run = it.run_folders(&folders, refusal);
-        assert!(run.shown(), "{status}: {:?}", run.outcome.retry);
+        let mut folders = it.listed(&["ctr-team"], JOINED);
+        if by_name {
+            let folder = it.folder_for_both("ctr-team", JOINED);
+            let _ = folders.insert("ctr-team".to_owned(), Answer::Ok(folder));
+        }
+        let run = it.run_folders(&folders, |_| json_resp(status, &json!({ "error": "no" })));
+        let case = format!("{status} {by_name}: {:?}", run.outcome.retry);
+        assert_eq!(run.shown(), by_name, "{case}");
         let shown = get_container(&mut it.device.db, "ctr-team").unwrap();
-        assert_eq!(shown.unwrap().effective_access_level, "read", "{status}");
+        let level = shown.map(|folder| folder.effective_access_level);
+        assert_eq!(level.as_deref(), by_name.then_some("read"), "{case}");
+        if !by_name {
+            assert!(run.turned_down(), "{case}");
+            assert_eq!(it.device.tries(), [("ctr-team".to_owned(), 1)], "{case}");
+        }
     }
 }
 
