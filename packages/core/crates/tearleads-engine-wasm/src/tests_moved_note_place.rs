@@ -4,7 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
+use tearleads_client::repos::documents::{
+    get_document_projection, list_document_container_links, update_document_projection_container,
+};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 
@@ -186,12 +188,26 @@ fn a_read_leaves_a_note_in_a_folder_that_the_server_does_not_have_yet() {
     assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
     assert_eq!(device.linked_to(), [ARCHIVE]);
 
-    // The folder arrives, and with it the move. Nothing has to be opened for that.
+    // The server gets the folder. The end of its create starts what waited for it.
     device.put_archive(Some(SINCE));
+    let sync = device.state.sync.as_mut().unwrap();
+    sync.engine.request_local_intents_replay();
     device.serve();
     assert!(device.is_moved);
     assert_no_placement_intent(&device.host, DOC_ID);
     assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
+    device.read();
+    assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
+}
+
+/// An earlier version put the note back while its move waited, and the move went through.
+#[test]
+fn a_note_that_was_put_back_returns_with_its_next_read() {
+    let mut device = Device::with_moved_note(Some(SINCE));
+    device.serve();
+    assert!(device.is_moved);
+    let mut storage = HostStoragePort::new(&device.host);
+    update_document_projection_container(&mut storage, NOTE, Some(DRAFTS), SINCE).unwrap();
     device.read();
     assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
 }
