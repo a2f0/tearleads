@@ -93,7 +93,9 @@ test("a move that is tried again shows why it was refused", () => {
     [movedFolder, "container"],
     [movedNote, "document"],
   ] as const) {
-    const localIntents = [{ ...moved, failureCode, syncStatus: "pending" }];
+    const localIntents = [
+      { ...moved, failureCode, syncStatus: "pending" as const },
+    ];
     expect(mapEnginePendingWrites({ ...result, localIntents })).toMatchObject([
       {
         objectKind,
@@ -197,7 +199,11 @@ test("a note says that its own move was refused, also before anything is written
   }
   // A move that needs a key from somebody else is tried again, so it stays pending.
   const stuck = "ancestor_repair_inaccessible";
-  const tried = { ...movedNote, failureCode: stuck, syncStatus: "pending" };
+  const tried = {
+    ...movedNote,
+    failureCode: stuck,
+    syncStatus: "pending" as const,
+  };
   expect(await stateOfNote(nothing, tried)).toMatchObject({
     ...refused,
     refusalCode: stuck,
@@ -214,12 +220,13 @@ test("a note says that its own move was refused, also before anything is written
 
 test("a move that only waits, and a refused second folder, are not refused moves", async () => {
   const nothing = { pendingAttachments: [], queuedUpdates: [] };
-  for (const intent of [
+  const ignored: ReadonlyArray<typeof movedNote> = [
     { ...movedNote, failureCode: null, holdKind: null, syncStatus: "pending" },
     { ...movedNote, failureCode: "parent_not_synced", syncStatus: "blocked" },
     { ...movedNote, intentType: "document.link" },
     { ...movedNote, localId: "other-note" },
-  ]) {
+  ];
+  for (const intent of ignored) {
     const state = await stateOfNote(nothing, intent);
     expect(state).toMatchObject({ refusalCode: null, status: "synced" });
     expect(state?.refusedMove).toBeUndefined();
