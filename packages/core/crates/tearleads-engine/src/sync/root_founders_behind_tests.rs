@@ -60,11 +60,7 @@ impl Device {
             &mut TestRng(95),
             &carol.root_signer(),
             &OrgDirectorySuccessorInput {
-                current: &snapshot_from_output(
-                    &first,
-                    vec![carol.projection("admin")],
-                    Vec::new(),
-                ),
+                current: &snapshot_from_output(&first, vec![carol.projection("admin")], Vec::new()),
                 next_descriptor: &OrganizationAuthorityDescriptor {
                     organization_id: organization_id.to_owned(),
                     admin_group_id: ADMIN_GRP.to_owned(),
@@ -116,7 +112,8 @@ fn an_organization_that_stays_behind_refuses_no_folder_of_the_next() {
         replica: BTreeMap::from(replica),
     };
     let read = read_folders(&mut device.lane, &mut device.db, &mut http, &folders);
-    let asked = [ORG_ID, OTHER_ORG].map(|id| device.asked.iter().filter(|it| it.contains(id)).count());
+    let asked =
+        [ORG_ID, OTHER_ORG].map(|id| device.asked.iter().filter(|it| it.contains(id)).count());
     assert!(read.is_ok(), "{read:?} after {asked:?} requests");
     assert_eq!(asked, [3, 3]);
     assert!(device.knows(OTHER_ORG, CLUB) && !device.knows(ORG_ID, WORK));
