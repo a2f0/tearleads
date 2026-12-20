@@ -17,6 +17,7 @@ use super::executor::{
 use super::executor_attach::execute_attachment_sync;
 use super::executor_authz::build_current_document_authorization;
 use super::executor_doc::execute_document_sync;
+use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document};
 use super::executor_doc_ops::create_document_in_container;
 use super::executor_doc_promote::promote_local_document_in_container;
 use super::executor_doc_purge::{
@@ -204,7 +205,8 @@ impl DefaultSyncLaneExecutor {
 
     /// Reads the document's verified head and, only if it is still where it is
     /// `expected`, signs and submits `POST /documents/{document_id}/purge` and
-    /// commits the returned terminal purge proof in SQLite.
+    /// commits the returned terminal purge proof in SQLite. A note that is held for
+    /// somebody else's document is freed from it and kept.
     ///
     /// # Errors
     /// Returns [`SyncError`] on projection verification, HTTP, signature, or SQLite failure.
@@ -234,6 +236,15 @@ impl DefaultSyncLaneExecutor {
             document_id,
             now_iso,
         )?;
+        let note = HeldNote {
+            app_kind,
+            local_id,
+            document_id,
+        };
+        let api_origin = client.api_origin();
+        if leave_foreign_document(storage, rng, self, note, &head, api_origin, now_iso)? {
+            return Ok(DocumentPurgeOutcome::Kept);
+        }
         submit_and_commit_document_purge(
             self,
             storage,

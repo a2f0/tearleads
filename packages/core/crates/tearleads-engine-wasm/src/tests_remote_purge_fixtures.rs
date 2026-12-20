@@ -252,7 +252,7 @@ fn folder_heads(containers: &[&ContainerFixture]) -> Vec<String> {
 }
 
 /// The server's answer for a document whose only signed folder is this one.
-fn sign_document_in(
+pub(crate) fn sign_document_in(
     rng: &mut HostRng<'_, NativeCallbackHost>,
     org_id: &str,
     document_id: &str,

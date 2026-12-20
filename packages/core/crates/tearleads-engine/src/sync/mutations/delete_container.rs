@@ -9,6 +9,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 
 use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document};
 use super::super::executor_doc_purge::{submit_and_commit_document_purge, sync_document_links};
 use super::super::executor_trust::fetch_and_verify_document_projection;
 use super::super::http::SyncHttpClient;
@@ -145,6 +146,16 @@ where
                 (fresh, true)
             }
         };
+        // The user chose a note of their own, not the document of somebody else.
+        let note = HeldNote {
+            app_kind: "documents",
+            local_id,
+            document_id,
+        };
+        let api_origin = client.api_origin();
+        if leave_foreign_document(storage, rng, exec, note, &current, api_origin, now_iso)? {
+            return Ok(DocPurgeDisposition::Kept);
+        }
         // Again after every answer, since the user goes on working meanwhile.
         let Some(shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
             return Ok(DocPurgeDisposition::Gone);

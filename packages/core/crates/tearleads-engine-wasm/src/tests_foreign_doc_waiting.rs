@@ -99,7 +99,7 @@ fn a_waiting_attachment_frees_its_note_whether_the_strangers_folder_opens_or_not
 }
 
 /// Lets an earlier version have sent all that the note holds.
-fn settle_all(host: &NativeCallbackHost) {
+pub(super) fn settle_all(host: &NativeCallbackHost) {
     for sql in [
         r#"UPDATE "document_history_updates" SET update_id = NULL,
            partial_start_version_vector = NULL, partial_end_version_vector = NULL

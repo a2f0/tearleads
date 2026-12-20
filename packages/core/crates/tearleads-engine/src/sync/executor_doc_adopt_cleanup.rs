@@ -132,7 +132,7 @@ fn was_made_here(note: &DocumentRecord, document_id: &str) -> bool {
 ///
 /// A document that came from the server has the server's id for its local id. It
 /// may be anybody's, also after a reset that keeps the id for its recovery.
-fn leave_foreign_document<S, R>(
+pub(super) fn leave_foreign_document<S, R>(
     storage: &mut S,
     rng: &mut R,
     exec: &DefaultSyncLaneExecutor,
