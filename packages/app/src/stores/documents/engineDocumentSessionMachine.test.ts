@@ -214,6 +214,46 @@ describe("transitionEngineDocumentSession", () => {
 });
 
 describe("EngineDocumentStore session lifecycle races and cache eviction", () => {
+  test("the snapshot says whether the document still waits for its file", async () => {
+    let waits = true;
+    const { client } = createStubSessionClient((command) => {
+      if (command.method === "openDocumentSession") {
+        return Promise.resolve({
+          kind: "documentSessionSnapshot",
+          snapshot: {
+            ...makeSessionSnapshot("doc-waits"),
+            deferInitialUpdate: waits,
+          },
+        });
+      }
+      if (command.method === "closeDocumentSession") {
+        return Promise.resolve(closedResult(command.localId));
+      }
+      throw new Error(`Unexpected ${command.method}`);
+    });
+    const store = getOrCreateEngineDocumentStore(
+      client,
+      "doc-waits",
+      makeReadyRuntime(),
+    );
+    const release = store.retainSession();
+    expect(await store.ensureInitialized()).toBe(true);
+    expect(store.getSnapshot().waitsForFile).toBe(true);
+    release();
+    await new Promise((r) => setTimeout(r, 10));
+
+    waits = false;
+    const reopened = getOrCreateEngineDocumentStore(
+      client,
+      "doc-waits",
+      makeReadyRuntime(),
+    );
+    const releaseReopened = reopened.retainSession();
+    expect(await reopened.ensureInitialized()).toBe(true);
+    expect(reopened.getSnapshot().waitsForFile).toBeUndefined();
+    releaseReopened();
+  });
+
   test("unmount during in-flight open closes Rust session and evicts idle store from cache", async () => {
     const pending: {
       resolveOpen: ((res: EngineClientCommandResult) => void) | null;
