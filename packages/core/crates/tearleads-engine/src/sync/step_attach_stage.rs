@@ -4,7 +4,9 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest};
-use tearleads_client::repos::attachments::{PendingAttachmentRecord, pending_attachment_matches};
+use tearleads_client::repos::attachments::{
+    PendingAttachmentRecord, give_up_pending_attachment, pending_attachment_matches,
+};
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
@@ -71,10 +73,16 @@ pub(super) fn prepare_pending_upload_start<P: StepPorts>(
         .exec
         .peer_id_for_document(deps.storage, &app_kind, local_id)?;
     let recon = reconstruct_document_from_storage(deps.storage, &app_kind, local_id, doc_peer_id)?;
-    if !list_document_attachments(&recon.doc)
-        .iter()
-        .any(|s| s.slot_id == pending.slot_id)
-    {
+    let Some(entry) = list_document_attachments(&recon.doc)
+        .into_iter()
+        .find(|s| s.slot_id == pending.slot_id)
+    else {
+        return Ok(PreparedStageStart::SkipSlot);
+    };
+    // Another device replaced the file. Only the hash tells: the other fields of
+    // an entry merge one by one.
+    if entry.content_sha256 != pending.content_sha256 {
+        let _ = give_up_pending_attachment(deps.storage, &pending)?;
         return Ok(PreparedStageStart::SkipSlot);
     }
     let initial_vv = encode_version_vector(&recon.doc);
@@ -100,6 +108,11 @@ pub(super) fn prepare_pending_upload_start<P: StepPorts>(
             .ok_or_else(|| SyncError::protocol("local pending attachment blob missing"))?,
     );
     let plaintext_sha256 = hex_lower(&sha256_bytes(&raw_plain));
+    // A damaged file must not go up under the entry of the intact one.
+    if plaintext_sha256 != pending.content_sha256 {
+        let _ = give_up_pending_attachment(deps.storage, &pending)?;
+        return Ok(PreparedStageStart::SkipSlot);
+    }
     let Some(identity) =
         ensure_persisted_upload_identity(deps.storage, deps.rng, &mut pending, &plaintext_sha256)?
     else {

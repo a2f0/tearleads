@@ -224,11 +224,13 @@ async function countRestoredAttachmentBlobs(
   return { failedCount, missingCount, recoveredCount };
 }
 
+type RestoredAttachment = NonNullable<
+  DocumentRestoreContent["attachments"]
+>[number];
+
 async function recoverMissingRestoredAttachments(
   ctx: EngineDocumentOpsContext,
-  missing: ReadonlyArray<
-    NonNullable<DocumentRestoreContent["attachments"]>[number]
-  >,
+  missing: ReadonlyArray<RestoredAttachment>,
   documentId: string | null,
 ): Promise<void> {
   if (!documentId || missing.length === 0) return;
@@ -257,17 +259,58 @@ async function recoverMissingRestoredAttachments(
   }
 }
 
+/**
+ * Fetches the old file of every slot that names another one by now. The restore
+ * changes such an entry only if the old file is on this device.
+ */
+async function recoverReplacedFiles(
+  ctx: EngineDocumentOpsContext,
+  restored: ReadonlyArray<RestoredAttachment>,
+): Promise<void> {
+  const { attachments, documentId } = ctx.getSnapshot();
+  const isReplaced = (target: RestoredAttachment) =>
+    attachments.some(
+      (live) =>
+        live.slotId === target.slotId &&
+        live.contentSha256 !== target.contentSha256,
+    );
+  await recoverMissingRestoredAttachments(
+    ctx,
+    restored.filter(isReplaced),
+    documentId ?? ctx.getDocumentId(),
+  );
+}
+
+/** Fetches the files of the slots that the restore brought back. */
+async function recoverReturnedFiles(
+  ctx: EngineDocumentOpsContext,
+  returned: ReadonlyArray<RestoredAttachment>,
+  documentId: string | null | undefined,
+): Promise<void> {
+  if (returned.length === 0) return;
+  await recoverMissingRestoredAttachments(
+    ctx,
+    returned,
+    documentId ?? ctx.getSnapshot().documentId ?? ctx.getDocumentId(),
+  );
+  await runEngineCheckHeldAttachments(ctx);
+}
+
 export async function runEngineRestoreDocumentContent(
   ctx: EngineDocumentOpsContext,
   content: DocumentRestoreContent,
   options?: DocumentRestoreOptions | undefined,
 ): Promise<boolean> {
-  if (options?.stillCurrent && !options.stillCurrent()) return false;
+  const isCurrent = () => !options?.stillCurrent || options.stillCurrent();
+  const mayRestore = () => ctx.getSnapshot().canWrite && isCurrent();
+  if (!isCurrent()) return false;
   const ready = await ctx.ensureInitialized();
-  if (!ready || !ctx.getSnapshot().canWrite) return false;
-  if (options?.stillCurrent && !options.stillCurrent()) return false;
+  if (!ready || !mayRestore()) return false;
+  const restored = content.attachments ?? [];
   let liveBeforeRestore = ctx.getSnapshot().attachments;
   try {
+    await recoverReplacedFiles(ctx, restored);
+    if (!mayRestore()) return false;
     const restoreRes = await ctx.runExclusiveWhileClosed(() => {
       liveBeforeRestore = ctx.getSnapshot().attachments;
       const userId = ctx.getUserId();
@@ -281,32 +324,15 @@ export async function runEngineRestoreDocumentContent(
       });
     });
     if (restoreRes.kind !== "documentContentRestored") return false;
-    if (content.attachments) {
-      const missingBeforeRestore = content.attachments.filter(
-        (target) =>
-          !liveBeforeRestore.some(
-            (live) =>
-              live.slotId === target.slotId &&
-              live.contentSha256 === target.contentSha256,
-          ),
+    const returned = restored.filter(
+      (target) =>
+        !liveBeforeRestore.some((live) => live.slotId === target.slotId),
+    );
+    await recoverReturnedFiles(ctx, returned, restoreRes.result.documentId);
+    if (content.attachments && options?.onAttachmentsRestored) {
+      options.onAttachmentsRestored(
+        await countRestoredAttachmentBlobs(ctx.client, content.attachments),
       );
-      const targetDocId =
-        restoreRes.result.documentId ??
-        ctx.getSnapshot().documentId ??
-        ctx.getDocumentId();
-      await recoverMissingRestoredAttachments(
-        ctx,
-        missingBeforeRestore,
-        targetDocId,
-      );
-      if (missingBeforeRestore.length > 0) {
-        await runEngineCheckHeldAttachments(ctx);
-      }
-      if (options?.onAttachmentsRestored) {
-        options.onAttachmentsRestored(
-          await countRestoredAttachmentBlobs(ctx.client, content.attachments),
-        );
-      }
     }
     return true;
   } catch {

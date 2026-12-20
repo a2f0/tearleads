@@ -99,8 +99,10 @@ pub(crate) fn forget_fetched_again(fetched_again: &mut BTreeSet<String>, local_i
 }
 
 /// Lists the attachments that this device holds. A row counts only if its file is
-/// there. A row in `fetched_again` counts anyway: a file that the server does
-/// not have or this device cannot keep is fetched once per session.
+/// there. If the file was removed on this device and the document names it again,
+/// it is fetched like a lost one: the row alone does not bring it back. A row in
+/// `fetched_again` counts anyway: a file that the server does not have or this
+/// device cannot keep is fetched once per session.
 ///
 /// # Errors
 /// Returns [`SyncError`] when the rows cannot be read.
@@ -118,12 +120,12 @@ where
     let prefix = lost_file_prefix(local_id);
     for row in list_attachment_blob_projections(storage, local_id)? {
         let key = format!("{prefix}{}\0{}", row.slot_id, row.storage_key);
-        let lost = row.blob_id.is_some()
-            && !fetched_again.contains(&key)
+        let is_gone = row.blob_id.is_some()
             && blob_store
                 .as_deref_mut()
                 .is_some_and(|store| matches!(store.open_byte_source(&row.storage_key), Ok(None)));
-        if lost {
+        let was_removed = row.detached_at.is_some();
+        if (was_removed || is_gone) && !fetched_again.contains(&key) {
             let _ = held.lost.insert(row.slot_id, key);
         } else {
             let _ = held
