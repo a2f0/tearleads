@@ -25,7 +25,7 @@ use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 const OTHER_GRP: &str = "66666666-6666-4666-8666-666666666666";
 
-fn founded_by(
+pub(crate) fn founded_by(
     rng: &mut TestRng,
     founder: &RosterUser,
     [admins, members]: [&SignedPrincipalPolicyOutput; 2],
@@ -384,7 +384,7 @@ fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
     );
     let incidents = list_security_incidents(&mut db, 20).unwrap();
     assert_ne!(incidents.len(), 0);
-    assert_eq!(incidents[0].operation, "container.share.roster_vouch");
+    assert_eq!(incidents[0].operation, "test.roster_vouch");
 }
 
 #[test]

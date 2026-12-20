@@ -11,10 +11,15 @@ use tearleads_client::ports::{
 
 use super::SyncError;
 pub use super::error::find_header;
-use super::error::{classify_http_error, parse_json_body, parse_json_response_body};
+use super::error::{classify_http_error, parse_json_response_body};
 use super::http_preparation::{is_prep_pending, prep_retry_delay_ms};
 pub use super::http_session::{LoginWsTicket, SessionContext};
 pub use super::origin::canonical_auth_origin;
+use json_body::parse_json_body;
+
+// sync/mod.rs has no line left.
+#[path = "json_body.rs"]
+pub(super) mod json_body;
 
 /// Response header naming the live server API protocol version.
 pub const API_VERSION_HEADER: &str = "x-tearleads-api-version";

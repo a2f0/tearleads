@@ -59,6 +59,10 @@ export {
   updateEngineDeviceDescriptor,
 } from "./auth/engineDevicesAndTwoFactor";
 export {
+  type GroupKeyRefusal,
+  getGroupKeyRefusals,
+} from "./auth/engineGroupKeyRefusals";
+export {
   createEngineIdentityLinkForUser,
   resolveEngineVerifiedIdentity,
   verifyEngineIdentityLink,

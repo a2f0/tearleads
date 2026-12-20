@@ -41,7 +41,7 @@ afterwards. **Read** means it comes from the code alone.
 | # | Lost | Evidence | Owner |
 | --- | --- | --- | --- |
 | 1 | Checking folder listings against the signed head | Run | B12, design approved; Team A for the purge, in `fix/purge-placement-check` |
-| 2 | Key rotation after a device removal | Run, see the sign-in audit | B7b, the personal organization first; shared ones after Team A's `fix/new-organization-current-key-stack` |
+| 2 | Key rotation after a device removal | Run, see the sign-in audit | Fixed by B7b, [#4134](https://github.com/a2f0/tearleads/pull/4134) for the personal organization; shared ones by a daily look. A deleted folder still blocks it, see 3 |
 | 3 | Changing a group after its folder was deleted | Run | Team A |
 | 4 | Remembering a listed edit, or a folder's name, across a restart | Run, folder names read | Fixed by B15, [#4129](https://github.com/a2f0/tearleads/pull/4129) |
 | 5 | Catching up while the live connection is down | Run | Team A (B16) |
@@ -136,22 +136,19 @@ caller back in place, the engine's own rotation
 ([`shared_org_rotation.rs`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation.rs))
 showed five faults:
 
-- **Only a sole signer can rotate.** Run: a second administrator, with everybody's
-  identity pinned, fails with `missing_dependency`, and the engine records a
-  security incident although the server is honest.
+- **Only a sole signer could rotate.** Fixed: a second administrator with pinned
+  identities no longer fails with `missing_dependency`.
 - **A deleted folder stops its group.** Run, see entry 3.
-- **A failed read counts as nothing to do.** Run: after one `503` for a member's
-  key, nothing was tried again in 61 seconds.
-- **About 62 members are the limit.** Read: each member costs one request, and a
-  workflow may send 64 (`MAX_REMOTE_WORKFLOW_STEPS`).
-- **A member this install never verified stops it.** Run, in a personal
-  organization as well: the rotation ends with "missing trusted identity pin for
-  member"
-  ([`personal_org_rotation_trust.rs:198`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_trust.rs)),
-  the group stays at epoch 1, and no incident is recorded. Sharing a folder asks
-  the signed member list in that case (`verifyRosterRecipient`).
+- **A failed read counted as nothing to do.** Fixed: a `503` on a member's key
+  is now retried.
+- **About 62 members were the limit.** Fixed: a look spans several workflows
+  rather than hitting the 64-step cap (`MAX_REMOTE_WORKFLOW_STEPS`).
+- **A member this install never verified stops it.** Fixed for shared
+  organizations, which ask the signed member list (`verifyRosterRecipient`);
+  personal ones still stop (`personal_org_rotation_trust.rs`).
 
-**Fix:** under way as B7b, for the personal organization first.
+**Fix:** done, apart from the deleted folder; see
+[when it runs](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device).
 
 ### 3. A deleted folder blocks group changes
 
@@ -445,7 +442,6 @@ These are the jobs it does that the app does not, or does elsewhere.
 
 | The harness | The app |
 | --- | --- |
-| Rotates shared organizations and retries the personal rotation ([`engineDeviceOrgFacade.ts:61`](../../../packages/bob-and-alice/src/harness/engineDeviceOrgFacade.ts), [`engineDeviceAuthFacade.ts:74`](../../../packages/bob-and-alice/src/harness/engineDeviceAuthFacade.ts)) | Nothing. Entry 2 |
 | Fills in the device's signer ([`engineDeviceSecondaryFacades.ts:167`](../../../packages/bob-and-alice/src/harness/engineDeviceSecondaryFacades.ts)) | Nothing. Entry 6 |
 | Installs the credentials again and syncs after two-factor is turned on (`engineDeviceSecondaryFacades.ts:49`) | Nothing. Entry 8 |
 | Leaves rejected updates out of attribution ([`engineDeviceAttribution.ts:37`](../../../packages/bob-and-alice/src/harness/engineDeviceAttribution.ts)) | Nothing. Entry 11 |

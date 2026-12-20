@@ -61,6 +61,8 @@ mod intent_create_ops;
 pub mod intent_ops;
 /// Local outbox intents and local sync notices repositories.
 pub mod intents;
+/// When this install last looked at the member keys of an organization.
+pub mod key_looks;
 /// Immutable organization founders and terminal principal grant retirements.
 pub mod org_anchors;
 mod org_data_usage;

@@ -257,30 +257,25 @@ These are baselines, not claimed optimizations or outage/retry limits.
 
 ## Checks for stale keys
 
-After somebody removes a device, an install that knows of their new key
-[looks for groups](../developer/client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
-in the personal organization that are still wrapped to the old one, once per
-start. An install that knows of none sends nothing, so the restarts above
-include none of this. A look that finds nothing costs
-two reads: the user's own `GET /auth/device-states/:userId`, and
-`GET /principals/organization/:organizationId/policy`. The groups come from
-local state as long as that policy names the versions held there.
-[`deviceRemovalRotationRetry.test.ts`](../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts)
-pins this.
+After a device removal, an install aware of the new key
+[checks personal-org groups](../developer/client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
+once per start. An install with no newer key sends nothing. A clean check costs
+two reads (`GET /auth/device-states/:userId` and
+`GET /principals/organization/:organizationId/policy`); groups stay local when
+the policy matches stored versions
+([`deviceRemovalRotationRetry.test.ts`](../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts)).
 
-A sign-in reads the user's devices, and then their keys, only if its answer names
-a state of the devices that the install has not stored. A server that always names
-a newer state, and then lists the stored one, can cause the first of these reads
-at each sign-in and nothing more.
+Sign-in reads devices (and then keys) only when the answer names an unstored
+state. An unanswered removal or rotation checks devices again at 30s, 60s, up to
+two minutes; a check that finds a new key checks once more on reconnect. Checks
+run as exclusive workflows, so concurrent user writes wait.
 
-A removal or a key rotation whose answer never came adds to this. The next check
-first reads the user's own devices, and then their keys if the server took the
-change. If it did not, the check is repeated after 30 and 60 seconds and so on,
-for two minutes, with one `GET /auth/device-states/:userId` each time. After a
-check that brought a new key, the next regained connection looks once more.
+### The daily look at shared organizations
 
-A check that sends requests is an exclusive workflow, so a write that the user
-makes meanwhile waits for it.
+The one idle-start exception: once per 24 hours, an administrator's install
+[reads every member's keys](request-budgets/shared-key-look.md) (one request
+each). Until then a removed device can still read shared groups (up to a day, or
+longer if no administrator's client runs).
 
 ## Explorer refresh and rebuild
 

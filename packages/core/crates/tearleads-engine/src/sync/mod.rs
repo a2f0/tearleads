@@ -134,6 +134,7 @@ mod executor_peer_warmup;
 #[cfg(test)]
 mod executor_policy_detach_tests;
 mod executor_principal_signers;
+pub(crate) use executor_principal_signers::collect_projection_group_refs;
 mod executor_principals;
 #[cfg(test)]
 mod executor_recovery_tests;
@@ -146,6 +147,7 @@ mod executor_workflows;
 pub mod folder_group_keys;
 pub mod folder_key_currency;
 mod group_owners;
+pub(crate) use group_owners::check_stored_group_owners;
 #[cfg(test)]
 mod group_owners_tests;
 #[cfg(test)]

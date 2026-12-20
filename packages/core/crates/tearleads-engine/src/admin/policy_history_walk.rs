@@ -8,7 +8,8 @@ use tearleads_core::keying::principal::history::{
 use tearleads_core::keying::principal::history_index_leaf;
 use tearleads_core::keying::principal::policy::PolicyChainPrincipal;
 use tearleads_core::keying::{
-    JsValue, KeyingRefusal, KeyingVerificationCode, Obligations, read_artifact, read_artifacts,
+    JsValue, KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode, Obligations, read_artifact,
+    read_artifacts,
 };
 
 use super::policy_types::PrincipalHeadRef;
@@ -17,6 +18,21 @@ use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::{
     SyncError, artifact_from_json, artifact_undefined, hex_lower, is_sha256_hex, verify_obligations,
 };
+
+/// How often a read started over, by what another operation did meanwhile. Each
+/// has its own bound, as only the second one may end in a refusal of the server.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Restarts {
+    pub(super) checkpoint_moved: u8,
+    pub(super) group_read: u8,
+}
+
+impl Restarts {
+    pub(super) const ZERO: Self = Self {
+        checkpoint_moved: 0,
+        group_read: 0,
+    };
+}
 
 pub(super) struct HistoryWalkState {
     pub(super) previous_entry: Option<Value>,
@@ -272,6 +288,95 @@ pub(super) fn checkpoint_to_json(pin: &PrincipalPolicyPin) -> Option<Value> {
         } => Some(json!({ "version": version, "stateHash": state_hash })),
         PrincipalPolicyPin::OwnerOnly => None,
     }
+}
+
+/// If `err` is `MissingDependency`, checks `page` against the local checkpoint
+/// first so an unpinned signer ID cannot mask an equivocation or rollback of an
+/// already-checkpointed principal. Returns `Ok(true)` when `err` remains a
+/// `MissingDependency` with no checkpoint contradiction.
+pub(super) fn check_missing_signer_against_checkpoint(
+    err: &SyncError,
+    pin: &PrincipalPolicyPin,
+    after_version: u64,
+    page: &VerifiedPageSlice,
+) -> Result<bool, SyncError> {
+    if !matches!(
+        err,
+        SyncError::Keying(KeyingRefusal {
+            kind: KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency),
+            ..
+        })
+    ) {
+        return Ok(false);
+    }
+    let PrincipalPolicyPin::Pinned {
+        version: cp_ver_i64,
+        state_hash: cp_hash,
+        ..
+    } = pin
+    else {
+        return Ok(true);
+    };
+    let Ok(cp_ver) = u64::try_from(*cp_ver_i64) else {
+        return Ok(true);
+    };
+    if let Some(head_ver) = page.current_state.get("version").and_then(Value::as_u64) {
+        if head_ver < cp_ver {
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::Rollback,
+                format!(
+                    "principal history head version {head_ver} predates local checkpoint version {cp_ver}"
+                ),
+            )));
+        }
+        if head_ver == cp_ver
+            && page.current_state.get("stateHash").and_then(Value::as_str) != Some(cp_hash.as_str())
+        {
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::Equivocation,
+                format!(
+                    "principal history head at version {cp_ver} contradicts local checkpoint hash"
+                ),
+            )));
+        }
+    }
+    let mut matched_cp = false;
+    let mut max_entry_ver = 0_u64;
+    for entry in &page.entries {
+        let Some(state) = entry.get("state") else {
+            continue;
+        };
+        let Some(ver) = state.get("version").and_then(Value::as_u64) else {
+            continue;
+        };
+        max_entry_ver = max_entry_ver.max(ver);
+        if ver == cp_ver {
+            if state.get("stateHash").and_then(Value::as_str) != Some(cp_hash.as_str()) {
+                return Err(SyncError::Keying(KeyingRefusal::verification(
+                    KeyingVerificationCode::Equivocation,
+                    format!(
+                        "principal history entry at version {cp_ver} contradicts local checkpoint hash"
+                    ),
+                )));
+            }
+            matched_cp = true;
+        }
+    }
+    if after_version < cp_ver && max_entry_ver >= cp_ver && !matched_cp {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::Equivocation,
+            format!("principal history skipped local checkpoint version {cp_ver}"),
+        )));
+    }
+    if page.next_after_version.is_none() && max_entry_ver > 0 && max_entry_ver < cp_ver {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::Rollback,
+            format!(
+                "principal history final version {max_entry_ver} predates local checkpoint version {cp_ver}"
+            ),
+        )));
+    }
+    Ok(true)
 }
 
 pub(super) fn extract_state_hash(state: &Value) -> Result<String, SyncError> {

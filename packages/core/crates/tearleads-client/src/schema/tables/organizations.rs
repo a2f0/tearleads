@@ -1,4 +1,4 @@
-//! Canonical SQLite tables for organization founders, provisioning attempts, data usage snapshots, and sync pauses.
+//! Canonical SQLite tables for organization founders, key looks, provisioning attempts, data usage snapshots, and sync pauses.
 
 use super::super::{TableCategory, TableDefinition, TableKind};
 
@@ -43,6 +43,44 @@ const ORGANIZATION_DATA_USAGE_SNAPSHOTS: TableDefinition = TableDefinition {
 )"#,
     indexes: &[],
     required_columns: &["category_breakdown_json"],
+};
+
+/// The last finished look at the member keys of one organization: one row per
+/// organization and administrator who used this install.
+///
+/// Finding out that a member has a new key costs a request per member, so an
+/// install looks once a day, or when one of these columns says that something
+/// has changed.
+///
+/// Columns:
+/// - `organization_id`: Organization that was looked at.
+/// - `user_id`: Local user whose install looked.
+/// - `looked_at_ms`: When the look finished, in milliseconds since the Unix epoch.
+/// - `feed_cursor`: Cursor of the organization's read model at that time.
+/// - `reasons_json`: JSON array of what the install knew without a request and could act
+///   on: `{userId}:{keyEpoch}` for a member's key that is newer than the one a group is
+///   wrapped for, and `{userId}:verified` for a refused member whom it had verified
+///   itself. A reason in it gives no reason to look again.
+/// - `refusals_json`: JSON array of `{groupId, userId, reason}`: the groups that kept their
+///   keys, and the member whose keys were refused, if it is about one.
+/// - `refused_times`: How many looks in a row ended with a refusal. Each one doubles the
+///   wait for the next.
+const ORGANIZATION_KEY_LOOKS: TableDefinition = TableDefinition {
+    name: "organization_key_looks",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "organization_key_looks" (
+  "organization_id" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL,
+  "looked_at_ms" INTEGER NOT NULL,
+  "feed_cursor" TEXT NOT NULL,
+  "reasons_json" TEXT NOT NULL,
+  "refusals_json" TEXT NOT NULL,
+  "refused_times" INTEGER NOT NULL,
+  PRIMARY KEY ("organization_id", "user_id")
+)"#,
+    indexes: &[],
+    required_columns: &[],
 };
 
 /// Immutable authority for a personal organization's signed replacement.
@@ -166,6 +204,7 @@ const ORGANIZATION_SYNC_RESUME_RESETS: TableDefinition = TableDefinition {
 pub(super) const TABLES: &[TableDefinition] = &[
     ORGANIZATION_DATA_USAGE_SNAPSHOTS,
     ORGANIZATION_FOUNDERS,
+    ORGANIZATION_KEY_LOOKS,
     ORGANIZATION_PROVISIONING_ATTEMPTS,
     ORGANIZATION_SYNC_PAUSES,
     ORGANIZATION_SYNC_RESUME_RESETS,
