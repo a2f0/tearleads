@@ -150,7 +150,7 @@ fn build_initial_container_meta_rows<R: RngPort + ?Sized>(
     all_updates.zeroize();
     let end_vv = encode_version_vector(&doc);
     let outbox_id = random_uuid_v4(rng)?;
-    let meta_doc_row = build_next_meta_record(None, record, &end_vv, now_iso);
+    let meta_doc_row = build_next_meta_record(None, record, None, &end_vv, now_iso);
     let checkpoint = DocumentHistoryCheckpoint {
         app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
         local_id: record.id.clone(),

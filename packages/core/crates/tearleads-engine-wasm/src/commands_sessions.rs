@@ -16,6 +16,7 @@ use tearleads_engine::editing::{
     DocumentSessionSnapshot, OpenDocumentSessionOptions,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
+use tearleads_engine::sync::document_write::random_uuid_v4;
 #[cfg(test)]
 use tearleads_viewmodels::slice::SliceId;
 
@@ -121,10 +122,21 @@ pub(crate) fn open_document_session_core<H: EngineHostCallbacks>(
     let existing = get_document(&mut storage, input.app_kind, input.local_id)
         .map_err(crate::cmd_errors::repo_err)?;
     let existed_before = existing.is_some();
-    let peer_salt = existing.as_ref().and_then(|doc| doc.peer_salt.as_deref());
-    let peer_id = derive_record_peer_id(input.runtime_seed, user_id, input.local_id, peer_salt)?;
+    let peer_salt = match existing {
+        Some(doc) => doc.peer_salt,
+        // Some notes always get the same name, such as the user's own contact card.
+        // An earlier database may have had this one, and the server its changes.
+        None => Some(random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?),
+    };
+    let peer_id = derive_record_peer_id(
+        input.runtime_seed,
+        user_id,
+        input.local_id,
+        peer_salt.as_deref(),
+    )?;
 
     let mut options = OpenDocumentSessionOptions::new(input.local_id, peer_id, now_iso);
+    options.peer_salt = peer_salt;
     input.app_kind.clone_into(&mut options.app_kind);
     options.document_id = input.document_id;
     options.container_id = input.container_id;

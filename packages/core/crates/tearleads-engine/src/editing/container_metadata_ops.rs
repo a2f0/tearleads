@@ -21,7 +21,7 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroize as _;
 
 use crate::crdt::{
-    encode_base64, encode_version_vector, export_all_updates, export_updates_since,
+    derive_peer_id, encode_base64, encode_version_vector, export_all_updates, export_updates_since,
     get_import_blob_metadata,
 };
 use crate::sync::document_write::random_uuid_v4;
@@ -49,6 +49,7 @@ pub(super) struct UpdatedMetaDoc {
 pub(super) fn build_next_meta_record(
     existing: Option<DocumentRecord>,
     container: &ContainerRecord,
+    new_row_salt: Option<String>,
     end_vv: &str,
     now_iso: &str,
 ) -> DocumentRecord {
@@ -71,7 +72,7 @@ pub(super) fn build_next_meta_record(
         last_commit_lsn: None,
         pending_base_version: Some(end_vv.to_owned()),
         pull_continuation: None,
-        peer_salt: None,
+        peer_salt: new_row_salt,
         committed_version: None,
         recovery_generation: 0,
         recovery_document_id: None,
@@ -135,12 +136,18 @@ struct PersistedMetaRows {
 fn build_persisted_meta_rows(
     existing_doc_row: Option<DocumentRecord>,
     container: &ContainerRecord,
+    new_row_salt: Option<String>,
     updated_meta: UpdatedMetaDoc,
     outbox_id: String,
     now_iso: &str,
 ) -> PersistedMetaRows {
-    let meta_record =
-        build_next_meta_record(existing_doc_row, container, &updated_meta.end_vv, now_iso);
+    let meta_record = build_next_meta_record(
+        existing_doc_row,
+        container,
+        new_row_salt,
+        &updated_meta.end_vv,
+        now_iso,
+    );
     let checkpoint = DocumentHistoryCheckpoint {
         app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
         local_id: container.id.clone(),
@@ -212,11 +219,22 @@ where
 {
     let container = spec.container;
     let now_iso = spec.now_iso;
+    let existing_doc_row = get_document(storage, CONTAINER_METADATA_APP_KIND, &container.id)?;
+    // The server has this folder's name and this database does not, so an earlier one
+    // may have written it. The first change then goes under a number from the new salt.
+    let new_row_salt = if existing_doc_row.is_none() && container.metadata_document_id.is_some() {
+        Some(random_uuid_v4(rng)?)
+    } else {
+        None
+    };
+    let peer_id = new_row_salt
+        .as_ref()
+        .map_or(spec.peer_id, |salt| derive_peer_id(salt.as_bytes()));
     let reconstructed = reconstruct_document_from_storage(
         storage,
         CONTAINER_METADATA_APP_KIND,
         &container.id,
-        spec.peer_id,
+        peer_id,
     )?;
     let before_vv = encode_version_vector(&reconstructed.doc);
     let map = reconstructed.doc.get_map(CONTAINER_METADATA_MAP_KEY);
@@ -249,11 +267,11 @@ where
         })?;
         return Ok(true);
     }
-    let existing_doc_row = get_document(storage, CONTAINER_METADATA_APP_KIND, &container.id)?;
     let outbox_id = random_uuid_v4(rng)?;
     let rows = build_persisted_meta_rows(
         existing_doc_row,
         container,
+        new_row_salt,
         updated_meta,
         outbox_id,
         now_iso,

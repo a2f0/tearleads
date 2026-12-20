@@ -20,6 +20,16 @@ identities on one device also never write one history under one peer id. The
 first update of a new container's metadata, organization profile, or roster
 profile goes under a fresh peer id that is never reused.
 
+A device must also never use one peer id for two histories. The server accepts
+the second one, since both belong to the same user, and every other device then
+voids the later operations. The seed outlives the database, so the record adds a
+random salt (`documents.peer_salt`) whenever its history may start again below
+what the device has sent: when a listing creates the record, when a backup is
+restored (every record, in the restore's transaction), and when a record with a
+fixed local id, such as the user's own contact card, is created. A record that
+is only listed again keeps its salt. Queued updates are sent as they were
+written, under the peer id they carry.
+
 This page covers the dependency rule, what a device does when the server
 refuses it under either rule, and what remains open. The rules and the
 recovery are modeled in
@@ -222,6 +232,9 @@ Container metadata follows the same rules.
   device. A modified client signed in as the same user can extend the peer of
   that user's other device, which honest devices never share, and readers void
   the later operations.
+- **A copied browser profile.** Two copies hold the same seed, salts and
+  history, so both go on under the same peer ids, and other devices void the
+  later operations of one of them. Neither copy can notice it before it edits.
 - **Operation references outside dependencies.** The rebase cuts by Loro
   dependencies. An operation that names another (a move or delete target)
   without depending on it is left to another track.

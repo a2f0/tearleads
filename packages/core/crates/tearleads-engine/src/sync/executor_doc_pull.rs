@@ -338,3 +338,7 @@ fn append_outbox_row<S: StoragePort + ?Sized>(
         }],
     )
 }
+
+#[cfg(test)]
+#[path = "restarted_note_number_tests.rs"]
+mod restarted_note_number_tests;
