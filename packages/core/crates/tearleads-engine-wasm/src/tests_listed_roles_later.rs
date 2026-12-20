@@ -5,15 +5,19 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::json;
+use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::container_roles::{
     find_container_role_claim, save_container_role_claim,
 };
 use tearleads_client::repos::containers::{get_container, upsert_container};
+use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::sync::coordinator::SyncLaneKind;
 use tearleads_proto::engine::v1::{ListContainersRequest, ListContainersResponse};
 
+use crate::WasmEngineState;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_extra::{empty_parent_pages_for_request, upsert_synced_ctr};
 use crate::tests_listed_roles::{
     FOLDER_ID, LISTED_NAME, SLOT, ask_for_listing, is_create_held, listed_folders, read_listing,
@@ -27,7 +31,8 @@ use crate::tests_proto_containers::{TestRes, boot_root, create_child, ctr_rpc};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 /// The session ended after the listing and before the signed head. The folder's
-/// name had been read earlier, so nothing else would ask for that head.
+/// name had been read earlier, and a later read of it failed, so nothing else
+/// would ask for that head.
 #[test]
 fn a_claim_from_an_earlier_session_is_looked_into_at_the_next_start() {
     let (host, mut state, _actor) = setup_authed_engine(false);
@@ -38,6 +43,11 @@ fn a_claim_from_an_earlier_session_is_looked_into_at_the_next_start() {
     folder.metadata_document_id = Some(LISTED_NAME.to_owned());
     upsert_container(&mut storage, &folder).unwrap();
     seed_read_name(&host, FOLDER_ID, LISTED_NAME);
+    let failed = SqlQuery {
+        sql: r#"UPDATE "documents" SET sync_failure_code = 'protocol_error'"#.to_owned(),
+        bindings: Vec::new(),
+    };
+    let _ = storage.exec(&failed).unwrap();
     seed_held_create(&mut storage);
     let lane = SyncLaneKind::MetadataDocumentSync {
         container_id: FOLDER_ID.to_owned(),
@@ -107,6 +117,51 @@ fn a_role_that_was_claimed_among_the_roots_holds_no_create_for_good() {
     let sync = state.sync.as_mut().unwrap();
     sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
     assert!(!is_create_held(&mut storage));
+}
+
+/// Signs in, and reads a listing that has one more root, with `system_slot`.
+fn read_listed_root(system_slot: &str) -> (NativeCallbackHost, WasmEngineState, Value) {
+    let (host, mut state, _actor) = setup_authed_engine(false);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let mut status = ask_for_listing(&host, &mut state);
+    let mut answer = listed_folders(&[(FOLDER_ID, Some(system_slot))]);
+    let mut items = answer["results"][1]["page"]["items"].take();
+    items[0]["parentId"] = Value::Null;
+    answer["results"][0]["page"]["items"] = items;
+    answer["results"][1]["page"]["items"] = json!([]);
+    // The new root is asked for its own children next.
+    while let Some((request, _, url, _)) = find_http_effect(&status)
+        && url.ends_with("/containers/parent-lanes/query")
+    {
+        status = deliver_http_json(&host, &mut state, request, 200, &answer);
+        answer = empty_parent_pages_for_request(&status);
+    }
+    (host, state, status)
+}
+
+/// A second Contacts cannot be made while a root claims that role, so a refresh
+/// that ended here would promise too much.
+#[test]
+fn a_refresh_waits_for_a_role_that_is_claimed_among_the_roots() {
+    let (host, mut state, listed) = read_listed_root(SLOT);
+    assert_eq!(listed["rootRefreshInProgress"], true, "{listed}");
+    let mut storage = HostStoragePort::new(&host);
+    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
+    let sync = state.sync.as_mut().unwrap();
+    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+    assert!(sync.root_listing_refresh.is_confirmed());
+}
+
+/// That folder is a root with an honest server too, and it takes no other role.
+#[test]
+fn a_refresh_does_not_wait_for_the_folder_of_group_names() {
+    let slot = derive_organization_metadata_container_system_slot(ORG_ID).unwrap();
+    let (host, _state, listed) = read_listed_root(&slot);
+    assert_eq!(listed["rootRefreshInProgress"], false, "{listed}");
+    assert_eq!(listed["rootListingConfirmed"], true);
+    let mut storage = HostStoragePort::new(&host);
+    let open = find_container_role_claim(&mut storage, FOLDER_ID).unwrap();
+    assert_eq!(open, Some(slot), "the role is still unproven");
 }
 
 /// The user can delete a folder while its name is still to be read. Nothing

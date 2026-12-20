@@ -98,22 +98,29 @@ export function parseEngineOrgAuthorityDescriptor(
   };
 }
 
-/** Whether the head that a projection ends at gives the folder the role. */
-function headNamesSystemSlot(
+/** Whether the head in a projection makes the folder a root with the role. */
+function isRootWithSystemSlot(
   projection: EngineOrgMetadataContainer["projection"],
+  organizationId: string,
   slot: string,
 ): boolean {
   const path = readRecordField(projection, "path");
-  const head: unknown = Array.isArray(path) ? path.at(-1) : undefined;
+  if (!Array.isArray(path) || path.length !== 1) return false;
+  const head: unknown = path[0];
   const state = isPlainRecord(head) ? readRecordField(head, "state") : null;
-  return isPlainRecord(state) && readRecordField(state, "systemSlot") === slot;
+  return (
+    isPlainRecord(state) &&
+    readRecordField(state, "organizationId") === organizationId &&
+    readRecordField(state, "systemSlot") === slot
+  );
 }
 
 /**
  * Loads the folder that keeps an organization's group names. On a new device its
  * role may still be the listing's claim. A claim only picks a folder to read, and
- * a server can claim the role for several. The engine verifies the head of the
- * folder found here before it opens a name with it.
+ * a server can claim the role for several. The choice here proves nothing: the
+ * engine verifies the folder before it seals a name for it, and a name opens
+ * only with the key it was sealed with.
  */
 export async function loadEngineOrgMetadataContainer(
   client: EngineClient,
@@ -147,7 +154,10 @@ export async function loadEngineOrgMetadataContainer(
       if (candidates.length > 1) continue;
       throw new Error("Group metadata container is unavailable");
     }
-    if (confirmed || headNamesSystemSlot(entry.projection, slot)) {
+    if (
+      confirmed ||
+      isRootWithSystemSlot(entry.projection, organizationId, slot)
+    ) {
       return { projection: entry.projection };
     }
   }

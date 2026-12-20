@@ -29,7 +29,7 @@ pub(crate) fn waits_for_listed_role<S: StoragePort + ?Sized>(
         return Ok(false);
     };
     Ok(folder.server_created_at.is_none()
-        && list_claimed_child_roles(storage, parent_id)?
+        && list_claimed_child_roles(storage, Some(parent_id))?
             .iter()
             .any(|claim| claim.system_slot == slot))
 }
@@ -72,7 +72,7 @@ pub(crate) fn reconcile_slot_taken_intents_for_parent<S: StoragePort + ?Sized>(
     let Ok(all) = list_all_containers(storage) else {
         return false;
     };
-    let Ok(claims) = list_claimed_child_roles(storage, parent_id) else {
+    let Ok(claims) = list_claimed_child_roles(storage, Some(parent_id)) else {
         return false;
     };
     let mut should_replay = false;

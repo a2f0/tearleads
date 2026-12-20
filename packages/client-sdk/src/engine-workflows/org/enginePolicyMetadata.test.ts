@@ -17,6 +17,8 @@ type Folder = Pick<
   "claimedSystemSlot" | "id" | "systemSlot"
 > & {
   readonly organizationId?: string;
+  /** Where the folder's signed head puts it, if not at the organization's top. */
+  readonly signedPlace?: "another organization" | "another folder";
   /** The role in the folder's signed head. */
   readonly signedSlot: string | null;
 };
@@ -38,8 +40,16 @@ function engineWith(folders: readonly Folder[]) {
     }) as unknown as EngineWasmSyncStatus;
   const answer = (id: string) => {
     const folder = folders.find((item) => item.id === id);
-    const state = { containerId: id, systemSlot: folder?.signedSlot ?? null };
-    const projection = { path: [{ state }] };
+    const place = folder?.signedPlace;
+    const state = {
+      containerId: id,
+      organizationId:
+        place === "another organization" ? "org-bob" : ORGANIZATION_ID,
+      systemSlot: folder?.signedSlot ?? null,
+    };
+    const parent = { state: { containerId: "parent" } };
+    const path = place === "another folder" ? [parent, { state }] : [{ state }];
+    const projection = { path };
     return [{ containerId: id, kind: "projection", projection }];
   };
   const client = {
@@ -104,13 +114,22 @@ test("a folder that only the listing calls the metadata folder is refused", asyn
 });
 
 test("a decoy that is listed first does not hide the metadata folder", async () => {
-  const decoy = { ...claimed, id: "decoy", signedSlot: null };
-  const { asked, client } = engineWith([decoy, claimed]);
-  const found = await loadEngineOrgMetadataContainer(client, ORGANIZATION_ID);
-  expect(found.projection).toMatchObject({
-    path: [{ state: { containerId: "listed" } }],
-  });
-  expect(asked).toEqual(["decoy", "listed"]);
+  const decoys: ReadonlyArray<Partial<Folder>> = [
+    { signedSlot: null },
+    { signedPlace: "another folder" },
+    { signedPlace: "another organization" },
+  ];
+  for (const decoy of decoys) {
+    const { asked, client } = engineWith([
+      { ...claimed, ...decoy, id: "decoy" },
+      claimed,
+    ]);
+    const found = await loadEngineOrgMetadataContainer(client, ORGANIZATION_ID);
+    expect(found.projection).toMatchObject({
+      path: [{ state: { containerId: "listed" } }],
+    });
+    expect(asked).toEqual(["decoy", "listed"]);
+  }
 });
 
 test("a confirmed role comes before a claimed one, and other organizations do not count", async () => {

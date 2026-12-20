@@ -5,14 +5,24 @@ use std::collections::BTreeSet;
 
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_roles::{
-    find_container_role_claim, list_claimed_child_roles, list_container_role_claims,
+    ClaimedContainerRole, find_container_role_claim, list_claimed_child_roles,
+    list_container_role_claims,
 };
 use tearleads_client::repos::containers::get_container;
+use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::sync::coordinator::claimed_roles_failure_key;
 
 use crate::sync_intent_reconcile::reconcile_slot_taken_intents_for_parent;
 use crate::sync_root_refresh::{RootListingRefreshEvent, RootListingRefreshState};
 use crate::sync_runtime::WasmSyncRuntime;
+
+/// Whether `claim` gives a root the role that it has by design: an organization
+/// keeps its group names in a root. Nothing is created in place of that folder,
+/// and a device that cannot read it must still get its own system folders.
+fn is_group_names_folder(claim: &ClaimedContainerRole) -> bool {
+    derive_organization_metadata_container_system_slot(&claim.organization_id)
+        .is_ok_and(|slot| slot == claim.system_slot)
+}
 
 impl WasmSyncRuntime {
     pub(crate) fn enqueue_hydrated_container_followups<
@@ -72,20 +82,25 @@ impl WasmSyncRuntime {
             && self
                 .root_listing_refresh
                 .should_crawl_discovered_roots_for(lane.started_refresh_epoch);
-        let discovered_root_ids = if crawl_discovered {
-            self.list_uncrawled_roots(host)
+        let root_ids = if crawl_discovered {
+            self.list_refreshed_roots(host)
         } else {
             BTreeSet::new()
         };
+        let uncrawled_root_ids: Vec<String> = root_ids
+            .iter()
+            .filter(|id| !self.root_listing_refresh.has_listed_root(id))
+            .cloned()
+            .collect();
         let parent_id = lane.entry.parent_id.as_deref();
-        match self.request_unproven_roles(host, parent_id) {
+        match self.request_unproven_roles(host, parent_id, &root_ids) {
             Ok(unproven_role_ids) => {
                 self.engine
                     .clear_lane_failure(&claimed_roles_failure_key(parent_id));
                 self.transition_root_refresh(RootListingRefreshEvent::ParentLaneSucceeded {
                     parent_id: lane.entry.parent_id.clone(),
                     lane_refresh_epoch: lane.started_refresh_epoch,
-                    discovered_root_ids: discovered_root_ids.clone(),
+                    root_ids,
                     unproven_role_ids,
                     confirmed_at: now_iso.clone(),
                 });
@@ -97,10 +112,8 @@ impl WasmSyncRuntime {
                 self.on_parent_lane_failed(parent_id, lane.started_refresh_epoch);
             }
         }
-        if crawl_discovered {
-            for root_id in discovered_root_ids {
-                self.engine.request_container_crawl(Some(root_id));
-            }
+        for root_id in uncrawled_root_ids {
+            self.engine.request_container_crawl(Some(root_id));
         }
         if lane.entry.outcome.woken_create_intents {
             for cid in &lane.entry.outcome.hydrated_container_ids {
@@ -141,19 +154,11 @@ impl WasmSyncRuntime {
         }
     }
 
-    /// Lists the roots of the refreshed organization that the running refresh has
-    /// not crawled yet.
-    fn list_uncrawled_roots<H: crate::host_bridge::EngineHostCallbacks>(
+    /// Lists the roots of the organization that the running refresh is about.
+    fn list_refreshed_roots<H: crate::host_bridge::EngineHostCallbacks>(
         &self,
         host: &H,
     ) -> BTreeSet<String> {
-        let already_completed_roots: BTreeSet<String> = match &self.root_listing_refresh {
-            RootListingRefreshState::Refreshing {
-                completed_child_root_ids,
-                ..
-            } => completed_child_root_ids.clone(),
-            _ => BTreeSet::new(),
-        };
         let org_filter = self.root_listing_refresh.organization_filter();
         let mut storage = crate::host_bridge::HostStoragePort::new(host);
         tearleads_client::repos::containers::list_all_containers(&mut storage)
@@ -162,7 +167,6 @@ impl WasmSyncRuntime {
             .filter(|ctr| {
                 ctr.parent_id.is_none()
                     && ctr.server_created_at.is_some()
-                    && !already_completed_roots.contains(&ctr.id)
                     && !self
                         .engine
                         .is_organization_sync_blocked(&ctr.organization_id)
@@ -172,8 +176,9 @@ impl WasmSyncRuntime {
             .collect()
     }
 
-    /// Asks for the name of each folder under `parent_id` whose listed role is
-    /// still unproven: the answer carries the signed head that settles it.
+    /// Asks for the name of each folder under `parent_id`, or among `root_ids`,
+    /// whose listed role is still unproven: the answer carries the signed head
+    /// that settles it.
     ///
     /// Roles that cannot be read are an error, since the listing must not count
     /// as confirmed while one of them may be open.
@@ -181,13 +186,16 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         parent_id: Option<&str>,
+        root_ids: &BTreeSet<String>,
     ) -> Result<BTreeSet<String>, RepoError> {
-        let Some(parent_id) = parent_id else {
-            return Ok(BTreeSet::new());
-        };
         let mut storage = crate::host_bridge::HostStoragePort::new(host);
         let mut ids = BTreeSet::new();
         for claim in list_claimed_child_roles(&mut storage, parent_id)? {
+            if parent_id.is_none()
+                && (!root_ids.contains(&claim.container_id) || is_group_names_folder(&claim))
+            {
+                continue;
+            }
             self.engine.request_metadata_document_sync(
                 claim.container_id.clone(),
                 claim.metadata_document_id,

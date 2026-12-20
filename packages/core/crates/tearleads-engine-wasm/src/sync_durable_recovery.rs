@@ -340,7 +340,9 @@ impl WasmSyncRuntime {
     }
 
     /// Asks for the names that were never read, and for those of folders whose
-    /// listed role no signed head settled before the last session ended.
+    /// listed role no signed head settled before the last session ended. Those
+    /// come first, and also if an earlier read failed: until the role is settled,
+    /// the account gets no folder for it.
     fn enqueue_unhydrated_container_metadata<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
         let Ok(meta_res) = storage.exec(&SqlQuery {
             sql: r#"SELECT c.id, c.metadata_document_id, r.container_id AS claimed_id
@@ -352,8 +354,9 @@ impl WasmSyncRuntime {
                       AND c.metadata_document_id <> ''
                       AND (d.local_id IS NULL OR COALESCE(d.snapshot_end_version, '') = ''
                            OR r.container_id IS NOT NULL)
-                      AND (d.sync_failure_code IS NULL OR d.sync_failure_code = '')
-                    ORDER BY c.id ASC
+                      AND (d.sync_failure_code IS NULL OR d.sync_failure_code = ''
+                           OR r.container_id IS NOT NULL)
+                    ORDER BY r.container_id IS NULL ASC, c.id ASC
                     LIMIT ?2"#
                 .to_owned(),
             bindings: vec![

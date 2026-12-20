@@ -92,33 +92,36 @@ pub fn find_container_role_claim<S: StoragePort + ?Sized>(
     res.rows.first().map(slot).transpose()
 }
 
-/// A child folder whose role a listing claims and no signed head confirms yet.
+/// A folder whose role a listing claims and no signed head confirms yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClaimedContainerRole {
     /// The folder.
     pub container_id: String,
     /// Document that holds its name, as listed.
     pub metadata_document_id: String,
+    /// Organization that owns it, as listed.
+    pub organization_id: String,
     /// Slot the listing gives it.
     pub system_slot: String,
 }
 
-/// Lists the unproven roles of the folders directly under `parent_id`.
+/// Lists the unproven roles of the folders directly under `parent_id`, or of the
+/// roots if there is none.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
 pub fn list_claimed_child_roles<S: StoragePort + ?Sized>(
     storage: &mut S,
-    parent_id: &str,
+    parent_id: Option<&str>,
 ) -> Result<Vec<ClaimedContainerRole>, RepoError> {
     let res = exec_sql(
         storage,
-        r#"SELECT r.container_id, r.system_slot, c.metadata_document_id
+        r#"SELECT r.container_id, r.system_slot, c.metadata_document_id, c.organization_id
            FROM "container_role_claims" r
            INNER JOIN "containers" c ON c.id = r.container_id
-           WHERE c.parent_id = ?1 AND c.metadata_document_id IS NOT NULL
+           WHERE c.parent_id IS ?1 AND c.metadata_document_id IS NOT NULL
            ORDER BY r.container_id ASC"#,
-        vec![SqlValue::Text(parent_id.to_owned())],
+        vec![opt_text_bind(parent_id)],
     )?;
     let table = "container_role_claims";
     res.rows
@@ -127,6 +130,7 @@ pub fn list_claimed_child_roles<S: StoragePort + ?Sized>(
             Ok(ClaimedContainerRole {
                 container_id: req_text(row, table, "container_id")?,
                 metadata_document_id: req_text(row, table, "metadata_document_id")?,
+                organization_id: req_text(row, table, "organization_id")?,
                 system_slot: req_text(row, table, "system_slot")?,
             })
         })

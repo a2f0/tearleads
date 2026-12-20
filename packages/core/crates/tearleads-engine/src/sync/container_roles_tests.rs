@@ -127,7 +127,7 @@ fn a_listed_role_is_a_claim_until_the_signed_head_confirms_it() {
     assert_eq!(folder(&mut db).system_slot, None);
     assert_eq!(claim(&mut db).as_deref(), Some(TRASH));
     assert_eq!(reads, [("folder".to_owned(), "meta-signed".to_owned())]);
-    let claims = list_claimed_child_roles(&mut db, "root").unwrap();
+    let claims = list_claimed_child_roles(&mut db, Some("root")).unwrap();
     assert_eq!(claims.len(), 1);
     assert_eq!(claims[0].system_slot, TRASH);
 

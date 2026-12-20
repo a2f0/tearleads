@@ -23,14 +23,14 @@ fn listed_children(confirm: bool, claimed: &[&str]) -> RootListingRefreshState {
         RootListingRefreshEvent::ParentLaneSucceeded {
             parent_id: None,
             lane_refresh_epoch: 1,
-            discovered_root_ids: root(),
+            root_ids: root(),
             unproven_role_ids: BTreeSet::new(),
             confirmed_at: NOW.to_owned(),
         },
         RootListingRefreshEvent::ParentLaneSucceeded {
             parent_id: Some("root".to_owned()),
             lane_refresh_epoch: 1,
-            discovered_root_ids: BTreeSet::new(),
+            root_ids: BTreeSet::new(),
             unproven_role_ids: claimed.iter().map(|id| (*id).to_owned()).collect(),
             confirmed_at: NOW.to_owned(),
         },
@@ -111,7 +111,7 @@ fn a_child_listing_that_fails_first_leaves_the_refresh_unconfirmed() {
         RootListingRefreshEvent::ParentLaneSucceeded {
             parent_id: None,
             lane_refresh_epoch: 1,
-            discovered_root_ids: root(),
+            root_ids: root(),
             unproven_role_ids: BTreeSet::new(),
             confirmed_at: NOW.to_owned(),
         },
@@ -132,7 +132,7 @@ fn a_role_that_fails_before_the_root_answers_leaves_the_refresh_unconfirmed() {
         RootListingRefreshEvent::ParentLaneSucceeded {
             parent_id,
             lane_refresh_epoch: 1,
-            discovered_root_ids: root(),
+            root_ids: root(),
             unproven_role_ids,
             confirmed_at: NOW.to_owned(),
         }
@@ -158,13 +158,52 @@ fn a_role_that_fails_before_the_root_answers_leaves_the_refresh_unconfirmed() {
     assert!(!state.is_refresh_in_progress());
 }
 
+/// The folders under another organization's root can be listed before the answer
+/// that tells which roots count.
+#[test]
+fn a_role_under_another_root_counts_for_nothing() {
+    for is_found_unreadable in [false, true] {
+        let set = |id: &str| BTreeSet::from([id.to_owned()]);
+        let listed = |parent_id: Option<&str>, root_ids, unproven_role_ids| {
+            RootListingRefreshEvent::ParentLaneSucceeded {
+                parent_id: parent_id.map(str::to_owned),
+                lane_refresh_epoch: 1,
+                root_ids,
+                unproven_role_ids,
+                confirmed_at: NOW.to_owned(),
+            }
+        };
+        let begin = RootListingRefreshEvent::BeginRefresh {
+            refresh_epoch: 1,
+            known_root_ids: set("root"),
+            confirm_child_listing: true,
+            include_child_listing: true,
+            organization_id: None,
+        };
+        let others = listed(Some("other-root"), BTreeSet::new(), set("other-trash"));
+        let mut state = [begin, others].into_iter().fold(
+            RootListingRefreshState::Idle,
+            transition_root_listing_refresh,
+        );
+        if is_found_unreadable {
+            state = check_role(state, "other-trash", false);
+        }
+        let own = listed(Some("root"), BTreeSet::new(), set("trash"));
+        let state = [own, listed(None, set("root"), BTreeSet::new())]
+            .into_iter()
+            .fold(state, transition_root_listing_refresh);
+        assert!(state.is_refresh_in_progress(), "its own role is still open");
+        assert!(check_role(state, "trash", true).is_confirmed());
+    }
+}
+
 #[test]
 fn a_role_in_another_folder_does_not_hold_the_listing_open() {
     let root_listed = listed_children(true, &["trash"]);
     let nested = RootListingRefreshEvent::ParentLaneSucceeded {
         parent_id: Some("projects".to_owned()),
         lane_refresh_epoch: 1,
-        discovered_root_ids: BTreeSet::new(),
+        root_ids: BTreeSet::new(),
         unproven_role_ids: BTreeSet::from(["pretender".to_owned()]),
         confirmed_at: NOW.to_owned(),
     };
