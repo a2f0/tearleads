@@ -95,7 +95,8 @@ fn has_current_group_keys(
         known.is_some_and(|group| version > Some(group.version))
     };
     let mut cited = cited.and_then(Value::as_array).into_iter().flatten();
-    if !newer.unread.is_empty() || cited.any(cites_a_newer_state) {
+    // A group has a new key only in a new state, so this covers its key as well.
+    if cited.any(cites_a_newer_state) {
         return Err(directory_is_stale(directory));
     }
     Ok(newer.is_current())
