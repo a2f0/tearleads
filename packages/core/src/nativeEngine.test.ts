@@ -28,7 +28,10 @@ describe("@tearleads/core/native unified Rust engine", () => {
         }),
       ).toEqual({ id: "root-1" });
       expect(engine.getContainer("root-1")?.displayName).toBe("Projects Root");
-      expect(engine.searchContainers("Projects")).toEqual(["root-1"]);
+      expect(
+        engine.getSliceSnapshot("explorer", { searchQuery: "Projects" }).state
+          .searchContainerIds,
+      ).toEqual(["root-1"]);
 
       const saved = engine.saveDocument({
         containerId: "root-1",
@@ -40,12 +43,21 @@ describe("@tearleads/core/native unified Rust engine", () => {
       expect(engine.listContacts().map((c) => c.firstName)).toEqual(["Grace"]);
       expect(engine.listDocumentHistory("contact-grace")).toHaveLength(1);
 
-      engine.setDocumentContainerLinks("contact-grace", ["root-1", "ctr-2"]);
+      engine.upsertContainer({
+        displayName: "Second Folder",
+        id: "ctr-2",
+        organizationId: "org-1",
+        parentId: "root-1",
+      });
+      engine.relinkDocument({
+        addContainerIds: ["ctr-2"],
+        localId: "contact-grace",
+      });
       expect(engine.listDocumentContainerLinks("contact-grace")).toEqual([
         "ctr-2",
         "root-1",
       ]);
-      // Caller order preserves "root-1" as primary container in document_projection.
+      // "root-1" stays the primary container in document_projection.
       expect(engine.listDocuments("root-1").map((d) => d.localId)).toEqual([
         "contact-grace",
       ]);
@@ -96,7 +108,7 @@ describe("@tearleads/core/native unified Rust engine", () => {
       const deleted = engine.deleteDocument("contact-grace", { force: true });
       expect(deleted.deleted).toBe(true);
       expect(deleted.failedBlobKeys).toEqual([]);
-      expect(engine.deleteContainers(["root-1"]).deletedCount).toBe(1);
+      expect(engine.deleteContainer("ctr-2")).toMatchObject({ deleted: true });
     } finally {
       engine.close();
     }

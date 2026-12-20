@@ -77,11 +77,11 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
         expect(docs).toHaveLength(1);
         expect(docs[0]?.localId).toBe("doc-1");
 
-        const setLinks = engine.setDocumentContainerLinks("doc-1", [
-          f2.container.id,
-          f1.container.id,
-        ]);
-        expect(setLinks).toEqual([f2.container.id, f1.container.id]);
+        const added = engine.relinkDocument({
+          addContainerIds: [f2.container.id],
+          localId: "doc-1",
+        });
+        expect(added.primaryContainerId).toBe(f1.container.id);
         expect(engine.listDocumentContainerLinks("doc-1")).toEqual([
           f1.container.id,
           f2.container.id,

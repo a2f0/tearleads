@@ -341,8 +341,10 @@ fn secret_returning_workflows_reject_missing_claim_token_before_http() {
         (
             "remoteContainerMutation",
             json!({
-                "operation": "create",
-                "parentProjection": {},
+                "operation": "revoke",
+                "projection": {},
+                "subjectType": "user",
+                "subjectId": "bob",
                 "author": {
                     "organizationId": "org-1",
                     "signerUserId": "alice",

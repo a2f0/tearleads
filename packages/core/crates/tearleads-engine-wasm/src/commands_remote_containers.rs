@@ -1,18 +1,17 @@
 //! Step-driven container mutation executor (`remoteContainerMutation`:
-//! `create`, `share`, `move`, `rekey`, `revoke`) over dynamic port trait objects.
+//! `share`, `revoke`) over dynamic port trait objects.
 
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    UserEncryptionTarget, create_container, recite_held_pinned_descendants, share_container,
+    UserEncryptionTarget, recite_held_pinned_descendants, share_container,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -24,9 +23,7 @@ pub(crate) use crate::commands_remote_containers_parse::parse_container_mutation
 pub(crate) use crate::commands_remote_containers_parse::{
     ContainerMutationOp, ContainerMutationSpec, OwnedShareRecipient,
 };
-use crate::commands_remote_containers_rotate::{
-    encode_mutation_ack, execute_move, execute_rekey_or_revoke,
-};
+use crate::commands_remote_containers_rotate::{encode_mutation_ack, execute_revoke};
 use crate::commands_remote_org_group_keys::open_missing_group_keys;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
@@ -156,27 +153,6 @@ fn path_container_ids(projection: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn input_projections_for_op(op: &ContainerMutationOp) -> Vec<&Value> {
-    match op {
-        ContainerMutationOp::Create {
-            parent_projection, ..
-        } => vec![parent_projection],
-        ContainerMutationOp::Share {
-            initial_projection, ..
-        } => vec![initial_projection],
-        ContainerMutationOp::Rekey { projection, .. }
-        | ContainerMutationOp::Revoke { projection, .. } => vec![projection],
-        ContainerMutationOp::Move {
-            source_projection,
-            dest_projection,
-            ..
-        } => source_projection
-            .iter()
-            .chain(dest_projection.iter())
-            .collect(),
-    }
-}
-
 /// Executes a tape-driven container mutation against concrete ports. If it fails
 /// because a user or a group is out of date, reads that one and plans it again.
 #[allow(clippy::too_many_arguments)]
@@ -243,11 +219,16 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
             .map(DefaultSyncLaneExecutor::signer_public_keys),
     );
     let mut warmed_chains = Vec::new();
-    let input_projs = input_projections_for_op(&spec.op);
+    let input_projection = match &spec.op {
+        ContainerMutationOp::Share {
+            initial_projection, ..
+        } => initial_projection,
+        ContainerMutationOp::Revoke { projection, .. } => projection,
+    };
     warm_missing_projection_device_signers(
         storage,
         client,
-        &input_projs,
+        &[input_projection],
         None,
         &mut merged_signers,
         &mut warmed_chains,
@@ -285,12 +266,8 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
         known_keks: &mut known_keks,
     };
     let (result, slices, cache_update) = match &spec.op {
-        ContainerMutationOp::Create { .. } => execute_create(&mut env, spec, initial_kek_count)?,
         ContainerMutationOp::Share { .. } => execute_share(&mut env, spec, initial_kek_count)?,
-        ContainerMutationOp::Move { .. } => execute_move(&mut env, &spec.op)?,
-        ContainerMutationOp::Rekey { .. } | ContainerMutationOp::Revoke { .. } => {
-            execute_rekey_or_revoke(&mut env, &spec.op)?
-        }
+        ContainerMutationOp::Revoke { .. } => execute_revoke(&mut env, &spec.op)?,
     };
     if let Some(exec) = executor {
         for (ep, kek) in &known_keks {
@@ -306,81 +283,6 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
         }
     }
     Ok((result, slices))
-}
-
-fn execute_create<H: EngineHostCallbacks>(
-    env: &mut ContainerExecEnv<'_, '_, '_, '_, H>,
-    spec: &ContainerMutationSpec,
-    initial_kek_count: usize,
-) -> Result<(Value, Vec<&'static str>, MutationCacheUpdate), SyncError> {
-    let ContainerMutationOp::Create {
-        parent_projection,
-        container_id,
-        metadata_document_id,
-        system_slot,
-        initial_group_grants,
-    } = &spec.op
-    else {
-        return Err(SyncError::Protocol(
-            "expected create container op".to_owned(),
-        ));
-    };
-    let mut grant_refs = Vec::with_capacity(initial_group_grants.len());
-    for (pid, level) in initial_group_grants {
-        let policy = env.ctx.group_policies.get(pid).ok_or_else(|| {
-            SyncError::Protocol(format!("missing group policy for initial grant '{pid}'"))
-        })?;
-        grant_refs.push((policy, level.as_str()));
-    }
-    let res = create_container(
-        env.storage,
-        env.client,
-        &PureRustBulkCrypto,
-        env.rng,
-        env.held,
-        parent_projection.clone(),
-        container_id.as_deref(),
-        metadata_document_id.as_deref(),
-        system_slot.as_deref(),
-        &grant_refs,
-        env.ctx,
-        env.known_keks,
-    )?;
-    let mut evict_container_ids = BTreeSet::new();
-    // `create_container` adds 1 KEK for the new child; any extra KEKs indicate
-    // ancestor repair ran and mutated ancestor manifest heads.
-    if env.known_keks.len() > initial_kek_count + 1 {
-        for anc_id in path_container_ids(parent_projection) {
-            let _ = evict_container_ids.insert(anc_id);
-        }
-    }
-    let cache_update = MutationCacheUpdate {
-        evict_container_ids,
-        prime_projection: Some((
-            res.ack.container.container_id.clone(),
-            res.writer_projection.clone(),
-        )),
-    };
-    Ok((
-        json!({
-            "containerAck": encode_mutation_ack(&res.ack.container),
-            "metadataDocumentAck": {
-                "id": res.ack.metadata_document.id,
-                "bundleDigest": res.ack.metadata_document.bundle_digest,
-                "contentKeyEpoch": res.ack.metadata_document.content_key_epoch,
-                "eventHash": res.ack.metadata_document.event_hash,
-                "manifestHash": res.ack.metadata_document.manifest_hash,
-                "targetHash": res.ack.metadata_document.target_hash,
-                "createdAt": res.ack.metadata_document.created_at,
-            },
-            "containerKeyEpochId": res.container_key_epoch_id,
-            "containerKekBase64": encode_canonical_base64(&*res.container_kek),
-            "metadataDocumentDekBase64": encode_canonical_base64(&*res.metadata_document_dek),
-            "writerProjection": res.writer_projection,
-        }),
-        MUTATION_SLICES.to_vec(),
-        cache_update,
-    ))
 }
 
 fn execute_share<H: EngineHostCallbacks>(

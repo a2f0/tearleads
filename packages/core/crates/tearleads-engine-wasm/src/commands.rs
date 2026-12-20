@@ -32,13 +32,9 @@ use crate::{
     commands_calendar_queries::{cmd_list_calendar_sources, cmd_query_calendar},
     commands_contacts::{cmd_list_contact_identity_candidates, cmd_list_contacts},
     commands_container_mutations::dispatch_mutation_or_seed_method,
-    commands_containers::{
-        cmd_delete_containers, cmd_get_container, cmd_list_child_containers, cmd_list_containers,
-        cmd_record_container_tombstone, cmd_search_containers, cmd_upsert_container,
-    },
+    commands_containers::{cmd_get_container, cmd_list_containers, cmd_upsert_container},
     commands_doc_lifecycle::{
         cmd_delete_document, cmd_list_document_container_links, cmd_list_document_history,
-        cmd_set_document_container_links,
     },
     commands_documents::{cmd_list_documents, cmd_read_document, cmd_save_document},
     commands_org::{
@@ -192,11 +188,7 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
         "bootstrapLocalRootContainer" => cmd_bootstrap_local_root_container(host, params),
         "getContainer" => cmd_get_container(host, state, params),
         "listContainers" => cmd_list_containers(host, state, params),
-        "listChildContainers" => cmd_list_child_containers(host, state, params),
         "upsertContainer" => cmd_upsert_container(host, params),
-        "deleteContainers" => cmd_delete_containers(host, state, params),
-        "searchContainers" => cmd_search_containers(host, params),
-        "recordContainerTombstone" => cmd_record_container_tombstone(host, params),
         "setContainerPrimaryDocument" => cmd_set_container_primary_document(host, state, params),
         "listRecoveryFolders" => cmd_list_recovery_folders(host, params),
         "discardRecoveryFolder" => cmd_discard_recovery_folder(host, params),
@@ -204,7 +196,6 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
         "readDocument" => cmd_read_document(host, params),
         "deleteDocument" => cmd_delete_document(host, state, params),
         "listDocuments" => cmd_list_documents(host, params),
-        "setDocumentContainerLinks" => cmd_set_document_container_links(host, params),
         "listDocumentContainerLinks" => cmd_list_document_container_links(host, params),
         "listDocumentHistory" => cmd_list_document_history(host, params),
         "runIndexBackfillBatch" => cmd_run_index_backfill_batch(host, params),
@@ -367,8 +358,7 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
             state.editing_sessions.clear();
             had_open
         }
-        "setDocumentContainerLinks"
-        | "relinkDocument"
+        "relinkDocument"
         | "purgeContainer"
         | "emptyTrash"
         | "purgeDocument"

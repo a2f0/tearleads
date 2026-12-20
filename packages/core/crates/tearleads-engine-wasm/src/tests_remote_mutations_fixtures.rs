@@ -31,6 +31,7 @@ use zeroize::Zeroizing;
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::{Reader, build_shared_container_fixture};
+use crate::tests_live_sync::ORG_ID;
 
 pub(crate) struct ActorFixture {
     author: ContainerMutationAuthor,
@@ -303,6 +304,22 @@ pub(crate) fn encode_projection_query_body(proj: &Value) -> Value {
         "policyEvidenceByOrganization": { "org-1": { "organizationPayloads": [] } },
         "results": [{ "containerId": proj["containerId"], "projection": Value::Object(wire) }],
     })
+}
+
+/// The container that `projection` describes, as the server answers a request for it.
+pub(crate) fn served(projection: &Value) -> Value {
+    let mut answer = encode_projection_query_body(projection);
+    answer["policyEvidenceByOrganization"] = json!({ ORG_ID: { "organizationPayloads": [] } });
+    let level = &projection["containerKeks"][0];
+    let history = level["containerManifestHistory"].as_array().unwrap();
+    let hashes = history.iter().map(|bundle| bundle["manifestHash"].clone());
+    answer["results"][0]["projection"]["containerKeks"][0]["containerManifestHistory"] =
+        hashes.collect();
+    for bundle in history {
+        let hash = bundle["manifestHash"].as_str().unwrap();
+        answer["bundles"][hash] = to_served_access_manifest_bundle(bundle).unwrap();
+    }
+    answer
 }
 
 pub(crate) fn build_share_command_params(

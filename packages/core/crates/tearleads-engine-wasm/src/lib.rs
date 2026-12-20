@@ -129,6 +129,7 @@ mod proto_sync_creds;
 mod proto_sync_helpers;
 mod proto_sync_status;
 mod proto_system;
+#[cfg(feature = "dev-services")]
 mod proto_vfs;
 mod read_transaction;
 mod remote_operations;
@@ -232,6 +233,8 @@ mod tests_mutations_doc;
 #[cfg(test)]
 mod tests_owed_reads;
 #[cfg(test)]
+mod tests_paused_relink;
+#[cfg(test)]
 mod tests_placement_cache_reconcile;
 #[cfg(test)]
 mod tests_projection;
@@ -271,9 +274,9 @@ mod tests_proto_slices;
 mod tests_proto_sync_remote;
 #[cfg(test)]
 mod tests_proto_sync_unwrap;
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-services"))]
 mod tests_proto_vfs;
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-services"))]
 mod tests_proto_vfs_extra;
 #[cfg(test)]
 mod tests_query_edge_cases;

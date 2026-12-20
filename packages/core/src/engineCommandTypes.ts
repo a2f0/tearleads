@@ -55,14 +55,6 @@ export interface EngineContactSummary {
   readonly updatedAt: string;
 }
 
-export interface EngineContainerTombstoneResult {
-  readonly containerId: string;
-  readonly reason: "deleted" | "access_revoked";
-  readonly generation: number;
-  readonly cleared: boolean;
-  readonly updatedAt: string;
-}
-
 export interface EngineOrgSyncPausesResult {
   readonly pausedOrganizationIds: ReadonlyArray<string>;
   readonly resumeResets: Readonly<Record<string, string>>;
@@ -233,23 +225,6 @@ export interface EngineDomainMethods
   listContainers(
     organizationId?: string,
   ): ReadonlyArray<EngineWasmContainerSummary>;
-  listChildContainers(
-    parentId: string,
-  ): ReadonlyArray<EngineWasmContainerSummary>;
-  /** Local-only recursive container cleanup (refuses paused-org containers or pending intents unless `force: true`; does not queue server deletes). `deletedCount` includes deleted descendant containers. */
-  deleteContainers(
-    ids: ReadonlyArray<string>,
-    options?: { readonly force?: boolean },
-  ): {
-    readonly deletedCount: number;
-    readonly retainedSessionIds?: ReadonlyArray<string>;
-  };
-  searchContainers(query: string, limit?: number): ReadonlyArray<string>;
-  recordContainerTombstone(
-    containerId: string,
-    reason: "deleted" | "access_revoked",
-    updatedAt?: string,
-  ): EngineContainerTombstoneResult;
   saveDocument(
     params: EngineWasmSaveDocumentInput,
   ): EngineWasmSaveDocumentResult;
@@ -259,11 +234,6 @@ export interface EngineDomainMethods
     localId: string,
     options?: { readonly force?: boolean; readonly purgeBlobs?: boolean },
   ): EngineDeleteDocumentResult;
-  /** Local-only container-link update: first ID becomes primary container (or `null` when empty, unassigning the document from all containers); `listDocumentContainerLinks` returns canonical sorted IDs. Does not queue a server mutation. */
-  setDocumentContainerLinks(
-    localId: string,
-    containerIds: ReadonlyArray<string>,
-  ): ReadonlyArray<string>;
   listDocumentContainerLinks(localId: string): ReadonlyArray<string>;
   listDocumentHistory(
     localId: string,

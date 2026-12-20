@@ -2,13 +2,11 @@
 
 use serde_json::Value;
 use tearleads_engine::editing::DOCUMENTS_APP_KIND;
-use tearleads_engine::sync::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use tearleads_engine::sync::step_attach_recover::RecoverDetachedTargetSlot;
 use tearleads_proto::engine::v1::{
     RemoteContainerMutationOperation, RemoteContainerMutationRequest, RemoteShareRecipient,
     RemoteShareRecipientKind,
 };
-use zeroize::Zeroizing;
 
 use crate::commands_remote_containers_parse::{
     ContainerMutationOp, ContainerMutationSpec, OwnedShareRecipient,
@@ -85,69 +83,11 @@ fn decode_share_recipient(
     }
 }
 
-fn decode_rekey_op(
-    req: &RemoteContainerMutationRequest,
-) -> Result<ContainerMutationOp, EngineProtoError> {
-    let keyring_entries_override =
-        if req.has_keyring_entries_override || !req.keyring_entries_override.is_empty() {
-            let mut entries = Vec::with_capacity(req.keyring_entries_override.len());
-            for entry in &req.keyring_entries_override {
-                let epoch_id = require_non_empty(
-                    &entry.container_key_epoch_id,
-                    "keyringEntriesOverride.containerKeyEpochId",
-                )?
-                .to_owned();
-                if entry.key_material.len() != 32 {
-                    return Err(EngineProtoError::invalid_argument(
-                        "'keyMaterial' must be exactly 32 bytes",
-                    ));
-                }
-                let mut key_material = Zeroizing::new([0u8; 32]);
-                key_material.copy_from_slice(&entry.key_material);
-                entries.push(ContainerKekKeyringEntryInput {
-                    container_key_epoch_id: epoch_id,
-                    key_material,
-                });
-            }
-            Some(entries)
-        } else {
-            None
-        };
-    Ok(ContainerMutationOp::Rekey {
-        projection: decode_req_json_object(req.projection_json.as_deref(), "projection")?,
-        keyring_entries_override,
-    })
-}
-
 fn decode_mutation_op(
     op: RemoteContainerMutationOperation,
     req: &RemoteContainerMutationRequest,
 ) -> Result<ContainerMutationOp, EngineProtoError> {
     match op {
-        RemoteContainerMutationOperation::Create => {
-            let mut grants = Vec::with_capacity(req.initial_group_grants.len());
-            for g in &req.initial_group_grants {
-                grants.push((
-                    require_non_empty(&g.principal_id, "initialGroupGrants.principalId")?
-                        .to_owned(),
-                    require_non_empty(&g.access_level, "initialGroupGrants.accessLevel")?
-                        .to_owned(),
-                ));
-            }
-            Ok(ContainerMutationOp::Create {
-                parent_projection: decode_req_json_object(
-                    req.parent_projection_json.as_deref(),
-                    "parentProjection",
-                )?,
-                container_id: opt_string(req.container_id.as_deref(), "containerId")?,
-                metadata_document_id: opt_string(
-                    req.metadata_document_id.as_deref(),
-                    "metadataDocumentId",
-                )?,
-                system_slot: opt_string(req.system_slot.as_deref(), "systemSlot")?,
-                initial_group_grants: grants,
-            })
-        }
         RemoteContainerMutationOperation::Share => Ok(ContainerMutationOp::Share {
             container_id: require_opt_non_empty(req.container_id.as_deref(), "containerId")?
                 .to_owned(),
@@ -158,30 +98,6 @@ fn decode_mutation_op(
             recipient: decode_share_recipient(req.recipient.as_ref())?,
             read_model_cursor: opt_string(req.read_model_cursor.as_deref(), "readModelCursor")?,
         }),
-        RemoteContainerMutationOperation::Move => {
-            let source_projection =
-                decode_opt_json_object(req.source_projection_json.as_deref(), "sourceProjection")?;
-            let dest_projection =
-                decode_opt_json_object(req.dest_projection_json.as_deref(), "destProjection")?;
-            let container_id = opt_string(req.container_id.as_deref(), "containerId")?;
-            let destination_parent_id =
-                opt_string(req.destination_parent_id.as_deref(), "destinationParentId")?;
-            let has_projs = source_projection.is_some() && dest_projection.is_some();
-            let has_ids = container_id.is_some() && destination_parent_id.is_some();
-            if !has_projs && !has_ids {
-                return Err(EngineProtoError::invalid_argument(
-                    "move requires (sourceProjection, destProjection) or (containerId, destinationParentId)",
-                ));
-            }
-            Ok(ContainerMutationOp::Move {
-                source_projection,
-                dest_projection,
-                container_id,
-                destination_parent_id,
-                adopt_applied_move: req.adopt_applied_move,
-            })
-        }
-        RemoteContainerMutationOperation::Rekey => decode_rekey_op(req),
         RemoteContainerMutationOperation::Revoke => Ok(ContainerMutationOp::Revoke {
             projection: decode_req_json_object(req.projection_json.as_deref(), "projection")?,
             subject_type: require_opt_non_empty(req.subject_type.as_deref(), "subjectType")?
@@ -244,11 +160,7 @@ pub(crate) fn decode_remote_container_mutation_request(
         RemoteContainerMutationOperation::RecoverDetachedAttachments => {
             decode_recover_detached_attachments(req)
         }
-        RemoteContainerMutationOperation::Create
-        | RemoteContainerMutationOperation::Share
-        | RemoteContainerMutationOperation::Move
-        | RemoteContainerMutationOperation::Rekey
-        | RemoteContainerMutationOperation::Revoke => {
+        RemoteContainerMutationOperation::Share | RemoteContainerMutationOperation::Revoke => {
             let parsed_op = decode_mutation_op(op, req)?;
             Ok(DecodedRemoteContainerMutation::Mutation(Box::new(
                 ContainerMutationSpec {

@@ -276,13 +276,6 @@ describe("@tearleads/core live ViewModel slices", () => {
         },
       );
       assertParity(
-        "setDocumentContainerLinks",
-        dirtyEngineSlicesForMethod("setDocumentContainerLinks"),
-        () => {
-          engine.setDocumentContainerLinks("doc-parity-note", ["ctr-parity"]);
-        },
-      );
-      assertParity(
         "setOrgSyncPause",
         dirtyEngineSlicesForMethod("setOrgSyncPause"),
         () => {
@@ -296,33 +289,25 @@ describe("@tearleads/core live ViewModel slices", () => {
           engine.deleteDocument("doc-parity-note", { force: true });
         },
       );
-      assertParity(
-        "recordContainerTombstone",
-        dirtyEngineSlicesForMethod("recordContainerTombstone"),
-        () => {
-          engine.recordContainerTombstone("ctr-tomb", "deleted");
-        },
-      );
-      // Keep a linked document in ctr-parity before force-deleting so deleteContainers
-      // proves both DocumentSession (containerIds) and SyncQueues stay in parity.
+      // A note goes with its folder, so this covers the note's slices as well.
       engine.saveDocument({
         containerId: "ctr-parity",
         documentKind: "note",
         localId: "doc-parity-linked",
-        text: "linked to deleted container",
+        text: "in the purged folder",
       });
       assertParity(
-        "deleteContainers",
-        dirtyEngineSlicesForMethod("deleteContainers"),
+        "purgeContainer",
+        dirtyEngineSlicesForMethod("purgeContainer"),
         () => {
-          engine.deleteContainers(["ctr-parity"], { force: true });
+          engine.purgeContainer("ctr-parity");
         },
       );
       expect(
         engine.getSliceSnapshot("document-session", {
           localId: "doc-parity-linked",
-        }).state.containerIds,
-      ).toEqual([]);
+        }).state.document,
+      ).toBeNull();
       const exported = engine.exportBackup({
         allowUnencrypted: true,
         includeBlobs: false,

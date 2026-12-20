@@ -235,6 +235,11 @@ auth, containers, and organization workflows live in OSS Protobuf packages
 (`tearleads.core.v1`, `tearleads.client.v1`, `tearleads.viewmodels.v1`,
 `tearleads.engine.v1`).
 
+`EngineVfsService` (`vfs.proto`) is for tests, development, and native hosts.
+Cargo feature `dev-services` of `tearleads-engine-wasm` adds its handlers.
+`tearleads-native` always turns it on. The engine file that the app downloads is
+built without it and answers `ERROR_CODE_UNIMPLEMENTED`.
+
 Commercial billing and RevenueCat/Stripe remote workflows live exclusively in:
 
 - **Schema**:
