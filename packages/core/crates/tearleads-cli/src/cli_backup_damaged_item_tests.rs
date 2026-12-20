@@ -16,7 +16,7 @@ use crate::cli_online_sync_tests::make_loopback_env;
 use crate::error::CliError;
 use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::online_sync_mock_crypto::{
-    BLOB_ATT_ID, CTR_CHILD, CTR_ROOT, CTR_TEAM, DOC_NOTE, DOC_TEAM, ORG_PERSONAL,
+    BLOB_ATT_ID, CTR_CHILD, CTR_ROOT, CTR_TEAM, DOC_NOTE, DOC_TEAM, ORG_PERSONAL, ORG_TEAM,
 };
 use crate::online_sync_mock_server::OnlineSyncMockServer;
 use crate::runner::run_cli;
@@ -136,6 +136,7 @@ struct DamagedBackupRun {
     store_held: Held,
     root_parent_watermark_present: bool,
     child_docs_watermark_present: bool,
+    team_docs_watermark_present: bool,
 }
 
 fn set_damaged(server: &OnlineSyncMockServer, items: &[&str]) {
@@ -184,6 +185,11 @@ fn back_up_with_damaged(
         &ContainerSyncLane::Documents(CTR_CHILD.to_owned()),
     )?
     .is_some();
+    let team_docs_watermark_present = get_container_sync_watermark(
+        store.db_mut(),
+        &ContainerSyncLane::Documents(CTR_TEAM.to_owned()),
+    )?
+    .is_some();
     store.close_now();
 
     let offline = tmp.path().join("offline.tbu");
@@ -198,6 +204,7 @@ fn back_up_with_damaged(
         store_held,
         root_parent_watermark_present,
         child_docs_watermark_present,
+        team_docs_watermark_present,
     })
 }
 
@@ -292,19 +299,42 @@ fn run_damaged_case(case: DamagedCase) -> Result<DamagedBackupRun, CliError> {
 
 #[test]
 fn a_damaged_folder_does_not_stop_the_backup_of_the_others() -> Result<(), CliError> {
-    assert!(!run_damaged_case(DamagedCase::TeamFolder)?.root_parent_watermark_present);
+    let out = run_damaged_case(DamagedCase::TeamFolder)?;
+    assert!(!out.root_parent_watermark_present);
+    assert!(out.child_docs_watermark_present);
     Ok(())
 }
 
 #[test]
 fn a_damaged_document_does_not_stop_the_backup_of_the_others() -> Result<(), CliError> {
-    assert!(!run_damaged_case(DamagedCase::NoteDocument)?.child_docs_watermark_present);
+    let out = run_damaged_case(DamagedCase::NoteDocument)?;
+    assert!(out.root_parent_watermark_present);
+    assert!(!out.child_docs_watermark_present);
+    assert!(out.team_docs_watermark_present);
     Ok(())
 }
 
 #[test]
 fn a_damaged_root_folder_does_not_stop_the_backup_of_the_others() -> Result<(), CliError> {
-    assert!(!run_damaged_case(DamagedCase::RootFolder)?.root_parent_watermark_present);
+    let out = run_damaged_case(DamagedCase::RootFolder)?;
+    assert!(!out.root_parent_watermark_present);
+    assert!(out.team_docs_watermark_present);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_organization_policy_does_not_stop_the_backup_of_the_others() -> Result<(), CliError> {
+    let out = back_up_with_damaged(ORG_TEAM, &[])?;
+    let expected = Held::of(
+        &[CTR_CHILD, CTR_ROOT],
+        &[NOTE],
+        &[DOC_NOTE],
+        &[CTR_ROOT, CTR_CHILD, DOC_NOTE],
+        &[],
+    );
+    assert_partial_backup(&out, &[ORG_TEAM], &expected)?;
+    assert!(!out.root_parent_watermark_present);
+    assert!(out.child_docs_watermark_present);
     Ok(())
 }
 

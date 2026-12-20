@@ -175,6 +175,111 @@ pub(crate) fn empty_policy_evidence() -> Value {
     })
 }
 
+/// Corrupts the first encrypted byte of `BLOB_ATT_ID` when it is in `damaged`.
+pub(crate) fn maybe_damage_blob_bytes(
+    raw: &[u8],
+    damaged: &std::sync::Mutex<Vec<String>>,
+) -> Vec<u8> {
+    let mut bytes = raw.to_vec();
+    if damaged
+        .lock()
+        .is_ok_and(|ids| ids.iter().any(|id| id == BLOB_ATT_ID))
+        && let Some(first) = bytes.first_mut()
+    {
+        *first ^= 0xFF;
+    }
+    bytes
+}
+
+pub(crate) fn handle_parent_lanes(
+    body: &Value,
+    ds: &crate::online_sync_mock_docs::MockSyncDataset,
+) -> Value {
+    let lanes = body
+        .get("lanes")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let results: Vec<Value> = lanes
+        .iter()
+        .map(|lane| {
+            let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
+            let parent_id = lane.get("parentId").and_then(Value::as_str);
+            let ids_only = lane
+                .get("idsOnly")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if ids_only {
+                let items: Vec<Value> = ds
+                    .containers
+                    .values()
+                    .filter(|c| c.parent_id.as_deref() == parent_id)
+                    .map(|c| {
+                        json!({
+                            "id": c.id, "organizationId": c.org_id, "parentId": c.parent_id,
+                            "systemSlot": Value::Null, "effectiveAccessLevel": "admin",
+                        })
+                    })
+                    .collect();
+                return json!({
+                    "laneId": lane_id,
+                    "idsPage": {
+                        "items": items, "hasMore": false, "nextWatermark": Value::Null,
+                    }
+                });
+            }
+            let items: Vec<Value> = ds
+                .containers
+                .values()
+                .filter(|c| c.parent_id.as_deref() == parent_id)
+                .map(|c| {
+                    json!({
+                        "id": c.id, "organizationId": c.org_id, "parentId": c.parent_id,
+                        "systemSlot": Value::Null, "metadataDocumentId": c.meta_doc_id,
+                        "effectiveAccessLevel": "admin", "restorationId": Value::Null,
+                        "createdAt": NOW, "updatedAt": NOW,
+                    })
+                })
+                .collect();
+            let next_watermark = items
+                .last()
+                .and_then(|item| item.get("id").and_then(Value::as_str))
+                .map_or(Value::Null, |id| json!({ "id": id, "updatedAt": NOW }));
+            json!({
+                "laneId": lane_id,
+                "page": {
+                    "items": items, "tombstones": [], "hasMore": false,
+                    "nextWatermark": next_watermark,
+                }
+            })
+        })
+        .collect();
+    json!({ "results": results })
+}
+
+/// Serves a malformed organization policy when `org_id` is in `damaged`, or `404`.
+pub(crate) fn handle_org_policy(
+    org_id: &str,
+    damaged: &std::sync::Mutex<Vec<String>>,
+) -> (u16, Value) {
+    if damaged
+        .lock()
+        .is_ok_and(|ids| ids.iter().any(|id| id == org_id))
+    {
+        (
+            200,
+            json!({
+                "currentState": {
+                    "principalType": "organization",
+                    "principalId": org_id,
+                    "version": 1,
+                }
+            }),
+        )
+    } else {
+        (404, json!({ "error": "not found" }))
+    }
+}
+
 pub(crate) fn handle_doc_lanes(
     body: &Value,
     ds: &crate::online_sync_mock_docs::MockSyncDataset,
@@ -208,11 +313,15 @@ pub(crate) fn handle_doc_lanes(
                     })
                 })
                 .collect();
+            let next_watermark = items
+                .last()
+                .and_then(|item| item.get("id").and_then(Value::as_str))
+                .map_or(Value::Null, |id| json!({ "id": id, "updatedAt": NOW }));
             json!({
                 "laneId": lane_id,
                 "page": {
                     "items": items, "tombstones": [], "hasMore": false,
-                    "nextWatermark": Value::Null,
+                    "nextWatermark": next_watermark,
                 }
             })
         })

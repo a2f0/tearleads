@@ -257,6 +257,9 @@ impl CliSyncSession {
                 Ok(())
             }
             Err(err) if continue_on_refusal && is_item_verification_refusal(&err) => {
+                // `AttachmentSyncStepMachine` stops on the first failing attachment for
+                // this document; any blobs already written before the failure remain in
+                // the local blob store and are still exported into the `.tbu` archive.
                 out.refused_items.push(RefusedSyncItem {
                     kind: RefusedItemKind::Attachment,
                     id: doc_id.to_owned(),

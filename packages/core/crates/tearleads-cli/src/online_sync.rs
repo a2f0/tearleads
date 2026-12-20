@@ -10,7 +10,9 @@ use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::documents::{
     find_document_by_server_id, list_document_projections_in_container,
 };
-use tearleads_client::repos::watermarks::get_document_lane_revalidation;
+use tearleads_client::repos::watermarks::{
+    ContainerSyncLane, delete_container_sync_watermark, get_document_lane_revalidation,
+};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::sync::containers::crawl_container_document_lane;
@@ -101,7 +103,8 @@ pub(crate) struct OnlineSyncParams<'a> {
     pub(crate) derived: &'a DerivedIdentity,
     /// Optional `--org <id>` filter.
     pub(crate) requested_org_id: Option<&'a str>,
-    /// Sync depth (`ContainersOnly` for `ls`, `FullBackup` for `backup`).
+    /// Sync depth (`ContainersOnly` for `ls`, `FullBackup` for fail-closed callers
+    /// such as `seed-sync-refusals`, `PartialBackup` for `backup`).
     pub(crate) mode: OnlineSyncMode,
     /// Current UTC ISO-8601 timestamp.
     pub(crate) now_iso: &'a str,
@@ -393,6 +396,12 @@ where
         ) {
             Ok(outcome) => outcome,
             Err(err) if continue_on_refusal && is_item_verification_refusal(&err) => {
+                // Reset the lane watermark in case an earlier page committed before
+                // a later page failed, so the next sync re-crawls from the start.
+                let _ = delete_container_sync_watermark(
+                    storage,
+                    &ContainerSyncLane::Documents(ctr.id.clone()),
+                )?;
                 refused_items.push(RefusedSyncItem {
                     kind: RefusedItemKind::Folder,
                     id: ctr.id.clone(),
