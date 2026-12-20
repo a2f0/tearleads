@@ -32,6 +32,15 @@ impl SharedFolder {
         (shared, bob)
     }
 
+    /// Commits a change of the group's members, which gives the folder a new key as well.
+    fn commit_with_the_folder(&mut self, operation: &str, change: &Value) {
+        let asked = self.groups.ask(operation, change);
+        let commit = self.next_change(asked);
+        let [folder, _] = self.states();
+        let _ = self.accept(&commit, &[&folder]);
+        let _ = self.change_folder(change_of(CONTAINER_ID, &commit, "groupPolicy"));
+    }
+
     fn make_folder_below(&self, alice: &LiveActor) -> Value {
         let (bundle, kek) = (&self.folder["path"][0], &self.folder["containerKeks"][0]);
         let text = |value: &Value| value.as_str().unwrap().to_owned();
@@ -115,6 +124,24 @@ fn a_folder_below_gets_no_key_that_hangs_on_one_bob_has() {
     let (commit, renewed) = shared.commit_grant("setGrant", "write");
     assert!(!shared.bob_reads_what_is_sent(&keys, &before, &commit));
     assert_eq!(renewed, [CONTAINER_ID, BELOW_ID]);
+}
+
+/// Nothing was deleted. Bob has left the group, and the folder got a new key at once. The
+/// one below gets its own with the next change there, which is its first grant.
+#[test]
+fn a_folder_below_gets_its_new_key_before_it_is_shared_for_the_first_time() {
+    let mut shared = SharedFolder::new();
+    shared.commit_with_the_folder("addUserToGroup", &add_bob());
+    let bob = shared.keys_of_bob();
+    let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
+    shared.below = Some(shared.make_folder_below(&alice));
+    let before = shared.folder.clone();
+    shared.commit_with_the_folder("removeUserFromGroup", &remove_bob());
+
+    let (commit, renewed) = shared.commit_grant("setGrant", "read");
+    assert_eq!(renewed, [BELOW_ID]);
+    assert!(!shared.bob_reads_what_is_sent(&bob, &before, &commit));
+    assert_eq!(shared.incidents(), 0);
 }
 
 /// The commit itself gives the folder below a new key, for the key of the folder above.

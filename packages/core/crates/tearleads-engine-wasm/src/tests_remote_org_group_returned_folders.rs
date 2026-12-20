@@ -358,7 +358,8 @@ fn a_change_that_is_not_confirmed_leaves_no_older_copy_either() {
         let new_key = shared.ask_for_grant(MEMBER_GRP, "read");
         let commit = shared.take_new_key(&new_key);
         assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
-        let shown = shared.revision("system-monitor");
+        let views = ["explorer", "system-monitor"];
+        let shown = views.map(|view| shared.revision(view));
         let error = json!({ "error": "not now", "code": "forbidden" });
         let Groups { host, state, .. } = &mut shared.groups;
         let ended = deliver_json(host, state, commit.id, status, &error);
@@ -366,7 +367,9 @@ fn a_change_that_is_not_confirmed_leaves_no_older_copy_either() {
         assert_eq!(data["outcome"], outcome, "{ended}");
         assert!(!shared.has_a_copy(), "{outcome}");
         assert_eq!(shared.incidents(), 1);
-        assert_ne!(shared.revision("system-monitor"), shown, "{outcome}");
+        for (view, shown) in views.into_iter().zip(shown) {
+            assert_ne!(shared.revision(view), shown, "{outcome} {view}");
+        }
     }
 }
 

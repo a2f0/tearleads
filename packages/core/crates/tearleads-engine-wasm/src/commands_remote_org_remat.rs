@@ -144,7 +144,7 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
             continue;
         };
         let stale = StaleLevels::of(ports.storage, &folder, &before)?;
-        if stale.newer_group_keys.is_empty() {
+        if stale.container_ids.is_empty() {
             continue;
         }
         renewed.extend(path.iter().cloned());

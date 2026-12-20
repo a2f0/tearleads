@@ -92,7 +92,7 @@ fn encode_uncommitted(
         fields.insert("outcome".to_owned(), Value::from(outcome));
         fields.insert("groupId".to_owned(), Value::from(spec.group_id.as_str()));
     }
-    (payload, vec!["org-manager", "system-monitor"])
+    (payload, vec!["org-manager", "explorer", "system-monitor"])
 }
 
 /// Stores what the server committed and reports it.

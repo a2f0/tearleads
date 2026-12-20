@@ -139,6 +139,7 @@ impl SharedFolder {
     /// Answers what the engine reads from `step` on, until it asks for a change.
     fn next_change(&mut self, mut step: Value) -> Change {
         loop {
+            assert_ne!(step["activeHttpRequestIds"], json!([]), "{step}");
             let (id, method, url, body) = first_http(&step);
             let answer = if url.ends_with("/writer-projections/query") {
                 self.read(&body["containerIds"])
