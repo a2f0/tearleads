@@ -13,15 +13,21 @@ use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_text, run_in_savepoint,
 };
 
-/// Link operation stored in `document_intent_link_targets.operation`.
+/// Link operation stored in `document_intent_link_targets.operation`: whether the
+/// user wants the document in `container_id`, and whether the server is known to
+/// have it there. A request whose answer was lost changes only what the server
+/// has, so nothing that was asked for before is ever just dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntentLinkOperation {
     /// Link document into `container_id` (newly added optimistically, not yet on server).
     Link,
     /// Unlink document from `container_id` (optimistically removed, still on server).
     Unlink,
-    /// Keep an already-server-linked `container_id` during a `replace_linked_containers` placement.
+    /// Keep an already-server-linked `container_id`: the rest of a
+    /// `replace_linked_containers` placement, or an [`Self::Unlink`] taken back.
     Keep,
+    /// A [`Self::Link`] taken back. The server may have accepted it.
+    Undo,
 }
 
 impl IntentLinkOperation {
@@ -32,13 +38,32 @@ impl IntentLinkOperation {
             Self::Link => "link",
             Self::Unlink => "unlink",
             Self::Keep => "keep",
+            Self::Undo => "undo",
         }
+    }
+
+    /// What is left to ask the server for once the user has put the document into
+    /// this folder (`is_wanted`) or taken it out, after `queued` was asked for.
+    #[must_use]
+    pub const fn after(queued: Option<Self>, is_wanted: bool) -> Self {
+        match (queued, is_wanted) {
+            (None | Some(Self::Link | Self::Undo), true) => Self::Link,
+            (Some(Self::Unlink | Self::Keep), true) => Self::Keep,
+            (None | Some(Self::Unlink | Self::Keep), false) => Self::Unlink,
+            (Some(Self::Link | Self::Undo), false) => Self::Undo,
+        }
+    }
+
+    /// Whether the document is to be in the folder afterwards.
+    #[must_use]
+    pub const fn is_wanted(self) -> bool {
+        matches!(self, Self::Link | Self::Keep)
     }
 
     /// Parses SQL representation.
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
-        [Self::Link, Self::Unlink, Self::Keep]
+        [Self::Link, Self::Unlink, Self::Keep, Self::Undo]
             .into_iter()
             .find(|op| op.as_str() == raw)
     }

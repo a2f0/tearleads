@@ -251,7 +251,7 @@ simulator take over device behavior from rows that now have another verdict.
 | --- | --- |
 | `POST /documents` and `/containers/with-metadata-document` | `downloadHistory`. Also the create retries and `oversizedCreate`. |
 | Commit a request other than an edit, then lose its response | `containerMoveReplay`, the create retries, `documentPurge`, `organizationCreationRetry` |
-| `/link`, `/unlink`, `/move`, and purge | `createRetryAfterPeerChange`, `createRetryAfterFolderChange`, `containerCreateRetryAfterPeerDelete`, `containerMoveReplay` |
+| `/link`, `/unlink`, `/move`, and purge | `createRetryAfterPeerChange`, `createRetryAfterFolderChange`, `containerCreateRetryAfterPeerDelete`, `containerMoveReplay`, `takenBackMove` |
 | A writer that signs a false span | The `falseSpan*` files and `allVoidUnlink` |
 | A second app user with grants that change | Every file that shares |
 | Fail one chosen route | `deviceFirstCatchUp` |

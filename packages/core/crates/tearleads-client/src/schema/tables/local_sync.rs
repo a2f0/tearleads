@@ -117,8 +117,9 @@ const DOCUMENT_LANE_REVALIDATIONS: TableDefinition = TableDefinition {
 ///   `unavailable` for placements).
 /// - `hold_kind` / `hold_since`: Typed hold on a pending container create
 ///   (`awaiting_parent_listing` with `holdSince`, `slot_taken`, or
-///   `path_too_deep`) or `placement_reconciled` on a parked `document.placement`
-///   intent whose local links already match the verified server head, keeping
+///   `path_too_deep`), `placement_reconciled` on a parked `document.placement`
+///   intent whose local links already match the verified server head, or
+///   `cancelled` on a cancelled move waiting for one fresh server read, keeping
 ///   `lastError` strictly for real replay failures.
 /// - `failure_code`: Closed `SyncRefusalCode` persisted alongside `lastError`.
 /// - `last_error` / `last_attempted_at`: Replay diagnostics.

@@ -10,6 +10,8 @@ use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req
 
 /// `local_intents.hold_kind` marker for a parked placement reconciled to a server head.
 pub const PLACEMENT_RECONCILED_HOLD_KIND: &str = "placement_reconciled";
+/// `local_intents.hold_kind` marker for a move cancelled by the user until verified.
+pub const CANCELLED_HOLD_KIND: &str = "cancelled";
 
 /// Closed lane identifiers for `local_intents`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -93,7 +95,7 @@ pub enum LocalIntentHold {
     /// No hold active (`hold_kind` and `hold_since` are both `NULL`).
     None,
     /// Held with both `kind` (`awaiting_parent_listing`, `slot_taken`,
-    /// `path_too_deep`) and ISO-8601 `since` timestamp populated.
+    /// `path_too_deep`, `placement_reconciled`, `cancelled`) and ISO-8601 `since`.
     Held {
         /// Hold reason kind.
         kind: String,

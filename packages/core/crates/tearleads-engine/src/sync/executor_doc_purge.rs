@@ -24,7 +24,9 @@ use super::document_sync_wire::DocumentPullFrontier;
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
-use super::executor_doc_adopt_move::has_replayable_placement_intent;
+use super::executor_doc_adopt_move::{
+    has_cancelled_placement_intent, has_replayable_placement_intent,
+};
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
 use super::mutations::author::{AccessEventSignInput, sign_access_event};
@@ -194,7 +196,10 @@ pub(super) fn sync_document_links<S: StoragePort + ?Sized>(
         })
         .unwrap_or_default();
     run_in_savepoint(storage, "sync_doc_links", |tx| {
-        if !linked.is_empty() && !has_replayable_placement_intent(tx, document_id)? {
+        if !linked.is_empty()
+            && !has_replayable_placement_intent(tx, document_id)?
+            && !has_cancelled_placement_intent(tx, document_id)?
+        {
             let parked_intent =
                 get_local_intent(tx, LocalIntentLane::DocumentPlacement, document_id)?;
             let had_parked = parked_intent.is_some();

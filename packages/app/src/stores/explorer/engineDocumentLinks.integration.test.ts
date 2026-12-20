@@ -243,7 +243,15 @@ describe("createEngineDocumentLinks (real engine)", () => {
       });
       expect(
         intentsAfterLink.kind === "localIntents" && intentsAfterLink.intents,
-      ).toEqual([]);
+      ).toMatchObject([
+        {
+          holdKind: "cancelled",
+          lane: "document.placement",
+          subjectId: "srv-cancel-link",
+          syncStatus: "pending",
+          targetContainerId: draftsId,
+        },
+      ]);
     } finally {
       tearleads.dispose();
       await client.close();

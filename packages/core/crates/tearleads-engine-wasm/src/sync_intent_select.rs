@@ -187,13 +187,25 @@ where
                     intent,
                     self.now_iso,
                 )?;
-                let tag = match out {
-                    ContainerMoveReplayOutcome::Settled => "settled",
-                    ContainerMoveReplayOutcome::Deferred => "deferred",
-                    ContainerMoveReplayOutcome::Reverted => "reverted",
-                    ContainerMoveReplayOutcome::Parked => "parked",
-                };
-                Ok(json!({ "outcome": tag }))
+                Ok(match out {
+                    ContainerMoveReplayOutcome::ParentCrawlNeeded {
+                        parent_container_ids,
+                    } => json!({
+                        "outcome": "parked",
+                        "crawlParentContainerIds": parent_container_ids,
+                        "crawlRoot": parent_container_ids.is_empty(),
+                    }),
+                    other => {
+                        let tag = match other {
+                            ContainerMoveReplayOutcome::Settled => "settled",
+                            ContainerMoveReplayOutcome::Deferred => "deferred",
+                            ContainerMoveReplayOutcome::Reverted => "reverted",
+                            ContainerMoveReplayOutcome::Parked
+                            | ContainerMoveReplayOutcome::ParentCrawlNeeded { .. } => "parked",
+                        };
+                        json!({ "outcome": tag })
+                    }
+                })
             }
             LocalIntentLane::DocumentPlacement => {
                 let settled = replay_document_placement_intent(

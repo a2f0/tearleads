@@ -32,7 +32,8 @@ use super::containers_wire::{
 use super::document_write::random_uuid_v4;
 use super::executor_doc_adopt::{ResolvedDiscoveredDoc, resolve_discovered_doc_record};
 use super::executor_doc_adopt_move::{
-    finish_document_lane_page_state, has_replayable_placement_intent,
+    finish_document_lane_page_state, has_cancelled_placement_intent,
+    has_replayable_placement_intent,
 };
 use super::http::SyncHttpClient;
 use super::listing_reads::owe_listed_document_read;
@@ -224,6 +225,9 @@ fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
             skipped_for_placement = true;
             continue;
         }
+        if has_cancelled_placement_intent(tx, &tomb.document_id)? {
+            continue;
+        }
         if let Some(doc) = find_document_by_server_id(tx, app_kind, &tomb.document_id)? {
             unlink_document_container(tx, &tomb.document_id, &tomb.container_id)?;
             let remaining = list_document_container_links(tx, &tomb.document_id)?;
@@ -250,6 +254,9 @@ fn reconcile_discovered_item_links<S: StoragePort + ?Sized>(
     item: &ContainerDocumentSummaryWire,
     now_iso: &str,
 ) -> Result<(), RepoError> {
+    if has_cancelled_placement_intent(tx, &item.id)? {
+        return Ok(());
+    }
     let link_refs: Vec<&str> = item
         .linked_container_ids
         .iter()
