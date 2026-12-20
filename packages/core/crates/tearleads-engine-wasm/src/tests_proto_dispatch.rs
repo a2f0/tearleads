@@ -19,6 +19,40 @@ use crate::proto_dispatch::{
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 
+/// Calls the engine through Protobuf, as the app does.
+pub(crate) fn call_proto<
+    Req: tearleads_proto::Message,
+    Resp: tearleads_proto::Message + Default,
+>(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    method: &str,
+    request: &Req,
+) -> Result<Resp, Box<dyn std::error::Error>> {
+    let resp = call_proto_raw(host, state, method, request)?;
+    match &resp.result {
+        Some(rpc_response::Result::Payload(bytes)) => Ok(Resp::decode(bytes.as_slice())?),
+        Some(rpc_response::Result::Error(err)) => {
+            Err(format!("unexpected RPC error ({}): {}", err.code, err.message).into())
+        }
+        None => Err("empty RPC response".into()),
+    }
+}
+
+fn call_proto_raw<Req: tearleads_proto::Message>(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    method: &str,
+    request: &Req,
+) -> Result<RpcResponse, Box<dyn std::error::Error>> {
+    let envelope = RpcRequest {
+        method: method.to_owned(),
+        payload: request.encode_to_vec(),
+    };
+    let bytes = dispatch_engine_proto_owned_with_state(host, state, envelope.encode_to_vec());
+    Ok(RpcResponse::decode(bytes.as_slice())?)
+}
+
 pub(crate) struct ProtoHarness {
     pub(crate) host: NativeCallbackHost,
     pub(crate) state: WasmEngineState,
@@ -46,16 +80,7 @@ impl ProtoHarness {
         method: &str,
         request: &Req,
     ) -> Result<RpcResponse, Box<dyn std::error::Error>> {
-        let envelope = RpcRequest {
-            method: method.to_owned(),
-            payload: request.encode_to_vec(),
-        };
-        let bytes = dispatch_engine_proto_owned_with_state(
-            &self.host,
-            &mut self.state,
-            envelope.encode_to_vec(),
-        );
-        Ok(RpcResponse::decode(bytes.as_slice())?)
+        call_proto_raw(&self.host, &mut self.state, method, request)
     }
 
     pub(crate) fn call<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
@@ -63,14 +88,7 @@ impl ProtoHarness {
         method: &str,
         request: &Req,
     ) -> Result<Resp, Box<dyn std::error::Error>> {
-        let resp = self.call_raw(method, request)?;
-        match &resp.result {
-            Some(rpc_response::Result::Payload(bytes)) => Ok(Resp::decode(bytes.as_slice())?),
-            Some(rpc_response::Result::Error(err)) => {
-                Err(format!("unexpected RPC error ({}): {}", err.code, err.message).into())
-            }
-            None => Err("empty RPC response".into()),
-        }
+        call_proto(&self.host, &mut self.state, method, request)
     }
 
     pub(crate) fn expect_err<Req: tearleads_proto::Message>(

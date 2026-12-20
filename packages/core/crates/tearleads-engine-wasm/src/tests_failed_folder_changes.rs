@@ -6,6 +6,10 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
+use tearleads_proto::engine::v1::{
+    CancelContainerMoveRequest, CancelContainerMoveResponse, MoveContainerRequest,
+    MoveContainerResponse,
+};
 
 use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
@@ -22,6 +26,8 @@ use crate::tests_live_sync_fixtures::{
 };
 use crate::tests_moved_note_place::nothing_listed;
 use crate::tests_mutations::{ROOT_ID, mark_container_synced};
+use crate::tests_proto_containers::ctr_rpc;
+use crate::tests_proto_dispatch::call_proto;
 
 #[path = "tests_changes_into_moved_folders.rs"]
 mod into_moved_folders;
@@ -197,8 +203,16 @@ impl Device {
     }
 
     fn move_folder_to(&mut self, container_id: &str, parent_id: &str) {
-        let moved = json!({ "containerId": container_id, "targetParentId": parent_id });
-        assert_eq!(self.call("moveContainer", &moved)["intentEnqueued"], true);
+        assert!(self.moved_folder(container_id, parent_id).intent_enqueued);
+    }
+
+    fn moved_folder(&mut self, container_id: &str, parent_id: &str) -> MoveContainerResponse {
+        let request = MoveContainerRequest {
+            container_id: container_id.to_owned(),
+            target_parent_id: parent_id.to_owned(),
+        };
+        let method = ctr_rpc("MoveContainer");
+        call_proto(&self.host, &mut self.state, &method, &request).unwrap()
     }
 
     fn put_folder_into_outer(&mut self) {
@@ -216,11 +230,13 @@ impl Device {
     }
 
     fn cancel_move_of(&mut self, container_id: &str) {
-        let cancelled = self.call(
-            "cancelContainerMove",
-            &json!({ "containerId": container_id }),
-        );
-        assert_eq!(cancelled["cancelled"], true);
+        let request = CancelContainerMoveRequest {
+            container_id: container_id.to_owned(),
+        };
+        let method = ctr_rpc("CancelContainerMove");
+        let done: CancelContainerMoveResponse =
+            call_proto(&self.host, &mut self.state, &method, &request).unwrap();
+        assert!(done.cancelled);
     }
 }
 
@@ -332,7 +348,7 @@ fn notes_below_a_moved_folder_wait_until_the_move_is_settled() {
         assert_eq!(device.reason("queuedUpdates", NOTE), json!(expected));
         assert_eq!(device.reason("queuedUpdates", NEW_NOTE), json!(expected));
 
-        let _ = device.call("cancelContainerMove", &json!({ "containerId": CTR_ID }));
+        device.cancel_move_of(CTR_ID);
         let mut asked = device.sync();
         assert!(asked.contains(&"send"), "{refusal}: {asked:?}");
         assert!(!device.has_unsent_edits(), "{refusal}");
@@ -355,7 +371,7 @@ fn the_name_of_a_moved_folder_waits_until_the_move_is_settled() {
     let _ = device.call("renameContainer", &renamed);
     assert_eq!(device.sync(), ["move", "read"]);
 
-    let _ = device.call("cancelContainerMove", &json!({ "containerId": CTR_ID }));
+    device.cancel_move_of(CTR_ID);
     assert_eq!(device.sync(), ["send"]);
 }
 
@@ -369,7 +385,7 @@ fn a_file_added_below_a_moved_folder_waits_until_the_move_is_settled() {
     device.host.advance_ms(UNTIL_NEXT_TRY_MS);
     assert_eq!(device.sync(), ["move"]);
 
-    let _ = device.call("cancelContainerMove", &json!({ "containerId": CTR_ID }));
+    device.cancel_move_of(CTR_ID);
     let asked = device.sync();
     assert!(asked.contains(&"send"), "{asked:?}");
     assert!(asked.contains(&"upload file"), "{asked:?}");
@@ -385,8 +401,7 @@ fn moving_a_refused_folder_back_by_hand_releases_its_notes() {
     device.save_new_note(&json!(CTR_ID));
     assert_eq!(device.sync(), ["move", "read"]);
 
-    let back = json!({ "containerId": CTR_ID, "targetParentId": ROOT_ID });
-    let _ = device.call("moveContainer", &back);
+    assert!(!device.moved_folder(CTR_ID, ROOT_ID).intent_enqueued);
     let asked = device.sync();
     assert!(asked.contains(&"send"), "{asked:?}");
     assert!(asked.contains(&"create note"), "{asked:?}");
