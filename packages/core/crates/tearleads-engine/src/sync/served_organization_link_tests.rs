@@ -38,6 +38,9 @@ use crate::sync_container_test_helpers::{
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng, seed_container};
 
+#[path = "document_link_set_own_folder_tests.rs"]
+mod own_folder;
+
 const TARGET: &str = "ctr-target";
 
 /// The checkpoints of something that this device never accepted.
@@ -53,6 +56,8 @@ struct Link {
     /// Whether the server refuses the first change it is sent.
     refuses_first: bool,
     sent: Vec<Value>,
+    /// How often it was told to take the document out of a folder.
+    unlinks: usize,
     /// How often it asked for the document or the folder.
     reads: usize,
 }
@@ -75,6 +80,7 @@ impl Link {
             served,
             refuses_first: false,
             sent: Vec::new(),
+            unlinks: 0,
             reads: 0,
         }
     }
@@ -121,6 +127,8 @@ impl Link {
         };
         let is_read = |req: &&RecordedRequest| req.url.ends_with("/writer-projections/query");
         self.reads = http.requests.iter().filter(is_read).count();
+        let is_unlink = |req: &&RecordedRequest| req.url.ends_with("/unlink");
+        self.unlinks = http.requests.iter().filter(is_unlink).count();
         let links = http
             .requests
             .iter()

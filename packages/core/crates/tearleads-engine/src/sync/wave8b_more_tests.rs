@@ -1,7 +1,4 @@
-//! Additional targeted Wave 8B tests for external-authority group warmup
-//! chasing, fresh pending attachment upload list-skipping, container batch &
-//! container metadata projection verification, and local-SQLite pinned
-//! descendant recitation without projection fetches.
+//! Wave 8B tests: group warmup, attachment uploads, container projections, and pinned moves.
 
 #![allow(
     clippy::unwrap_used,
@@ -20,12 +17,16 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
 };
+use tearleads_client::repos::intent_ops::new_container_move_intent;
+use tearleads_client::repos::intents::upsert_local_intent;
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
@@ -51,7 +52,7 @@ use super::projections_citations::{
     HeldProjectionCitations, complete_served_access_manifest_bundle,
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
 };
-use super::step_attach_upload::UploadPendingAttachmentsStep;
+use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPhase};
 use super::step_http::SyncStepProgress;
 use super::step_machine_attach_security_tests::{SEC_ENV, sec_deps, sec_json_resp};
 use super::step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture};
@@ -173,6 +174,20 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
     };
     assert_eq!(req_list.method, HttpMethod::Get);
     assert!(req_list.url.ends_with("/documents/doc-up/attachments"));
+
+    // Each round asks again for a move.
+    let now = SEC_ENV.now_iso;
+    replace_document_container_links(deps.storage, "doc-up", &["ctr-1"], now).unwrap();
+    let (id, at) = ("m".to_owned(), now.to_owned());
+    let waiting =
+        new_container_move_intent(id, "ctr-1", "ctr-2", "ctr-0".to_owned(), false, at, now);
+    upsert_local_intent(deps.storage, &waiting).unwrap();
+    fresh_step.phase = UploadPhase::StartRound;
+    let SyncStepProgress::Done(held) = fresh_step.step(&mut deps, None, &mut warmed).unwrap()
+    else {
+        panic!("sent while a move waits");
+    };
+    assert_eq!(held.outgoing, OutgoingWrites::HeldByMove);
 }
 
 #[test]
@@ -438,6 +453,7 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
         author: &actor.author,
         caller_keys: &actor.caller_keys,
         user_targets: &user_targets,
+        user_chain_histories: None,
         group_policies: &group_policies,
         signer_public_keys: &signers,
         now_iso: SEC_ENV.now_iso,

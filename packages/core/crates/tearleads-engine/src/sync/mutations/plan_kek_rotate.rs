@@ -299,21 +299,69 @@ pub(super) fn refresh_principal_heads(
     by_id.into_values().collect()
 }
 
-pub(super) fn refresh_user_device_heads(
+/// Convenience wrapper around [`refresh_user_device_heads`] for a [`ContainerRotationPlanInput`].
+pub(super) fn refresh_user_device_heads_for_input(
+    state: &Value,
     direct_grants: &[Value],
+    input: &super::plan_rekey::ContainerRotationPlanInput<'_>,
+) -> Result<Vec<Value>, SyncError> {
+    refresh_user_device_heads(
+        state,
+        direct_grants,
+        &input.author.signer_user_id,
+        input.user_targets,
+        input.checkpoints,
+    )
+}
+
+/// The device states to cite for the people in `direct_grants` of the verified folder
+/// `state`.
+///
+/// # Errors
+/// Returns [`SyncError::PeopleUnread`] for those who are not in `user_targets`, or whose
+/// held state is older than or not proven to contain the device state that the folder names.
+pub(super) fn refresh_user_device_heads(
+    state: &Value,
+    direct_grants: &[Value],
+    author_user_id: &str,
     user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    checkpoints: &RecipientCheckpoints,
 ) -> Result<Vec<Value>, SyncError> {
     let mut out = Vec::new();
+    let mut unread = BTreeMap::new();
+    let heads = state
+        .get("referencedUserDeviceHeads")
+        .and_then(Value::as_array);
     for grant in direct_grants {
         if grant.get("subjectType").and_then(Value::as_str) == Some("user") {
             let uid = req_str(grant, "subjectId", "direct user grant")?;
-            let target = user_targets.get(uid).ok_or_else(|| {
-                SyncError::Protocol(format!(
-                    "missing UserEncryptionTarget for direct user {uid}"
-                ))
-            })?;
-            out.push(target.referenced_user_device_head_json());
+            let is_theirs = |head: &&Value| head.get("userId").and_then(Value::as_str) == Some(uid);
+            let named = heads.and_then(|heads| heads.iter().find(is_theirs));
+            let field = |name| named.and_then(|head| head.get(name));
+            let key_epoch = field("userKeyEpoch").and_then(Value::as_u64);
+            let named_hash = field("userDeviceStateHash").and_then(Value::as_str);
+            match user_targets.get(uid) {
+                Some(target)
+                    if checkpoints.target_has_named_state(
+                        uid,
+                        author_user_id,
+                        target,
+                        key_epoch,
+                        named_hash,
+                    ) =>
+                {
+                    out.push(target.referenced_user_device_head_json());
+                }
+                _ => {
+                    let named = named_hash.map(str::to_owned).into_iter().collect();
+                    let _ = unread.insert(uid.to_owned(), named);
+                }
+            }
         }
     }
-    Ok(out)
+    if unread.is_empty() {
+        Ok(out)
+    } else {
+        Err(SyncError::PeopleUnread(unread))
+    }
 }

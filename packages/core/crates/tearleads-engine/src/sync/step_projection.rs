@@ -81,6 +81,7 @@ pub(super) struct FetchVerifiedProjectionStep {
     attempt: u8,
     phase: ProjectionStepPhase,
     pub(super) rollback: RollbackCheck,
+    pub(super) verified_extra_ids: BTreeSet<String>,
 }
 
 impl fmt::Debug for FetchVerifiedProjectionStep {
@@ -141,6 +142,7 @@ impl FetchVerifiedProjectionStep {
             attempt: 0,
             phase: ProjectionStepPhase::StartQuery,
             rollback: RollbackCheck::new(),
+            verified_extra_ids: BTreeSet::new(),
         }
     }
 
@@ -438,7 +440,7 @@ impl FetchVerifiedProjectionStep {
 
     #[inline(never)]
     fn verify_and_commit<P: StepPorts>(
-        &self,
+        &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         projection: &Value,
         extras: Vec<(String, Value)>,
@@ -459,6 +461,7 @@ impl FetchVerifiedProjectionStep {
         )?;
         let verified_extras =
             accept_and_commit_projection(deps, &target, projection, verified, staged, held)?;
+        self.verified_extra_ids = verified_extras.iter().map(|(eid, _)| eid.clone()).collect();
         match &*target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
                 cache_verified_document_projection(deps.held_citations, projection);

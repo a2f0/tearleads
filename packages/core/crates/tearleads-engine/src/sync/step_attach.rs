@@ -10,6 +10,7 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
 use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
@@ -68,7 +69,7 @@ pub struct AttachmentSyncStepMachine {
     document_id: String,
     warmed_users: BTreeSet<String>,
     download_limits: HydrateDownloadLimits,
-    hydrate_only: bool,
+    outgoing: OutgoingWrites,
     completed_downloads: Vec<HydratedAttachmentDownload>,
     phase: AttachPhase,
 }
@@ -91,10 +92,16 @@ impl AttachmentSyncStepMachine {
             document_id: document_id.into(),
             warmed_users: BTreeSet::new(),
             download_limits: HydrateDownloadLimits::default(),
-            hydrate_only: false,
+            outgoing: OutgoingWrites::Send,
             completed_downloads: Vec::new(),
             phase: AttachPhase::Init,
         }
+    }
+
+    /// Whether this pass left attachments alone because of a waiting move.
+    #[must_use]
+    pub fn is_held_by_move(&self) -> bool {
+        self.outgoing == OutgoingWrites::HeldByMove
     }
 
     /// Drains first-time attachment downloads persisted during hydration in this pass.
@@ -107,7 +114,7 @@ impl AttachmentSyncStepMachine {
     /// missing remote blobs.
     #[must_use]
     pub const fn with_hydrate_only(mut self, hydrate_only: bool) -> Self {
-        self.hydrate_only = hydrate_only;
+        self.outgoing = OutgoingWrites::read_only(hydrate_only);
         self
     }
 
@@ -194,26 +201,35 @@ impl AttachmentSyncStepMachine {
         Ok(())
     }
 
+    fn hydrate_missing(&self, doc_projection: Value) -> AttachPhase {
+        AttachPhase::HydrateMissing(Box::new(HydrateAttachmentsStep::new(
+            self.local_id.clone(),
+            self.document_id.clone(),
+            doc_projection,
+            self.download_limits,
+        )))
+    }
+
     fn advance_after_kek_hydration<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         doc_projection: Value,
         folders: FolderKeys,
     ) -> Result<(), SyncError> {
-        if self.hydrate_only {
-            let next = HydrateAttachmentsStep::new(
-                self.local_id.clone(),
-                self.document_id.clone(),
-                doc_projection,
-                self.download_limits,
-            );
-            self.phase = AttachPhase::HydrateMissing(Box::new(next));
+        if self.outgoing == OutgoingWrites::ReadOnly {
+            self.phase = self.hydrate_missing(doc_projection);
             return Ok(());
         }
         let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
+        // While a move holds the files back, nothing needs a new key.
         if uploads
             && folders == FolderKeys::AsServed
             && first_stale_document_container(&doc_projection).is_some()
+            && self.outgoing.after_document_moves(
+                deps.storage,
+                &self.local_id,
+                &self.document_id,
+            )? == OutgoingWrites::Send
         {
             self.phase = AttachPhase::RepairAncestors(Box::new(RepairDocumentAncestorsStep::new(
                 self.document_id.clone(),
@@ -286,6 +302,11 @@ impl AttachmentSyncStepMachine {
                         self.phase = AttachPhase::UploadPending(sub);
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
+                    SyncStepProgress::Done(out) if out.outgoing != OutgoingWrites::Send => {
+                        self.outgoing = out.outgoing;
+                        self.phase = self.hydrate_missing(out.doc_projection);
+                        Ok(None)
+                    }
                     SyncStepProgress::Done(out) => {
                         let next = DetachRemovedSlotsStep::new(
                             self.local_id.clone(),
@@ -305,13 +326,8 @@ impl AttachmentSyncStepMachine {
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
                     }
                     SyncStepProgress::Done(proj) => {
-                        let next = HydrateAttachmentsStep::new(
-                            self.local_id.clone(),
-                            self.document_id.clone(),
-                            proj,
-                            self.download_limits,
-                        );
-                        self.phase = AttachPhase::HydrateMissing(Box::new(next));
+                        self.outgoing = sub.outgoing;
+                        self.phase = self.hydrate_missing(proj);
                         Ok(None)
                     }
                 }

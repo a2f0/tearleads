@@ -22,7 +22,8 @@ use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 use crate::host_bridge::HostRng;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, build_doc_projection_for_container, trust_author,
+    ContainerFixture, DocProjectionFixture, LiveActor, build_doc_projection_for_container,
+    trust_author,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -335,4 +336,44 @@ pub(crate) fn build_adopted_child_projection_batch(
     )
     .projection;
     (ctr_batch, doc_batch)
+}
+
+/// Builds a folder batch (with its signed `metadataDocument`) and a note inside it.
+pub(crate) fn build_folder_with_note_and_metadata(
+    host: &NativeCallbackHost,
+    org_id: &str,
+    container_id: &str,
+    document_id: &str,
+    actor: &LiveActor,
+) -> (Value, DocProjectionFixture) {
+    let mut rng = HostRng::new(host);
+    let ctr = build_container_fixture(&mut rng, org_id, container_id, actor);
+    let note = build_doc_projection_for_container(
+        &mut rng,
+        org_id,
+        container_id,
+        &ctr,
+        None,
+        document_id,
+        actor,
+    );
+    let meta_doc_id = format!("meta-{container_id}");
+    let meta = build_doc_projection_for_container(
+        &mut rng,
+        org_id,
+        container_id,
+        &ctr,
+        None,
+        &meta_doc_id,
+        actor,
+    );
+    let mut folder = projection_batch(org_id, &[&ctr]);
+    if let Some(meta_bundles) = meta.projection["bundles"].as_object() {
+        let bundles = folder["bundles"].as_object_mut().unwrap();
+        for (hash, bundle) in meta_bundles {
+            bundles.insert(hash.clone(), bundle.clone());
+        }
+    }
+    folder["results"][0]["metadataDocument"] = meta.projection["results"][0]["projection"].clone();
+    (folder, note)
 }

@@ -1,7 +1,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde_json::{Map, Value, json};
@@ -12,10 +12,11 @@ use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 
 use crate::error::CliError;
 use crate::online_sync_mock_attachments::{
-    empty_policy_evidence, handle_doc_lanes, memberships_payload,
+    damage_bundles, empty_policy_evidence, handle_doc_lanes, handle_org_policy,
+    handle_parent_lanes, maybe_damage_blob_bytes, memberships_payload,
 };
 use crate::online_sync_mock_crypto::{
-    BLOB_ATT_ID, BuiltContainer, CTR_ROOT, DOC_NOTE, NOW, ORG_PERSONAL, USER_ID,
+    BLOB_ATT_ID, BuiltContainer, CTR_ROOT, DOC_NOTE, ORG_PERSONAL, USER_ID,
 };
 use crate::online_sync_mock_docs::{MockSyncDataset, build_dataset};
 
@@ -27,6 +28,8 @@ pub(crate) struct MockSyncCounters {
     pub(crate) logout_calls: AtomicUsize,
     pub(crate) fail_container_projection: AtomicBool,
     pub(crate) fail_doc_projection: AtomicBool,
+    /// Folders and documents that are served with a broken signature.
+    pub(crate) damaged: Mutex<Vec<String>>,
 }
 
 pub(crate) struct OnlineSyncMockServer {
@@ -139,7 +142,10 @@ fn handle_conn(stream: &mut TcpStream, ds: &MockSyncDataset, counters: &MockSync
 
     let (status, resp) = route_request(method, path, authed, &body, ds, counters);
     let (ctype, payload) = match resp {
-        RespBody::Json(val) => ("application/json", val.to_string().into_bytes()),
+        RespBody::Json(mut val) => {
+            damage_bundles(&mut val, &counters.damaged);
+            ("application/json", val.to_string().into_bytes())
+        }
         RespBody::Raw(raw) => ("application/octet-stream", raw),
     };
     let header = format!(
@@ -187,6 +193,15 @@ fn route_request(
                 "sealedUserKeyring": Value::Null,
             })),
         ),
+        ("GET", p)
+            if authed && p.starts_with("/principals/organization/") && p.ends_with("/policy") =>
+        {
+            let org_id = p
+                .trim_start_matches("/principals/organization/")
+                .trim_end_matches("/policy");
+            let (code, val) = handle_org_policy(org_id, &counters.damaged);
+            (code, RespBody::Json(val))
+        }
         ("POST", "/containers/parent-lanes/query") if authed => {
             (200, RespBody::Json(handle_parent_lanes(body, ds)))
         }
@@ -233,9 +248,13 @@ fn route_request(
                 .fetch_add(1, Ordering::Relaxed);
             (200, RespBody::Json(ds.attachment.download_meta.clone()))
         }
-        ("GET", p) if authed && p == format!("/blobs/{BLOB_ATT_ID}/bytes") => {
-            (200, RespBody::Raw(ds.attachment.encrypted_bytes.clone()))
-        }
+        ("GET", p) if authed && p == format!("/blobs/{BLOB_ATT_ID}/bytes") => (
+            200,
+            RespBody::Raw(maybe_damage_blob_bytes(
+                &ds.attachment.encrypted_bytes,
+                &counters.damaged,
+            )),
+        ),
         _ => (404, RespBody::Json(json!({ "error": "not found" }))),
     }
 }
@@ -262,65 +281,6 @@ fn verify_auth(body: &Value, ds: &MockSyncDataset) -> (u16, RespBody) {
     } else {
         (401, RespBody::Json(json!({ "error": "invalid signature" })))
     }
-}
-
-fn handle_parent_lanes(body: &Value, ds: &MockSyncDataset) -> Value {
-    let lanes = body
-        .get("lanes")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let results: Vec<Value> = lanes
-        .iter()
-        .map(|lane| {
-            let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
-            let parent_id = lane.get("parentId").and_then(Value::as_str);
-            let ids_only = lane
-                .get("idsOnly")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if ids_only {
-                let items: Vec<Value> = ds
-                    .containers
-                    .values()
-                    .filter(|c| c.parent_id.as_deref() == parent_id)
-                    .map(|c| {
-                        json!({
-                            "id": c.id, "organizationId": c.org_id, "parentId": c.parent_id,
-                            "systemSlot": Value::Null, "effectiveAccessLevel": "admin",
-                        })
-                    })
-                    .collect();
-                return json!({
-                    "laneId": lane_id,
-                    "idsPage": {
-                        "items": items, "hasMore": false, "nextWatermark": Value::Null,
-                    }
-                });
-            }
-            let items: Vec<Value> = ds
-                .containers
-                .values()
-                .filter(|c| c.parent_id.as_deref() == parent_id)
-                .map(|c| {
-                    json!({
-                        "id": c.id, "organizationId": c.org_id, "parentId": c.parent_id,
-                        "systemSlot": Value::Null, "metadataDocumentId": c.meta_doc_id,
-                        "effectiveAccessLevel": "admin", "restorationId": Value::Null,
-                        "createdAt": NOW, "updatedAt": NOW,
-                    })
-                })
-                .collect();
-            json!({
-                "laneId": lane_id,
-                "page": {
-                    "items": items, "tombstones": [], "nextCursor": Value::Null,
-                    "hasMore": false,
-                    "watermark": { "revision": "rev-1", "updatedAt": NOW, "cursor": Value::Null },
-                }
-            })
-        })
-        .collect();
-    json!({ "results": results })
 }
 
 fn container_chain<'a>(ds: &'a MockSyncDataset, cid: &str) -> Vec<&'a BuiltContainer> {

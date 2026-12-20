@@ -4,9 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, HttpResponse, PortError, RngPort, StoragePort,
-};
+use tearleads_client::ports::{ClockPort, HttpPort, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_core::canonical::StringMap;
@@ -17,7 +15,6 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principal_signers::ReferencedGroupTarget;
 use super::executor_principals::{StagedGroupPolicyWarmup, commit_warmed_group_policies};
-use super::executor_trust::fetch_and_verify_container_projection;
 use super::held_people::HeldPeople;
 use super::http::SyncHttpClient;
 use super::mutations::GroupPrincipalPolicyRef;
@@ -25,22 +22,35 @@ use super::named_identity::{have_had, named_devices};
 use super::principal_sync::ExpectedPrincipalHead;
 use super::projections_wire::HeldProjectionCitations;
 use super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking};
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_policy_warmup::GroupPolicyWarmupStep;
 use super::verified_read::MAX_VERIFIED_READ_RESTARTS;
 
 const CODE_PRINCIPAL_POLICY_STALE: &str = "principal_policy_stale";
 
+/// How often an operation is planned again to read people and signers whom it lacks. Three
+/// are needed at most: for the people of the folder, the signers below it, and the people
+/// below it. The server could name other folders below each time.
+const MAX_ROUNDS_OF_UNREAD: u8 = 4;
+
 /// How often an operation has read each user and group again. It stops after a
 /// few, as a server may name a newer state each time.
 #[derive(Debug, Default)]
-pub struct RecipientReads(BTreeMap<Recipient, u8>);
+pub struct RecipientReads {
+    each: BTreeMap<Recipient, u8>,
+    rounds_of_unread: u8,
+}
 
 impl RecipientReads {
-    fn allow(&mut self, recipient: Recipient) -> bool {
-        let reads = self.0.entry(recipient).or_default();
+    pub(super) fn allow(&mut self, recipient: Recipient) -> bool {
+        let reads = self.each.entry(recipient).or_default();
         *reads += 1;
         *reads <= MAX_VERIFIED_READ_RESTARTS
+    }
+
+    const fn allow_unread(&mut self) -> bool {
+        self.rounds_of_unread += 1;
+        self.rounds_of_unread <= MAX_ROUNDS_OF_UNREAD
     }
 }
 
@@ -51,11 +61,13 @@ pub(super) struct OutdatedRecipients {
     /// The states of their devices that verified folders name, if any do.
     named_states: BTreeMap<String, Vec<String>>,
     pub(super) groups: Vec<ReferencedGroupTarget>,
+    /// Folders to read and verify with their signers.
+    pub(super) folders: Vec<String>,
 }
 
 impl OutdatedRecipients {
     pub(super) const fn is_empty(&self) -> bool {
-        self.users.is_empty() && self.groups.is_empty()
+        self.users.is_empty() && self.groups.is_empty() && self.folders.is_empty()
     }
 
     /// Whom to read before the verified folder of `projection` gets a new key.
@@ -159,6 +171,15 @@ impl OutdatedRecipients {
         let mut named = match err {
             SyncError::RecipientBehind(Recipient::User(id)) => Self {
                 users: vec![id.clone()],
+                ..Self::default()
+            },
+            SyncError::PeopleUnread(people) if reads.allow_unread() => Self {
+                users: people.keys().cloned().collect(),
+                named_states: people.clone(),
+                ..Self::default()
+            },
+            SyncError::SignersUnread(folders) if reads.allow_unread() => Self {
+                folders: folders.clone(),
                 ..Self::default()
             },
             SyncError::RecipientBehind(Recipient::Group(id)) => {
@@ -393,96 +414,4 @@ pub struct MutationPorts<
     pub rng: &'p mut R,
     /// Bundles held for citation.
     pub held: &'p mut HeldProjectionCitations,
-}
-
-impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    /// Runs `attempt`. If it fails because a recipient is out of date, or a folder is
-    /// not verified yet, reads that one and runs it again.
-    ///
-    /// # Errors
-    /// Returns the error of the last attempt, or of the read. A server that still
-    /// serves the older state is refused there, as for every other read.
-    pub fn retry_with_current<T>(
-        &mut self,
-        now_iso: &str,
-        mut attempt: impl FnMut(&mut Self) -> Result<T, SyncError>,
-    ) -> Result<T, SyncError> {
-        let mut reads = RecipientReads::default();
-        loop {
-            let err = match attempt(self) {
-                Ok(done) => return Ok(done),
-                Err(err) => err,
-            };
-            if !self.refresh_named_by(&err, &mut reads, now_iso)? {
-                return Err(err);
-            }
-        }
-    }
-
-    /// Reads whoever `err` says is out of date or not verified yet, as far as `reads`
-    /// allows. Returns whether there were any.
-    ///
-    /// # Errors
-    /// Returns the error of the read.
-    #[inline(never)]
-    pub fn refresh_named_by(
-        &mut self,
-        err: &SyncError,
-        reads: &mut RecipientReads,
-        now_iso: &str,
-    ) -> Result<bool, SyncError> {
-        if let SyncError::RecipientBehind(folder @ Recipient::Folder(id)) = err {
-            return Ok(reads.allow(folder.clone()) && self.verify_folder(id, now_iso)?);
-        }
-        let held = self.exec.group_policies();
-        let outdated = OutdatedRecipients::named_by(self.storage, err, held, reads)?;
-        self.read_again(outdated, now_iso)
-    }
-
-    /// Reads a folder with everything that a sync pass reads for one, so that this
-    /// device has a checkpoint of it.
-    fn verify_folder(&mut self, id: &str, now_iso: &str) -> Result<bool, SyncError> {
-        fetch_and_verify_container_projection(
-            self.exec,
-            self.storage,
-            self.client,
-            self.held,
-            id,
-            now_iso,
-        )
-        .map(|_| true)
-    }
-
-    /// Reads `outdated` again. Returns whether there were any.
-    ///
-    /// # Errors
-    /// Returns the error of the read.
-    pub(super) fn read_again(
-        &mut self,
-        outdated: OutdatedRecipients,
-        now_iso: &str,
-    ) -> Result<bool, SyncError> {
-        if outdated.is_empty() {
-            return Ok(false);
-        }
-        let mut step = RecipientRefreshStep::new(outdated);
-        run_step_machine_blocking(
-            self.exec,
-            self.storage,
-            self.client,
-            self.crypto,
-            self.rng,
-            self.held,
-            now_iso,
-            |deps, incoming| step.step(deps, incoming),
-        )?;
-        Ok(true)
-    }
 }

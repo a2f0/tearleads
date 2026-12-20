@@ -30,7 +30,8 @@ document creates, and metadata syncs hold off while a folder's
 (`has_unsynced_container_create_intent`). Moving or abandoning a folder whose
 create is still unsynced (even after remote hydration) retargets that
 `container.create` intent rather than racing it. Recoverable adoption-retry
-cooldowns (`RetryWithBackoff`) use a per-intent delayed wakeup with
+cooldowns (`RetryWithBackoff`) and refused moves that are tried again
+([row 38](../edge-cases/scenarios.md)) use a per-intent delayed wakeup with
 anti-starvation priority: fresh intents always preempt expired retries, and a
 cooling-down structural retry never bars document or attachment lanes. Document
 placements replay in this phase because they may target containers created

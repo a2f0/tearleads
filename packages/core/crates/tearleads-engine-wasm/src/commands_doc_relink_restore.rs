@@ -235,6 +235,15 @@ pub(crate) fn relink_document_core<H: EngineHostCallbacks>(
         },
     )
     .map_err(|e| map_editing_error(&e))?;
+    if (res.changed || res.intent_enqueued)
+        && let Some(did) = res.document_id.as_deref().or(placement_subject.as_deref())
+    {
+        crate::sync_refused_moves::clear_refused_move_for_state(
+            state,
+            tearleads_client::repos::intents::LocalIntentLane::DocumentPlacement,
+            did,
+        );
+    }
     if res.intent_enqueued || (res.changed && res.document_id.is_none()) {
         auto_enqueue_local_intents(state);
     } else if res.changed

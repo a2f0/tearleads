@@ -1,13 +1,17 @@
 //! Returns interrupted background sync to its queue, so going offline or
-//! losing the session mid-request is never recorded as a refusal.
+//! losing the session mid-request is never recorded as a refusal. Asks again for
+//! writes that a waiting move held back.
 
 use tearleads_client::execution::HostEffect;
+use tearleads_client::repos::history::has_queued_history_updates;
+use tearleads_client::repos::waiting_moves::{container_waits_for_move, document_waits_for_move};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 
-use crate::host_bridge::EngineHostCallbacks;
+use crate::commands_documents::has_durable_attachment_work;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_tape::RemoteWorkflowOpState;
 use crate::session_renewal::SessionEvent;
-use crate::sync_effects::PendingHttpOp;
+use crate::sync_effects::{AttachmentSyncOpState, DocumentSyncOpState, PendingHttpOp};
 use crate::sync_runtime::WasmSyncRuntime;
 
 impl PendingHttpOp {
@@ -22,7 +26,119 @@ impl PendingHttpOp {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeldKind {
+    Text,
+    FolderName,
+    Attachments,
+}
+
+/// Writes that a pass left unsent because of a waiting move.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct HeldWrites {
+    kind: HeldKind,
+    local_id: String,
+    document_id: String,
+}
+
+impl HeldWrites {
+    pub(crate) fn of_document(op: &DocumentSyncOpState) -> Option<Self> {
+        let kind = if op.machine.app_kind() == CONTAINER_METADATA_APP_KIND {
+            HeldKind::FolderName
+        } else {
+            HeldKind::Text
+        };
+        op.machine
+            .is_held_by_move()
+            .then(|| Self::new(kind, &op.local_id, &op.document_id))
+    }
+
+    pub(crate) fn of_attachments(op: &AttachmentSyncOpState) -> Option<Self> {
+        op.machine
+            .is_held_by_move()
+            .then(|| Self::new(HeldKind::Attachments, &op.local_id, &op.document_id))
+    }
+
+    fn new(kind: HeldKind, local_id: &str, document_id: &str) -> Self {
+        Self {
+            kind,
+            local_id: local_id.to_owned(),
+            document_id: document_id.to_owned(),
+        }
+    }
+
+    /// A read that fails keeps the writes back.
+    fn still_waits<H: EngineHostCallbacks>(&self, storage: &mut HostStoragePort<'_, H>) -> bool {
+        match self.kind {
+            HeldKind::FolderName => container_waits_for_move(storage, &self.local_id),
+            HeldKind::Text | HeldKind::Attachments => {
+                document_waits_for_move(storage, &self.local_id, &self.document_id)
+            }
+        }
+        .unwrap_or(true)
+    }
+
+    /// The note may have been deleted meanwhile.
+    fn is_unsent<H: EngineHostCallbacks>(
+        &self,
+        storage: &mut HostStoragePort<'_, H>,
+        notes: &str,
+    ) -> bool {
+        let app_kind = match self.kind {
+            HeldKind::FolderName => CONTAINER_METADATA_APP_KIND,
+            HeldKind::Text => notes,
+            HeldKind::Attachments => {
+                return has_durable_attachment_work(
+                    storage,
+                    notes,
+                    &self.local_id,
+                    &self.document_id,
+                    &[],
+                );
+            }
+        };
+        has_queued_history_updates(storage, app_kind, &self.local_id).unwrap_or(true)
+    }
+}
+
 impl WasmSyncRuntime {
+    pub(crate) fn note_held_writes(&mut self, held: Option<HeldWrites>) {
+        if let Some(held) = held
+            && !self.held_by_moves.contains(&held)
+        {
+            self.held_by_moves.push(held);
+        }
+    }
+
+    /// Asks again for writes whose move is settled, cancelled or gone.
+    pub(crate) fn resume_writes_after_moves<H: EngineHostCallbacks>(&mut self, host: &H) {
+        if self.held_by_moves.is_empty() {
+            return;
+        }
+        let mut storage = HostStoragePort::new(host);
+        let notes = self.engine.config().app_kind.clone();
+        for held in std::mem::take(&mut self.held_by_moves) {
+            if held.still_waits(&mut storage) {
+                self.held_by_moves.push(held);
+            } else if held.is_unsent(&mut storage, &notes) {
+                let HeldWrites {
+                    kind,
+                    local_id,
+                    document_id,
+                } = held;
+                match kind {
+                    HeldKind::Text => self.engine.request_document_sync(local_id, document_id),
+                    HeldKind::FolderName => self
+                        .engine
+                        .request_metadata_document_sync(local_id, document_id),
+                    HeldKind::Attachments => {
+                        self.engine.request_attachment_sync(local_id, document_id);
+                    }
+                }
+            }
+        }
+    }
+
     /// Requeues `op`, or returns it when a caller is waiting for its result.
     pub(crate) fn requeue_interrupted_op<H: EngineHostCallbacks>(
         &mut self,
