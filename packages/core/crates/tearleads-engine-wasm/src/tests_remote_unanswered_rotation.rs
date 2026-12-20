@@ -135,12 +135,13 @@ impl Install {
     }
 }
 
-/// Two devices of one user. The laptop's removal of the phone is on its way.
+/// Two devices of one user. The laptop's removal of the phone is on its way. It
+/// came second, so it has stored the newest state of the list.
 fn removal_under_way() -> (MockAuthServer, RootKeys, Install, Install, Value, Request) {
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
-    let mut laptop = Install::enroll(&mut server, &keys);
     let phone = Install::enroll(&mut server, &keys);
+    let mut laptop = Install::enroll(&mut server, &keys);
     let phone_id = phone.row().device_id;
     let (status, request) = laptop.send_removal(&mut server, &keys, &phone_id);
     (server, keys, laptop, phone, status, request)
@@ -275,6 +276,8 @@ fn a_device_list_that_cannot_be_read_keeps_the_marker() {
     let failed = deliver_json(&laptop.host, &mut laptop.state, request.id, 503, &down);
     assert_eq!(failed["lastWorkflowResult"]["ok"], false, "{failed}");
     assert_eq!(laptop.marker(), Some(2));
+    // The ticket for the live connection has run out meanwhile; sync asks for one.
+    let _ = drive_workflow(&laptop.host, &mut laptop.state, &mut server, failed);
 
     let settled = laptop.check(&mut server, &keys);
     assert_eq!(settled["data"]["status"], "none", "{settled}");
